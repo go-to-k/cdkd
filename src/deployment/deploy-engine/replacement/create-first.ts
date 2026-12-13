@@ -23,6 +23,7 @@ import {
   maskRewrittenSentName,
 } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
+import { withReplacementHolder } from '../../stack-records-scope.js';
 import { generatedReplacementHolderAdvice } from '../name-collision.js';
 import { isNameCollisionErrorFrom, markNonRetryable } from '../../retryable-errors.js';
 import {
@@ -129,16 +130,22 @@ export async function createFirstThenDeleteOld(
       () =>
         deps.withRetry(
           () =>
-            withCurrentResourceSecrets(secrets, () =>
-              input.createProvider.create(logicalId, resourceType, input.createProps, {
-                maskSecrets: createSecretMasker(secrets),
-                ...(input.typedPayloadLeaves !== undefined && {
-                  typedPayloadLeaves: input.typedPayloadLeaves,
-                }),
-                ...(input.customResourceStackId !== undefined && {
-                  customResourceStackId: input.customResourceStackId,
-                }),
-              })
+            withReplacementHolder(
+              logicalId,
+              resourceType,
+              retainOld ? undefined : currentResource,
+              () =>
+                withCurrentResourceSecrets(secrets, () =>
+                  input.createProvider.create(logicalId, resourceType, input.createProps, {
+                    maskSecrets: createSecretMasker(secrets),
+                    ...(input.typedPayloadLeaves !== undefined && {
+                      typedPayloadLeaves: input.typedPayloadLeaves,
+                    }),
+                    ...(input.customResourceStackId !== undefined && {
+                      customResourceStackId: input.customResourceStackId,
+                    }),
+                  })
+                )
             ),
           logicalId,
           undefined,

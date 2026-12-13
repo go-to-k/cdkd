@@ -25,6 +25,8 @@ import type { Construct } from 'constructs';
  * CDKD_TEST_UPDATE (comma-separated modes):
  *   (unset)     ids EicA / DetA / AddA / AssocA
  *   rename      ids EicB / DetB / AddB / AssocB
+ *   rename,move keep the B ids and switch AssocB back to ACL X
+ *   rename,fail switch AssocB to ACL Y before a dependent queue fails
  *   back,fail   ids A again, plus a queue whose create always fails
  *               (out-of-range MessageRetentionPeriod), created after the
  *               four, so the deploy rolls the A creates back.
@@ -96,9 +98,10 @@ export class HeldKeyRenameStack extends cdk.Stack {
     };
     const assoc = new ec2.CfnSubnetNetworkAclAssociation(this, `Assoc${g}`, {
       subnetId: subnet.ref,
-      networkAclId: acls[settings.acl as keyof typeof acls].ref,
+      networkAclId: modes.includes('move') ? acls.AclX.ref : acls[settings.acl as keyof typeof acls].ref,
     });
 
+    // allow-mode-gated-drop: the queue always fails to create, so the next ACL update has no queue to remove.
     if (modes.includes('fail')) {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 1 });
       failing.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.DELETE;

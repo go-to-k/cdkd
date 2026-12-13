@@ -1,4 +1,9 @@
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
+import {
+  ccRoutedFinalSnapshotError,
+  finalSnapshotMechanism,
+  unsupportedFinalSnapshotError,
+} from '../../../provisioning/final-snapshot.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { cloudControlReplacementRefusal } from '../update-policy.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
@@ -28,7 +33,7 @@ import {
   replacementRequestsDifferentName,
 } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets, withPrintingSecrets } from '../../resource-secrets-scope.js';
-import { getStackRecords } from '../../stack-records-scope.js';
+import { getStackRecords, withReplacementHolder } from '../../stack-records-scope.js';
 import { deleteSkipReason } from '../../delete-outcome.js';
 import { recordedIdsNameDifferentResources } from '../../type-change-guard.js';
 import type { ResourceCreateResult, ResourceProvider } from '../../../types/resource.js';
@@ -144,6 +149,30 @@ export async function replaceCreateFirst(
       { typedPayloadLeaves, customResourceStackId }
     );
   }
+  // A create can itself consume the old link (#8236). Surface deterministic
+  // snapshot refusals before that write. Leave live reads and snapshot timing
+  // on the cleanup path, including when a collision switches to delete-first.
+  if (
+    lostWithParent === undefined &&
+    updateReplacePolicy === 'Snapshot' &&
+    engine.options.skipFinalSnapshot !== true
+  ) {
+    const mechanism = finalSnapshotMechanism(
+      oldResourceType,
+      currentResource.provisionedBy,
+      currentResource.properties
+    );
+    if (mechanism === 'refuse-unsupported-type' || mechanism === 'refuse-cc-routed') {
+      const refusal =
+        mechanism === 'refuse-cc-routed'
+          ? ccRoutedFinalSnapshotError
+          : unsupportedFinalSnapshotError;
+      // No attempted properties in the journal: nothing has been sent.
+      throw markRefusedBeforeApplying(
+        markNonRetryable(refusal(logicalId, oldResourceType, '--skip-final-snapshot'))
+      );
+    }
+  }
   engine.logger.info(safeMsg`  Creating new ${logicalId}...`);
   // go-to-k/cdkd#4411: a resource stored inside a parent that was just
   // destroyed and re-created is already gone, exactly as after the
@@ -172,13 +201,21 @@ export async function replaceCreateFirst(
       () =>
         engine.withRetry(
           () =>
-            withCurrentResourceSecrets(updateSecrets, () =>
-              replaceProvider.create(logicalId, resourceType, replaceProps, {
-                maskSecrets: createSecretMasker(updateSecrets),
-                ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
-                ...(customResourceStackId !== undefined && { customResourceStackId }),
-                ...(awaitInService === true && { awaitInService: true }),
-              })
+            withReplacementHolder(
+              logicalId,
+              resourceType,
+              lostWithParent === undefined && updateReplacePolicy !== 'Retain'
+                ? currentResource
+                : undefined,
+              () =>
+                withCurrentResourceSecrets(updateSecrets, () =>
+                  replaceProvider.create(logicalId, resourceType, replaceProps, {
+                    maskSecrets: createSecretMasker(updateSecrets),
+                    ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
+                    ...(customResourceStackId !== undefined && { customResourceStackId }),
+                    ...(awaitInService === true && { awaitInService: true }),
+                  })
+                )
             ),
           logicalId,
           undefined,

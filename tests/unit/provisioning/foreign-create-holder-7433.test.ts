@@ -41,6 +41,7 @@ import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provide
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import {
   destroyStackRecordsView,
+  withReplacementHolder,
   withStackRecords,
   type StackRecordsView,
 } from '../../../src/deployment/stack-records-scope.js';
@@ -140,11 +141,16 @@ describe('ELBv2 Listener create on a port another listener holds (#7433)', () =>
     expect(creates()).toBe(1);
   });
 
-  it("creates over its own logical id's record: a create-first replacement's old listener", async () => {
+  it('matches only the listener ARN being replaced when the old record is in flight', async () => {
     answer([{ Port: 80, ListenerArn: HELD_ARN }]);
-    await withStackRecords(view({ L: record(LISTENER, HELD_ARN) }), () =>
-      provider.create('L', LISTENER, LISTENER_PROPS)
+    const create = (arn: string) => withStackRecords(view({}), () =>
+      withReplacementHolder('L', LISTENER, record(LISTENER, arn), () =>
+        provider.create('L', LISTENER, LISTENER_PROPS)
+      )
     );
+    await rejected(create('arn:another'));
+    expect(creates()).toBe(0);
+    await create(HELD_ARN);
     expect(creates()).toBe(1);
   });
 

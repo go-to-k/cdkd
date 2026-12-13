@@ -41,6 +41,7 @@ import {
 } from '../../../src/deployment/prior-attempt-scope.js';
 import {
   destroyStackRecordsView,
+  withReplacementHolder,
   withStackRecords,
 } from '../../../src/deployment/stack-records-scope.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
@@ -203,6 +204,19 @@ describe('AWS::IAM::Policy create on a held inline-policy name (go-to-k/cdkd#743
     await new IAMPolicyProvider().create('P', TYPE, { ...PROPS, Roles: roles });
     expect(peak).toBe(5);
     expect(puts()).toHaveLength(12);
+  });
+
+  it('requires the same principal and policy name even for its own in-flight record', async () => {
+    answer({ 'ext-role': OTHER_DOC });
+    const replace = (name: string, role: string, create: () => Promise<unknown>) =>
+      withStackRecords(destroyStackRecordsView({}), () =>
+        withReplacementHolder('P', TYPE, record(TYPE, name, { PolicyName: name, Roles: [role] }), create)
+      );
+    await replace(NAME, 'other-role', () => createError());
+    await replace('Other', 'ext-role', () => createError());
+    expect(puts()).toEqual([]);
+    await replace(NAME, 'EXT-ROLE', () => new IAMPolicyProvider().create('P', TYPE, PROPS));
+    expect(puts()).toEqual(['PutRolePolicyCommand']);
   });
 
   it("puts over a holder another IAM::Policy record of this stack writes (a rename)", async () => {

@@ -53,8 +53,12 @@ CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
+CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
+BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 CI_CONFIGS="$CI_CONFIGS parent-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS parent-slot/S-prefix:StateMatchesSlot parent-slot/S-delete-prefix:StateMatchesSlot parent-slot/S-probe-prefix:StateMatchesSlot"
+CI_CONFIGS="$CI_CONFIGS replacement-holder/H"
+BUG_CONFIGS="$BUG_CONFIGS replacement-holder/H-prefix:HolderScope"
 BUG_CONFIGS="$BUG_CONFIGS observed-restore/BlindRollbackReset:RollbackRestoresPreDeploy
 observed-restore/BlindUnsettledReset:UnsettledRetryNeverInvents
 observed-restore/K1-prefix:DeclaredIsApplied observed-restore/K2:RollbackRestoresPreDeployStrict
@@ -84,10 +88,12 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
+    replacement-holder) echo CdkdReplacementHolder.tla ;;
     segments) echo CdkdSegments.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
+    topic-recreate) echo CdkdTopicRecreate.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

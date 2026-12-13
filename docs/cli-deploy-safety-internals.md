@@ -147,8 +147,8 @@ stacks are covered by
 ### Children deleted with the target
 
 Some resources live inside another one and are deleted with it: a Lambda
-function's permissions, versions, aliases and event invoke config, an SNS
-topic's subscriptions and policies, an SQS queue's or S3 bucket's policy, a log
+function's permissions, versions and aliases, an SNS topic's subscriptions and
+policies, an SQS queue's or S3 bucket's policy, a log
 group's streams and metric and subscription filters, an IAM role's, user's or
 group's inline policies.
 
@@ -158,6 +158,12 @@ delete-first `--replace` of a replacement), each of those children in the same
 stack is re-created too, without a delete: the old one went with the old
 parent.
 
+- An SNS topic's delete unsubscribes each of its subscriptions first: SNS
+  keeps a deleted topic's subscriptions live for minutes, and a topic created
+  again under the same name would receive their deliveries beside the new
+  subscription.
+- A Lambda function's event invoke config is not one of them: it survives the
+  function's delete, so the recreate leaves it in place.
 - A child the same deploy moves from another parent onto the recreated one is
   replaced as usual, which removes its copy from the parent it left.
 - A policy that names several parents (a topic or queue policy, an IAM policy

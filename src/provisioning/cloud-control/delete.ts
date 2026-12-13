@@ -483,16 +483,19 @@ export async function deleteInIdLogScope(
   const protectionEntry =
     context?.removeProtection === true ? ccProtectionProperty(resourceType) : undefined;
 
+  const swept = await this.unsubscribeBeforeCcTopicDelete(resourceType, logicalId, physicalId, properties, context); // prettier-ignore
   if (!isProtectedEc2Instance && protectionEntry === undefined) {
-    return this.deleteThroughCloudControl(
-      logicalId,
-      physicalId,
-      resourceType,
-      context,
-      indeterminateGuard,
-      undefined,
-      undefined,
-      properties
+    return swept(
+      this.deleteThroughCloudControl(
+        logicalId,
+        physicalId,
+        resourceType,
+        context,
+        indeterminateGuard,
+        undefined,
+        undefined,
+        properties
+      )
     );
   }
 

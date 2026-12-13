@@ -48,6 +48,7 @@ import {
   ec2ClientInCcRegion,
 } from './cloud-control/delete.js';
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
+import { unsubscribeBeforeCcTopicDelete } from './cloud-control/sns-topic-subscriptions.js';
 import {
   agentCoreClientIn,
   failCopiedTagReconcile,
@@ -430,6 +431,24 @@ export class CloudControlProvider implements ResourceProvider {
     physicalId: string
   ): Promise<ResourceProvider> {
     return sdkDeleteDelegateInCcRegion.call(this, resourceType, logicalId, physicalId);
+  }
+
+  /** go-to-k/cdkd#8229: see `unsubscribeBeforeCcTopicDelete`. */
+  unsubscribeBeforeCcTopicDelete(
+    resourceType: string,
+    logicalId: string,
+    physicalId: string,
+    properties: Record<string, unknown> | undefined,
+    context: DeleteContext | undefined
+  ): Promise<<T>(deleted: Promise<T>) => Promise<T>> {
+    return unsubscribeBeforeCcTopicDelete.call(
+      this,
+      resourceType,
+      logicalId,
+      physicalId,
+      properties,
+      context
+    );
   }
 
   ec2ClientInCcRegion(
