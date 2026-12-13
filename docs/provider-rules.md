@@ -1793,8 +1793,9 @@ It fails when the combined removal lacks a request member the solo removal
 sends, minus the other member's own values, and lacks a reset either
 removal sends alone. Requests are compared one by one, and a serialized JSON
 document member by member. A member riding a call the other removal never
-makes, the other member's own list entry or own value, and a kept member
-re-shaped are derived, not flagged. A member whose removal sends
+makes, the other member's own empty value, and a kept member re-shaped are
+derived, not flagged; the other member's own list entry (a patch re-asserted
+under a new key) is a row. A member whose removal sends
 only what any nearby change sends (a whole request relying on omission),
 and never sends its own member while omitted, is paired within its own
 struct only. The pairs it

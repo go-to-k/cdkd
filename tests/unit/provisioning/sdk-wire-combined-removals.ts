@@ -1069,6 +1069,19 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::S3::Bucket': {
+    'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Key"] "ank"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Value"] "anv"',
+      ],
+    },
+    'AnalyticsConfigurations.*.TagFilters+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept Prefix, sent outside And once the removed TagFilters leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Prefix"] "ap/"',
+      ],
+    },
     'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.Destination.Format': {
       evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
       skips: [

@@ -1484,11 +1484,12 @@ async function combinedRemovalsOf(
     const wireNames = [
       String(b[b.length - 1]),
       ...(c.renames?.members?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
-      // A struct B's children sit under on the wire (`containers`).
-      ...(c.renames?.containers?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
     ].map(memberKey);
+    // A registered container rename (which may name the carrying command
+    // rather than a member) keeps every pair too.
     const sendsB =
       Object.hasOwn(c.renames?.transformed ?? {}, bLabel) ||
+      Object.hasOwn(c.renames?.containers ?? {}, bLabel) ||
       wireNames.some((n) => sendsMemberNamed(inputsOfOutcome(soloRemoved.outcome), n));
     const ownStructOnly =
       !sendsB &&
