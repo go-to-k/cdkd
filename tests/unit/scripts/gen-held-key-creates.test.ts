@@ -674,7 +674,7 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
       'src/provisioning/providers/helper-default.ts',
       `import { SetZCommand } from '@aws-sdk/client-z';\nimport arrow from './arrow-default.js';\nexport default class Helper { go() { return [new SetZCommand({}), arrow()]; } }`
     );
-    write('src/provisioning/providers/arrow-default.ts', `import { PutArrowCommand } from '@aws-sdk/client-z';\nexport default () => new PutArrowCommand({});`);
+    write('src/provisioning/providers/arrow-default.ts', `import { PutArrowCommand } from '@aws-sdk/client-z';\nexport default (() => new PutArrowCommand({}));`);
     write(
       'src/provisioning/providers/p.ts',
       [
