@@ -223,7 +223,7 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:111-118); P stays
+          when it has one (replay-observed-refresh.ts:112-119); P stays
           unsettled only if declared and not shown (replay-revert.ts:820).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
@@ -385,7 +385,7 @@ Revert(prev, failedDecl, u, cur) ==
       after == IF sent THEN x[1] ELSE cur
       uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:118: re-read only a record that has a snapshot
+       \* replay-observed-refresh.ts:119: re-read only a record that has a snapshot
        Rec(prev.decl, IF prev.obs # None THEN after ELSE None, uns)>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
