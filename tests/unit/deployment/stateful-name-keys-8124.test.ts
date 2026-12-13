@@ -65,6 +65,20 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
   'AWS::IoTAnalytics::Datastore': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
   'AWS::Lightsail::Database':
     'not measured: creating a throwaway database needs the maintainer\'s approval (refused 2026-12-12)',
+  'AWS::Lightsail::DatabaseSnapshot':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Lightsail::Disk':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Lightsail::DiskSnapshot':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Lightsail::InstanceSnapshot':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Location::Tracker':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Omics::AnnotationStore':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+  'AWS::Omics::VariantStore':
+    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
   'AWS::Timestream::Database':
     'unmeasurable 2026-12-12: "Only existing Timestream for LiveAnalytics customers can access the service."',
 };
