@@ -170,10 +170,10 @@ nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
-# resource-side: sweep by the CdkdBughunt${RUN} naming + scenario orphans
-# (Lambdas, tables, buckets, roles, logs, SSM), and (A/B stacks too) by
+# resource-side: sweep the CdkdBughunt${RUN} naming + scenario orphans
+# (Lambdas, tables, buckets, roles, logs, SSM), and (A/B too) by
 # family for a failed create's handler-named remnant (#8063) and what ANOTHER
-# service made for it (Logs integration's OpenSearch, #8232)
+# service made for the stack (Logs integration OpenSearch, #8232)
 .claude/skills/hunt-bugs/bughunt-track.sh verify   # asserts each tracked stack's state.json is gone
 .claude/skills/hunt-bugs/bughunt-track.sh clear    # only after orphan-zero
 ```
