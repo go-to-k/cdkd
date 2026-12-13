@@ -98,6 +98,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
     eventBridge: { send: mockEventBridgeSend },
     // go-to-k/cdkd#5264: a BodyS3Location definition is read with GetObject.
     s3: { send: mockS3Send },
+    // go-to-k/cdkd#8229: an SNS topic's delete lists its subscriptions first;
+    // these cases use a topic as an ordinary type, with none.
+    sns: {
+      send: vi.fn(() => Promise.resolve({ Subscriptions: [] })),
+      config: { region: mockCloudControlConfigRegion },
+    },
   }),
 }));
 

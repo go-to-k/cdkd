@@ -163,7 +163,7 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
     } as unknown as ResourceProvider;
   });
 
-  function makeEngine(noRollback: boolean): InstanceType<typeof DeployEngine> {
+  function makeEngine(noRollback: boolean, forceStatefulRecreation = false): InstanceType<typeof DeployEngine> {
     const registry = {
       getProvider: vi.fn().mockReturnValue(provider),
       getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' as const }),
@@ -189,7 +189,7 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
       } as unknown as never,
       {} as unknown as never,
       registry as unknown as never,
-      { concurrency: 4, noRollback } as never,
+      { concurrency: 4, noRollback, forceStatefulRecreation } as never,
       'us-east-1'
     );
     // The engine's journal writes go through the wrapped
@@ -203,11 +203,18 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
     opts: { noRollback?: boolean; updateReplacePolicy?: string; engine?: DeployEngine } = {}
   ): Promise<{ completedOperations: CompletedOperation[]; state: StackState }> {
     const engine = opts.engine ?? makeEngine(opts.noRollback ?? true);
+    // An IAM policy cannot reach a transient snapshot failure: its policy
+    // is refused before create (#8236). Use a supported route for that case.
+    const snapshot = opts.updateReplacePolicy === 'Snapshot';
+    const type = snapshot ? 'AWS::RDS::DBInstance' : REVISION;
+    const oldProps = snapshot ? { AvailabilityZone: 'us-east-1a' } : { FunctionName: 'todo-api', Code: 'v1' };
+    const newProps = snapshot ? { AvailabilityZone: 'us-east-1b' } : { FunctionName: 'todo-api', Code: 'v2' };
+    const path = snapshot ? 'AvailabilityZone' : 'Code';
     const template = {
       Resources: {
         Revision: {
-          Type: REVISION,
-          Properties: { FunctionName: 'todo-api', Code: 'v2' },
+          Type: type,
+          Properties: newProps,
           ...(opts.updateReplacePolicy !== undefined && {
             UpdateReplacePolicy: opts.updateReplacePolicy,
           }),
@@ -232,7 +239,7 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
       stackName: 'MyStack',
       region: 'us-east-1',
       resources: {
-        Revision: record('rev-old', REVISION, { FunctionName: 'todo-api', Code: 'v1' }),
+        Revision: record('rev-old', type, oldProps),
         Endpoint: record('prod', ENDPOINT, { FunctionName: 'todo-api', RevisionId: 'rev-old' }),
       },
       outputs: {},
@@ -244,10 +251,10 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
         {
           logicalId: 'Revision',
           changeType: 'UPDATE',
-          resourceType: REVISION,
-          currentProperties: { FunctionName: 'todo-api', Code: 'v1' },
-          desiredProperties: { FunctionName: 'todo-api', Code: 'v2' },
-          propertyChanges: [{ path: 'Code', oldValue: 'v1', newValue: 'v2', requiresReplacement: true }],
+          resourceType: type,
+          currentProperties: oldProps,
+          desiredProperties: newProps,
+          propertyChanges: [{ path, oldValue: oldProps[path], newValue: newProps[path], requiresReplacement: true }],
         } as unknown as ResourceChange,
       ],
       [
@@ -457,7 +464,7 @@ describe('a replacement whose old-resource delete is unconfirmed (#2631)', () =>
 
   it('marks the op kept when a failed final snapshot blocks the delete', async () => {
     endpointRevision = 'none';
-    const engine = makeEngine(true);
+    const engine = makeEngine(true, true);
     vi.mocked(prepareCreateFirstFinalSnapshot).mockImplementation(async () => {
       throw new Error('SnapshotQuotaExceeded');
     });

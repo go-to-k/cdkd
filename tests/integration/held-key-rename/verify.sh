@@ -18,7 +18,9 @@
 #      assert the B records' settings are what AWS holds, and that AssocB
 #      records the association id the rollback's replace minted
 #      (go-to-k/cdkd#7395).
-#   4. Destroy; assert everything and the state file are gone.
+#   4. Keep AssocB and switch its ACL from Y to X (#8236).
+#   5. Switch back with a failing dependent. Manual rollback restores X.
+#   6. Destroy and assert everything and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -256,8 +258,31 @@ assert_state_ids "phase 3" "AddB AssocB DetB EicB"
 assert_live "phase 3" 2 Asia/Tokyo "${ACL_Y}"
 assert_recorded_assoc_live "phase 3" AssocB "${ACL_Y}"
 
-# --- Phase 4: destroy ---------------------------------------------------
-echo "==> Phase 4: destroy"
+# #8236: after rollback the id AWS minted is this UPDATE's own holder.
+# A rename reads a settled sibling and cannot exercise that path.
+echo "==> Phase 4: replace AssocB on the same subnet, keeping its logical id"
+CDKD_TEST_UPDATE=rename,move node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_state_ids "phase 4" "AddB AssocB DetB EicB"
+assert_live "phase 4" 2 Asia/Tokyo "${ACL_X}"
+assert_recorded_assoc_live "phase 4" AssocB "${ACL_X}"
+
+# --- Phase 5: undo a same-id replacement from the journal ----------------
+echo "==> Phase 5: fail after switching AssocB to Y, then roll back to X"
+if out="$(CDKD_TEST_UPDATE=rename,fail node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1)"; then
+  echo "FAIL: phase 5: deploy with the failing queue succeeded" >&2; exit 1
+fi
+echo "${out}"
+grep -q 'FailingQueue' <<<"${out}" || { echo "FAIL: phase 5: did not reach the queue" >&2; exit 1; }
+assert_recorded_assoc_live "phase 5 before rollback" AssocB "${ACL_Y}"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_state_ids "phase 5" "AddB AssocB DetB EicB"
+assert_live "phase 5" 2 Asia/Tokyo "${ACL_X}"
+assert_recorded_assoc_live "phase 5 after rollback" AssocB "${ACL_X}"
+
+# --- Phase 6: destroy ---------------------------------------------------
+echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "function ${FN} still exists after destroy" aws lambda get-function --function-name "${FN}" --region "${REGION}"
@@ -273,4 +298,4 @@ fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    function, role, detector, user, group, subnet, ACLs and cdkd state removed"
 
-echo "[verify] PASS — held-key create rename (#7372), all 4 phases passed"
+echo "[verify] PASS — held-key create rename (#7372, #8236), all 6 phases passed"

@@ -37,39 +37,39 @@ import { takenFnIfArms } from './recreate-target-readers.js';
  * copy. A parent named by a literal string (no `Ref` / `Fn::GetAtt` /
  * `Fn::Sub`) is not detected.
  *
- * Each entry is either stated by the service's own documentation or follows
- * from the child having no existence apart from the parent:
+ * Every entry carries the MEASUREMENT behind it (go-to-k/cdkd#8229): a
+ * delete of the parent re-created at once under the same name, on real AWS,
+ * then a read for the child. A documentation quote is not enough: the SNS API
+ * reference says `DeleteTopic` "deletes a topic and all its subscriptions",
+ * yet the subscription stayed live and delivered to the re-created topic.
+ * `tests/unit/deployment/child-of-recreated-parent-provenance.test.ts`
+ * refuses an entry without one. The verdicts:
  *
- * - Lambda `Version` / `Alias`: `DeleteFunction` deletes "all versions and
- *   aliases" (Lambda API reference).
- * - Lambda `Permission`: a statement of the resource-based policy attached to
- *   the function, or to an alias or version of it (deleted with the function);
- *   `EventInvokeConfig`: the function's asynchronous invocation
- *   configuration, addressed by the function name.
- * - SNS `Subscription`: `DeleteTopic` "deletes a topic and all its
- *   subscriptions" (SNS API reference); `TopicPolicy`: the topic's `Policy`
- *   attribute.
- * - SNS `TopicInlinePolicy` ("associates one Amazon SNS topic with one
- *   policy", CloudFormation reference) and SQS `QueueInlinePolicy`: the one
- *   topic's or queue's `Policy` attribute.
- * - SQS `QueuePolicy`: the queue's `Policy` attribute (`SetQueueAttributes`).
- * - S3 `BucketPolicy`: the bucket's `policy` subresource.
- * - CloudWatch Logs `MetricFilter` / `SubscriptionFilter` / `LogStream`:
- *   identified by their name AND the log group they belong to;
- *   `DeleteLogGroup` deletes "all the archived log events associated with the
- *   log group" (CloudWatch Logs API reference).
- * - IAM `RolePolicy` / `UserPolicy` / `GroupPolicy`, and `Policy` through its
- *   `Roles` / `Users` / `Groups`:
- *   inline policies, which `DeleteRole` / `DeleteUser` / `DeleteGroup`
- *   require removing first (IAM API reference), so cdkd's role, user and
- *   group providers delete them before the principal.
- * - Application Auto Scaling `ScalingPolicy` through `ScalingTargetId`:
- *   "Deregistering a scalable target deletes the scaling policies and the
- *   scheduled actions that are associated with it" (Application Auto Scaling
- *   API reference), and the target's id is its
- *   `ResourceId|ScalableDimension|ServiceNamespace`, which a re-create keeps
- *   (go-to-k/cdkd#4706). Its scheduled actions are inline properties of the
- *   target, so they come back with it.
+ * - `deleted-by-aws`: the parent's delete removes it.
+ *   - Lambda `Version` / `Alias` / `Permission` (on the function, an alias or
+ *     a version): gone after `DeleteFunction`, also once the alias is
+ *     re-created.
+ *   - SNS `TopicPolicy` / `TopicInlinePolicy`: the re-created topic has the
+ *     default policy.
+ *   - SQS `QueuePolicy` / `QueueInlinePolicy`: the queue re-created once SQS
+ *     allows the name again (60 s) has no policy.
+ *   - S3 `BucketPolicy`: the re-created bucket has none.
+ *   - CloudWatch Logs `LogStream` / `MetricFilter` / `SubscriptionFilter`:
+ *     none on the re-created log group.
+ *   - Application Auto Scaling `ScalingPolicy` through `ScalingTargetId`: none
+ *     (nor its target-tracking alarms) once the target is registered again;
+ *     the target's id is its `ResourceId|ScalableDimension|ServiceNamespace`,
+ *     which a re-create keeps (go-to-k/cdkd#4706).
+ * - `removed-by-cdkd-delete`: AWS keeps it, or refuses the delete over it,
+ *   so cdkd's delete of the parent removes it first, on every route.
+ *   - SNS `Subscription`: `DeleteTopic` leaves it listed, readable and
+ *     delivering for minutes, to a topic re-created under the name too, so
+ *     the topic delete unsubscribes each one first
+ *     (`sns-topic/unsubscribe-before-delete.ts`).
+ *   - IAM `RolePolicy` / `UserPolicy` / `GroupPolicy`, and `Policy` through
+ *     its `Roles` / `Users` / `Groups`: `DeleteRole` / `DeleteUser` /
+ *     `DeleteGroup` refuse a principal with one (`DeleteConflict`), so the
+ *     role, user and group deletes remove them first.
  *
  * `mode: 'reattach'` (go-to-k/cdkd#4461): the child SURVIVES its parent, and
  * only its attachment to the parent is lost, because IAM refuses to delete a
@@ -86,7 +86,15 @@ import { takenFnIfArms } from './recreate-target-readers.js';
  *   A `UserToGroupAddition` whose `GroupName` names the re-created group lost
  *   every member it added, so its whole recorded `Users` is dropped.
  *
+ * Each `reattach` entry is measured `survives-detached`: the re-created
+ * principal has no attachment, while the managed policy, instance profile or
+ * user is still there.
+ *
  * Deliberately NOT listed:
+ * - Lambda `EventInvokeConfig` (go-to-k/cdkd#8229): measured, it SURVIVES
+ *   `DeleteFunction` (readable with the function gone, and on the function
+ *   re-created under the name, an alias's and a version's config too), so the
+ *   unchanged config stays in place and the deploy leaves it alone.
  * - Lambda `EventSourceMapping`: `DeleteFunction` does not delete it (Lambda
  *   API reference: "use DeleteEventSourceMapping").
  * - Lambda `Url`: deleted ASYNCHRONOUSLY with the function, and the Lambda
@@ -94,6 +102,14 @@ import { takenFnIfArms } from './recreate-target-readers.js';
  *   inherit the old URL instead, so a re-create can collide.
  */
 interface ChildEntry {
+  /**
+   * go-to-k/cdkd#8229: the live same-name delete-then-re-create probe this
+   * entry rests on, and what it showed (see the verdicts above).
+   */
+  readonly measured: {
+    readonly issue: `go-to-k/cdkd#${number}`;
+    readonly verdict: 'deleted-by-aws' | 'removed-by-cdkd-delete' | 'survives-detached';
+  };
   readonly properties: readonly string[];
   readonly parentTypes: readonly string[];
   /**
@@ -122,59 +138,122 @@ const IAM_GROUP = 'AWS::IAM::Group';
 const IAM_PRINCIPAL_TYPES = [IAM_ROLE, IAM_USER, IAM_GROUP];
 const IAM_PRINCIPAL_LISTS = { Roles: [IAM_ROLE], Users: [IAM_USER], Groups: [IAM_GROUP] };
 
+/** The probes of go-to-k/cdkd#8229, one per verdict. */
+const AWS_DELETES = { issue: 'go-to-k/cdkd#8229', verdict: 'deleted-by-aws' } as const;
+const CDKD_DELETES = { issue: 'go-to-k/cdkd#8229', verdict: 'removed-by-cdkd-delete' } as const;
+const DETACHED = { issue: 'go-to-k/cdkd#8229', verdict: 'survives-detached' } as const;
+
 const CHILD_STORED_IN_PARENT: Readonly<Record<string, ChildEntry>> = {
   'AWS::Lambda::Permission': {
+    measured: AWS_DELETES,
     properties: ['FunctionName'],
     parentTypes: [LAMBDA_FUNCTION, 'AWS::Lambda::Alias', 'AWS::Lambda::Version'],
   },
-  'AWS::Lambda::EventInvokeConfig': {
+  'AWS::Lambda::Version': {
+    measured: AWS_DELETES,
     properties: ['FunctionName'],
     parentTypes: [LAMBDA_FUNCTION],
   },
-  'AWS::Lambda::Version': { properties: ['FunctionName'], parentTypes: [LAMBDA_FUNCTION] },
-  'AWS::Lambda::Alias': { properties: ['FunctionName'], parentTypes: [LAMBDA_FUNCTION] },
-  'AWS::SNS::Subscription': { properties: ['TopicArn'], parentTypes: ['AWS::SNS::Topic'] },
-  'AWS::SNS::TopicInlinePolicy': { properties: ['TopicArn'], parentTypes: ['AWS::SNS::Topic'] },
-  'AWS::SQS::QueueInlinePolicy': { properties: ['Queue'], parentTypes: ['AWS::SQS::Queue'] },
-  'AWS::Logs::LogStream': { properties: ['LogGroupName'], parentTypes: ['AWS::Logs::LogGroup'] },
+  'AWS::Lambda::Alias': {
+    measured: AWS_DELETES,
+    properties: ['FunctionName'],
+    parentTypes: [LAMBDA_FUNCTION],
+  },
+  'AWS::SNS::Subscription': {
+    measured: CDKD_DELETES,
+    properties: ['TopicArn'],
+    parentTypes: ['AWS::SNS::Topic'],
+  },
+  'AWS::SNS::TopicInlinePolicy': {
+    measured: AWS_DELETES,
+    properties: ['TopicArn'],
+    parentTypes: ['AWS::SNS::Topic'],
+  },
+  'AWS::SQS::QueueInlinePolicy': {
+    measured: AWS_DELETES,
+    properties: ['Queue'],
+    parentTypes: ['AWS::SQS::Queue'],
+  },
+  'AWS::Logs::LogStream': {
+    measured: AWS_DELETES,
+    properties: ['LogGroupName'],
+    parentTypes: ['AWS::Logs::LogGroup'],
+  },
   'AWS::SNS::TopicPolicy': {
+    measured: AWS_DELETES,
     properties: ['Topics'],
     parentTypes: ['AWS::SNS::Topic'],
     mode: 'reput',
   },
   'AWS::SQS::QueuePolicy': {
+    measured: AWS_DELETES,
     properties: ['Queues'],
     parentTypes: ['AWS::SQS::Queue'],
     mode: 'reput',
   },
-  'AWS::S3::BucketPolicy': { properties: ['Bucket'], parentTypes: ['AWS::S3::Bucket'] },
-  'AWS::Logs::MetricFilter': { properties: ['LogGroupName'], parentTypes: ['AWS::Logs::LogGroup'] },
-  'AWS::Logs::SubscriptionFilter': {
+  'AWS::S3::BucketPolicy': {
+    measured: AWS_DELETES,
+    properties: ['Bucket'],
+    parentTypes: ['AWS::S3::Bucket'],
+  },
+  'AWS::Logs::MetricFilter': {
+    measured: AWS_DELETES,
     properties: ['LogGroupName'],
     parentTypes: ['AWS::Logs::LogGroup'],
   },
-  'AWS::IAM::RolePolicy': { properties: ['RoleName'], parentTypes: ['AWS::IAM::Role'] },
-  'AWS::IAM::UserPolicy': { properties: ['UserName'], parentTypes: [IAM_USER] },
-  'AWS::IAM::GroupPolicy': { properties: ['GroupName'], parentTypes: [IAM_GROUP] },
+  'AWS::Logs::SubscriptionFilter': {
+    measured: AWS_DELETES,
+    properties: ['LogGroupName'],
+    parentTypes: ['AWS::Logs::LogGroup'],
+  },
+  'AWS::IAM::RolePolicy': {
+    measured: CDKD_DELETES,
+    properties: ['RoleName'],
+    parentTypes: ['AWS::IAM::Role'],
+  },
+  'AWS::IAM::UserPolicy': {
+    measured: CDKD_DELETES,
+    properties: ['UserName'],
+    parentTypes: [IAM_USER],
+  },
+  'AWS::IAM::GroupPolicy': {
+    measured: CDKD_DELETES,
+    properties: ['GroupName'],
+    parentTypes: [IAM_GROUP],
+  },
   'AWS::ApplicationAutoScaling::ScalingPolicy': {
+    measured: AWS_DELETES,
     properties: ['ScalingTargetId'],
     parentTypes: ['AWS::ApplicationAutoScaling::ScalableTarget'],
   },
   'AWS::IAM::Policy': {
+    measured: CDKD_DELETES,
     properties: ['Roles', 'Users', 'Groups'],
     parentTypes: IAM_PRINCIPAL_TYPES,
     byProperty: IAM_PRINCIPAL_LISTS,
     mode: 'reput',
   },
   'AWS::IAM::ManagedPolicy': {
+    measured: DETACHED,
     properties: ['Roles', 'Users', 'Groups'],
     parentTypes: IAM_PRINCIPAL_TYPES,
     byProperty: IAM_PRINCIPAL_LISTS,
     mode: 'reattach',
   },
-  'AWS::IAM::InstanceProfile': { properties: ['Roles'], parentTypes: [IAM_ROLE], mode: 'reattach' },
-  'AWS::IAM::User': { properties: ['Groups'], parentTypes: [IAM_GROUP], mode: 'reattach' },
+  'AWS::IAM::InstanceProfile': {
+    measured: DETACHED,
+    properties: ['Roles'],
+    parentTypes: [IAM_ROLE],
+    mode: 'reattach',
+  },
+  'AWS::IAM::User': {
+    measured: DETACHED,
+    properties: ['Groups'],
+    parentTypes: [IAM_GROUP],
+    mode: 'reattach',
+  },
   'AWS::IAM::UserToGroupAddition': {
+    measured: DETACHED,
     properties: ['GroupName', 'Users'],
     parentTypes: [IAM_GROUP, IAM_USER],
     byProperty: { GroupName: [IAM_GROUP], Users: [IAM_USER] },
@@ -182,6 +261,28 @@ const CHILD_STORED_IN_PARENT: Readonly<Record<string, ChildEntry>> = {
     clears: { GroupName: 'Users' },
   },
 };
+
+/**
+ * go-to-k/cdkd#8229: each child type's measured verdict and mode, for the
+ * test that refuses an entry without a measurement.
+ */
+export function childEntryProvenance(): ReadonlyArray<{
+  childType: string;
+  issue: string;
+  verdict: ChildEntry['measured']['verdict'];
+  mode: 'recreate' | 'reput' | 'reattach';
+  parentTypes: readonly string[];
+}> {
+  return Object.entries(CHILD_STORED_IN_PARENT)
+    .map(([childType, entry]) => ({
+      childType,
+      issue: entry.measured.issue,
+      verdict: entry.measured.verdict,
+      mode: entry.mode ?? ('recreate' as const),
+      parentTypes: entry.parentTypes,
+    }))
+    .sort((a, b) => a.childType.localeCompare(b.childType));
+}
 
 /** The parent types `property` of `entry` may name. */
 function typesFor(entry: ChildEntry, property: string): readonly string[] {

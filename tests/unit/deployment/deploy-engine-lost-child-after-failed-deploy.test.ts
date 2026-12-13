@@ -753,10 +753,9 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
     expect(warned.some((line) => line.includes('whose update sends no change'))).toBe(false);
   });
 
-  // The real predicates decide these two: `AWS::IAM::Policy` has no Cloud
-  // Control handlers (`hasNoCloudControlHandlers`), `AWS::Lambda::EventInvokeConfig`
-  // is 'cc-broken' (`ccBrokenReason`), and both are SDK-recorded, so no
-  // --recreate-via-* flag is accepted for them.
+  // The real predicate decides this one: `AWS::IAM::Policy` has no Cloud
+  // Control handlers (`hasNoCloudControlHandlers`) and is SDK-recorded, so no
+  // --recreate-via-* flag is accepted for it.
   it('forgets an SDK IAM policy whose re-put threw: no recovery flag would be accepted', async () => {
     const policyProps = { PolicyName: 'deny-all', Roles: ['fixed-role'], PolicyDocument: { Statement: [] } };
     const state: StackState = {
@@ -817,7 +816,10 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
     ).toBe(true);
   });
 
-  it('forgets an SDK EventInvokeConfig whose re-create threw: its type is cc-broken', async () => {
+  it('keeps an SDK EventInvokeConfig of the recreated function: it survives DeleteFunction (go-to-k/cdkd#8229)', async () => {
+    // Measured: a function's event invoke config outlives DeleteFunction and
+    // applies to the function re-created under the name, so it is no lost
+    // child: never re-created, and a failed deploy keeps its record.
     const state = stateWithSibling();
     const eicProps = { FunctionName: 'my-fn', Qualifier: '$LATEST', MaximumRetryAttempts: 0 };
     state.resources['Eic'] = {
@@ -829,18 +831,8 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
       provisionedBy: 'sdk',
     } as ResourceState;
     stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
-    sdk.create.mockImplementation((logicalId: string) =>
-      logicalId === 'Eic'
-        ? Promise.reject(
-            Object.assign(new Error('Invalid destination'), {
-              name: 'InvalidParameterValueException',
-            })
-          )
-        : Promise.resolve({ physicalId: `${logicalId}-new`, attributes: {} })
-    );
+    sibFails();
     const t = failingTemplate();
-    delete t.Resources['Sib'];
-    delete t.Resources['Perm']!.DependsOn;
     t.Resources['Eic'] = {
       Type: 'AWS::Lambda::EventInvokeConfig',
       Properties: { ...eicProps, FunctionName: { Ref: 'Fn' } },
@@ -848,11 +840,10 @@ describe('DeployEngine - a failed deploy forgets the children it never restored 
 
     await expect(makeEngine({ noRollback: true }).deploy(STACK, t)).rejects.toThrow();
 
-    expect(callsFor(sdk.create, 'Eic').length).toBeGreaterThan(0);
-    expect(Object.hasOwn(lastSaved().resources, 'Eic')).toBe(false);
-    const warned = (getLogger().warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
-    expect(warned.some((line) => line.includes('--recreate-via-cc-api Eic'))).toBe(false);
+    expect(callsFor(sdk.create, 'Eic')).toHaveLength(0);
+    expect(lastSaved().resources['Eic']?.physicalId).toBe('my-fn|$LATEST');
   });
+
   it('forgets a Cloud Control-only metric filter whose re-create threw: no SDK provider takes the flag', async () => {
     // A metric filter has no SDK provider, so it is always recorded on Cloud
     // Control and --recreate-via-sdk-provider is refused for it.

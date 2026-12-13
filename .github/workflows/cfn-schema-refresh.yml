@@ -556,6 +556,7 @@ jobs:
             tests/fixtures/cfn-docs-updates-not-supported.json \
             src/provisioning/ \
             src/analyzer/replacement-rules/ \
+            scripts/cc-update-unmeasured-baseline.txt \
             docs/
           git status --porcelain
 
