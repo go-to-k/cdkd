@@ -1484,6 +1484,9 @@ async function combinedRemovalsOf(
     const wireNames = [
       String(b[b.length - 1]),
       ...(c.renames?.members?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
+      // The member B's children sit under on the wire (`containers`), for
+      // the derived verdicts' "under B" checks.
+      ...(c.renames?.containers?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
     ].map(memberKey);
     // A registered container rename (which may name the carrying command
     // rather than a member) keeps every pair too.
