@@ -14,8 +14,9 @@
  *   export refuses the type with the "composite primary identifier" error; a
  *   splitter whose type turned single-member would be skipped, and the single-key
  *   path would send the whole joined physical id as the identifier. Each
- *   splitter's output, on a sample physical id, must be the registry's members
- *   in the registry's order with the values the sample carries.
+ *   splitter's output, on a sample physical id, must be the identifier the
+ *   sample expects; each expected identifier is written with the registry's
+ *   members in the registry's order, so a registry change to either fails.
  * - `PRIMARY_IDENTIFIER_FALLBACK` (used when `DescribeType` fails): each row is
  *   the registry's one identifier member, and the committed snapshot's where it
  *   has the type, so the fallback builds the identifier the success path builds.
@@ -32,6 +33,7 @@ import {
 import {
   cfnRefusesImportDespiteRegistry,
   MEASURED_WITHOUT_READ_HANDLER,
+  physicalIdIsNotImportIdentifier,
 } from '../../../src/cli/commands/export/type-schema.js';
 import { IMPORT_UNSUPPORTED_RECREATABLE_TYPES } from '../../../src/cli/commands/export/plan-types.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
@@ -79,6 +81,7 @@ function mechanicalVerdict(type: string): string | undefined {
   if (cfnRefusesImportDespiteRegistry(type) !== undefined) return 'CloudFormation refuses its IMPORT';
   if (IMPORT_UNSUPPORTED_RECREATABLE_TYPES.has(type)) return 'export re-creates it, never imports';
   if (MEASURED_WITHOUT_READ_HANDLER.has(type)) return 'no read handler, so CloudFormation refuses its IMPORT';
+  if (physicalIdIsNotImportIdentifier(type) !== undefined) return 'export refuses it: its physical id is not the import identifier';
   return undefined;
 }
 

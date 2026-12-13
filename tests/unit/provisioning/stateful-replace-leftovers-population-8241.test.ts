@@ -23,17 +23,19 @@
  * `DeletionPolicy` / `UpdateReplacePolicy` of `Snapshot` (`final-snapshot.ts`),
  * the user's choice.
  */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   STATEFUL_REPLACE_LEFTOVERS,
   STATEFUL_TYPES,
 } from '../../../src/provisioning/stateful-types.js';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { DELETE_COMPANION_ROWS } from '../../../src/provisioning/cloud-control/delete-companions.js';
 
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const coverage = JSON.parse(
-  readFileSync(resolve(__dirname, '../../../docs/_generated/provider-coverage.json'), 'utf8')
+  readFileSync(resolve(REPO, 'docs/_generated/provider-coverage.json'), 'utf8')
 ) as { tier1: unknown[] };
 const SDK_TYPES = new Set(
   coverage.tier1.map((t) => (typeof t === 'string' ? t : (t as { type: string }).type))
