@@ -63,7 +63,10 @@ cd "$(dirname "$0")"
 STACK="CdkdLogsIntegrationCompanionsExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-INTEGRATION="cdkd-integ-logs-int"
+# Per run: cleanup deletes only an integration of THIS run's name, so it
+# never touches one it did not create.
+INTEGRATION="cdkd-integ-logs-int-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+export CDKD_TEST_INTEGRATION_NAME="${INTEGRATION}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK="$(mktemp -d)"
 
@@ -143,23 +146,23 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # An integration this fixture left: read what it names BEFORE deleting it.
+  # This run's integration (its name is this run's own): read what it names
+  # BEFORE deleting it, then delete what it named.
   if read_details "${WORK}/cleanup.json" 2>/dev/null; then
     aws logs delete-integration --integration-name "${INTEGRATION}" --force --region "${REGION}" >/dev/null 2>&1
     sweep_survivors "${WORK}/cleanup.json"
   fi
   for f in "${WORK}"/phase*.json; do [ -f "${f}" ] && sweep_survivors "${f}"; done
-  for role in $(aws iam list-roles --query "Roles[?starts_with(RoleName,'${STACK}-')].RoleName" --output text 2>/dev/null); do
-    case "${role}" in
-      CdkdLogsIntegrationCompanionsExample-?*)
-        for p in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text 2>/dev/null); do
-          aws iam delete-role-policy --role-name "${role}" --policy-name "${p}" >/dev/null 2>&1
-        done
-        aws iam delete-role --role-name "${role}" >/dev/null 2>&1
-        ;;
-      *) echo "    WARN: teardown sweep refused a role outside ${STACK}-*: '${role:-<empty>}'" >&2 ;;
-    esac
-  done
+  # The role this run deployed, as its state recorded it.
+  role="$(cat "${WORK}/role" 2>/dev/null)"
+  case "${role}" in
+    ?*)
+      for p in $(aws iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text 2>/dev/null); do
+        aws iam delete-role-policy --role-name "${role}" --policy-name "${p}" >/dev/null 2>&1
+      done
+      aws iam delete-role --role-name "${role}" >/dev/null 2>&1
+      ;;
+  esac
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -203,6 +206,16 @@ assert_survivors_exist() { # usage: assert_survivors_exist <details file> <label
   [ "${n}" = "1" ] || { echo "FAIL: $2: collection ${cid} is gone (cdkd must leave it, as CloudFormation does)" >&2; exit 1; }
   aws opensearchserverless get-security-policy --type encryption --name "$(field "${f}" 'encryptionPolicy.policyName')" \
     --region "${REGION}" >/dev/null || { echo "FAIL: $2: the encryption policy is gone" >&2; exit 1; }
+  aws opensearchserverless get-security-policy --type network --name "$(field "${f}" 'networkPolicy.policyName')" \
+    --region "${REGION}" >/dev/null || { echo "FAIL: $2: the network policy is gone" >&2; exit 1; }
+  aws opensearchserverless get-access-policy --type data --name "$(field "${f}" 'accessPolicy.policyName')" \
+    --region "${REGION}" >/dev/null || { echo "FAIL: $2: the data access policy is gone" >&2; exit 1; }
+  n="$(aws opensearchserverless batch-get-lifecycle-policy --region "${REGION}" \
+    --identifiers "type=retention,name=$(field "${f}" 'lifecyclePolicy.policyName')" \
+    --query 'length(lifecyclePolicyDetails)' --output text)" || return 1
+  [ "${n}" = "1" ] || { echo "FAIL: $2: the lifecycle policy is gone" >&2; exit 1; }
+  aws opensearch get-direct-query-data-source --data-source-name "$(field "${f}" 'dataSource.dataSourceName')" \
+    --region "${REGION}" >/dev/null || { echo "FAIL: $2: the data source is gone" >&2; exit 1; }
 }
 
 # The warning names every survivor with its exact command.
@@ -251,6 +264,7 @@ run_printed() { # usage: run_printed <details file> <log file>
 echo "==> Phase 1: deploy the integration"
 env -u CDKD_TEST_REMOVE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval never
 wait_active
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.DataSourceRole4B8362A3.physicalId // empty' >"${WORK}/role"
 read_details "${WORK}/phase1.json"
 [ -n "$(collection_id "${WORK}/phase1.json")" ] || { cat "${WORK}/phase1.json"; echo "FAIL: premise: GetIntegration names no collection" >&2; exit 1; }
 echo "    OK: ACTIVE, collection $(collection_id "${WORK}/phase1.json")"
@@ -263,11 +277,14 @@ assert_gone "integration ${INTEGRATION} remains after the removal deploy" \
 assert_survivors_exist "${WORK}/phase1.json" "removal"
 assert_warned "${WORK}/phase1.json" "${WORK}/phase2.log" "removal"
 run_printed "${WORK}/phase1.json" "${WORK}/phase2.log"
+grep -qF "delete-application" "${WORK}/phase2.log" \
+  && { cat "${WORK}/phase2.log"; echo "FAIL: the warning printed a delete for the shared OpenSearch application" >&2; exit 1; }
 echo "    OK: the removal deploy named each survivor; its printed commands deleted them"
 
 echo "==> Phase 3: deploy the integration again"
 env -u CDKD_TEST_REMOVE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval never
 wait_active
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.DataSourceRole4B8362A3.physicalId // empty' >"${WORK}/role"
 read_details "${WORK}/phase3.json"
 echo "    OK: ACTIVE, collection $(collection_id "${WORK}/phase3.json")"
 
@@ -279,6 +296,8 @@ assert_gone "integration ${INTEGRATION} remains after destroy" \
 assert_survivors_exist "${WORK}/phase3.json" "destroy"
 assert_warned "${WORK}/phase3.json" "${WORK}/phase4.log" "destroy"
 run_printed "${WORK}/phase3.json" "${WORK}/phase4.log"
+grep -qF "delete-application" "${WORK}/phase4.log" \
+  && { cat "${WORK}/phase4.log"; echo "FAIL: the warning printed a delete for the shared OpenSearch application" >&2; exit 1; }
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroy named each survivor; its printed commands deleted them; state gone"
 

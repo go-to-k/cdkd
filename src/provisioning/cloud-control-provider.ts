@@ -50,8 +50,10 @@ import {
 import { sdkDeleteDelegateInCcRegion } from './cloud-control/sdk-delete-delegate.js';
 import {
   captureDeleteCompanions,
+  DELETE_COMPANION_ROWS,
   defaultDeleteCompanionDeps,
   reportDeleteCompanions,
+  type CompanionCapture,
 } from './cloud-control/delete-companions.js';
 import { REMNANT_COMPANION_READERS } from './cloud-control/remnant-companions.js';
 import {
@@ -387,41 +389,14 @@ export class CloudControlProvider implements ResourceProvider {
     );
   }
 
-  async delete(
+  delete(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
-    // go-to-k/cdkd#8232: what the service created for the resource, read
-    // before the delete erases the link and named after it succeeds. Every
-    // delete path (destroy, removal, replacement, rollback) comes through
-    // here; an unlisted type makes no call. The failed-CREATE remnant's own
-    // sweep removes what its type's remnant row names, so none is reported.
-    const companions =
-      context?.remnantOfFailedCreate === true && REMNANT_COMPANION_READERS[resourceType]
-        ? undefined
-        : await captureDeleteCompanions(
-            resourceType,
-            physicalId,
-            logicalId,
-            properties,
-            () => defaultDeleteCompanionDeps(this.cloudControlClient),
-            this.logger
-          );
-    const result = await deleteImpl.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      context
-    );
-    if (companions !== undefined && !(result && result.outcome === 'skipped')) {
-      await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
-    }
-    return result;
+    return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
   deleteInIdLogScope(
@@ -434,7 +409,19 @@ export class CloudControlProvider implements ResourceProvider {
     return deleteInIdLogScope.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
-  deleteThroughCloudControl(
+  /**
+   * go-to-k/cdkd#8232: what the service created for the resource, read
+   * before the delete erases the link and named after it succeeds. Here,
+   * past every region, identity, protection and skip check, so a refused or
+   * skipped delete reads nothing; every delete path (destroy, removal,
+   * replacement, rollback) reaches it. The read is kept across a retried
+   * delete (the engine's `withRetry` calls `delete()` again), so an attempt
+   * that failed after AWS deleted the resource still has its survivors named
+   * by the attempt that succeeds. An unlisted type makes no call. The
+   * failed-CREATE remnant's own sweep removes what its type's remnant row
+   * names, so none is reported for it.
+   */
+  async deleteThroughCloudControl(
     logicalId: string,
     physicalId: string,
     resourceType: string,
@@ -444,7 +431,29 @@ export class CloudControlProvider implements ResourceProvider {
     protectedEc2: ProtectedEc2Instance | undefined,
     properties: Record<string, unknown> | undefined
   ): Promise<void | ResourceDeleteResult> {
-    return deleteThroughCloudControl.call(
+    const key = `${resourceType}\u0000${physicalId}`;
+    let companions = this.pendingDeleteCompanions.get(key);
+    if (
+      !this.pendingDeleteCompanions.has(key) &&
+      DELETE_COMPANION_ROWS[resourceType] !== undefined &&
+      !(context?.remnantOfFailedCreate === true && REMNANT_COMPANION_READERS[resourceType])
+    ) {
+      const region = (await this.ccClientRegion().catch(() => undefined)) ?? '<region>';
+      companions = await captureDeleteCompanions(
+        resourceType,
+        physicalId,
+        logicalId,
+        properties,
+        async () => ({
+          ...(await defaultDeleteCompanionDeps(this.cloudControlClient)),
+          mask: context?.maskSecrets,
+        }),
+        this.logger,
+        region
+      );
+      this.pendingDeleteCompanions.set(key, companions);
+    }
+    const result = await deleteThroughCloudControl.call(
       this,
       logicalId,
       physicalId,
@@ -455,7 +464,15 @@ export class CloudControlProvider implements ResourceProvider {
       protectedEc2,
       properties
     );
+    this.pendingDeleteCompanions.delete(key);
+    if (companions !== undefined) {
+      await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
+    }
+    return result;
   }
+
+  /** go-to-k/cdkd#8232: pre-delete reads kept across a retried delete, by type and id. */
+  private readonly pendingDeleteCompanions = new Map<string, CompanionCapture | undefined>();
 
   sdkDeleteDelegateInCcRegion(
     resourceType: string,

@@ -3990,6 +3990,7 @@
     "--http-method",
     "--id",
     "--identifier",
+    "--identifiers",
     "--identity-pool-id",
     "--idle-client-timeout",
     "--ids",

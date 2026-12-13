@@ -232,13 +232,14 @@ replacement, a rollback), with the AWS CLI command that deletes it:
 
 | Resource | What stays after its delete |
 | --- | --- |
-| `AWS::Logs::Integration` (OpenSearch) | The OpenSearch Serverless collection CloudWatch Logs created (it bills OCU hours), its encryption, network, data-access and lifecycle policies, and the direct-query data source. The OpenSearch application is named too, without a claim that it was made for this integration: CloudWatch Logs reuses an existing one. |
+| `AWS::Logs::Integration` (OpenSearch) | The OpenSearch Serverless collection CloudWatch Logs created (it bills OCU hours), its encryption, network, data-access and lifecycle policies, and the direct-query data source. The OpenSearch application is named as possibly shared, with no delete command (CloudWatch Logs reuses an existing one), and not at all when the template declares `ApplicationARN`. |
 | `AWS::SageMaker::Domain` | The home EFS file system with its mount targets, and the two NFS security groups SageMaker made for the domain. |
 | `AWS::Synthetics::Canary` | Every code layer version but the current one (runtimes that publish the code as a layer). |
 
 cdkd reads what identifies them just before the delete, because the delete
-erases that link. If that read fails, the delete goes ahead and cdkd warns how
-to find them instead.
+erases that link, and keeps it when the delete is retried. If that read fails,
+the delete goes ahead and, once it succeeds, cdkd warns how to find them
+instead.
 
 ## Related
 

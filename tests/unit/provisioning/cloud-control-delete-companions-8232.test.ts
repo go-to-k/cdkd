@@ -23,6 +23,11 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
       send: mockCloudControlSend,
       config: { region: () => Promise.resolve('us-east-1') },
     },
+    // The failed-CREATE remnant sweep's Lambda client (remnant-companions.ts).
+    lambda: {
+      send: (cmd: unknown) => mockLambdaSend(cmd),
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
   }),
 }));
 
@@ -73,6 +78,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { captureDeleteCompanions } from '../../../src/provisioning/cloud-control/delete-companions.js';
 
 const INTEGRATION = 'AWS::Logs::Integration';
 
@@ -154,16 +161,33 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
       'aws opensearchserverless delete-access-policy --type data --name cloudwatch-logs-mxlw5gtrz4 --region us-east-1',
       'aws opensearchserverless delete-lifecycle-policy --type retention --name cloudwatch-logs-mxlw5gtrz4 --region us-east-1',
       'OpenSearch Compute Unit (OCU) hours',
-      'aws opensearch delete-application --id evbgchmviparv5ilj9ba --region us-east-1',
+      'OpenSearch application evbgchmviparv5ilj9ba, which may be shared',
     ]) {
       expect(text).toContain(expected);
     }
+    // The application is shared: named, never with a delete command.
+    expect(text).not.toContain('delete-application');
   });
 
-  it('names no application the template declared (the user owns it)', async () => {
+  it('prints no delete for the shared application when the record carries no properties', async () => {
+    ccSucceeds();
+    await provider.delete('Int', 'my-int', INTEGRATION, undefined);
+    const text = warnings().find((w) => w.includes('leaves in AWS'))!;
+    expect(text).toContain('evbgchmviparv5ilj9ba');
+    expect(text).not.toContain('delete-application');
+  });
+
+  it('names no application the template declared (the user owns it), in CloudFormation\'s spelling', async () => {
+    // The registry schema's spelling is what a synthesized template carries
+    // (aws-cdk-lib maps `applicationArn` to it).
+    const member = Object.keys(
+      JSON.parse(PROPERTY_SCALAR_TYPES.get(INTEGRATION)!).ResourceConfig.OpenSearchResourceConfig
+    );
+    const spelling = member.find((m) => m.toLowerCase() === 'applicationarn')!;
+    expect(spelling).toBe('ApplicationARN');
     ccSucceeds();
     await provider.delete('Int', 'my-int', INTEGRATION, {
-      ResourceConfig: { OpenSearchResourceConfig: { ApplicationArn: 'arn:x' } },
+      ResourceConfig: { OpenSearchResourceConfig: { [spelling]: 'arn:x' } },
     });
     const text = warnings().find((w) => w.includes('leaves in AWS'))!;
     expect(text).not.toContain('evbgchmviparv5ilj9ba');
@@ -185,6 +209,7 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
     expect(calls).toContain('DeleteResourceCommand');
     const text = warnings().join('\n');
     expect(text).toContain('cannot name what the delete leaves');
+    expect(text).toContain('can keep billing');
     expect(text).toContain('CloudWatchOpenSearchIntegration=Dashboards');
     expect(text).toContain('aws opensearchserverless list-collections --region us-east-1');
   });
@@ -283,5 +308,135 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
     expect(text).not.toContain('sgr-3');
     expect(text).toContain('aws ec2 delete-security-group --group-id sg-in --region us-east-1');
     expect(text).toContain('aws ec2 delete-security-group --group-id sg-out --region us-east-1');
+    // Every cross-reference of both groups is revoked before either is deleted.
+    const lastRevoke = Math.max(text.lastIndexOf('revoke-security-group-ingress'), text.lastIndexOf('revoke-security-group-egress'));
+    expect(lastRevoke).toBeLessThan(text.indexOf('delete-security-group'));
+  });
+
+  it('a delete retried after AWS already deleted the resource still names the first read\'s survivors (one read)', async () => {
+    let attempt = 0;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      calls.push(name);
+      if (name === 'DeleteResourceCommand') {
+        attempt++;
+        if (attempt === 1) {
+          return Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }));
+        }
+        return Promise.reject(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }));
+      }
+      return Promise.resolve({});
+    });
+    await expect(provider.delete('Int', 'my-int', INTEGRATION, {})).rejects.toThrow();
+    // AWS deleted it: a second read would find nothing.
+    mockLogsSend.mockRejectedValue(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }));
+    await provider.delete('Int', 'my-int', INTEGRATION, {});
+    expect(mockLogsSend).toHaveBeenCalledTimes(1);
+    const warned = warnings().filter((w) => w.includes('leaves in AWS'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('delete-collection --id i5qq39p3fme1khthqjed');
+  });
+
+  it('a delete refused by the region pre-flight reads nothing', async () => {
+    ccSucceeds();
+    await expect(
+      provider.delete('Int', 'my-int', INTEGRATION, {}, { expectedRegion: 'eu-west-1' })
+    ).rejects.toThrow();
+    expect(mockLogsSend).not.toHaveBeenCalled();
+    expect(calls).not.toContain('DeleteResourceCommand');
+  });
+
+  it('a hanging read is bounded and reported as unidentified', async () => {
+    const capture = await captureDeleteCompanions(
+      INTEGRATION,
+      'my-int',
+      'Int',
+      {},
+      () => new Promise(() => undefined),
+      { debug: vi.fn(), warn: vi.fn() },
+      'us-east-1',
+      20
+    );
+    expect(capture).toMatchObject({ kind: 'unidentified', region: 'us-east-1' });
+  });
+
+  it('a SageMaker group read that fails keeps the EFS it identified and says what it could not', async () => {
+    ccSucceeds({ DomainId: 'd-abc123', HomeEfsFileSystemId: 'fs-0123', VpcId: 'vpc-1' });
+    mockEfsSend.mockResolvedValue({ MountTargets: [] });
+    mockEc2Send.mockRejectedValue(Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }));
+    await provider.delete('Domain', 'd-abc123', 'AWS::SageMaker::Domain', {});
+    const text = warnings().find((w) => w.includes('leaves in AWS'))!;
+    expect(text).toContain('aws efs delete-file-system --file-system-id fs-0123 --region us-east-1');
+    expect(text).toContain('not identified: the NFS security groups security-group-for-inbound-nfs-d-abc123');
+  });
+
+  it('a canary whose after-delete listing fails says how to find the layer versions', async () => {
+    const id = '5506ca76-8375-498d-8f0f-9600d2a5a45d';
+    ccSucceeds({
+      Name: 'my-canary',
+      Id: id,
+      Code: { SourceLocationArn: `arn:aws:lambda:us-east-1:123456789012:layer:cwsyn-my-canary-${id}:2` },
+    });
+    mockLambdaSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }));
+    await provider.delete('Canary', 'my-canary', 'AWS::Synthetics::Canary', {});
+    const text = warnings().join('\n');
+    expect(text).toContain('could not list what Synthetics left');
+    expect(text).toContain('aws lambda list-layers --region us-east-1');
+  });
+
+  it('the failed-CREATE remnant delete of a canary reads and reports nothing of its own (the remnant sweep owns it)', async () => {
+    const id = '5506ca76-8375-498d-8f0f-9600d2a5a45d';
+    mockCloudControlSend.mockImplementation(
+      (cmd: { constructor: { name: string }; input: { RequestToken?: string } }) => {
+        const name = cmd.constructor.name;
+        calls.push(name);
+        if (name === 'CreateResourceCommand') {
+          return Promise.resolve({ ProgressEvent: { RequestToken: 'tok-create' } });
+        }
+        if (name === 'DeleteResourceCommand') {
+          return Promise.resolve({ ProgressEvent: { RequestToken: 'tok-delete' } });
+        }
+        if (name === 'GetResourceRequestStatusCommand') {
+          return Promise.resolve({
+            ProgressEvent:
+              cmd.input.RequestToken === 'tok-create'
+                ? {
+                    OperationStatus: 'FAILED',
+                    StatusMessage: 'The role defined for the function cannot be assumed by Lambda.',
+                    ErrorCode: 'GeneralServiceException',
+                    TypeName: 'AWS::Synthetics::Canary',
+                    Identifier: 'my-canary',
+                  }
+                : { OperationStatus: 'SUCCESS', Operation: 'DELETE' },
+          });
+        }
+        if (name === 'GetResourceCommand') {
+          return Promise.resolve({
+            ResourceDescription: {
+              Properties: JSON.stringify({
+                Name: 'my-canary',
+                Id: id,
+                Code: {
+                  SourceLocationArn: `arn:aws:lambda:us-east-1:123456789012:layer:cwsyn-my-canary-${id}:1`,
+                },
+              }),
+            },
+          });
+        }
+        return Promise.resolve({});
+      }
+    );
+    mockLambdaSend.mockImplementation((cmd: { constructor: { name: string } }) =>
+      Promise.resolve(
+        cmd.constructor.name === 'ListLayerVersionsCommand' ? { LayerVersions: [{ Version: 1 }] } : {}
+      )
+    );
+    await expect(
+      provider.create('Canary', 'AWS::Synthetics::Canary', { Name: 'my-canary' })
+    ).rejects.toBeInstanceOf(Error);
+    expect(calls).toContain('DeleteResourceCommand');
+    // One model read: the remnant sweep's. A second would be this capture.
+    expect(calls.filter((c) => c === 'GetResourceCommand')).toHaveLength(1);
+    expect(warnings().filter((w) => w.includes('leaves in AWS'))).toEqual([]);
   });
 });

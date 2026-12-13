@@ -34,7 +34,8 @@ export class LogsIntegrationCompanionsStack extends cdk.Stack {
 
     if (process.env.CDKD_TEST_REMOVE !== 'true') {
       new logs.CfnIntegration(this, 'Integration', {
-        integrationName: 'cdkd-integ-logs-int',
+        // verify.sh names it per run, so its cleanup deletes only its own.
+        integrationName: process.env.CDKD_TEST_INTEGRATION_NAME ?? 'cdkd-integ-logs-int',
         integrationType: 'OPENSEARCH',
         resourceConfig: {
           openSearchResourceConfig: {

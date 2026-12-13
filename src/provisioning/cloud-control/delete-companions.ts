@@ -11,6 +11,7 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
+import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 
@@ -52,6 +53,8 @@ export interface DeleteCompanionDeps {
   /** The Cloud Control client's region, printed on every command. */
   region: string;
   clients: DeleteCompanionClients;
+  /** The delete's secret masker, applied to every value a command names. */
+  mask?: ((text: string) => string) | undefined;
 }
 
 /** One resource the delete leaves, and the commands that delete it, in order. */
@@ -63,6 +66,8 @@ export interface DeleteSurvivor {
 export interface CapturedCompanions {
   /** Survivors known before the delete, or read once it succeeded. */
   survivors: () => Promise<readonly DeleteSurvivor[]>;
+  /** What part of the read could not identify, each with how to find it. */
+  unidentified?: readonly string[];
   /** What keeps costing, said once above the list. */
   billing: string;
   /** An ordering the commands need, said once below the list. */
@@ -155,7 +160,7 @@ async function logsIntegrationCompanions(
   }
   const details = response.integrationDetails?.openSearchIntegrationDetails;
   if (details === undefined) return undefined;
-  const cmd = pasteableAwsCommand();
+  const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   const survivors: DeleteSurvivor[] = [];
   const dataSource = str(details.dataSource?.dataSourceName);
@@ -208,18 +213,22 @@ async function logsIntegrationCompanions(
     (n) =>
       cmd`aws opensearchserverless delete-lifecycle-policy --type retention --name ${n} --region ${region}`
   );
+  // The application is SHARED: CloudWatch Logs reuses an existing one, and
+  // other OpenSearch UI users may hold it. It is named, never with a delete
+  // command, and not at all when the template declares it (CloudFormation
+  // spells the property `ApplicationARN`).
   const declaredApplication = (
     (properties?.['ResourceConfig'] as Record<string, unknown> | undefined)?.[
       'OpenSearchResourceConfig'
     ] as Record<string, unknown> | undefined
-  )?.['ApplicationArn'];
+  )?.['ApplicationARN'];
   const applicationId = str(details.application?.applicationId);
   if (applicationId !== undefined && declaredApplication === undefined) {
     survivors.push({
       what:
-        `OpenSearch application ${applicationId} (CloudWatch Logs may have made it for this ` +
-        `integration or reused an existing one; delete it only if nothing else uses it)`,
-      commands: [cmd`aws opensearch delete-application --id ${applicationId} --region ${region}`],
+        `OpenSearch application ${applicationId}, which may be shared (CloudWatch Logs reuses ` +
+        `an existing one); cdkd prints no delete for it`,
+      commands: [],
     });
   }
   if (survivors.length === 0) return undefined;
@@ -252,21 +261,34 @@ async function sageMakerDomainCompanions(
   if (!/^d-[a-z0-9]+$/.test(domainId)) return undefined;
   const efsId = str(model['HomeEfsFileSystemId']);
   const vpcId = str(model['VpcId']);
-  const cmd = pasteableAwsCommand();
+  const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   const survivors: DeleteSurvivor[] = [];
+  const unidentified: string[] = [];
+  // Each read stands alone: one that fails leaves what the others named.
   if (efsId !== undefined) {
-    const mounts = (await deps.clients
-      .efs()
-      .send(new DescribeMountTargetsCommand({ FileSystemId: efsId }))) as {
-      MountTargets?: Array<{ MountTargetId?: string }>;
-    };
     const commands: PasteableAwsCommand[] = [];
-    for (const mount of mounts.MountTargets ?? []) {
-      const id = str(mount.MountTargetId);
-      if (id !== undefined) {
-        commands.push(cmd`aws efs delete-mount-target --mount-target-id ${id} --region ${region}`);
+    try {
+      const mounts = (await deps.clients
+        .efs()
+        .send(new DescribeMountTargetsCommand({ FileSystemId: efsId }))) as {
+        MountTargets?: Array<{ MountTargetId?: string }>;
+      };
+      for (const mount of mounts.MountTargets ?? []) {
+        const id = str(mount.MountTargetId);
+        if (id !== undefined) {
+          commands.push(
+            cmd`aws efs delete-mount-target --mount-target-id ${id} --region ${region}`
+          );
+        }
       }
+    } catch (error) {
+      unidentified.push(
+        `the mount targets of ${efsId} (${describeAwsFailure(error).summary}); list them with ` +
+          withPasteableAwsProfile(
+            `aws efs describe-mount-targets --file-system-id ${efsId} --region ${region}`
+          )
+      );
     }
     commands.push(cmd`aws efs delete-file-system --file-system-id ${efsId} --region ${region}`);
     survivors.push({ what: `EFS file system ${efsId} (the domain's home directories)`, commands });
@@ -275,37 +297,40 @@ async function sageMakerDomainCompanions(
     `security-group-for-inbound-nfs-${domainId}`,
     `security-group-for-outbound-nfs-${domainId}`,
   ];
-  const groups = (await deps.clients.ec2().send(
-    new DescribeSecurityGroupsCommand({
-      Filters: [
-        { Name: 'group-name', Values: groupNames },
-        ...(vpcId !== undefined ? [{ Name: 'vpc-id', Values: [vpcId] }] : []),
-      ],
-    })
-  )) as { SecurityGroups?: Array<{ GroupId?: string; GroupName?: string }> };
-  const groupIds = (groups.SecurityGroups ?? [])
-    .filter((g) => g.GroupName !== undefined && groupNames.includes(g.GroupName))
-    .map((g) => str(g.GroupId))
-    .filter((id): id is string => id !== undefined);
-  if (groupIds.length > 0) {
-    const rules = (await deps.clients.ec2().send(
-      new DescribeSecurityGroupRulesCommand({
-        Filters: [{ Name: 'group-id', Values: groupIds }],
+  try {
+    const groups = (await deps.clients.ec2().send(
+      new DescribeSecurityGroupsCommand({
+        Filters: [
+          { Name: 'group-name', Values: groupNames },
+          ...(vpcId !== undefined ? [{ Name: 'vpc-id', Values: [vpcId] }] : []),
+        ],
       })
-    )) as {
-      SecurityGroupRules?: Array<{
-        SecurityGroupRuleId?: string;
-        GroupId?: string;
-        IsEgress?: boolean;
-        ReferencedGroupInfo?: { GroupId?: string };
-      }>;
-    };
-    for (const groupId of groupIds) {
+    )) as { SecurityGroups?: Array<{ GroupId?: string; GroupName?: string }> };
+    const groupIds = (groups.SecurityGroups ?? [])
+      .filter((g) => g.GroupName !== undefined && groupNames.includes(g.GroupName))
+      .map((g) => str(g.GroupId))
+      .filter((id): id is string => id !== undefined);
+    if (groupIds.length > 0) {
+      const rules = (await deps.clients.ec2().send(
+        new DescribeSecurityGroupRulesCommand({
+          Filters: [{ Name: 'group-id', Values: groupIds }],
+        })
+      )) as {
+        SecurityGroupRules?: Array<{
+          SecurityGroupRuleId?: string;
+          GroupId?: string;
+          IsEgress?: boolean;
+          ReferencedGroupInfo?: { GroupId?: string };
+        }>;
+      };
+      // Every cross-reference of BOTH groups is revoked before EITHER is
+      // deleted: a group another group's rule names cannot be deleted.
       const commands: PasteableAwsCommand[] = [];
       for (const rule of rules.SecurityGroupRules ?? []) {
         const ruleId = str(rule.SecurityGroupRuleId);
+        const groupId = rule.GroupId;
         const peer = rule.ReferencedGroupInfo?.GroupId;
-        if (rule.GroupId !== groupId || ruleId === undefined) continue;
+        if (groupId === undefined || !groupIds.includes(groupId) || ruleId === undefined) continue;
         if (peer === undefined || peer === groupId || !groupIds.includes(peer)) continue;
         commands.push(
           rule.IsEgress === true
@@ -313,16 +338,28 @@ async function sageMakerDomainCompanions(
             : cmd`aws ec2 revoke-security-group-ingress --group-id ${groupId} --security-group-rule-ids ${ruleId} --region ${region}`
         );
       }
-      commands.push(cmd`aws ec2 delete-security-group --group-id ${groupId} --region ${region}`);
-      survivors.push({ what: `security group ${groupId} (NFS, made for the domain)`, commands });
+      for (const groupId of groupIds) {
+        commands.push(cmd`aws ec2 delete-security-group --group-id ${groupId} --region ${region}`);
+      }
+      survivors.push({
+        what: `security groups ${groupIds.join(', ')} (NFS, made for the domain)`,
+        commands,
+      });
     }
+  } catch (error) {
+    unidentified.push(
+      `the NFS security groups ${groupNames.join(' and ')} (${describeAwsFailure(error).summary}); ` +
+        `find them with ` +
+        withPasteableAwsProfile(`aws ec2 describe-security-groups --region ${region}`)
+    );
   }
-  if (survivors.length === 0) return undefined;
+  if (survivors.length === 0 && unidentified.length === 0) return undefined;
   return {
     survivors: () => Promise.resolve(survivors),
+    unidentified,
     billing: 'the EFS file system keeps billing for the data it stores until it is deleted',
     order:
-      'Delete the mount targets, then the file system once they are gone; revoke each group rule before deleting the groups.',
+      'Delete the mount targets, then the file system once they are gone; revoke the group rules, then delete the groups.',
   };
 }
 
@@ -357,7 +394,7 @@ async function canaryCompanions(
   // The layer the canary records must be the one named for it; any other
   // spelling is one cdkd has not measured, so it names nothing.
   if (!layerArn.includes(`:layer:${layerName}:`)) return undefined;
-  const cmd = pasteableAwsCommand();
+  const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   return {
     survivors: async () => {
@@ -402,9 +439,9 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     service: 'CloudWatch Logs',
     read: logsIntegrationCompanions,
     findBy: (region) =>
-      `list the collections (aws opensearchserverless list-collections --region ${region}) and ` +
-      `read each one's tags (aws opensearchserverless list-tags-for-resource --resource-arn <arn> ` +
-      `--region ${region}): CloudWatch Logs tags the collection it created ` +
+      `list the collections (${withPasteableAwsProfile(`aws opensearchserverless list-collections --region ${region}`)}) and ` +
+      `read each one's tags (${withPasteableAwsProfile(`aws opensearchserverless list-tags-for-resource --resource-arn <arn> --region ${region}`)}): ` +
+      `CloudWatch Logs tags the collection it created ` +
       `CloudWatchOpenSearchIntegration=Dashboards, and names its policies and data source with ` +
       `the same suffix`,
     evidence:
@@ -416,7 +453,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     findBy: (region) =>
       `the domain's home EFS file system and the security groups named ` +
       `security-group-for-inbound-nfs-<domain id> and security-group-for-outbound-nfs-<domain id> ` +
-      `(aws ec2 describe-security-groups --region ${region})`,
+      `(${withPasteableAwsProfile(`aws ec2 describe-security-groups --region ${region}`)})`,
     evidence:
       '#7126: home EFS and both NFS security groups left (tests/integration/sagemaker-domain-vpc)',
   },
@@ -424,7 +461,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     service: 'Synthetics',
     read: canaryCompanions,
     findBy: (region) =>
-      `the canary's earlier code layer versions (aws lambda list-layers --region ${region}; ` +
+      `the canary's earlier code layer versions (${withPasteableAwsProfile(`aws lambda list-layers --region ${region}`)}; ` +
       `Synthetics names the layer cwsyn-<canary name>-<canary Id>)`,
     evidence: '#8232: Cloud Control delete after a code update left layer version 1 of 2',
   },
@@ -442,9 +479,21 @@ interface Logger {
 }
 
 /**
- * Reads what the delete will leave, before it runs. Never throws: a failed
- * read is warned (with how to find the survivors) and answers `undefined`,
- * since the delete must go ahead.
+ * What the pre-delete read found: the survivors, or that it could not
+ * identify them (said only once the delete succeeded).
+ */
+export type CompanionCapture =
+  | { kind: 'identified'; captured: CapturedCompanions; region: string }
+  | { kind: 'unidentified'; summary: string; region: string };
+
+/** The bound on the whole pre-delete read, so a hanging read cannot eat the delete's own wait. */
+export const COMPANION_READ_TIMEOUT_MS = 30_000;
+
+/**
+ * Reads what the delete will leave, before it runs. Never throws and never
+ * warns: a failed read answers `unidentified`, reported after the delete,
+ * since the delete must go ahead. `undefined` when the type has no row or the
+ * read found nothing.
  */
 export async function captureDeleteCompanions(
   resourceType: string,
@@ -452,54 +501,87 @@ export async function captureDeleteCompanions(
   logicalId: string,
   properties: Record<string, unknown> | undefined,
   deps: () => Promise<DeleteCompanionDeps>,
-  logger: Logger
-): Promise<CapturedCompanions | undefined> {
+  logger: Logger,
+  regionHint: string,
+  timeoutMs = COMPANION_READ_TIMEOUT_MS
+): Promise<CompanionCapture | undefined> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return undefined;
-  let region = 'the stack region';
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const resolved = await deps();
-    region = resolved.region;
-    return await row.read(physicalId, properties, resolved);
+    const read = (async () => {
+      const resolved = await deps();
+      const found = await row.read(physicalId, properties, resolved);
+      return found === undefined ? undefined : { captured: found, region: resolved.region };
+    })();
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`the read did not answer within ${timeoutMs / 1000}s`)),
+        timeoutMs
+      );
+      (timer as { unref?: () => void }).unref?.();
+    });
+    const found = await Promise.race([read, timeout]);
+    return found === undefined ? undefined : { kind: 'identified', ...found };
   } catch (error) {
-    logger.warn(
-      safeMsg`Could not read what ${row.service} created for ${logicalId} (${resourceType}) before ` +
-        safeMsg`deleting it, so cdkd cannot name what the delete leaves in AWS (as CloudFormation's ` +
-        safeMsg`delete does): ${describeAwsFailure(error).detail}. To find them, ${row.findBy(region)}.`
+    const failure = describeAwsFailure(error);
+    logger.debug(
+      safeMsg`The pre-delete read of what ${row.service} created for ${logicalId} failed: ${failure.detail}`
     );
-    return undefined;
+    return { kind: 'unidentified', summary: failure.summary, region: regionHint };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
 /**
- * Warns naming each survivor and the commands that delete it, once the
- * delete succeeded. Never throws.
+ * Warns naming each survivor and the commands that delete it, or how to
+ * find them, once the delete succeeded. Never throws.
  */
 export async function reportDeleteCompanions(
-  captured: CapturedCompanions,
+  capture: CompanionCapture,
   resourceType: string,
   logicalId: string,
   logger: Logger
 ): Promise<void> {
   const row = DELETE_COMPANION_ROWS[resourceType];
-  const service = row?.service ?? 'The service';
+  if (row === undefined) return;
+  const service = row.service;
+  if (capture.kind === 'unidentified') {
+    logger.warn(
+      safeMsg`Deleted ${logicalId} (${resourceType}), but could not read beforehand what ${service} ` +
+        safeMsg`created for it (${capture.summary}), so cdkd cannot name what the delete leaves in ` +
+        safeMsg`AWS, as CloudFormation's delete does; what is left can keep billing. To find it, ` +
+        safeMsg`${asIsMessage(row.findBy(capture.region))}.`
+    );
+    return;
+  }
+  const captured = capture.captured;
   let survivors: readonly DeleteSurvivor[];
   try {
     survivors = await captured.survivors();
   } catch (error) {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not list what ${service} left ` +
-        safeMsg`for it in AWS: ${describeAwsFailure(error).detail}.`
+        safeMsg`for it in AWS (${describeAwsFailure(error).summary}). To find it, ` +
+        safeMsg`${asIsMessage(row.findBy(capture.region))}.`
     );
     return;
   }
-  if (survivors.length === 0) {
+  const unidentified = captured.unidentified ?? [];
+  if (survivors.length === 0 && unidentified.length === 0) {
     logger.debug(safeMsg`Deleted ${logicalId}; nothing ${service} created for it remains`);
     return;
   }
-  const lines = survivors.map(
-    (s) => safeMsg`  - ${s.what}:` + s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
-  );
+  const lines = [
+    ...survivors.map(
+      (s) =>
+        safeMsg`  - ${s.what}` +
+        (s.commands.length > 0 ? ':' : '') +
+        s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
+    ),
+    ...unidentified.map((u) => safeMsg`  - not identified: ${u}`),
+  ];
   logger.warn(
     safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
       safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
