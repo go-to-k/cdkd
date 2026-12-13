@@ -156,6 +156,12 @@ export class WaitConditionHandleProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // The read returns an empty bag: a handle has no AWS-side setting.
+    return [];
+  }
+
   /** No managed properties → nothing can drift. */
   async readCurrentState(): Promise<Record<string, unknown>> {
     return {};

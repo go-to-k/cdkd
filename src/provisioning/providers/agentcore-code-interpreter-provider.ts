@@ -203,6 +203,12 @@ export class AgentCoreCodeInterpreterProvider implements ResourceProvider {
   }
 
   /** No managed properties → nothing can drift. */
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    // readCurrentState reads nothing (returns an empty bag).
+    return [];
+  }
+
   async readCurrentState(): Promise<Record<string, unknown>> {
     return {};
   }

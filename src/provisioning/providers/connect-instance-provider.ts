@@ -46,6 +46,7 @@ import {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
   CONNECT_INSTANCE_ATTRIBUTE_TYPES,
   CREATE_CALL_ATTRIBUTES,
+  INSTANCE_READBACK_KEYS,
   attributesFromList,
   readAttributes,
   removedAttributeResets,
@@ -859,6 +860,11 @@ export class ConnectInstanceProvider implements ResourceProvider {
       new DescribeInstanceCommand({ InstanceId: connectInstanceIdOf(physicalId) })
     );
     return attributesOf(resp.Instance)[attributeName];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return INSTANCE_READBACK_KEYS;
   }
 
   /**

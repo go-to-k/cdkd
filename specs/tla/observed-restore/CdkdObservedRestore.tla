@@ -58,7 +58,7 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:480) is drained on the
-              success path (deploy-flow.ts:790, observed-capture.ts:239-302),
+              success path (deploy-flow.ts:790, observed-capture.ts:242-300),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:85, :447).
@@ -70,7 +70,7 @@
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
             omits P (kinesis/update.ts:247-254, readLiveRetentionHours, #7563;
-            ec2-vpc-endpoint-provider.ts:526-534; S3 diffs record vs
+            ec2-vpc-endpoint-provider.ts:541-549; S3 diffs record vs
             template, apply-diffs.ts:593).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
@@ -88,7 +88,7 @@
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
             appconfig-environment-restore.ts:45, a revert's snapshot handed
-            only under replayingState, appconfig-environment-provider.ts:258
+            only under replayingState, appconfig-environment-provider.ts:267
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :200 (or one kept by an earlier deploy, :155, and on the
             referent's refused delete, stage-referent-detach.ts, which also
@@ -136,12 +136,12 @@
                     marked unsettled (kinesis/update.ts:263,
                     unsettled-marks.ts:35) and the record KEEPS its snapshot
                     (the old record plus the marks, execute/helpers.ts:48).
-                    dlRb: the failed op is reverted (replay-failed.ts:596).
-     Revert   (replay-revert.ts:697, replay-failed.ts:781): desired = the
+                    dlRb: the failed op is reverted (replay-failed.ts:595).
+     Revert   (replay-revert.ts:697, replay-failed.ts:780): desired = the
               restored record (journal previousState), previous side = the
-              failed record or the attempted bag (replay-failed.ts:708),
+              failed record or the attempted bag (replay-failed.ts:707),
               `restoredObservedProperties` = the restored record's snapshot
-              (replay-revert.ts:750, replay-failed.ts:805):
+              (replay-revert.ts:750, replay-failed.ts:804):
           - restored record declares P: send it (unless equal to the previous
             side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
@@ -223,8 +223,8 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:105-112); P stays
-          unsettled only if declared and not shown (replay-revert.ts:819).
+          when it has one (replay-observed-refresh.ts:107-114); P stays
+          unsettled only if declared and not shown (replay-revert.ts:820).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
               does not replay a failed op (rollback/replay.ts:753 passes the
@@ -385,7 +385,7 @@ Revert(prev, failedDecl, u, cur) ==
       after == IF sent THEN x[1] ELSE cur
       uns == (u \/ prev.uns) /\ prev.decl # None /\ after # prev.decl
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:112: re-read only a record that has a snapshot
+       \* replay-observed-refresh.ts:114: re-read only a record that has a snapshot
        Rec(prev.decl, IF prev.obs # None THEN after ELSE None, uns)>>
 
 \* A capture clears the out-of-band flag only when AWS holds what the record
@@ -482,7 +482,7 @@ Deploy(t, touched, out, applied, lagged) ==
                   /\ preAttempt' = pa
                   /\ seg' = NoSeg                            \* a plain rollback skips it
                   /\ ev' = [base EXCEPT !.mid = L1]
-             ELSE \* replay-failed.ts:596: this run's marks (P), attempted bag t
+             ELSE \* replay-failed.ts:595: this run's marks (P), attempted bag t
                   LET rv == Revert(r, t, TRUE, L1) IN
                   /\ live' = rv[1]
                   /\ rec' = rv[3]

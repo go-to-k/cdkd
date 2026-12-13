@@ -37,7 +37,7 @@ import {
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
-import { unsetAtCaptureDriftKeys } from '../../../provisioning/cc-unset-at-capture.js';
+import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import {
   formatOwnedPath,
   scalingOwnedDifferences,
@@ -277,19 +277,16 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
           driftAbsentMeansDefaultKeys(provider, resource.resourceType, resource.properties)
         ),
         paired.aws,
-        // go-to-k/cdkd#8224: a key the Cloud Control read model left out as
-        // unset at capture that AWS now holds a value for. A Cloud Control read
-        // only (`readOnlyPathsLookup` marks one), so a list a record carried
-        // off the route is never read against another read's shape. An IAM
-        // grant key keeps go-to-k/cdkd#6627's own member-wise rule.
-        readOnlyPathsLookup !== undefined
-          ? unsetAtCaptureDriftKeys(
-              resource.resourceType,
-              resource,
-              paired.aws,
-              (await readOnlyPathsLookup) ?? []
-            ).filter((key) => !grantKeys.includes(key))
-          : []
+        // go-to-k/cdkd#8224 / #8234: a key the read left out as unset at
+        // capture that AWS now holds a value for. A Cloud Control read
+        // (`readOnlyPathsLookup` marks one) compares every listed key, an SDK
+        // provider's read the keys it declares reading. An IAM grant key keeps
+        // go-to-k/cdkd#6627's own member-wise rule.
+        unsetKeysForRead(resource.resourceType, resource, paired.aws, {
+          ccRead: readOnlyPathsLookup !== undefined,
+          provider,
+          readOnlyPaths: readOnlyPathsLookup ? ((await readOnlyPathsLookup) ?? []) : [],
+        }).filter((key) => !grantKeys.includes(key))
       )
     : nameBaseline;
   // go-to-k/cdkd#6627: an undeclared grant key's baseline is "none" plus

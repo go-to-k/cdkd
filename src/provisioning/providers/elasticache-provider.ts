@@ -65,6 +65,37 @@ import { KEPT_ON_REMOVAL, PLACEMENT_ON_REMOVAL } from './elasticache/shared.js';
 
 export { nodesToRemove } from './elasticache/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::ElastiCache::CacheCluster keys readCurrentState reports whenever set. */
+// `Port` is left out: assigned with the endpoint, after a `--no-wait` capture (#8234).
+const CACHE_CLUSTER_KEYS: readonly string[] = [
+  'AutoMinorVersionUpgrade',
+  'CacheNodeType',
+  'CacheParameterGroupName',
+  'CacheSubnetGroupName',
+  'ClusterName',
+  'Engine',
+  'EngineVersion',
+  'IpDiscovery',
+  'LogDeliveryConfigurations',
+  'NetworkType',
+  'NotificationTopicArn',
+  'NumCacheNodes',
+  'PreferredMaintenanceWindow',
+  'SnapshotRetentionLimit',
+  'SnapshotWindow',
+  'Tags',
+  'TransitEncryptionEnabled',
+  'VpcSecurityGroupIds',
+];
+
+/** go-to-k/cdkd#8234: the AWS::ElastiCache::SubnetGroup keys readCurrentState reports whenever set. */
+const SUBNET_GROUP_KEYS: readonly string[] = [
+  'CacheSubnetGroupName',
+  'Description',
+  'SubnetIds',
+  'Tags',
+];
+
 /**
  * AWS ElastiCache Provider
  *
@@ -517,6 +548,18 @@ export class ElastiCacheProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::ElastiCache::CacheCluster':
+        return CACHE_CLUSTER_KEYS;
+      case 'AWS::ElastiCache::SubnetGroup':
+        return SUBNET_GROUP_KEYS;
+      default:
+        return [];
+    }
   }
 
   /**

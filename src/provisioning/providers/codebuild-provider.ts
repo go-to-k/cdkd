@@ -45,6 +45,33 @@ import { deleteImpl } from './codebuild/delete.js';
 import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
 import { canonicalizeDriftPair } from './codebuild/drift.js';
 
+const PROJECT_READBACK_KEYS = [
+  'Artifacts',
+  'AutoRetryLimit',
+  'BadgeEnabled',
+  'BuildBatchConfig',
+  'Cache',
+  'ConcurrentBuildLimit',
+  'Description',
+  'EncryptionKey',
+  'Environment',
+  'FileSystemLocations',
+  'LogsConfig',
+  'Name',
+  'QueuedTimeoutInMinutes',
+  'ResourceAccessRole',
+  'SecondaryArtifacts',
+  'SecondarySourceVersions',
+  'SecondarySources',
+  'ServiceRole',
+  'Source',
+  'SourceVersion',
+  'Tags',
+  'TimeoutInMinutes',
+  'Visibility',
+  'VpcConfig',
+] as const;
+
 /**
  * SDK Provider for AWS CodeBuild resources
  *
@@ -275,6 +302,11 @@ export class CodeBuildProvider implements ResourceProvider {
   ): Promise<unknown> {
     // Arn is stored in attributes during create
     return Promise.resolve(attributeName);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return PROJECT_READBACK_KEYS;
   }
 
   readCurrentState(

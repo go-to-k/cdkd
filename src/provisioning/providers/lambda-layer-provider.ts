@@ -138,6 +138,15 @@ function layerNameSegment(value: string): string | undefined {
   return /:layer:([^:]+)/.exec(value)?.[1];
 }
 
+/** go-to-k/cdkd#8234: the AWS::Lambda::LayerVersion keys readCurrentState reports whenever set. */
+const LAYER_VERSION_KEYS: readonly string[] = [
+  'CompatibleArchitectures',
+  'CompatibleRuntimes',
+  'Description',
+  'LayerName',
+  'LicenseInfo',
+];
+
 /**
  * AWS Lambda LayerVersion Provider
  *
@@ -610,6 +619,11 @@ export class LambdaLayerVersionProvider implements ResourceProvider {
     }
 
     return result;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::Lambda::LayerVersion' ? LAYER_VERSION_KEYS : [];
   }
 
   /**

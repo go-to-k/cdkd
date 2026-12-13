@@ -77,6 +77,21 @@ export interface PipesProviderOptions {
   now?: () => number;
 }
 
+/** go-to-k/cdkd#8234: the AWS::Pipes::Pipe keys readCurrentState reports whenever set. */
+const PIPE_KEYS: readonly string[] = [
+  'Description',
+  'DesiredState',
+  'Enrichment',
+  'EnrichmentParameters',
+  'KmsKeyIdentifier',
+  'LogConfiguration',
+  'Name',
+  'RoleArn',
+  'Source',
+  'Tags',
+  'Target',
+];
+
 export class PipesPipeProvider implements ResourceProvider {
   private client: PipesClient | undefined;
   private createClient: PipesClient | undefined;
@@ -330,6 +345,11 @@ export class PipesPipeProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::Pipes::Pipe' ? PIPE_KEYS : [];
   }
 
   getDriftUnknownPaths(): string[] {

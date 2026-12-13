@@ -65,6 +65,12 @@ import {
  */
 const ID_ATTRIBUTES = ['AnomalyDetectorId', 'Id'] as const;
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const ANOMALY_DETECTOR_READBACK_KEYS: readonly string[] = [
+  'Configuration',
+  'MetricCharacteristics',
+];
+
 /**
  * AWS CloudWatch AnomalyDetector Provider (issue #1304)
  *
@@ -452,6 +458,11 @@ export class CloudWatchAnomalyDetectorProvider implements ResourceProvider {
       logicalId,
       physicalId
     );
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ANOMALY_DETECTOR_READBACK_KEYS;
   }
 
   /**

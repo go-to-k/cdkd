@@ -42,6 +42,14 @@ import {
 
 const WHAT = 'CloudWatch Logs delivery source';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const LOGS_DELIVERY_SOURCE_READBACK_KEYS: readonly string[] = [
+  'DeliverySourceConfiguration',
+  'LogType',
+  'Name',
+  'Tags',
+];
+
 /**
  * CloudWatch Logs Delivery Source Provider
  *
@@ -287,6 +295,11 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
           : undefined,
       isLogsNotFound
     );
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return LOGS_DELIVERY_SOURCE_READBACK_KEYS;
   }
 
   /** Read the live source for `cdkd drift`, in the CFn shape. */

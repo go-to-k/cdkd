@@ -48,6 +48,17 @@ import type { LogGroupIdentityRead } from './logs-loggroup/shared.js';
 import { getAttribute, readCurrentState } from './logs-loggroup/read-state.js';
 import { importImpl } from './logs-loggroup/import.js';
 
+const LOG_GROUP_READBACK_KEYS = [
+  'BearerTokenAuthenticationEnabled',
+  'DataProtectionPolicy',
+  'DeletionProtectionEnabled',
+  'FieldIndexPolicies',
+  'KmsKeyId',
+  'LogGroupClass',
+  'RetentionInDays',
+  'Tags',
+] as const;
+
 /**
  * AWS CloudWatch Logs LogGroup Provider
  *
@@ -292,6 +303,11 @@ export class LogsLogGroupProvider implements ResourceProvider {
 
   getAttribute(physicalId: string, _resourceType: string, attributeName: string): Promise<unknown> {
     return getAttribute.call(this, physicalId, _resourceType, attributeName);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return LOG_GROUP_READBACK_KEYS;
   }
 
   readCurrentState(

@@ -77,7 +77,8 @@ describe('RDSDBProxyTargetGroupProvider delegators hand every argument to the mo
     expect(Object.getOwnPropertyNames(RDSDBProxyTargetGroupProvider.prototype).length).toBe(
       // constructor, getClient, getAttribute, retireRegistrationAfterFailedCreate,
       // proxyConfirmedGone, readLiveTargets, wrapError
-      own.length + 7
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 8
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

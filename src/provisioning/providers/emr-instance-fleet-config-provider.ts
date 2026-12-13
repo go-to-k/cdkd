@@ -44,6 +44,17 @@ export function resetEMRInstanceFleetCreateRetryStateForTests(): void {
   fleetsCreatedByThisProcess.resetForTests();
 }
 
+/** go-to-k/cdkd#8234: the AWS::EMR::InstanceFleetConfig keys readCurrentState reports whenever set. */
+const INSTANCE_FLEET_CONFIG_KEYS: readonly string[] = [
+  'InstanceFleetType',
+  'InstanceTypeConfigs',
+  'LaunchSpecifications',
+  'Name',
+  'ResizeSpecifications',
+  'TargetOnDemandCapacity',
+  'TargetSpotCapacity',
+];
+
 /**
  * SDK Provider for `AWS::EMR::InstanceFleetConfig` (issue #1070).
  *
@@ -328,6 +339,11 @@ export class EMRInstanceFleetConfigProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::EMR::InstanceFleetConfig' ? INSTANCE_FLEET_CONFIG_KEYS : [];
   }
 
   // ─── Lifecycle polling ─────────────────────────────────────────────

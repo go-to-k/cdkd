@@ -8142,6 +8142,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "ec2-instance",
         "ec2-instance-fanout",
@@ -8410,6 +8411,9 @@
         ],
         "drift-revert-readback-placeholders": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-verbatim-readback": [
           "l1",
@@ -9363,6 +9367,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
+        "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
         "dynamodb-streams",
         "dynamodb-ttl-attr-change",
@@ -9627,6 +9632,10 @@
         ],
         "drift-rotation-schedule-revert": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "dynamodb-stream-filter": [
           "l2"
@@ -11570,6 +11579,7 @@
       "resourceType": "AWS::SNS::Subscription",
       "integs": [
         "composite-stack",
+        "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "export-common-shapes",
         "import-migrate-removed-resource",
@@ -11588,6 +11598,10 @@
       ],
       "signals": {
         "composite-stack": [
+          "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
           "literal"
         ],
         "drift-sns-sibling-subscription": [
@@ -11665,6 +11679,7 @@
         "drift-cc-unset-keys",
         "drift-revert",
         "drift-revert-arrays",
+        "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
         "event-driven",
@@ -11789,6 +11804,9 @@
         ],
         "drift-revert-arrays": [
           "l2"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1"
         ],
         "drift-sns-sibling-subscription": [
           "l1",
@@ -12109,6 +12127,7 @@
         "diff-superseded-old-copy",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
         "dynamodb-globaltable",
@@ -12338,6 +12357,10 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-sns-sibling-subscription": [
           "l1"

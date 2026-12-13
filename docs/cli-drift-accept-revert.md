@@ -213,15 +213,16 @@ position. The cases are in
 
 ### A property that was not set at deploy time
 
-On a resource cdkd manages through Cloud Control, drift also reports a property
-your template does not declare that was not set when cdkd recorded the
-resource and is set in AWS now
+Drift also reports a property your template does not declare that was not
+set when cdkd recorded the resource and is set in AWS now
 ([cdkd drift](cli-drift.md#what-drift-compares)). Reverting it means unsetting
-it, and Cloud Control can unset a property only by removing it, which some
-types ignore. So:
+it, and an update can unset a property only by removing it, which some types
+ignore. So:
 
-- When the type's removal of that property was measured to clear it, the
-  revert removes it.
+- When removing that property is known to clear it, the revert removes it: on
+  Cloud Control, where the type's removal was measured to clear it; through
+  cdkd's own SDK code, where that resource type resets the property when a
+  template removes it.
 - Otherwise the revert refuses the whole resource before any update, marks it
   `⊘ ... NOT reverted` in the plan, names the property and reports it
   `update-not-supported`; the run exits 2. Declare the value you want in your

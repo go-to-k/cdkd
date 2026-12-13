@@ -55,6 +55,7 @@ import { readStateMethods } from './ec2/read-state.js';
 import { readNetworkStateMethods } from './ec2/read-network-state.js';
 import { readInstanceStateMethods } from './ec2/read-instance-state.js';
 import { verifyExplicitMethods } from './ec2/verify-explicit.js';
+import { readbackKeysMethods } from './ec2/readback-keys.js';
 import { createPreflightMethods, stateReplayRefusalSink } from './ec2/create-preflight.js';
 
 export { narrowRouteDestinations } from './ec2/network-support.js';
@@ -116,6 +117,7 @@ type EC2ProviderMixins = typeof orphansMethods &
   typeof readNetworkStateMethods &
   typeof readInstanceStateMethods &
   typeof verifyExplicitMethods &
+  typeof readbackKeysMethods &
   typeof createPreflightMethods;
 // The merge is the point: the prototype loop below supplies every member.
 // eslint-disable-next-line typescript/no-unsafe-declaration-merging
@@ -866,6 +868,7 @@ for (const methods of [
   readNetworkStateMethods,
   readInstanceStateMethods,
   verifyExplicitMethods,
+  readbackKeysMethods,
   createPreflightMethods,
 ]) {
   for (const [name, value] of Object.entries(methods)) {

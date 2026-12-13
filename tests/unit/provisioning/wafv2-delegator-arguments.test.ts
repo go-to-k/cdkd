@@ -77,7 +77,8 @@ describe('WAFv2WebACLProvider delegators hand every argument to the moved body',
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(WAFv2WebACLProvider.prototype).length).toBe(
       // constructor, getClient, getCreateClient, wrapCaughtError, readResourceAbsence
-      own.length + 5
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 6
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

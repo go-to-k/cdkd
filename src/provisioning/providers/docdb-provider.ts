@@ -78,6 +78,7 @@ import {
   canonicalizeUnsettledProperties,
   readUnsettled,
   unsettledInTransition,
+  getDriftReadbackKeys,
   readCurrentState,
   readCurrentStateDBInstance,
   readCurrentStateDBCluster,
@@ -819,6 +820,11 @@ export class DocDBProvider implements ResourceProvider {
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): string[] {
+    return getDriftReadbackKeys.call(this, resourceType);
   }
 
   readCurrentState(

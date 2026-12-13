@@ -84,7 +84,8 @@ describe('EMRInstanceFleetConfigProvider delegators hand every argument to the m
     expect(Object.getOwnPropertyNames(EMRInstanceFleetConfigProvider.prototype).length).toBe(
       // constructor, wrapStatusReasonError, wrapCaughtError, cleanupFailureText,
       // getClient, getCreateClient, getMinResourceTimeoutMs, getAttribute
-      own.length + 8
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 9
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

@@ -95,6 +95,18 @@ import {
   moveLegacyS3DescriptionInBaseline,
 } from './firehose/describe-to-cfn.js';
 
+const DELIVERY_STREAM_READBACK_KEYS = [
+  'DeliveryStreamEncryptionConfigurationInput',
+  'DeliveryStreamName',
+  'DeliveryStreamType',
+  'DirectPutSourceConfiguration',
+  'ExtendedS3DestinationConfiguration',
+  'HttpEndpointDestinationConfiguration',
+  'RedshiftDestinationConfiguration',
+  'SplunkDestinationConfiguration',
+  'Tags',
+] as const;
+
 /**
  * SDK Provider for AWS Kinesis Firehose resources
  *
@@ -474,6 +486,11 @@ export class FirehoseProvider implements ResourceProvider {
     names: ReadonlySet<string>
   ): Promise<ReadonlySet<string>> {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return DELIVERY_STREAM_READBACK_KEYS;
   }
 
   readCurrentState(
