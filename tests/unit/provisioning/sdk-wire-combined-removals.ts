@@ -360,4 +360,20 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: ['PutFileSystemPolicyCommand ["FileSystemId"] "fs-12345678"'],
     },
   },
+  // A removed PolicyName renames the policy (#8263): the new name is put on
+  // each principal the template still lists.
+  'AWS::IAM::Policy': {
+    'Groups+PolicyName': {
+      evidence: `${BY_DESIGN}the renamed policy is put once per remaining group, and the removed Groups leave none`,
+      skips: ['PutGroupPolicyCommand ["PolicyName"] "L"', 'PutGroupPolicyCommand ["PolicyName"] "L"'],
+    },
+    'Roles+PolicyName': {
+      evidence: `${BY_DESIGN}the renamed policy is put once per remaining role, and the removed Roles leave none`,
+      skips: ['PutRolePolicyCommand ["PolicyName"] "L"', 'PutRolePolicyCommand ["PolicyName"] "L"'],
+    },
+    'Users+PolicyName': {
+      evidence: `${BY_DESIGN}the renamed policy is put once per remaining user, and the removed Users leave none`,
+      skips: ['PutUserPolicyCommand ["PolicyName"] "L"', 'PutUserPolicyCommand ["PolicyName"] "L"'],
+    },
+  },
 };

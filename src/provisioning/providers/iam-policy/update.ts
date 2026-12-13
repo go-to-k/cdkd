@@ -53,8 +53,9 @@ export async function update(
   const derivedPolicyName =
     (properties['PolicyName'] as string | undefined) ||
     generatedNameFor('AWS::IAM::Policy', logicalId);
-  // go-to-k/cdkd#5064: an un-named policy whose recorded name differs from
-  // the derivation only by the naming scheme keeps it, never a rename.
+  // go-to-k/cdkd#5064, #8263: a policy no template ever named keeps its
+  // recorded name, whatever produced it (a CloudFormation migration included),
+  // never a rename.
   const newPolicyName =
     oldPolicyName !== undefined &&
     recordedGeneratedNameKept({
@@ -62,8 +63,6 @@ export async function update(
       derived: derivedPolicyName,
       declaredName: properties['PolicyName'],
       previousDeclaredName: previousProperties['PolicyName'],
-      logicalId,
-      options: { maxLength: 64 },
     })
       ? oldPolicyName
       : derivedPolicyName;

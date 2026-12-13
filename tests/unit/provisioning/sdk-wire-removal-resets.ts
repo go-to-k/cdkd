@@ -477,6 +477,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   },
   'AWS::IAM::Policy': {
     Groups: '#7538',
+    // CloudFormation refuses the removal (a required property); cdkd renames (#8263).
+    PolicyName: '#8263',
     Roles: '#7538',
     Users: '#7538',
   },

@@ -17,8 +17,14 @@ import type { Construct } from 'constructs';
  * The role's `DefaultPolicy` is the CDK inline `AWS::IAM::Policy` whose
  * CloudFormation `PhysicalResourceId` is a generated id, not its name (#6841).
  *
+ * `UnnamedRole` and `UnnamedPolicy` declare no name, so CloudFormation names
+ * them `<stack>-<logicalId>-<random>` (the role's cut to IAM's 64 characters).
+ * The same widening changes both, and the deploy after the migration must
+ * update them in place under those names, never replace them (#8263).
+ *
  * covers: AWS::IAM::Role
  * covers: AWS::IAM::Policy
+ * covers: AWS::IAM::ManagedPolicy
  */
 export class ImportMigratePendingChangeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -41,5 +47,21 @@ export class ImportMigratePendingChangeStack extends cdk.Stack {
         resources: ['*'],
       })
     );
+
+    new iam.Role(this, 'UnnamedRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com', {
+        conditions: { StringLike: { 'aws:SourceArn': sourceArns } },
+      }),
+    });
+    new iam.ManagedPolicy(this, 'UnnamedPolicy', {
+      statements: [
+        new iam.PolicyStatement({
+          actions: widened
+            ? ['sqs:GetQueueAttributes', 'sqs:GetQueueUrl']
+            : ['sqs:GetQueueAttributes'],
+          resources: ['*'],
+        }),
+      ],
+    });
   }
 }
