@@ -84,9 +84,8 @@ function wireTopic(subscriptions: string[], opts: { stuck?: string[]; pages?: bo
       return { Subscriptions: all };
     }
     if (command instanceof UnsubscribeCommand) {
-      if (!(opts.stuck ?? []).includes(command.input.SubscriptionArn)) {
-        live.delete(command.input.SubscriptionArn);
-      }
+      const arn = command.input.SubscriptionArn ?? '';
+      if (!(opts.stuck ?? []).includes(arn)) live.delete(arn);
       return {};
     }
     return {};
@@ -293,7 +292,7 @@ describe('the failed-create cleanup unsubscribes inline subscriptions (go-to-k/c
         return { Subscriptions: [...live].map((arn) => ({ SubscriptionArn: arn })) };
       }
       if (command instanceof UnsubscribeCommand) {
-        live.delete(command.input.SubscriptionArn);
+        live.delete(command.input.SubscriptionArn ?? '');
         return {};
       }
       return {};
