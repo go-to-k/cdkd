@@ -63,22 +63,9 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     'unmeasurable 2026-12-12: InternalFailure (the service endpoint no longer resolves)',
   'AWS::IoTAnalytics::Dataset': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
   'AWS::IoTAnalytics::Datastore': 'unmeasurable 2026-12-12: as AWS::IoTAnalytics::Channel',
-  'AWS::Lightsail::Database':
-    'not measured: creating a throwaway database needs the maintainer\'s approval (refused 2026-12-12)',
-  'AWS::Lightsail::DatabaseSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::Disk':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::DiskSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Lightsail::InstanceSnapshot':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Location::Tracker':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
   'AWS::Omics::AnnotationStore':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
-  'AWS::Omics::VariantStore':
-    'not measured: guarded since go-to-k/cdkd#8241; its row is go-to-k/cdkd#8246',
+    'unmeasurable 2026-12-14: AccessDenied "Unable to determine service/operation name to be authorized" (the store APIs refuse the account)',
+  'AWS::Omics::VariantStore': 'unmeasurable 2026-12-14: as AWS::Omics::AnnotationStore',
   'AWS::Timestream::Database':
     'unmeasurable 2026-12-12: "Only existing Timestream for LiveAnalytics customers can access the service."',
 };
@@ -145,7 +132,7 @@ describe('every measured row matches its schema and cites its measurement', () =
   });
 
   it('is never empty, and the snapshot measured in one namespace stays scoped by it', () => {
-    expect(rows.length).toBeGreaterThanOrEqual(18);
+    expect(rows.length).toBeGreaterThanOrEqual(24);
     expect(MEASURED_STATEFUL_NAME_KEYS['AWS::RedshiftServerless::Snapshot']?.scope).toBe(
       'NamespaceName'
     );

@@ -122,12 +122,57 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
       "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'Bucket' with identifier '<name>' " +
       'already exists."; the pattern refuses upper case',
   },
+  // go-to-k/cdkd#8246: the name spaces below span the region — a second create
+  // in another AvailabilityZone, or of a snapshot of another source, collided
+  // too — so no create-only parent is kept as a scope.
+  'AWS::Lightsail::Database': {
+    property: 'RelationalDatabaseName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'RelationalDatabase' with " +
+      "identifier '<name>' already exists.\"; a case-only variant created a second database " +
+      '(case-sensitive)',
+  },
+  'AWS::Lightsail::DatabaseSnapshot': {
+    property: 'RelationalDatabaseSnapshotName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'RelationalDatabaseSnapshot' with " +
+      "identifier '<name>' already exists.\" (naming another RelationalDatabaseName too); a " +
+      'case-only variant created a second snapshot (case-sensitive)',
+  },
+  'AWS::Lightsail::Disk': {
+    property: 'DiskName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'Disk' with identifier '<name>' " +
+      'already exists." (in another AvailabilityZone too); a case-only variant created a second ' +
+      'disk (case-sensitive)',
+  },
+  'AWS::Lightsail::DiskSnapshot': {
+    property: 'DiskSnapshotName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'DiskSnapshot' with identifier " +
+      "'<name>' already exists.\" (of another DiskName too); a case-only variant created a " +
+      'second snapshot (case-sensitive)',
+  },
+  'AWS::Lightsail::InstanceSnapshot': {
+    property: 'InstanceSnapshotName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'InstanceSnapshot' with identifier " +
+      "'<name>' already exists.\" (naming another InstanceName too); a case-only variant " +
+      'created a second snapshot (case-sensitive)',
+  },
   'AWS::Location::GeofenceCollection': {
     property: 'CollectionName',
     evidence:
       "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'AWS::Location::GeofenceCollection' " +
       "with identifier '<name>' already exists.\"; a case-only variant created a second " +
       'collection (case-sensitive)',
+  },
+  'AWS::Location::Tracker': {
+    property: 'TrackerName',
+    evidence:
+      "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'AWS::Location::Tracker' with " +
+      "identifier '<name>' already exists.\"; a case-only variant created a second tracker " +
+      '(case-sensitive)',
   },
   'AWS::MemoryDB::Cluster': {
     property: 'ClusterName',
