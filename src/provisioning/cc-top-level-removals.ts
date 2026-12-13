@@ -68,6 +68,7 @@ import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from './cc-top-level-removals-batch-4.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from './cc-top-level-removals-batch-5.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -686,7 +687,8 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   BATCH_1_ROWS,
   CC_TOP_LEVEL_REMOVALS_BATCH_2,
   CC_TOP_LEVEL_REMOVALS_BATCH_3,
-  CC_TOP_LEVEL_REMOVALS_BATCH_4
+  CC_TOP_LEVEL_REMOVALS_BATCH_4,
+  CC_TOP_LEVEL_REMOVALS_BATCH_5
 );
 
 /**

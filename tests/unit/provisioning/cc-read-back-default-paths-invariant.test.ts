@@ -156,15 +156,74 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
     const wildcards = TYPES.flatMap((t) =>
       CC_READ_BACK_DEFAULT_PATHS[t]!.filter((e) => e.path.includes('*'))
     );
-    expect(wildcards.length).toBeGreaterThanOrEqual(1);
-    // The one shape a `*` row may take: the helper never prunes from inside
-    // an array, so an ancestor op must decide it (anyValueWhenUndeclared) and
-    // no revert rule may need the pruning.
+    expect(wildcards.length).toBeGreaterThanOrEqual(2);
+    // Never compare old and new arrays by position. Either the ancestor
+    // decides the value or the placeholder is invalid at every index.
     for (const e of wildcards) {
-      expect(e.anyValueWhenUndeclared, e.path.join('.')).toBe(true);
+      expect(e.anyValueWhenUndeclared || e.pruneWhateverLive, e.path.join('.')).toBe(true);
       expect(e.revertRefusedUnless, e.path.join('.')).toBeUndefined();
       expect(e.path[e.path.length - 1], e.path.join('.')).not.toBe('*');
     }
+  });
+
+  describe('Image Builder distribution AMI tags (#8219)', () => {
+    const type = 'AWS::ImageBuilder::DistributionConfiguration';
+    const distribution = (Region: string, AmiTags?: Record<string, string>) => ({
+      Region,
+      AmiDistributionConfiguration: { Name: 'build', ...(AmiTags && { AmiTags }) },
+    });
+    const populated = distribution('us-west-2', { Project: 'keep' });
+    const empty = distribution('us-east-1', {});
+    const omitted = distribution('us-east-1');
+    const readBack = {
+      ...empty,
+      AmiDistributionConfiguration: { ...empty.AmiDistributionConfiguration, TargetAccountIds: [] },
+      FastLaunchConfigurations: [],
+      LaunchTemplateConfigurations: [],
+    };
+    const configured = {
+      ...populated,
+      AmiDistributionConfiguration: { ...populated.AmiDistributionConfiguration, TargetAccountIds: ['123456789012'] },
+      FastLaunchConfigurations: [{ Enabled: true }],
+      LaunchTemplateConfigurations: [{ LaunchTemplateId: 'lt-1234567890abcdef0' }],
+    };
+
+    it('matches the live indices when the template lists regions in a different order', () => {
+      const live = { Description: 'old', Distributions: [empty, populated] };
+      const desired = { Distributions: [populated, omitted] };
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Description' }];
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live);
+      expect(applyPatch(live, out)).toEqual({ Distributions: [omitted, populated] });
+    });
+
+    it.each(['add', 'replace'] as const)('leaves explicit template %s for the service to validate', (op) => {
+      const live = { Distributions: [populated] };
+      const desired = { Distributions: [readBack] };
+      const before = clone(desired);
+      const patch: JsonPatchOp[] = [{ op, path: '/Distributions', value: desired.Distributions }];
+      expect(withCcReadBackDefaultRemovals(type, patch, desired, live)).toBe(patch);
+      expect(desired).toEqual(before);
+    });
+
+    it.each([false, true])('drops only empty placeholders on a sibling update (revert=%s)', (revert) => {
+      const live = { Description: 'old', Distributions: [configured, readBack] };
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Description' }];
+      const desired = { Distributions: [configured, revert ? readBack : omitted] };
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live, revert);
+      expect(applyPatch(live, out)).toEqual({ Distributions: [configured, omitted] });
+    });
+
+    it.each(['add', 'replace'] as const)('prunes a longer %s without modifying its snapshot or populated maps', (op) => {
+      const live = { Distributions: [populated] };
+      const desired = { Distributions: [readBack, configured, distribution('us-east-2', {})] };
+      const before = clone(desired);
+      const patch: JsonPatchOp[] = [{ op, path: '/Distributions', value: desired.Distributions }];
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live, true);
+      expect(applyPatch(live, out)).toEqual({
+        Distributions: [omitted, configured, distribution('us-east-2')],
+      });
+      expect(desired).toEqual(before);
+    });
   });
 
   for (const type of TYPES) {

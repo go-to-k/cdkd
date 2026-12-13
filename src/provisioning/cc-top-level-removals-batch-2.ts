@@ -23,6 +23,11 @@ const KEPT: CcRemovalMeasurement = { ...BATCH_2, verdict: 'kept-cfn-parity' };
 const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
 const RESET_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
 const KEPT_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
+const RESET_5: CcRemovalMeasurement = {
+  measuredOn: '2026-12-13',
+  evidence: '#8040',
+  verdict: 'reset',
+};
 
 /**
  * A required property of the registry schema, removed: CloudFormation fails
@@ -152,9 +157,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
         'declare ContainerProperties, EcsProperties or NodeProperties in its place, or keep EksProperties',
         { onlyWhileUndeclared: ['ContainerProperties', 'EcsProperties', 'NodeProperties'] }
       ),
+      Parameters: RESET_5,
+      // #8165: the FARGATE revision lost both the platform and its read-back defaults.
+      PlatformCapabilities: RESET_5,
       PropagateTags: RESET,
       RetryStrategy: RESET,
       SchedulingPriority: RESET,
+      Tags: RESET_5,
       Timeout: RESET,
     },
   ],

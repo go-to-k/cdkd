@@ -35,7 +35,7 @@ asset-auto-create	2026-11-29T13:06:38Z	PASS	192	verify.sh	rc ok, orph clean; #72
 asset-bootstrap	2026-11-29T13:50:51Z	PASS	180	verify.sh	rc ok, orph clean; #7208 full sweep
 asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208 full sweep
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-12T20:33:08Z	PASS	165	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
+athena-workgroup-update	2026-12-13T12:11:44Z	PASS	160	verify.sh	rc ok, orph clean, PR #8221
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-12-12T07:41:12Z	PASS	126	verify.sh	rc ok, orph clean; Phase 1d/1e vault lock removal refused (#8081)
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
@@ -51,8 +51,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-13T10:22:16Z	PASS	211	verify.sh	rc ok, orph clean, Body->BodyS3Location (#8196)
-cc-api-fallback-transitions	2026-12-13T10:20:30Z	PASS	106	verify.sh	rc ok, orph clean
+cc-api-fallback	2026-12-13T12:12:44Z	PASS	220	verify.sh	rc ok, orph clean, PR #8221
+cc-api-fallback-transitions	2026-12-13T12:10:49Z	PASS	105	verify.sh	rc ok, orph clean, PR #8221
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -305,7 +305,7 @@ iam-role-prefixed-name-update	2026-11-29T23:05:20Z	PASS	517	verify.sh	rc ok, orp
 iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-11-29T10:02:14Z	PASS	663	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-user-group-fix-forward-orphan	2026-11-29T12:30:18Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
-imagebuilder-infra-update	2026-11-29T11:45:08Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
+imagebuilder-infra-update	2026-12-13T12:11:29Z	PASS	145	verify.sh	rc ok, orph clean, PR #8221
 import-attribute-readback	2026-11-29T11:43:20Z	PASS	158	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-final	2026-11-29T11:13:50Z	PASS	233	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -489,7 +489,7 @@ recreate-nested-logical-id-collision	2026-12-03T18:42:01Z	PASS	140	verify.sh	#76
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-13T10:21:29Z	PASS	165	verify.sh	rc ok, orph clean
+recreate-via-cc-api	2026-12-13T12:11:54Z	PASS	170	verify.sh	rc ok, orph clean, PR #8221
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -649,7 +649,7 @@ vpclattice-default-name	2026-12-11T17:07:48Z	PASS	156	verify.sh	rc ok, orph clea
 vpclattice-rule-update	2026-12-11T03:03:40Z	PASS	126	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean; new fixture, retry needle matched
 vpclattice-vpc-association-sg	2026-12-12T18:56:39Z	PASS	1057	verify.sh	final sha 6a49a4a rc 0 orph clean
 wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
-wafv2-sets-update	2026-12-11T19:20:10Z	PASS	145	verify.sh	rc ok, orph clean, 5f7078b8d
+wafv2-sets-update	2026-12-13T12:11:29Z	PASS	145	verify.sh	rc ok, orph clean, PR #8221
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 wide-independent	2026-12-11T14:52:55Z	PASS	1094	verify.sh	rc ok, orph clean; #8061 SSM::Document SDK provider

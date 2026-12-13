@@ -19,6 +19,7 @@ import type { Construct } from 'constructs';
  * configuration must update in place.
  *
  * covers: AWS::ImageBuilder::InfrastructureConfiguration
+ * covers: AWS::ImageBuilder::DistributionConfiguration
  * covers: AWS::IAM::InstanceProfile
  */
 export class ImageBuilderInfraUpdateStack extends cdk.Stack {
@@ -44,6 +45,20 @@ export class ImageBuilderInfraUpdateStack extends cdk.Stack {
       instanceTypes: updating ? ['t3.small', 't3.medium'] : ['t3.micro'],
       terminateInstanceOnFailure: !updating,
       ...(updating ? {} : { description: 'cdkd integ #6569' }),
+    });
+
+    // #8219: only one distribution has AMI tags. The other reads back
+    // AmiTags: {}, which Image Builder refuses on a description removal.
+    new imagebuilder.CfnDistributionConfiguration(this, 'Distribution', {
+      name: `${this.stackName}-distribution`,
+      ...(updating ? {} : { description: 'cdkd distribution update' }),
+      distributions: [
+        { region: 'us-east-1', amiDistributionConfiguration: { Name: 'east-{{ imagebuilder:buildDate }}' } },
+        {
+          region: 'us-west-2',
+          amiDistributionConfiguration: { Name: 'west-{{ imagebuilder:buildDate }}', AmiTags: { Project: 'keep' } },
+        },
+      ],
     });
 
     new cdk.CfnOutput(this, 'InfraArn', { value: infra.attrArn });

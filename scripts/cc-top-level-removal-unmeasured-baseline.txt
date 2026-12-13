@@ -98,9 +98,7 @@ AWS::ApplicationSignals::ServiceLevelObjective BurnRateConfigurations Descriptio
 AWS::Assurance::Environment Description EnvironmentScope IdentityStore KmsKeyArn OperatorRole OrganizationalUnitIds Regions Tags
 AWS::Athena::CapacityReservation CapacityAssignmentConfiguration Tags
 AWS::Athena::DataCatalog ConnectionType Description Error Parameters Status Tags
-AWS::Athena::PreparedStatement Description
 AWS::Athena::SystemTables Tags
-AWS::Athena::WorkGroup Description State Tags
 AWS::AuditManager::Assessment AssessmentReportsDestination Roles Status Tags
 AWS::AuditManager::AssessmentFramework ComplianceType Description Tags
 AWS::AutoScaling::AutoScalingGroup AvailabilityZoneDistribution AvailabilityZoneIds AvailabilityZoneImpairmentPolicy AvailabilityZones CapacityRebalance CapacityReservationSpecification Context Cooldown DefaultInstanceWarmup DeletionProtection DesiredCapacity DesiredCapacityType HealthCheckGracePeriod HealthCheckType InstanceLifecyclePolicy InstanceMaintenancePolicy LaunchConfigurationName LaunchTemplate LifecycleHookSpecificationList LoadBalancerNames MaxInstanceLifetime MetricsCollection MixedInstancesPolicy NewInstancesProtectedFromScaleIn NotificationConfiguration NotificationConfigurations PlacementGroup ServiceLinkedRoleARN Tags TargetGroupARNs TerminationPolicies TrafficSources VPCZoneIdentifier
@@ -125,7 +123,7 @@ AWS::BackupExternal::ResourceTarget Name Tags TargetConfiguration TargetConfigur
 AWS::BackupGateway::Hypervisor Host
 AWS::Batch::ComputeEnvironment Context EksConfiguration
 AWS::Batch::ConsumableResource Tags
-AWS::Batch::JobDefinition NodeProperties Parameters PlatformCapabilities Tags
+AWS::Batch::JobDefinition NodeProperties
 AWS::Batch::JobQueue ServiceEnvironmentOrder Tags
 AWS::Batch::QuotaShare State Tags
 AWS::Batch::SchedulingPolicy Tags
@@ -356,7 +354,6 @@ AWS::DSQL::Cluster MultiRegionProperties RecoveryPeriodInDays
 AWS::DSQL::Stream Tags
 AWS::DataBrew::Dataset Format FormatOptions PathOptions Source Tags
 AWS::DataBrew::Job EncryptionKeyArn OutputLocation
-AWS::DataBrew::Recipe Description Tags
 AWS::DataBrew::Ruleset Description Tags
 AWS::DataExchange::DataSet Tags
 AWS::DataExchange::EventAction Tags
@@ -545,7 +542,6 @@ AWS::EntityResolution::MatchingWorkflow Description IncrementalRunConfig Tags
 AWS::EntityResolution::PolicyStatement Action Condition Effect Principal
 AWS::EntityResolution::SchemaMapping Description Tags
 AWS::EventSchemas::Discoverer CrossAccount Description Tags
-AWS::EventSchemas::Registry Description Tags
 AWS::EventSchemas::RegistryPolicy Policy RegistryName
 AWS::EventSchemas::Schema Description Tags
 AWS::Events::Archive Description EventPattern KmsKeyIdentifier RetentionDays
@@ -651,9 +647,8 @@ AWS::IVSChat::LoggingConfiguration Name Tags
 AWS::IVSChat::Room LoggingConfigurationIdentifiers MaximumMessageLength MaximumMessageRatePerSecond MessageReviewHandler Name Tags
 AWS::IdentityStore::Group Description
 AWS::IdentityStore::User Birthdate DisplayName Locale Name NickName PreferredLanguage ProfileUrl Timezone Title UserType Website
-AWS::ImageBuilder::Component Tags
 AWS::ImageBuilder::ContainerRecipe Tags
-AWS::ImageBuilder::DistributionConfiguration Description Distributions Tags
+AWS::ImageBuilder::DistributionConfiguration Distributions
 AWS::ImageBuilder::Image ExecutionRole LoggingConfiguration Tags
 AWS::ImageBuilder::ImagePipeline ContainerRecipeArn Description DistributionConfigurationArn EnhancedImageMetadataEnabled ExecutionRole ImageRecipeArn ImageScanningConfiguration ImageTags ImageTestsConfiguration InfrastructureConfigurationArn LoggingConfiguration Schedule Status Tags Workflows
 AWS::ImageBuilder::ImageRecipe Tags
@@ -887,9 +882,8 @@ AWS::NeptuneGraph::Graph DeletionProtection PublicConnectivity Tags
 AWS::NeptuneGraph::GraphSnapshot Tags
 AWS::NetworkFirewall::ContainerAssociation Description Tags
 AWS::NetworkFirewall::Firewall AvailabilityZoneChangeProtection AvailabilityZoneMappings DeleteProtection Description EnabledAnalysisTypes FirewallPolicyChangeProtection NatGatewayMappings ProxySettings SubnetChangeProtection SubnetMappings Tags TransitGatewayId VpcEndpoint
-AWS::NetworkFirewall::FirewallPolicy Description Tags
 AWS::NetworkFirewall::LoggingConfiguration EnableMonitoringDashboard
-AWS::NetworkFirewall::RuleGroup Description RuleGroup SummaryConfiguration Tags
+AWS::NetworkFirewall::RuleGroup RuleGroup SummaryConfiguration
 AWS::NetworkFirewall::TLSInspectionConfiguration Description Tags
 AWS::NetworkFirewall::VpcEndpointAssociation Tags
 AWS::NetworkFlowMonitor::Monitor RemoteResources Tags
@@ -1107,8 +1101,7 @@ AWS::Route53RecoveryReadiness::Cell Cells Tags
 AWS::Route53RecoveryReadiness::ReadinessCheck ResourceSetName Tags
 AWS::Route53RecoveryReadiness::RecoveryGroup Cells Tags
 AWS::Route53RecoveryReadiness::ResourceSet Tags
-AWS::Route53Resolver::FirewallDomainList Tags
-AWS::Route53Resolver::FirewallRuleGroup FirewallRules Tags
+AWS::Route53Resolver::FirewallRuleGroup FirewallRules
 AWS::Route53Resolver::FirewallRuleGroupAssociation MutationProtection Name Tags
 AWS::Route53Resolver::OutpostResolver InstanceCount Tags
 AWS::Route53Resolver::ResolverEndpoint Dns64Enabled Ipv6InternetAccessEnabled Name Protocols ResolverEndpointType RniEnhancedMetricsEnabled Tags TargetNameServerMetricsEnabled
@@ -1178,25 +1171,19 @@ AWS::SSO::Instance Name Tags
 AWS::SSO::InstanceAccessControlAttributeConfiguration AccessControlAttributes InstanceAccessControlAttributeConfiguration
 AWS::SSO::PermissionSet CustomerManagedPolicyReferences Description InlinePolicy ManagedPolicies PermissionsBoundary RelayStateType SessionDuration Tags
 AWS::SageMaker::AIWorkloadConfig Tags
-AWS::SageMaker::Action Description Properties Status Tags
 AWS::SageMaker::Algorithm Tags
 AWS::SageMaker::App RecoveryMode Tags
-AWS::SageMaker::AppImageConfig CodeEditorAppImageConfig JupyterLabAppImageConfig KernelGatewayImageConfig Tags
-AWS::SageMaker::Artifact ArtifactName Properties Tags
+AWS::SageMaker::AppImageConfig CodeEditorAppImageConfig JupyterLabAppImageConfig
 AWS::SageMaker::Cluster AutoScaling ClusterRole InstanceGroups NodeProvisioningMode NodeRecovery Orchestrator RestrictedInstanceGroups RestrictedInstanceGroupsConfig Tags TieredStorageConfig
 AWS::SageMaker::ClusterSchedulerConfig Description Tags
-AWS::SageMaker::CodeRepository Tags
 AWS::SageMaker::ComputeQuota ActivationState Description Tags
-AWS::SageMaker::Context Description Properties Tags
 AWS::SageMaker::Device Device Tags
 AWS::SageMaker::DeviceFleet Description Tags
 AWS::SageMaker::Domain AppNetworkAccessType AppSecurityGroupManagement DefaultSpaceSettings DomainSettings HomeEfsFileSystemCreation SubnetIds TagPropagation Tags VpcId
 AWS::SageMaker::Endpoint DeploymentConfig Tags
 AWS::SageMaker::EndpointConfig Tags
-AWS::SageMaker::Experiment Description DisplayName Tags
 AWS::SageMaker::Extension ConfigurationValues ExtensionVersion Tags
 AWS::SageMaker::FeatureGroup OnlineStoreConfig ThroughputConfig
-AWS::SageMaker::Hub HubDisplayName HubSearchKeywords Tags
 AWS::SageMaker::HumanTaskUi Tags
 AWS::SageMaker::Image ImageDescription ImageDisplayName Tags
 AWS::SageMaker::ImageVersion Horovod JobType MLFramework Processor ProgrammingLang ReleaseNotes VendorGuidance
@@ -1208,15 +1195,13 @@ AWS::SageMaker::MlflowTrackingServer AutomaticModelRegistration MlflowVersion Ta
 AWS::SageMaker::Model Tags
 AWS::SageMaker::ModelCard CreatedBy LastModifiedBy Tags
 AWS::SageMaker::ModelPackage AdditionalInferenceSpecifications ApprovalDescription CertifyForMarketplace CustomerMetadataProperties ModelApprovalStatus ModelCard ModelPackageName ModelPackageStatusDetails ModelPackageVersion SkipModelValidation SourceUri Tags
-AWS::SageMaker::ModelPackageGroup ModelPackageGroupPolicy Tags
+AWS::SageMaker::ModelPackageGroup ModelPackageGroupPolicy
 AWS::SageMaker::MonitoringSchedule EndpointName FailureReason LastMonitoringExecutionSummary MonitoringScheduleConfig MonitoringScheduleStatus Tags
 AWS::SageMaker::NotebookInstance AcceleratorTypes AdditionalCodeRepositories DefaultCodeRepository InstanceMetadataServiceConfiguration LifecycleConfigName RootAccess Tags VolumeSizeInGB
-AWS::SageMaker::NotebookInstanceLifecycleConfig OnCreate OnStart Tags
 AWS::SageMaker::PartnerApp AppVersion ApplicationConfig EnableAutoMinorVersionUpgrade EnableIamSessionBasedIdentity MaintenanceConfig Tags
 AWS::SageMaker::Pipeline ParallelismConfiguration PipelineDescription PipelineDisplayName Tags
 AWS::SageMaker::Project ServiceCatalogProvisionedProductDetails
 AWS::SageMaker::Space SpaceDisplayName Tags
-AWS::SageMaker::TrialComponent DisplayName InputArtifacts OutputArtifacts Parameters Status Tags
 AWS::SageMaker::UserProfile Tags UserSettings
 AWS::SageMaker::Workforce IpAddressType SourceIpConfig Tags WorkforceVpcConfig
 AWS::SageMaker::Workteam NotificationConfiguration Tags
@@ -1296,10 +1281,10 @@ AWS::VoiceID::Domain Description Tags
 AWS::VpcLattice::Service CertificateArn DnsEntry
 AWS::VpcLattice::ServiceNetworkServiceAssociation DnsEntry
 AWS::VpcLattice::TargetGroup Config
-AWS::WAFv2::IPSet Addresses Description IPAddressVersion Tags
+AWS::WAFv2::IPSet Addresses IPAddressVersion
 AWS::WAFv2::LoggingConfiguration LoggingFilter RedactedFields
-AWS::WAFv2::RegexPatternSet Description RegularExpressionList Tags
-AWS::WAFv2::RuleGroup AvailableLabels Capacity ConsumedLabels CustomResponseBodies Description MonetizationConfig Rules Tags VisibilityConfig
+AWS::WAFv2::RegexPatternSet RegularExpressionList
+AWS::WAFv2::RuleGroup AvailableLabels Capacity ConsumedLabels MonetizationConfig VisibilityConfig
 AWS::WAFv2::WebACL AnalyticsConfig ApplicationConfig AssociationConfig CaptchaConfig ChallengeConfig CustomResponseBodies DataProtectionConfig DefaultAction Description MonetizationConfig OnSourceDDoSProtectionConfig Rules Tags TokenDomains VisibilityConfig
 AWS::WellArchitected::AgentGoal Description
 AWS::WellArchitected::AgentOrganizationalProfile BusinessOverview DeletionProtection Description DisplayName Tags

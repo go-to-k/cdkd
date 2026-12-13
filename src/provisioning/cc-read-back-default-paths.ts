@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { appliedModel } from './cc-patch-model.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
 /** One measured read-back default: where it sits and the exact value refused. */
@@ -6,10 +7,8 @@ export interface CcReadBackDefault {
   /**
    * Property path segments, from the top-level key down. `*` is every element
    * of the array there (go-to-k/cdkd#8165: `EcsProperties.TaskProperties[*]`);
-   * each element the read model holds is decided on its own. A `*` row is
-   * `anyValueWhenUndeclared` with no `revertRefusedUnless`, so an ancestor op
-   * always decides it and nothing is pruned from inside an array (the
-   * invariant test holds every row to that).
+   * each element is decided on its own. A wildcard either leaves ancestor
+   * writes alone or prunes a rejected placeholder regardless of live order.
    */
   readonly path: readonly string[];
   /** The exact value seen refused. */
@@ -212,6 +211,32 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       },
     },
   ],
+  // #8219: an AMI distribution without tags reads as AmiTags: {}.
+  // UpdateDistributionConfiguration rejects that map even on a change
+  // to an unrelated property. Restoring the list also resends three
+  // empty arrays, each independently refused by the same API.
+  'AWS::ImageBuilder::DistributionConfiguration': [
+    {
+      path: ['Distributions', '*', 'AmiDistributionConfiguration', 'AmiTags'],
+      value: {},
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'AmiDistributionConfiguration', 'TargetAccountIds'],
+      value: [],
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'FastLaunchConfigurations'],
+      value: [],
+      pruneWhateverLive: true,
+    },
+    {
+      path: ['Distributions', '*', 'LaunchTemplateConfigurations'],
+      value: [],
+      pruneWhateverLive: true,
+    },
+  ],
   'AWS::OpenSearchService::Domain': [
     { path: ['AdvancedOptions', 'override_main_response_version'], value: 'false' },
     {
@@ -320,9 +345,17 @@ export function withCcReadBackDefaultRemovals(
     : [];
   if (defaults.length === 0 || patch.length === 0 || liveModel === undefined) return patch;
   let out = patch;
+  let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
-    for (const path of concretePaths(listed.path, liveModel)) {
+    // A whole-list write can reorder, add or drop elements. Expand its
+    // placeholders against the request, never the previous list's indices.
+    const arrayPlaceholder = listed.pruneWhateverLive && listed.path.includes('*');
+    const model =
+      arrayPlaceholder && desiredFromAwsReadback
+        ? (requestModel ??= appliedModel(liveModel, patch) ?? liveModel)
+        : liveModel;
+    for (const path of concretePaths(listed.path, model)) {
       const entry: CcReadBackDefault = { ...listed, path };
       const pointer = `/${path.map(escapeJsonPointer).join('/')}`;
       // An earlier entry already removes this path or an ancestor of it (an
@@ -337,6 +370,9 @@ export function withCcReadBackDefaultRemovals(
         continue;
       }
       if (ancestor !== -1) {
+        // A template replacing a list supplies its own members. Only a
+        // read-back replacement can carry AWS's injected placeholders.
+        if (arrayPlaceholder && !desiredFromAwsReadback) continue;
         const op = out[ancestor]!;
         if (op.op !== 'add' && op.op !== 'replace') continue;
         const rest = path.slice(pointerSegments(op.path).length);
@@ -359,6 +395,13 @@ export function withCcReadBackDefaultRemovals(
       const live = valueAt(liveModel, path);
       if (live === ABSENT) continue;
       if (!entry.anyValueWhenUndeclared && !isDeepStrictEqual(live, entry.value)) continue;
+      // For an unchanged list, an always-invalid placeholder in the live
+      // model must go even if the template lists its elements in a different
+      // order. The value at the same index may belong to another region.
+      if (arrayPlaceholder) {
+        extra.push({ op: 'remove', path: pointer });
+        continue;
+      }
       const declared = valueAt(desired, path);
       if (entry.anyValueWhenUndeclared) {
         if (declared !== ABSENT) continue;
@@ -390,10 +433,15 @@ function pointerSegments(pointer: string): string[] {
 
 /** A copy of `value` without the member at `path` (which `valueAt` found). */
 function withoutPath(value: unknown, path: readonly string[]): unknown {
-  if (path.length === 0 || value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (path.length === 0 || value === null || typeof value !== 'object') {
     return value;
   }
   const [head, ...rest] = path as [string, ...string[]];
+  if (Array.isArray(value)) {
+    const copy = value.slice();
+    copy[Number(head)] = withoutPath(copy[Number(head)], rest);
+    return copy;
+  }
   const { [head]: child, ...others } = value as Record<string, unknown>;
   return rest.length === 0 ? others : { ...others, [head]: withoutPath(child, rest) };
 }

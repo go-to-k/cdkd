@@ -1168,6 +1168,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-29',
   },
   {
+    type: 'AWS::ImageBuilder::DistributionConfiguration',
+    probe: 'Description or Tags removed, Distributions restored (UpdateDistributionConfiguration)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8219,
+    measured: '2026-12-13',
+    note: 'Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations.',
+  },
+  {
     type: 'AWS::ImageBuilder::InfrastructureConfiguration',
     probe: 'Description (UpdateInfrastructureConfiguration)',
     result: 'refuses',
