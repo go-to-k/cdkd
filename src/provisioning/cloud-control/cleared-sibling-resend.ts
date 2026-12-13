@@ -57,6 +57,18 @@ export interface ClearedSiblingInput {
   writeOnly: ReadonlySet<string>;
   /** `ResourceState.ccReadModelOmittedKeys`. */
   readModelOmitted?: readonly string[] | undefined;
+  /**
+   * The live model a read made just before this update's first send held,
+   * when the update made one (it is never forced). A key it already lacked
+   * was lost before this update (out of band since the last deploy), so this
+   * update did not clear it: not proven.
+   */
+  heldBeforeSend?: Readonly<Record<string, unknown>> | undefined;
+  /**
+   * Top-level keys the schema makes create-only: an update cannot send them,
+   * so they are never proven.
+   */
+  createOnly?: ReadonlySet<string> | undefined;
 }
 
 /** The top-level keys the update provably cleared, sorted. */
@@ -70,6 +82,8 @@ export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
     const declared = desired[key];
     if (isEmpty(declared)) continue;
     if (sent.has(key) || input.writeOnly.has(key) || omitted.has(key)) continue;
+    if (input.createOnly?.has(key) === true) continue;
+    if (input.heldBeforeSend !== undefined && isEmpty(input.heldBeforeSend[key])) continue;
     if (!Object.hasOwn(previous, key) || !sameUncutValue(previous[key], declared)) continue;
     if (!Object.hasOwn(observedBefore, key)) continue;
     if (!sameUncutValue(observedBefore[key], declared)) continue;
@@ -100,10 +114,13 @@ export function clearedSiblingPatch(
 export async function resendClearedSiblings(
   keys: readonly string[],
   desired: Readonly<Record<string, unknown>>,
-  send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>
+  send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>,
+  carried: readonly JsonPatchOp[] = []
 ): Promise<{ stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined }> {
   if (keys.length === 0) return { stillLost: [], live: undefined };
-  const live = await send(clearedSiblingPatch(keys, desired));
+  const own = clearedSiblingPatch(keys, desired);
+  const paths = new Set(own.map((op) => op.path));
+  const live = await send([...own, ...carried.filter((op) => !paths.has(op.path))]);
   if (live === undefined) return { stillLost: [...keys], live };
   return { stillLost: keys.filter((key) => isEmpty(live[key])), live };
 }
@@ -122,9 +139,25 @@ export async function settleClearedSiblings(
     resourceType: string;
     desiredFromAwsReadback?: boolean | undefined;
     replayingState?: boolean | undefined;
+    /**
+     * A fresh read of the live model (undefined when the read failed). A key
+     * is sent only when THIS read lacks it too: the update's own model can be
+     * an empty map after a failed sparse read-back, or a partial event model,
+     * neither of which proves anything.
+     */
+    reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
+    /** The schema's top-level create-only keys, asked only when a key is a candidate. */
+    createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
     send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
+    /**
+     * Ops the extra send carries beside its own adds, so Cloud Control's model
+     * validation passes as it did for the update (go-to-k/cdkd#8181's learned
+     * re-adds of required keys the read model omits).
+     */
+    carried?: readonly JsonPatchOp[] | undefined;
     warn: (message: string) => void;
     info: (message: string) => void;
+    debug: (message: string) => void;
     /** The `update()` call's budget ({@link clearedSiblingBudgetOf}). */
     budget: ClearedSiblingBudget;
   }
@@ -135,22 +168,43 @@ export async function settleClearedSiblings(
 }> {
   const none = { resent: [], stillLost: [], live: undefined };
   if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
-  const keys = provenClearedSiblings(input);
-  if (keys.length === 0) return none;
+  if (provenClearedSiblings(input).length === 0) return none;
+  const fresh = await input.reread();
+  if (fresh === undefined) {
+    input.debug(
+      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId}: no fresh read to confirm a cleared key; nothing sent (go-to-k/cdkd#8175)`
+    );
+    return none;
+  }
+  const createOnly = await input.createOnlyKeys?.();
+  const keys = provenClearedSiblings({ ...input, live: fresh, createOnly });
+  if (keys.length === 0) return { ...none, live: fresh };
   // The one extra send of this update() call is spent (a #8098 re-run of the
   // update): report the keys still lost without sending again.
   if (input.budget.used) {
-    input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, keys));
-    return { resent: [], stillLost: keys, live: undefined };
+    // The first run already reported them: no second warning.
+    input.debug(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, keys));
+    return { resent: [], stillLost: keys, live: fresh };
   }
   input.budget.used = true;
-  const { stillLost, live } = await resendClearedSiblings(keys, input.desired, input.send);
+  let outcome: { stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined };
+  try {
+    outcome = await resendClearedSiblings(keys, input.desired, input.send, input.carried);
+  } catch (error) {
+    // The update itself succeeded: a refused extra send never fails it. The
+    // keys stay unsettled, so the next deploy sends them in its full patch.
+    input.debug(
+      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId}: the extra send failed (${error instanceof Error ? error.name : 'unknown error'})`
+    );
+    outcome = { stillLost: [...keys], live: undefined };
+  }
+  const { stillLost, live } = outcome;
   const restored = keys.filter((key) => !stillLost.includes(key));
   if (restored.length > 0)
     input.info(clearedSiblingResentMessage(input.logicalId, input.resourceType, restored));
   if (stillLost.length > 0)
     input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, stillLost));
-  return { resent: keys, stillLost, live };
+  return { resent: keys, stillLost, live: live ?? fresh };
 }
 
 /**
@@ -210,7 +264,7 @@ export function clearedSiblingResentMessage(
   resourceType: string,
   keys: readonly string[]
 ): string {
-  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): the update cleared ${keys.join(', ')} in AWS, though the template did not change ${keys.length === 1 ? 'it' : 'them'}; sent the template's value again (go-to-k/cdkd#8175).`;
+  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): AWS no longer holds ${keys.join(', ')} after this update, though the template did not change ${keys.length === 1 ? 'it' : 'them'} and the last deploy left ${keys.length === 1 ? 'it' : 'them'} in place; sent the template's value again (go-to-k/cdkd#8175).`;
 }
 
 export function clearedSiblingStillLostMessage(
@@ -218,7 +272,7 @@ export function clearedSiblingStillLostMessage(
   resourceType: string,
   keys: readonly string[]
 ): string {
-  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): the update cleared ${keys.join(', ')} in AWS, though the template did not change ${keys.length === 1 ? 'it' : 'them'}, and sending the template's value again did not restore ${keys.length === 1 ? 'it' : 'them'}; the record marks ${keys.length === 1 ? 'it' : 'them'} unsettled, so the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8175).`;
+  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): AWS no longer holds ${keys.join(', ')} after this update, though the template did not change ${keys.length === 1 ? 'it' : 'them'} and the last deploy left ${keys.length === 1 ? 'it' : 'them'} in place, and sending the template's value again did not restore ${keys.length === 1 ? 'it' : 'them'}; the record marks ${keys.length === 1 ? 'it' : 'them'} unsettled, so the next deploy sends ${keys.length === 1 ? 'it' : 'them'} again (go-to-k/cdkd#8175).`;
 }
 
 function isEmpty(value: unknown): boolean {

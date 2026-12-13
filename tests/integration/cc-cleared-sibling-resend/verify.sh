@@ -60,18 +60,11 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Only this fixture's own names (`cdkd-csr-` prefix), an earlier interrupted run's included.
-  for ss in $(aws cloudformation list-stack-sets --status ACTIVE --region "${REGION}" \
-    --query "Summaries[?starts_with(StackSetName, 'cdkd-csr-ss-')].StackSetName" --output text 2>/dev/null); do
-    aws cloudformation delete-stack-set --stack-set-name "${ss}" --region "${REGION}" >/dev/null 2>&1
-  done
-  for r in $(aws iam list-roles --query "Roles[?starts_with(RoleName, 'cdkd-csr-')].RoleName" --output text 2>/dev/null); do
-    for p in $(aws iam list-role-policies --role-name "${r}" --query 'PolicyNames' --output text 2>/dev/null); do
-      aws iam delete-role-policy --role-name "${r}" --policy-name "${p}" >/dev/null 2>&1
-    done
-    for a in $(aws iam list-attached-role-policies --role-name "${r}" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
-      aws iam detach-role-policy --role-name "${r}" --policy-arn "${a}" >/dev/null 2>&1
-    done
+  # Only THIS run's names (its suffix): never a concurrent run's in another region.
+  aws cloudformation delete-stack-set --stack-set-name "${SS_NAME}" --region "${REGION}" >/dev/null 2>&1
+  for r in "cdkd-csr-admin-${CSR_SUFFIX}" "cdkd-csr-exec-${CSR_SUFFIX}"; do
+    aws iam delete-role-policy --role-name "${r}" --policy-name assume-exec >/dev/null 2>&1
+    aws iam detach-role-policy --role-name "${r}" --policy-arn arn:aws:iam::aws:policy/AWSDenyAll >/dev/null 2>&1
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1
   done
   if [ -n "${STATE_BUCKET:-}" ]; then

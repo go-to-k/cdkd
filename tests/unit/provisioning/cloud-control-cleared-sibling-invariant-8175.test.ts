@@ -134,6 +134,23 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
     }
   });
 
+  it('the proven cell is narrowed by a pre-send read and the create-only set, never widened', () => {
+    const cell = {
+      previous: { Key: DECLARED },
+      desired: { Key: DECLARED },
+      observedBefore: { Key: DECLARED },
+      live: {},
+      sent: [],
+      writeOnly: new Set<string>(),
+    };
+    expect(provenClearedSiblings(cell)).toEqual(['Key']);
+    expect(provenClearedSiblings({ ...cell, heldBeforeSend: { Key: DECLARED } })).toEqual(['Key']);
+    expect(provenClearedSiblings({ ...cell, heldBeforeSend: {} })).toEqual([]);
+    expect(provenClearedSiblings({ ...cell, heldBeforeSend: { Key: null } })).toEqual([]);
+    expect(provenClearedSiblings({ ...cell, createOnly: new Set(['Key']) })).toEqual([]);
+    expect(provenClearedSiblings({ ...cell, createOnly: new Set(['Other']) })).toEqual(['Key']);
+  });
+
   it('proves nothing without a read-back', () => {
     expect(
       provenClearedSiblings({
@@ -182,25 +199,34 @@ describe('resendClearedSiblings (#8175)', () => {
 });
 
 describe('settleClearedSiblings (#8175)', () => {
+  const LOST = { ManagedExecution: { Active: false } };
   const base = {
     logicalId: 'SS',
     resourceType: 'AWS::CloudFormation::StackSet',
     previous: { Description: DECLARED, ManagedExecution: { Active: true } },
     desired: { Description: DECLARED },
     observedBefore: { Description: DECLARED, ManagedExecution: { Active: true } },
-    live: { ManagedExecution: { Active: false } },
+    live: LOST,
     sent: ['ManagedExecution'],
     writeOnly: new Set<string>(),
-    get budget() {
-      return { used: false };
-    },
+    warn: vi.fn(),
+    info: vi.fn(),
+    debug: vi.fn(),
   };
+  const run = (over: Record<string, unknown> = {}) =>
+    settleClearedSiblings({
+      ...base,
+      budget: { used: false },
+      reread: vi.fn().mockResolvedValue(LOST),
+      send: vi.fn().mockResolvedValue({ Description: DECLARED }),
+      ...over,
+    } as Parameters<typeof settleClearedSiblings>[0]);
 
   it('sends the measured StackSet case back once, and reports it restored', async () => {
     const send = vi.fn().mockResolvedValue({ Description: DECLARED });
-    const warn = vi.fn();
     const info = vi.fn();
-    const out = await settleClearedSiblings({ ...base, send, warn, info });
+    const warn = vi.fn();
+    const out = await run({ send, info, warn });
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith([{ op: 'add', path: '/Description', value: DECLARED }]);
     expect(out).toMatchObject({ resent: ['Description'], stillLost: [] });
@@ -208,10 +234,61 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(info.mock.calls[0]?.[0]).toContain('[cc-cleared-sibling]');
   });
 
-  it('warns and returns a key still lost, for leftUnsettled', async () => {
-    const send = vi.fn().mockResolvedValue({});
+  it('carries #8181’s learned ops beside its own add, never over it', async () => {
+    const send = vi.fn().mockResolvedValue({ Description: DECLARED });
+    await run({
+      send,
+      carried: [
+        { op: 'add', path: '/Users', value: ['u'] },
+        { op: 'add', path: '/Description', value: 'stale' },
+      ],
+    });
+    expect(send).toHaveBeenCalledWith([
+      { op: 'add', path: '/Description', value: DECLARED },
+      { op: 'add', path: '/Users', value: ['u'] },
+    ]);
+  });
+
+  it('sends nothing when the fresh read fails or still holds the key (a partial or empty update model)', async () => {
+    for (const fresh of [undefined, { Description: DECLARED }]) {
+      const send = vi.fn();
+      const out = await run({ send, reread: vi.fn().mockResolvedValue(fresh) });
+      expect(send).not.toHaveBeenCalled();
+      expect(out.resent).toEqual([]);
+    }
+  });
+
+  it('never rereads when the update model proves nothing', async () => {
+    const reread = vi.fn();
+    await run({ reread, live: { Description: DECLARED } });
+    expect(reread).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for a key a read before the send already lacked (lost out of band)', async () => {
+    const send = vi.fn();
+    await run({ send, heldBeforeSend: { ManagedExecution: { Active: true } } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for a create-only key', async () => {
+    const send = vi.fn();
+    await run({ send, createOnlyKeys: () => Promise.resolve(new Set(['Description'])) });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a refused extra send never fails the update: the key is left still lost', async () => {
     const warn = vi.fn();
-    const out = await settleClearedSiblings({ ...base, send, warn, info: vi.fn() });
+    const out = await run({
+      warn,
+      send: vi.fn().mockRejectedValue(Object.assign(new Error('refused'), { name: 'ValidationException' })),
+    });
+    expect(out.stillLost).toEqual(['Description']);
+    expect(warn.mock.calls[0]?.[0]).toContain('unsettled');
+  });
+
+  it('warns and returns a key still lost, for leftUnsettled', async () => {
+    const warn = vi.fn();
+    const out = await run({ warn, send: vi.fn().mockResolvedValue({}) });
     expect(out.stillLost).toEqual(['Description']);
     expect(warn.mock.calls[0]?.[0]).toContain('unsettled');
   });
@@ -219,26 +296,15 @@ describe('settleClearedSiblings (#8175)', () => {
   it('sends at most once per update() call: a spent budget reports the key still lost', async () => {
     const owner = {};
     const first = vi.fn().mockResolvedValue({});
-    await settleClearedSiblings({
-      ...base,
-      budget: clearedSiblingBudgetOf(owner),
-      send: first,
-      warn: vi.fn(),
-      info: vi.fn(),
-    });
+    await run({ budget: clearedSiblingBudgetOf(owner), send: first });
     const second = vi.fn();
     const warn = vi.fn();
-    const out = await settleClearedSiblings({
-      ...base,
-      budget: clearedSiblingBudgetOf(owner),
-      send: second,
-      warn,
-      info: vi.fn(),
-    });
+    const out = await run({ budget: clearedSiblingBudgetOf(owner), send: second, warn });
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).not.toHaveBeenCalled();
     expect(out.stillLost).toEqual(['Description']);
-    expect(warn).toHaveBeenCalledTimes(1);
+    // The first run already warned.
+    expect(warn).not.toHaveBeenCalled();
     // Another update() call has its own budget.
     expect(clearedSiblingBudgetOf({}).used).toBe(false);
   });
@@ -246,8 +312,10 @@ describe('settleClearedSiblings (#8175)', () => {
   it('never sends on a drift --revert or a rollback replay', async () => {
     for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
       const send = vi.fn();
-      const out = await settleClearedSiblings({ ...base, ...flag, send, warn: vi.fn(), info: vi.fn() });
+      const reread = vi.fn();
+      const out = await run({ ...flag, send, reread });
       expect(send).not.toHaveBeenCalled();
+      expect(reread).not.toHaveBeenCalled();
       expect(out.resent).toEqual([]);
     }
   });

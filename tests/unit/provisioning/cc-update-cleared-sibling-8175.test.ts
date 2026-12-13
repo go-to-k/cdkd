@@ -56,11 +56,12 @@ const SCHEMA = {
       items: { type: 'object', properties: { Key: { type: 'string' }, Value: { type: 'string' } } },
     },
     TemplateBody: { type: 'string' },
+    TemplateURL: { type: 'string' },
   },
   required: ['StackSetName', 'PermissionModel'],
   createOnlyProperties: ['/properties/StackSetName', '/properties/PermissionModel'],
   readOnlyProperties: ['/properties/StackSetId'],
-  writeOnlyProperties: ['/properties/TemplateBody'],
+  writeOnlyProperties: ['/properties/TemplateURL'],
   primaryIdentifier: ['/properties/StackSetId'],
 };
 
@@ -76,6 +77,10 @@ let live: Record<string, unknown>;
 let clearsDescription: boolean;
 /** A required key the read model omits, refused until a send writes it (#8181). */
 let refusedKey: string | undefined;
+/** A non-sparse UPDATE event model, or none (as measured for StackSet). */
+let eventModel: Record<string, unknown> | undefined;
+/** Cloud Control refuses the extra add (the update itself succeeded). */
+let refuseDescriptionAdd: boolean;
 
 function apply(ops: JsonPatchOp[]): void {
   for (const op of ops) {
@@ -98,6 +103,8 @@ beforeEach(() => {
   clearRemovableMembersCache();
   clearsDescription = true;
   refusedKey = undefined;
+  eventModel = undefined;
+  refuseDescriptionAdd = false;
   live = {
     StackSetName: 'c8175-ss',
     StackSetId: ID,
@@ -125,12 +132,23 @@ beforeEach(() => {
             )
           );
         }
+        if (refuseDescriptionAdd && ops.some((op) => op.op === 'add' && op.path === '/Description')) {
+          return Promise.reject(
+            Object.assign(new Error('Model validation failed'), { name: 'ValidationException' })
+          );
+        }
         apply(ops);
         return Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
       }
       case 'GetResourceRequestStatusCommand':
         // As measured: the UPDATE SUCCESS event carries no ResourceModel.
-        return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: ID } });
+        return Promise.resolve({
+          ProgressEvent: {
+            OperationStatus: 'SUCCESS',
+            Identifier: ID,
+            ...(eventModel !== undefined && { ResourceModel: JSON.stringify(eventModel) }),
+          },
+        });
       case 'GetResourceCommand':
         return Promise.resolve({
           ResourceDescription: { Identifier: ID, Properties: JSON.stringify(live) },
@@ -218,6 +236,25 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(sentPatches()).toHaveLength(1);
   });
 
+  it('a partial UPDATE event model lacking the key proves nothing: the fresh read holds it (#8175 review)', async () => {
+    clearsDescription = false;
+    eventModel = { StackSetId: ID, StackSetName: 'c8175-ss', Tags: v0.Tags };
+    await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+      observedBeforeUpdate: observedV0,
+    });
+    expect(sentPatches()).toHaveLength(1);
+  });
+
+  it('a refused extra send leaves the successful update standing, the key unsettled (#8175 review)', async () => {
+    refuseDescriptionAdd = true;
+    const result = await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+      observedBeforeUpdate: observedV0,
+    });
+    expect(sentPatches()).toHaveLength(2);
+    expect(result.leftUnsettled).toContain('Description');
+    expect(result.sentTopLevelKeys ?? []).not.toContain('Description');
+  });
+
   it('composes with #8181: its in-send re-send first, then ours once; three sends at most', async () => {
     // A required key the read model omits, refused on the first send.
     refusedKey = 'Tags';
@@ -231,7 +268,11 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(patches[0]!.some((op) => op.path === '/Tags')).toBe(false);
     expect(patches[1]).toContainEqual({ op: 'add', path: '/Tags', value: v0.Tags });
     // 3: ours, after the success, for the cleared Description only.
-    expect(patches[2]).toEqual([{ op: 'add', path: '/Description', value: DESC }]);
+    // It carries #8181's learned add, so model validation passes as it did.
+    expect(patches[2]).toEqual([
+      { op: 'add', path: '/Description', value: DESC },
+      { op: 'add', path: '/Tags', value: v0.Tags },
+    ]);
     expect(result.sentTopLevelKeys).toEqual(expect.arrayContaining(['Tags', 'Description']));
   });
 });

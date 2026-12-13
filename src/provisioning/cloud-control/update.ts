@@ -595,6 +595,9 @@ export async function updateInIdLogScope(
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
     const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.
+    let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
+    let preSendTaken = false;
+    let updateSent = false; // #8175: this update's own UpdateResource ran
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -642,6 +645,9 @@ export async function updateInIdLogScope(
             // One budget per update() call: its id log is created once and shared by a #8098 re-run.
             budget: absentKeyBudgetOf(idLog),
             send: (ops) => {
+              // #8175: what a read made before the FIRST send saw (never forces one).
+              if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
+              updateSent = true;
               // A retry reads afresh (a write before a failure; a failed pre-read).
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
@@ -749,7 +755,9 @@ export async function updateInIdLogScope(
         resourceType,
         previous: cleanPreviousProperties,
         desired: cleanProperties,
-        observedBefore: context?.observedBeforeUpdate,
+        // Only after the update's own UpdateResource ran (a step that re-created the
+        // resource instead, `runUpdateSteps`, never calls the send): nothing to judge.
+        observedBefore: updateSent ? context?.observedBeforeUpdate : undefined,
         readModelOmitted: context?.readModelOmittedKeys,
         live: result.attributes,
         sent,
@@ -757,12 +765,22 @@ export async function updateInIdLogScope(
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),
+        heldBeforeSend: preSendLive,
+        reread: () => this.readCcResourceModel(resourceType, physicalId, idLog),
+        createOnlyKeys: async () =>
+          new Set(
+            (await getCreateOnlyPropertyPaths(resourceType))
+              .filter((path) => path.length === 1)
+              .map((path) => path[0]!)
+          ),
+        carried: absentKeyBudgetOf(idLog).learned,
         send: async (ops) => {
           await submit(ops);
           return this.readCcResourceModel(resourceType, physicalId, idLog);
         },
         warn: (message) => idLog.warn(message),
         info: (message) => idLog.info(message),
+        debug: (message) => idLog.debug(message),
       });
       applyClearedSiblings(result, sent, cleared);
     }
