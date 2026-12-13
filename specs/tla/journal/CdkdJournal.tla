@@ -36,17 +36,17 @@
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
                     create-token-ledger.ts:661, generated-name-guard.ts:40) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
-     SaveState     execute.ts:248-268  per-resource save, async, best-effort
-     Fail          execute.ts:498      a provider op fails
-     FailSave      execute.ts:526-563  pre-rollback save of newResources
+     SaveState     execute.ts:251-271  per-resource save, async, best-effort
+     Fail          execute.ts:501      a provider op fails
+     FailSave      execute.ts:529-566  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:840  success save; deploy-flow.ts:818 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
-     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:193
+     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:194
                    deleteRollbackJournalBestEffort -> rollback-journal.ts:441
                    + forgetRecordedCreateTokens (success-settle.ts:56)
-     SettleDelFail rollback/settle.ts:283-303: DeleteObject failed -> markRollbackJournalSuperseded
+     SettleDelFail rollback/settle.ts:284-304: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:490,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
      RbStart       cli/commands/rollback/replay.ts:216 load journal; :371 set aside a
@@ -189,7 +189,7 @@ Update(r) ==
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 \* The per-resource save snapshots the records when it STARTS and lands later
-\* (execute.ts:248-268 `saveChain`, not awaited by the ops): it writes the
+\* (execute.ts:251-271 `saveChain`, not awaited by the ops): it writes the
 \* records of the ops completed up to its snapshot (op `n` = k, in completion
 \* order: at least one op since the last save landed), so an op completed
 \* after the snapshot waits for the next save.  Found by trace validation
@@ -207,13 +207,13 @@ SaveState ==
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-Fail ==           \* execute.ts:498
+Fail ==           \* execute.ts:501
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailSave ==       \* execute.ts:526-563
+FailSave ==       \* execute.ts:529-566
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal" /\ rec' = TRUE
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
@@ -234,13 +234,13 @@ FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
-Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:193
+Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:194
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SettleDelFail ==  \* settle.ts:283-303: journal survives; supersede ids not read by replay
+SettleDelFail ==  \* settle.ts:284-304: journal survives; supersede ids not read by replay
   /\ pc = "settle" /\ DeleteMayFail
   /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,
