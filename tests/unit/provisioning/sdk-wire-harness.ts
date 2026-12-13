@@ -1478,10 +1478,16 @@ async function combinedRemovalsOf(
     // its enclosing structs' pairs are not run.
     // Never for an explicit default: B's own member sent while the template
     // omits it (a retention period's `14`) keeps every pair.
-    const sendsB = sendsMemberNamed(
-      inputsOfOutcome(soloRemoved.outcome),
-      memberKey(String(b[b.length - 1]))
-    );
+    // Under its own name or any registered wire rename; a member the wire
+    // transforms (no member to trace) keeps every pair.
+    const bLabel = b.filter((seg) => typeof seg === 'string').join('.');
+    const wireNames = [
+      String(b[b.length - 1]),
+      ...(c.renames?.members?.[bLabel] ?? []).map((n) => n.split('.').pop()!),
+    ].map(memberKey);
+    const sendsB =
+      Object.hasOwn(c.renames?.transformed ?? {}, bLabel) ||
+      wireNames.some((n) => sendsMemberNamed(inputsOfOutcome(soloRemoved.outcome), n));
     const ownStructOnly =
       !sendsB &&
       unrelated.length === 2 &&
