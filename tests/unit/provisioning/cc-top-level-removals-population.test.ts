@@ -35,6 +35,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-level-removals-batch-3.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-level-removals-batch-4.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from '../../../src/provisioning/cc-top-level-removals-batch-5.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from '../../../src/provisioning/cc-top-level-removals-batch-6.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
@@ -45,7 +46,7 @@ import {
 import { validateTopLevelRequiredProperties } from '../../../src/provisioning/provider-registry/validate.js';
 import { topLevelRequiredBlockingReasons } from '../../../src/cli/commands/diff-recursive/refusals.js';
 import { ccWriteOnlyRemovalLedgerOwns } from '../../../src/provisioning/cc-write-only-removals.js';
-import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
 /** The unmeasured rows by name: `<Type> <Property> <Property> ...` per line. */
@@ -397,6 +398,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 3, entries: CC_TOP_LEVEL_REMOVALS_BATCH_3, minTypes: 100, minRefused: 40 },
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
     { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
+    { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 6 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 
@@ -490,6 +492,37 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
 
   it('has at least the #8037 row', () => {
     expect(refusedRows.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('allows removing the only tag from a room with no settings (#8040)', () => {
+    const type = 'AWS::IVSChat::Room';
+    expect(findCcTopLevelRemovalRefusals({
+      stateResources: record(type, 'Tags', [{ Key: 'k', Value: 'v' }]),
+      changes: change(type, 'Tags', undefined),
+    })).toEqual([]);
+  });
+
+  it('requires a room setting after the update, even when tags remain (#8040)', () => {
+    const type = 'AWS::IVSChat::Room';
+    const settings = { Name: 'room', MaximumMessageLength: 320 };
+    const before = { ...settings, Tags: [{ Key: 'k', Value: 'v' }] };
+    const removals = Object.entries(settings).map(([path, oldValue]) => ({
+      path, oldValue, newValue: undefined, requiresReplacement: false,
+    }));
+    const find = (propertyChanges: PropertyChange[]) => findCcTopLevelRemovalRefusals({
+      stateResources: { R: { ...record(type, 'Name', 'room')['R']!, properties: before } },
+      changes: change(type, 'Name', undefined, { propertyChanges }),
+    });
+    expect(find(removals).map(r => r.property)).toEqual(['Name', 'MaximumMessageLength']);
+    for (const [path, newValue] of Object.entries({
+      MaximumMessageRatePerSecond: 7,
+      LoggingConfigurationIdentifiers: [],
+      MessageReviewHandler: { FallbackResult: 'DENY' },
+    })) {
+      expect(find([...removals, {
+        path, oldValue: undefined, newValue, requiresReplacement: false,
+      }])).toEqual([]);
+    }
   });
 
   it('refuses each row on a removal, and not on a change, an empty record, a replacement or a recreate target', () => {

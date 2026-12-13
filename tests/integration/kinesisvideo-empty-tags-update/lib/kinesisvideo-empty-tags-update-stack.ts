@@ -32,7 +32,7 @@ export class KinesisVideoEmptyTagsUpdateStack extends cdk.Stack {
     const channel = new kinesisvideo.CfnSignalingChannel(this, 'Channel', {
       name: `${this.stackName}-channel`,
       type: 'SINGLE_MASTER',
-      messageTtlSeconds: updating ? 120 : 60,
+      messageTtlSeconds: process.env.CDKD_TEST_REMOVAL === 'true' ? undefined : updating ? 120 : 60,
     });
 
     new cdk.CfnOutput(this, 'StreamArn', { value: stream.attrArn });

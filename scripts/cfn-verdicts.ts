@@ -177,6 +177,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'deploy each property set, then remove it alone through a change set and check for UPDATE_FAILED',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-6',
+    file: 'src/provisioning/cc-top-level-removals-batch-6.ts',
+    subject: 'the sixth #8040 batch of `CC_TOP_LEVEL_REMOVALS` `refuse-cfn-fails` rows',
+    kind: 'plan-time',
+    measuredOn: '2026-12-13',
+    evidence: '#8040',
+    remeasure: 'remove each property in a change set, testing the declared and absent sibling cases for conditional refusals',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:
