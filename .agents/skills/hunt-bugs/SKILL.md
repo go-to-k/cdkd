@@ -64,6 +64,15 @@ tested every run (principle 2). Among common patterns (principle 1), prefer
 the fragile paths: replacement, rollback, cross-resource references, custom
 resources, delete ordering.
 
+**A pattern is a user scenario, not one command over some resources.** It is
+a set of resources plus a sequence of two or more cdkd operations a user
+would run in a row, with the failures and out-of-band changes real use
+brings. Two shapes, as examples only: a deploy under `--no-rollback` that
+fails partway, then `cdkd rollback`; a resource orphaned, then imported back.
+Before scaffolding, write each pattern's plan: the steps, and what AWS and
+the state should hold after each one. A plan that reads as one command over
+several resources is too thin; extend its sequence.
+
 ### 2. Scaffold a throwaway app
 
 `vp run build` first (the CLI runs from `dist/`). **Pick a run id before
