@@ -49,7 +49,7 @@
  * gains a createOnly property or a storage-shaped property in a future AWS
  * schema revision becomes a candidate, is dispositioned by neither, and reds
  * the fence — which is the property the issue asked for and the reason a hand
- * pass over 1371 types was the wrong deliverable.
+ * pass over the tier-2 population was the wrong deliverable.
  *
  * Outputs (atomic write via `.tmp` + rename, mirroring
  * `scripts/audit-provider-coverage.ts`):
