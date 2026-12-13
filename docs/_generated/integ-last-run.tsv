@@ -488,6 +488,7 @@ recreate-mixed-direction	2026-12-03T18:42:01Z	PASS	150	verify.sh	#7659 a4d70ecf0
 recreate-nested-logical-id-collision	2026-12-03T18:42:01Z	PASS	140	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
+recreate-sns-topic-subscriptions	2026-12-13T14:42:53Z	PASS	170	verify.sh	rc ok, orph clean
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-via-cc-api	2026-12-13T13:32:02Z	PASS	150	verify.sh	rc ok, orph clean, PR #8223
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
