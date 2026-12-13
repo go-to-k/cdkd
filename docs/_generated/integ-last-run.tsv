@@ -54,6 +54,7 @@ cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph c
 cc-api-fallback	2026-12-13T05:24:48Z	PASS	227	verify.sh	rc ok, orph clean, Body->BodyS3Location (#8196)
 cc-api-fallback-transitions	2026-12-13T05:24:48Z	PASS	103	verify.sh	rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph clean; regression on PR #7937 b88d93d69 (us-east-1); SnapCache arm still takes exactly one cdkd-ccfs-snapcache-final-* snapshot
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -68,7 +69,7 @@ cc-patch-read-back-paths	2026-12-12T02:01:06Z	PASS	230	verify.sh	rc ok, 8 delete
 cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-read-back-empty-lists	2026-12-12T20:33:08Z	PASS	802	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
-cc-readback-omitted-removal	2026-12-13T05:29:01Z	PASS	160	verify.sh	final sha 56b2cd2 rc 0 orph clean
+cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute	2026-11-29T11:22:20Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -77,7 +78,7 @@ cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, or
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-11-29T11:20:11Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-common-types-2	2026-12-13T05:29:01Z	PASS	491	verify.sh	final sha 56b2cd2 rc 0 orph clean
+cc-to-sdk-reroute-common-types-2	2026-12-13T07:04:02Z	PASS	467	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep

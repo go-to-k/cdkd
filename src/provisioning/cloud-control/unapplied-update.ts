@@ -235,6 +235,16 @@ export function showsDesired(desired: unknown, live: unknown): boolean {
   return normalized(cut(desired, desired, live)) === normalized(cut(live, desired, live));
 }
 
+/**
+ * go-to-k/cdkd#8175: do `a` and `b` hold the same value under the detector's
+ * normalization, uncut (every member counts)? Never true across a stand-in:
+ * a secret reference or a mask on either side cannot be judged.
+ */
+export function sameUncutValue(a: unknown, b: unknown): boolean {
+  if (holdsStandIn(a) || holdsStandIn(b)) return false;
+  return normalized(a) === normalized(b);
+}
+
 /** A secret reference or a mask: the read model never shows what was sent. */
 function holdsStandIn(value: unknown): boolean {
   return valueMentionsDynamicReference(value) || mentionsMaskedIdSegment(value);

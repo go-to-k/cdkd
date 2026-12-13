@@ -1649,7 +1649,7 @@ A SUCCESSFUL update writes names too (issue
 [#8098](https://github.com/go-to-k/cdkd/issues/8098)): a Cloud Control update
 whose read-back still shows the previous value keeps that value in
 `properties` (#7099) and reports the top-level name as `leftUnsettled`, since
-AWS may still apply the sent value. The deploy's rebuilt record and
+AWS may still apply the sent value. A second source is the cleared-sibling check (issue [#8175](https://github.com/go-to-k/cdkd/issues/8175)): a declared, unchanged key a fresh read proves an update cleared, and that one extra send did not restore (or whose send was interrupted), keeps the template's value in `properties` and is reported in `leftUnsettled` for one #8098 retry. The deploy's rebuilt record and
 `recordAfterRollbackUpdate` add those names (`withLeftUnsettled`). A Cloud
 Control update re-sends every unsettled name the desired side declares, never
 diffing it against the record or a read that may lag, then confirms it: the

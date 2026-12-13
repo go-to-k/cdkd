@@ -572,6 +572,28 @@ export interface UpdateContext extends SecretMaskingContext {
   currentRecordObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 
   /**
+   * go-to-k/cdkd#8175: the `observedProperties` of the record this
+   * TEMPLATE-path update starts from, verbatim, whatever is unsettled: what
+   * AWS held after the last deploy that record committed. Cloud Control
+   * reads it to prove an update CLEARED a declared key the template did not
+   * change (the record's snapshot held the key, the read-back after the
+   * update lacks it), and then sends that key again
+   * (`provisioning/cloud-control/cleared-sibling-resend.ts`). Set ONLY by the
+   * deploy's in-place UPDATE of a `provisionedBy: 'cc-api'` record that holds
+   * a snapshot: never by a rollback replay, `cdkd drift --revert`, or any
+   * other caller, so none of them sends anything more. Persisted state: it
+   * only decides WHETHER to send, and what is sent is the template's value.
+   */
+  observedBeforeUpdate?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
+   * go-to-k/cdkd#8175: the record's `ccReadModelOmittedKeys` (go-to-k/cdkd#8171),
+   * set beside {@link observedBeforeUpdate}: keys the type's read model is
+   * proven to omit, which a read-back lacking them never proves cleared.
+   */
+  readModelOmittedKeys?: readonly string[] | undefined;
+
+  /**
    * go-to-k/cdkd#6824: top-level NAMES (never values) whose previous side is a
    * `{{resolve:...}}` reference the template still spells the same way, at
    * the very secret version the record attests AWS was last sent. Decided by

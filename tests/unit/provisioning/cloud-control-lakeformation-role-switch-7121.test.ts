@@ -182,6 +182,15 @@ describe('a Lake Formation location moving off the service-linked role (go-to-k/
     expect(result).toMatchObject({ physicalId: ARN, wasReplaced: false });
   });
 
+  it('a re-registration is no UpdateResource: the #8175 cleared-key check judges nothing after it', async () => {
+    const sent = serve(SLR);
+    // A declared, unchanged key the registered model lacks, which the record's snapshot held.
+    await provider().update('Lf', ARN, T, { ...own, X: 'y' }, { ...slr, X: 'y' }, {
+      observedBeforeUpdate: { ...slr, X: 'y' },
+    });
+    expect(sent.map((s) => s.name)).not.toContain('UpdateResourceCommand');
+  });
+
   it('decides on the LIVE registration: one already on its own role goes through UpdateResource', async () => {
     const sent = serve(OWN);
     await provider().update('Lf', ARN, T, { ...own, RoleArn: `${OWN}-2` }, own);

@@ -17,6 +17,37 @@ export function unsettledObservedContext(
 }
 
 /**
+ * The record-snapshot fields of an in-place update's `UpdateContext`:
+ * go-to-k/cdkd#7538's `currentRecordObservedProperties` (above), plus
+ * go-to-k/cdkd#8175's `observedBeforeUpdate` / `readModelOmittedKeys`, set
+ * whatever is unsettled, on a `provisionedBy: 'cc-api'` record that holds a
+ * snapshot, so Cloud Control can prove an update cleared a declared key the
+ * template did not change.
+ */
+export function recordObservedContext(
+  unsettled: ReadonlySet<string>,
+  currentResource: ResourceState
+): {
+  currentRecordObservedProperties?: Readonly<Record<string, unknown>>;
+  observedBeforeUpdate?: Readonly<Record<string, unknown>>;
+  readModelOmittedKeys?: readonly string[];
+} {
+  const base = unsettledObservedContext(unsettled, currentResource);
+  if (
+    currentResource.provisionedBy !== 'cc-api' ||
+    currentResource.observedProperties === undefined
+  )
+    return base;
+  return {
+    ...base,
+    observedBeforeUpdate: currentResource.observedProperties,
+    ...(currentResource.ccReadModelOmittedKeys !== undefined && {
+      readModelOmittedKeys: currentResource.ccReadModelOmittedKeys,
+    }),
+  };
+}
+
+/**
  * The `UpdateContext.markUnsettled` / `markAttempted` sinks of an in-place
  * update (go-to-k/cdkd#5380, #5498), split out of `update-in-place.ts`.
  */

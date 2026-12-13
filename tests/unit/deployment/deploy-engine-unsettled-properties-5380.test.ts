@@ -545,6 +545,27 @@ describe('the next deploy converges an unsettled key (go-to-k/cdkd#5380)', () =>
     expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
   });
 
+  it("hands a cc-api record's snapshot and omitted keys to the update (go-to-k/cdkd#8175)", async () => {
+    const observedProperties = { DeliveryStreamName: 'stream' };
+    const cc = await deploy({
+      state: stateOf({
+        provisionedBy: 'cc-api',
+        observedProperties,
+        ccReadModelOmittedKeys: ['X'],
+      }),
+      template: templateOf(encrypted),
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(cc.contexts[0]?.observedBeforeUpdate).toEqual(observedProperties);
+    expect(cc.contexts[0]?.readModelOmittedKeys).toEqual(['X']);
+    const sdk = await deploy({
+      state: stateOf({ observedProperties }),
+      template: templateOf(encrypted),
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(sdk.contexts[0]).not.toHaveProperty('observedBeforeUpdate');
+  });
+
   it("hands the record's pre-deploy snapshot beside an unsettled key, and only then (go-to-k/cdkd#7538)", async () => {
     const observedProperties = { DeliveryStreamName: 'stream', RetentionPeriodHours: 72 };
     const unsettled = await deploy({

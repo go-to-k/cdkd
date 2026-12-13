@@ -48,6 +48,13 @@ export interface UpdateLiveModel {
   readRequired(purpose: string): Promise<Record<string, unknown> | undefined>;
   /** Forget the shared read: something was written to AWS since. */
   invalidate(): void;
+  /**
+   * go-to-k/cdkd#8175: the shared read's model if one has COMPLETED, without
+   * making one (`undefined`: none made, none completed yet, or it failed, or
+   * none since the last invalidate). A read still in flight is not used: it
+   * may land after a write.
+   */
+  peek?(): Record<string, unknown> | undefined;
 }
 
 export function updateLiveModel(
@@ -55,7 +62,19 @@ export function updateLiveModel(
   ids: { logicalId: string; physicalId: string; resourceType: string }
 ): UpdateLiveModel {
   let pending: Promise<CcModelReadOutcome> | undefined;
-  const outcome = (): Promise<CcModelReadOutcome> => (pending ??= readOutcome());
+  let settled: Record<string, unknown> | undefined;
+  const outcome = (): Promise<CcModelReadOutcome> => {
+    if (pending !== undefined) return pending;
+    const started = readOutcome();
+    pending = started;
+    void started.then(
+      (result) => {
+        if (pending === started && 'model' in result) settled = result.model;
+      },
+      () => undefined
+    );
+    return started;
+  };
   return {
     read: async () => {
       const result = await outcome();
@@ -79,7 +98,9 @@ export function updateLiveModel(
     },
     invalidate: () => {
       pending = undefined;
+      settled = undefined;
     },
+    peek: () => settled,
   };
 }
 
