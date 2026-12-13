@@ -88,19 +88,18 @@ export async function update(
         `deploy renames the policy.`
     );
   }
-  // go-to-k/cdkd#5064: an un-named policy whose recorded name differs from
-  // the derivation only by the naming scheme keeps it, never a replacement.
+  // go-to-k/cdkd#5064, #8263: a policy no template ever named keeps its
+  // recorded name, whatever produced it (a CloudFormation migration included),
+  // never a replacement.
   const generatedNameKept = recordedGeneratedNameKept({
     recorded: oldPolicyName,
     derived: derivedPolicyName,
     declaredName: properties['ManagedPolicyName'],
     previousDeclaredName: previousProperties['ManagedPolicyName'],
-    logicalId,
-    options: { maxLength: 128 },
   });
   if (generatedNameKept) {
     log.debug(
-      `IAM managed policy ${logicalId}: keeping its generated name ${v(oldPolicyName)} (the template names no policy)`
+      `IAM managed policy ${logicalId}: keeping its recorded name ${v(oldPolicyName)} (the template names no policy)`
     );
   }
   const newPolicyName = revertKeepsName || generatedNameKept ? oldPolicyName : derivedPolicyName;

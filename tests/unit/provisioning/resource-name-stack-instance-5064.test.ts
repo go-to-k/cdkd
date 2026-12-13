@@ -239,7 +239,7 @@ describe('looksLikeCdkdGeneratedName with a stack instance id (#5064)', () => {
   });
 });
 
-describe('recordedGeneratedNameKept (#5064)', () => {
+describe('recordedGeneratedNameKept (#5064, #8263)', () => {
   const opts = { maxLength: 64 };
   const keep = (recorded: string, extra: { declared?: unknown; previous?: unknown } = {}): boolean =>
     recordedGeneratedNameKept({
@@ -247,8 +247,6 @@ describe('recordedGeneratedNameKept (#5064)', () => {
       derived: generateResourceNameWithFallback(extra.declared as string | undefined, 'L', opts),
       declaredName: extra.declared,
       previousDeclaredName: extra.previous,
-      logicalId: 'L',
-      options: opts,
     });
   const suffixedL = `MyStack-L-${expectedSuffix(ID, 'L')}`;
 
@@ -258,24 +256,21 @@ describe('recordedGeneratedNameKept (#5064)', () => {
 
   it('keeps a suffixed name when the scope lacks the id', () => {
     expect(legacy('MyStack', () => keep(suffixedL))).toBe(true);
-    // Any id's suffix has the same base and length; a wrong base does not.
-    expect(legacy('MyStack', () => keep(`MyStack-X-${expectedSuffix(ID, 'L')}`))).toBe(false);
-    expect(legacy('MyStack', () => keep(`MyStack-L-${expectedSuffix(ID, 'L')}0`))).toBe(false);
-    expect(legacy('MyStack', () => keep('MyStack-L-0123456789AB'))).toBe(false);
   });
 
-  it('keeps nothing when the names already agree, or with no scope', () => {
+  it("keeps CloudFormation's generated name after a migration (#8263)", () => {
+    expect(v13('MyStack', () => keep('MyStack-L-hghoju5DCn3G'))).toBe(true);
+    expect(legacy('MyStack', () => keep('MyStack-L-0123456789AB'))).toBe(true);
+  });
+
+  it('keeps nothing when the names already agree, or when nothing is recorded', () => {
     expect(v13('MyStack', () => keep(suffixedL))).toBe(false);
-    expect(keep('MyStack-L')).toBe(false);
+    expect(v13('MyStack', () => keep(''))).toBe(false);
   });
 
   it('never keeps a name the template declares, now or before', () => {
     expect(v13('MyStack', () => keep('MyStack-L', { declared: 'new-role' }))).toBe(false);
     expect(v13('MyStack', () => keep('MyStack-L', { previous: 'old-role' }))).toBe(false);
-  });
-
-  it('never keeps an unrelated name', () => {
-    expect(v13('MyStack', () => keep('someone-else'))).toBe(false);
-    expect(v13('OtherStack', () => keep('MyStack-L'))).toBe(false);
+    expect(v13('MyStack', () => keep('old-role', { previous: 'old-role' }))).toBe(false);
   });
 });

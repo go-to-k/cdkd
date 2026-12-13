@@ -14,8 +14,8 @@ import { PutRuleCommand } from '@aws-sdk/client-eventbridge';
  * go-to-k/cdkd#5064: the providers that re-derive a resource's name inside
  * `update()` -- and replace (IAM role, managed policy), rename (inline
  * policy) or upsert a second copy (EventBridge rule, `PutRule`) on a mismatch
- * -- keep the recorded name of a resource no template names, when the
- * mismatch is only the naming scheme. A no-op update of a legacy stack and of
+ * -- keep the recorded name of a resource no template names (#8263 widens
+ * this to any recorded name: `generated-name-kept-population-8263.test.ts`). A no-op update of a legacy stack and of
  * a v13 stack replaces nothing.
  */
 const mockSend = vi.fn();
