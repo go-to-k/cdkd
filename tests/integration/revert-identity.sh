@@ -120,6 +120,12 @@ _revert_identity_probe() {
       cls=unique; val="$(_revert_identity_aws cloudfront describe-function --name "${pid##*/}" --stage LIVE --query 'FunctionSummary.FunctionMetadata.CreatedTime')" || rc=$? ;;
     AWS::Events::EventBus)
       cls=unique; val="$(_revert_identity_aws events describe-event-bus --region "${region}" --name "${pid}" --query 'CreationTime')" || rc=$? ;;
+    AWS::Route53::HostedZone)
+      # A re-created zone gets a new id and a new caller reference.
+      cls=unique; val="$(_revert_identity_aws route53 get-hosted-zone --id "${pid}" --query 'HostedZone.CallerReference')" || rc=$? ;;
+    AWS::AccessAnalyzer::Analyzer)
+      # physicalId is the analyzer ARN (the Cloud Control identifier), name-keyed.
+      cls=unique; val="$(_revert_identity_aws accessanalyzer get-analyzer --region "${region}" --analyzer-name "${pid##*/}" --query 'analyzer.createdAt')" || rc=$? ;;
     AWS::KinesisFirehose::DeliveryStream)
       cls=unique; val="$(_revert_identity_aws firehose describe-delivery-stream --region "${region}" --delivery-stream-name "${pid}" --query 'DeliveryStreamDescription.CreateTimestamp')" || rc=$? ;;
     AWS::IAM::ManagedPolicy)

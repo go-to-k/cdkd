@@ -23,6 +23,9 @@
  *    DECLARES too; its live value is the scaler's
  *    (`sibling-owned-members/scaling-owned.ts`).
  * A new colliding pair is a row of {@link SIBLING_OWNED_ROWS}, not new code.
+ * `tests/unit/provisioning/sibling-owned-population-8241.test.ts` derives the
+ * candidate pairs from `@aws-cdk/aws-service-spec` and fails on one with no
+ * verdict (go-to-k/cdkd#8241).
  *
  * What a row does, always from the stack's OWN state records (no AWS call):
  *  - DETECTION ({@link stripSiblingOwnedParentMembers}): a member a sibling
@@ -592,9 +595,10 @@ export function tableMembersSiblingsStoppedWriting(
 /**
  * `bag` without the {@link tableMembersSiblingsStoppedWriting} members the
  * resource's own `properties` do not declare. A whole-key LIST is left EMPTY
- * (`[]`), what the parent reads once its writer is gone; a whole-key scalar
- * (an EIP's `InstanceId`) leaves the bag, as a read of an unassociated address
- * omits it. Returned by identity when nothing changes.
+ * (`[]`), what the parent reads once its writer is gone; any other whole key
+ * reads `{}` when its row says so (`unwrittenIsEmptyObject`, a hosted zone's
+ * query logging config) or else (an EIP's `InstanceId`) leaves the bag, as a
+ * read of an unassociated address omits it. Returned by identity when nothing changes.
  */
 export function withoutStoppedTableMembers(
   bag: Record<string, unknown>,
@@ -609,11 +613,16 @@ export function withoutStoppedTableMembers(
     }
     const path = pathOf(row);
     const value = getAt(out, path);
-    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
-      continue;
-    }
+    const empty = Array.isArray(value)
+      ? value.length === 0
+      : isPlainRecord(value) && Object.keys(value).length === 0;
+    if (value === undefined || value === null || empty) continue;
     if (hasAt(properties, path)) continue;
-    out = setAt(out, path, Array.isArray(value) ? [] : REMOVE);
+    out = setAt(
+      out,
+      path,
+      Array.isArray(value) ? [] : row.unwrittenIsEmptyObject === true ? {} : REMOVE
+    );
   }
   return out;
 }
