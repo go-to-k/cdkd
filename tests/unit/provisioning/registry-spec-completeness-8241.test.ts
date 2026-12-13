@@ -36,6 +36,12 @@ import { FALLBACK_REGIONS as SCALAR_REGIONS } from '../../../scripts/refresh-reg
  */
 const MIN_WALKED_PATHS = 31000;
 
+/** The sparse captures that record each listed type's home region. */
+const RECORDS_HOME_REGIONS = new Set([
+  'tests/fixtures/cfn-registry-secret-paths.json',
+  'tests/fixtures/cfn-registry-unordered-paths.json',
+]);
+
 describe('the committed registry captures against the pinned spec', () => {
   const gaps = computeGaps(loadSpecView(), loadCaptures());
   const baselineText = readFileSync(BASELINE_FILE, 'utf8');
@@ -89,8 +95,14 @@ describe('the registry captures agree with one another', () => {
     for (const capture of others) {
       const data = read(capture.path);
       for (const type of Object.keys(data.types)) expect(known.has(type), `${capture.path}: ${type}`).toBe(true);
-      // A capture recording home regions records every listed type's, the
-      // anchor's; one without them reads the same list (the identity check below).
+      // These two record home regions, each listed type's being the anchor's.
+      // scalar-types and positional-set-paths record none and read the same
+      // list (the identity check below); optional-names reads us-east-1 only.
+      if (!RECORDS_HOME_REGIONS.has(capture.path)) {
+        expect(data.homeRegions, capture.path).toBeUndefined();
+        continue;
+      }
+      expect(data.homeRegions, `${capture.path} lost its homeRegions`).toBeDefined();
       if (data.homeRegions === undefined) continue;
       for (const type of new Set([...Object.keys(data.types), ...Object.keys(data.homeRegions)])) {
         expect(data.homeRegions[type], `${capture.path}: ${type}`).toBe(anchor.homeRegions?.[type]);
