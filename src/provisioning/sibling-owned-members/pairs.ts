@@ -85,6 +85,24 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     verdict: 'helper',
     evidence: 'sg-sibling-rules.ts (#6418)',
   })),
+  // go-to-k/cdkd#8234: a sibling sets the parent's key after the parent's
+  // capture; the unset-key comparison (`cc-unset-at-capture.ts`) leaves it,
+  // whether or not the sibling is in this stack. Neither key is otherwise
+  // compared when undeclared.
+  {
+    child: 'AWS::EC2::SubnetCidrBlock',
+    parent: 'AWS::EC2::Subnet',
+    key: 'Ipv6CidrBlock',
+    verdict: 'live-owned',
+    evidence: 'sibling-moved-attrs.ts Ipv6CidrBlocks (#8032); unset-key exclusion (#8234)',
+  },
+  {
+    child: 'AWS::EC2::VPCEncryptionControl',
+    parent: 'AWS::EC2::VPC',
+    key: 'VpcEncryptionControl',
+    verdict: 'live-owned',
+    evidence: 'EC2 VPC read-state VpcEncryptionControl; unset-key exclusion (#8234)',
+  },
   {
     child: 'Custom::S3BucketNotifications',
     parent: 'AWS::S3::Bucket',

@@ -90,7 +90,8 @@ describe('CodeCommitRepositoryProvider delegators hand every argument to the mov
       // wrapCaughtError, getAttribute, getDriftUnknownPaths, getRepositoryMetadata,
       // canonicalizeDriftProperties, canonicalizeUnsettledProperties, canonicalizeDriftPair,
       // readUnsettled, unsettledInTransition
-      own.length + 14
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 15
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

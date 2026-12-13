@@ -49,6 +49,39 @@ export {
   resetEventSourceMappingCreateRetryStateForTests,
 } from './lambda-eventsource/shared.js';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+// `FilterCriteria` is left out: an encrypted filter the read cannot decrypt is
+// dropped, so its absence proves nothing (#8234).
+const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
+  'AmazonManagedKafkaEventSourceConfig',
+  'BatchSize',
+  'BisectBatchOnFunctionError',
+  'DestinationConfig',
+  'DocumentDBEventSourceConfig',
+  'Enabled',
+  'EventSourceArn',
+  'FunctionName',
+  'FunctionResponseTypes',
+  'KmsKeyArn',
+  'LoggingConfig',
+  'MaximumBatchingWindowInSeconds',
+  'MaximumRecordAgeInSeconds',
+  'MaximumRetryAttempts',
+  'MetricsConfig',
+  'ParallelizationFactor',
+  'ProvisionedPollerConfig',
+  'Queues',
+  'ScalingConfig',
+  'SelfManagedEventSource',
+  'SelfManagedKafkaEventSourceConfig',
+  'SourceAccessConfigurations',
+  'StartingPosition',
+  'StartingPositionTimestamp',
+  'Tags',
+  'Topics',
+  'TumblingWindowInSeconds',
+];
+
 /**
  * AWS Lambda Event Source Mapping Provider
  *
@@ -332,6 +365,11 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return LAMBDA_ESM_READBACK_KEYS;
   }
 
   readCurrentState(

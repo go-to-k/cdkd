@@ -181,6 +181,62 @@ export {
 } from './ecs/shared.js';
 export type { RequestedRollout } from './ecs/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports whenever set. */
+const CLUSTER_KEYS: readonly string[] = [
+  'CapacityProviders',
+  'ClusterName',
+  'ClusterSettings',
+  'Configuration',
+  'DefaultCapacityProviderStrategy',
+  'Tags',
+];
+
+/** go-to-k/cdkd#8234: the AWS::ECS::Service keys readCurrentState reports whenever set. */
+const SERVICE_KEYS: readonly string[] = [
+  'AvailabilityZoneRebalancing',
+  'CapacityProviderStrategy',
+  'Cluster',
+  'DeploymentConfiguration',
+  'DeploymentController',
+  'DesiredCount',
+  'EnableECSManagedTags',
+  'EnableExecuteCommand',
+  'HealthCheckGracePeriodSeconds',
+  'LaunchType',
+  'LoadBalancers',
+  'NetworkConfiguration',
+  'PlacementConstraints',
+  'PlacementStrategies',
+  'PlatformVersion',
+  'PropagateTags',
+  'SchedulingStrategy',
+  'ServiceName',
+  'ServiceRegistries',
+  'Tags',
+  'TaskDefinition',
+];
+
+/** go-to-k/cdkd#8234: the AWS::ECS::TaskDefinition keys readCurrentState reports whenever set. */
+const TASK_DEFINITION_KEYS: readonly string[] = [
+  'ContainerDefinitions',
+  'Cpu',
+  'EnableFaultInjection',
+  'EphemeralStorage',
+  'ExecutionRoleArn',
+  'Family',
+  'IpcMode',
+  'Memory',
+  'NetworkMode',
+  'PidMode',
+  'PlacementConstraints',
+  'ProxyConfiguration',
+  'RequiresCompatibilities',
+  'RuntimePlatform',
+  'Tags',
+  'TaskRoleArn',
+  'Volumes',
+];
+
 export class ECSProvider implements ResourceProvider {
   ecsClient?: ECSClient;
   taskDefinitionCreateClient?: ECSClient;
@@ -852,6 +908,20 @@ export class ECSProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::ECS::Cluster':
+        return CLUSTER_KEYS;
+      case 'AWS::ECS::Service':
+        return SERVICE_KEYS;
+      case 'AWS::ECS::TaskDefinition':
+        return TASK_DEFINITION_KEYS;
+      default:
+        return [];
+    }
   }
 
   readCurrentStateCluster(

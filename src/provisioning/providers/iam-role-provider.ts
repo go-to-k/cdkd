@@ -43,6 +43,19 @@ import {
   importImpl,
 } from './iam-role/read-state.js';
 
+/** go-to-k/cdkd#8234: the AWS::IAM::Role keys readCurrentState reports whenever set. */
+const ROLE_KEYS: readonly string[] = [
+  'AssumeRolePolicyDocument',
+  'Description',
+  'ManagedPolicyArns',
+  'MaxSessionDuration',
+  'Path',
+  'PermissionsBoundary',
+  'Policies',
+  'RoleName',
+  'Tags',
+];
+
 /**
  * AWS IAM Role Provider
  *
@@ -266,6 +279,11 @@ export class IAMRoleProvider implements ResourceProvider {
     context?: import('../../types/resource.js').ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::IAM::Role' ? ROLE_KEYS : [];
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

@@ -169,6 +169,12 @@ export class WaitConditionProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // readCurrentState reads nothing from AWS (`{}`), so no key is reported.
+    return [];
+  }
+
   /** The properties describe a wait, not live configuration: nothing can drift. */
   async readCurrentState(): Promise<Record<string, unknown>> {
     return {};

@@ -889,6 +889,12 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     }
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    // The policy configuration keys are shaped from the record (and hidden by getDriftUnknownPaths).
+    return ['Description', 'ExecutionRoleArn', 'State', 'Tags'];
+  }
+
   /**
    * Paths the drift comparison skips. `DefaultPolicy` always: it cannot
    * change in place (`update()` refuses a change), and DLM reports it as a

@@ -80,7 +80,7 @@ import {
 import { withResourcePolicyPrincipalRetry } from '../../deployment/retry.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { declaredMemberDocument, OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
-import { readCurrentState } from './ecr/read-state.js';
+import { getDriftReadbackKeys, readCurrentState } from './ecr/read-state.js';
 import { restoredScanningConfiguration, restoredTagMutability } from './ecr/removal-restore.js';
 
 /**
@@ -815,6 +815,11 @@ export class ECRProvider implements ResourceProvider {
         ? markNotGone(thrown)
         : thrown;
     }
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    return getDriftReadbackKeys();
   }
 
   /**

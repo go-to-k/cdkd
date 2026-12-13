@@ -99,6 +99,17 @@ function principalPairs(
 const CUSTOMER_POLICY_ARN_RE =
   /^(arn:aws[a-z0-9-]*:iam::\d{12}):policy\/(?:[!-~]{0,510}\/)?([\w+=,.@-]{1,128})$/;
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const IAM_MANAGED_POLICY_READBACK_KEYS: readonly string[] = [
+  'Description',
+  'Groups',
+  'ManagedPolicyName',
+  'Path',
+  'PolicyDocument',
+  'Roles',
+  'Users',
+];
+
 /**
  * AWS IAM Managed Policy Provider
  *
@@ -288,6 +299,11 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
    */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return resourceType === 'AWS::IAM::ManagedPolicy' ? ['Roles', 'Users', 'Groups'] : [];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return IAM_MANAGED_POLICY_READBACK_KEYS;
   }
 
   readCurrentState(

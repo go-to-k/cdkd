@@ -807,6 +807,21 @@ export class SSMDocumentProvider implements ResourceProvider {
     return readAbsenceInRegion(client, context.expectedRegion, probe, isDocumentNotFound);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    // Attachments and UpdateMethod are never read back.
+    return [
+      'Content',
+      'DocumentFormat',
+      'DocumentType',
+      'Name',
+      'Requires',
+      'Tags',
+      'TargetType',
+      'VersionName',
+    ];
+  }
+
   /**
    * The document's DEFAULT version as `DescribeDocument` / `GetDocument`
    * report it, in CloudFormation's property shape. `Content` is parsed back

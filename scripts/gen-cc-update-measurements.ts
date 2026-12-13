@@ -286,7 +286,8 @@ export function parseHelperTypes(fix: CcUpdateFix, text: string): string[] {
  */
 export const NOT_READ_MODEL_FIX_MODULES: Readonly<Record<string, string>> = {
   'apigwv2-body-import-patch.ts': 'routes an imported HTTP API definition through ReimportApi (#5260)',
-  'cc-nested-create-only-patch.ts': 'type-generic nested create-only handling, read from the schema',
+  'cc-nested-create-only-patch.ts':
+    'preserves nested create-only fields and carries live read-only members on measured block removals',
 };
 
 /**

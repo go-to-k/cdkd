@@ -90,6 +90,21 @@ describe('who writes the unset-key list (#8224)', () => {
   });
 });
 
+describe('every rollback re-read passes the route it read through (#8234)', () => {
+  it('each withRefreshedObservedBaseline call names routedTo', () => {
+    const calls = [...code].flatMap(([file, text]) =>
+      [...text.matchAll(/\bwithRefreshedObservedBaseline\(/g)]
+        .filter((m) => !/function\s+$/.test(text.slice(Math.max(0, m.index - 30), m.index)))
+        .map((m) => [file, text.slice(m.index, m.index + 900)] as const)
+    );
+    // The four replay arms: revert, failed update, failed replacement, reverse replacement.
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const [file, call] of calls) {
+      expect(call, file).toMatch(/\brouted(To)?\s*[:,]/);
+    }
+  });
+});
+
 describe('stampCcUnsetKeysAtCapture (#8224)', () => {
   const base = (over: Partial<ResourceState>): ResourceState => ({
     physicalId: 'p',

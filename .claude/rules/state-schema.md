@@ -51,7 +51,7 @@ interface ResourceState {
   properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or silently dropped property is absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
-  ccUnsetKeysAtCapture?: string[]; // no bump: snapshot keys a CC read lacked, undeclared; drift compares (#8224)
+  ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order

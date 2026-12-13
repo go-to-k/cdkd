@@ -102,6 +102,7 @@ jobs:
             && github.event.pull_request.head.sha
             || github.event.pull_request.base.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       # The head commit is not an ancestor of base, and for a FORK PR it is not
       # on any branch of this repo -- it lives at `refs/pull/N/head`. Fetch it

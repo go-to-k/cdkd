@@ -83,7 +83,8 @@ describe('IAMPolicyProvider delegators hand every argument to the moved body', (
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(IAMPolicyProvider.prototype).length).toBe(
       // constructor, wrapMaskedError
-      own.length + 2
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 3
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

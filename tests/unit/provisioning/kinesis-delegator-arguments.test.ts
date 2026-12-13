@@ -101,7 +101,7 @@ describe('KinesisStreamProvider delegators hand each argument to the moved body'
 
   it('covers every class method and every companion export, once each', () => {
     const methods = Object.getOwnPropertyNames(KinesisStreamProvider.prototype).filter(
-      (name) => name !== 'constructor'
+      (name) => name !== 'constructor' && name !== 'getDriftReadbackKeys' /* go-to-k/cdkd#8234 */
     );
     expect([...methods].sort()).toEqual(CASES.map(([, method]) => method).sort());
     const exported = Object.entries(MODULES).flatMap(([mod, exports]) =>

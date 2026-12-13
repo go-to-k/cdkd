@@ -193,6 +193,22 @@ export {
   diffGlobalSecondaryIndexes,
 } from './dynamodb-globaltable/gsi-diff.js';
 
+const GLOBAL_TABLE_READBACK_KEYS = [
+  'AttributeDefinitions',
+  'BillingMode',
+  'GlobalSecondaryIndexes',
+  'KeySchema',
+  'LocalSecondaryIndexes',
+  'Replicas',
+  'SSESpecification',
+  'StreamSpecification',
+  'TableName',
+  'TimeToLiveSpecification',
+  'VectorIndexes',
+  'WriteOnDemandThroughputSettings',
+  'WriteProvisionedThroughputSettings',
+] as const;
+
 export class DynamoDBGlobalTableProvider implements ResourceProvider {
   dynamoDBClient: DynamoDBClient;
 
@@ -657,6 +673,11 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   unsettledInTransition(...args: Parameters<typeof unsettledInTransition>) {
     return unsettledInTransition.call(this, ...args);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return GLOBAL_TABLE_READBACK_KEYS;
   }
 
   readCurrentState(...args: Parameters<typeof readCurrentState>) {

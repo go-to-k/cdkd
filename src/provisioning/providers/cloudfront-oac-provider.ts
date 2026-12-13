@@ -407,6 +407,11 @@ export class CloudFrontOACProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ['OriginAccessControlConfig'];
+  }
+
   /**
    * Read the AWS-current OAC configuration in CFn-property shape.
    *

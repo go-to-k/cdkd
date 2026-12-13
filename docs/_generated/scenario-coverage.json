@@ -1391,6 +1391,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-sdk-unset-keys",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-sg-sibling-rules",
       "annotated": false,
       "scenarios": []
@@ -4933,6 +4938,7 @@
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
     "drift-rotation-schedule-revert",
+    "drift-sdk-unset-keys",
     "drift-sg-sibling-rules",
     "drift-sns-sibling-subscription",
     "drift-verbatim-readback",

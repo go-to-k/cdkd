@@ -297,6 +297,12 @@ const CI_COVERAGE: Record<
     covers: ['failedChecks'],
     why: 'Same task, run as its own step.',
   },
+  'audit:stateful-candidates:check': {
+    job: CI_CHECK_JOB,
+    command: 'vp run audit:stateful-candidates:check',
+    covers: ['failedChecks'],
+    why: 'Same task, run as its own step (go-to-k/cdkd#8241).',
+  },
   'fixture-consumer-tests': {
     job: CI_UNIT_JOB,
     command: 'vp run test',

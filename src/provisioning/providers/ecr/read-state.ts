@@ -139,6 +139,21 @@ function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
   );
 }
 
+const READBACK_KEYS = [
+  'EncryptionConfiguration',
+  'ImageScanningConfiguration',
+  'ImageTagMutability',
+  'ImageTagMutabilityExclusionFilters',
+  'LifecyclePolicy',
+  'RepositoryName',
+  'Tags',
+] as const;
+
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). RepositoryPolicyText is template-gated. */
+export function getDriftReadbackKeys(): string[] {
+  return [...READBACK_KEYS];
+}
+
 /**
  * Read the AWS-current ECR repository configuration in CFn-property shape.
  *

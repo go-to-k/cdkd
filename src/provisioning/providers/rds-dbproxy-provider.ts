@@ -236,6 +236,10 @@ export class RDSDBProxyProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return D_B_PROXY_READBACK_KEYS;
+  }
   readCurrentState(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound> {
     return readCurrentState.call(this, physicalId);
   }
@@ -365,3 +369,20 @@ export class RDSDBProxyProvider implements ResourceProvider {
     );
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const D_B_PROXY_READBACK_KEYS = [
+  'Auth',
+  'DBProxyName',
+  'DebugLogging',
+  'DefaultAuthScheme',
+  'EndpointNetworkType',
+  'EngineFamily',
+  'IdleClientTimeout',
+  'RequireTLS',
+  'RoleArn',
+  'Tags',
+  'TargetConnectionNetworkType',
+  'VpcSecurityGroupIds',
+  'VpcSubnetIds',
+] as const;
