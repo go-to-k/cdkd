@@ -14,8 +14,9 @@ import { fallbackNameRuleTypes } from '../../../src/provisioning/resource-name.j
  * client token as a previous, but non-identical request"): the create fails
  * on every stack. The schema cannot tell; only a live create can.
  *
- * The population: every optional top-level name row of the public registry
- * bundle (`tests/fixtures/cfn-registry-optional-names.json`) whose type cdkd
+ * The population: every row of the public registry bundle's optional-name
+ * capture (`tests/fixtures/cfn-registry-optional-names.json`, its `signal`
+ * rows included since go-to-k/cdkd#8241) whose type cdkd
  * leaves to the Cloud Control handler, i.e. no SDK provider and no
  * `FALLBACK_NAME_RULES` entry. Each row carries the verdict of one live
  * create that omitted it (`tests/fixtures/cc-handler-un-named-create-ledger.json`):
@@ -111,9 +112,10 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
   });
 
   it('keeps the unmeasured rows under a ceiling that only falls', () => {
-    // A literal ceiling: a PR adding a capture row and an `unmeasured` verdict
-    // together fails here. Lower it when a row is measured.
+    // An exact ceiling: a PR adding a capture row and an `unmeasured` verdict
+    // together fails here. Lower it when a row is measured (go-to-k/cdkd#8241
+    // raised it once, for the rows found outside the name suffix).
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
-    expect(unmeasured.length).toBeLessThanOrEqual(114);
+    expect(unmeasured.length).toBe(148);
   });
 });

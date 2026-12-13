@@ -1,8 +1,9 @@
 /**
  * go-to-k/cdkd#8172: every Cloud Control type whose delete handler may read
- * the previous resource model (a delete that removes nothing, or one that
- * detaches or writes beside its removal; classified from the delete
- * handler's declared IAM actions in the committed schema capture) has
+ * the previous resource model (a delete that removes nothing, one that
+ * detaches or writes beside its removal, or one sending several removals;
+ * classified from the delete handler's declared IAM actions in the committed
+ * schema capture, every verb through a reviewed table, go-to-k/cdkd#8241) has
  * a verdict:
  *
  * - a `MODEL_DEPENDENT_DELETES` row: measured to need the model, deleted with
@@ -19,9 +20,11 @@ import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  actionRole,
   deleteShape,
   modelDependentDeletePopulation,
   parseBaseline,
+  unclassifiedVerbs,
 } from '../../../scripts/cc-model-dependent-delete-population.ts';
 import { MODEL_DEPENDENT_DELETES } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
 
@@ -49,7 +52,7 @@ describe('model-dependent delete population (#8172)', () => {
     // Literal floors, not read from the pool they guard: a capture or a
     // classifier that silently shrank would otherwise pass every check below.
     expect(Object.keys(JSON.parse(capture).deleteActions).length).toBeGreaterThanOrEqual(1800);
-    expect(population.size).toBeGreaterThanOrEqual(260);
+    expect(population.size).toBeGreaterThanOrEqual(460);
     expect([...population.values()].filter((s) => s === 'no-removal').length).toBeGreaterThanOrEqual(
       120
     );
@@ -59,6 +62,17 @@ describe('model-dependent delete population (#8172)', () => {
     expect([...population.values()].filter((s) => s === 'detach-first').length).toBeGreaterThanOrEqual(
       60
     );
+    expect(
+      [...population.values()].filter((s) => s === 'multi-removal').length
+    ).toBeGreaterThanOrEqual(140);
+  });
+
+  it('every verb of the capture has a reviewed role (#8241: the regex is no longer the filter)', () => {
+    expect(
+      unclassifiedVerbs(capture),
+      'add each verb to VERB_ROLES in scripts/cc-model-dependent-delete-population.ts with the role ' +
+        'its actions play in a delete; an unlisted verb counts as a write meanwhile'
+    ).toEqual([]);
   });
 
   it('flags both measured types, each by its own shape', () => {
@@ -83,7 +97,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(310);
+    expect(baseline.length).toBe(497);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {
@@ -112,8 +126,47 @@ describe('deleteShape (#8172)', () => {
     [['cognito-idp:AdminDeleteUser'], undefined],
     [['kms:ScheduleKeyDeletion', 'kms:DescribeKey'], undefined],
     [['ssm:ResetServiceSetting'], undefined],
+    // #8241: verbs the former removal / detach / write regexes misread or never listed
+    [['s3:DissociateAccessGrantsIdentityCenter', 's3:DeleteAccessGrantsInstance'], 'detach-first'],
+    [['iot:DeprecateThingType', 'iot:DeleteThingType'], 'write-first'],
+    [['rds:CreateDBSnapshot', 'rds:DeleteDBInstance'], 'write-first'],
+    [['rds:PromoteReadReplica', 'rds:DeleteDBInstance'], 'write-first'],
+    [['x:FrobnicateThing', 'x:DeleteThing'], 'write-first'],
+    [['iam:RemoveRoleFromInstanceProfile', 'iam:DeleteInstanceProfile'], 'multi-removal'],
+    [['iam:DeleteGroupPolicy', 'iam:DeleteRolePolicy'], 'multi-removal'],
+    [['kms:RevokeGrant', 'firehose:DeleteDeliveryStream'], 'detach-first'],
+    [['mpa:StartActiveApprovalTeamDeletion'], undefined],
+    [['ec2:DeleteTags', 'ec2:CreateTags', 'x:DeleteThing', 'x:UntagResource'], undefined],
+    [['s3:DeleteStorageLensConfigurationTagging', 's3:DeleteStorageLensConfiguration'], undefined],
+    [['iam:CreateServiceLinkedRole', 'iam:DeleteServiceLinkedRole', 'x:DeleteThing'], undefined],
+    [['iam:DeleteServiceLinkedRole', 'iam:GetServiceLinkedRoleDeletionStatus'], undefined],
+    [['ec2:DeleteTags', 'ec2:DisassociateIpamResourceDiscovery'], 'no-removal'],
+    // Two services' same-named removals are two removals (review of #8241).
+    [['sso:DeleteApplication', 'cloudwatch:DeleteApplication'], 'multi-removal'],
+    // A malformed action reads as a write, never as its verb.
+    [['svc:GetItem:bad', 'x:DeleteThing'], 'write-first'],
   ] as const)('%j -> %s', (actions, shape) => {
     expect(deleteShape(actions)).toBe(shape);
+  });
+
+  it('an unknown verb is a write, never outside the population', () => {
+    expect(actionRole('FrobnicateThing')).toBe('write');
+    expect(actionRole('DELETE')).toBe('removal');
+    expect(actionRole('AdminDeleteUser')).toBe('removal');
+    expect(actionRole('BatchDisableStandards')).toBe('detach');
+  });
+
+  it('reports an unlisted verb and an action it cannot read', () => {
+    expect(
+      unclassifiedVerbs(
+        JSON.stringify({ deleteActions: { 'AWS::A::B': ['x:FrobnicateThing', 'DeleteThing', 'svc:GetItem:bad'], 'AWS::A::C': 'x' } })
+      )
+    ).toEqual([
+      'frobnicate',
+      'malformed: "DeleteThing"',
+      'malformed: "svc:GetItem:bad"',
+      'malformed: AWS::A::C',
+    ]);
   });
 
   it('refuses an empty capture instead of reading an empty population', () => {

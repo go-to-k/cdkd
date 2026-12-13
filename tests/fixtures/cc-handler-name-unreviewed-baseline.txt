@@ -2,6 +2,7 @@
 # has yet decided (cdkd names it / a measured handler names it safely / no generated
 # name). Frozen 2026-12-12: an entry is removed when decided in
 # tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts, and never added.
+# go-to-k/cdkd#8241 added once the rows found outside the name suffix (a `signal`).
 # A row whose schema requires a letter first may not be here.
 AWS::APIPortal::Portal.RumAppMonitorName
 AWS::APIPortal::ProductApiPage.ManagedApiId
@@ -48,6 +49,7 @@ AWS::AppConfig::Deployment.KmsKeyIdentifier
 AWS::AppConfig::ExtensionAssociation.ExtensionIdentifier
 AWS::AppConfig::ExtensionAssociation.ResourceIdentifier
 AWS::AppFabric::AppBundle.CustomerManagedKeyIdentifier
+AWS::AppFlow::Connector.ConnectorLabel
 AWS::AppMesh::GatewayRoute.GatewayRouteName
 AWS::AppMesh::Mesh.MeshName
 AWS::AppMesh::Route.RouteName
@@ -76,6 +78,7 @@ AWS::AppSync::SourceApiAssociation.SourceApiIdentifier
 AWS::ApplicationAutoScaling::ScalingPolicy.ResourceId
 AWS::ApplicationAutoScaling::ScalingPolicy.ScalingTargetId
 AWS::Athena::NamedQuery.Name
+AWS::AuditManager::Assessment.Name
 AWS::AutoScaling::AutoScalingGroup.InstanceId
 AWS::AutoScaling::AutoScalingGroup.LaunchConfigurationName
 AWS::AutoScaling::LaunchConfiguration.ClassicLinkVPCId
@@ -136,6 +139,7 @@ AWS::CloudFormation::TypeActivation.PublisherId
 AWS::CloudFormation::TypeActivation.TypeName
 AWS::CloudFront::ConnectionGroup.AnycastIpListId
 AWS::CloudFront::DistributionTenant.ConnectionGroupId
+AWS::CloudTrail::Channel.Name
 AWS::CloudTrail::Dashboard.Name
 AWS::CloudTrail::EventDataStore.KmsKeyId
 AWS::CloudTrail::EventDataStore.Name
@@ -168,6 +172,7 @@ AWS::Cognito::ManagedLoginBranding.ClientId
 AWS::Cognito::Terms.ClientId
 AWS::Cognito::UserPoolClient.ClientName
 AWS::Cognito::UserPoolGroup.GroupName
+AWS::Cognito::UserPoolUser.Username
 AWS::Comprehend::DocumentClassifier.VersionName
 AWS::Comprehend::EntityRecognizer.ModelKmsKeyId
 AWS::Comprehend::EntityRecognizer.VersionName
@@ -179,9 +184,11 @@ AWS::Config::DeliveryChannel.Name
 AWS::Connect::DataLakeAssociation.TargetAccountId
 AWS::Connect::EmailAddress.DisplayName
 AWS::Connect::Instance.DirectoryId
+AWS::Connect::IntegrationAssociation.SourceApplicationName
 AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId
 AWS::Connect::TaskTemplate.Name
 AWS::Connect::User.DirectoryUserId
+AWS::CustomerProfiles::CalculatedAttributeDefinition.DisplayName
 AWS::CustomerProfiles::Integration.ObjectTypeName
 AWS::CustomerProfiles::ObjectType.TemplateId
 AWS::CustomerProfiles::RecommenderFilter.RecommenderSchemaName
@@ -345,6 +352,7 @@ AWS::EC2::Volume.KmsKeyId
 AWS::EC2::Volume.SnapshotId
 AWS::EC2::Volume.SourceVolumeId
 AWS::ECR::PublicRepository.RepositoryName
+AWS::ECR::PullThroughCacheRule.EcrRepositoryPrefix
 AWS::ECS::CapacityProvider.ClusterName
 AWS::ECS::CapacityProvider.Name
 AWS::ECS::Daemon.DaemonName
@@ -376,6 +384,7 @@ AWS::ElastiCache::CacheCluster.CacheParameterGroupName
 AWS::ElastiCache::CacheCluster.CacheSubnetGroupName
 AWS::ElastiCache::CacheCluster.SnapshotName
 AWS::ElastiCache::GlobalReplicationGroup.CacheParameterGroupName
+AWS::ElastiCache::GlobalReplicationGroup.RegionalConfigurations/*/ReshardingConfigurations/*/NodeGroupId
 AWS::ElastiCache::ReplicationGroup.CacheParameterGroupName
 AWS::ElastiCache::ReplicationGroup.CacheSubnetGroupName
 AWS::ElastiCache::ReplicationGroup.GlobalReplicationGroupId
@@ -394,6 +403,7 @@ AWS::ElastiCache::Snapshot.ReplicationGroupId
 AWS::ElasticBeanstalk::Application.ApplicationName
 AWS::ElasticBeanstalk::ConfigurationTemplate.EnvironmentId
 AWS::ElasticBeanstalk::ConfigurationTemplate.SolutionStackName
+AWS::ElasticBeanstalk::Environment.CNAMEPrefix
 AWS::ElasticBeanstalk::Environment.EnvironmentName
 AWS::ElasticBeanstalk::Environment.SolutionStackName
 AWS::ElasticBeanstalk::Environment.TemplateName
@@ -459,7 +469,9 @@ AWS::GuardDuty::ThreatIntelSet.DetectorId
 AWS::GuardDuty::ThreatIntelSet.Name
 AWS::GuardDuty::TrustedEntitySet.DetectorId
 AWS::GuardDuty::TrustedEntitySet.Name
+AWS::HealthImaging::Datastore.DatastoreName
 AWS::HealthLake::DataTransformationProfile.KmsKeyId
+AWS::HealthLake::FHIRDatastore.DatastoreName
 AWS::IAM::SAMLProvider.Name
 AWS::IAM::ServerCertificate.ServerCertificateName
 AWS::IAM::ServiceLinkedRole.AWSServiceName
@@ -506,6 +518,7 @@ AWS::IoT::FleetMetric.IndexName
 AWS::IoT::MitigationAction.ActionName
 AWS::IoT::Policy.PolicyName
 AWS::IoT::ProvisioningTemplate.TemplateName
+AWS::IoT::RoleAlias.RoleAlias
 AWS::IoT::ScheduledAudit.ScheduledAuditName
 AWS::IoT::SecurityProfile.SecurityProfileName
 AWS::IoT::SoftwarePackage.PackageName
@@ -564,10 +577,12 @@ AWS::LookoutEquipment::InferenceScheduler.InferenceSchedulerName
 AWS::LookoutEquipment::InferenceScheduler.ServerSideKmsKeyId
 AWS::M2::Application.KmsKeyId
 AWS::M2::Environment.KmsKeyId
+AWS::MWAAServerless::Workflow.Name
 AWS::ManagedBlockchain::Member.InvitationId
 AWS::ManagedBlockchain::Member.NetworkId
 AWS::ManagedBlockchain::Node.MemberId
 AWS::MediaConnect::DestinationEndpoint.RegionName
+AWS::MediaConnect::Flow.NdiConfig/MachineName
 AWS::MediaConnect::FlowOutput.Name
 AWS::MediaConnect::FlowOutput.NdiProgramName
 AWS::MediaConnect::FlowOutput.RemoteId
@@ -657,6 +672,7 @@ AWS::PCS::ComputeNodeGroup.AmiId
 AWS::PCS::ComputeNodeGroup.Name
 AWS::PCS::ComputeNodeGroup.SshKeyName
 AWS::PCS::Queue.Name
+AWS::Panorama::ApplicationInstance.Name
 AWS::Pinpoint::APNSChannel.BundleId
 AWS::Pinpoint::APNSChannel.TeamId
 AWS::Pinpoint::APNSChannel.TokenKeyId
@@ -695,6 +711,7 @@ AWS::QuickSight::Folder.Name
 AWS::QuickSight::OAuthClientApplication.ClientId
 AWS::QuickSight::RefreshSchedule.AwsAccountId
 AWS::QuickSight::RefreshSchedule.DataSetId
+AWS::QuickSight::RefreshSchedule.Schedule/ScheduleId
 AWS::QuickSight::Template.Name
 AWS::QuickSight::Topic.AwsAccountId
 AWS::QuickSight::Topic.Name
@@ -746,6 +763,7 @@ AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupOwnerId
 AWS::RDS::GlobalCluster.SourceDBClusterIdentifier
 AWS::RDS::Integration.IntegrationName
 AWS::RDS::Integration.KMSKeyId
+AWS::RTBFabric::ResponderGateway.DomainName
 AWS::Redshift::Cluster.ClusterParameterGroupName
 AWS::Redshift::Cluster.ClusterSubnetGroupName
 AWS::Redshift::Cluster.HsmClientCertificateIdentifier
@@ -788,14 +806,20 @@ AWS::RolesAnywhere::Profile.AliasName
 AWS::RolesAnywhere::TrustAnchor.AliasName
 AWS::Route53::HostedZone.DelegationSetId
 AWS::Route53::HostedZone.Name
+AWS::Route53::RecordSet.SetIdentifier
 AWS::Route53::RecordSetGroup.HostedZoneId
 AWS::Route53::RecordSetGroup.HostedZoneName
+AWS::Route53GlobalResolver::AccessSource.Name
+AWS::Route53GlobalResolver::AccessToken.Name
+AWS::Route53GlobalResolver::CoreNetworkEndpoint.Name
 AWS::Route53GlobalResolver::FirewallRule.FirewallDomainListId
+AWS::Route53RecoveryControl::SafetyRule.Name
 AWS::Route53RecoveryReadiness::Cell.CellName
 AWS::Route53RecoveryReadiness::ReadinessCheck.ReadinessCheckName
 AWS::Route53RecoveryReadiness::ReadinessCheck.ResourceSetName
 AWS::Route53RecoveryReadiness::RecoveryGroup.RecoveryGroupName
 AWS::Route53RecoveryReadiness::ResourceSet.ResourceSetName
+AWS::Route53RecoveryReadiness::ResourceSet.Resources/*/ComponentId
 AWS::Route53Resolver::FirewallDomainList.Name
 AWS::Route53Resolver::FirewallRuleGroup.Name
 AWS::Route53Resolver::FirewallRuleGroupAssociation.Name
@@ -810,11 +834,13 @@ AWS::Route53Resolver::ResolverRule.ResolverEndpointId
 AWS::Route53Resolver::ResolverRuleAssociation.Name
 AWS::S3::AccessPoint.BucketAccountId
 AWS::S3::AccessPoint.Name
+AWS::S3::Bucket.ReplicationConfiguration/Rules/*/Id
 AWS::S3::MultiRegionAccessPoint.Name
 AWS::S3Express::AccessPoint.BucketAccountId
 AWS::S3Express::AccessPoint.Name
 AWS::S3Files::FileSystem.KmsKeyId
 AWS::S3ObjectLambda::AccessPoint.Name
+AWS::S3Vectors::Index.IndexName
 AWS::SCN::Instance.InstanceName
 AWS::SES::ConfigurationSet.Name
 AWS::SES::ContactList.ContactListName
@@ -855,6 +881,7 @@ AWS::SSO::Instance.Name
 AWS::SageMaker::Artifact.ArtifactName
 AWS::SageMaker::Cluster.ClusterName
 AWS::SageMaker::CodeRepository.CodeRepositoryName
+AWS::SageMaker::DataQualityJobDefinition.JobDefinitionName
 AWS::SageMaker::Domain.KmsKeyId
 AWS::SageMaker::Domain.VpcId
 AWS::SageMaker::Endpoint.EndpointName
@@ -863,8 +890,14 @@ AWS::SageMaker::EndpointConfig.KmsKeyId
 AWS::SageMaker::Experiment.DisplayName
 AWS::SageMaker::ExperimentTrialComponent.DisplayName
 AWS::SageMaker::Hub.HubDisplayName
+AWS::SageMaker::Image.ImageDisplayName
+AWS::SageMaker::InferenceComponent.InferenceComponentName
 AWS::SageMaker::InferenceRouter.InferenceRouterName
 AWS::SageMaker::Model.ModelName
+AWS::SageMaker::ModelBiasJobDefinition.JobDefinitionName
+AWS::SageMaker::ModelExplainabilityJobDefinition.JobDefinitionName
+AWS::SageMaker::ModelPackage.ModelPackageName
+AWS::SageMaker::ModelQualityJobDefinition.JobDefinitionName
 AWS::SageMaker::NotebookInstance.KmsKeyId
 AWS::SageMaker::NotebookInstance.LifecycleConfigName
 AWS::SageMaker::NotebookInstance.NotebookInstanceName
@@ -921,6 +954,7 @@ AWS::Timestream::InfluxDBCluster.DbParameterGroupIdentifier
 AWS::Timestream::InfluxDBCluster.KmsKeyId
 AWS::Timestream::InfluxDBInstance.DbParameterGroupIdentifier
 AWS::Timestream::InfluxDBInstance.KmsKeyId
+AWS::Timestream::ScheduledQuery.ScheduledQueryName
 AWS::Timestream::Table.TableName
 AWS::Transfer::Connector.SecurityPolicyName
 AWS::Transfer::Server.SecurityPolicyName
@@ -943,7 +977,9 @@ AWS::VpcLattice::ServiceNetworkServiceAssociation.ServiceIdentifier
 AWS::VpcLattice::ServiceNetworkServiceAssociation.ServiceNetworkIdentifier
 AWS::VpcLattice::ServiceNetworkVpcAssociation.ServiceNetworkIdentifier
 AWS::VpcLattice::ServiceNetworkVpcAssociation.VpcIdentifier
+AWS::WAFv2::IPSet.Name
 AWS::WAFv2::RegexPatternSet.Name
+AWS::WAFv2::RuleGroup.Name
 AWS::WellArchitected::AgentOrganizationalProfile.DisplayName
 AWS::WellArchitected::AgentProfile.DisplayName
 AWS::Wisdom::AIAgent.Name
@@ -960,3 +996,4 @@ AWS::WorkSpacesWeb::Portal.DisplayName
 AWS::WorkSpacesWeb::SessionLogger.DisplayName
 AWS::WorkspacesInstances::Volume.KmsKeyId
 AWS::WorkspacesInstances::Volume.SnapshotId
+AWS::XRay::SamplingRule.RuleName
