@@ -54,13 +54,14 @@ gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 10
 
 Then use the area hint, else 3-5 common-but-untested patterns, from any
 resource type. Without an area hint, each run differs from the previous one in
-resource families AND in the operation it leans on. An operation is any cdkd
-command or flag (`node dist/cli.js --help` and each command's `--help`), not
-only update and delete: list them from the help rather than from memory, and
-prefer a commonly used one that recent hunts have not leaned on. Update and
-destroy are still tested every run (principle 2). Among common patterns
-(principle 1), prefer the fragile paths: replacement, rollback, cross-resource
-references, custom resources, delete ordering.
+resource families AND in the operation it leans on. The common operations are
+deploy (create and update), destroy, `diff` and `drift`, and they come first.
+They are not the limit: any cdkd command or flag counts (list them from
+`node dist/cli.js --help` and each command's `--help`, not from memory), and
+when recent hunts already leaned on the common ones, pick one they have not
+used. Update and destroy are still tested every run (principle 2). Among
+common patterns (principle 1), prefer the fragile paths: replacement,
+rollback, cross-resource references, custom resources, delete ordering.
 
 ### 2. Scaffold a throwaway app
 
