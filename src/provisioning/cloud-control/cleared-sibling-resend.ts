@@ -126,21 +126,20 @@ export async function resendClearedSiblings(
 }
 
 /**
- * Cloud Control `ErrorCode`s of a FAILED operation that say nothing about the
- * patch: the operation may be retried or may still land. Any other code is
- * the handler refusing the patch.
+ * Cloud Control `ErrorCode`s of a FAILED operation in which the handler
+ * REFUSED the patch itself. An allowlist: any other code, or none
+ * (`GeneralServiceException` is the handler's catch-all, unknown outcome in
+ * `retryable-errors/transient.ts`), may have landed or may still land.
  */
-const TRANSIENT_CC_ERROR_CODES: ReadonlySet<string> = new Set([
-  'ResourceConflict',
-  'NotStabilized',
-  'ServiceLimitExceeded',
-  'ServiceTimeout',
-  'Throttling',
-  'NetworkFailure',
-  'InternalFailure',
-  'ServiceInternalError',
-  'HandlerInternalFailure',
-  'Unknown',
+const REFUSING_CC_ERROR_CODES: ReadonlySet<string> = new Set([
+  'InvalidRequest',
+  'NotUpdatable',
+  'AccessDenied',
+  'InvalidCredentials',
+  'AlreadyExists',
+  'NotFound',
+  'NonCompliant',
+  'UnsupportedTarget',
 ]);
 
 /** Synchronous `UpdateResource` exceptions that refuse the patch itself. */
@@ -149,21 +148,19 @@ const REFUSING_EXCEPTIONS: ReadonlySet<string> = new Set([
   'InvalidRequestException',
   'UnsupportedActionException',
   'TypeNotFoundException',
-  'GeneralServiceException',
-  'NotUpdatableException',
 ]);
 
 /**
  * Did AWS REFUSE the extra send (the handler or Cloud Control's validation
  * named the patch), as opposed to a throttle, a conflict, a wait cdkd
- * abandoned (`CloudControlWaitAbandonedError`) or a network failure, after
- * which the operation may still be running or may land later?
+ * abandoned (`CloudControlWaitAbandonedError`), a catch-all service fault or
+ * a network failure, after which the operation may still be running or land?
  */
 export function isExplicitRefusal(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === 'CloudControlOperationFailedError') {
     const code = (error as { ccErrorCode?: unknown }).ccErrorCode;
-    return typeof code !== 'string' || !TRANSIENT_CC_ERROR_CODES.has(code);
+    return typeof code === 'string' && REFUSING_CC_ERROR_CODES.has(code);
   }
   return REFUSING_EXCEPTIONS.has(error.name);
 }

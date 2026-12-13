@@ -48,7 +48,8 @@ cd "$(dirname "$0")"
 
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-CSR_SUFFIX="r$(date +%s | tail -c 9)"
+# Seconds plus 4 random hex digits: two runs started in the same second never share a name.
+CSR_SUFFIX="r$(date +%s | tail -c 7)$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
 export CSR_SUFFIX
 # Run-unique: cleanup's `state destroy` can never reach another run's record.
 STACK="CdkdCcClearedSiblingResend-${CSR_SUFFIX}"

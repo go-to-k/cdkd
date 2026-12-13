@@ -383,7 +383,13 @@ describe('settleClearedSiblings (#8175)', () => {
     const failed = (code?: string) =>
       Object.assign(new Error('x'), { name: 'CloudControlOperationFailedError', ccErrorCode: code });
     expect(isExplicitRefusal(failed('NotUpdatable'))).toBe(true);
-    expect(isExplicitRefusal(failed(undefined))).toBe(true);
+    expect(isExplicitRefusal(failed('InvalidRequest'))).toBe(true);
+    // Unknown outcome: no code, or the handler's catch-all (C2).
+    expect(isExplicitRefusal(failed(undefined))).toBe(false);
+    expect(isExplicitRefusal(failed('GeneralServiceException'))).toBe(false);
+    expect(
+      isExplicitRefusal(Object.assign(new Error('x'), { name: 'GeneralServiceException' }))
+    ).toBe(false);
     expect(isExplicitRefusal(failed('Throttling'))).toBe(false);
     expect(isExplicitRefusal(failed('NotStabilized'))).toBe(false);
     expect(isExplicitRefusal(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toBe(false);
