@@ -188,7 +188,7 @@ drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2e
 drift-revert-vpc	2026-12-13T17:08:50Z	PASS	446	verify.sh	rc ok, orph clean (#8252 sha be278165f)
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
-drift-sibling-query-logging-archive-rule	2026-12-13T17:08:50Z	FAIL	56	verify.sh	Phase 1 deploy: Route53 CreateHostedZone InvalidDomainName for cdkd-drift-sibling-qlc.example.com; rollback clean, 0 orphans
+drift-sibling-query-logging-archive-rule	2026-12-13T17:15:48Z	PASS	235	verify.sh	rc ok, orph clean (#8252 sha 4dec72e78)
 drift-sns-sibling-subscription	2026-11-29T11:05:56Z	PASS	142	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-verbatim-readback	2026-11-29T19:52:15Z	PASS	1855	verify.sh	rc ok, orph clean; SecretsManager ResourcePolicy revert (#7311)
 dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
