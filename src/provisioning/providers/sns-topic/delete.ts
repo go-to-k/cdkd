@@ -4,6 +4,7 @@ import { markNotGone } from '../../not-gone.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
+import { unsubscribeTopicSubscriptions } from './unsubscribe-before-delete.js';
 
 /**
  * Delete an SNS topic
@@ -17,8 +18,18 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting SNS topic ${logicalId}: ${physicalId}`);
+  const mask = maskerOrIdentity(context?.maskSecrets);
 
   try {
+    // go-to-k/cdkd#8229: DeleteTopic leaves the subscriptions live for minutes.
+    await unsubscribeTopicSubscriptions({
+      client: this.snsClient,
+      topicArn: physicalId,
+      logicalId,
+      resourceType,
+      warn: (message) => this.logger.warn(message),
+      mask,
+    });
     await this.snsClient.send(new DeleteTopicCommand({ TopicArn: physicalId }));
     this.logger.debug(`Successfully deleted SNS topic ${logicalId}`);
   } catch (error) {
@@ -28,9 +39,11 @@ export async function deleteImpl(
       this.logger.debug(`SNS topic ${physicalId} does not exist, skipping deletion`);
       return;
     }
+    // The sweep's own refusal is already worded for this topic.
+    if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     const thrown = this.wrapCaughtError(
-      maskerOrIdentity(context?.maskSecrets),
+      mask,
       error,
       (text) =>
         new ProvisioningError(

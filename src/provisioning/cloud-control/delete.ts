@@ -483,6 +483,7 @@ export async function deleteInIdLogScope(
   const protectionEntry =
     context?.removeProtection === true ? ccProtectionProperty(resourceType) : undefined;
 
+  await this.unsubscribeBeforeCcTopicDelete(resourceType, logicalId, physicalId, context);
   if (!isProtectedEc2Instance && protectionEntry === undefined) {
     return this.deleteThroughCloudControl(
       logicalId,

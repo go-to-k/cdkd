@@ -72,8 +72,23 @@ describe('childLostWithRecreatedParent', () => {
   });
 
   it('answers undefined when the referenced resource is not of a parent type', () => {
-    // An event invoke config names the function, never a topic.
-    expect(ask('AWS::Lambda::EventInvokeConfig', { FunctionName: { Ref: 'Topic' } })).toBeUndefined();
+    // A permission names the function, never a topic.
+    expect(ask('AWS::Lambda::Permission', { FunctionName: { Ref: 'Topic' } })).toBeUndefined();
+  });
+
+  it('leaves an event invoke config of the recreated function alone: it survives DeleteFunction (go-to-k/cdkd#8229)', () => {
+    expect(ask('AWS::Lambda::EventInvokeConfig', { FunctionName: { Ref: 'Fn' } })).toBeUndefined();
+    expect(
+      ask('AWS::Lambda::EventInvokeConfig', { FunctionName: { Ref: 'Fn' }, Qualifier: 'live' })
+    ).toBeUndefined();
+  });
+
+  it('re-creates a subscription of the recreated topic, whose delete unsubscribed it (go-to-k/cdkd#8229)', () => {
+    expect(ask('AWS::SNS::Subscription', { TopicArn: { Ref: 'Topic' } })).toEqual({
+      parent: 'Topic',
+      property: 'TopicArn',
+      mode: 'recreate',
+    });
   });
 
   it('reads only the taken Fn::If arm when the deploy evaluated its condition', () => {
@@ -136,7 +151,6 @@ describe('childLostWithRecreatedParent', () => {
       'AWS::IAM::UserPolicy',
       'AWS::IAM::UserToGroupAddition',
       'AWS::Lambda::Alias',
-      'AWS::Lambda::EventInvokeConfig',
       'AWS::Lambda::Permission',
       'AWS::Lambda::Version',
       'AWS::Logs::LogStream',

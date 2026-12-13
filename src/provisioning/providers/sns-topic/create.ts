@@ -19,6 +19,7 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { skippedCleanupText, type NameHeldBefore } from '../create-ownership.js';
 import { buildDeliveryStatusAttributeMap, refuseMalformedInlineSubscription } from './shared.js';
+import { unsubscribeTopicSubscriptions } from './unsubscribe-before-delete.js';
 
 /**
  * The failure `create()`'s catch throws, shared with `createPreflight` so a
@@ -312,6 +313,18 @@ export async function create(
         );
       } else {
         try {
+          // go-to-k/cdkd#8229: an inline subscription this create already made
+          // would outlive DeleteTopic, and deliver to the retry's topic.
+          if (Array.isArray(properties['Subscription']) && properties['Subscription'].length > 0) {
+            await unsubscribeTopicSubscriptions({
+              client: this.snsClient,
+              topicArn,
+              logicalId,
+              resourceType,
+              warn,
+              mask: maskSecrets,
+            });
+          }
           await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
           retractCreatedResource(logicalId, resourceType, topicArn);
           this.logger.debug(
