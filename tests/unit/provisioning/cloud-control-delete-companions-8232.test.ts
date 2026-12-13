@@ -16,12 +16,21 @@ const mockEc2Send = vi.hoisted(() => vi.fn());
 const mockEfsSend = vi.hoisted(() => vi.fn());
 const built = vi.hoisted(() => [] as string[]);
 const warnSpy = vi.hoisted(() => vi.fn());
+const ccRegion = vi.hoisted(() => ({ value: 'us-east-1' }));
+// The delete's identity (the Cloud Control client's) vs the ambient one.
+const ccCredentials = vi.hoisted(() => async () => ({ accessKeyId: 'A', secretAccessKey: 'a' }));
+const ambientCredentials = vi.hoisted(() => async () => ({ accessKeyId: 'B', secretAccessKey: 'b' }));
+const builtCredentials = vi.hoisted(() => [] as unknown[]);
+
+vi.mock('../../../src/utils/ambient-client-defaults.js', () => ({
+  ambientClientDefaults: () => ({ credentials: ambientCredentials }),
+}));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: {
       send: mockCloudControlSend,
-      config: { region: () => Promise.resolve('us-east-1') },
+      config: { region: () => Promise.resolve(ccRegion.value), credentials: ccCredentials },
     },
     // The failed-CREATE remnant sweep's Lambda client (remnant-companions.ts).
     lambda: {
@@ -33,9 +42,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 function fakeClient(name: string, send: (cmd: unknown) => unknown) {
   return class {
-    config: { region: string };
-    constructor(config: { region: string }) {
+    config: { region: string; credentials?: unknown };
+    constructor(config: { region: string; credentials?: unknown }) {
       built.push(`${name}@${config.region}`);
+      builtCredentials.push(config.credentials);
       this.config = config;
     }
     send(cmd: unknown) {
@@ -79,7 +89,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
-import { captureDeleteCompanions } from '../../../src/provisioning/cloud-control/delete-companions.js';
+import {
+  captureDeleteCompanions,
+  COMPANION_RETRY_REUSE_MS,
+} from '../../../src/provisioning/cloud-control/delete-companions.js';
 
 const INTEGRATION = 'AWS::Logs::Integration';
 
@@ -135,6 +148,8 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
     vi.clearAllMocks();
     calls.length = 0;
     built.length = 0;
+    builtCredentials.length = 0;
+    ccRegion.value = 'us-east-1';
     mockLogsSend.mockReset().mockResolvedValue(DETAILS);
     mockLambdaSend.mockReset().mockResolvedValue({});
     mockEc2Send.mockReset().mockResolvedValue({});
@@ -438,5 +453,110 @@ describe('ordinary delete names what the service left in AWS (#8232)', () => {
     // One model read: the remnant sweep's. A second would be this capture.
     expect(calls.filter((c) => c === 'GetResourceCommand')).toHaveLength(1);
     expect(warnings().filter((w) => w.includes('leaves in AWS'))).toEqual([]);
+  });
+
+  it('reads with the Cloud Control client\'s own credentials and region, not the ambient ones', async () => {
+    ccRegion.value = 'eu-west-2';
+    ccSucceeds();
+    await provider.delete('Int', 'my-int', INTEGRATION, {});
+    expect(built).toEqual(['logs@eu-west-2']);
+    expect(builtCredentials).toEqual([ccCredentials]);
+    const text = warnings().find((w) => w.includes('leaves in AWS'))!;
+    expect(text).toContain('delete-collection --id i5qq39p3fme1khthqjed --region eu-west-2');
+    expect(text).not.toContain('us-east-1');
+  });
+
+  it('a later, separate delete of the same id reads again (the cache ends with the delete)', async () => {
+    ccSucceeds();
+    await provider.delete('Int', 'my-int', INTEGRATION, {});
+    await provider.delete('Int', 'my-int', INTEGRATION, {});
+    expect(mockLogsSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed attempt\'s read is not reused past the retry window', async () => {
+    let attempt = 0;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+      const name = cmd.constructor.name;
+      calls.push(name);
+      if (name === 'DeleteResourceCommand') {
+        attempt++;
+        if (attempt === 1) {
+          return Promise.reject(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }));
+        }
+        return Promise.resolve({ ProgressEvent: { RequestToken: 'tok' } });
+      }
+      if (name === 'GetResourceRequestStatusCommand') {
+        return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Operation: 'DELETE' } });
+      }
+      return Promise.resolve({});
+    });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    await expect(provider.delete('Int', 'my-int', INTEGRATION, {})).rejects.toThrow();
+    clock.mockReturnValue(now + COMPANION_RETRY_REUSE_MS + 1);
+    await provider.delete('Int', 'my-int', INTEGRATION, {});
+    clock.mockRestore();
+    expect(mockLogsSend).toHaveBeenCalledTimes(2);
+  });
+
+  it('a SageMaker rule read that fails keeps the groups it identified and marks the rules unverified', async () => {
+    ccSucceeds({ DomainId: 'd-abc123', HomeEfsFileSystemId: 'fs-0123', VpcId: 'vpc-1' });
+    mockEfsSend.mockResolvedValue({ MountTargets: [] });
+    mockEc2Send.mockImplementation((cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeSecurityGroupsCommand'
+        ? Promise.resolve({
+            SecurityGroups: [
+              { GroupId: 'sg-in', GroupName: 'security-group-for-inbound-nfs-d-abc123' },
+              { GroupId: 'sg-out', GroupName: 'security-group-for-outbound-nfs-d-abc123' },
+            ],
+          })
+        : Promise.reject(Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }))
+    );
+    await provider.delete('Domain', 'd-abc123', 'AWS::SageMaker::Domain', {});
+    const text = warnings().find((w) => w.includes('leaves in AWS'))!;
+    expect(text).toContain('aws ec2 delete-security-group --group-id sg-in --region us-east-1');
+    expect(text).toContain('aws ec2 delete-security-group --group-id sg-out --region us-east-1');
+    expect(text).toContain('not identified: the rules of sg-in and sg-out');
+  });
+
+  it('a SageMaker read that misses the deadline keeps the EFS it named and aborts the pending read', async () => {
+    let seen: AbortSignal | undefined;
+    const hang = (_cmd: unknown, options?: { abortSignal?: AbortSignal }) => {
+      seen = options?.abortSignal;
+      return new Promise(() => undefined);
+    };
+    const capture = await captureDeleteCompanions(
+      'AWS::SageMaker::Domain',
+      'd-abc123',
+      'Domain',
+      {},
+      async () => ({
+        region: 'eu-west-2',
+        clients: {
+          cloudControl: {
+            send: async () => ({
+              ResourceDescription: {
+                Properties: JSON.stringify({ DomainId: 'd-abc123', HomeEfsFileSystemId: 'fs-0123' }),
+              },
+            }),
+          },
+          logs: () => ({ send: hang }),
+          lambda: () => ({ send: hang }),
+          ec2: () => ({ send: hang }),
+          efs: () => ({ send: hang }),
+        },
+      }),
+      { debug: vi.fn(), warn: vi.fn() },
+      'eu-west-2',
+      20
+    );
+    expect(capture?.kind).toBe('identified');
+    if (capture?.kind !== 'identified') return;
+    const survivors = await capture.captured.survivors();
+    expect(survivors.map((s) => s.commands.map((c) => c.render()).join(' '))).toEqual([
+      'aws efs delete-file-system --file-system-id fs-0123 --region eu-west-2',
+    ]);
+    expect(capture.captured.unidentified?.join(' ')).toContain('did not answer within');
+    expect(seen?.aborted).toBe(true);
   });
 });
