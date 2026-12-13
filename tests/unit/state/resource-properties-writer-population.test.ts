@@ -291,8 +291,8 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
     // `{ buildStackState }` names the object member; its VALUE is the function.
     let symbol =
       ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
-      ? checker.getShorthandAssignmentValueSymbol(name.parent)
-      : checker.getSymbolAtLocation(name);
+        ? checker.getShorthandAssignmentValueSymbol(name.parent)
+        : checker.getSymbolAtLocation(name);
     if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
       symbol = checker.getAliasedSymbol(symbol);
     }
