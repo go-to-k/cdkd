@@ -33,6 +33,9 @@ import { deleteImpl } from './ssm-parameter/delete.js';
 import { readCurrentState } from './ssm-parameter/read-state.js';
 import { refuseUnwritableParameterId, importImpl } from './ssm-parameter/import.js';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const SSM_PARAMETER_READBACK_KEYS: readonly string[] = ['DataType', 'Tags', 'Type', 'Value'];
+
 /**
  * AWS SSM Parameter Provider
  *
@@ -417,6 +420,11 @@ export class SSMParameterProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return SSM_PARAMETER_READBACK_KEYS;
   }
 
   readCurrentState(

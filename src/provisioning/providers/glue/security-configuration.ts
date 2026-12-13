@@ -27,6 +27,7 @@ import type { GlueSecurityConfigurationProvider } from '../glue-provider.js';
 import { wrapGlueError, newGlueClients, glueOperationSinks, secretNamePairs } from './names.js';
 import { buildEncryptionConfiguration, mapEncryptionConfigurationToCfn } from './shared.js';
 import { securityConfigurationReadResourceAbsence } from './absence.js';
+import { SECURITY_CONFIGURATION_KEYS } from './readback-keys.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function securityConfigurationWrapMaskedError(
@@ -314,6 +315,8 @@ export async function securityConfigurationImport(
 
 /** Installed on the provider's prototype (`installMethods`). */
 export const securityConfigurationMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => SECURITY_CONFIGURATION_KEYS,
   refuseCreate: securityConfigurationCreatePreflight,
   readResourceAbsence: securityConfigurationReadResourceAbsence,
 };

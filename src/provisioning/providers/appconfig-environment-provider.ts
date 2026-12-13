@@ -53,6 +53,15 @@ const DELETION_PROTECTION_CHECKS: ReadonlySet<string> = new Set([
   'BYPASS',
 ]);
 
+/** go-to-k/cdkd#8234: the AWS::AppConfig::Environment keys readCurrentState reports whenever set. */
+const ENVIRONMENT_KEYS: readonly string[] = [
+  'ApplicationId',
+  'Description',
+  'Monitors',
+  'Name',
+  'Tags',
+];
+
 /**
  * AWS AppConfig Environment provider (`AWS::AppConfig::Environment`).
  *
@@ -453,6 +462,11 @@ export class AppConfigEnvironmentProvider implements ResourceProvider {
       throw err;
     }
     return result;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::AppConfig::Environment' ? ENVIRONMENT_KEYS : [];
   }
 
   /** `DeletionProtectionCheck` is write-only: nothing reads it back. */

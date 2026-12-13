@@ -107,7 +107,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT }],
   ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT }],
   ['AWS::MediaLive::InputSecurityGroup', { Tags: RESET }],
-  ['AWS::MediaPackageV2::Channel', { Description: RESET, Tags: RESET }],
+  // Batch 7 added input switching and output headers.
+  [
+    'AWS::MediaPackageV2::Channel',
+    {
+      Description: RESET,
+      InputSwitchConfiguration: RESET,
+      OutputHeaderConfiguration: RESET,
+      Tags: RESET,
+    },
+  ],
   ['AWS::MediaPackageV2::ChannelGroup', { Description: RESET, Tags: RESET }],
   ['AWS::MediaTailor::SourceLocation', { SegmentDeliveryConfigurations: RESET, Tags: RESET }],
 ];

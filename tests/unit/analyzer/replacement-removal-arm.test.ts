@@ -250,6 +250,16 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
     expect(await verdict(type, key, before, {})).toBe(true);
   });
 
+  it('replaces a model package on removing either conditional key and handles metadata removal in place (#8040)', async () => {
+    const type = 'AWS::SageMaker::ModelPackage';
+    const group = { ModelPackageGroupName: 'example' };
+    const before = { ...group, SourceUri: 'urn:audit:seven' };
+    expect(await verdict(type, 'SourceUri', before, group)).toBe(true);
+    const card = { ModelCardStatus: 'Draft', ModelCardContent: '{}' };
+    expect(await verdict(type, 'ModelCard', { ...group, ModelCard: card }, group)).toBe(true);
+    expect(await verdict(type, 'CustomerMetadataProperties', { ...before, CustomerMetadataProperties: { audit: 'seven' } }, before)).toBe(false);
+  });
+
   it('a removal-only row leaves a change in place', async () => {
     const type = 'AWS::ElasticLoadBalancing::LoadBalancer';
     const check = (target: string) => ({ HealthCheck: { Target: target } });

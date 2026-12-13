@@ -487,6 +487,12 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
     return { physicalId: input.knownPhysicalId, attributes: {} };
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // Both keys come from the record's own properties (the read is addressed by them), not AWS.
+    return [];
+  }
+
   /**
    * The recorded route tables that still propagate the recorded gateway, in
    * the recorded order. A table propagating the gateway that the record does

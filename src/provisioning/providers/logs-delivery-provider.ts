@@ -333,6 +333,19 @@ export class LogsDeliveryProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    return [
+      'DeliveryDestinationArn',
+      'DeliverySourceName',
+      'FieldDelimiter',
+      'RecordFields',
+      'S3EnableHiveCompatiblePath',
+      'S3SuffixPath',
+      'Tags',
+    ];
+  }
+
   /** Read the live delivery for `cdkd drift`, in the CFn shape. */
   async readCurrentState(
     physicalId: string,

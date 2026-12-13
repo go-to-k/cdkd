@@ -128,7 +128,7 @@ describe('DocDBProvider delegators hand each argument to the moved body', () => 
 
   it('every method on the class is a delegator listed here', () => {
     const methods = Object.getOwnPropertyNames(DocDBProvider.prototype).filter(
-      (name) => name !== 'constructor'
+      (name) => name !== 'constructor' && name !== 'getDriftReadbackKeys' /* go-to-k/cdkd#8234 */
     );
     expect(methods.sort()).toEqual(DELEGATORS.map(([method]) => method).sort());
   });

@@ -129,7 +129,9 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
 ];
 
 /** Methods whose bodies stay on the class. */
-const KEPT_ON_CLASS = new Set(['constructor', 'getDriftUnorderedPaths']);
+const KEPT_ON_CLASS = new Set([
+  // go-to-k/cdkd#8234: a pure declaration, kept on the class.
+  'getDriftReadbackKeys','constructor', 'getDriftUnorderedPaths']);
 
 type Callable = (...args: unknown[]) => unknown;
 type Spy = ReturnType<typeof vi.fn>;

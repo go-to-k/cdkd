@@ -310,10 +310,10 @@ export async function captureObservedForImportedResources(
         // Issue #3462: never left behind without its marker.
         delete resource.observedBaselineRefusalReason;
         try {
-          const provider = providerRegistry.getProviderFor({
+          const { provider, provisionedBy: routedTo } = providerRegistry.getProviderFor({
             resourceType: resource.resourceType,
             provisionedBy: resource.provisionedBy,
-          }).provider;
+          });
           if (!provider.readCurrentState) {
             noteUncompared(logicalId, resource.resourceType);
             return;
@@ -436,7 +436,7 @@ export async function captureObservedForImportedResources(
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
             // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
-            stampCcUnsetKeysAtCapture(resource);
+            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
             if (reconciles(logicalId)) {
               // go-to-k/cdkd#8212: against the REDACTED baseline just written,
               // never the raw readback, so nothing reaches `properties` that

@@ -360,6 +360,11 @@ export class LogsDeliveryDestinationProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return DELIVERY_DESTINATION_READBACK_KEYS;
+  }
+
   /**
    * Read the live destination for `cdkd drift`, in the CFn shape.
    *
@@ -581,3 +586,12 @@ function destinationAttributes(
     DeliveryDestinationType: destination?.deliveryDestinationType,
   });
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const DELIVERY_DESTINATION_READBACK_KEYS = [
+  'DeliveryDestinationType',
+  'DestinationResourceArn',
+  'Name',
+  'OutputFormat',
+  'Tags',
+] as const;

@@ -43,8 +43,11 @@ function topic(extra: Partial<ResourceState> = {}): ResourceState {
 
 const silent = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
 
-function registry(provisionedBy: 'cc-api' | 'sdk') {
-  const provider = { readCurrentState: async () => structuredClone(READ) };
+function registry(provisionedBy: 'cc-api' | 'sdk', readbackKeys?: readonly string[]) {
+  const provider = {
+    readCurrentState: async () => structuredClone(READ),
+    ...(readbackKeys && { getDriftReadbackKeys: () => readbackKeys }),
+  };
   return {
     getProviderFor: () => ({ provider, provisionedBy }),
     getProvider: () => provider,
@@ -69,7 +72,20 @@ describe('cdkd import stamps the list from its read (#8224)', () => {
     expect(r.ccUnsetKeysAtCapture).not.toContain('FifoTopic');
   });
 
-  it('writes none on an SDK record', async () => {
+  it('on an SDK record lists the keys its provider declares reading (#8234)', async () => {
+    const state = stackOf({ Topic: topic({ provisionedBy: 'sdk' }) });
+    await captureObservedForImportedResources(
+      state,
+      registry('sdk', ['DisplayName', 'FifoTopic']) as never,
+      silent as never,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(['Topic']),
+      'reconcile-with-aws'
+    );
+    expect(state.resources['Topic']!.ccUnsetKeysAtCapture).toEqual(['DisplayName']);
+  });
+
+  it('writes none on an SDK record whose provider declares nothing', async () => {
     const state = stackOf({ Topic: topic({ provisionedBy: 'sdk' }) });
     await captureObservedForImportedResources(
       state,
@@ -113,6 +129,62 @@ describe('cdkd state refresh-observed gives an older record the list (#8224)', (
     const r = saved.at(-1)!.resources['Topic']!;
     expect(r.observedProperties).not.toHaveProperty('DisplayName');
     expect(r.ccUnsetKeysAtCapture).toContain('DisplayName');
+  });
+});
+
+describe('cdkd state refresh-observed on the SDK route (#8234)', () => {
+  it('stamps from the provider declared keys', async () => {
+    const before = stackOf({ Topic: topic({ provisionedBy: 'sdk', observedProperties: { ...READ } }) });
+    const saved: StackState[] = [];
+    const backend = {
+      getState: vi.fn(async () => ({ state: structuredClone(before), etag: 'e' })),
+      saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
+        saved.push(state);
+        return 'e2';
+      }),
+    };
+    const locks = {
+      acquireLock: vi.fn(async () => true),
+      releaseLock: vi.fn(async () => undefined),
+      getLockInfo: vi.fn(async () => null),
+    };
+    await refreshObservedForStack(
+      'App',
+      'us-east-1',
+      backend as never,
+      locks as never,
+      registry('sdk', ['DisplayName']) as never,
+      { dryRun: false, logger: silent as never }
+    );
+    expect(saved.at(-1)!.resources['Topic']!.ccUnsetKeysAtCapture).toEqual(['DisplayName']);
+  });
+});
+
+describe('the stamp follows the route the read took, not the record (#8234)', () => {
+  it('a cc-api record read through the SDK provider takes its declared keys', async () => {
+    const state = stackOf({ Topic: topic({ provisionedBy: 'cc-api' }) });
+    await captureObservedForImportedResources(
+      state,
+      registry('sdk', ['DisplayName']) as never,
+      silent as never,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(['Topic']),
+      'reconcile-with-aws'
+    );
+    expect(state.resources['Topic']!.ccUnsetKeysAtCapture).toEqual(['DisplayName']);
+  });
+
+  it('an sdk record read through Cloud Control takes the schema universe', async () => {
+    const state = stackOf({ Topic: topic({ provisionedBy: 'sdk' }) });
+    await captureObservedForImportedResources(
+      state,
+      registry('cc-api', ['DisplayName']) as never,
+      silent as never,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(['Topic']),
+      'reconcile-with-aws'
+    );
+    expect(state.resources['Topic']!.ccUnsetKeysAtCapture).toContain('KmsMasterKeyId');
   });
 });
 

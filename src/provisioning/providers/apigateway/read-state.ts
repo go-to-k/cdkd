@@ -65,6 +65,69 @@ export function getDriftUnknownPaths(this: ApiGatewayProvider, resourceType: str
   return resourceType === 'AWS::ApiGateway::RestApi' ? [...REST_API_WRITE_ONLY_PATHS] : [];
 }
 
+const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::ApiGateway::Account': ['CloudWatchRoleArn'],
+  'AWS::ApiGateway::Authorizer': [
+    'AuthType',
+    'AuthorizerCredentials',
+    'AuthorizerResultTtlInSeconds',
+    'AuthorizerUri',
+    'IdentitySource',
+    'IdentityValidationExpression',
+    'JwtConfiguration',
+    'Name',
+    'ProviderARNs',
+    'Type',
+  ],
+  'AWS::ApiGateway::Deployment': ['Description'],
+  // AuthorizerId / AuthorizationScopes are gated on the authorization type.
+  'AWS::ApiGateway::Method': [
+    'ApiKeyRequired',
+    'AuthorizationType',
+    'Integration',
+    'MethodResponses',
+    'OperationName',
+    'RequestModels',
+    'RequestParameters',
+    'RequestValidatorId',
+  ],
+  'AWS::ApiGateway::Resource': ['ParentId', 'PathPart'],
+  'AWS::ApiGateway::RestApi': [
+    'ApiKeySourceType',
+    'BinaryMediaTypes',
+    'Description',
+    'DisableExecuteApiEndpoint',
+    'EndpointAccessMode',
+    'EndpointConfiguration',
+    'MinimumCompressionSize',
+    'Name',
+    'Policy',
+    'SecurityPolicy',
+    'Tags',
+    'Version',
+  ],
+  // MethodSettings is rebuilt from the template's entries: template-gated.
+  'AWS::ApiGateway::Stage': [
+    'AccessLogSetting',
+    'CacheClusterEnabled',
+    'CacheClusterSize',
+    'CanarySetting',
+    'ClientCertificateId',
+    'DeploymentId',
+    'Description',
+    'DocumentationVersion',
+    'StageName',
+    'Tags',
+    'TracingEnabled',
+    'Variables',
+  ],
+};
+
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+export function getDriftReadbackKeys(this: ApiGatewayProvider, resourceType: string): string[] {
+  return [...(DRIFT_READBACK_KEYS[resourceType] ?? [])];
+}
+
 export function getDriftUnorderedPaths(this: ApiGatewayProvider, resourceType: string): string[] {
   if (resourceType === 'AWS::ApiGateway::Authorizer') return ['ProviderARNs'];
   if (resourceType === 'AWS::ApiGateway::Method') return ['AuthorizationScopes'];

@@ -166,3 +166,11 @@ export function projectUnsettledAttributes(
     Object.entries(live as Record<string, unknown>).filter(([key]) => keep.has(key))
   );
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+export const INSTANCE_READBACK_KEYS = [
+  'Attributes',
+  'IdentityManagementType',
+  'InstanceAlias',
+  'Tags',
+] as const;

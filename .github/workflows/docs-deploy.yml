@@ -55,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
+          persist-credentials: false
           # ssg.lastUpdated reads per-page git commit timestamps; a shallow
           # clone would silently drop them.
           fetch-depth: 0

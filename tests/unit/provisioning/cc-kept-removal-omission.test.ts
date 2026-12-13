@@ -37,6 +37,18 @@ const table = measuredTable([
 ]);
 
 describe('ccKeptRemovalKeysToOmit (#8169)', () => {
+  it('omits only removed SegmentDefinition settings that CloudFormation keeps (#8242)', () => {
+    const type = 'AWS::CustomerProfiles::SegmentDefinition';
+    const previous = {
+      Description: 'Old description',
+      SegmentSort: { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: 'DESC' }] },
+      Tags: [{ Key: 'audit', Value: 'seven' }],
+    };
+    expect([...ccKeptRemovalKeysToOmit(type, {}, previous)].sort()).toEqual(['Description', 'SegmentSort']);
+    expect([...ccKeptRemovalKeysToOmit(type, { Description: 'Changed' }, previous)]).toEqual(['SegmentSort']);
+    expect([...ccKeptRemovalKeysToOmit(type, { SegmentSort: previous.SegmentSort }, previous)]).toEqual(['Description']);
+  });
+
   it('names the SSM Association Name removal from the shipped table', () => {
     expect(CC_TOP_LEVEL_REMOVALS.get(SSM)?.['Name']).toMatchObject({
       verdict: 'kept-cfn-parity',

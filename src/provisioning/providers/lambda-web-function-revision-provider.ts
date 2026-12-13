@@ -90,6 +90,9 @@ export function resetWebFunctionRevisionCreateRetryStateForTests(): void {
   revisionsCreatedByThisProcess.resetForTests();
 }
 
+/** go-to-k/cdkd#8234: the AWS::Lambda::WebFunctionRevision keys readCurrentState reports whenever set. */
+const WEB_FUNCTION_REVISION_KEYS: readonly string[] = ['FunctionName'];
+
 /**
  * AWS Lambda Web Function Revision Provider (go-to-k/cdkd#4926)
  *
@@ -514,6 +517,11 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
       if (key in live) out[key] = projectOntoRecorded(properties[key], live[key]);
     }
     return out;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::Lambda::WebFunctionRevision' ? WEB_FUNCTION_REVISION_KEYS : [];
   }
 
   // -- helpers -------------------------------------------------------------

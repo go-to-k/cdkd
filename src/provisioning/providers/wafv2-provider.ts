@@ -33,6 +33,27 @@ import { readCurrentState, importImpl } from './wafv2/read-state.js';
 const WEB_ACL_ARN =
   /^arn:aws[a-z-]*:wafv2:[a-z0-9-]+:\d{12}:(regional|global)\/webacl\/([^/]+)\/([^/]+)$/;
 
+/** go-to-k/cdkd#8234: the AWS::WAFv2::WebACL keys readCurrentState reports whenever set. */
+const WEB_ACL_KEYS: readonly string[] = [
+  'AnalyticsConfig',
+  'ApplicationConfig',
+  'AssociationConfig',
+  'CaptchaConfig',
+  'ChallengeConfig',
+  'CustomResponseBodies',
+  'DataProtectionConfig',
+  'DefaultAction',
+  'Description',
+  'MonetizationConfig',
+  'Name',
+  'OnSourceDDoSProtectionConfig',
+  'Rules',
+  'Scope',
+  'Tags',
+  'TokenDomains',
+  'VisibilityConfig',
+];
+
 /**
  * AWS WAFv2 WebACL Provider
  *
@@ -206,6 +227,11 @@ export class WAFv2WebACLProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::WAFv2::WebACL' ? WEB_ACL_KEYS : [];
   }
 
   /**

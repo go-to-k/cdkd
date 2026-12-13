@@ -93,6 +93,54 @@ import {
   importTargetGroup,
 } from './elbv2/import.js';
 import { LISTENER_LEFT_IN_PLACE_ON_REMOVAL } from './elbv2/shared.js';
+const LOAD_BALANCER_READBACK_KEYS = [
+  'EnablePrefixForIpv6SourceNat',
+  'EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic',
+  'IpAddressType',
+  'Ipv4IpamPoolId',
+  'LoadBalancerAttributes',
+  'MinimumLoadBalancerCapacity',
+  'Name',
+  'Scheme',
+  'SecurityGroups',
+  'Subnets',
+  'Tags',
+  'Type',
+] as const;
+const TARGET_GROUP_READBACK_KEYS = [
+  'HealthCheckEnabled',
+  'HealthCheckIntervalSeconds',
+  'HealthCheckPath',
+  'HealthCheckPort',
+  'HealthCheckProtocol',
+  'HealthCheckTimeoutSeconds',
+  'HealthyThresholdCount',
+  'IpAddressType',
+  'Matcher',
+  'Name',
+  'Port',
+  'Protocol',
+  'ProtocolVersion',
+  'Tags',
+  'TargetControlPort',
+  'TargetGroupAttributes',
+  'TargetType',
+  'UnhealthyThresholdCount',
+  'VpcId',
+] as const;
+const LISTENER_READBACK_KEYS = [
+  'AlpnPolicy',
+  'Certificates',
+  'DefaultActions',
+  'ListenerAttributes',
+  'LoadBalancerArn',
+  'MutualAuthentication',
+  'Port',
+  'Protocol',
+  'SslPolicy',
+  'Tags',
+] as const;
+
 export { capacityReservationDelays, loadBalancerProtectionSite } from './elbv2/shared.js';
 
 /**
@@ -668,6 +716,20 @@ export class ELBv2Provider implements ResourceProvider {
     certificates: Array<Record<string, unknown>> | undefined
   ): Certificate[] | undefined {
     return convertCertificates.call(this, certificates);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::ElasticLoadBalancingV2::LoadBalancer':
+        return LOAD_BALANCER_READBACK_KEYS;
+      case 'AWS::ElasticLoadBalancingV2::TargetGroup':
+        return TARGET_GROUP_READBACK_KEYS;
+      case 'AWS::ElasticLoadBalancingV2::Listener':
+        return LISTENER_READBACK_KEYS;
+      default:
+        return [];
+    }
   }
 
   readCurrentState(

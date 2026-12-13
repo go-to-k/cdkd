@@ -43,6 +43,9 @@ import {
 } from '../masked-retry-logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const LAMBDA_URL_READBACK_KEYS: readonly string[] = ['AuthType', 'Cors', 'InvokeMode'];
+
 /**
  * AWS Lambda Function URL Provider
  *
@@ -642,6 +645,11 @@ export class LambdaUrlProvider implements ResourceProvider {
       if (err instanceof ResourceNotFoundException) return undefined;
       throw err;
     }
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return LAMBDA_URL_READBACK_KEYS;
   }
 
   /**

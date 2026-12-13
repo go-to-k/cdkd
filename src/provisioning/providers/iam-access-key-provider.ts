@@ -839,6 +839,11 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ACCESS_KEY_READBACK_KEYS;
+  }
+
   /**
    * Read the AWS-current access key configuration in CFn-property shape.
    *
@@ -981,3 +986,6 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     }
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const ACCESS_KEY_READBACK_KEYS = ['Status', 'UserName'] as const;

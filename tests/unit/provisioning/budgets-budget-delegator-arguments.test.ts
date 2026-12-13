@@ -90,7 +90,8 @@ describe('BudgetsBudgetProvider delegators hand every argument to the moved body
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(BudgetsBudgetProvider.prototype).length).toBe(
-      own.length + 21
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 22
       // constructor, getClient, wrapBudgetError, wrapMaskedError, getCreateClient,
       // resolveAccountId, budgetArn, toSdkSpend, toSdkDate, toSdkBudget,
       // toSdkNotification, toSdkSubscriber, toSdkNotificationsWithSubscribers,

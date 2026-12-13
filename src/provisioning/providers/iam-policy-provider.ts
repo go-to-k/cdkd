@@ -42,6 +42,8 @@ export {
   POLICY_SECRET_PRINCIPAL_LACKS_GRANT_SKIP_REASON,
 } from './iam-policy/shared.js';
 
+const POLICY_READBACK_KEYS = ['PolicyDocument', 'PolicyName'] as const;
+
 /**
  * AWS IAM Policy Provider
  *
@@ -178,6 +180,12 @@ export class IAMPolicyProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void | ResourceDeleteResult> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // Roles / Groups / Users are echoed from the recorded template, so they are left out.
+    return POLICY_READBACK_KEYS;
   }
 
   /** See {@link readCurrentState} in `iam-policy/read-state.ts`. */
