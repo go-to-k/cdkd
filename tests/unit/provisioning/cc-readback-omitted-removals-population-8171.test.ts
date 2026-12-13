@@ -106,7 +106,9 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(tier2.length).toBeGreaterThanOrEqual(1500);
     expect(population.length).toBeGreaterThanOrEqual(6500);
     const provenance = population.filter(({ type, property }) => owner(type, property) === 'provenance');
-    expect(provenance.length).toBeGreaterThanOrEqual(4000);
+    // #8040 transfers rows from provenance to the measured ledger.
+    const measured = population.filter(({ type, property }) => owner(type, property) === 'ledger');
+    expect(provenance.length + measured.length).toBeGreaterThanOrEqual(4900);
     // The measured MFA site is in it; the provisioned product's Tags removal is
     // applied after the update instead (go-to-k/cdkd#8180).
     expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('accepted');

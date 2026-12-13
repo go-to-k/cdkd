@@ -62,7 +62,7 @@ const list = (secondaries: string[]): Entry[] => [
  * Cloud Control accepts the update and changes nothing; EC2 assigns and
  * unassigns on `held`, which GetResource then reads (unless `stale`).
  */
-function serve(initial: string[], opts: { stale?: boolean; refuse?: string } = {}): string[] {
+function serve(initial: string[], opts: { stale?: boolean; refuse?: string; missingReads?: number } = {}): string[] {
   const held = [...initial];
   mockCfnSend.mockResolvedValue({
     Schema: JSON.stringify({
@@ -79,6 +79,7 @@ function serve(initial: string[], opts: { stale?: boolean; refuse?: string } = {
       case 'GetResourceRequestStatusCommand':
         return { ProgressEvent: { OperationStatus: 'SUCCESS' } };
       case 'GetResourceCommand':
+        if (opts.missingReads && opts.missingReads-- > 0) return {};
         return {
           ResourceDescription: {
             Properties: JSON.stringify({
@@ -179,6 +180,62 @@ describe('an interface secondary-address change Cloud Control did not apply (go-
     expect(ec2Calls()).toEqual([['UnassignPrivateIpAddressesCommand', ['10.0.0.8']]]);
   });
 
+  it('a whole-list removal releases only the previously declared secondary (#8040)', async () => {
+    const held = serve(['10.0.0.8', '10.0.0.9']);
+    await new CloudControlProvider().update('Eni', 'eni-1', ENI, { SubnetId: 's' },
+      { SubnetId: 's', PrivateIpAddresses: list(['10.0.0.8']) });
+    expect(ec2Calls()).toEqual([['UnassignPrivateIpAddressesCommand', ['10.0.0.8']]]);
+    expect(held).toEqual(['10.0.0.9']);
+  });
+
+  it.each([false, true])('never adopts an external secondary during replay or releases it on redeploy (mixed=%s)', async (mixed) => {
+    const held = serve(mixed ? ['10.0.0.8', '10.0.0.9'] : ['10.0.0.9']);
+    const provider = new CloudControlProvider();
+    const properties = { SubnetId: 's' };
+    const attempted = { ...properties, PrivateIpAddresses: list(['10.0.0.8']) };
+    const out = await provider.update('Eni', 'eni-1', ENI, properties, attempted, { replayingState: true });
+    expect(out.effectiveProperties).toEqual(mixed ? attempted : properties);
+    expect(ec2Calls()).toEqual([]);
+    await provider.update('Eni', 'eni-1', ENI, properties, out.effectiveProperties!);
+    expect(held).toEqual(['10.0.0.9']);
+  });
+
+  it('does not claim an external secondary on rollback of a primary-only list', async () => {
+    serve(['10.0.0.9']);
+    const out = await new CloudControlProvider().update('Eni', 'eni-1', ENI,
+      { SubnetId: 's' }, { SubnetId: 's', PrivateIpAddresses: list([]) },
+      { replayingState: true, restoredObservedProperties: { PrivateIpAddresses: list(['10.0.0.9']) } });
+    expect(out.sentNothing).toBe(true);
+    expect(out.effectiveProperties?.['PrivateIpAddresses']).toBeUndefined();
+    expect(ec2Calls()).toEqual([]);
+  });
+
+  it('never records a removed list on a sparse success with no usable read-back (#8040)', async () => {
+    serve(['10.0.0.8'], { missingReads: 20 });
+    const attempt = new CloudControlProvider().update('Eni', 'eni-1', ENI,
+      { SubnetId: 's' }, { SubnetId: 's', PrivateIpAddresses: list(['10.0.0.8']) });
+    await expect(attempt).rejects.toThrow(/GetResource.*address list/);
+    expect(ec2Calls()).toEqual([]);
+  });
+
+  it('re-adding the list restores a released secondary (#8040)', async () => {
+    serve([]);
+    await new CloudControlProvider().update('Eni', 'eni-1', ENI,
+      { SubnetId: 's', PrivateIpAddresses: list(['10.0.0.8']) }, { SubnetId: 's' },
+      { replayingState: true });
+    expect(ec2Calls()).toEqual([['AssignPrivateIpAddressesCommand', ['10.0.0.8']]]);
+  });
+
+  it('replaying an omitted list preserves previously observed addresses (#8040)', async () => {
+    serve(['10.0.0.8']);
+    const before = list(['10.0.0.8']);
+    const out = await new CloudControlProvider().update('Eni', 'eni-1', ENI, { SubnetId: 's' },
+      { SubnetId: 's', PrivateIpAddresses: before },
+      { replayingState: true, restoredObservedProperties: { PrivateIpAddresses: before } });
+    expect(out.sentNothing).toBe(true);
+    expect(ec2Calls()).toEqual([]);
+  });
+
   it('fails naming the EC2 call and its reason when EC2 refuses, and unassigns nothing', async () => {
     serve(['10.0.0.8'], { refuse: 'AssignPrivateIpAddressesCommand' });
     const message = await failure(update(['10.0.0.8'], ['10.0.0.9']));
@@ -259,8 +316,8 @@ describe('secondaryAddressPlan (go-to-k/cdkd#7099)', () => {
       secondaryAddressPlan(
         {
           PrivateIpAddresses: [
-            { PrivateIpAddress: '10.0.0.9', Primary: 'false' },
-            { PrivateIpAddress: P, Primary: 'true' },
+            { PrivateIpAddress: '10.0.0.9', Primary: 'FaLsE' },
+            { PrivateIpAddress: P, Primary: 'True' },
           ],
         },
         { PrivateIpAddresses: list(['10.0.0.9']) }

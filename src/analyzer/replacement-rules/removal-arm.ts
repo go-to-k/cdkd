@@ -38,6 +38,7 @@ import {
   createOnlyChangeRequiresReplacement,
   valueAtPath,
 } from '../../provisioning/create-only-properties.js';
+import { coerceCfnBoolean } from '../../provisioning/config-shape.js';
 import { SPEC_REPLACEMENT_PATHS } from './spec-replacement-properties.generated.js';
 
 /** Why a removal of `<Type>#<path>` is measured to replace. */
@@ -46,6 +47,8 @@ export interface RemovalReplacement {
   readonly refs: readonly number[];
   /** What was measured, in one line. */
   readonly measured: string;
+  /** A disabled flag has a different removal verdict. */
+  readonly onlyWhenEnabled?: true;
 }
 
 /** `<Type>#<dotted path>` -> the measurement that its removal replaces. */
@@ -62,6 +65,23 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
     },
   ],
   // --- removal-only replacements (no change rule)
+  [
+    'AWS::EC2::NetworkInterface#EnablePrimaryIpv6',
+    {
+      refs: [8040],
+      onlyWhenEnabled: true,
+      measured:
+        'Removing true replaced the ENI. Removing false failed with Cannot disable primary IPv6, with or without an IPv6 address.',
+    },
+  ],
+  [
+    'AWS::EC2::NetworkInterface#ConnectionTrackingSpecification',
+    {
+      refs: [8040],
+      measured:
+        'CloudFormation replaced the interface (new ENI ID, tracking settings cleared). Cloud Control rejected the in-place removal as not updatable.',
+    },
+  ],
   [
     'AWS::ElasticLoadBalancing::LoadBalancer#HealthCheck',
     {
@@ -184,8 +204,14 @@ export function isRemoval(oldValue: unknown, newValue: unknown): boolean {
 }
 
 /** Whether a removal of `path` on `resourceType` was measured to replace. */
-export function removalMeasuredToReplace(resourceType: string, path: readonly string[]): boolean {
-  return MEASURED_REMOVAL_REPLACEMENTS.has([resourceType, path.join('.')].join('#'));
+export function removalMeasuredToReplace(
+  resourceType: string,
+  path: readonly string[],
+  oldValue?: unknown
+): boolean {
+  const row = MEASURED_REMOVAL_REPLACEMENTS.get([resourceType, path.join('.')].join('#'));
+  // Without an old value, only unconditional replacements leave the audit.
+  return row !== undefined && (!row.onlyWhenEnabled || coerceCfnBoolean(oldValue) === true);
 }
 
 type Equal = (a: unknown, b: unknown) => boolean;
@@ -229,7 +255,7 @@ export function createOnlyPathsChangeReplaces(
       !(
         isSpecPath(resourceType, path) &&
         removedAt(path, oldValue, newValue) &&
-        !removalMeasuredToReplace(resourceType, path)
+        !removalMeasuredToReplace(resourceType, path, oldValue)
       )
   );
 }
@@ -247,7 +273,7 @@ export function handVerdictReplacesOnRemoval(
   oldValue: unknown,
   equal: Equal
 ): boolean {
-  if (removalMeasuredToReplace(resourceType, [topLevelKey])) return true;
+  if (removalMeasuredToReplace(resourceType, [topLevelKey], oldValue)) return true;
   const schemaPaths = paths.filter((path) => !isSpecPath(resourceType, path));
   return createOnlyChangeRequiresReplacement(schemaPaths, topLevelKey, oldValue, undefined, equal);
 }

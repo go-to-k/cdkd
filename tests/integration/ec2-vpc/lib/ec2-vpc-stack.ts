@@ -180,7 +180,7 @@ export class Ec2VpcStack extends cdk.Stack {
     // The public subnet is 10.0.0.0/24 (the VPC's first /24).
     // CDKD_TEST_ENI_UNASSIGN (a later phase, on top of CDKD_TEST_REMOVAL)
     // drops the secondary again, so the EC2 UnassignPrivateIpAddresses path
-    // runs live too. Every other resource keeps its removal-phase shape.
+    // runs live too. The event window below also switches back in that phase.
     const eniUnassign = process.env.CDKD_TEST_ENI_UNASSIGN === 'true';
     new ec2.CfnNetworkInterface(this, 'SecondaryIpEni', {
       subnetId: vpc.publicSubnets[0]!.subnetId,
@@ -189,6 +189,50 @@ export class Ec2VpcStack extends cdk.Stack {
         { privateIpAddress: '10.0.0.200', primary: true },
         ...(isRemoval && !eniUnassign ? [{ privateIpAddress: '10.0.0.201', primary: false }] : []),
       ],
+    });
+
+    // A whole PrivateIpAddresses removal keeps the primary, but releases
+    // the previously declared secondary in phase 2 (#8040).
+    new ec2.CfnNetworkInterface(this, 'RemovedListEni', {
+      subnetId: vpc.publicSubnets[0]!.subnetId,
+      ...(!isRemoval && {
+        privateIpAddresses: [
+          { privateIpAddress: '10.0.0.210', primary: true },
+          { privateIpAddress: '10.0.0.211', primary: false },
+        ],
+      }),
+    });
+
+    // Either event-window schedule may be removed when the other takes
+    // its place. Switch back in phase 2b. No targets are associated.
+    new ec2.CfnInstanceEventWindow(this, 'ScheduleWindow',
+      isRemoval && !eniUnassign
+        ? { cronExpression: '* 0-4,20-23 * * 1,5' }
+        : { timeRanges: [{ startWeekDay: 'monday', endWeekDay: 'monday', startHour: 3, endHour: 10 }] }
+    );
+
+    // Keep automatic allocations off SecondaryIpEni's subnet. A delegated
+    // /28 can otherwise claim its fixed .200 and .201 before it is created.
+    const allocationSubnet = new ec2.CfnSubnet(this, 'AllocationSubnet', {
+      vpcId: vpc.vpcId,
+      cidrBlock: '10.0.1.0/24',
+      ipv6CidrBlock: cdk.Fn.select(0, cdk.Fn.cidr(cdk.Fn.select(0, vpc.vpcIpv6CidrBlocks), 1, '64')),
+    });
+    // #8040: removing a count must unassign the prefix on the same ENI.
+    // Removing connection tracking settings, in contrast, replaces the ENI.
+    new ec2.CfnNetworkInterface(this, 'PrefixEni', {
+      subnetId: allocationSubnet.ref,
+      ...(!isRemoval && { ipv4PrefixCount: 1 }),
+    });
+    new ec2.CfnNetworkInterface(this, 'TrackingEni', {
+      subnetId: allocationSubnet.ref,
+      ...(!isRemoval && {
+        connectionTrackingSpecification: {
+          tcpEstablishedTimeout: 600,
+          udpTimeout: 45,
+          udpStreamTimeout: 120,
+        },
+      }),
     });
 
     // go-to-k/cdkd#7980: two routes whose destinations the template spells
@@ -217,6 +261,12 @@ export class Ec2VpcStack extends cdk.Stack {
     });
     v6Route.addDependency(igwAttachment);
     v6Route.addDependency(ipv6Block);
+    allocationSubnet.addDependency(ipv6Block);
+    new ec2.CfnNetworkInterface(this, 'PrimaryV6Eni', {
+      subnetId: allocationSubnet.ref,
+      ipv6AddressCount: 1,
+      ...(!isRemoval && { enablePrimaryIpv6: true }),
+    });
 
     // go-to-k/cdkd#7985: Cloud-Control-routed types whose CIDR the template
     // spells non-canonically; Cloud Control reads each back canonical

@@ -401,7 +401,8 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       // A removed sibling no ledger keeps: not write-only (the #8081 keep
       // rightly keeps Glue CustomEntityType `Tags`).
       const sibling = ['Tags', 'ContextWords', 'Description'].find(
-        (key) => key !== property && !snapshotWriteOnlyTopLevelKeys(type).has(key)
+        (key) => key !== property && !snapshotWriteOnlyTopLevelKeys(type).has(key) &&
+          CC_TOP_LEVEL_REMOVALS.get(type)?.[key] === undefined
       );
       expect(sibling, type).toBeDefined();
       const run = await runArm('revert', {

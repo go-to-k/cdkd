@@ -16,7 +16,8 @@
  *
  * Each measured row carries one verdict:
  *
- * - `reset`: AWS cleared or defaulted the property; the plain `remove` is right.
+ * - `reset`: AWS cleared or defaulted the property. Some handlers read a
+ *   second spelling of the same value, removed with it (`removeReadBack`).
  * - `kept-cfn-parity`: AWS keeps the old value, and CloudFormation keeps it too.
  *   A row with `omitRemoval` is one whose `remove` Cloud Control cannot
  *   apply although CloudFormation completes the update and AWS keeps the
@@ -66,6 +67,7 @@ import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from './cc-top-level-removals-batch-2.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from './cc-top-level-removals-batch-4.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -119,6 +121,8 @@ export interface CcRemovalMeasurement {
    * ({@link ccKeptRemovalKeysToOmit}).
    */
   readonly omitRemoval?: string;
+  /** For a reset, also remove this live spelling when neither key remains declared. */
+  readonly removeReadBack?: string;
   /**
    * For a refusal: also refused when the desired value is an empty array,
    * which the handler sends as nothing too (go-to-k/cdkd#8169, CodeBuild
@@ -671,14 +675,19 @@ const BATCH_1_ROWS: ReadonlyArray<
 
 /**
  * The measured rows, by resource type then top-level property: batch 1 here,
- * batches 2 and 3 in `./cc-top-level-removals-batch-{2,3}.ts`. Add a row with its evidence
+ * later batches in `./cc-top-level-removals-batch-*.ts`. Add a row with its evidence
  * when a removal is measured; a refusal row needs a `cause` and a
  * `nextStep`.
  */
 export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcRemovalMeasurement>>
-> = measuredTable(BATCH_1_ROWS, CC_TOP_LEVEL_REMOVALS_BATCH_2, CC_TOP_LEVEL_REMOVALS_BATCH_3);
+> = measuredTable(
+  BATCH_1_ROWS,
+  CC_TOP_LEVEL_REMOVALS_BATCH_2,
+  CC_TOP_LEVEL_REMOVALS_BATCH_3,
+  CC_TOP_LEVEL_REMOVALS_BATCH_4
+);
 
 /**
  * Whether the top-level required pre-flight (`./top-level-required.ts`)

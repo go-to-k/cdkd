@@ -225,7 +225,7 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
       // A conditional row must be one whose predicate replaces on a removal;
       // any other row is driven here.
       if (conditional) expect(reached.has(row), row).toBe(true);
-      else expect(await verdict(type, key, { [key]: nest(path.slice(1), 'a') }, {}), row).toBe(true);
+      else expect(await verdict(type, key, { [key]: nest(path.slice(1), evidence.onlyWhenEnabled ? true : 'a') }, {}), row).toBe(true);
     }
   });
 
@@ -234,6 +234,20 @@ describe('removal arm of the replacement decision (go-to-k/cdkd#8079)', () => {
     expect(await verdict('AWS::EFS::FileSystem', 'PerformanceMode', { PerformanceMode: 'maxIO' }, {})).toBe(
       true
     );
+  });
+
+  it.each([true, 'true', 'TrUe', false, 'false', 'FALSE'])('judges removal of EnablePrimaryIpv6=%s by the previous flag (#8040)', async (old) => {
+    const key = 'EnablePrimaryIpv6';
+    expect(await verdict('AWS::EC2::NetworkInterface', key, { [key]: old }, {})).toBe(
+      old === true || old === 'true' || old === 'TrUe'
+    );
+  });
+
+  it('replaces an ENI on removing its connection tracking settings (#8040)', async () => {
+    const type = 'AWS::EC2::NetworkInterface';
+    const key = 'ConnectionTrackingSpecification';
+    const before = { [key]: { TcpEstablishedTimeout: 600, UdpTimeout: 45, UdpStreamTimeout: 120 } };
+    expect(await verdict(type, key, before, {})).toBe(true);
   });
 
   it('a removal-only row leaves a change in place', async () => {

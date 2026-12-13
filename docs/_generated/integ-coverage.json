@@ -4668,6 +4668,7 @@
           "literal"
         ],
         "ec2-vpc": [
+          "l1",
           "l2"
         ],
         "ec2-vpc-endpoint": [
@@ -13977,6 +13978,7 @@
     "AWS::EC2::IPAM",
     "AWS::EC2::IPAMPool",
     "AWS::EC2::IPAMPoolCidr",
+    "AWS::EC2::InstanceEventWindow",
     "AWS::EC2::LaunchTemplate",
     "AWS::EC2::NetworkInterface",
     "AWS::EC2::PlacementGroup",

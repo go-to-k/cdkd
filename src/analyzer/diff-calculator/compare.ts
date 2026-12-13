@@ -194,7 +194,7 @@ export async function compareProperties(
             oldValue,
             equal
           );
-        } else if (!classified && removalMeasuredToReplace(resourceType, [key])) {
+        } else if (!classified && removalMeasuredToReplace(resourceType, [key], oldValue)) {
           requiresReplacement = true;
         }
       }

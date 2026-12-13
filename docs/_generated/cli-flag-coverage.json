@@ -4007,6 +4007,7 @@
     "--infrastructure-configuration-arn",
     "--input",
     "--input-type",
+    "--instance-event-window-ids",
     "--instance-fleet",
     "--instance-group-id",
     "--instance-groups",

@@ -1665,11 +1665,23 @@ an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
 **Cloud Control removals have their own table (#8037).** A Cloud
-Control-routed type has no `update()` to probe: a removed top-level property
-goes out as a plain `remove` patch (a write-only one goes out as nothing:
-see below), and the handler decides whether it is
-reset, kept, or left unchanged while the deploy reports success. Measured
-outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
+Control update sends a `remove` patch for a dropped top-level property
+(except write-only keys, described below). The handler can reset the value
+or keep it. For an EC2 network interface, the read model contains both a
+count and a list of delegated prefixes. Removing either spelling clears
+both, unless the template still declares the other one. Removing an explicit
+IPv6 address list also clears the count. Removing just the IPv6 address
+count keeps the addresses, as CloudFormation does. A missing live model
+blocks a paired removal. Rollback uses the saved observations to preserve
+earlier allocations. If the snapshot is unavailable, rollback warns,
+keeps live allocations and records only addresses that the attempted
+template explicitly declared. A restored count that matches AWS stays
+in the record. A count alone does not identify an address.
+For a list released as a whole, rollback leaves a mixed list unmanaged.
+Dropping `PrivateIpAddresses` releases the listed secondary addresses
+through EC2 and keeps the primary.
+
+Measured outcomes are rows of `CC_TOP_LEVEL_REMOVALS`
 (`src/provisioning/cc-top-level-removals.ts`); a `refuse-cfn-fails` row is
 refused at the deploy's plan, before any AWS call, and blocks `cdkd diff`.
 A row CloudFormation fails only beside a declared sibling carries
@@ -1690,10 +1702,13 @@ A rollback revert never refuses one (#8039): toward a record lacking the
 property, it keeps the value AWS holds (the forward record's, or a readback
 on `--revert-failed`), records it and warns
 (`src/deployment/rollback-executor/replay-cc-removal-keep.ts`).
-`cc-top-level-removals-population.test.ts` derives the population from the
-committed registry snapshots and requires every unmeasured row to be named
-in `scripts/cc-top-level-removal-unmeasured-baseline.txt`: a measurement
-drops its name, and a row a snapshot refresh adds fails until it is named.
+The removal audit covers all updatable top-level schema properties,
+including free-form JSON. It also tracks SDK-backed types with Cloud Control
+handlers because an unwired property or a previous deployment can select
+that route. The plan-time table applies only to types without an SDK provider.
+Removing `ConnectionTrackingSpecification` from a network interface replaces
+the interface, so its physical ID changes. Removing `EnablePrimaryIpv6`
+replaces the interface if it was true. Removing false is refused in place.
 A removal the top-level required pre-flight decides (`top-level-required.ts`)
 is in neither this table nor the write-only ledger below: the deploy refuses
 it first, `cdkd diff` blocks on it, and a rollback revert keeps it as it keeps
