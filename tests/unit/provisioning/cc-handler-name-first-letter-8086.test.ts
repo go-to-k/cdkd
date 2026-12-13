@@ -18,8 +18,11 @@ import { CC_HANDLER_LETTER_FIRST_TYPES } from './cc-handler-name-first-letter-80
  * begin with a letter"), so cdkd names those types (`FALLBACK_NAME_RULES`).
  *
  * The population: every optional, writable top-level `*Name` / `*Identifier`
- * / `*Id` string in the public registry bundle, which holds every name a
- * handler may generate (`tests/fixtures/cfn-registry-optional-names.json`).
+ * / `*Id` string in the public registry bundle
+ * (`tests/fixtures/cfn-registry-optional-names.json`), and since
+ * go-to-k/cdkd#8241 every row a name suffix misses (its `signal`): a suffix
+ * name typed through a `$ref`, an optional writable primary-identifier member,
+ * and a top-level or nested string whose description says it is generated.
  * Each row is decided here: cdkd names it, a measured handler names it safely,
  * it is no generated name, or it is open (filed). A row whose schema requires a
  * letter first must be decided; any other undecided row stays in the frozen
@@ -104,12 +107,82 @@ const REVIEWED: Record<string, Verdict> = {
   'AWS::ODB::AutonomousDatabase.ResourcePoolLeaderId': {
     notGenerated: 'references an existing autonomous database',
   },
+  // go-to-k/cdkd#8241: rows outside the name suffix (a `signal` in the capture) that are no
+  // generated name, read from each schema's description: a reference, a CIDR or a secret.
+  'AWS::ApiGateway::BasePathMapping.BasePath': { notGenerated: 'an empty base path when left out' },
+  'AWS::ApiGatewayV2::ApiGatewayManagedOverrides.Route/AuthorizerId': {
+    notGenerated: 'references an authorizer',
+  },
+  'AWS::ApplicationAutoScaling::ScalingPolicy.ScalableDimension': {
+    notGenerated: "the scalable target's dimension",
+  },
+  'AWS::AuditManager::Assessment.FrameworkId': { notGenerated: 'references a framework' },
+  'AWS::Bedrock::AutomatedReasoningPolicy.KmsKeyId': { notGenerated: 'references a KMS key' },
+  'AWS::CloudFormation::ModuleDefaultVersion.Arn': { notGenerated: 'references a module version' },
+  'AWS::Comprehend::DocumentClassifier.ModelKmsKeyId': { notGenerated: 'references a KMS key' },
+  'AWS::Comprehend::DocumentClassifier.VolumeKmsKeyId': { notGenerated: 'references a KMS key' },
+  'AWS::CustomerProfiles::Integration.Uri': { notGenerated: 'references the integrated source' },
+  'AWS::EC2::IPAMAllocation.Cidr': { notGenerated: 'a CIDR the pool allocates, no name' },
+  'AWS::EC2::LocalGatewayRoute.DestinationCidrBlock': { notGenerated: 'a CIDR, no name' },
+  'AWS::ECS::Service.Cluster': { notGenerated: 'references a cluster (`default` when left out)' },
+  'AWS::ElasticLoadBalancingV2::TrustStoreRevocation.TrustStoreArn': {
+    notGenerated: 'references a trust store',
+  },
+  'AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/StaticTokenAuthConfiguration/SecretValue': {
+    notGenerated: 'a generated secret, no name',
+  },
+  'AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/HmacAuthConfiguration/SecretValue': {
+    notGenerated: 'a generated secret, no name',
+  },
+  'AWS::LakeFormation::Tag.CatalogId': { notGenerated: 'the account id when left out' },
+  'AWS::Route53::RecordSet.HealthCheckId': { notGenerated: 'references a health check' },
+  'AWS::Route53::RecordSet.HostedZoneName': { notGenerated: 'references a hosted zone' },
+  'AWS::Route53::RecordSet.HostedZoneId': { notGenerated: 'references a hosted zone' },
+  'AWS::Route53GlobalResolver::AccessSource.CoreNetworkEndpointId': {
+    notGenerated: 'references a core network endpoint',
+  },
+  'AWS::S3Vectors::Index.VectorBucketName': { notGenerated: 'references a vector bucket' },
+  'AWS::S3Vectors::VectorBucketPolicy.VectorBucketArn': {
+    notGenerated: 'references a vector bucket',
+  },
+  'AWS::S3Vectors::VectorBucketPolicy.VectorBucketName': {
+    notGenerated: 'references a vector bucket',
+  },
+  'AWS::SageMaker::DataQualityJobDefinition.EndpointName': {
+    notGenerated: 'references an endpoint',
+  },
+  'AWS::SageMaker::InferenceComponent.VariantName': {
+    notGenerated: "references an endpoint's variant",
+  },
+  'AWS::SageMaker::ModelBiasJobDefinition.EndpointName': { notGenerated: 'references an endpoint' },
+  'AWS::SageMaker::ModelExplainabilityJobDefinition.EndpointName': {
+    notGenerated: 'references an endpoint',
+  },
+  'AWS::SageMaker::ModelPackage.ModelPackageGroupName': {
+    notGenerated: 'references a model package group',
+  },
+  'AWS::SageMaker::ModelQualityJobDefinition.EndpointName': {
+    notGenerated: 'references an endpoint',
+  },
+  'AWS::SageMaker::MonitoringSchedule.EndpointName': { notGenerated: 'references an endpoint' },
+  'AWS::SecurityHub::SecurityControl.SecurityControlId': {
+    notGenerated: 'references a Security Hub control',
+  },
+  'AWS::ServiceCatalog::PortfolioPrincipalAssociation.PrincipalARN': {
+    notGenerated: 'references an IAM principal',
+  },
+  'AWS::Timestream::ScheduledQuery.KmsKeyId': { notGenerated: 'references a KMS key' },
+  'AWS::VpcLattice::ResourceConfiguration.ResourceConfigurationGroupId': {
+    notGenerated: 'references a resource configuration group',
+  },
 };
 
 const limits = JSON.parse(
   readFileSync(new URL('../../fixtures/generated-name-limits.json', import.meta.url), 'utf8')
 ) as { types: Record<string, { apiMaxLength: number }> };
 
+/** The baseline's exact size: lowered when a row is decided, never raised. */
+const BASELINE_CEILING = 990;
 const baseline = readFileSync(
   new URL('../../fixtures/cc-handler-name-unreviewed-baseline.txt', import.meta.url),
   'utf8'
@@ -152,9 +225,9 @@ describe('Cloud Control handler names that may start with a digit (#8086)', () =
       .map((r) => r.key)
       .sort();
     expect(undecided).toEqual([...baseline].sort());
-    // A literal ceiling: a PR adding a capture row and a baseline line together
-    // must lower it here instead of growing the baseline (2026-12-12: 957).
-    expect(baseline.length).toBeLessThanOrEqual(957);
+    // An exact ceiling: a PR adding a capture row and a baseline line together
+    // fails here; a decided row lowers it (go-to-k/cdkd#8241 widened it once).
+    expect(baseline.length).toBe(BASELINE_CEILING);
   });
 
   it('reviews only rows of the population that cdkd does not name', () => {

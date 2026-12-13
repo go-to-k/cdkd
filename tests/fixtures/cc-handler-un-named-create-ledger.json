@@ -87,6 +87,10 @@
       "detail": "8sGhT0ldTcJa-Jr6CKyL7h67k (random-looking, create succeeded)",
       "region": "ca-central-1"
     },
+    "AWS::ApiGateway::BasePathMapping.BasePath": {
+      "verdict": "notGenerated",
+      "detail": "an empty base path when left out"
+    },
     "AWS::ApiGateway::BasePathMapping.RestApiId": {
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
@@ -114,6 +118,10 @@
       "detail": "Jj5YhucXI9LX-6U1VrMrPLqZK",
       "region": "ca-central-1"
     },
+    "AWS::ApiGatewayV2::ApiGatewayManagedOverrides.Route/AuthorizerId": {
+      "verdict": "notGenerated",
+      "detail": "references an authorizer"
+    },
     "AWS::ApiGatewayV2::Deployment.StageName": {
       "verdict": "notGenerated",
       "detail": "optional stage reference, not generated"
@@ -137,6 +145,10 @@
     "AWS::AppFabric::AppBundle.CustomerManagedKeyIdentifier": {
       "verdict": "notGenerated",
       "detail": "reference to existing KMS key"
+    },
+    "AWS::AppFlow::Connector.ConnectorLabel": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::AppMesh::GatewayRoute.GatewayRouteName": {
       "verdict": "unmeasured",
@@ -242,6 +254,10 @@
       "verdict": "notGenerated",
       "detail": "identifies scalable target resource"
     },
+    "AWS::ApplicationAutoScaling::ScalingPolicy.ScalableDimension": {
+      "verdict": "notGenerated",
+      "detail": "the scalable target's dimension"
+    },
     "AWS::ApplicationAutoScaling::ScalingPolicy.ScalingTargetId": {
       "verdict": "notGenerated",
       "detail": "reference to scalable target"
@@ -250,6 +266,14 @@
       "verdict": "handlerNamed",
       "detail": "yeNMCzP5cGEtNL9lBU3h9eoJt-GL1El2FBIyTc (generated, 1 create, no client-token failure)",
       "region": "us-west-2"
+    },
+    "AWS::AuditManager::Assessment.FrameworkId": {
+      "verdict": "notGenerated",
+      "detail": "references a framework"
+    },
+    "AWS::AuditManager::Assessment.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::AutoScaling::LaunchConfiguration.ClassicLinkVPCId": {
       "verdict": "notGenerated",
@@ -340,6 +364,10 @@
       "detail": "service requires name (Member must not be null); not generated",
       "region": "eu-west-2",
       "cfnFailsTheSame": true
+    },
+    "AWS::Bedrock::AutomatedReasoningPolicy.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references a KMS key"
     },
     "AWS::Bedrock::Blueprint.KmsKeyId": {
       "verdict": "notGenerated",
@@ -468,6 +496,10 @@
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
     },
+    "AWS::CloudFormation::ModuleDefaultVersion.Arn": {
+      "verdict": "notGenerated",
+      "detail": "references a module version"
+    },
     "AWS::CloudFormation::ModuleDefaultVersion.ModuleName": {
       "verdict": "notGenerated",
       "detail": "refers to an existing registered module"
@@ -507,6 +539,10 @@
     "AWS::CloudFront::DistributionTenant.ConnectionGroupId": {
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
+    },
+    "AWS::CloudTrail::Channel.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::CloudTrail::Dashboard.Name": {
       "verdict": "handlerNamed",
@@ -625,9 +661,21 @@
       "detail": "YpH7oBtLPfFR5gV5MY3norEF3-06PWglPPdxUY",
       "region": "ap-southeast-1"
     },
+    "AWS::Cognito::UserPoolUser.Username": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::Comprehend::DocumentClassifier.ModelKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references a KMS key"
+    },
     "AWS::Comprehend::DocumentClassifier.VersionName": {
       "verdict": "notGenerated",
       "detail": "optional version label, no default"
+    },
+    "AWS::Comprehend::DocumentClassifier.VolumeKmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references a KMS key"
     },
     "AWS::Comprehend::EntityRecognizer.ModelKmsKeyId": {
       "verdict": "notGenerated",
@@ -666,6 +714,10 @@
       "verdict": "notGenerated",
       "detail": "display label, never generated"
     },
+    "AWS::Connect::IntegrationAssociation.SourceApplicationName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId": {
       "verdict": "notGenerated",
       "detail": "reference to hierarchy group"
@@ -678,9 +730,17 @@
       "verdict": "notGenerated",
       "detail": "directory user reference"
     },
+    "AWS::CustomerProfiles::CalculatedAttributeDefinition.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::CustomerProfiles::Integration.ObjectTypeName": {
       "verdict": "notGenerated",
       "detail": "reference to object type"
+    },
+    "AWS::CustomerProfiles::Integration.Uri": {
+      "verdict": "notGenerated",
+      "detail": "references the integrated source"
     },
     "AWS::CustomerProfiles::ObjectType.TemplateId": {
       "verdict": "notGenerated",
@@ -957,6 +1017,10 @@
       "verdict": "notGenerated",
       "detail": "Outposts asset reference"
     },
+    "AWS::EC2::IPAMAllocation.Cidr": {
+      "verdict": "notGenerated",
+      "detail": "a CIDR the pool allocates, no name"
+    },
     "AWS::EC2::IPAMPool.SourceIpamPoolId": {
       "verdict": "notGenerated",
       "detail": "reference to source pool"
@@ -974,6 +1038,10 @@
       "verdict": "handlerNamed",
       "detail": "EPAUkhCuPgdklC20cUCnuspgd_5gAL3Q93ObZN",
       "region": "us-west-2"
+    },
+    "AWS::EC2::LocalGatewayRoute.DestinationCidrBlock": {
+      "verdict": "notGenerated",
+      "detail": "a CIDR, no name"
     },
     "AWS::EC2::LocalGatewayRoute.LocalGatewayRouteTableId": {
       "verdict": "notGenerated",
@@ -1116,6 +1184,10 @@
       "detail": "eqnk9desku13flpfnobqls728-hsweumvyu1mc",
       "region": "us-east-1"
     },
+    "AWS::ECR::PullThroughCacheRule.EcrRepositoryPrefix": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::ECS::CapacityProvider.ClusterName": {
       "verdict": "notGenerated",
       "detail": "reference to existing cluster"
@@ -1207,6 +1279,10 @@
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
     },
+    "AWS::ElastiCache::GlobalReplicationGroup.RegionalConfigurations/*/ReshardingConfigurations/*/NodeGroupId": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::ElastiCache::SecurityGroupIngress.EC2SecurityGroupOwnerId": {
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
@@ -1276,6 +1352,10 @@
       "region": "ap-northeast-2",
       "cfnFailsTheSame": true
     },
+    "AWS::ElasticLoadBalancingV2::TrustStoreRevocation.TrustStoreArn": {
+      "verdict": "notGenerated",
+      "detail": "references a trust store"
+    },
     "AWS::EventSchemas::Registry.RegistryName": {
       "verdict": "handlerNamed",
       "detail": "TDeATRJwnSWtVdNwfkQVUZ0nG-xwOP7uILSFAK",
@@ -1308,6 +1388,14 @@
     "AWS::Events::EventBusPolicy.EventBusName": {
       "verdict": "notGenerated",
       "detail": "reference to event bus; omitted means default bus"
+    },
+    "AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/HmacAuthConfiguration/SecretValue": {
+      "verdict": "notGenerated",
+      "detail": "a generated secret, no name"
+    },
+    "AWS::EventsV2::EventSource.Configuration/WebhookEventsConfiguration/AuthConfiguration/StaticTokenAuthConfiguration/SecretValue": {
+      "verdict": "notGenerated",
+      "detail": "a generated secret, no name"
     },
     "AWS::FSx::Backup.FileSystemId": {
       "verdict": "notGenerated",
@@ -1482,9 +1570,17 @@
       "detail": "xHs5N0Pas5xwytQLtTWueAteM-byacE7aksIxl",
       "region": "ap-northeast-2"
     },
+    "AWS::HealthImaging::Datastore.DatastoreName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::HealthLake::DataTransformationProfile.KmsKeyId": {
       "verdict": "notGenerated",
       "detail": "reference to existing KMS key"
+    },
+    "AWS::HealthLake::FHIRDatastore.DatastoreName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::IAM::SAMLProvider.Name": {
       "verdict": "handlerNamed",
@@ -1695,6 +1791,10 @@
       "detail": "I3aFVWFfpzjCC5k8uROBmd7_YxElj5gnNgCE",
       "region": "us-east-1"
     },
+    "AWS::IoT::RoleAlias.RoleAlias": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::IoT::ScheduledAudit.ScheduledAuditName": {
       "verdict": "serviceRequiresName",
       "detail": "no name -> InternalFailure NPE 'this.text is null' (not CLIENT_TOKEN); with name: audit config not set up",
@@ -1863,6 +1963,10 @@
       "detail": "QOAzJRBORq3WUgbnp7JDAZBf6-x4aMxlWaNMEC",
       "region": "eu-central-1"
     },
+    "AWS::LakeFormation::Tag.CatalogId": {
+      "verdict": "notGenerated",
+      "detail": "the account id when left out"
+    },
     "AWS::Lambda::Layer.LayerName": {
       "verdict": "handlerNamed",
       "detail": "ZKkitGYrvA0TdMT2NGgOiNHmp-2tbobPfm0DT9",
@@ -1944,6 +2048,10 @@
       "verdict": "notGenerated",
       "detail": "reference to KMS key"
     },
+    "AWS::MWAAServerless::Workflow.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::ManagedBlockchain::Member.InvitationId": {
       "verdict": "notGenerated",
       "detail": "reference to existing invitation"
@@ -1959,6 +2067,10 @@
     "AWS::MediaConnect::DestinationEndpoint.RegionName": {
       "verdict": "notGenerated",
       "detail": "region reference"
+    },
+    "AWS::MediaConnect::Flow.NdiConfig/MachineName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::MediaConnect::FlowOutput.Name": {
       "verdict": "handlerNamed",
@@ -2324,6 +2436,10 @@
       "verdict": "unmeasured",
       "detail": "requires PCS cluster (blocked)"
     },
+    "AWS::Panorama::ApplicationInstance.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::Pinpoint::APNSChannel.BundleId": {
       "verdict": "notGenerated",
       "detail": "Apple credential supplied by user"
@@ -2592,6 +2708,10 @@
       "detail": "rds-... (measured by go-to-k/cdkd#8086)",
       "region": "us-east-1"
     },
+    "AWS::RTBFabric::ResponderGateway.DomainName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::Redshift::ClusterParameterGroup.ParameterGroupName": {
       "verdict": "handlerNamed",
       "detail": "<letter>-... (measured by go-to-k/cdkd#8086)",
@@ -2725,9 +2845,29 @@
       "verdict": "notGenerated",
       "detail": "optional alias, no default"
     },
+    "AWS::Route53GlobalResolver::AccessSource.CoreNetworkEndpointId": {
+      "verdict": "notGenerated",
+      "detail": "references a core network endpoint"
+    },
+    "AWS::Route53GlobalResolver::AccessSource.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::Route53GlobalResolver::AccessToken.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::Route53GlobalResolver::CoreNetworkEndpoint.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::Route53GlobalResolver::FirewallRule.FirewallDomainListId": {
       "verdict": "notGenerated",
       "detail": "reference to existing domain list"
+    },
+    "AWS::Route53RecoveryControl::SafetyRule.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::Route53RecoveryReadiness::Cell.CellName": {
       "verdict": "unmeasured",
@@ -2834,6 +2974,22 @@
     "AWS::S3ObjectLambda::AccessPoint.Name": {
       "verdict": "unmeasured",
       "detail": "S3 Object Lambda closed to new customers (403)"
+    },
+    "AWS::S3Vectors::Index.IndexName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::S3Vectors::Index.VectorBucketName": {
+      "verdict": "notGenerated",
+      "detail": "references a vector bucket"
+    },
+    "AWS::S3Vectors::VectorBucketPolicy.VectorBucketArn": {
+      "verdict": "notGenerated",
+      "detail": "references a vector bucket"
+    },
+    "AWS::S3Vectors::VectorBucketPolicy.VectorBucketName": {
+      "verdict": "notGenerated",
+      "detail": "references a vector bucket"
     },
     "AWS::SCN::Instance.InstanceName": {
       "verdict": "handlerNamed",
@@ -2996,6 +3152,14 @@
       "detail": "handler chose 4CDbvU5pOsFwhRy47P2my5YSN-Hq9MvGZwj6PF",
       "region": "us-east-2"
     },
+    "AWS::SageMaker::DataQualityJobDefinition.EndpointName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint"
+    },
+    "AWS::SageMaker::DataQualityJobDefinition.JobDefinitionName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::SageMaker::Domain.KmsKeyId": {
       "verdict": "notGenerated",
       "detail": "reference to existing KMS key"
@@ -3030,6 +3194,18 @@
       "verdict": "notGenerated",
       "detail": "display label; HubName required"
     },
+    "AWS::SageMaker::Image.ImageDisplayName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::InferenceComponent.InferenceComponentName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::InferenceComponent.VariantName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint's variant"
+    },
     "AWS::SageMaker::InferenceRouter.InferenceRouterName": {
       "verdict": "unmeasured",
       "detail": "needs working endpoint (ping-failing endpoint used; none available cheaply); schema says CFn generates name"
@@ -3038,6 +3214,42 @@
       "verdict": "handlerNamed",
       "detail": "handler chose KoAnpIsrAA8n4ME2dmVpfJDLa-jC7bwXuiiqlJ",
       "region": "us-east-2"
+    },
+    "AWS::SageMaker::ModelBiasJobDefinition.EndpointName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint"
+    },
+    "AWS::SageMaker::ModelBiasJobDefinition.JobDefinitionName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::ModelExplainabilityJobDefinition.EndpointName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint"
+    },
+    "AWS::SageMaker::ModelExplainabilityJobDefinition.JobDefinitionName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::ModelPackage.ModelPackageGroupName": {
+      "verdict": "notGenerated",
+      "detail": "references a model package group"
+    },
+    "AWS::SageMaker::ModelPackage.ModelPackageName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::ModelQualityJobDefinition.EndpointName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint"
+    },
+    "AWS::SageMaker::ModelQualityJobDefinition.JobDefinitionName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
+    "AWS::SageMaker::MonitoringSchedule.EndpointName": {
+      "verdict": "notGenerated",
+      "detail": "references an endpoint"
     },
     "AWS::SageMaker::NotebookInstance.KmsKeyId": {
       "verdict": "notGenerated",
@@ -3123,6 +3335,10 @@
       "verdict": "notGenerated",
       "detail": "references existing KMS key"
     },
+    "AWS::SecurityHub::SecurityControl.SecurityControlId": {
+      "verdict": "notGenerated",
+      "detail": "references a Security Hub control"
+    },
     "AWS::ServerlessRepo::Application.SpdxLicenseId": {
       "verdict": "notGenerated",
       "detail": "license identifier, not a name"
@@ -3163,6 +3379,10 @@
     "AWS::ServiceCatalog::PortfolioPrincipalAssociation.PortfolioId": {
       "verdict": "notGenerated",
       "detail": "names an existing portfolio"
+    },
+    "AWS::ServiceCatalog::PortfolioPrincipalAssociation.PrincipalARN": {
+      "verdict": "notGenerated",
+      "detail": "references an IAM principal"
     },
     "AWS::ServiceCatalog::PortfolioProductAssociation.PortfolioId": {
       "verdict": "notGenerated",
@@ -3242,6 +3462,14 @@
       "verdict": "notGenerated",
       "detail": "KMS key reference"
     },
+    "AWS::Timestream::ScheduledQuery.KmsKeyId": {
+      "verdict": "notGenerated",
+      "detail": "references a KMS key"
+    },
+    "AWS::Timestream::ScheduledQuery.ScheduledQueryName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::Timestream::Table.TableName": {
       "verdict": "unmeasured",
       "detail": "same as Timestream Database: service closed to new customers"
@@ -3284,6 +3512,10 @@
     "AWS::VpcLattice::ResourceConfiguration.DomainVerificationId": {
       "verdict": "notGenerated",
       "detail": "reference/user-supplied domain"
+    },
+    "AWS::VpcLattice::ResourceConfiguration.ResourceConfigurationGroupId": {
+      "verdict": "notGenerated",
+      "detail": "references a resource configuration group"
     },
     "AWS::VpcLattice::ResourceConfiguration.ResourceGatewayId": {
       "verdict": "notGenerated",
@@ -3341,10 +3573,18 @@
       "detail": "random-<uuid> per handler invocation; \"same client token as a previous, but non-identical request\" (go-to-k/cdkd#8063)",
       "region": "ap-northeast-1"
     },
+    "AWS::WAFv2::IPSet.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
+    },
     "AWS::WAFv2::RegexPatternSet.Name": {
       "verdict": "handlerNamed",
       "detail": "utm9DXewWGKHlTiigfhj154Qb-KBjGXgp6jXtQ",
       "region": "eu-west-2"
+    },
+    "AWS::WAFv2::RuleGroup.Name": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     },
     "AWS::WellArchitected::AgentOrganizationalProfile.DisplayName": {
       "verdict": "notGenerated",
@@ -3412,6 +3652,10 @@
     "AWS::WorkspacesInstances::Volume.SnapshotId": {
       "verdict": "notGenerated",
       "detail": "references existing snapshot"
+    },
+    "AWS::XRay::SamplingRule.RuleName": {
+      "verdict": "unmeasured",
+      "detail": "not yet created un-named: outside the name suffix, found by go-to-k/cdkd#8241"
     }
   }
 }

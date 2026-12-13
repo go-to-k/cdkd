@@ -216,6 +216,7 @@ jobs:
           - Also review types that LEFT Tier 3 for data they hold: the candidate scan does not propose every one.
           - If \`audit:ref-segment-coverage:check\` is red, a new type's physical id is several fields joined with \`|\`: read its docs page's \`Ref\`, measure it if unclear, then map it in \`ref-values.ts\` or record it in \`REF_SEGMENT_DISPOSITIONS\` (go-to-k/cdkd#6612), on this branch.
           - If \`gen:cc-update-measurements:check\` is red, a new Cloud Control-routed type has no measurement: measure one update and a \`drift --revert\` and add its row to \`CC_UPDATE_MEASUREMENTS\` (go-to-k/cdkd#8241), on this branch. This refresh does not update the registry captures, so a type with nothing but Tags to update gets its schema verdict only after the weekly schema refresh.
+          - If \`cc-model-dependent-delete-population-8172\` is red, a delete handler in \`cfn-delete-handler-actions.json\` uses a verb \`VERB_ROLES\` does not list, or a type joined the model-dependent delete population: give the verb its role in \`scripts/cc-model-dependent-delete-population.ts\`, and measure the type or record it as described in the test (go-to-k/cdkd#8241), on this branch.
           ${changelog_note}
           EOF
           )

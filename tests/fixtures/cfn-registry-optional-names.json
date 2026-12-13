@@ -5,6 +5,10 @@
   "with a top-level, optional (not `required`), writable (not `readOnlyProperties`), string",
   "property named *Name / *Identifier / *Id (no $ref): every name a Cloud Control handler may",
   "generate itself when the template leaves it out, plus the references that share the suffix.",
+  "Beside them (go-to-k/cdkd#8241), rows with a `signal`: a suffix name typed through a $ref",
+  "(`suffix`), an optional writable primaryIdentifier member (`primaryIdentifier`), or a top-level",
+  "or nested string whose description says it is generated when left out (`description`; a nested",
+  "row's property is its path, `/`-separated, `*` for an array item).",
   "pattern / maxLength are the schema's; letterFirstBySchema marks a pattern starting with a",
   "letter class, or a description requiring a letter first. Read by",
   "tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts (go-to-k/cdkd#8086).",
@@ -112,6 +116,10 @@
   ],
   "AWS::ApiGateway::BasePathMapping": [
    {
+    "property": "BasePath",
+    "signal": "primaryIdentifier"
+   },
+   {
     "property": "RestApiId"
    }
   ],
@@ -177,6 +185,12 @@
     "property": "Name"
    }
   ],
+  "AWS::ApiGatewayV2::ApiGatewayManagedOverrides": [
+   {
+    "property": "Route/AuthorizerId",
+    "signal": "description"
+   }
+  ],
   "AWS::ApiGatewayV2::Deployment": [
    {
     "property": "StageName"
@@ -226,6 +240,14 @@
     "maxLength": 1011,
     "pattern": "arn:.+$|^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",
     "property": "CustomerManagedKeyIdentifier"
+   }
+  ],
+  "AWS::AppFlow::Connector": [
+   {
+    "maxLength": 512,
+    "pattern": "[a-zA-Z0-9][\\w!@#.-]+",
+    "property": "ConnectorLabel",
+    "signal": "primaryIdentifier"
    }
   ],
   "AWS::AppMesh::GatewayRoute": [
@@ -361,12 +383,30 @@
    },
    {
     "property": "ScalingTargetId"
+   },
+   {
+    "property": "ScalableDimension",
+    "signal": "primaryIdentifier"
    }
   ],
   "AWS::Athena::NamedQuery": [
    {
     "maxLength": 128,
     "property": "Name"
+   }
+  ],
+  "AWS::AuditManager::Assessment": [
+   {
+    "maxLength": 36,
+    "pattern": "^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|.*\\S.*)$",
+    "property": "FrameworkId",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 127,
+    "pattern": "^[a-zA-Z0-9-_\\.]+$",
+    "property": "Name",
+    "signal": "suffix"
    }
   ],
   "AWS::AutoScaling::AutoScalingGroup": [
@@ -500,6 +540,14 @@
    {
     "maxLength": 64,
     "property": "Name"
+   }
+  ],
+  "AWS::Bedrock::AutomatedReasoningPolicy": [
+   {
+    "maxLength": 2048,
+    "pattern": "^(arn:aws(-[^:]+)?:kms:[a-zA-Z0-9-]*:[0-9]{12}:((key/[a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)))|([a-zA-Z0-9-]{36})|(alias/[a-zA-Z0-9-_/]+)$",
+    "property": "KmsKeyId",
+    "signal": "suffix"
    }
   ],
   "AWS::Bedrock::Blueprint": [
@@ -681,6 +729,11 @@
   ],
   "AWS::CloudFormation::ModuleDefaultVersion": [
    {
+    "pattern": "^arn:aws[A-Za-z0-9-]{0,64}:cloudformation:[A-Za-z0-9-]{1,64}:([0-9]{12})?:type/module/.+/[0-9]{8}$",
+    "property": "Arn",
+    "signal": "primaryIdentifier"
+   },
+   {
     "pattern": "^[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::[A-Za-z0-9]{2,64}::MODULE",
     "property": "ModuleName"
    },
@@ -730,6 +783,14 @@
   "AWS::CloudFront::DistributionTenant": [
    {
     "property": "ConnectionGroupId"
+   }
+  ],
+  "AWS::CloudTrail::Channel": [
+   {
+    "maxLength": 128,
+    "pattern": "(^[a-zA-Z0-9._\\-]+$)",
+    "property": "Name",
+    "signal": "suffix"
    }
   ],
   "AWS::CloudTrail::Dashboard": [
@@ -923,11 +984,27 @@
     "property": "GroupName"
    }
   ],
+  "AWS::Cognito::UserPoolUser": [
+   {
+    "property": "Username",
+    "signal": "primaryIdentifier"
+   }
+  ],
   "AWS::Comprehend::DocumentClassifier": [
+   {
+    "maxLength": 2048,
+    "property": "ModelKmsKeyId",
+    "signal": "suffix"
+   },
    {
     "maxLength": 63,
     "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
     "property": "VersionName"
+   },
+   {
+    "maxLength": 2048,
+    "property": "VolumeKmsKeyId",
+    "signal": "suffix"
    }
   ],
   "AWS::Comprehend::EntityRecognizer": [
@@ -990,6 +1067,14 @@
     "property": "DirectoryId"
    }
   ],
+  "AWS::Connect::IntegrationAssociation": [
+   {
+    "maxLength": 100,
+    "pattern": "^[a-zA-Z0-9_ -]+$",
+    "property": "SourceApplicationName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Connect::SecurityProfile": [
    {
     "maxLength": 127,
@@ -1008,7 +1093,20 @@
     "property": "DirectoryUserId"
    }
   ],
+  "AWS::CustomerProfiles::CalculatedAttributeDefinition": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_][a-zA-Z_0-9-\\s]*$",
+    "property": "DisplayName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::CustomerProfiles::Integration": [
+   {
+    "maxLength": 255,
+    "property": "Uri",
+    "signal": "primaryIdentifier"
+   },
    {
     "maxLength": 255,
     "pattern": "^[a-zA-Z_][a-zA-Z_0-9-]*$",
@@ -1509,6 +1607,12 @@
     "property": "AssetId"
    }
   ],
+  "AWS::EC2::IPAMAllocation": [
+   {
+    "property": "Cidr",
+    "signal": "primaryIdentifier"
+   }
+  ],
   "AWS::EC2::IPAMPool": [
    {
     "property": "SourceIpamPoolId"
@@ -1556,6 +1660,10 @@
    }
   ],
   "AWS::EC2::LocalGatewayRoute": [
+   {
+    "property": "DestinationCidrBlock",
+    "signal": "primaryIdentifier"
+   },
    {
     "property": "LocalGatewayRouteTableId"
    },
@@ -1805,6 +1913,14 @@
     "property": "RepositoryName"
    }
   ],
+  "AWS::ECR::PullThroughCacheRule": [
+   {
+    "maxLength": 30,
+    "pattern": "^([a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(\\/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*\\/?|ROOT)$",
+    "property": "EcrRepositoryPrefix",
+    "signal": "primaryIdentifier"
+   }
+  ],
   "AWS::ECR::Repository": [
    {
     "letterFirstBySchema": true,
@@ -1838,7 +1954,17 @@
   ],
   "AWS::ECS::Service": [
    {
+    "property": "Cluster",
+    "signal": "primaryIdentifier"
+   },
+   {
     "property": "ServiceName"
+   }
+  ],
+  "AWS::ECS::TaskDefinition": [
+   {
+    "property": "Family",
+    "signal": "description"
    }
   ],
   "AWS::ECS::TaskSet": [
@@ -1975,6 +2101,10 @@
   "AWS::ElastiCache::GlobalReplicationGroup": [
    {
     "property": "CacheParameterGroupName"
+   },
+   {
+    "property": "RegionalConfigurations/*/ReshardingConfigurations/*/NodeGroupId",
+    "signal": "description"
    }
   ],
   "AWS::ElastiCache::ReplicationGroup": [
@@ -2091,6 +2221,12 @@
     "property": "Name"
    }
   ],
+  "AWS::ElasticLoadBalancingV2::TrustStoreRevocation": [
+   {
+    "property": "TrustStoreArn",
+    "signal": "primaryIdentifier"
+   }
+  ],
   "AWS::Elasticsearch::Domain": [
    {
     "property": "DomainName"
@@ -2164,6 +2300,18 @@
    },
    {
     "property": "Name"
+   }
+  ],
+  "AWS::EventsV2::EventSource": [
+   {
+    "maxLength": 512,
+    "property": "Configuration/WebhookEventsConfiguration/AuthConfiguration/StaticTokenAuthConfiguration/SecretValue",
+    "signal": "description"
+   },
+   {
+    "maxLength": 512,
+    "property": "Configuration/WebhookEventsConfiguration/AuthConfiguration/HmacAuthConfiguration/SecretValue",
+    "signal": "description"
    }
   ],
   "AWS::FSx::Backup": [
@@ -2425,10 +2573,25 @@
     "property": "Name"
    }
   ],
+  "AWS::HealthImaging::Datastore": [
+   {
+    "maxLength": 256,
+    "pattern": "^[A-Za-z0-9._/#-]+$",
+    "property": "DatastoreName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::HealthLake::DataTransformationProfile": [
    {
     "maxLength": 2048,
     "property": "KmsKeyId"
+   }
+  ],
+  "AWS::HealthLake::FHIRDatastore": [
+   {
+    "maxLength": 256,
+    "property": "DatastoreName",
+    "signal": "suffix"
    }
   ],
   "AWS::IAM::Group": [
@@ -2731,6 +2894,14 @@
     "property": "TemplateName"
    }
   ],
+  "AWS::IoT::RoleAlias": [
+   {
+    "maxLength": 128,
+    "pattern": "[\\w=,@-]+",
+    "property": "RoleAlias",
+    "signal": "primaryIdentifier"
+   }
+  ],
   "AWS::IoT::ScheduledAudit": [
    {
     "maxLength": 128,
@@ -2978,6 +3149,13 @@
     "property": "KmsKeyId"
    }
   ],
+  "AWS::LakeFormation::Tag": [
+   {
+    "maxLength": 12,
+    "property": "CatalogId",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Lambda::CapacityProvider": [
    {
     "maxLength": 140,
@@ -3010,6 +3188,14 @@
     "maxLength": 2048,
     "pattern": "^(arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:(key|alias)/[a-zA-Z0-9:/_-]+|alias/[a-zA-Z0-9:/_-]+|[a-zA-Z0-9-]+)$",
     "property": "KmsKeyIdentifier"
+   }
+  ],
+  "AWS::Lambda::NetworkConnector": [
+   {
+    "maxLength": 140,
+    "pattern": "^(arn:aws[a-zA-Z-]*:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\\d{1}:\\d{12}:network-connector:[a-zA-Z0-9-_]+(:[1-9][0-9]*)?)|[a-zA-Z0-9_-]{1,64}$",
+    "property": "Name",
+    "signal": "suffix"
    }
   ],
   "AWS::LicenseManager::Grant": [
@@ -3114,6 +3300,14 @@
     "property": "KmsKeyId"
    }
   ],
+  "AWS::MWAAServerless::Workflow": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9]+[a-zA-Z0-9\\.\\-_]*$",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
   "AWS::ManagedBlockchain::Member": [
    {
     "property": "NetworkId"
@@ -3130,6 +3324,12 @@
   "AWS::MediaConnect::DestinationEndpoint": [
    {
     "property": "RegionName"
+   }
+  ],
+  "AWS::MediaConnect::Flow": [
+   {
+    "property": "NdiConfig/MachineName",
+    "signal": "description"
    }
   ],
   "AWS::MediaConnect::FlowOutput": [
@@ -3659,6 +3859,14 @@
     "property": "Name"
    }
   ],
+  "AWS::Panorama::ApplicationInstance": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z0-9\\-\\_]+$",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Pinpoint::APNSChannel": [
    {
     "property": "BundleId"
@@ -4116,6 +4324,13 @@
     "property": "OptionGroupName"
    }
   ],
+  "AWS::RTBFabric::ResponderGateway": [
+   {
+    "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))+$",
+    "property": "DomainName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Redshift::Cluster": [
    {
     "property": "MaintenanceTrackName"
@@ -4348,6 +4563,28 @@
     "property": "Name"
    }
   ],
+  "AWS::Route53::RecordSet": [
+   {
+    "maxLength": 64,
+    "property": "HealthCheckId",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 256,
+    "property": "HostedZoneName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 44,
+    "property": "HostedZoneId",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 128,
+    "property": "SetIdentifier",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Route53::RecordSetGroup": [
    {
     "property": "HostedZoneName"
@@ -4356,10 +4593,46 @@
     "property": "HostedZoneId"
    }
   ],
+  "AWS::Route53GlobalResolver::AccessSource": [
+   {
+    "maxLength": 64,
+    "pattern": "^[-.a-zA-Z0-9]+$",
+    "property": "CoreNetworkEndpointId",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9-_' ']+)",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::Route53GlobalResolver::AccessToken": [
+   {
+    "maxLength": 64,
+    "pattern": "(?!^[0-9]+$)([a-zA-Z0-9-_' ']+)",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::Route53GlobalResolver::CoreNetworkEndpoint": [
+   {
+    "maxLength": 64,
+    "pattern": "^(?!^[0-9]+$)([a-zA-Z0-9-_/' ']+)$",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Route53GlobalResolver::FirewallRule": [
    {
     "maxLength": 64,
     "property": "FirewallDomainListId"
+   }
+  ],
+  "AWS::Route53RecoveryControl::SafetyRule": [
+   {
+    "property": "Name",
+    "signal": "suffix"
    }
   ],
   "AWS::Route53RecoveryReadiness::Cell": [
@@ -4476,6 +4749,11 @@
   "AWS::S3::Bucket": [
    {
     "property": "BucketName"
+   },
+   {
+    "maxLength": 255,
+    "property": "ReplicationConfiguration/Rules/*/Id",
+    "signal": "description"
    }
   ],
   "AWS::S3::MultiRegionAccessPoint": [
@@ -4516,6 +4794,36 @@
     "maxLength": 45,
     "pattern": "^[a-z0-9]([a-z0-9\\-]*[a-z0-9])?$",
     "property": "Name"
+   }
+  ],
+  "AWS::S3Vectors::Index": [
+   {
+    "maxLength": 63,
+    "property": "IndexName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "property": "VectorBucketName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::S3Vectors::VectorBucket": [
+   {
+    "maxLength": 63,
+    "property": "VectorBucketName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::S3Vectors::VectorBucketPolicy": [
+   {
+    "property": "VectorBucketArn",
+    "signal": "primaryIdentifier"
+   },
+   {
+    "maxLength": 63,
+    "property": "VectorBucketName",
+    "signal": "suffix"
    }
   ],
   "AWS::SCN::Instance": [
@@ -4772,6 +5080,20 @@
     "property": "CodeRepositoryName"
    }
   ],
+  "AWS::SageMaker::DataQualityJobDefinition": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "JobDefinitionName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "EndpointName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::SageMaker::Domain": [
    {
     "maxLength": 2048,
@@ -4818,6 +5140,28 @@
     "property": "HubDisplayName"
    }
   ],
+  "AWS::SageMaker::Image": [
+   {
+    "maxLength": 128,
+    "pattern": "^[A-Za-z0-9 -_]+$",
+    "property": "ImageDisplayName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::SageMaker::InferenceComponent": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "InferenceComponentName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "VariantName",
+    "signal": "suffix"
+   }
+  ],
   "AWS::SageMaker::InferenceRouter": [
    {
     "maxLength": 63,
@@ -4828,6 +5172,68 @@
   "AWS::SageMaker::Model": [
    {
     "property": "ModelName"
+   }
+  ],
+  "AWS::SageMaker::ModelBiasJobDefinition": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "JobDefinitionName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "EndpointName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::SageMaker::ModelExplainabilityJobDefinition": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "JobDefinitionName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "EndpointName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::SageMaker::ModelPackage": [
+   {
+    "maxLength": 170,
+    "pattern": "(arn:aws[a-z\\-]*:sagemaker:[a-z0-9\\-]*:[0-9]{12}:[a-z\\-]*\\/)?([a-zA-Z0-9]([a-zA-Z0-9-]){0,62})(?<!-)$",
+    "property": "ModelPackageGroupName",
+    "signal": "suffix"
+   },
+   {
+    "property": "ModelPackageName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::SageMaker::ModelQualityJobDefinition": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*$",
+    "property": "JobDefinitionName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "EndpointName",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::SageMaker::MonitoringSchedule": [
+   {
+    "maxLength": 63,
+    "pattern": "^[a-zA-Z0-9](-*[a-zA-Z0-9])*",
+    "property": "EndpointName",
+    "signal": "suffix"
    }
   ],
   "AWS::SageMaker::NotebookInstance": [
@@ -4958,6 +5364,13 @@
     "property": "KmsKeyId"
    }
   ],
+  "AWS::SecurityHub::SecurityControl": [
+   {
+    "pattern": ".*\\S.*",
+    "property": "SecurityControlId",
+    "signal": "suffix"
+   }
+  ],
   "AWS::ServerlessRepo::Application": [
    {
     "property": "SpdxLicenseId"
@@ -4998,6 +5411,11 @@
    }
   ],
   "AWS::ServiceCatalog::PortfolioPrincipalAssociation": [
+   {
+    "pattern": "arn:(aws|aws-cn|aws-us-gov):iam::[0-9]*:(role|user|group)\\/.*",
+    "property": "PrincipalARN",
+    "signal": "primaryIdentifier"
+   },
    {
     "property": "PortfolioId"
    }
@@ -5154,6 +5572,19 @@
     "property": "KmsKeyId"
    }
   ],
+  "AWS::Timestream::ScheduledQuery": [
+   {
+    "maxLength": 64,
+    "pattern": "[a-zA-Z0-9_.-]+",
+    "property": "ScheduledQueryName",
+    "signal": "suffix"
+   },
+   {
+    "maxLength": 2048,
+    "property": "KmsKeyId",
+    "signal": "suffix"
+   }
+  ],
   "AWS::Timestream::Table": [
    {
     "pattern": "^[a-zA-Z0-9_.-]{3,256}$",
@@ -5211,6 +5642,12 @@
    {
     "maxLength": 255,
     "property": "CustomDomainName"
+   },
+   {
+    "maxLength": 22,
+    "pattern": "^rcfg-[0-9a-z]{17}$",
+    "property": "ResourceConfigurationGroupId",
+    "signal": "suffix"
    },
    {
     "maxLength": 20,
@@ -5299,10 +5736,31 @@
     "property": "Name"
    }
   ],
+  "AWS::WAFv2::IPSet": [
+   {
+    "pattern": "^[0-9A-Za-z_-]{1,128}$",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
   "AWS::WAFv2::RegexPatternSet": [
    {
     "pattern": "^[0-9A-Za-z_-]{1,128}$",
     "property": "Name"
+   }
+  ],
+  "AWS::WAFv2::RuleGroup": [
+   {
+    "pattern": "^[0-9A-Za-z_-]{1,128}$",
+    "property": "Name",
+    "signal": "suffix"
+   }
+  ],
+  "AWS::WAFv2::WebACL": [
+   {
+    "pattern": "^[0-9A-Za-z_-]{1,128}$",
+    "property": "Name",
+    "signal": "suffix"
    }
   ],
   "AWS::WellArchitected::AgentOrganizationalProfile": [
@@ -5401,6 +5859,13 @@
    {
     "pattern": "^snap-[0-9a-zA-Z]{1,63}$",
     "property": "SnapshotId"
+   }
+  ],
+  "AWS::XRay::SamplingRule": [
+   {
+    "maxLength": 32,
+    "property": "RuleName",
+    "signal": "suffix"
    }
   ]
  }
