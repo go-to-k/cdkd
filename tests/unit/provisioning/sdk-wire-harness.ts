@@ -26,6 +26,7 @@ import {
   combinedRemovalKey,
   noteCombinedRemovals,
   sendsNoResetOfItsOwn,
+  type CombinedRuns,
   skippedResetUnits,
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
@@ -1471,10 +1472,14 @@ async function combinedRemovalsOf(
       const other = await run(withoutB, alt);
       if (!other.outcome.threw) unrelated.push([...inputsOfOutcome(other.outcome)]);
     }
-    if (unrelated.length === 2 && sendsNoResetOfItsOwn(inputsOfOutcome(soloRemoved.outcome), unrelated)) {
-      continue;
-    }
+    // Such a B keeps its own struct's pairs (a default re-sent with every
+    // change can still be dropped beside a sibling's removal, #7677); only
+    // its enclosing structs' pairs are not run.
+    const ownStructOnly =
+      unrelated.length === 2 &&
+      sendsNoResetOfItsOwn(inputsOfOutcome(soloRemoved.outcome), unrelated);
     for (const group of combinedPartners(c, b, required, fixture.nestedRequired ?? {})) {
+      if (ownStructOnly && group[0]!.length !== b.length) continue;
       const neither = group.reduce((bag, a) => without(bag, a), withoutB);
       const aVaried = group.reduce((bag, a) => variedAt(bag, a), c.bag);
       const soloVaried = await run(without(aVaried, b), aVaried);
@@ -1486,7 +1491,7 @@ async function combinedRemovalsOf(
       if (combinedRemoved.replaced || combinedRemoved.outcome.threw || combinedKept.outcome.threw) {
         continue;
       }
-      const skipped = skippedResetUnits({
+      const runs: CombinedRuns = {
         soloRemoved: inputsOfOutcome(soloRemoved.outcome),
         soloKept: inputsOfOutcome(soloKept.outcome),
         // A refused variation strips nothing: A's own members then show up.
@@ -1494,7 +1499,17 @@ async function combinedRemovalsOf(
         combinedRemoved: inputsOfOutcome(combinedRemoved.outcome),
         combinedKept: inputsOfOutcome(combinedKept.outcome),
         combinedBag: neither,
-      });
+        b,
+      };
+      let skipped = skippedResetUnits(runs);
+      if (skipped.length > 0) {
+        // Only now: what B's removal sends from a bag that never had A.
+        const withoutA = group.reduce((bag, a) => without(bag, a), c.bag);
+        const alone = await run(neither, withoutA);
+        if (!alone.outcome.threw) {
+          skipped = skippedResetUnits({ ...runs, soloWithoutA: inputsOfOutcome(alone.outcome) });
+        }
+      }
       if (skipped.length > 0) mergeMost(flagged, combinedRemovalKey(group, b), skipped);
     }
   }

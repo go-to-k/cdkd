@@ -183,8 +183,45 @@ describe('skippedResetUnits', () => {
         soloVaried: [put('P2')],
         combinedRemoved: [deletePolicy],
         combinedKept: [deletePolicy],
+        // B removed from a bag that never had A: no put either.
+        soloWithoutA: [],
       })
     ).toEqual([]);
+  });
+
+  it("flags B's own need of that call: B's removal without A still sends it", () => {
+    // Codex review: Timeout's removal re-sends the configuration (Handler
+    // riding it); a combined removal that skips the whole update is a skip.
+    const config = (fields: Record<string, unknown>): string =>
+      call('UpdateFunctionConfigurationCommand', { FunctionName: 'f', ...fields });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [config({ Handler: 'h', Timeout: 3 })],
+        soloKept: [],
+        soloVaried: [config({ Handler: 'h2', Timeout: 3 })],
+        combinedRemoved: [],
+        combinedKept: [],
+        soloWithoutA: [config({ Timeout: 3 })],
+      })
+    ).toEqual([
+      'UpdateFunctionConfigurationCommand ["FunctionName"] "f"',
+      'UpdateFunctionConfigurationCommand ["Timeout"] 3',
+    ]);
+  });
+
+  it("does not take a member for A's call without the run that proves it", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [put('P')],
+        soloKept: [],
+        soloVaried: [put('P2')],
+        combinedRemoved: [deletePolicy],
+        combinedKept: [deletePolicy],
+      })
+    ).toEqual([
+      'PutFileSystemPolicyCommand ["FileSystemId"] "fs"',
+      'PutFileSystemPolicyCommand ["Bypass"] true',
+    ]);
   });
 
   it("flags B's own reset call of a command A's removal no longer sends (not A's request)", () => {
@@ -219,6 +256,38 @@ describe('skippedResetUnits', () => {
     ).toEqual([]);
   });
 
+  const attr = (name: string, value: string): string =>
+    call('SetTopicAttributesCommand', { AttributeName: name, AttributeValue: value });
+
+  it('flags a re-sent document that still carries what the solo removal dropped', () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [attr('DataProtectionPolicy', '{"Version":"1","Statement":[]}')],
+        soloKept: [],
+        soloVaried: [attr('DataProtectionPolicy', '{"Version":"1","Statement":[]}')],
+        combinedRemoved: [attr('DataProtectionPolicy', '{"Name":"old","Statement":[]}')],
+        combinedKept: [],
+      })
+    ).toEqual([
+      'SetTopicAttributesCommand ["AttributeValue"] "{\\"Version\\":\\"1\\",\\"Statement\\":[]}"',
+    ]);
+  });
+
+  it("flags a document reset when another request sends that member (Codex review)", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [attr('ReplayPolicy', '{}')],
+        soloKept: [],
+        soloVaried: [attr('ReplayPolicy', '{}')],
+        combinedRemoved: [attr('RawMessageDelivery', 'false')],
+        combinedKept: [attr('RawMessageDelivery', 'false')],
+      })
+    ).toEqual([
+      'SetTopicAttributesCommand ["AttributeName"] "ReplayPolicy"',
+      'SetTopicAttributesCommand ["AttributeValue"] "{}"',
+    ]);
+  });
+
   const lifecycle = (filter: Record<string, unknown>): string =>
     call('PutBucketLifecycleConfigurationCommand', { Rules: [{ Filter: filter }] });
   const reshaped = {
@@ -229,14 +298,23 @@ describe('skippedResetUnits', () => {
     combinedKept: [lifecycle({ ObjectSizeLessThan: 5000 })],
   };
 
+  const b = ['Rules', 0, 'Prefix'];
+
   it('passes a member the combined template still declares, sent in another shape', () => {
     // The template spells the size as a string, the wire as a number.
     const combinedBag = { Rules: [{ ObjectSizeLessThan: '5000' }] };
-    expect(skippedResetUnits({ ...reshaped, combinedBag })).toEqual([]);
+    expect(skippedResetUnits({ ...reshaped, combinedBag, b })).toEqual([]);
+  });
+
+  it("flags it when the same name and value sit outside B's struct", () => {
+    const combinedBag = { Rules: [{}], Other: { ObjectSizeLessThan: '5000' } };
+    expect(skippedResetUnits({ ...reshaped, combinedBag, b })).toEqual([
+      'PutBucketLifecycleConfigurationCommand ["Rules","*","Filter","And","ObjectSizeLessThan"] 5000',
+    ]);
   });
 
   it('flags the same member when the combined template no longer declares that value', () => {
-    expect(skippedResetUnits({ ...reshaped, combinedBag: { Rules: [{}] } })).toEqual([
+    expect(skippedResetUnits({ ...reshaped, combinedBag: { Rules: [{}] }, b })).toEqual([
       'PutBucketLifecycleConfigurationCommand ["Rules","*","Filter","And","ObjectSizeLessThan"] 5000',
     ]);
   });
@@ -257,6 +335,21 @@ describe('skippedResetUnits', () => {
         combinedKept: [],
       })
     ).toEqual([]);
+  });
+
+  it("flags B's own member in A's list entry (named like B)", () => {
+    const entry = (a: number, withB: boolean): string =>
+      call('PutItemsCommand', { Items: [{ Id: 'i', A: a, ...(withB ? { B: false } : {}) }] });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [entry(1, true)],
+        soloKept: [],
+        soloVaried: [entry(2, true)],
+        combinedRemoved: [call('PutItemsCommand', { Items: [{ Id: 'i' }] })],
+        combinedKept: [call('PutItemsCommand', { Items: [{ Id: 'i' }] })],
+        b: ['Items', 0, 'B'],
+      })
+    ).toEqual(['PutItemsCommand ["Items","*","B"] false']);
   });
 
   it("flags a reset beside A's value at the request's root, outside any list entry", () => {
@@ -430,8 +523,9 @@ describe('the combined-removal ledger', () => {
   });
 
   it('reports a row nobody flags, and a pinned member nobody skips, as stale', () => {
-    const type = 'AWS::S3::Bucket';
-    const key = 'LoggingConfiguration.TargetObjectKeyFormat+LoggingConfiguration.DestinationBucketName';
+    const type = 'AWS::Logs::DeliveryDestination';
+    const key =
+      'DeliveryDestinationPolicy.DeliveryDestinationPolicy.Statement+DeliveryDestinationPolicy.DeliveryDestinationPolicy.Version';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
     const seen = (units: readonly string[], n: number) =>
       new Map([[key, new Map(units.map((u) => [u, n]))]]);

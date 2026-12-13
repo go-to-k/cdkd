@@ -48,10 +48,13 @@
  * combined removal re-creates the resource (`wasReplaced`: the new one never
  * held B). A B whose removal sends nothing beyond what two other changes
  * near it send with B absent throughout (`sendsNoResetOfItsOwn`: a
- * whole-resource or whole-field request relying on omission) is not paired:
- * its omission rides every send of that request, so only a pair whose A
- * stops the request being sent at all could skip it, and A's own removal
- * verdict covers that. A reset that A's removal sends ANYWAY (the same members and
+ * whole-resource or whole-field request relying on omission) is paired with
+ * its own struct's members only: a default its request re-sends with every
+ * change can still be dropped beside a sibling's removal (#7677), but a
+ * skip conditioned on an enclosing struct's member is not seen for it.
+ * Pairs are formed within one bag: two members no single bag carries
+ * together are never paired, and a list index is keyed `*`, so the same
+ * pair in two list elements shares one row. A reset that A's removal sends ANYWAY (the same members and
  * values) is owed once, not twice: the combined removal must still send it.
  * One whose members change with A's values is taken for A's own, as is one
  * whose list position moves when A's values change (a reset after an entry
@@ -182,9 +185,11 @@ function minus(a: Units, b: Units): Units {
  * Whether B's solo removal (`soloRemoved`) sends nothing beyond what an
  * update with B absent on both sides sends anyway (`unrelated`: two such
  * updates, each varying another leaf, so each sends every member except the
- * one it varies). Then the removal carries no reset of its own (a
- * whole-resource request relying on omission), so no combined removal can
- * skip one, and B's pairs compose without being run (go-to-k/cdkd#8241).
+ * one it varies): a whole-resource request relying on omission, or a
+ * default re-sent with every change. Such a B is paired with its own
+ * struct's members only (go-to-k/cdkd#8241), which keeps a sibling-gated
+ * skip of that default (#7677) in sight and drops the costly enclosing-struct
+ * pairs.
  */
 export function sendsNoResetOfItsOwn(
   soloRemoved: readonly string[],
@@ -211,19 +216,48 @@ export interface CombinedRuns {
   combinedKept: readonly string[];
   /** `full - A - B`, the template of the combined removal: its scalar leaves are kept, not reset. */
   combinedBag?: unknown;
+  /** B's path in the bag: its struct and its name scope the derived verdicts. */
+  b?: ReadonlyArray<string | number>;
+  /**
+   * `update(full - A - B, full - A)`: B removed from a bag that never had A.
+   * Run only for a pair already flagged; without it no member is taken for
+   * an option of A's call.
+   */
+  soloWithoutA?: readonly string[];
 }
 
 /**
- * Every scalar leaf of a bag as `<memberKey>\t<value>`, list indices and
- * nesting dropped, the value as a string (a template spells `"5000"` where
- * the wire sends `5000`).
+ * The scalar members directly in B's struct in the combined template, as
+ * `<memberKey>\t<value>`, the value as a string (a template spells `"5000"`
+ * where the wire sends `5000`). Only B's own struct: a same-named leaf
+ * elsewhere in the template is not the member that moved.
  */
-function keptLeaves(value: unknown, name: string, out: Set<string>): Set<string> {
-  if (Array.isArray(value)) for (const v of value) keptLeaves(v, name, out);
-  else if (value !== null && typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) keptLeaves(v, k, out);
-  } else if (name !== '') out.add(`${memberKey(name)}\t${String(value)}`);
+function keptSiblings(runs: CombinedRuns): Set<string> {
+  const out = new Set<string>();
+  if (runs.b === undefined) return out;
+  let node: unknown = runs.combinedBag;
+  for (const seg of runs.b.slice(0, -1)) {
+    if (node === null || typeof node !== 'object') return out;
+    node = (node as Record<string | number, unknown>)[seg];
+  }
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return out;
+  for (const [k, v] of Object.entries(node)) {
+    if (v === null || typeof v !== 'object') out.add(`${memberKey(k)}\t${String(v)}`);
+  }
   return out;
+}
+
+/** A JSON document's leaves (`leaves`, indexed), or undefined for a non-document. */
+function documentLeaves(value: string): Set<string> | undefined {
+  try {
+    const text = JSON.parse(value) as unknown;
+    if (typeof text !== 'string' || !/^[[{]/.test(text)) return undefined;
+    const out: string[] = [];
+    leaves(JSON.parse(text), [], out, true);
+    return new Set(out);
+  } catch {
+    return undefined;
+  }
 }
 
 /** A member name as both a template and an SDK spell it: case and separators dropped. */
@@ -235,22 +269,23 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  * a member of B's reset the combined removal does not send.
  *
  * - A's call: the member rides the same request as one of A's values (an
- *   attribute's `Value` beside its `Key`, a policy's lockout flag, an import
- *   option beside its body), and A's removal makes no request of that
- *   command at all, with B or without it (its own verdict is the
- *   removal-reset ledger's), so there is nothing for B to ride.
+ *   attribute's `Value` beside its `Key`, a policy's lockout flag), A's
+ *   removal makes no request of that command at all, with B or without it
+ *   (its own verdict is the removal-reset ledger's), and B's removal from a
+ *   bag that never had A makes none either (`soloWithoutA`): B needs the
+ *   call only for A.
  * - A's list entry: the member sits directly in a list entry (a patch
  *   operation, a change-batch item, a group pair) that holds one of A's
- *   values, so it is A's entry re-asserted, not B's reset (a method
+ *   values, and is not named like B: A's entry re-asserted (a method
  *   setting's patch re-sent under its new key once B, part of the key, is
- *   removed). Only a member of the entry itself: one nested deeper in it (a
- *   lifecycle rule's filter) is not taken for A's.
- * - One serialized document: the combined removal sends the same member of
- *   the same command as a JSON document with another value (one document
- *   carrying both A and B, re-sent without either).
- * - A kept member re-shaped: the value is one a member of that name still
- *   declares in the combined template, sent under another location (a
- *   lifecycle filter's remaining member moved out of its `And` wrapper).
+ *   removed). A member nested deeper in the entry is not covered.
+ * - One serialized document: the combined removal re-sends the same request
+ *   (every other member equal) with another document at that member, whose
+ *   leaves are all the solo removal's: only A's part dropped, B's kept as
+ *   the solo removal sent it.
+ * - A kept member re-shaped: the value is one a scalar member directly in
+ *   B's struct still declares in the combined template, sent under another
+ *   location (a lifecycle filter's remaining member moved out of `And`).
  */
 function unexplained(missing: Units, runs: CombinedRuns): Units {
   const split = (unit: string) => unit.split('\t') as [string, string, string];
@@ -297,22 +332,55 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       }
     });
   }
-  const kept = keptLeaves(runs.combinedBag, '', new Set());
+  const kept = keptSiblings(runs);
+  const bName = runs.b === undefined ? undefined : memberKey(String(runs.b[runs.b.length - 1]));
+  // Commands B's removal sends from a bag that never had A: B's own need.
+  const bAloneCommands =
+    runs.soloWithoutA === undefined
+      ? undefined
+      : new Set([...requestUnits(runs.soloWithoutA).keys()].map((u) => split(u)[0]));
+  // A request's members other than those at `location`.
+  const restOf = (line: string, location: string): string =>
+    [...requestUnits([line]).keys()]
+      .filter((u) => split(u)[1] !== location)
+      .sort()
+      .join('\n');
   const out: Units = new Map();
   for (const [unit, n] of missing) {
     const [command, location, value] = split(unit);
-    const at = solo.flatMap((m, i) =>
-      [...m.values()].filter((l) => l.unit === unit).map((l) => ({ ...l, i }))
-    );
-    const ofACall = !sentCommands.has(command) && at.some((l) => aRequests.has(l.i));
-    const ofAEntry = at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
-    const document = sentAt.has(`${command}\t${location}`) && /^"[[{]/.test(value);
     const names = (JSON.parse(location) as (string | number)[]).filter(
       (seg): seg is string => typeof seg === 'string'
     );
+    const name = names.length > 0 ? memberKey(names[names.length - 1]!) : undefined;
+    const at = solo.flatMap((m, i) =>
+      [...m.values()].filter((l) => l.unit === unit).map((l) => ({ ...l, i }))
+    );
+    const ofACall =
+      bAloneCommands !== undefined &&
+      !bAloneCommands.has(command) &&
+      !sentCommands.has(command) &&
+      at.some((l) => aRequests.has(l.i));
+    const ofAEntry =
+      name !== bName &&
+      at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
+    // The same request re-sent with another document, whose leaves are all
+    // the solo removal's: B's part reset or gone, only A's part dropped.
+    const soloDoc = documentLeaves(value);
+    const document =
+      sentAt.has(`${command}\t${location}`) &&
+      soloDoc !== undefined &&
+      at.some(({ i }) =>
+        runs.combinedRemoved.some((line) => {
+          if ((JSON.parse(line) as [string])[0] !== command) return false;
+          if (restOf(line, location) !== restOf(runs.soloRemoved[i]!, location)) return false;
+          const sentDoc = [...requestUnits([line]).keys()]
+            .filter((u) => split(u)[1] === location)
+            .map((u) => documentLeaves(split(u)[2]));
+          return sentDoc.some((d) => d !== undefined && [...d].every((leaf) => soloDoc.has(leaf)));
+        })
+      );
     const reshaped =
-      names.length > 0 &&
-      kept.has(`${memberKey(names[names.length - 1]!)}\t${String(JSON.parse(value) as unknown)}`);
+      name !== undefined && kept.has(`${name}\t${String(JSON.parse(value) as unknown)}`);
     if (!ofACall && !ofAEntry && !document && !reshaped) out.set(unit, n);
   }
   return out;
@@ -440,6 +508,65 @@ export function unrecordedCombinedRemovalMessage(
 
 /** Resource type -> `<A>+<B>` -> why B's reset is skipped beside A's removal, and what is. */
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
+  'AWS::ApiGateway::RestApi': {
+    'Body+FailOnWarnings': {
+      evidence: `${BY_DESIGN}FailOnWarnings is an option of the Body import; with no Body there is no import, so no /name patch re-asserting Name after it`,
+      skips: [
+        'UpdateRestApiCommand ["restApiId"] "api-1"',
+        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
+        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
+        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
+      ],
+    },
+    'Body+Mode': {
+      evidence: `${BY_DESIGN}Mode is an option of the Body import; with no Body there is no import, so no /name patch re-asserting Name after it`,
+      skips: [
+        'UpdateRestApiCommand ["restApiId"] "api-1"',
+        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
+        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
+        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
+      ],
+    },
+    'Body+Parameters': {
+      evidence: `${BY_DESIGN}Parameters is an option of the Body import; with no Body there is no import, so no /name patch re-asserting Name after it`,
+      skips: [
+        'UpdateRestApiCommand ["restApiId"] "api-1"',
+        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
+        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
+        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
+      ],
+    },
+  },
+  'AWS::CloudFront::Distribution': {
+    'DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.EventType+DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.IncludeBody': {
+      evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
+      skips: [
+        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+      ],
+    },
+    'DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.{others}+DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.IncludeBody': {
+      evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
+      skips: [
+        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+      ],
+    },
+    'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.EventType+DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.IncludeBody': {
+      evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
+      skips: [
+        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+      ],
+    },
+    'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.{others}+DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.IncludeBody': {
+      evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
+      skips: [
+        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
+      ],
+    },
+  },
   'AWS::CodeBuild::Project': {
     // Visibility and ResourceAccessRole ride one UpdateProjectVisibility; the
     // skipped member is the partner's own value, which the struct-wide
@@ -487,11 +614,104 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       skips: ['UpdateTableCommand ["OnDemandThroughput","MaxReadRequestUnits"] -1'],
     },
   },
+  'AWS::EC2::SecurityGroup': {
+    'SecurityGroupEgress.*.CidrIp+SecurityGroupEgress.*.Description': {
+      evidence: `${BY_DESIGN}the removed CidrIp changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupEgress.*.FromPort+SecurityGroupEgress.*.Description': {
+      evidence: `${BY_DESIGN}the removed FromPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupEgress.*.ToPort+SecurityGroupEgress.*.Description': {
+      evidence: `${BY_DESIGN}the removed ToPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupEgress.*.{others}+SecurityGroupEgress.*.Description': {
+      evidence: `${BY_DESIGN}the removed members change the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupIngress.*.CidrIp+SecurityGroupIngress.*.Description': {
+      evidence: `${BY_DESIGN}the removed CidrIp changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupIngress.*.FromPort+SecurityGroupIngress.*.Description': {
+      evidence: `${BY_DESIGN}the removed FromPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupIngress.*.ToPort+SecurityGroupIngress.*.Description': {
+      evidence: `${BY_DESIGN}the removed ToPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+    'SecurityGroupIngress.*.{others}+SecurityGroupIngress.*.Description': {
+      evidence: `${BY_DESIGN}the removed members change the rule's identity, so the rule is replaced and the new one carries no description to reset`,
+      skips: [
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+      ],
+    },
+  },
+  'AWS::Logs::DeliveryDestination': {
+    'DeliveryDestinationPolicy.DeliveryDestinationPolicy.Statement+DeliveryDestinationPolicy.DeliveryDestinationPolicy.Version': {
+      evidence: `${BY_DESIGN}the skipped document is the removed Statement's own empty value, which no variation can vary`,
+      skips: [
+        'PutDeliveryDestinationPolicyCommand ["deliveryDestinationPolicy"] "{\\"Statement\\":[]}"',
+      ],
+    },
+  },
   'AWS::S3::Bucket': {
     'LoggingConfiguration.TargetObjectKeyFormat+LoggingConfiguration.DestinationBucketName': {
       evidence: `${BY_DESIGN}the skipped SimplePrefix is the removed TargetObjectKeyFormat's own empty value, which no variation can vary`,
       skips: [
         'PutBucketLoggingCommand ["BucketLoggingStatus","LoggingEnabled","TargetObjectKeyFormat","SimplePrefix"] {}',
+      ],
+    },
+    'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis': {
+      evidence: `${BY_DESIGN}the skipped tag filter is the kept TagFilters member, sent as Filter.Tag instead of inside And once only it is left`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Key"] "ank"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Value"] "anv"',
+      ],
+    },
+    'IntelligentTieringConfigurations.*.Prefix+IntelligentTieringConfigurations.*.Status': {
+      evidence: `${BY_DESIGN}the skipped tag filter is the kept TagFilters member, sent as Filter.Tag instead of inside And once only it is left`,
+      skips: [
+        'PutBucketIntelligentTieringConfigurationCommand ["IntelligentTieringConfiguration","Filter","And","Tags","*","Key"] "itk"',
+        'PutBucketIntelligentTieringConfigurationCommand ["IntelligentTieringConfiguration","Filter","And","Tags","*","Value"] "itv"',
+      ],
+    },
+    'IntelligentTieringConfigurations.*.Prefix+IntelligentTieringConfigurations.*.Tierings': {
+      evidence: `${BY_DESIGN}the skipped tag filter is the kept TagFilters member, sent as Filter.Tag instead of inside And once only it is left`,
+      skips: [
+        'PutBucketIntelligentTieringConfigurationCommand ["IntelligentTieringConfiguration","Filter","And","Tags","*","Key"] "itk"',
+        'PutBucketIntelligentTieringConfigurationCommand ["IntelligentTieringConfiguration","Filter","And","Tags","*","Value"] "itv"',
+      ],
+    },
+    'MetricsConfigurations.*.AccessPointArn+MetricsConfigurations.*.Prefix': {
+      evidence: `${BY_DESIGN}the skipped tag filter is the kept TagFilters member, sent as Filter.Tag instead of inside And once only it is left`,
+      skips: [
+        'PutBucketMetricsConfigurationCommand ["MetricsConfiguration","Filter","And","Tags","*","Key"] "mk"',
+        'PutBucketMetricsConfigurationCommand ["MetricsConfiguration","Filter","And","Tags","*","Value"] "mv"',
+      ],
+    },
+    'MetricsConfigurations.*.Prefix+MetricsConfigurations.*.AccessPointArn': {
+      evidence: `${BY_DESIGN}the skipped tag filter is the kept TagFilters member, sent as Filter.Tag instead of inside And once only it is left`,
+      skips: [
+        'PutBucketMetricsConfigurationCommand ["MetricsConfiguration","Filter","And","Tags","*","Key"] "mk"',
+        'PutBucketMetricsConfigurationCommand ["MetricsConfiguration","Filter","And","Tags","*","Value"] "mv"',
       ],
     },
   },

@@ -1793,9 +1793,9 @@ It fails when the combined removal lacks a request member the solo removal
 sends, minus the other member's own values, and lacks a reset either
 removal sends alone. A member riding a call the other removal never makes,
 the other member's own list entry, one JSON document carrying both, and a
-kept member re-shaped are derived, not flagged; so is every pair of a member
-whose removal sends only what any nearby change sends (a whole request
-relying on omission). The pairs it
+kept member re-shaped are derived, not flagged. A member whose removal sends
+only what any nearby change sends (a whole request relying on omission) is
+paired within its own struct only. The pairs it
 accepts are rows of `tests/unit/provisioning/sdk-wire-combined-removals.ts`,
 each pinning the members it skips, so a later change skipping another member
 fails. A row that skips the reset cites the issue or PR carrying the
