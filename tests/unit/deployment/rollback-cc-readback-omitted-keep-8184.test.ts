@@ -28,6 +28,7 @@ import {
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import { decideCcReadbackOmittedRemoval } from '../../../src/provisioning/cc-readback-omitted-removals.js';
 import { findCcWriteOnlyRemovalRefusals } from '../../../src/provisioning/cc-write-only-removals.js';
+import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -365,6 +366,11 @@ for (const type of tier2) {
   }
 }
 
+// #8040 transfers rows from the provenance arm to the measured ledger.
+const measured = population.filter(({ type, property }) =>
+  CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined
+).length;
+
 /** A recorded value no schema default spells. */
 const VALUE = 'cdkd-8184-not-a-default';
 const OBSERVED = { SomethingElse: 1 };
@@ -438,8 +444,8 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         if (sdk.ccReadModelOmittedKeys !== undefined) wrong.push(`${type}.${property} sdk carried`);
       }
     }
-    expect(proven).toBeGreaterThanOrEqual(4000);
-    expect(unprovenCount).toBeGreaterThanOrEqual(4000);
+    expect(proven + measured).toBeGreaterThanOrEqual(4900);
+    expect(unprovenCount).toBe(proven);
     expect(wrong).toEqual([]);
   });
 
@@ -496,7 +502,7 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         wrong.push(`${type}.${property} unwarned`);
       }
     }
-    expect(proven).toBeGreaterThanOrEqual(4000);
+    expect(proven + measured).toBeGreaterThanOrEqual(4900);
     expect(attemptedOnly).toBeGreaterThanOrEqual(13000);
     expect(wrong).toEqual([]);
   });

@@ -21,7 +21,8 @@
 # interface, applied through EC2 AssignPrivateIpAddresses; a following deploy
 # (CDKD_TEST_ENI_UNASSIGN=true) drops it again through one
 # UnassignPrivateIpAddresses on the same interface (go-to-k/cdkd#7099). Then
-# destroys clean.
+# destroys clean. Phase 2 also releases a delegated prefix, replaces a tracking
+# interface and switches the event window to cron. Phase 2b switches it back.
 #
 # Required env vars:
 #   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -396,6 +397,43 @@ if [ "${P1_ENI}" != "10.0.0.200:true" ]; then
 fi
 echo "    OK: baseline ${ENI_ID} holds its primary 10.0.0.200 only"
 
+# #8040: prove the non-default values were present before the removal.
+LIST_ENI=$(physical_id RemovedListEni)
+if [[ "${LIST_ENI}" != eni-?* ]] || [ "$(eni_addresses "${LIST_ENI}")" != '10.0.0.210:true 10.0.0.211:false' ]; then
+  echo "FAIL: missing primary or secondary on RemovedListEni (#8040)" >&2
+  exit 1
+fi
+eni_field() {
+  aws ec2 describe-network-interfaces --network-interface-ids "${1}" --region "${REGION}" \
+    --output json | jq -cer ".NetworkInterfaces[0] | select(.NetworkInterfaceId != null) | ${2}"
+}
+WINDOW=$(physical_id ScheduleWindow)
+assert_window() {
+  local schedule
+  [ "$(physical_id ScheduleWindow)" = "${WINDOW}" ] || { echo "FAIL: event window was replaced (#8040)" >&2; exit 1; }
+  schedule=$(aws ec2 describe-instance-event-windows --region "${REGION}" --instance-event-window-ids "${WINDOW##*/}" \
+    --output json | jq -er '.InstanceEventWindows[0] | [.CronExpression // "-", (.TimeRanges | length)] | @tsv') || return 1
+  if [ "${schedule}" != "$1" ]; then
+    echo "FAIL: unexpected event window schedule '${schedule}', expected '$1' (#8040)" >&2
+    exit 1
+  fi
+}
+assert_window $'-\t1'
+PRIMARY_V6_ENI=$(physical_id PrimaryV6Eni)
+if [[ "${PRIMARY_V6_ENI}" != eni-?* ]] ||
+   [ "$(eni_field "${PRIMARY_V6_ENI}" '.Ipv6Addresses | map(.IsPrimaryIpv6)')" != '[true]' ]; then
+  echo "FAIL: expected a primary IPv6 address before removal (#8040)" >&2
+  exit 1
+fi
+PREFIX_ENI=$(physical_id PrefixEni)
+TRACKING_ENI=$(physical_id TrackingEni)
+if [[ "${PREFIX_ENI}" != eni-?* || "${TRACKING_ENI}" != eni-?* ]] ||
+   [ "$(eni_field "${PREFIX_ENI}" '.Ipv4Prefixes | length')" != 1 ] ||
+   [ "$(eni_field "${TRACKING_ENI}" '.ConnectionTrackingConfiguration.UdpTimeout')" != 45 ]; then
+  echo "FAIL: expected one delegated prefix and an explicit tracking timeout before removal (#8040)" >&2
+  exit 1
+fi
+
 # --- Phase 2: REMOVAL drops both DNS attributes (issue #1160) ---------
 echo "==> Phase 2: removal (drop EnableDnsHostnames, EnableDnsSupport from both VPCs; change the NACL entry; drop the private zone's VPCs)"
 # A private directory, so nothing can pre-place the path cdkd appends to; the
@@ -627,12 +665,38 @@ for pid in ${P2_TAGGED_IDS}; do
 done
 echo "    OK: cdkd-5448 changed to two and cdkd-5448-gone removed in place on ${P2_TAGGED_IDS} (issue #5448)"
 
+assert_window $'* 0-4,20-23 * * 1,5\t0'
+if [ "$(physical_id RemovedListEni)" != "${LIST_ENI}" ] ||
+   [ "$(eni_addresses "${LIST_ENI}")" != '10.0.0.210:true' ]; then
+  echo "FAIL: removing PrivateIpAddresses must release only the secondary on the same interface (#8040)" >&2
+  exit 1
+fi
+if [ "$(physical_id PrefixEni)" != "${PREFIX_ENI}" ] ||
+   [ "$(eni_field "${PREFIX_ENI}" '.Ipv4Prefixes | length')" != 0 ]; then
+  echo "FAIL: removing Ipv4PrefixCount must release the prefix on the same interface (#8040)" >&2
+  exit 1
+fi
+NEW_PRIMARY_V6_ENI=$(physical_id PrimaryV6Eni)
+if [[ "${NEW_PRIMARY_V6_ENI}" != eni-?* || "${NEW_PRIMARY_V6_ENI}" == "${PRIMARY_V6_ENI}" ]] ||
+   [ "$(eni_field "${NEW_PRIMARY_V6_ENI}" '.Ipv6Addresses | map(.IsPrimaryIpv6)')" != '[false]' ]; then
+  echo "FAIL: removing EnablePrimaryIpv6=true must replace the interface with a non-primary address (#8040)" >&2
+  exit 1
+fi
+assert_gone "old primary IPv6 interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${PRIMARY_V6_ENI}" --region "${REGION}"
+NEW_TRACKING_ENI=$(physical_id TrackingEni)
+if [[ "${NEW_TRACKING_ENI}" != eni-?* || "${NEW_TRACKING_ENI}" == "${TRACKING_ENI}" ]] ||
+   [ "$(eni_field "${NEW_TRACKING_ENI}" '.ConnectionTrackingConfiguration // "absent"')" != absent ]; then
+  echo "FAIL: removing ConnectionTrackingSpecification must replace the interface and clear its settings (#8040)" >&2
+  exit 1
+fi
+assert_gone "old tracking interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${TRACKING_ENI}" --region "${REGION}"
+
 # --- Phase 2b: drop the ENI's secondary address again (go-to-k/cdkd#7099) ---
 # Phase 2 proved the assign path; this phase proves the unassign path. The
-# template keeps every Phase 2 change and drops only 10.0.0.201 from
+# template keeps the other ENI settings and drops 10.0.0.201 from
 # SecondaryIpEni (CDKD_TEST_ENI_UNASSIGN), so cdkd must send one EC2
-# UnassignPrivateIpAddresses on the same interface. The fixture holds one
-# network interface, so the call log's per-command count is that interface's.
+# UnassignPrivateIpAddresses on the same interface. Only SecondaryIpEni
+# changes private addresses, so the call count belongs to that interface.
 # Premises first: the interface and the record hold .201 now, so its absence
 # afterwards is this phase's doing.
 P2B_PRE_ENI=$(eni_addresses "${ENI_ID}") || P2B_PRE_ENI="<describe-network-interfaces failed>"
@@ -701,6 +765,8 @@ echo "    OK: ${ENI_ID} dropped the secondary 10.0.0.201 in place with one Unass
 rm -f "${P2B_CALLS}" "${P2B_LOG}"
 rmdir "${P2B_CALLS_DIR}"
 
+assert_window $'-\t1'
+
 # --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_REMOVAL -u CDKD_TEST_ENI_UNASSIGN node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -715,7 +781,13 @@ assert_gone "VPC '${P2_UP_VPC}' still exists after destroy" aws ec2 describe-vpc
 assert_gone "VPC '${ENC_VPC}' still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${ENC_VPC}" --region "${REGION}"
 echo "    OK: all five VPCs are gone"
 assert_gone "network interface '${ENI_ID}' still exists after destroy" aws ec2 describe-network-interfaces --network-interface-ids "${ENI_ID}" --region "${REGION}"
-echo "    OK: the network interface is gone"
+assert_gone "private address interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${LIST_ENI}" --region "${REGION}"
+assert_gone "prefix interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${PREFIX_ENI}" --region "${REGION}"
+assert_gone "primary IPv6 interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${NEW_PRIMARY_V6_ENI}" --region "${REGION}"
+assert_gone "tracking interface still exists (#8040)" aws ec2 describe-network-interfaces --network-interface-ids "${NEW_TRACKING_ENI}" --region "${REGION}"
+echo "    OK: all network interfaces are gone"
+aws ec2 describe-instance-event-windows --region "${REGION}" --output json | \
+  jq -e --arg id "${WINDOW##*/}" 'all(.InstanceEventWindows[]; .InstanceEventWindowId != $id or .State == "deleted")' >/dev/null
 assert_gone "private hosted zone '${ZONE_ID}' still exists after destroy" aws route53 get-hosted-zone --id "${ZONE_ID}"
 echo "    OK: the private hosted zone is gone"
 

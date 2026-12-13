@@ -64,7 +64,6 @@ const KNOWN: Readonly<Record<string, number>> = Object.fromEntries([
   ['provisioning/apigwv2-body-import-patch.ts', 2],
   ['provisioning/cc-protection-properties.ts', 2],
   ['provisioning/cloud-control/eks-auto-mode-toggle.ts', 1],
-  ['provisioning/cloud-control/eni-secondary-addresses.ts', 2],
   ['provisioning/cloud-control/lakeformation-role-switch.ts', 1],
   ['provisioning/cloud-control/write-only-delete-parameters.ts', 1],
   ['provisioning/cloud-control/write-only-delete-parameters/force-deletes.ts', 1],

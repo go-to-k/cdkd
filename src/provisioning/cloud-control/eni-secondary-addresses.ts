@@ -29,12 +29,15 @@
  * update, which assigns the address back to A, so the next deploy can repeat
  * the same conflict. What CloudFormation does for such a move is unmeasured.
  *
- * Only an explicit secondary list is handled. A desired side that also
+ * A removed list is normalized to its primary alone (#8040). A desired side that also
  * declares `SecondaryPrivateIpAddressCount` (AWS picks those addresses), lacks
  * exactly one primary entry, or names a different primary (`PrivateIpAddress`
  * is create-only, and EC2 refuses to unassign a primary) is left to the
  * caller's `[cc-silent-noop]` failure.
  */
+import { coerceCfnBoolean } from '../config-shape.js';
+import { isIPv4 } from 'node:net';
+import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -64,8 +67,9 @@ function addressList(value: unknown): AddressList | undefined {
     if (typeof entry !== 'object' || entry === null) return undefined;
     const { PrivateIpAddress: address, Primary: primary } = entry as Record<string, unknown>;
     if (typeof address !== 'string' || address === '') return undefined;
-    if (primary === true || primary === 'true') primaries.push(address);
-    else if (primary === false || primary === 'false' || primary === undefined) {
+    const isPrimary = coerceCfnBoolean(primary);
+    if (isPrimary === true) primaries.push(address);
+    else if (isPrimary === false || primary === undefined) {
       secondaries.add(address);
     } else return undefined;
   }
@@ -73,6 +77,77 @@ function addressList(value: unknown): AddressList | undefined {
   const primary = primaries[0]!;
   secondaries.delete(primary);
   return { primary, secondaries };
+}
+
+/**
+ * Cloud Control accepts a whole-list removal but keeps every secondary.
+ * On the private copies used for patch generation, express that removal as
+ * the primary alone, so the same live reconciliation handles both shapes.
+ * On rollback of that removal the previous list is the primary alone too.
+ * Never synthesize a list beside a declared count.
+ */
+export function normalizeRemovedPrivateAddresses(
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  context?: UpdateContext
+): void {
+  if (
+    desired['SecondaryPrivateIpAddressCount'] !== undefined ||
+    previous['SecondaryPrivateIpAddressCount'] !== undefined
+  )
+    return;
+  const key = SECONDARY_ADDRESS_KEY;
+  const removing = desired[key] === undefined;
+  if (!removing && previous[key] !== undefined) return;
+  const declared = addressList(removing ? previous[key] : desired[key]);
+  if (!declared) return;
+  if (!declared.secondaries.size) {
+    // The primary belongs to the interface. A primary-only addition could
+    // not have assigned a secondary, so there is nothing to undo.
+    if (removing && context?.replayingState) delete previous[key];
+    return;
+  }
+  const primary = { Primary: true, PrivateIpAddress: declared.primary };
+  if (!removing) {
+    // Re-adding a previously dropped list must assign its secondaries too.
+    previous[key] = [primary];
+    return;
+  }
+  if (!context?.replayingState) {
+    desired[key] = [primary];
+    return;
+  }
+  const original = addressList(context.restoredObservedProperties?.[key]);
+  if (
+    !original ||
+    original.primary !== declared.primary ||
+    [...original.secondaries].some((ip) => !isIPv4(ip))
+  ) {
+    // Leave the removal for the paired-key pass to preserve the live list.
+    return;
+  }
+  desired[key] = [
+    primary,
+    ...[...original.secondaries].map((ip) => ({ Primary: false, PrivateIpAddress: ip })),
+  ];
+}
+
+/** Only validated addresses, never other fields from a read model, enter the record. */
+export function livePrivateAddresses(
+  live: Readonly<Record<string, unknown>>,
+  attempted: Readonly<Record<string, unknown>>
+): Array<{ Primary: boolean; PrivateIpAddress: string }> | undefined {
+  const list = addressList(live[SECONDARY_ADDRESS_KEY]);
+  if (!list || !isIPv4(list.primary) || [...list.secondaries].some((ip) => !isIPv4(ip)))
+    return undefined;
+  const declared = addressList(attempted[SECONDARY_ADDRESS_KEY]);
+  if (!declared || declared.primary !== list.primary) return [];
+  const owned = [...list.secondaries].filter((ip) => declared.secondaries.has(ip));
+  if (!owned.length) return [];
+  return [
+    { Primary: true, PrivateIpAddress: list.primary },
+    ...owned.map((ip) => ({ Primary: false, PrivateIpAddress: ip })),
+  ];
 }
 
 /**
@@ -105,7 +180,7 @@ export function secondaryAddressPlan(
 
 /**
  * The template changed the secondary-address list (`previous` and `desired`
- * differ as sets) and the live list is not yet `desired`'s.
+ * differ as sets) and the live list is missing or not yet `desired`'s.
  */
 export function secondaryAddressesNeedApplying(
   previous: Readonly<Record<string, unknown>>,
@@ -115,7 +190,7 @@ export function secondaryAddressesNeedApplying(
   const changed = secondaryAddressPlan(desired, previous);
   if (changed === undefined || changed.assign.length + changed.unassign.length === 0) return false;
   const plan = secondaryAddressPlan(desired, live, previous);
-  return plan !== undefined && plan.assign.length + plan.unassign.length > 0;
+  return plan === undefined || plan.assign.length + plan.unassign.length > 0;
 }
 
 /** The EC2 calls this fixup sends; a seam for tests. */
@@ -214,9 +289,24 @@ export async function applyUnappliedSecondaryAddresses(input: {
   clientFor?: typeof secondaryAddressClient;
   delayMs?: number;
 }): Promise<Record<string, unknown> | undefined> {
-  const plan = secondaryAddressPlan(input.desired, input.live, input.previous);
+  let live = input.live;
+  let plan = secondaryAddressPlan(input.desired, live, input.previous);
+  // A sparse SUCCESS and failed best-effort read cannot certify that EC2
+  // released any addresses. Recover only for a real list delta (#8040).
+  if (!plan && secondaryAddressesNeedApplying(input.previous, input.desired, live)) {
+    live = await input.reread();
+    plan = secondaryAddressPlan(input.desired, live, input.previous);
+    if (!plan && !addressList(live?.[SECONDARY_ADDRESS_KEY])) {
+      throw new ProvisioningError(
+        `Cannot verify PrivateIpAddresses for ${input.ids.logicalId}: Cloud Control GetResource did not return a usable address list. Check the interface and read permissions, then retry the update.`,
+        NETWORK_INTERFACE_TYPE,
+        input.ids.logicalId,
+        input.ids.physicalId
+      );
+    }
+  }
   if (plan === undefined) return undefined;
-  if (plan.assign.length === 0 && plan.unassign.length === 0) return { ...input.live };
+  if (plan.assign.length === 0 && plan.unassign.length === 0) return { ...live };
   const client = await (input.clientFor ?? secondaryAddressClient)(input.regionOf);
   if (client === undefined) return undefined;
   try {

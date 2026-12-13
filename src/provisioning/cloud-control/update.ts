@@ -17,6 +17,7 @@ import {
   NETWORK_INTERFACE_TYPE,
   SECONDARY_ADDRESS_KEY,
   applyUnappliedSecondaryAddresses,
+  normalizeRemovedPrivateAddresses,
   secondaryAddressesNeedApplying,
 } from './eni-secondary-addresses.js';
 import { assertEksAutoModeToggleComplete } from './eks-auto-mode-toggle.js';
@@ -79,6 +80,7 @@ import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
+import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import {
@@ -192,6 +194,10 @@ export async function updateInIdLogScope(
       resourceType,
       withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
+
+    if (resourceType === NETWORK_INTERFACE_TYPE) {
+      normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
+    }
 
     // go-to-k/cdkd#4275: state keeps a secret-derived leaf as its
     // `{{resolve:...}}` expression while `properties` holds the resolved
@@ -470,6 +476,38 @@ export async function updateInIdLogScope(
       )
     );
 
+    let keptAllocations: Map<string, unknown> | undefined;
+    const recordAllocations = (result: ResourceUpdateResult): ResourceUpdateResult => {
+      if (!keptAllocations) return result;
+      const effective = { ...(result.effectiveProperties ?? properties) };
+      for (const [key, value] of keptAllocations) {
+        if (value === undefined) delete effective[key];
+        else effective[key] = value;
+      }
+      return { ...result, effectiveProperties: effective };
+    };
+    if (resourceType === NETWORK_INTERFACE_TYPE) {
+      patch = await withCcRemovalReadBackResets(
+        resourceType,
+        patch,
+        cleanProperties,
+        () =>
+          live.readRequired('identify the network interface allocations to preserve or release'),
+        context,
+        (list, entries, dropCount) => {
+          keptAllocations ??= new Map();
+          if (dropCount) keptAllocations.set(dropCount, undefined);
+          keptAllocations.set(list, entries.length ? entries : undefined);
+          idLog.warn(
+            `${logicalId}: the previous ${list} allocation is unknown. Rollback kept the current allocation. Only confirmed template addresses are recorded. Check the network interface before redeploying.`
+          );
+        },
+        cleanPreviousProperties
+      );
+      if (patch.length === 0)
+        return recordAllocations({ physicalId, wasReplaced: false, ...sentNothing });
+    }
+
     // go-to-k/cdkd#6294: a whole-object op drops the AWS-defaulted nested
     // create-only members Cloud Control reads; see the helper. The schema
     // lookup is cached (the diff already ran it) and runs only when an op
@@ -716,6 +754,8 @@ export async function updateInIdLogScope(
         if (fresh !== undefined) {
           result.attributes = { ...result.attributes, ...fresh };
           unapplied = unapplied.filter((path) => path[0] !== SECONDARY_ADDRESS_KEY);
+        } else if (!unapplied.some((path) => path[0] === SECONDARY_ADDRESS_KEY)) {
+          unapplied.push([SECONDARY_ADDRESS_KEY]);
         }
       }
       if (unapplied.length > 0) {
@@ -810,7 +850,7 @@ export async function updateInIdLogScope(
       idLog
     );
 
-    return result;
+    return recordAllocations(result);
   } catch (error) {
     this.handleError(error, 'UPDATE', resourceType, logicalId, physicalId);
   }

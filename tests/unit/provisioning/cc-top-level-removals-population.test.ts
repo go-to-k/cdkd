@@ -4,14 +4,11 @@
  * a measured row of `CC_TOP_LEVEL_REMOVALS` or UNMEASURED.
  *
  * - The population is derived from committed snapshots, never from the
- *   ledger: the tier-2 (Cloud Control) types of
- *   `docs/_generated/provider-coverage.json`, and per type the top-level keys
- *   of the registry snapshots under `tests/fixtures/`, minus the top-level
- *   create-only and read-only ones. Two holes, stated: a top-level property
- *   whose schema has no single-scalar leaf and no unordered or write-only
- *   path (a free-form JSON document such as `AWS::IoT::Policy`
- *   `PolicyDocument`) is missing, and so is a tier-1 type a record routes
- *   through Cloud Control (an SDK-unwired property, a sticky `cc-api` route).
+ *   ledger. It includes tier 2 and tier 1 with Cloud Control handlers:
+ *   an SDK-backed type can route to Cloud Control on an unwired property
+ *   or stay there on a record marked `cc-api`. Use every top-level schema
+ *   name, including free-form JSON without a scalar leaf. Exclude read-only
+ *   and create-only roots and keys owned by the write-only ledger.
  * - Every population row is decided exactly once: a measured row, a removal
  *   the top-level required pre-flight refuses ({@link gateDecided},
  *   go-to-k/cdkd#8100), or a property named in {@link BASELINE_FILE}; every
@@ -36,6 +33,8 @@ import {
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-level-removals-batch-3.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-level-removals-batch-4.js';
+import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 import {
@@ -99,17 +98,16 @@ const readJson = (path: string): Record<string, unknown> =>
 
 type Paths = Record<string, ReadonlyArray<readonly string[]>>;
 
-const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
-  typeof t === 'string' ? t : (t as { type: string }).type
-);
-const scalarTypes = readJson('tests/fixtures/cfn-registry-scalar-types.json')['types'] as Record<
-  string,
-  Record<string, unknown>
->;
+const coverage = readJson('docs/_generated/provider-coverage.json');
+const typeNames = (key: string): string[] =>
+  (coverage[key] as unknown[]).map((t) => typeof t === 'string' ? t : (t as { type: string }).type);
+const tier2 = new Set(typeNames('tier2'));
+const noHandlers = new Set(typeNames('tier1NonProvisionable'));
+const tier1WithHandlers = typeNames('tier1').filter((type) => !noHandlers.has(type));
+const ccTypes = [...tier2, ...tier1WithHandlers];
 const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
 const createOnly = pathSets('cfn-registry-create-only-paths.json');
 const readOnly = pathSets('cfn-registry-read-only-paths.json');
-const unordered = pathSets('cfn-registry-unordered-paths.json');
 const secret = readJson('tests/fixtures/cfn-registry-secret-paths.json')['types'] as Record<
   string,
   { writeOnly?: ReadonlyArray<readonly string[]> }
@@ -117,21 +115,18 @@ const secret = readJson('tests/fixtures/cfn-registry-secret-paths.json')['types'
 
 const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<string> =>
   new Set((paths ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
-const firstSegments = (paths: ReadonlyArray<readonly string[]> | undefined): string[] =>
-  (paths ?? []).map((p) => p[0]!);
 
 /** Per Cloud Control type, its updatable top-level properties. */
 const population = new Map<string, Set<string>>();
-for (const type of tier2) {
-  const keys = new Set([
-    ...Object.keys(scalarTypes[type] ?? {}),
-    ...firstSegments(unordered[type]),
-    ...firstSegments(secret[type]?.writeOnly),
-  ]);
+for (const type of ccTypes) {
+  const keys = TOP_LEVEL_PROPERTIES.get(type) ?? [];
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
   // A write-only key the #8081 ledger owns is decided there, never here.
+  // A measured tier-2 replacement never sends an update patch. SDK types
+  // can have conditional replacement rules, so keep those in the audit.
   const updatable = new Set(
-    [...keys].filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k))
+    keys.filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k) &&
+      !(tier2.has(type) && removalMeasuredToReplace(type, [k])))
   );
   if (updatable.size > 0) population.set(type, updatable);
 }
@@ -153,7 +148,7 @@ const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
 
 describe('Cloud Control top-level removal population (#8037)', () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
-    expect(tier2.length).toBeGreaterThanOrEqual(1500);
+    expect(tier2.size).toBeGreaterThanOrEqual(1500);
     expect(population.size).toBeGreaterThanOrEqual(1200);
     const total = [...population.values()].reduce((n, s) => n + s.size, 0);
     expect(total).toBeGreaterThanOrEqual(5000);
@@ -163,18 +158,24 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     );
   });
 
+  it('covers free-form documents and SDK types with a Cloud Control route (#8040)', () => {
+    expect(ccTypes.filter((type) => !TOP_LEVEL_PROPERTIES.has(type))).toEqual([]);
+    expect(population.get('AWS::IoT::Policy')).toContain('PolicyDocument');
+    expect(population.get('AWS::Cognito::ManagedLoginBranding')).toContain('Settings');
+    expect(tier1WithHandlers.length).toBeGreaterThanOrEqual(130);
+    expect(population.get('AWS::Lambda::Function')).toContain('MemorySize');
+    expect(population.get('AWS::SSM::Document')).toContain('Content');
+    expect(population.get('AWS::EC2::NetworkInterface')).not.toContain('ConnectionTrackingSpecification');
+    expect(noHandlers.size).toBeGreaterThan(0);
+    expect([...noHandlers].filter((type) => population.has(type))).toEqual([]);
+  });
+
   it('names only real top-level properties of the type as a row condition (#8040)', () => {
     // Every schema key a template can declare: a free-form JSON one such as
     // Cognito ManagedLoginBranding `Settings` (#8040 batch 3) included, a
     // read-only one never (a condition on it would never, or always, hold).
     const known = (type: string): Set<string> => {
-      const declarable = new Set([
-        ...Object.keys(scalarTypes[type] ?? {}),
-        ...firstSegments(unordered[type]),
-        ...firstSegments(secret[type]?.writeOnly),
-        ...topLevelOnly(createOnly[type]),
-        ...(TOP_LEVEL_PROPERTIES.get(type) ?? []),
-      ]);
+      const declarable = new Set(TOP_LEVEL_PROPERTIES.get(type));
       for (const key of topLevelOnly(readOnly[type])) declarable.delete(key);
       return declarable;
     };
@@ -211,13 +212,19 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
+  it('keeps measured rows on tier 2 until refusal and rollback distinguish SDK updates', () => {
+    // The baseline tracks both routes. Applying a Cloud Control verdict to
+    // an SDK update would also change a deploy that never sends a patch.
+    expect([...CC_TOP_LEVEL_REMOVALS.keys()].filter((type) => !tier2.has(type))).toEqual([]);
+  });
+
   it('holds every measured row inside the population', () => {
     const outside = rows
       .filter(({ type, property }) => population.get(type)?.has(property) !== true)
       .map(({ type, property }) => `${type} ${property}`);
     expect(
       outside,
-      'a measured row must be a Cloud Control-routed type (provider-coverage tier2) and an updatable top-level property'
+      'a measured row must be a Cloud Control-routed type and an updatable top-level property'
     ).toEqual([]);
   });
 
@@ -263,7 +270,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     // leaves the write-only ledger's rows out).
     const wrong: string[] = [];
     let seen = 0;
-    for (const type of tier2) {
+    for (const type of ccTypes) {
       for (const property of gateDecided(type)) {
         seen++;
         if (!topLevelRequiredDecides(type, property)) wrong.push(`${type} ${property}: predicate`);
@@ -366,10 +373,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
-    // Write-only removals left the baseline in #8089 and gate-decided ones in
-    // #8100 (4,247 names remained); #8040's third batch measured 425 more,
-    // and #8169 recorded its EKS rows and three handed-over rows (3,791 left).
-    expect(keys.size).toBeGreaterThanOrEqual(3750);
+    // Includes unmeasured free-form properties and SDK types with a CC route (#8040).
+    expect(keys.size).toBeGreaterThanOrEqual(4900);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });
@@ -386,11 +391,15 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     }
   });
 
-  it('dates the cfn-verdicts row by its oldest refused measurement', () => {
-    // Batch 2's and batch 3's rows are dated by their own rows below.
-    const laterTypes = new Set(
-      [...CC_TOP_LEVEL_REMOVALS_BATCH_2, ...CC_TOP_LEVEL_REMOVALS_BATCH_3].map(([type]) => type)
-    );
+  const batches = [
+    { number: 2, entries: CC_TOP_LEVEL_REMOVALS_BATCH_2, minTypes: 70, minRefused: 20 },
+    { number: 3, entries: CC_TOP_LEVEL_REMOVALS_BATCH_3, minTypes: 100, minRefused: 40 },
+    { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
+  ];
+  const laterBatches = batches.flatMap(({ entries }) => entries);
+
+  it('dates the first cfn-verdicts row by its oldest refused measurement', () => {
+    const laterTypes = new Set(laterBatches.map(([type]) => type));
     const refused = rows.filter(
       (r) => r.measurement.verdict === 'refuse-cfn-fails' && !laterTypes.has(r.type)
     );
@@ -400,32 +409,20 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(row?.measuredOn).toBe(oldest);
   });
 
-  it("dates the batch-2 cfn-verdicts row by that batch's oldest refused measurement", () => {
-    const refused = CC_TOP_LEVEL_REMOVALS_BATCH_2.flatMap(([, props]) =>
+  it.each(batches)('dates batch $number by its oldest refused measurement', ({ number, entries, minTypes, minRefused }) => {
+    expect(entries.length).toBeGreaterThanOrEqual(minTypes);
+    const refused = entries.flatMap(([, props]) =>
       Object.values(props).filter((m) => m.verdict === 'refuse-cfn-fails')
     );
-    expect(refused.length).toBeGreaterThanOrEqual(20);
+    expect(refused.length).toBeGreaterThanOrEqual(minRefused);
     const oldest = refused.map((m) => m.measuredOn).sort()[0];
-    const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals-batch-2');
-    expect(row?.file).toBe('src/provisioning/cc-top-level-removals-batch-2.ts');
+    const row = CFN_VERDICTS.find((v) => v.id === `cc-top-level-removal-refusals-batch-${number}`);
+    expect(row?.file).toBe(`src/provisioning/cc-top-level-removals-batch-${number}.ts`);
     expect(row?.measuredOn).toBe(oldest);
   });
 
-  it("dates the batch-3 cfn-verdicts row by that batch's oldest refused measurement", () => {
-    const refused = CC_TOP_LEVEL_REMOVALS_BATCH_3.flatMap(([, props]) =>
-      Object.values(props).filter((m) => m.verdict === 'refuse-cfn-fails')
-    );
-    expect(refused.length).toBeGreaterThanOrEqual(40);
-    const oldest = refused.map((m) => m.measuredOn).sort()[0];
-    const row = CFN_VERDICTS.find((v) => v.id === 'cc-top-level-removal-refusals-batch-3');
-    expect(row?.file).toBe('src/provisioning/cc-top-level-removals-batch-3.ts');
-    expect(row?.measuredOn).toBe(oldest);
-  });
-
-  it('serves every batch-2 and batch-3 row from the merged table (#8040)', () => {
-    expect(CC_TOP_LEVEL_REMOVALS_BATCH_2.length).toBeGreaterThanOrEqual(70);
-    expect(CC_TOP_LEVEL_REMOVALS_BATCH_3.length).toBeGreaterThanOrEqual(100);
-    for (const [type, props] of [...CC_TOP_LEVEL_REMOVALS_BATCH_2, ...CC_TOP_LEVEL_REMOVALS_BATCH_3]) {
+  it('serves every later batch from the merged table (#8040)', () => {
+    for (const [type, props] of laterBatches) {
       expect(CC_TOP_LEVEL_REMOVALS.get(type), type).toBe(props);
     }
   });
