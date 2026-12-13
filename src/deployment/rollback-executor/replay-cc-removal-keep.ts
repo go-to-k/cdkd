@@ -80,6 +80,7 @@ import {
   decideCcReadbackOmittedRemoval,
   type ReadbackRecord,
 } from '../../provisioning/cc-readback-omitted-removals.js';
+import { supersedingAlternative } from '../../provisioning/cc-write-only-alternatives.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 import {
@@ -177,6 +178,19 @@ export function classifyCcRemovals(
     sort(property);
   }
   if (!viaCloudControl) return out;
+  // go-to-k/cdkd#8196: a removal an alternative the revert re-sends supersedes
+  // (the restored record declares it with a value the forward record lacked)
+  // is no removal AWS keeps, as the plan check judges it forward; keeping it
+  // would send both definitions (`Body` and `BodyS3Location`).
+  const superseded = (property: string): boolean =>
+    supersedingAlternative(
+      resourceType,
+      property,
+      (sibling) =>
+        restored?.[sibling] !== undefined &&
+        restored[sibling] !== null &&
+        !isDeepStrictEqual(restored[sibling], removedFrom[sibling])
+    ) !== undefined;
   // go-to-k/cdkd#8100: a required property the top-level pre-flight decides
   // is no row of the table (its `requiredProperty` rows were folded into the
   // pre-flight), but its revert ends the same way: AWS keeps the value
@@ -195,6 +209,7 @@ export function classifyCcRemovals(
     if (keep.includes(property) || secret.includes(property)) continue;
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
+    if (superseded(property)) continue;
     // A swap row is judged against the restored record, the revert's desired side.
     const declared = (sibling: string): boolean => swapKeyDeclared(restored, sibling);
     if (!decideCcWriteOnlyRemoval(resourceType, property, undefined, declared).refused) continue;
@@ -212,6 +227,7 @@ export function classifyCcRemovals(
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     if (provenance.properties?.[property] === undefined) continue;
+    if (superseded(property)) continue;
     const decision = decideCcReadbackOmittedRemoval(resourceType, property, provenance);
     if (decision.refused) {
       readbackOmitted.push(property);

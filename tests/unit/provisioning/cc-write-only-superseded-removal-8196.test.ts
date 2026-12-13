@@ -10,6 +10,9 @@
  * - Every group of `CC_WRITE_ONLY_ALTERNATIVES` × every ordered (removed,
  *   sibling) pair through the finder: superseded exactly when the sibling is
  *   sent and every other member is write-only; else the bare verdict.
+ * - The rollback keep (`replay-cc-removal-keep.ts`), the plan check's mirror:
+ *   a revert that re-sends an alternative keeps no superseded value, so it
+ *   never sends both definitions.
  * - The population: every name-derived alternative candidate of the committed
  *   snapshots (a write-only, updatable top-level property and a sibling
  *   sharing its stem) is classified, so a refresh adding one fails.
@@ -34,6 +37,10 @@ import {
 } from '../../../src/provisioning/cc-write-only-alternatives.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import { previewTypeAndServiceTokenRefusals } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import {
+  classifyCcRemovals,
+  keepRecordedCcRemovals,
+} from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -409,5 +416,53 @@ describe('the alternative population (#8196)', () => {
       if (new Set(all).size !== all.length) bad.push(`${type} (a property in two groups)`);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('the rollback keep judges a superseded revert as the plan check does (#8196)', () => {
+  const res = (props: Record<string, unknown>): ResourceState => ({ ...record(props) });
+  const keep = (restored: Record<string, unknown>, removedFrom: Record<string, unknown>) =>
+    classifyCcRemovals(API, restored, removedFrom, undefined, [], true).keep;
+
+  it('keeps nothing when the revert re-sends the alternative, either direction', () => {
+    expect(keep({ ...BASE, Body: BODY }, { ...BASE, BodyS3Location: LOCATION })).toEqual([]);
+    expect(keep({ ...BASE, BodyS3Location: LOCATION }, { ...BASE, Body: BODY })).toEqual([]);
+  });
+
+  it('still keeps a bare removal, and one beside an unchanged alternative', () => {
+    expect(keep(BASE, { ...BASE, Body: BODY })).toEqual(['Body']);
+    expect(
+      keep({ ...BASE, BodyS3Location: LOCATION }, { ...BASE, Body: BODY, BodyS3Location: LOCATION })
+    ).toEqual(['Body']);
+  });
+
+  it('restores one definition on a completed revert of the #5264 switch, warning nothing', () => {
+    const warn = vi.fn();
+    const out = keepRecordedCcRemovals({
+      logicalId: 'R',
+      resourceType: API,
+      restored: res({ ...BASE, Body: BODY }),
+      current: res({ ...BASE, BodyS3Location: LOCATION }),
+      warn,
+      viaCloudControl: true,
+    });
+    expect(out.properties).toEqual({ ...BASE, Body: BODY });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('agrees with the plan check on every alternative pair', () => {
+    const wrong: string[] = [];
+    for (const [type, groups] of CC_WRITE_ONLY_ALTERNATIVES) {
+      for (const group of groups) {
+        for (const removed of group) {
+          for (const sent of group.filter((m) => m !== removed)) {
+            const kept = classifyCcRemovals(type, { [sent]: 'n' }, { [removed]: 'v' }, undefined, [], true)
+              .keep.includes(removed);
+            if (kept !== refused(type, removed, sent)) wrong.push(`${type} -${removed} +${sent}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
   });
 });
