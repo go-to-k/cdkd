@@ -35,7 +35,7 @@ import { withCurrentResourceSecrets } from '../../../src/deployment/resource-sec
 import {
   isRefusedBeforeApplying,
   markRefusedBeforeApplying,
-  noteJournalSegmentWrite,
+  noteChildProgress,
 } from '../../../src/deployment/prior-attempt-scope.js';
 import {
   ambientCredentialConfig,
@@ -734,7 +734,7 @@ describe('NestedStackProvider', () => {
       expect(result.attributes).toEqual({ 'Outputs.BucketName': 'my-bucket-123' });
     });
 
-    it('go-to-k/cdkd#8256: a child that wrote no journal segment applied nothing its row can revert', async () => {
+    it('go-to-k/cdkd#8256: a child that threw before executing applied nothing its row can revert', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'cdkd-nested-stack-test-8256-'));
       const childTemplatePath = join(dir, 'child.nested.template.json');
       writeFileSync(
@@ -745,7 +745,7 @@ describe('NestedStackProvider', () => {
       const updateWith = async (thrown: Error, childWrites: boolean): Promise<unknown> => {
         vi.mocked(DeployEngine).mockImplementationOnce((() => ({
           deploy: vi.fn(async (childStackName: string) => {
-            if (childWrites) noteJournalSegmentWrite(childStackName);
+            if (childWrites) noteChildProgress(childStackName, 'executing');
             throw thrown;
           }),
         })) as never);
@@ -771,7 +771,7 @@ describe('NestedStackProvider', () => {
       const refused = await updateWith(decline, false);
       expect(refused).toBe(decline);
       expect(isRefusedBeforeApplying(asRow(refused), 'Child')).toBe(true);
-      // The child wrote a segment (it applied rows) before a grandchild refused:
+      // The child applied rows before a grandchild refused:
       // the row's revert replays it, even where the refusal inside is marked.
       const grandchild = new ProvisioningError(
         'Failed to update resource Child',

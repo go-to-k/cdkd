@@ -961,11 +961,19 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
       shape(tpl);
       // Run as a nested child: it throws before writing a journal segment.
       const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, tpl));
-      expect(outcome).toMatchObject({ wrote: false });
+      expect(outcome).toMatchObject({ leftNothing: true });
       expect('error' in outcome && outcome.error).toBeInstanceOf(Error);
       expect(provider['create']).not.toHaveBeenCalled();
     }
   );
+
+  it('go-to-k/cdkd#8256: a nested child that failed while executing resources may have applied', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    provider['create'].mockRejectedValue(new Error('create failed'));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: false });
+  });
 
   it('a rule reads a Number parameter as its raw spelling, not the coerced number (issue #7438)', async () => {
     const { engine, provider } = buildEngine({ creates: ['BucketB'] });

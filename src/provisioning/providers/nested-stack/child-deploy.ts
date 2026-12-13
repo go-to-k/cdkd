@@ -228,12 +228,12 @@ export async function runChildDeploy(
     childUnaddressed: undefined,
   };
 
-  // go-to-k/cdkd#8256: a child that threw before writing a journal segment
-  // applied nothing this row's revert could replay.
+  // go-to-k/cdkd#8256: whether the child left anything this row's revert
+  // could replay.
   const outcome = await withChildJournalProbe(childStackName, () =>
     withNestedStackContext(childCtx, () => childEngine.deploy(childStackName, childTemplate))
   );
-  if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.wrote);
+  if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
   const childResult = outcome.result;
   // Issue #1989: hand what the child left unaddressed to the parent engine,
   // which adds it to this run's counters -- the summary rows, `RunCounts`

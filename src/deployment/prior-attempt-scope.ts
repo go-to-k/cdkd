@@ -232,54 +232,74 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
   return error;
 }
 
-/** What a nested child's deploy wrote before it threw (go-to-k/cdkd#8256). */
+/** What a nested child's deploy did before it threw (go-to-k/cdkd#8256). */
 interface ChildJournalProbe {
   stackName: string;
-  wrote: boolean;
+  executing: boolean;
+  /** This run's journal segments written, less those its clean rollback popped. */
+  segments: number;
+  popped: boolean;
 }
 
 const childJournalProbe = new AsyncLocalStorage<ChildJournalProbe>();
 
 /**
- * go-to-k/cdkd#8256: run a nested child stack's deploy, noting whether it
- * attempted a rollback-journal segment of its own. A nested row's revert
- * replays only that segment, so a child that threw without writing one
- * applied nothing its row can revert, whatever it threw: a declined
- * `--require-approval` question, a parameter constraint, a plan refusal.
- * A grandchild's writes go to its own probe.
+ * go-to-k/cdkd#8256: run a nested child stack's deploy, answering, when it
+ * throws, whether it left nothing its parent row can revert. That row's revert
+ * replays only the child's journal segment for the run, so the answer is yes
+ * when the child threw before executing any resource (a declined
+ * `--require-approval` question, a parameter constraint, a plan refusal), or
+ * when its own clean rollback restored everything and popped its segment.
+ * Anything else (a failed final save, a force-quit) may have applied. A
+ * grandchild notes its own probe.
  */
 export async function withChildJournalProbe<T>(
   stackName: string,
   fn: () => Promise<T>
-): Promise<{ result: T } | { error: unknown; wrote: boolean }> {
-  const probe: ChildJournalProbe = { stackName, wrote: false };
+): Promise<{ result: T } | { error: unknown; leftNothing: boolean }> {
+  const probe: ChildJournalProbe = { stackName, executing: false, segments: 0, popped: false };
   try {
     return { result: await childJournalProbe.run(probe, fn) };
   } catch (error) {
-    return { error, wrote: probe.wrote };
+    const leftNothing = !probe.executing || (probe.popped && probe.segments <= 0);
+    return { error, leftNothing };
   }
 }
 
-/** Called by every journal segment write, before it is sent. */
-export function noteJournalSegmentWrite(stackName: string): void {
+/**
+ * Called where a deploy starts executing resources (`executing`), before each
+ * journal segment write (`written`), and after a clean rollback pops this
+ * attempt's segment (`popped`).
+ */
+export function noteChildProgress(
+  stackName: string,
+  event: 'executing' | 'written' | 'popped'
+): void {
   const probe = childJournalProbe.getStore();
-  if (probe?.stackName === stackName) probe.wrote = true;
+  if (probe?.stackName !== stackName) return;
+  if (event === 'popped') {
+    probe.popped = true;
+    probe.segments -= 1;
+    return;
+  }
+  probe.executing = true;
+  if (event === 'written') probe.segments += 1;
 }
 
 const STACK_BOUNDARY = Symbol.for('cdkd.nestedStackBoundary');
 
 /**
  * go-to-k/cdkd#8256: mark the error a nested child stack's deploy threw, as
- * its parent row's provider rethrows it, with whether the child wrote a
- * journal segment ({@link withChildJournalProbe}). {@link isRefusedBeforeApplying}
+ * its parent row's provider rethrows it, with whether the child left nothing
+ * that row can revert ({@link withChildJournalProbe}). {@link isRefusedBeforeApplying}
  * reads that verdict and nothing past this link: no mark inside the child, one
  * on a row whose logical id equals the parent row's (`overrideLogicalId`)
  * included, speaks for the parent row.
  */
-export function markStackBoundary<E>(error: E, childWroteJournal: boolean): E {
+export function markStackBoundary<E>(error: E, childLeftNothing: boolean): E {
   if (!(error instanceof Error) || !Object.isExtensible(error)) return error;
   Object.defineProperty(error, STACK_BOUNDARY, {
-    value: childWroteJournal ? 'applied' : 'refused',
+    value: childLeftNothing ? 'refused' : 'applied',
     enumerable: false,
     configurable: true,
     writable: false,
@@ -299,7 +319,9 @@ export function isRefusedBeforeApplying(error: unknown, logicalId: string): bool
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && current != null; depth++) {
     if (typeof current === 'object' || typeof current === 'function') {
-      // The child's error, whatever logical id it names: the verdict is the stack's.
+      // The child's error, whatever logical id it names: the verdict is the
+      // stack's. Only a nested row's provider call sets it, on what it rethrows
+      // for that row, and no row's error wraps another nested row's.
       const boundary = (current as Record<symbol, unknown>)[STACK_BOUNDARY];
       if (boundary !== undefined) return boundary === 'refused';
       const linkId = (current as { logicalId?: unknown }).logicalId;

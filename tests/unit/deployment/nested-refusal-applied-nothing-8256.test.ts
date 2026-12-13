@@ -6,14 +6,17 @@
  * journaled as a refusal that applied nothing, and `--revert-failed` must
  * plan nothing for it: its revert replays a child segment never written.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   isRefusedBeforeApplying,
   markRefusedBeforeApplying,
   markStackBoundary,
-  noteJournalSegmentWrite,
+  noteChildProgress,
   withChildJournalProbe,
 } from '../../../src/deployment/prior-attempt-scope.js';
+import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
+import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import type { RollbackDeps } from '../../../src/deployment/deploy-engine/rollback/deps.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
@@ -31,34 +34,35 @@ const rowError = (cause: unknown): ProvisioningError =>
 
 describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
   const thrown = () => new Error('the child failed');
-
-  it('a child that threw without writing a segment wrote nothing', async () => {
-    const outcome = await withChildJournalProbe(CHILD, async () => {
+  const run = (steps: Array<Parameters<typeof noteChildProgress>[1]>) =>
+    withChildJournalProbe(CHILD, async () => {
+      for (const step of steps) noteChildProgress(CHILD, step);
       throw thrown();
     });
-    expect(outcome).toMatchObject({ wrote: false });
+
+  it.each<[string, Array<Parameters<typeof noteChildProgress>[1]>, boolean]>([
+    ['threw before executing any resource', [], true],
+    ['threw while executing, nothing journaled (a failed final save)', ['executing'], false],
+    ['wrote a segment it kept (--no-rollback, a partial rollback)', ['executing', 'written'], false],
+    ['rolled itself back cleanly and popped its segment', ['executing', 'written', 'popped'], true],
+    ['popped its segment and kept a failed-only one', ['executing', 'written', 'popped', 'written'], false],
+    ['wrote two segments and popped one', ['executing', 'written', 'written', 'popped'], false],
+  ])('a child that %s: leftNothing is %s', async (_name, steps, leftNothing) => {
+    expect(await run(steps)).toMatchObject({ leftNothing });
   });
 
-  it('a child that wrote a segment of its own before it threw wrote one', async () => {
-    const outcome = await withChildJournalProbe(CHILD, async () => {
-      noteJournalSegmentWrite(CHILD);
-      throw thrown();
-    });
-    expect(outcome).toMatchObject({ wrote: true });
-  });
-
-  it("a grandchild's segment is its own probe's, not the child's", async () => {
-    const outcome = await withChildJournalProbe(CHILD, async () => {
-      const inner = await withChildJournalProbe(`${CHILD}~Grand`, async () => {
-        noteJournalSegmentWrite(`${CHILD}~Grand`);
+  it("a grandchild's progress is its own probe's, and another stack's is not the child's", async () => {
+    let inner: unknown;
+    const outer = await withChildJournalProbe(CHILD, async () => {
+      inner = await withChildJournalProbe(`${CHILD}~Grand`, async () => {
+        noteChildProgress(`${CHILD}~Grand`, 'executing');
         throw thrown();
       });
-      expect(inner).toMatchObject({ wrote: true });
-      // A write for another stack name (the parent's own) is not the child's either.
-      noteJournalSegmentWrite('Parent');
+      noteChildProgress('Parent', 'executing');
       throw thrown();
     });
-    expect(outcome).toMatchObject({ wrote: false });
+    expect(inner).toMatchObject({ leftNothing: false });
+    expect(outer).toMatchObject({ leftNothing: true });
   });
 
   it('the journal writer notes every segment it sends, and no empty one', async () => {
@@ -75,12 +79,57 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
       );
       throw thrown();
     });
-    expect(writing).toMatchObject({ wrote: true });
+    expect(writing).toMatchObject({ leftNothing: false });
     const empty = await withChildJournalProbe(CHILD, async () => {
       await writeRollbackJournalSegment(deps, CHILD, [], [], 'no-rollback-failure', false);
       throw thrown();
     });
-    expect(empty).toMatchObject({ wrote: false });
+    expect(empty).toMatchObject({ leftNothing: true });
+  });
+
+  it("a clean rollback's settle notes the segment it popped, and not one it failed to pop", async () => {
+    const depsPopping = (pop: () => Promise<void>) =>
+      ({
+        stateBackend: { popRollbackJournalSegment: vi.fn(pop) },
+        stackRegion: 'us-east-1',
+        logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() },
+      }) as unknown as RollbackDeps;
+    const settled = (deps: RollbackDeps) =>
+      withChildJournalProbe(CHILD, async () => {
+        noteChildProgress(CHILD, 'executing');
+        noteChildProgress(CHILD, 'written');
+        await settleJournalAfterCleanRollback(deps, CHILD, [], false);
+        throw thrown();
+      });
+    expect(await settled(depsPopping(async () => undefined))).toMatchObject({ leftNothing: true });
+    expect(
+      await settled(
+        depsPopping(async () => {
+          throw new Error('S3 down');
+        })
+      )
+    ).toMatchObject({ leftNothing: false });
+  });
+
+  it('a deploy notes its resource execution before anything it runs can throw', async () => {
+    const engine = new Proxy({} as DeployEngine, {
+      get() {
+        throw new Error('engine read');
+      },
+    });
+    const outcome = await withChildJournalProbe(CHILD, async () => {
+      await (executeDeployment as (...a: unknown[]) => Promise<unknown>)(
+        engine,
+        { Resources: {} },
+        { resources: {} },
+        new Map(),
+        {},
+        [],
+        CHILD,
+        { Resources: {} }
+      );
+    });
+    expect(outcome).toMatchObject({ leftNothing: false });
   });
 
   it('passes a result through', async () => {
@@ -109,9 +158,9 @@ describe("the child stack boundary decides the parent row's verdict (go-to-k/cdk
     ['a non-Error-like cause chain end', () => new Error('wrapped', { cause: 'text' })],
   ];
   for (const [shape, make] of SHAPES) {
-    it(`${shape}: refused when the child wrote no segment, applied when it wrote one`, () => {
-      expect(isRefusedBeforeApplying(rowError(markStackBoundary(make(), false)), ROW)).toBe(true);
-      expect(isRefusedBeforeApplying(rowError(markStackBoundary(make(), true)), ROW)).toBe(false);
+    it(`${shape}: refused when the child left nothing to revert, applied otherwise`, () => {
+      expect(isRefusedBeforeApplying(rowError(markStackBoundary(make(), true)), ROW)).toBe(true);
+      expect(isRefusedBeforeApplying(rowError(markStackBoundary(make(), false)), ROW)).toBe(false);
     });
   }
 });
