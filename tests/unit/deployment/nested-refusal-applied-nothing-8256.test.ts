@@ -14,8 +14,14 @@ import {
 import {
   isRefusedBeforeApplying,
   markRefusedBeforeApplying,
+  markStackBoundary,
   refusingBeforeApplying,
 } from '../../../src/deployment/prior-attempt-scope.js';
+import { evaluateDeployConditions } from '../../../src/deployment/deploy-engine/deploy-flow/conditions.js';
+import { resolveDeployParameters } from '../../../src/deployment/deploy-engine/deploy-flow/parameters.js';
+import { validateAndBuildGraph } from '../../../src/deployment/deploy-engine/deploy-flow/validate.js';
+import { refuseUnsafePlan } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
+import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
@@ -136,6 +142,77 @@ describe('every refusal of a nested child question reads as applied-nothing on t
     );
     expect(isRefusedBeforeApplying(rowError(childRowError), ROW)).toBe(false);
   });
+
+  it('the child stack boundary speaks only for a refusal of the child stack itself', () => {
+    const decline = () => markRefusedBeforeApplying(new DeploymentNotApprovedError('not approved'));
+    // The child's own refusal, as the nested-stack provider rethrows it.
+    expect(isRefusedBeforeApplying(rowError(markStackBoundary(decline())), ROW)).toBe(true);
+    // A grandchild row sharing the parent row's logical id (`overrideLogicalId`):
+    // the child applied rows before its grandchild refused, so the row reverts.
+    const sameIdGrandchild = new ProvisioningError(
+      `Failed to update resource ${ROW}`,
+      NESTED,
+      ROW,
+      undefined,
+      decline()
+    );
+    expect(isRefusedBeforeApplying(rowError(markStackBoundary(sameIdGrandchild)), ROW)).toBe(false);
+    // ...and a child row's own refused-marked error (same id) does not either.
+    const markedRow = markRefusedBeforeApplying(
+      new ProvisioningError(`${ROW} was not invoked`, 'Custom::X', ROW)
+    );
+    expect(isRefusedBeforeApplying(rowError(markStackBoundary(markedRow)), ROW)).toBe(false);
+  });
+});
+
+/** An engine whose first read throws, as a refusal inside the step would. */
+const refusingEngine = (): DeployEngine =>
+  new Proxy({} as DeployEngine, {
+    get() {
+      throw new Error('refused inside the step');
+    },
+  });
+
+describe('every pre-execution step a nested child runs marks its refusal (go-to-k/cdkd#8256)', () => {
+  const STEPS: Array<[string, () => Promise<unknown>]> = [
+    ['resolveDeployParameters', () => resolveDeployParameters(refusingEngine(), { Resources: {} })],
+    [
+      'evaluateDeployConditions',
+      () =>
+        evaluateDeployConditions(refusingEngine(), {
+          stackName: 'S',
+          template: { Resources: {} },
+          currentState: { resources: {} } as unknown as StackState,
+          parameterValues: {},
+        }),
+    ],
+    [
+      'validateAndBuildGraph',
+      () =>
+        validateAndBuildGraph(refusingEngine(), {
+          currentState: { resources: {} } as unknown as StackState,
+          effectiveTemplate: { Resources: {} },
+        }),
+    ],
+    [
+      'refuseUnsafePlan',
+      () =>
+        refuseUnsafePlan(
+          refusingEngine(),
+          {} as unknown as Parameters<typeof refuseUnsafePlan>[1]
+        ),
+    ],
+  ];
+  for (const [name, step] of STEPS) {
+    it(name, async () => {
+      const error = await step().then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(isRefusedBeforeApplying(rowError(markStackBoundary(error)), ROW)).toBe(true);
+    });
+  }
 });
 
 describe('refusingBeforeApplying', () => {

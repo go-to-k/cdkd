@@ -14,6 +14,7 @@ import {
   deployConditionInputs,
   parentSuppliedValues,
 } from '../../condition-verdicts.js';
+import { refusingBeforeApplying } from '../../prior-attempt-scope.js';
 import { buildResolverContext } from '../resolver-context.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
@@ -23,7 +24,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
  * Step 2.6 of a deploy: the condition values, and the verdicts the final save
  * records for `cdkd diff` (moved from `deploy-flow.ts`).
  */
-export async function evaluateDeployConditions(
+async function evaluateDeployConditionsChecked(
   engine: DeployEngine,
   {
     stackName,
@@ -108,4 +109,11 @@ export async function evaluateDeployConditions(
     );
   }
   return { conditions, conditionVerdicts };
+}
+
+/** {@link evaluateDeployConditionsChecked}; it writes nothing, so its refusals (parameter constraints, `Rules`, no-value outputs) change nothing (go-to-k/cdkd#8256). */
+export async function evaluateDeployConditions(
+  ...args: Parameters<typeof evaluateDeployConditionsChecked>
+): ReturnType<typeof evaluateDeployConditionsChecked> {
+  return refusingBeforeApplying(evaluateDeployConditionsChecked)(...args);
 }

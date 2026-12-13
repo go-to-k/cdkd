@@ -195,7 +195,11 @@ async function askDeploymentApproval(args: {
 }
 
 /** {@link askDeploymentApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export const requireDeploymentApproval = refusingBeforeApplying(askDeploymentApproval);
+export async function requireDeploymentApproval(
+  ...args: Parameters<typeof askDeploymentApproval>
+): ReturnType<typeof askDeploymentApproval> {
+  return refusingBeforeApplying(askDeploymentApproval)(...args);
+}
 
 /**
  * go-to-k/cdkd#4705: hand a plan that may destroy something to
@@ -351,7 +355,11 @@ async function askOldCopiesApproval(args: {
 }
 
 /** {@link askOldCopiesApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export const requireOldCopiesApproval = refusingBeforeApplying(askOldCopiesApproval);
+export async function requireOldCopiesApproval(
+  ...args: Parameters<typeof askOldCopiesApproval>
+): ReturnType<typeof askOldCopiesApproval> {
+  return refusingBeforeApplying(askOldCopiesApproval)(...args);
+}
 
 /**
  * `--require-approval=any-change` for a deploy with no resource change whose
@@ -391,7 +399,11 @@ async function askOutputsOnlyApproval(args: {
 }
 
 /** {@link askOutputsOnlyApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export const requireOutputsOnlyApproval = refusingBeforeApplying(askOutputsOnlyApproval);
+export async function requireOutputsOnlyApproval(
+  ...args: Parameters<typeof askOutputsOnlyApproval>
+): ReturnType<typeof askOutputsOnlyApproval> {
+  return refusingBeforeApplying(askOutputsOnlyApproval)(...args);
+}
 
 /**
  * An UPDATE whose every property change is a `NoEcho` promotion and that

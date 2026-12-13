@@ -234,13 +234,13 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
 
 /**
  * go-to-k/cdkd#8256: `fn` with every error it throws marked
- * {@link markRefusedBeforeApplying}. Only for a step that changes nothing in
- * AWS before it can throw: a deploy's plan refusals and its approval
- * question. A nested child runs them inside its parent row's provider call,
+ * {@link markRefusedBeforeApplying}. Only for a step that changes no resource
+ * before it can throw: a deploy's parameter, condition, validation and plan
+ * refusals and its approval question. A nested child runs them inside its parent row's provider call,
  * and an unmarked refusal journaled that row as a failed op whose revert
  * needs a child segment the refusal never wrote. A grandchild's refusal
- * reaches the row through the child's own row error, whose logical id stops
- * {@link isRefusedBeforeApplying}'s walk, so it never marks the row above.
+ * reaches the row only through the child's error, which the nested-stack
+ * provider marks {@link markStackBoundary}, so it never marks the row above.
  */
 export function refusingBeforeApplying<A extends unknown[], R>(
   fn: (...args: A) => Promise<R>
@@ -254,12 +254,34 @@ export function refusingBeforeApplying<A extends unknown[], R>(
   };
 }
 
+const STACK_BOUNDARY = Symbol.for('cdkd.nestedStackBoundary');
+
+/**
+ * go-to-k/cdkd#8256: mark the error a nested child stack's deploy threw, as
+ * its parent row's provider rethrows it. {@link isRefusedBeforeApplying} reads
+ * no further than this link: only a refusal of the child STACK itself (one
+ * naming no logical id) speaks for the row, never one of the child's rows,
+ * whose logical id can equal the parent row's (`overrideLogicalId`).
+ */
+export function markStackBoundary<E>(error: E): E {
+  if (!(error instanceof Error) || !Object.isExtensible(error)) return error;
+  Object.defineProperty(error, STACK_BOUNDARY, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+    writable: false,
+  });
+  return error;
+}
+
 /**
  * True when the error, or a link of its bounded `.cause` chain, is marked —
  * walking only links that belong to `logicalId`. The walk stops at the first
  * link naming ANOTHER logical id (a nested stack's child resource, wrapped by
  * the parent `AWS::CloudFormation::Stack` row's error): a child's refusal says
- * nothing about the parent row's own attempted properties.
+ * nothing about the parent row's own attempted properties. It also stops at a
+ * {@link markStackBoundary} link, which counts only as a refusal of the child
+ * stack itself.
  */
 export function isRefusedBeforeApplying(error: unknown, logicalId: string): boolean {
   let current: unknown = error;
@@ -267,7 +289,11 @@ export function isRefusedBeforeApplying(error: unknown, logicalId: string): bool
     if (typeof current === 'object' || typeof current === 'function') {
       const linkId = (current as { logicalId?: unknown }).logicalId;
       if (typeof linkId === 'string' && linkId !== logicalId) return false;
-      if ((current as Record<symbol, unknown>)[REFUSED_BEFORE_APPLYING] === true) return true;
+      const refused = (current as Record<symbol, unknown>)[REFUSED_BEFORE_APPLYING] === true;
+      if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] === true) {
+        return refused && typeof linkId !== 'string';
+      }
+      if (refused) return true;
     }
     current = (current as { cause?: unknown }).cause;
   }

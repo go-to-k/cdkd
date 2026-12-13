@@ -33,7 +33,14 @@ import {
   bindingSkippedOutputs,
 } from '../../../src/analyzer/skipped-outputs.js';
 import { resolveTemplateOutputs, computeOutputsDiff } from '../../../src/analyzer/outputs-diff.js';
-import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
+import {
+  IntrinsicResolutionRefusalError,
+  ProvisioningError,
+} from '../../../src/utils/error-handler.js';
+import {
+  isRefusedBeforeApplying,
+  markStackBoundary,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import {
   isMarkedNonRetryable,
   isRecreateRetryableError,
@@ -944,6 +951,37 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
     expect(provider['create']).not.toHaveBeenCalled();
     expect(stateBackend.saveState).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a parameter outside its AllowedValues', (tpl: CloudFormationTemplate) => {
+      tpl.Parameters = { Env: { Type: 'String', Default: 'prod', AllowedValues: ['dev'] } };
+    }],
+    ['a failed Rules assertion', (tpl: CloudFormationTemplate) => {
+      tpl.Rules = { Guard: { Assertions: [{ Assert: { 'Fn::Equals': ['a', 'b'] } }] } };
+    }],
+  ])(
+    'go-to-k/cdkd#8256: %s, refused by a nested child, reads as applied-nothing on its parent row',
+    async (_name, shape) => {
+      const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+      const tpl = template();
+      shape(tpl);
+      const refusal = await engine.deploy(stackName, tpl).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(refusal).toBeInstanceOf(Error);
+      expect(provider['create']).not.toHaveBeenCalled();
+      // As the nested-stack provider rethrows it, wrapped by the parent's row.
+      const row = new ProvisioningError(
+        'Failed to update resource Child',
+        'AWS::CloudFormation::Stack',
+        'Child',
+        undefined,
+        markStackBoundary(refusal as Error)
+      );
+      expect(isRefusedBeforeApplying(row, 'Child')).toBe(true);
+    }
+  );
 
   it('a rule reads a Number parameter as its raw spelling, not the coerced number (issue #7438)', async () => {
     const { engine, provider } = buildEngine({ creates: ['BucketB'] });

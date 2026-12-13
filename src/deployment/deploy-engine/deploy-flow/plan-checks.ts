@@ -379,10 +379,14 @@ async function refuseUnsafePlanChecks(
 }
 
 /**
- * {@link refuseUnsafePlanChecks}. It reads state and AWS and writes nothing, so
- * its refusals change nothing (go-to-k/cdkd#8256).
+ * {@link refuseUnsafePlanChecks}. It changes no resource (at most it repairs the
+ * exports index), so its refusals change nothing (go-to-k/cdkd#8256).
  */
-export const refuseUnsafePlan = refusingBeforeApplying(refuseUnsafePlanChecks);
+export async function refuseUnsafePlan(
+  ...args: Parameters<typeof refuseUnsafePlanChecks>
+): ReturnType<typeof refuseUnsafePlanChecks> {
+  return refusingBeforeApplying(refuseUnsafePlanChecks)(...args);
+}
 
 /**
  * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)

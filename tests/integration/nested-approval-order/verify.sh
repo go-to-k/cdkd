@@ -14,6 +14,7 @@
 #      plan reads it) and the role policy is unchanged;
 #      2b. `cdkd rollback --revert-failed` reverts `Input` and skips the
 #      nested row, which changed nothing (#8256);
+#      2c. a NEW nested stack refuses the same way: no journal, no advice;
 #   3. the same with the automatic rollback: `Marker` is still untouched, no
 #      revert is advised, and `--revert-failed` has nothing to fail on;
 #   4. `--yes` deploys v2: `Marker`, `Input` and the policy all move;
@@ -192,6 +193,20 @@ if grep -qF -- "its revert will FAIL" "${LOG}"; then
   exit 1
 fi
 expect_param "${INPUT}" input-v1
+expect_param "${MARKER}" marker-v1
+
+echo "==> Phase 2c: a NEW nested stack refuses: nothing is journaled or advised (#8256)"
+CDKD_TEST_UPDATE=extra run_cdkd deploy "${STACK}" --require-approval=broadening
+expect_rc 1 "a new nested stack refused"
+expect_log "${STACK}~Extra"
+expect_log "${REFUSAL}"
+if grep -qF -- "--revert-failed" "${LOG}" || grep -qF -- "delete it manually" "${LOG}"; then
+  echo "FAIL: a refused new nested stack is pointed at a revert or a manual delete (#8256)" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+assert_gone "a refused new nested stack left a rollback journal (#8256)" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
 expect_param "${MARKER}" marker-v1
 
 echo "==> Phase 3: the same with the automatic rollback"
