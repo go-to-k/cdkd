@@ -66,6 +66,8 @@ AWS::CloudFormation::Stack RoleARN
 AWS::CloudFormation::TypeActivation ExecutionRoleArn LoggingConfig.LogRoleArn
 # ACCOUNT-LEVEL: (not attempted): FederationRoleArn path enables Lake Formation/Glue federation
 AWS::CloudTrail::EventDataStore FederationRoleArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::CloudWatch::DomainAccessGrantForOrganization Principal.PrincipalId
 # ACCOUNT-LEVEL: (not attempted): organization management account domain
 AWS::CloudWatch::DomainForOrganization DomainAccessRoleArn
 # EXTERNAL: (not attempted): needs a dataset/agent target
@@ -353,6 +355,8 @@ AWS::SecurityLake::DataLake MetaStoreManagerRoleArn ReplicationConfiguration.Rol
 AWS::SecurityLake::Subscriber SubscriberRoleArn
 # ACCOUNT-LEVEL: requires Security Lake data lake + subscriber
 AWS::SecurityLake::SubscriberNotification NotificationConfiguration.HttpsNotificationConfiguration.TargetRoleArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::ServiceCatalog::PortfolioPrincipalAssociation PrincipalARN
 # ACCOUNT-LEVEL: account-wide DRT access grant (needs Shield Advanced subscription)
 AWS::Shield::DRTAccess RoleArn
 # #8241, reached through the spec: a principal documented as possibly an IAM role

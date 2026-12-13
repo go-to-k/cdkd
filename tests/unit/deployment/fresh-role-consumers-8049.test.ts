@@ -40,7 +40,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const REGISTRY = resolve(REPO, 'tests/fixtures/cfn-registry-scalar-types.json');
 const BASELINE_FILE = 'scripts/fresh-role-consumer-unmeasured-baseline.txt';
-const BASELINE_CEILING = 184;
+const BASELINE_CEILING = 186;
 
 interface MeasuredConsumer {
   readonly type: string;
@@ -596,7 +596,7 @@ function isOwnName(type: string, key: string): boolean {
  * {@link NOT_A_ROLE} path.
  */
 const ROLE_REF = /^AWS::IAM::(Role|InstanceProfile)$/;
-const PRINCIPAL_KEY = /principals?(arns?)?$/i;
+const PRINCIPAL_KEY = /principals?(arns?|ids?)?$/i;
 const ROLE_DOC = new RegExp(
   String.raw`^\W*(specifies |identifies |contains |provides )?` +
     String.raw`(the |an? |one or more |a list of |list of |array of )?` +
@@ -663,7 +663,7 @@ function specRolePaths(spec: SpecDb): Map<string, string[]> {
             ROLE_DOC.test(prop.documentation ?? ''));
         // A principal the documentation says may be an IAM role: a resource
         // policy or grant naming a role (EKS `PrincipalArn`, Lambda `Principal`).
-        const principal = PRINCIPAL_KEY.test(key) && /\bIAM roles?\b/i.test(prop.documentation ?? '');
+        const principal = PRINCIPAL_KEY.test(key) && /\bIAM\b[^.]*\broles?\b/i.test(prop.documentation ?? '');
         const named = principal || namesRole(type, key, parentKey, prefix === '');
         const leaf = (t: SpecType, path: string): void => {
           if ('element' in t) leaf(t.element, `${path}${t.type === 'array' ? '[]' : '{}'}`);
@@ -798,6 +798,9 @@ describe('fresh-role consumer ledger (#8049)', () => {
     expect(population.get('AWS::AppConfig::Extension')).toBe('Actions{}[].RoleArn');
     // A principal documented as possibly an IAM role.
     expect(population.get('AWS::EKS::AccessEntry')).toContain('PrincipalArn');
+    // An `Id` principal key, and a doc naming roles among other IAM principals.
+    expect(population.get('AWS::CloudWatch::DomainAccessGrantForOrganization')).toBe('Principal.PrincipalId');
+    expect(population.get('AWS::ServiceCatalog::PortfolioPrincipalAssociation')).toBe('PrincipalARN');
     // A type cdkd refuses as non-provisionable creates nothing.
     expect(specPaths.get('AWS::MediaLive::Channel')).toContain('RoleArn');
     expect(population.has('AWS::MediaLive::Channel')).toBe(false);
