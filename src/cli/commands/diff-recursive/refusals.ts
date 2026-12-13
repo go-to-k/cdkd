@@ -481,7 +481,7 @@ export function previewTypeAndServiceTokenRefusals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   maskForLog: MaskerFn,
-  /** The deploy's route decision; without it no write-only row is previewed. */
+  /** Without the deploy's route decision, skip route-specific refusals. */
   createRouteOf?: CreateRouteOf,
   /** Where each row's `Condition` is read, and whether this diff settled it (#8100). */
   scope?: ConditionScope
@@ -497,10 +497,22 @@ export function previewTypeAndServiceTokenRefusals(
       (refusal) => [refusal.logicalId, serviceTokenBlockingReason(refusal, maskForLog)] as const
     )
   );
+  const routesToCloudControl = (
+    _logicalId: string,
+    change: ResourceChange,
+    record: ResourceState
+  ): boolean =>
+    createRouteOf !== undefined &&
+    createRouteOf({
+      resourceType: change.resourceType,
+      properties: change.desiredProperties ?? {},
+      previousProperties: record.properties,
+      provisionedBy: record.provisionedBy,
+    }).provisionedBy !== 'sdk';
   // go-to-k/cdkd#8037: the deploy's plan-time refusal of a Cloud Control
   // removal AWS cannot apply. No flag lifts it, so it blocks.
   refused.push(
-    ...findCcTopLevelRemovalRefusals({ changes, stateResources }).map(
+    ...findCcTopLevelRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
       (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
     )
   );
@@ -513,17 +525,6 @@ export function previewTypeAndServiceTokenRefusals(
   // The in-place update's route, the record's sticky `provisionedBy` included.
   const resentWarnings: string[] = [];
   if (createRouteOf !== undefined) {
-    const routesToCloudControl = (
-      _logicalId: string,
-      change: ResourceChange,
-      record: ResourceState
-    ): boolean =>
-      createRouteOf({
-        resourceType: change.resourceType,
-        properties: change.desiredProperties ?? {},
-        previousProperties: record.properties,
-        provisionedBy: record.provisionedBy,
-      }).provisionedBy !== 'sdk';
     refused.push(
       ...findCcWriteOnlyRemovalRefusals({
         changes,

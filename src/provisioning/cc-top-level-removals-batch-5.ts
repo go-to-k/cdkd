@@ -2,7 +2,10 @@
  * #8040 batch 5, us-east-1. Each property was removed separately through
  * cdkd and a CloudFormation change set, with before/after service reads.
  * Batch::JobDefinition stays with its other measurements in batch 2.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-5 (dated in scripts/cfn-verdicts.ts)
  */
+import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_5 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -17,11 +20,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   ['AWS::DataBrew::Recipe', { Description: RESET, Tags: RESET }],
   ['AWS::EventSchemas::Registry', { Description: KEPT, Tags: RESET }],
   ['AWS::ImageBuilder::Component', { Tags: RESET }],
-  ['AWS::ImageBuilder::DistributionConfiguration', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::ImageBuilder::DistributionConfiguration',
+    { Distributions: requiredInBatch8('Distributions'), Description: RESET, Tags: RESET },
+  ],
   ['AWS::NetworkFirewall::FirewallPolicy', { Description: RESET, Tags: RESET }],
-  ['AWS::NetworkFirewall::RuleGroup', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::NetworkFirewall::RuleGroup',
+    { SummaryConfiguration: RESET, Description: RESET, Tags: RESET },
+  ],
   ['AWS::Route53Resolver::FirewallDomainList', { Tags: RESET }],
-  ['AWS::Route53Resolver::FirewallRuleGroup', { Tags: RESET }],
+  ['AWS::Route53Resolver::FirewallRuleGroup', { FirewallRules: RESET, Tags: RESET }],
   ['AWS::SageMaker::Action', { Description: KEPT, Properties: RESET, Status: KEPT, Tags: RESET }],
   // Batch 7 added Code Editor and JupyterLab.
   [
@@ -54,10 +63,40 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::WAFv2::IPSet', { Description: RESET, Tags: RESET }],
-  ['AWS::WAFv2::RegexPatternSet', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::WAFv2::IPSet',
+    {
+      Addresses: requiredInBatch8('Addresses'),
+      IPAddressVersion: {
+        ...KEPT,
+        schemaRequired: true,
+        omitRemoval: 'Cloud Control model validation rejects removing a required key',
+      },
+      Description: RESET,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::WAFv2::RegexPatternSet',
+    {
+      RegularExpressionList: requiredInBatch8('RegularExpressionList'),
+      Description: RESET,
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::WAFv2::RuleGroup',
-    { CustomResponseBodies: RESET, Description: RESET, Rules: RESET, Tags: RESET },
+    {
+      Capacity: {
+        ...KEPT,
+        schemaRequired: true,
+        omitRemoval: 'Cloud Control model validation rejects removing a required key',
+      },
+      VisibilityConfig: requiredInBatch8('VisibilityConfig'),
+      CustomResponseBodies: RESET,
+      Description: RESET,
+      Rules: RESET,
+      Tags: RESET,
+    },
   ],
 ];

@@ -37,6 +37,17 @@ const table = measuredTable([
 ]);
 
 describe('ccKeptRemovalKeysToOmit (#8169)', () => {
+  it.each([
+    ['AWS::WAFv2::IPSet', 'IPAddressVersion', 'IPV6'],
+    ['AWS::WAFv2::RuleGroup', 'Capacity', 17],
+  ] as const)('keeps %s.%s while still updating the description (#8040)', (type, key, value) => {
+    const previous = { [key]: value, Description: 'before' };
+    const desired = { Description: 'after' };
+    expect([...ccKeptRemovalKeysToOmit(type, desired, previous)]).toEqual([key]);
+    expect([...ccKeptRemovalKeysToOmit(type, { ...desired, [key]: value }, previous)]).toEqual([]);
+    expect([...ccKeptRemovalKeysToOmit(type, {}, previous)]).toEqual([key]);
+  });
+
   it('omits only removed SegmentDefinition settings that CloudFormation keeps (#8242)', () => {
     const type = 'AWS::CustomerProfiles::SegmentDefinition';
     const previous = {

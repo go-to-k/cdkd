@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
  */
+import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -180,7 +181,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   ['AWS::EntityResolution::SchemaMapping', { Description: KEPT, Tags: RESET }],
   [
     'AWS::GameLift::MatchmakingConfiguration',
-    { AcceptanceTimeoutSeconds: KEPT, CustomEventData: KEPT, Description: KEPT, Tags: RESET },
+    {
+      AdditionalPlayerCount: KEPT,
+      BackfillMode: KEPT,
+      FlexMatchMode: KEPT,
+      GameProperties: KEPT,
+      AcceptanceTimeoutSeconds: KEPT,
+      CustomEventData: KEPT,
+      Description: KEPT,
+      Tags: RESET,
+    },
   ],
   ['AWS::GreengrassV2::ComponentVersion', { Tags: RESET }],
   ['AWS::IoTSiteWise::Gateway', { GatewayCapabilitySummaries: KEPT, Tags: RESET }],
@@ -235,6 +245,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::NetworkManager::Device',
     {
+      AWSLocation: KEPT,
       Description: KEPT,
       Location: KEPT,
       Model: KEPT,
@@ -246,7 +257,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     },
   ],
   ['AWS::NetworkManager::GlobalNetwork', { Description: KEPT, Tags: RESET }],
-  ['AWS::NetworkManager::Link', { Description: KEPT, Provider: KEPT, Tags: RESET, Type: KEPT }],
+  [
+    'AWS::NetworkManager::Link',
+    {
+      Bandwidth: requiredInBatch8('Bandwidth'),
+      Description: KEPT,
+      Provider: KEPT,
+      Tags: RESET,
+      Type: KEPT,
+    },
+  ],
   ['AWS::NetworkManager::Site', { Description: KEPT, Location: KEPT, Tags: RESET }],
   [
     'AWS::Omics::RunGroup',

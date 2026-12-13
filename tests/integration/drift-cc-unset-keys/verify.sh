@@ -143,21 +143,20 @@ for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "Wg:${WG_LISTE
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8224)"; exit 1; }
 done
 
-echo "[verify] step 7: cdkd drift --revert removes the workgroup description, refuses the bucket and topic"
+echo "[verify] step 7: revert the workgroup description and topic display name, refuse the bucket"
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 grep -qF "⊘ CcBucket (AWS::S3::Bucket): NOT reverted — VersioningConfiguration was not set when cdkd recorded this resource" "${LOG}" \
   || { echo "[verify] FAIL: no unset-key refusal for CcBucket"; exit 1; }
-grep -qF "⊘ CcTopic (AWS::SNS::Topic): NOT reverted — DisplayName was not set when cdkd recorded this resource" "${LOG}" \
-  || { echo "[verify] FAIL: no unset-key refusal for CcTopic"; exit 1; }
+grep -qF "provider.update on CcTopic" "${LOG}" || { echo "[verify] FAIL: the topic was not reverted"; exit 1; }
 grep -qF "provider.update on Wg" "${LOG}" || { echo "[verify] FAIL: the workgroup was not reverted"; exit 1; }
-if grep -qE "provider.update on (CcBucket|CcTopic)" "${LOG}"; then
+if grep -qF "provider.update on CcBucket" "${LOG}"; then
   echo "[verify] FAIL: the plan announced an update for a refused resource"
   exit 1
 fi
 LIVE_VERSIONING="$(aws s3api get-bucket-versioning --bucket "${BUCKET}" --region "${REGION}" --query Status --output text)"
 [ "${LIVE_VERSIONING}" = "Enabled" ] || { echo "[verify] FAIL: bucket versioning changed (${LIVE_VERSIONING}); nothing should have been sent"; exit 1; }
 LIVE_DISPLAY="$(aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}" --query Attributes.DisplayName --output text)"
-[ "${LIVE_DISPLAY}" = "oob" ] || { echo "[verify] FAIL: topic DisplayName changed (${LIVE_DISPLAY}); nothing should have been sent"; exit 1; }
+[ -z "${LIVE_DISPLAY}" ] || { echo "[verify] FAIL: topic DisplayName was not reset (${LIVE_DISPLAY})"; exit 1; }
 LIVE_DESC="$(aws athena get-work-group --work-group "${WORKGROUP}" --region "${REGION}" --query 'WorkGroup.Description' --output text)"
 case "${LIVE_DESC}" in
   ""|None) ;;
@@ -165,6 +164,9 @@ case "${LIVE_DESC}" in
 esac
 
 echo "[verify] step 8: cdkd drift --accept records the bucket and topic values; drift is clean"
+aws sns set-topic-attributes --topic-arn "${TOPIC}" --attribute-name DisplayName --attribute-value accepted --region "${REGION}" </dev/null
+expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+grep -qF "DisplayName" "${LOG}" || { echo "[verify] FAIL: second topic drift missing"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 

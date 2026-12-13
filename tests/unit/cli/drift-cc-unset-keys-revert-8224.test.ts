@@ -132,6 +132,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
 const TOPIC = 'AWS::SNS::Topic';
+const EXPERIMENT = 'AWS::SageMaker::Experiment';
 const WORKGROUP = 'AWS::Athena::WorkGroup';
 
 function stack(
@@ -183,6 +184,17 @@ async function runDrift(flags: string[]): Promise<void> {
 }
 
 const REFUSAL = 'DisplayName was not set when cdkd recorded this resource';
+
+// The two DisplayName removals have opposite measured verdicts (#8040).
+function keptDisplayName(alsoDrifted = false): void {
+  const observed = { ExperimentName: 'e', ...(alsoDrifted && { Description: 'old' }) };
+  mockGetState.mockResolvedValue(stack(EXPERIMENT, observed, ['DisplayName']));
+  mockCachedCreateOnly.mockReturnValue(Promise.resolve([['ExperimentName']]));
+  mockLiveCreateOnly.mockResolvedValue([['ExperimentName']]);
+  provider.readCurrentState.mockResolvedValue({
+    ...observed, DisplayName: 'oob', ...(alsoDrifted && { Description: 'new' }),
+  });
+}
 
 describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
   beforeEach(() => {
@@ -255,10 +267,19 @@ describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
+  it('--revert sends the measured SNS DisplayName reset (#8040)', async () => {
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).not.toHaveProperty('DisplayName');
+    expect(previous).toHaveProperty('DisplayName', 'oob');
+  });
+
   it('--revert refuses the resource with no measured reset: no update, exit 2', async () => {
+    keptDisplayName();
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
-    expect(stdout).toContain(`  ⊘ R (${TOPIC}): NOT reverted — ${REFUSAL}`);
+    expect(stdout).toContain(`  ⊘ R (${EXPERIMENT}): NOT reverted — ${REFUSAL}`);
     expect(stdout).not.toContain('→ provider.update on R');
     const warn = logLines.find((l) => l.startsWith('warn') && l.includes('⊘ TestStack/R'));
     expect(warn).toContain(REFUSAL);
@@ -280,17 +301,10 @@ describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
   });
 
   it('--revert refuses the WHOLE resource: an ordinary drifted key beside it is not sent', async () => {
-    mockGetState.mockResolvedValue(
-      stack(TOPIC, { TopicName: 't', KmsMasterKeyId: 'alias/a' }, ['DisplayName'])
-    );
-    provider.readCurrentState.mockResolvedValue({
-      TopicName: 't',
-      KmsMasterKeyId: 'alias/b',
-      DisplayName: 'oob',
-    });
+    keptDisplayName(true);
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
-    expect(stdout).toContain(`  ⊘ R (${TOPIC}): NOT reverted — ${REFUSAL}`);
+    expect(stdout).toContain(`  ⊘ R (${EXPERIMENT}): NOT reverted — ${REFUSAL}`);
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
@@ -309,23 +323,17 @@ describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
   });
 
   it('prints the refusal in a --dry-run plan and sends nothing', async () => {
+    keptDisplayName();
     await runDrift(['--revert', '--dry-run']);
     expect(provider.update).not.toHaveBeenCalled();
-    expect(stdout).toContain(`  ⊘ R (${TOPIC}): NOT reverted — ${REFUSAL}`);
+    expect(stdout).toContain(`  ⊘ R (${EXPERIMENT}): NOT reverted — ${REFUSAL}`);
   });
 
   // End to end only: detection already reads no list off the route, so the
   // split is empty here whatever `runRevert`'s own route gate does.
   it('never refuses off the Cloud Control route (a stale list on an SDK record)', async () => {
     route.provisionedBy = 'sdk';
-    mockGetState.mockResolvedValue(
-      stack(TOPIC, { TopicName: 't', KmsMasterKeyId: 'alias/a' }, ['DisplayName'])
-    );
-    provider.readCurrentState.mockResolvedValue({
-      TopicName: 't',
-      KmsMasterKeyId: 'alias/b',
-      DisplayName: 'oob',
-    });
+    keptDisplayName(true);
     await runDrift(['--revert', '--yes']);
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(stdout).not.toContain('NOT reverted');

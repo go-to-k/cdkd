@@ -151,6 +151,10 @@ const UNDECLARED_EMPTY_COMPARED_KEYS: Readonly<Record<string, readonly string[]>
     'ResourceConfigurations',
   ],
   'AWS::CodeCommit::Repository': ['Triggers'],
+  // A single-metric alarm reads Metrics: []. Restoring it over metric math
+  // must overlay that empty list or PutMetricAlarm re-sends the live math
+  // instead of the recorded metric (go-to-k/cdkd#8266).
+  'AWS::CloudWatch::Alarm': ['Metrics'],
   'AWS::IAM::User': ['LoginProfile'],
 };
 

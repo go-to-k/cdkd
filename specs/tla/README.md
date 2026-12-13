@@ -27,6 +27,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `managed-stack-settle/CdkdManagedStackSettle.tla` | A Cloud Control create the handler reports successful while a CloudFormation stack the service owns behind the resource has not come up (Elastic Beanstalk's `awseb-<EnvironmentId>-stack`): the stack read after the create | #8173 (fixed: `confirmManagedStackAfterCreate` fails the create on a failed stack, modelled as `Confirm = TRUE`) |
 | `failed-create-recovery/CdkdFailedCreateRecovery.tla` | A Cloud Control create the handler reports FAILED with no identifier after the service acted (`AWS::CloudFormation::TypeActivation`: `ActivateType` succeeded, the handler's read of the new type raced the registry): the read by name after the failure | #8179 (fixed: `recoverFailedCreateIdentifier` adopts only this request's activation, modelled as `Recover = TRUE`) |
 | `topic-recreate/CdkdTopicRecreate.tla` | A user-named SNS topic deleted and created again under the same name in one deploy, then destroyed, with a subscription the stack records, against SNS keeping a deleted topic's subscriptions live | #8229 (fixed: the topic's delete unsubscribes every subscription first, on the SDK and Cloud Control routes, modelled as `Sweep`) |
+| `retained-reference/CdkdRetainedReference.tla` | Deleting apps and policies after an update removes a policy reference from the record while AWS keeps it | #8260 (fixed by ordering deletes by the observed ARN, modelled as `Recover`) |
 
 ## Running
 
@@ -118,6 +119,9 @@ the model changed so that an invariant that held on main no longer does.
 | `cc-delete-settle/D-prefix` | as D with `Budget = 0` (main before #8063: the first `NotStabilized` was final) | NoFailedAcceptedDelete | **violated: #8063**, pre-fix witness |
 | `topic-recreate/T` | `Sweep = TRUE` (main: the topic's delete unsubscribes first), `Recreates = 2` then a destroy | NoUntrackedSubscription | holds (CI) — #8229 fixed |
 | `topic-recreate/T-prefix` | as T with `Sweep = FALSE` (main before #8229: `DeleteTopic` alone) | NoUntrackedSubscription | **violated: #8229**, pre-fix witness |
+| `retained-reference/R` | `Recover = Project = TRUE`. A policy waits for every app still naming it, including across superseded copies | NoDeleteInUse | holds (CI) — #8260 fixed |
+| `retained-reference/R-prefix` | `Recover = FALSE`. The scheduler misses the reference dropped from the template | NoDeleteInUse | **violated: #8260**, pre-fix witness |
+| `retained-reference/R-slot-prefix` | `Project = FALSE`. The edge is known but an old copy caught between current resources goes to the last slot | NoDeleteInUse | **violated: #8260**, mixed-copy witness |
 | `parent-slot/S` | `FixDelete = TRUE`, `FixProbe = TRUE` (main: `readParentSlot` before the Cloud Control delete; `parentSlotMoved` in the rollback's survivor probe, an unreadable slot refusing the op) | StateMatchesSlot, Converges | holds (CI) — #8076 fixed |
 | `parent-slot/S-prefix`, `S-delete-prefix`, `S-probe-prefix` | as S with both fixes off (main before #8076), the delete-side one off, or the probe-side one off: each half is needed | StateMatchesSlot | **violated: #8076**, pre-fix witnesses |
 | `replacement-holder/H` | `Scoped = TRUE`. Only the replacing call can use its old record, and only if the old copy is still present, has the same type and is to be replaced | HolderScope | holds (CI) — #8236 fixed |

@@ -195,6 +195,24 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove each property separately and recheck library descriptions with and without tags',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-5',
+    file: 'src/provisioning/cc-top-level-removals-batch-5.ts',
+    subject: 'the Image Builder and WAFv2 required removals measured in #8040 batch 8',
+    kind: 'plan-time',
+    measuredOn: '2026-12-13',
+    evidence: '#8040',
+    remeasure: 'remove one key at a time with and without a description, checking the update failure',
+  },
+  {
+    id: 'cc-top-level-removal-refusals-batch-8',
+    file: 'src/provisioning/cc-top-level-removals-batch-8.ts',
+    subject: 'the eighth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-13',
+    evidence: '#8040',
+    remeasure: 'remove one key, check Device Farm in us-west-2 and repeat archive and transit gateway updates with each sibling',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

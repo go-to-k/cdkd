@@ -139,7 +139,8 @@ const WORKGROUP = 'AWS::Athena::WorkGroup';
 function stack(
   type: string,
   observed: Record<string, unknown>,
-  unset: string[] | undefined
+  unset: string[] | undefined,
+  properties: Record<string, unknown> = {}
 ): { state: StackState; etag: string } {
   return {
     state: {
@@ -151,7 +152,7 @@ function stack(
           physicalId: 'p-1',
           resourceType: type,
           provisionedBy: 'sdk',
-          properties: {},
+          properties,
           observedProperties: observed,
           ...(unset !== undefined && { ccUnsetKeysAtCapture: unset }),
         },
@@ -250,4 +251,47 @@ describe('cdkd drift on the SDK route (go-to-k/cdkd#8234)', () => {
     expect(previous).toHaveProperty('FilterPolicy');
     expect(stdout).not.toContain('NOT reverted');
   });
+
+  it('plans and sends only the recorded route target after a switch of kind (#8266)', async () => {
+    const type = 'AWS::EC2::Route';
+    const identity = { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.0.0.0/8' };
+    const recorded = { ...identity, TransitGatewayId: 'tgw-1' };
+    const live = { ...identity, GatewayId: 'igw-1' };
+    mockGetState.mockResolvedValue(stack(type, recorded, ['GatewayId']));
+    provider.getDriftReadbackKeys.mockReturnValue(['GatewayId', 'TransitGatewayId']);
+    provider.readCurrentState.mockResolvedValue(live);
+
+    await runDrift(['--revert', '--yes']);
+
+    expect(stdout).toContain(`→ provider.update on R (${type}): revert 2 property paths`);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).toEqual(recorded);
+    expect(previous).toEqual(live);
+  });
+
+  for (const declared of [{ InstanceId: 'i-1' }, { NetworkInterfaceId: 'eni-1' }]) {
+    it.each([
+      ['target switch', { GatewayId: 'igw-1' }, ['GatewayId']],
+      ['pre-#8254 capture', { GatewayId: 'igw-1' }, undefined],
+      ['another instance', { InstanceId: 'i-2', NetworkInterfaceId: 'eni-2' }, ['GatewayId']],
+    ] as const)(`sends only the declared ${Object.keys(declared)[0]} after %s (#8266)`, async (_, target, unset) => {
+      const type = 'AWS::EC2::Route';
+      const identity = { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.0.0.0/8' };
+      const recorded = { ...identity, InstanceId: 'i-1', NetworkInterfaceId: 'eni-1' };
+      const live = { ...identity, ...target };
+      const properties = { ...identity, ...declared };
+      mockGetState.mockResolvedValue(stack(type, recorded, unset && [...unset], properties));
+      provider.getDriftReadbackKeys.mockReturnValue(['GatewayId', 'InstanceId', 'NetworkInterfaceId']);
+      provider.readCurrentState.mockResolvedValue(live);
+
+      await runDrift(['--revert', '--yes']);
+
+      expect(stdout).toContain(`→ provider.update on R (${type})`);
+      expect(provider.update).toHaveBeenCalledTimes(1);
+      const [, , , sent, previous] = provider.update.mock.calls[0]!;
+      expect(sent).toEqual(properties);
+      expect(previous).toEqual(live);
+    });
+  }
 });

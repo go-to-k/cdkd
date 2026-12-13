@@ -43,7 +43,7 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    expect(unresolved.length).toBeLessThanOrEqual(67);
+    expect(unresolved.length).toBeLessThanOrEqual(66);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
@@ -58,6 +58,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
       'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
       'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
+      'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',
       'AWS::Synthetics::Canary.Code SourceLocationArn',
     ]);
   });

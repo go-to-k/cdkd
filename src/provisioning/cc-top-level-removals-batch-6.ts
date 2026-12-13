@@ -4,6 +4,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
  */
+import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_6 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -41,10 +42,27 @@ const NEEDS_DATAPOINTS: CcRemovalMeasurement = {
 export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
-  ['AWS::GameLift::Alias', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::GameLift::Alias',
+    {
+      Name: requiredInBatch8('Name'),
+      RoutingStrategy: requiredInBatch8('RoutingStrategy'),
+      Description: KEPT,
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::GameLift::GameSessionQueue',
-    { CustomEventData: KEPT, PlayerLatencyPolicies: KEPT, Tags: RESET, TimeoutInSeconds: KEPT },
+    {
+      Destinations: KEPT,
+      FilterConfiguration: KEPT,
+      NotificationTarget: KEPT,
+      PriorityConfiguration: KEPT,
+      CustomEventData: KEPT,
+      PlayerLatencyPolicies: KEPT,
+      Tags: RESET,
+      TimeoutInSeconds: KEPT,
+    },
   ],
   ['AWS::GameLift::Location', { Tags: RESET }],
   ['AWS::GameLift::MatchmakingRuleSet', { Tags: RESET }],
@@ -88,6 +106,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::MediaConvert::JobTemplate',
     {
+      AccelerationSettings: RESET,
+      HopDestinations: RESET,
+      Queue: RESET,
       Category: RESET,
       Description: RESET,
       Priority: RESET,

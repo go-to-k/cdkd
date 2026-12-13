@@ -30,12 +30,16 @@
  * the former waves ran whatever a cycle left at once.
  */
 import {
+  type ImplicitDeleteEdge,
+  type CleanupTarget,
+  projectCleanupTarget,
+  cleanupRetainedRefs,
   computeImplicitDeleteEdges,
   typesDeletedBefore,
 } from '../../../analyzer/implicit-delete-deps.js';
 
 /** One node as the order sees it. `id` is the node's namespaced id. */
-export interface CleanupOrderNode {
+export interface CleanupOrderNode extends CleanupTarget {
   readonly id: string;
   readonly kind: 'deferred' | 'carried' | 'removal';
   readonly logicalId: string;
@@ -43,6 +47,7 @@ export interface CleanupOrderNode {
   readonly dependencies: readonly string[];
   readonly physicalId?: string;
   readonly properties?: Record<string, unknown>;
+  readonly retainedRefs?: ReadonlySet<string>;
 }
 
 type Edges = Map<string, Set<string>>;
@@ -69,12 +74,17 @@ export function cleanupDeleteOrder(
   // Two removals are ordered by `removalOrder` alone.
   const bothRemovals = (a: string, b: string): boolean =>
     kindOf.get(a) === 'removal' && kindOf.get(b) === 'removal';
+  // A path through a kept record exists only in removalOrder. Let the
+  // implicit edges for old copies see it before deciding what would cycle.
+  const existing: ImplicitDeleteEdge[] = [];
   for (const [removed, before] of removalOrder) {
     const id = removalNodeId(removed);
     if (!strong.has(id)) continue;
     for (const other of before) {
       const otherId = removalNodeId(other);
-      if (otherId !== id && strong.has(otherId)) strong.get(id)!.add(otherId);
+      if (otherId === id || !strong.has(otherId)) continue;
+      strong.get(id)!.add(otherId);
+      existing.push({ before: otherId, after: id });
     }
   }
   const byLogicalId = new Map<string, CleanupOrderNode[]>();
@@ -107,13 +117,15 @@ export function cleanupDeleteOrder(
         resourceType: node.resourceType,
         ...(node.physicalId !== undefined && { physicalId: node.physicalId }),
         ...(node.properties !== undefined && { properties: node.properties }),
+        ...projectCleanupTarget(node),
+        ...(node.retainedRefs !== undefined && { [cleanupRetainedRefs]: node.retainedRefs }),
         dependencies: node.dependencies.flatMap((dep) =>
           dep === node.logicalId ? [] : (byLogicalId.get(dep) ?? []).map((used) => used.id)
         ),
       },
     ])
   );
-  for (const { before, after } of computeImplicitDeleteEdges(records)) {
+  for (const { before, after } of computeImplicitDeleteEdges(records, records, existing)) {
     if (
       before !== after &&
       strong.has(before) &&

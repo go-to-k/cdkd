@@ -54,6 +54,7 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 KRM_SUFFIX="k$(date +%s | tail -c 9)"
 export KRM_SUFFIX
+unset KRM_MOVE KRM_BREAK
 ASSOC_NAME="cdkd-krm-assoc-${KRM_SUFFIX}"
 
 cleanup() {
@@ -141,12 +142,48 @@ echo "==> Conditional removals (#8040): create with the properties set"
 KRM_PHASE=audit node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 audit_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '
-    .resources | {Assoc, Room, TagsOnly, Group, Alarm, Playback, Domain, Segment, Library, Project,
+    .resources | {Assoc, Room, TagsOnly, Group, Alarm, Playback, Domain, Segment, Library, Project, IpSet, Rules,
+      ResApp, ResPolicy, MoveApp, MovePolicy, PendingApp, PendingPolicy, Network, Site, Device, Detector, AuditLogGroup,
       SourceGroup, CardGroup, StatusGroup, SourcePackage, CardPackage, StatusPackage}
     | select(all(.[]; (.physicalId | type == "string" and length > 0) and (.properties | type == "object")))
   '
 }
 BEFORE=$(audit_state)
+RES_APP=$(jq -er '.ResApp.physicalId' <<<"${BEFORE}")
+RES_POLICY=$(jq -er '.ResPolicy.physicalId' <<<"${BEFORE}")
+OLD_APP=$(jq -er '.MoveApp.physicalId' <<<"${BEFORE}")
+OLD_POLICY=$(jq -er '.MovePolicy.physicalId' <<<"${BEFORE}")
+PENDING_APP=$(jq -er '.PendingApp.physicalId' <<<"${BEFORE}")
+PENDING_POLICY=$(jq -er '.PendingPolicy.physicalId' <<<"${BEFORE}")
+NETWORK=$(jq -er '.Network.physicalId' <<<"${BEFORE}")
+SITE=$(jq -er '.Site.physicalId' <<<"${BEFORE}")
+DEVICE=$(jq -er '.Device.physicalId' <<<"${BEFORE}")
+DETECTOR=$(jq -er '.Detector.physicalId' <<<"${BEFORE}")
+LOG_GROUP=$(jq -er '.AuditLogGroup.physicalId' <<<"${BEFORE}")
+assert_policy_held() {
+  local policy app
+  for app in "${RES_APP}" "${OLD_APP}"; do
+    policy=$(aws resiliencehub describe-app --region "${REGION}" --app-arn "${app}" --query app.policyArn --output text) || return 1
+    if [ "${app}" = "${RES_APP}" ]; then
+      [ "${policy}" = "${RES_POLICY}" ] || { echo "FAIL: app lost its policy" >&2; exit 1; }
+    else
+      [ "${policy}" = "${OLD_POLICY}" ] || { echo "FAIL: second app lost its policy" >&2; exit 1; }
+    fi
+  done
+}
+assert_policy_held
+IP_SET=$(jq -er '.IpSet.physicalId' <<<"${BEFORE}")
+RULES=$(jq -er '.Rules.physicalId' <<<"${BEFORE}")
+assert_waf() {
+  local ips rules
+  ips=$(aws wafv2 get-ip-set --region "${REGION}" --scope REGIONAL --name "${IP_SET%%|*}" --id "$(cut -d'|' -f2 <<<"${IP_SET}")") || return 1
+  rules=$(aws wafv2 get-rule-group --region "${REGION}" --scope REGIONAL --name "${RULES%%|*}" --id "$(cut -d'|' -f2 <<<"${RULES}")") || return 1
+  jq -e --arg d "$1" '.IPSet | .IPAddressVersion == "IPV6" and .Description == $d' <<<"${ips}" >/dev/null ||
+    { echo "FAIL: IP set lost its IP version or missed its description change" >&2; exit 1; }
+  jq -e --arg d "$1" '.RuleGroup | .Capacity == 17 and .Description == $d' <<<"${rules}" >/dev/null ||
+    { echo "FAIL: rule group lost its capacity or missed its description change" >&2; exit 1; }
+}
+assert_waf before
 ROOM=$(jq -er '.Room.physicalId' <<<"${BEFORE}")
 TAG_ROOM=$(jq -er '.TagsOnly.physicalId' <<<"${BEFORE}")
 GROUP=$(jq -er '.Group.physicalId' <<<"${BEFORE}")
@@ -160,6 +197,7 @@ GROUP_PREFIX="cdkd-krm-${KRM_SUFFIX}"
 jq -e --arg group "${GROUP_PREFIX}-Source" '
   .SourcePackage.properties.SourceUri == ("urn:audit:" + $group) and
   .CardPackage.properties.ModelCard.ModelCardStatus == "Draft" and
+  .IpSet.properties.IPAddressVersion == "IPV6" and .Rules.properties.Capacity == 17 and
   .StatusPackage.properties.ModelApprovalStatus == "Rejected" and
   .StatusPackage.properties.CustomerMetadataProperties.audit == "seven" and
   .Playback.properties.HlsConfiguration == {} and
@@ -293,9 +331,25 @@ jq -e '
 ' <<<"${PLAN}" >/dev/null || { echo "${PLAN}"; echo "FAIL: unexpected replacement plan" >&2; exit 1; }
 KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 AFTER=$(audit_state)
+assert_policy_held
+assert_waf after
 jq -e --argjson before "${BEFORE}" '
   def stable_ids: del(.SourcePackage, .CardPackage) | map_values(.physicalId);
   (stable_ids == ($before | stable_ids)) and
+  ($before.ResApp.properties.ResiliencyPolicyArn == .ResPolicy.physicalId) and
+  (.ResApp.properties | has("ResiliencyPolicyArn") | not) and
+  (.ResApp.observedProperties.ResiliencyPolicyArn == .ResPolicy.physicalId) and
+  (.PendingApp.properties.ResiliencyPolicyArn == null) and
+  (.PendingApp.observedProperties.ResiliencyPolicyArn == .PendingPolicy.physicalId) and
+  (.Device.properties | has("SiteId") | not) and
+  (.Device.observedProperties.SiteId == $before.Device.properties.SiteId) and
+  (.Site.physicalId == (.Network.physicalId + "|" + .Device.observedProperties.SiteId)) and
+  (.Detector.properties | has("LogGroupArnList") | not) and
+  (.Detector.observedProperties.LogGroupArnList == [(.AuditLogGroup.attributes.Arn | rtrimstr(":*"))]) and
+  (.AuditLogGroup.attributes.Arn | endswith(":log-group:" + $before.AuditLogGroup.physicalId + ":*")) and
+  ((.Detector.dependencies // []) | index("AuditLogGroup") == null) and
+  (.AuditLogGroup.dependencies | index("Assoc") != null) and
+  (.IpSet.properties | has("IPAddressVersion") | not) and (.Rules.properties | has("Capacity") | not) and
   ([$before.SourcePackage, $before.CardPackage, .SourcePackage, .CardPackage, .StatusPackage]
     | map(.physicalId) | unique | length == 5) and
   .SourcePackage.properties == ($before.SourcePackage.properties | del(.SourceUri)) and
@@ -317,9 +371,50 @@ assert_blocked no-points 'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Datap
 assert_live 321 2 "" MULTI_PERIOD EMT_DEFAULT
 assert_packages "${AFTER}" false
 
+echo "==> Replace the second app and remove its still-associated policy (#8260)"
+KRM_PHASE=allowed KRM_MOVE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+NEW_APP=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er '.resources.MoveApp.physicalId')
+[ "${NEW_APP}" != "${OLD_APP}" ] || { echo "FAIL: app not replaced" >&2; exit 1; }
+assert_gone "Old app still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${OLD_APP}"
+assert_gone "Old policy still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::ResiliencyPolicy --identifier "${OLD_POLICY}"
+
+aws networkmanager get-devices --region "${REGION}" --global-network-id "${NETWORK}" --device-ids "${DEVICE##*|}" |
+  jq -e --arg site "${SITE##*|}" '.Devices[0].SiteId == $site' >/dev/null
+echo "==> Leave a replaced app attached to a current policy across levels (#8260)"
+if OUT=$(KRM_PHASE=allowed KRM_MOVE=true KRM_BREAK=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1); then
+  echo "FAIL: invalid queue was accepted" >&2; exit 1
+fi
+grep -q 'Bad' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
+PENDING_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+CURRENT_APP=$(jq -er '.resources.PendingApp.physicalId' <<<"${PENDING_STATE}")
+jq -e --arg old "${PENDING_APP}" --arg policy "${PENDING_POLICY}" '
+  .resources.PendingApp.physicalId != $old and
+  (.resources.PendingPolicy.dependencies | index("Assoc") != null) and
+  any(.supersededResources[]; .state.physicalId == $old and .state.observedProperties.ResiliencyPolicyArn == $policy)
+' <<<"${PENDING_STATE}" >/dev/null || { echo "FAIL: missing pending old app" >&2; exit 1; }
 echo "==> Destroy"
-KRM_PHASE=allowed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+OUT=$(KRM_PHASE=allowed KRM_MOVE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1) ||
+  { echo "${OUT}"; exit 1; }
+echo "${OUT}"
+awk '/Detector.*AWS::Logs::LogAnomalyDetector.*deleted/ { detector = NR }
+     /AuditLogGroup.*AWS::Logs::LogGroup.*deleted/ { group = NR }
+     END { exit !(detector && detector < group) }' <<<"${OUT}" ||
+  { echo "FAIL: detector must go before the retained log group"; exit 1; }
+assert_gone "Detector still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::Logs::LogAnomalyDetector --identifier "${DETECTOR}"
+aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "${LOG_GROUP}" |
+  jq -e --arg group "${LOG_GROUP}" 'all(.logGroups[]; .logGroupName != $group)' >/dev/null
 assert_gone "Room still exists" aws ivschat get-room --region "${REGION}" --identifier "${ROOM}"
+assert_gone "App still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${RES_APP}"
+assert_gone "Replacement app still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${NEW_APP}"
+assert_gone "Policy still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::ResiliencyPolicy --identifier "${RES_POLICY}"
+for app in "${PENDING_APP}" "${CURRENT_APP}"; do
+  assert_gone "Pending app still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${app}"
+done
+assert_gone "Pending policy still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::ResiliencyPolicy --identifier "${PENDING_POLICY}"
+assert_gone "Network still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::NetworkManager::GlobalNetwork --identifier "${NETWORK}"
+assert_gone "IP set still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::WAFv2::IPSet --identifier "${IP_SET}"
+assert_gone "Rule group still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::WAFv2::RuleGroup --identifier "${RULES}"
 assert_gone "TagsOnly still exists" aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}"
 assert_gone "Alarm still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate --identifier "${ALARM}"
 assert_gone "Group still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplateGroup --identifier "${GROUP}"

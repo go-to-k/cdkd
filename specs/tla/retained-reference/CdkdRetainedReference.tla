@@ -1,0 +1,99 @@
+--------------------- MODULE CdkdRetainedReference ------------------------
+(* go-to-k/cdkd#8260. Cloud Control and CloudFormation keep an app's
+   ResiliencyPolicyArn after its removal from the template. Resilience Hub
+   refuses the policy delete (409) until the last app using it is gone.
+
+   Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/analyzer/implicit-delete-deps.ts
+     src/cli/commands/destroy-runner/superseded-schedule.ts
+     src/deployment/deploy-engine/dependencies.ts
+
+   Drop models a successful update, including null removal. The template
+   dependency disappears and the readback still names the policy. Each id
+   denotes one physical copy, current or superseded. Assume a current
+   readback, no conflicting recorded order, and successful app deletes.
+   The scheduler may finish
+   any ready delete first, including an unrelated policy. Waits models
+   the shared per-resource edge (implicit-delete-deps.ts:240), used in
+   reverse creation order on destroy and directly by deploy removals
+   (dependencies.ts:153). Project models the ordering imposed by the slots
+   for paths crossing old copies (superseded-schedule.ts:37). The current
+   User depends on App1, and Policy1 depends on the current Base. This
+   includes User -> old App1 -> old Policy1 -> Base. An unrelated replacement
+   of an old app imposes no order and is omitted.
+
+   With no projection, a current target can run in the same level as
+   the user of an old copy. If that user is still present, the old copy's
+   lower bound then crosses its upper bound and it goes to the last slot.
+   Otherwise even the unprojected scheduler honors the copy's edge. *)
+
+CONSTANTS Recover, Project
+VARIABLES live, observed, declared, apps, policies, old, user, base, refused
+vars == <<live, observed, declared, apps, policies, old, user, base, refused>>
+
+Apps == {"App1", "App2"}
+Policies == {"Policy1", "Policy2"}
+
+Init ==
+  /\ live \in [Apps -> Policies]
+  /\ observed = live
+  /\ declared = Apps
+  /\ apps = Apps
+  /\ policies = Policies
+  /\ old \in SUBSET (Apps \cup Policies)
+  /\ user = TRUE
+  /\ base = TRUE
+  /\ refused = FALSE
+
+Drop ==
+  /\ declared = Apps
+  /\ declared' \in (SUBSET Apps) \ {Apps}
+  /\ UNCHANGED <<live, observed, apps, policies, old, user, base, refused>>
+
+Uses(a, p) ==
+  IF a \in declared THEN live[a] = p ELSE Recover /\ observed[a] = p
+
+HeldApp(a) == a \in old /\ a = "App1" /\ user
+
+Waits(p) ==
+  \E a \in apps : Uses(a, p) /\ (Project \/ p \in old \/ ~HeldApp(a))
+
+HeldPolicy(p) ==
+  p \in old /\ \E a \in apps : Uses(a, p) /\ (a \notin old \/ HeldApp(a))
+
+DeleteUser ==
+  /\ user
+  /\ user' = FALSE
+  /\ UNCHANGED <<live, observed, declared, apps, policies, old, base, refused>>
+
+DeleteApp(a) ==
+  /\ a # "App1" \/ ~user
+  /\ apps' = apps \ {a}
+  /\ UNCHANGED <<live, observed, declared, policies, old, user, base, refused>>
+
+DeletePolicy(p) ==
+  /\ ~Waits(p)
+  /\ refused' = (\E a \in apps : live[a] = p)
+  /\ policies' = IF refused' THEN policies ELSE policies \ {p}
+  /\ UNCHANGED <<live, observed, declared, apps, old, user, base>>
+
+DeleteBase ==
+  /\ base
+  /\ "Policy1" \notin policies \/ (~Project /\ HeldPolicy("Policy1"))
+  /\ base' = FALSE
+  /\ UNCHANGED <<live, observed, declared, apps, policies, old, user, refused>>
+
+Next ==
+  \/ Drop
+  \/ /\ declared # Apps /\ ~refused
+     /\ \/ DeleteUser
+        \/ \E a \in apps : DeleteApp(a)
+        \/ \E p \in policies : DeletePolicy(p)
+        \/ DeleteBase
+
+Spec == Init /\ [][Next]_vars
+NoDeleteInUse ==
+  /\ ~refused
+  /\ user => "App1" \in apps
+  /\ "Policy1" \in policies => base
+===========================================================================

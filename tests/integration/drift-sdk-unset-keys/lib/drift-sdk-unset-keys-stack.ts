@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sns from 'aws-cdk-lib/aws-sns';
@@ -17,6 +18,16 @@ import type { Construct } from 'constructs';
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+    // Restoring Statistic displaces an out-of-band ExtendedStatistic (#8266).
+    new cloudwatch.CfnAlarm(this, 'Alarm', {
+      namespace: 'Cdkd/Drift',
+      metricName: 'Latency',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      threshold: 10,
+      period: 60,
+      statistic: 'Average',
+    });
     const queue = new sqs.CfnQueue(this, 'Queue', {});
     const topic = new sns.CfnTopic(this, 'Topic', {});
     new sns.CfnSubscription(this, 'Sub', {

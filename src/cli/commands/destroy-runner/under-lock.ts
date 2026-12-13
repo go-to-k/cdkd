@@ -462,7 +462,8 @@ export async function destroyStackUnderLock({
       }
     }
 
-    const { dagBuilder, graph, blockingGraph, executionLevels } = buildDeleteGraph(state, logger);
+    const order = buildDeleteGraph(state, logger);
+    const { dagBuilder, graph, blockingGraph } = order;
 
     // go-to-k/cdkd#5670: a resource whose delete FAILED may still need what it depends on to be
     // deleted later -- an ECS gateway's infrastructure role, a VPC gateway attachment's internet
@@ -655,7 +656,7 @@ export async function destroyStackUnderLock({
       if (await deleteSupersededRow(entry, true)) retryLate.add(entry);
     }
     // go-to-k/cdkd#7073: the rest in dependency order with the levels.
-    const slots = scheduleSupersededDeletes(state, executionLevels, retryLate);
+    const { executionLevels, slots } = scheduleSupersededDeletes(state, order, retryLate);
 
     // go-to-k/cdkd#7208: event-driven, as the deploy's DELETE phase runs. A
     // resource is deleted once what must go before it has settled, not its

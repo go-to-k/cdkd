@@ -71,7 +71,12 @@ const VPC = 'vpc-0123456789abcdef0';
 type Provider = Record<string, ReturnType<typeof vi.fn>>;
 type Backend = { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
 
-function makeEngine(provider: Provider, stateBackend: Backend, options: Record<string, unknown> = {}) {
+function makeEngine(
+  provider: Provider,
+  stateBackend: Backend,
+  options: Record<string, unknown> = {},
+  route: 'sdk' | 'cc-api' = 'cc-api'
+) {
   return new DeployEngine(
     stateBackend as never,
     {
@@ -82,7 +87,9 @@ function makeEngine(provider: Provider, stateBackend: Backend, options: Record<s
     new DiffCalculator(),
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' }),
+      getProviderFor: vi.fn(({ forceCcApi }: { forceCcApi?: boolean }) => ({
+        provider, provisionedBy: forceCcApi ? 'cc-api' : route,
+      })),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -159,6 +166,25 @@ async function deployError(
 }
 
 beforeEach(() => vi.clearAllMocks());
+
+it('uses the archive update route, including a Cloud Control pin, before dry-run returns (#8040)', async () => {
+  const resourceType = 'AWS::Events::Archive';
+  const properties = { SourceArn: 'arn:aws:events:us-east-1:<ACCOUNT_ID>:event-bus/bus' };
+  const desired = { Resources: { Archive: { Type: resourceType, Properties: properties } } };
+  const state = backend({
+    Archive: {
+      ...association({}), resourceType, physicalId: 'archive',
+      properties: { ...properties, Description: 'before' },
+    },
+  });
+  const p = provider();
+  await makeEngine(p, state, { dryRun: true }, 'sdk').deploy(STACK, desired);
+  const pinned = makeEngine(p, state, {
+    dryRun: true, pinCcApi: { stackName: STACK, logicalIds: new Set(['Archive']) },
+  }, 'sdk');
+  expect((await deployError(pinned, desired)).code).toBe(CC_TOP_LEVEL_REMOVAL_REFUSED);
+  expect(p.update).not.toHaveBeenCalled();
+});
 
 describe('DeployEngine - a SecurityGroupIds removal on a VPC Lattice association (#8037)', () => {
   it('refuses before any provider call, naming the property, cause and next step, and saves nothing', async () => {
@@ -262,6 +288,24 @@ describe("cdkd diff's preview blocks on the same rows (#8037)", () => {
     ...overrides,
   });
   const records = { SnVpc: association({ SecurityGroupIds: ['sg-1'] }) };
+
+  it('previews the archive removal on the actual update route (#8040)', () => {
+    const resourceType = 'AWS::Events::Archive';
+    const removal = change({
+      resourceType,
+      propertyChanges: [
+        { path: 'Description', oldValue: 'before', newValue: undefined, requiresReplacement: false },
+      ],
+    });
+    const preview = (provisionedBy: 'sdk' | 'cc-api') => previewTypeAndServiceTokenRefusals(
+      new Map([['SnVpc', removal]]),
+      { SnVpc: { ...association({ Description: 'before' }), resourceType } },
+      (t) => t,
+      () => ({ provisionedBy })
+    ).blocking;
+    expect(preview('sdk')).toEqual([]);
+    expect(preview('cc-api')).toEqual([expect.stringContaining('Description is removed')]);
+  });
 
   it('adds one blocking reason for the removal', () => {
     const { blocking } = previewTypeAndServiceTokenRefusals(

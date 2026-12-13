@@ -48,6 +48,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import { scheduleSupersededDeletes } from '../../../src/cli/commands/destroy-runner/superseded-schedule.js';
 
 const REGION = 'us-east-1';
@@ -130,6 +131,29 @@ describe('runDestroyForStack deletes superseded rows in dependency order (#7073)
     failing = [];
     mockSaveState.mockReset().mockResolvedValue('"etag"');
     mockDeleteState.mockReset().mockResolvedValue(undefined);
+  });
+
+  it.each([false, true])('deletes the superseded app before the policy (active user %s, #8260)', async (user) => {
+    const arn = 'arn:aws:resiliencehub:us-east-1:<ACCOUNT_ID>:resiliency-policy/p';
+    const type = 'AWS::ResilienceHub::App';
+    const result = await run(
+      stackState(
+        {
+          App: record('new-app', type),
+          ...(user && { User: record('user', 'AWS::SSM::Parameter', ['App']) }),
+          Base: record('base', 'AWS::SSM::Parameter'),
+          Policy: record(arn, 'AWS::ResilienceHub::ResiliencyPolicy', ['Base']),
+        },
+        [superseded('App', {
+          ...record('old-app', type),
+          observedProperties: { ResiliencyPolicyArn: arn },
+        })]
+      )
+    );
+    expect(result.deletedCount).toBe(user ? 5 : 4);
+    if (user) expect(order.indexOf('user')).toBeLessThan(order.indexOf('old-app'));
+    expect(order.indexOf('old-app')).toBeLessThan(order.indexOf(arn));
+    expect(order.indexOf(arn)).toBeLessThan(order.indexOf('base'));
   });
 
   it('deletes an old security group before the VPC its record depends on', async () => {
@@ -235,14 +259,17 @@ describe('scheduleSupersededDeletes (#7073)', () => {
   const slotsOf = (
     resources: Record<string, ResourceState>,
     rows: SupersededResourceRecord[],
-    levels: string[][],
     retryLate: Set<SupersededResourceRecord> = new Set()
-  ): string[][] =>
-    scheduleSupersededDeletes({ resources, supersededResources: rows }, levels, retryLate).map(
+  ): string[][] => {
+    const state = stackState(resources, rows);
+    const valid = Object.fromEntries(Object.entries(resources).filter(([, value]) => value));
+    const order = buildDeleteGraph({ ...state, resources: valid }, { info: vi.fn(), debug: vi.fn() } as never);
+    return scheduleSupersededDeletes(state, order, retryLate).slots.map(
       (slot) => slot.map((row) => row.state.physicalId)
     );
+  };
 
-  it('never goes before the level of its own current record (bounds crossed: after the levels)', () => {
+  it('leaves a real cycle with its current record’s dependent until after the levels', () => {
     // Policy depends on Role, so Policy goes first; the old Role row names
     // Policy, which would put it before the current Role's dependents.
     const resources = {
@@ -251,12 +278,12 @@ describe('scheduleSupersededDeletes (#7073)', () => {
     };
     const rows = [superseded('Role', record('role-old', 'AWS::IAM::Role', ['Policy']))];
 
-    expect(slotsOf(resources, rows, [['Role'], ['Policy']])).toEqual([[], [], ['role-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], [], ['role-old']]);
   });
 
   it('never goes before a resource of a type that must be deleted before its type', () => {
     // An internet gateway goes after every NAT gateway (the type rule), even
-    // when its record names a resource on the same level as the NAT.
+    // when its record names the subnet the NAT also needs.
     const resources = {
       Vpc: record('vpc-1', 'AWS::EC2::VPC'),
       Subnet: record('subnet-1', 'AWS::EC2::Subnet', ['Vpc']),
@@ -264,7 +291,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
     };
     const rows = [superseded('Igw', record('igw-old', 'AWS::EC2::InternetGateway', ['Subnet']))];
 
-    expect(slotsOf(resources, rows, [['Vpc'], ['Subnet', 'Nat']])).toEqual([[], [], ['igw-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], ['igw-old'], [], []]);
   });
 
   it('moves a row no later than a row it depends on, the dependent first', () => {
@@ -274,7 +301,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
       superseded('Sg', record('sg-old', 'AWS::EC2::SecurityGroup', ['Vpc'])),
     ];
 
-    expect(slotsOf(resources, rows, [['Vpc']])).toEqual([['eni-old', 'sg-old'], []]);
+    expect(slotsOf(resources, rows)).toEqual([['eni-old', 'sg-old'], []]);
   });
 
   it('never moves a row past its own lower bound to follow a row it depends on (both go after the levels)', () => {
@@ -291,7 +318,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
       superseded('R', record('r-old', 'AWS::IAM::Role', ['O'])),
     ];
 
-    expect(slotsOf(resources, rows, [['R'], ['D'], ['O']])).toEqual([[], [], [], ['r-old', 'o-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], [], [], ['r-old', 'o-old']]);
   });
 
   it('holds both rows after the levels when following would pass the lower bound', () => {
@@ -306,7 +333,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
       superseded('Y', record('y-old', 'AWS::IAM::Role', ['D'])),
     ];
 
-    expect(slotsOf(resources, rows, [['X'], ['D']])).toEqual([[], [], ['x-old', 'y-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], [], ['x-old', 'y-old']]);
   });
 
   it('never goes before a record that names its logical id, with no current record of it', () => {
@@ -317,12 +344,12 @@ describe('scheduleSupersededDeletes (#7073)', () => {
     };
     const rows = [superseded('R', record('r-old', 'AWS::IAM::Role', ['X']))];
 
-    expect(slotsOf(resources, rows, [['X', 'D']])).toEqual([[], ['r-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], ['r-old'], []]);
   });
 
-  it('keeps a row whose bounds cross after the levels, and the rows it depends on with it', () => {
-    // Old R's bounds cross (X before, D after it); old Q, which it names,
-    // could go before V, but R holds it: both after the levels.
+  it('separates unrelated levels where a current user must precede an old chain', () => {
+    // D must go before old R, which must go before X and old Q. X and Q
+    // both use V. The graph of current records alone has D and X together.
     const resources = {
       V: record('v', 'AWS::IAM::Role'),
       X: record('x', 'AWS::IAM::Role', ['V']),
@@ -333,7 +360,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
       superseded('Q', record('q-old', 'AWS::IAM::Role', ['V'])),
     ];
 
-    expect(slotsOf(resources, rows, [['V'], ['X', 'D']])).toEqual([[], [], ['r-old', 'q-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], ['r-old'], ['q-old'], []]);
   });
 
   it("schedules a custom resource's row only when its early attempt asked for a retry", () => {
@@ -341,7 +368,7 @@ describe('scheduleSupersededDeletes (#7073)', () => {
     const settled = superseded('A', record('a-old', 'Custom::Thing', ['Handler']));
     const retried = superseded('B', record('b-old', 'Custom::Thing', ['Handler']));
 
-    expect(slotsOf(resources, [settled, retried], [['Handler']], new Set([retried]))).toEqual([
+    expect(slotsOf(resources, [settled, retried], new Set([retried]))).toEqual([
       ['b-old'],
       [],
     ]);
@@ -354,13 +381,13 @@ describe('scheduleSupersededDeletes (#7073)', () => {
     >;
     const rows = [superseded('Sg', record('sg-old', 'AWS::EC2::SecurityGroup', ['Vpc']))];
 
-    expect(slotsOf(resources, rows, [['Vpc', 'Bad']])).toEqual([['sg-old'], []]);
+    expect(slotsOf(resources, rows)).toEqual([['sg-old'], []]);
   });
 
   it('reads the type table by own key only', () => {
     const resources = { Odd: record('odd-1', 'constructor') };
     const rows = [superseded('X', record('x-old', 'toString'))];
 
-    expect(slotsOf(resources, rows, [['Odd']])).toEqual([[], ['x-old']]);
+    expect(slotsOf(resources, rows)).toEqual([[], ['x-old']]);
   });
 });

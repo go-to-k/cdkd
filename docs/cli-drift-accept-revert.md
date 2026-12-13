@@ -215,14 +215,21 @@ position. The cases are in
 
 Drift also reports a property your template does not declare that was not
 set when cdkd recorded the resource and is set in AWS now
-([cdkd drift](cli-drift.md#what-drift-compares)). Reverting it means unsetting
-it, and an update can unset a property only by removing it, which some types
-ignore. So:
+([cdkd drift](cli-drift.md#what-drift-compares)). To revert it, cdkd checks
+whether the update can clear the value.
 
 - When removing that property is known to clear it, the revert removes it: on
   Cloud Control, where the type's removal was measured to clear it; through
   cdkd's own SDK code, where that resource type resets the property when a
   template removes it.
+- An SDK update can also restore a different setting that takes the place
+  of the live one. For example, if you changed an EC2 route from a transit
+  gateway to an internet gateway, `--revert` restores the transit gateway
+  in one request. This also applies to network ACL entry address families,
+  Route 53 alias and ordinary records, CloudTrail event selector modes, and
+  CloudWatch alarm statistics, thresholds and metric queries. When EC2
+  reports both an instance and its network interface for a route, cdkd
+  restores the one the template specified if it matches the recorded value.
 - Otherwise the revert refuses the whole resource before any update, marks it
   `⊘ ... NOT reverted` in the plan, names the property and reports it
   `update-not-supported`; the run exits 2. Declare the value you want in your

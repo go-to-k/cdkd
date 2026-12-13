@@ -7,6 +7,8 @@ import type { Construct } from 'constructs';
  * AWS::EC2::Route extra-target-type fixture (issue #609 backfill).
  *
  * covers: AWS::EC2::Route
+ * covers: AWS::EC2::NetworkAcl
+ * covers: AWS::EC2::NetworkAclEntry
  * covers: AWS::EC2::PrefixList
  * covers: AWS::EC2::TransitGateway
  * covers: AWS::EC2::TransitGatewayAttachment
@@ -51,8 +53,16 @@ export class Ec2RouteTargetsStack extends cdk.Stack {
       tags: [{ key: 'Name', value: 'cdkd-route-targets-vpc' }],
     });
 
+    // An unattached ACL exercises an out-of-band address-family swap (#8266).
+    const acl = new ec2.CfnNetworkAcl(this, 'Acl', { vpcId: vpc.ref });
+    new ec2.CfnNetworkAclEntry(this, 'Entry', {
+      networkAclId: acl.ref, ruleNumber: 123, protocol: -1, ruleAction: 'deny',
+      egress: false, cidrBlock: '192.0.2.0/24',
+    });
+
     const subnet = new ec2.CfnSubnet(this, 'Subnet', {
       vpcId: vpc.ref,
+      availabilityZone: process.env.CDKD_ROUTE_TARGETS_AZ,
       cidrBlock: '10.50.1.0/24',
       tags: [{ key: 'Name', value: 'cdkd-route-targets-subnet' }],
     });
@@ -94,7 +104,11 @@ export class Ec2RouteTargetsStack extends cdk.Stack {
     });
 
     const tgw = new ec2.CfnTransitGateway(this, 'Tgw', {
-      description: 'cdkd ec2-route-targets integ',
+      // #8040: tags alone leave CloudFormation's modify request empty.
+      // Adding a CIDR gives it a real option even without a description.
+      transitGatewayCidrBlocks: isUpdate && process.env.CDKD_TGW_TAGS_ONLY !== 'true'
+        ? ['10.30.0.0/24'] : undefined,
+      defaultRouteTableAssociation: isUpdate ? undefined : 'disable',
       tags: [{ key: 'Name', value: 'cdkd-route-targets-tgw' }],
     });
 
@@ -126,6 +140,20 @@ export class Ec2RouteTargetsStack extends cdk.Stack {
       transitGatewayId: tgw.ref,
     });
     tgwRoute.addDependency(tgwAttachment);
+
+    // DescribeRouteTables returns both the instance and its primary ENI.
+    // Only the declared target can go back to ReplaceRoute (#8266).
+    const instance = new ec2.CfnInstance(this, 'Instance', {
+      imageId: ec2.MachineImage.latestAmazonLinux2023().getImage(this).imageId,
+      instanceType: 't3.nano',
+      subnetId: subnet.ref,
+      tags: [{ key: 'Name', value: 'cdkd-route-targets-instance' }],
+    });
+    new ec2.CfnRoute(this, 'InstanceRoute', {
+      routeTableId: routeTable.ref,
+      destinationCidrBlock: '10.230.0.0/16',
+      instanceId: instance.ref,
+    });
 
     // Issue #2762: a VPN gateway attached to the same VPC (a VPC takes one
     // internet gateway AND one VPN gateway). No VPN connection, so the gateway

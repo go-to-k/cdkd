@@ -1,3 +1,5 @@
+import * as cc from '../provisioning/cc-top-level-removals.js';
+
 /**
  * Type-based implicit deletion dependency rules.
  *
@@ -9,9 +11,7 @@
  * rules so that both the deploy engine (DELETE phase) and the destroy
  * command apply the same ordering.
  *
- * Each entry maps `KEY` → list of types that must be deleted BEFORE the
- * KEY type. Reading example:
- *
+ * Each key lists the types that must be deleted BEFORE it. For example,
  *   'AWS::EC2::RouteTable': ['AWS::EC2::Route']
  *
  * = "every RouteTable in this stack is deleted AFTER every Route in this
@@ -118,17 +118,24 @@ export interface ImplicitDeleteEdge {
   after: string;
 }
 
-/**
- * A resource as seen by the delete-ordering computation. Both the deploy DELETE
- * phase (`StackState.resources[id]`) and the standalone destroy command shape
- * carry these fields, so this is the common subset both call sites can pass.
- */
-export interface DeleteOrderingResource {
+/** Only the cleanup pass supplies this projection. JSON records cannot set it. */
+export const cleanupRetainedRefs = Symbol('cleanupRetainedRefs');
+const cleanupTargetArn = Symbol('cleanupTargetArn');
+
+/** A cleanup node carries only the resource's own recorded ARN. */
+export interface CleanupTarget {
+  readonly [cleanupTargetArn]?: string;
+}
+
+/** Common input for the deploy DELETE phase and standalone destroy. */
+export interface DeleteOrderingResource extends CleanupTarget {
   resourceType: string;
   physicalId?: string;
+  attributes?: Record<string, unknown>;
   properties?: Record<string, unknown>;
   /** What cdkd last read from AWS, when the record holds it. */
   observedProperties?: Record<string, unknown>;
+  [cleanupRetainedRefs]?: ReadonlySet<string>;
   dependencies?: readonly string[];
 }
 
@@ -228,16 +235,18 @@ export function extractReferencedAlarmNames(alarmRule: string): string[] {
  * @param context every record of the stack, for the custom resource's chain
  *   through records outside `resources` (a Lambda the delete keeps). Defaults to
  *   `resources`.
+ * @param existing Order already imposed by the caller, for cycle checks only.
  */
 export function computeImplicitDeleteEdges(
   resources: Record<string, DeleteOrderingResource>,
-  context: Record<string, DeleteOrderingResource> = resources
+  context: Record<string, DeleteOrderingResource> = resources,
+  existing: readonly ImplicitDeleteEdge[] = []
 ): ImplicitDeleteEdge[] {
-  const edges: ImplicitDeleteEdge[] = [];
+  const edges = [...existing];
   for (const kind of IMPLICIT_DELETE_EDGE_KINDS) {
     edges.push(...kind.compute(resources, context, edges));
   }
-  return edges;
+  return existing.length === 0 ? edges : edges.slice(existing.length);
 }
 
 /** One kind of per-resource delete edge {@link computeImplicitDeleteEdges} adds. */
@@ -265,6 +274,7 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   { name: 'nat-held-address', compute: (r, c, e) => computeNatHeldAddressEdges(r, c, e) },
   { name: 'stage-canary', compute: (r, c, e) => computeStageCanaryEdges(r, c, e) },
   { name: 'lambda-vpc-eni', compute: (r, c, e) => computeLambdaVpcEdges(r, c, e) },
+  { name: 'retained-reference', compute: computeRetainedReferenceEdges },
 ];
 
 /** first -> the ids deleted after it. */
@@ -567,6 +577,184 @@ function computeStageCanaryEdges(
   for (const stage of stages) {
     for (const deploymentId of deployments.get(stage.restApiId) ?? []) {
       adder.add(stage.id, deploymentId);
+    }
+  }
+  return adder.edges;
+}
+
+// A bare id is not globally unique. Qualify it by the target type, including
+// when comparing with an old physical copy during replacement or destroy.
+const typedId = (type: string, id: string): string => `${type}|${id}`;
+
+// CloudWatch Logs returns both logGroupArn and Arn (which adds ":*").
+// Canonicalize that suffix only on a complete log group ARN, never a stream.
+function canonicalArn(arn: string): string {
+  return /^arn:[^:]+:logs:[^:]+:[^:]+:log-group:[^:*]+:\*$/.test(arn) ? arn.slice(0, -2) : arn;
+}
+
+function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
+  if (target[cleanupTargetArn] !== undefined) return target[cleanupTargetArn];
+  const { physicalId, resourceType, attributes } = target;
+  if (!attributes || typeof physicalId !== 'string' || physicalId.startsWith('arn:'))
+    return undefined;
+  // The resource's own Arn or <Type>Arn, never another resource's ARN
+  // (e.g. its RoleArn). The same convention as isOwnArnAttribute.
+  const type = resourceType.split('::').pop();
+  let arn =
+    attributes['Arn'] ?? attributes['ARN'] ?? attributes[`${type}Arn`] ?? attributes[`${type}ARN`];
+  if (resourceType === 'AWS::Logs::LogGroup' && arn === undefined) {
+    // Imports can have only the identity token, <logGroupArn>@<creationTime>.
+    const identity = attributes['LogGroupIdentity'];
+    if (typeof identity === 'string') arn = /^(.+)@[1-9]\d*$/.exec(identity)?.[1];
+  }
+  if (typeof arn !== 'string' || !arn.startsWith('arn:')) return undefined;
+  const own = canonicalArn(arn);
+  switch (resourceType) {
+    case 'AWS::Logs::LogGroup':
+      return own.endsWith(`:log-group:${physicalId}`) ? own : undefined;
+    case 'AWS::KMS::Key':
+    case 'AWS::KMS::ReplicaKey':
+      return own.endsWith(`:key/${physicalId}`) ? own : undefined;
+    case 'AWS::KMS::Alias':
+      return own.endsWith(`:${physicalId}`) ? own : undefined;
+    default:
+      return own;
+  }
+}
+
+/** Pass the verified target identity through cleanup without the attribute bag. */
+export function projectCleanupTarget(target: DeleteOrderingResource): CleanupTarget {
+  const arn = recordedTargetArn(target);
+  return arn === undefined ? {} : { [cleanupTargetArn]: arn };
+}
+
+function targetReferenceKeys(target: DeleteOrderingResource): string[] {
+  const id = target.physicalId;
+  if (typeof id !== 'string') return [];
+  const keys = [typedId(target.resourceType, id)];
+  const arn = id.startsWith('arn:') ? canonicalArn(id) : recordedTargetArn(target);
+  if (arn !== undefined) {
+    keys.push(arn);
+    if (arn !== id) keys.push(typedId(target.resourceType, arn));
+  }
+  return keys;
+}
+
+export function namesRetainedTarget(
+  references: ReadonlySet<string>,
+  target: DeleteOrderingResource
+): boolean {
+  return references.size > 0 && targetReferenceKeys(target).some((key) => references.has(key));
+}
+
+/** Only measured id properties identifying a stack resource. Keep ARNs
+ * intact: extracting an id could select another account's or region's key. */
+function addRetainedId(
+  result: Set<string>,
+  resource: DeleteOrderingResource,
+  key: string,
+  value: unknown
+): void {
+  if (typeof value !== 'string') return;
+  switch (`${resource.resourceType}.${key}`) {
+    case 'AWS::EC2::VPNConnection.TransitGatewayId':
+      if (/^tgw-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::TransitGateway', value));
+      break;
+    case 'AWS::EC2::VPNConnection.VpnGatewayId':
+      if (/^vgw-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPNGateway', value));
+      break;
+    case 'AWS::NetworkManager::Device.SiteId': {
+      const network =
+        resource.observedProperties?.['GlobalNetworkId'] ??
+        resource.properties?.['GlobalNetworkId'];
+      if (
+        typeof network === 'string' &&
+        /^global-network-[a-f0-9]+$/.test(network) &&
+        /^site-[a-f0-9]+$/.test(value)
+      ) {
+        result.add(typedId('AWS::NetworkManager::Site', `${network}|${value}`));
+      }
+      break;
+    }
+    case 'AWS::KinesisVideo::Stream.KmsKeyId':
+    case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
+      if (
+        /^(?:arn:[^:]+:kms:[^:]+:[^:]+:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(
+          value
+        )
+      ) {
+        result.add(typedId('AWS::KMS::Key', value));
+        result.add(typedId('AWS::KMS::ReplicaKey', value));
+      } else if (/^(?:arn:[^:]+:kms:[^:]+:[^:]+:)?alias\/[a-zA-Z0-9/_-]+$/.test(value)) {
+        result.add(typedId('AWS::KMS::Alias', value));
+      }
+      break;
+  }
+}
+
+/**
+ * A removed reference can outlive its template dependency (#8260). Cloud
+ * Control and CloudFormation both keep an app's ResiliencyPolicyArn, and
+ * Resilience Hub refuses to delete the policy while it is associated.
+ * Use only measured kept references that AWS still reported after removal.
+ * A declared field may have moved since the observation. Never infer a
+ * dependency from an unrelated read-only attribute, description or tag.
+ */
+export function retainedReferences(resource: DeleteOrderingResource): ReadonlySet<string> {
+  const result = new Set<string>();
+  const observed = resource.observedProperties;
+  if (!observed) return result;
+  const measured = cc.CC_TOP_LEVEL_REMOVALS.get(resource.resourceType);
+  if (!measured) return result;
+  for (const [key, row] of Object.entries(measured)) {
+    if (
+      row.verdict !== 'kept-cfn-parity' ||
+      (Object.hasOwn(resource.properties ?? {}, key) &&
+        cc.declaresCcProperty(resource.properties?.[key])) ||
+      !Object.hasOwn(observed, key)
+    ) {
+      continue;
+    }
+    const value = observed[key];
+    if (/ids?$/i.test(key)) {
+      addRetainedId(result, resource, key, value);
+      continue;
+    }
+    if (!/arn(?:s|list)?$/i.test(key)) continue;
+    for (const arn of Array.isArray(value) ? value : [value]) {
+      if (typeof arn !== 'string' || !arn.startsWith('arn:')) continue;
+      if (resource.resourceType === 'AWS::Logs::LogAnomalyDetector' && key === 'LogGroupArnList') {
+        result.add(typedId('AWS::Logs::LogGroup', canonicalArn(arn)));
+      } else {
+        result.add(canonicalArn(arn));
+      }
+    }
+  }
+  return result;
+}
+
+/** Match a specific copy being deleted, including an old copy after replacement. */
+export function computeRetainedReferenceEdges(
+  resources: Record<string, DeleteOrderingResource>,
+  context: Record<string, DeleteOrderingResource> = resources,
+  existing: readonly ImplicitDeleteEdge[] = []
+): ImplicitDeleteEdge[] {
+  const holders = new Map<string, string[]>();
+  for (const [id, resource] of Object.entries(resources)) {
+    if (typeof resource !== 'object' || resource === null) continue;
+    const references = resource[cleanupRetainedRefs] ?? retainedReferences(resource);
+    for (const reference of references) {
+      const ids = holders.get(reference);
+      if (ids) ids.push(id);
+      else holders.set(reference, [id]);
+    }
+  }
+  if (holders.size === 0) return [];
+  const adder = cycleSafeEdgeAdder(context, existing);
+  for (const [id, resource] of Object.entries(resources)) {
+    if (typeof resource?.physicalId !== 'string') continue;
+    for (const key of targetReferenceKeys(resource)) {
+      for (const holder of holders.get(key) ?? []) adder.add(holder, id);
     }
   }
   return adder.edges;

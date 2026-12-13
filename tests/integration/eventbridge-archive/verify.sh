@@ -14,9 +14,10 @@
 #   3. Re-deploy with CDKD_TEST_REMOVAL=true too: the L1 removal archive
 #      drops Description + EventPattern, leaving none of EventPattern /
 #      RetentionDays / Description declared (go-to-k/cdkd#7538). Assert the
-#      deploy succeeds, both values are still live (CloudFormation keeps a
-#      removed archive property), and the archive was not recreated.
-#   4. Destroy + assert archives + bus are gone and the cdkd state is removed.
+#      SDK update succeeds, both values stay live and the archive was not recreated.
+#   4. Recreate the empty test archive on Cloud Control. Check rollback,
+#      one remaining setting and the refusal when none remain.
+#   5. Destroy + assert archives + bus are gone and the cdkd state is removed.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -63,6 +64,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BUS_NAME="cdkd-integ-archive-bus"
 ARCHIVE_NAME="cdkd-integ-archive"
 REMOVAL_ARCHIVE_NAME="cdkd-integ-archive-removal"
+unset CDKD_ARCHIVE_CC
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -181,11 +183,11 @@ REMOVAL_PATTERN_P3="$(aws events describe-archive --archive-name "${REMOVAL_ARCH
 REMOVAL_CREATED_P3="$(aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" \
   --query 'CreationTime' --output text)"
 if [ "${REMOVAL_DESC_P3}" != "${REMOVAL_DESC_P1}" ]; then
-  echo "FAIL: removed Description not kept live (CloudFormation keeps it): '${REMOVAL_DESC_P1}' -> '${REMOVAL_DESC_P3}'" >&2
+  echo "FAIL: SDK lost Description: '${REMOVAL_DESC_P1}' -> '${REMOVAL_DESC_P3}'" >&2
   exit 1
 fi
 if [ "${REMOVAL_PATTERN_P3}" != "${REMOVAL_PATTERN_P1}" ]; then
-  echo "FAIL: removed EventPattern not kept live (CloudFormation keeps it): '${REMOVAL_PATTERN_P1}' -> '${REMOVAL_PATTERN_P3}'" >&2
+  echo "FAIL: SDK lost EventPattern: '${REMOVAL_PATTERN_P1}' -> '${REMOVAL_PATTERN_P3}'" >&2
   exit 1
 fi
 if [ "${REMOVAL_CREATED_P1}" != "${REMOVAL_CREATED_P3}" ]; then
@@ -194,8 +196,44 @@ if [ "${REMOVAL_CREATED_P1}" != "${REMOVAL_CREATED_P3}" ]; then
 fi
 echo "    removal-only update succeeded; Description + EventPattern still live"
 
-# --- Phase 4: destroy -----------------------------------------------------
-echo "==> Phase 4: destroy"
+echo "==> Phase 4: Cloud Control archive rollback and last-setting refusal"
+export CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true
+archive_state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+    jq -ec '.resources.RemovalArchive'
+}
+archive_deploy() {
+  local phase="$1"
+  shift
+  CDKD_ARCHIVE_CC="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+archive_state | jq -e '.provisionedBy == "sdk"' >/dev/null
+archive_deploy empty --recreate-via-cc-api RemovalArchive --force-stateful-recreation
+archive_state | jq -e '.provisionedBy == "cc-api" and (.properties | has("Description") | not)' >/dev/null
+if OUT=$(archive_deploy fail --pin-cc-api RemovalArchive --no-rollback 2>&1); then
+  echo "FAIL: invalid queue was accepted" >&2; exit 1
+fi
+grep -q 'Bad' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
+archive_state | jq -e '.properties.Description == "cc retained"' >/dev/null
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+archive_state | jq -e '.properties.Description == "cc retained"' >/dev/null ||
+  { echo "FAIL: rollback lost the retained description" >&2; exit 1; }
+archive_deploy both --pin-cc-api RemovalArchive
+archive_deploy one --pin-cc-api RemovalArchive
+BEFORE=$(archive_state)
+jq -e '.provisionedBy == "cc-api" and (.properties | has("EventPattern") | not)' <<<"${BEFORE}" >/dev/null
+aws events describe-archive --archive-name "${REMOVAL_ARCHIVE_NAME}" --region "${REGION}" |
+  jq -e '.Description == "cc retained" and (.EventPattern | fromjson | .source == ["integ.removal"])' >/dev/null
+for phase in empty null; do
+  if OUT=$(archive_deploy "${phase}" --pin-cc-api RemovalArchive 2>&1); then
+    echo "FAIL: Cloud Control removed the last archive setting (${phase})" >&2; exit 1
+  fi
+  grep -q 'Description is removed from the template' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
+done
+[ "$(archive_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the archive record"; exit 1; }
+
+echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "archive ${ARCHIVE_NAME} still exists after destroy" aws events describe-archive --archive-name "${ARCHIVE_NAME}" --region "${REGION}"
@@ -206,4 +244,4 @@ echo "    archive + bus deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — EventBridge Archive deploy/update/destroy, all 4 phases passed"
+echo "[verify] PASS — EventBridge Archive deploy/update/rollback/destroy, all 5 phases passed"

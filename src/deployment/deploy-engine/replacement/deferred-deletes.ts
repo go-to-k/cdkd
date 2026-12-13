@@ -3,6 +3,10 @@
  * Moved out of `deploy-engine/replacement.ts` (go-to-k/cdkd#5835), which
  * re-exports every symbol it exported, so no importer changes.
  */
+import {
+  type CleanupTarget,
+  projectCleanupTarget,
+} from '../../../analyzer/implicit-delete-deps.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { EMPTY_SECRETS } from '../../deploy-engine.js';
 import { secretNameBagFor } from '../masking.js';
@@ -22,7 +26,7 @@ import { type CleanupOrderNode, cleanupDeleteOrder, removalNodeId } from './clea
  * row's resolved secrets; the lines naming it also mask the row's
  * derived-name registry, bound around each print.
  */
-export interface DeferredReplacedDelete {
+export interface DeferredReplacedDelete extends CleanupTarget {
   physicalId: string;
   resourceType: string;
   provisionedBy: 'sdk' | 'cc-api' | undefined;
@@ -49,6 +53,8 @@ export interface DeferredReplacedDelete {
    * alarm its rule names). In memory only.
    */
   properties?: Record<string, unknown>;
+  /** Only the references retained by this old copy (#8260). */
+  retainedRefs?: ReadonlySet<string>;
   /** Set by `provisionResource` when the row already ended partial. */
   rowPartial?: boolean;
   retry: () => Promise<void>;
@@ -60,7 +66,7 @@ export interface DeferredReplacedDelete {
  * cleanup pass as this deploy's deferred deletes. `remove` sends it, and is
  * never meant to throw.
  */
-export interface CarriedOldCopy {
+export interface CarriedOldCopy extends CleanupTarget {
   logicalId: string;
   resourceType: string;
   /** The old record's own `dependencies`. */
@@ -68,6 +74,7 @@ export interface CarriedOldCopy {
   /** The old record's physical id and properties, for the per-resource delete edges. */
   physicalId: string;
   properties: Record<string, unknown>;
+  retainedRefs?: ReadonlySet<string>;
   remove: () => Promise<void>;
 }
 
@@ -84,13 +91,14 @@ export interface CleanupRemovals {
   readonly unsent: (logicalIds: readonly string[]) => void;
 }
 
-export interface CleanupRemoval {
+export interface CleanupRemoval extends CleanupTarget {
   readonly logicalId: string;
   readonly resourceType: string;
   /** The removed record's own `dependencies`, physical id and properties, for the order. */
   readonly dependencies: readonly string[];
   readonly physicalId?: string;
   readonly properties?: Record<string, unknown>;
+  readonly retainedRefs?: ReadonlySet<string>;
   /**
    * Deletes it. `waitedFor`: the removed logical ids deleted before it, so a
    * kept one keeps what it uses (go-to-k/cdkd#6969). Never meant to throw.
@@ -198,6 +206,8 @@ async function runCleanupDag(
       dependencies: entry.dependencies ?? [],
       physicalId: entry.physicalId,
       ...(entry.properties !== undefined && { properties: entry.properties }),
+      ...projectCleanupTarget(entry),
+      ...(entry.retainedRefs !== undefined && { retainedRefs: entry.retainedRefs }),
     });
   }
   carried.forEach((copy, index) => {
@@ -211,6 +221,8 @@ async function runCleanupDag(
       dependencies: copy.dependencies,
       physicalId: copy.physicalId,
       properties: copy.properties,
+      ...projectCleanupTarget(copy),
+      ...(copy.retainedRefs !== undefined && { retainedRefs: copy.retainedRefs }),
     });
   });
   for (const removal of removals?.removals ?? []) {
@@ -225,6 +237,8 @@ async function runCleanupDag(
       dependencies: removal.dependencies,
       ...(removal.physicalId !== undefined && { physicalId: removal.physicalId }),
       ...(removal.properties !== undefined && { properties: removal.properties }),
+      ...projectCleanupTarget(removal),
+      ...(removal.retainedRefs !== undefined && { retainedRefs: removal.retainedRefs }),
     });
   }
   const dag = new DagExecutor<CleanupJob>();
