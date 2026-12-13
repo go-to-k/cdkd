@@ -114,6 +114,18 @@ export interface ResourceState {
    */
   ccUnsetKeysAtCapture?: string[];
 
+  /**
+   * go-to-k/cdkd#8255: undeclared top-level keys whose current value another
+   * writer set after an earlier capture of this resource recorded them unset
+   * (a sibling resource, or a service on its behalf), found by an in-place
+   * re-capture (`provisioning/undeclared-unset-recapture.ts`). `cdkd drift`
+   * does not compare them while the template leaves them undeclared; the
+   * baseline still holds the value as read. Written only beside a capture's
+   * install (`stampUndeclaredWrittenKeys`). Key names only. No schema bump: an
+   * older binary drops it, which only lets its drift compare those keys.
+   */
+  undeclaredWrittenKeys?: string[];
+
   /** Resource attributes for Fn::GetAtt resolution */
   attributes?: Record<string, unknown>;
 

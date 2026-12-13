@@ -1,5 +1,10 @@
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
 import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
+import {
+  isReplacedByRevert,
+  stampUndeclaredWrittenKeys,
+  undeclaredWrittenKeysOf,
+} from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -158,6 +163,17 @@ export async function withRefreshedObservedBaseline(
     return unread(record, refresh);
   }
   if (observed === undefined || observed === RESOURCE_NOT_FOUND) return unread(record, refresh);
+  // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
+  // unset and another writer set since is not compared (the deploy's
+  // post-update capture's rule). The earlier capture is the RESTORED record's,
+  // under its own physical id; a revert the provider answered with a
+  // replacement (any id, `markReplacedByRevert`) or a re-created record names
+  // nothing.
+  const writtenKeys = undeclaredWrittenKeysOf(
+    observed,
+    { ...record, provisionedBy: refresh.routedTo ?? record.provisionedBy },
+    refresh.recreated === true || isReplacedByRevert(record) ? undefined : refresh.restored
+  );
   const scrubbed = scrubResourceRecord(
     {
       properties: restored.properties,
@@ -183,6 +199,7 @@ export async function withRefreshedObservedBaseline(
   // re-created record's list was dropped with its stale baseline).
   const stamped = { ...refreshed };
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
+  stampUndeclaredWrittenKeys(stamped, writtenKeys);
   return stamped;
 }
 
@@ -194,11 +211,33 @@ export async function withRefreshedObservedBaseline(
 function unread(record: ResourceState, refresh: ObservedBaselineRefresh): ResourceState {
   if (refresh.recreated === true) return record;
   return withOffTemplateEchoesMasked(
-    record,
+    withoutReplacedBaseline(record),
     {},
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
+}
+
+/**
+ * go-to-k/cdkd#8255: a revert the provider answered with a replacement
+ * (`markReplacedByRevert`) left a NEW resource behind the restored record, so
+ * the restored baseline and what was read with it describe the old one: an
+ * unread record drops them, as a re-created one does
+ * (`replay-reverse-replacement/finish.ts`), and the next deploy's start-up
+ * refresh reads the new resource. `record` itself otherwise.
+ */
+function withoutReplacedBaseline(record: ResourceState): ResourceState {
+  if (!isReplacedByRevert(record)) return record;
+  const {
+    observedProperties: _staleObserved,
+    observedMaskedLeaves: _staleMaskedLeaves,
+    noEchoValueMacs: _staleMacs,
+    ccReadModelOmittedKeys: _staleReadModelKeys,
+    ccUnsetKeysAtCapture: _staleUnsetKeys,
+    undeclaredWrittenKeys: _staleWrittenKeys,
+    ...rest
+  } = record;
+  return rest as ResourceState;
 }
 
 /**

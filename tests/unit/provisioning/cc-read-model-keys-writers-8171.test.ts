@@ -130,7 +130,7 @@ describe('the own-write mark follows the latest capture (#8171)', async () => {
     const c = make();
     const state = record();
     c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
-    await c.drainObservedCaptures(state);
+    await c.drainObservedCaptures(state, {});
     expect(state['R']!.ccReadModelOmittedKeys).toEqual(['Tags']);
   });
 
@@ -139,7 +139,7 @@ describe('the own-write mark follows the latest capture (#8171)', async () => {
     const state = record();
     c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
     c.kickOffObservedCapture(provider, 'R', 'p', 'T', {});
-    await c.drainObservedCaptures(state);
+    await c.drainObservedCaptures(state, {});
     expect(state['R']!.observedProperties).toEqual({ Path: '/' });
     expect(state['R']!.ccReadModelOmittedKeys).toBeUndefined();
   });
@@ -147,10 +147,10 @@ describe('the own-write mark follows the latest capture (#8171)', async () => {
   it('forgets the mark after a drain, so a later non-own capture never stamps', async () => {
     const c = make();
     c.kickOffObservedCapture(provider, 'R', 'p', 'T', {}, { afterOwnWrite: true }, undefined, undefined, own);
-    await c.drainObservedCaptures(record());
+    await c.drainObservedCaptures(record(), {});
     const state = record();
     c.kickOffObservedCapture(provider, 'R', 'p', 'T', {});
-    await c.drainObservedCaptures(state);
+    await c.drainObservedCaptures(state, {});
     expect(state['R']!.ccReadModelOmittedKeys).toBeUndefined();
   });
 });
@@ -167,6 +167,7 @@ describe('what an own write counts as sent (#8171)', async () => {
     expect(ownWriteSentOf({ sentTopLevelKeys: ['Y'] }, { ccReadModelOmittedKeys: ['Old'] })).toEqual({
       sent: ['Y'],
       previousOmitted: ['Old'],
+      inPlace: true, // go-to-k/cdkd#8255
     });
     // A held / dropped key the provider did not report is never proven.
     const own = ownWriteSentOf({ sentTopLevelKeys: ['Y'] }, {})!;
@@ -180,7 +181,11 @@ describe('what an own write counts as sent (#8171)', async () => {
     ).toEqual({ sent: ['A'] });
     expect(ownWriteSentOf({})).toBeUndefined();
     expect(ownWriteSentOf({ wasReplaced: true }, { ccReadModelOmittedKeys: ['B'] })).toBeUndefined();
-    expect(ownWriteSentOf({}, { ccReadModelOmittedKeys: ['B'] })).toEqual({ sent: [], previousOmitted: ['B'] });
+    expect(ownWriteSentOf({}, { ccReadModelOmittedKeys: ['B'] })).toEqual({
+      sent: [],
+      previousOmitted: ['B'],
+      inPlace: true,
+    });
   });
 
   it('carries an earlier entry while the read still lacks it and the record holds it', () => {

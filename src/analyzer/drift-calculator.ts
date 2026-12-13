@@ -34,6 +34,7 @@ import {
   orderSignificantIdArrayPaths,
 } from './drift-normalize.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
@@ -228,6 +229,10 @@ export function calculateResourceDrift(
  * they are excluded as whole subtrees from detection — and therefore from
  * `--revert` / `--accept`, which operate on the detected changes.
  *
+ * A later in-place update re-reads such a key with whatever another writer
+ * set there; the record then names it in `undeclaredWrittenKeys` and drift
+ * still skips it (go-to-k/cdkd#8255, `provisioning/undeclared-unset-recapture.ts`).
+ *
  * `comparedKeys` names undeclared keys that are compared even when captured
  * empty: keys of this resource type that no other resource or AWS fills, so
  * a value appearing there was added outside cdkd (go-to-k/cdkd#6651). The
@@ -249,13 +254,8 @@ export function undeclaredEmptyObservedKeys(
     // cdkd-written baseline carries such a top-level key (they are schema
     // property names); only a hand-edited state.json could.
     if (Object.hasOwn(declared, key)) continue;
-    const value = observed[key];
-    const isEmptyContainer =
-      value === null ||
-      value === undefined ||
-      (Array.isArray(value) && value.length === 0) ||
-      (isPlainObject(value) && Object.keys(value).length === 0);
-    if (isEmptyContainer) keys.push(key);
+    // The spelling a re-capture keeps too (go-to-k/cdkd#8255).
+    if (isCapturedEmpty(observed[key])) keys.push(key);
   }
   return keys;
 }

@@ -383,7 +383,7 @@ describe('DeployEngine - deploy-start re-capture of a fail-closed-masked baselin
     });
     const { observedProperties: _gone, ...rebuilt } = original;
     const resources: Record<string, ResourceState> = { TaskDef: { ...rebuilt, physicalId: 'td-arn-2' } };
-    await expect(capture.drainObservedCaptures(resources)).resolves.toBe(0);
+    await expect(capture.drainObservedCaptures(resources, {})).resolves.toBe(0);
     expect(resources['TaskDef']!.observedProperties).toBeUndefined();
 
     // ...while the same task over the untouched record installs.
@@ -391,7 +391,7 @@ describe('DeployEngine - deploy-start re-capture of a fail-closed-masked baselin
       siblings: {},
     });
     const kept: Record<string, ResourceState> = { TaskDef: original };
-    await expect(capture.drainObservedCaptures(kept)).resolves.toBe(1);
+    await expect(capture.drainObservedCaptures(kept, {})).resolves.toBe(1);
     expect(kept['TaskDef']!.observedProperties?.['EntryPoint']).toEqual(['-p', ALPHA, '-p', BRAVO]);
   });
 

@@ -4440,6 +4440,7 @@
         "drift-revert-batch-fargate",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
+        "drift-sibling-recapture-subnet-ipv6",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-instance",
@@ -4641,6 +4642,10 @@
         ],
         "drift-sg-sibling-rules": [
           "l2"
+        ],
+        "drift-sibling-recapture-subnet-ipv6": [
+          "l1",
+          "literal"
         ],
         "ec2-association-replace": [
           "l1",
@@ -5476,6 +5481,7 @@
         "drift-revert-create-only",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
+        "drift-sibling-recapture-subnet-ipv6",
         "ec2-association-replace",
         "ec2-eip-instance-association",
         "ec2-instance",
@@ -5697,6 +5703,10 @@
         ],
         "drift-sg-sibling-rules": [
           "l2"
+        ],
+        "drift-sibling-recapture-subnet-ipv6": [
+          "l1",
+          "literal"
         ],
         "ec2-association-replace": [
           "l1",

@@ -1406,6 +1406,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-sibling-recapture-subnet-ipv6",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-sns-sibling-subscription",
       "annotated": false,
       "scenarios": []
@@ -4951,6 +4956,7 @@
     "drift-sdk-unset-keys",
     "drift-sg-sibling-rules",
     "drift-sibling-query-logging-archive-rule",
+    "drift-sibling-recapture-subnet-ipv6",
     "drift-sns-sibling-subscription",
     "drift-verbatim-readback",
     "dynamodb-autoscaling",

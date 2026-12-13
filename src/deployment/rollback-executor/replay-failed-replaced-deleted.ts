@@ -290,6 +290,8 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     ccReadModelOmittedKeys: _staleReadModelKeys,
     // go-to-k/cdkd#8224: the unset keys of the dropped baseline's read.
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
+    undeclaredWrittenKeys: _staleWrittenKeys,
     ...prevRecord
   } = prev;
   const restoredProperties =

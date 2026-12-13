@@ -41,6 +41,7 @@ import { type RollbackExecutorContext } from './types.js';
 import { keepRecordedIdentity } from '../recorded-identity-attributes.js';
 import { safe } from './messages.js';
 import { withoutVersionAttestation } from '../reference-provenance-record.js';
+import { markReplacedByRevert } from '../../provisioning/undeclared-unset-recapture.js';
 
 /**
  * Retry schedule for a re-create that must wait out a name-release delay:
@@ -548,7 +549,9 @@ export async function deleteWithRollbackRetry<T>(
  * so the record carries none -- except the names the result itself reports
  * sent but not seen applied (`leftUnsettled`, go-to-k/cdkd#8098), which the
  * next deploy sends again; and `noEchoValueMacs` (go-to-k/cdkd#6146),
- * dropped by {@link withoutNoEchoValueMacs}.
+ * dropped by {@link withoutNoEchoValueMacs}. A replacing update also drops
+ * `undeclaredWrittenKeys` (go-to-k/cdkd#8255) and marks the record so the
+ * re-read names nothing for the new resource.
  */
 export function recordAfterRollbackUpdate(
   restored: ResourceState,
@@ -559,7 +562,7 @@ export function recordAfterRollbackUpdate(
   // go-to-k/cdkd#6824: a restore whose pin is unreadable sends the current
   // secret version, and a journal an older binary wrote may carry the send
   // attestation: the restored record never vouches for a sent version.
-  return withoutVersionAttestation(
+  const record = withoutVersionAttestation(
     withoutNoEchoValueMacs(
       withUnsettledProperties(
         withoutUnsettledProperties(
@@ -569,6 +572,11 @@ export function recordAfterRollbackUpdate(
       )
     )
   );
+  if (result?.wasReplaced !== true) return record;
+  // go-to-k/cdkd#8255: a replacement is a new resource; the restored record's
+  // names of another writer's keys describe the old one.
+  const { undeclaredWrittenKeys: _oldResourceNames, ...replaced } = record;
+  return markReplacedByRevert(replaced as ResourceState);
 }
 
 /**

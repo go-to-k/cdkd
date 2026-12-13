@@ -41,7 +41,7 @@
      FailSave      execute.ts:526-563  pre-rollback save of newResources
      FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
-     FinalSave     deploy-flow.ts:840  success save; deploy-flow.ts:818 stamps the segments read
+     FinalSave     deploy-flow.ts:841  success save; deploy-flow.ts:819 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
      Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:194
                    deleteRollbackJournalBestEffort -> rollback-journal.ts:441
@@ -87,7 +87,7 @@
         (two independent failures on one run).
      J2 Nested stacks: a child's success never stamps (journal-at-start.ts:127).
      J3 A no-change success, which stamps through its refresh save only when a
-        journal holds an unnamed segment (deploy-flow/no-change.ts:445): every
+        journal holds an unnamed segment (deploy-flow/no-change.ts:448): every
         modelled deploy changes at least one resource. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -225,7 +225,7 @@ FailJournal ==    \* rollback-after-failure.ts:176 -> rollback-journal.ts:54
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
+FinalSave ==      \* deploy-flow.ts:841; stamp: deploy-flow.ts:819
   /\ pc = "run" /\ todo = {}
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "settle" /\ lastSuccess' = ep
   /\ sup' = IF StampSuperseded THEN atStart ELSE sup

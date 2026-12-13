@@ -18,6 +18,8 @@ import type { ResourceState } from '../../types/state.js';
 export interface OwnWriteSent {
   readonly sent: readonly string[];
   readonly previousOmitted?: readonly string[] | undefined;
+  /** An in-place update of the recorded resource (not a create or replacement), go-to-k/cdkd#8255. */
+  readonly inPlace?: true;
 }
 
 /**
@@ -52,5 +54,9 @@ export function ownWriteSentOf(
   if (fresh) {
     return result.sentTopLevelKeys === undefined ? undefined : { sent: result.sentTopLevelKeys };
   }
-  return { sent: result.sentTopLevelKeys ?? [], previousOmitted: record.ccReadModelOmittedKeys };
+  return {
+    sent: result.sentTopLevelKeys ?? [],
+    previousOmitted: record.ccReadModelOmittedKeys,
+    inPlace: true,
+  };
 }

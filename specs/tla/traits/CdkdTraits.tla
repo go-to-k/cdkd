@@ -45,7 +45,7 @@
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
               deleteWithRollbackRetry (replay-orphan-delete.ts:374,
-              replay-retry.ts:474, budget replay-retry.ts:434)     RbDelBudget
+              replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:385 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:39-41)
