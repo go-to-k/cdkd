@@ -93,6 +93,17 @@ const REVIEWED: Record<string, Verdict> = {
   },
   // At most 11 characters: no room for the stack name and the 12-hex suffix.
   'AWS::ODB::CloudVmCluster.ClusterName': { open: 'go-to-k/cdkd#8091' },
+  // Not measured (Oracle Database@AWS onboarding + cost): read from the API
+  // model, where CreateAutonomousDatabase takes both as optional inputs and the
+  // schema declares no default, so the handler has no name to generate.
+  'AWS::ODB::AutonomousDatabase.DbName': { notGenerated: 'the database name; an optional input' },
+  'AWS::ODB::AutonomousDatabase.DisplayName': {
+    notGenerated: 'a non-unique display label; an optional input',
+  },
+  'AWS::ODB::AutonomousDatabase.OdbNetworkId': { notGenerated: 'references an existing ODB network' },
+  'AWS::ODB::AutonomousDatabase.ResourcePoolLeaderId': {
+    notGenerated: 'references an existing autonomous database',
+  },
 };
 
 const limits = JSON.parse(

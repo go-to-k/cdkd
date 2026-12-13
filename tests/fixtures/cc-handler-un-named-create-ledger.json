@@ -2181,6 +2181,22 @@
       "verdict": "notGenerated",
       "detail": "references existing function group"
     },
+    "AWS::ODB::AutonomousDatabase.DbName": {
+      "verdict": "notGenerated",
+      "detail": "the database name; an optional CreateAutonomousDatabase input with no schema default (API model, not created: Oracle Database@AWS onboarding + cost)"
+    },
+    "AWS::ODB::AutonomousDatabase.DisplayName": {
+      "verdict": "notGenerated",
+      "detail": "non-unique display label; an optional CreateAutonomousDatabase input with no schema default (API model, not created: Oracle Database@AWS onboarding + cost)"
+    },
+    "AWS::ODB::AutonomousDatabase.OdbNetworkId": {
+      "verdict": "notGenerated",
+      "detail": "reference / user-supplied domain, not generated"
+    },
+    "AWS::ODB::AutonomousDatabase.ResourcePoolLeaderId": {
+      "verdict": "notGenerated",
+      "detail": "references an existing autonomous database, not generated"
+    },
     "AWS::ODB::CloudAutonomousVmCluster.CloudExadataInfrastructureId": {
       "verdict": "notGenerated",
       "detail": "reference / user-supplied domain, not generated"

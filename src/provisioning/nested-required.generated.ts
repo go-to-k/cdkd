@@ -4409,6 +4409,10 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     'AWS::ObservabilityAdmin::TelemetryRule',
     '{"Rule":{"$":["ResourceType","TelemetryType"],"DestinationConfiguration":{"CloudtrailParameters":{"$":["AdvancedEventSelectors"],"AdvancedEventSelectors":{"$":["FieldSelectors"]}},"WAFLoggingParameters":{"RedactedFields":{"SingleHeader":{"$":["Name"]}}}}},"Tags":{"$":["Key","Value"]}}',
   ],
+  [
+    'AWS::ODB::AutonomousDatabase',
+    '{"AdminPasswordSourceConfiguration":{"$":["SecretArn"]},"ScheduledOperations":{"$":["DayOfWeek"]},"SourceConfiguration":{"CloneToRefreshable":{"$":["SourceAutonomousDatabaseId"]},"CrossRegionDataGuard":{"$":["SourceAutonomousDatabaseArn"]},"CrossRegionDisasterRecovery":{"$":["RemoteDisasterRecoveryType","SourceAutonomousDatabaseArn"]},"DatabaseClone":{"$":["CloneType","SourceAutonomousDatabaseId"]},"PointInTimeRestore":{"$":["CloneType","SourceAutonomousDatabaseId"]},"RestoreFromBackup":{"$":["AutonomousDatabaseBackupId","CloneType"]}},"Tags":{"$":["Key","Value"]}}',
+  ],
   ['AWS::ODB::CloudAutonomousVmCluster', '{"Tags":{"$":["Key"]}}'],
   ['AWS::ODB::CloudExadataInfrastructure', '{"Tags":{"$":["Key"]}}'],
   [

@@ -817,6 +817,7 @@ AWS::Notifications::EventRule
 AWS::Notifications::NotificationConfiguration
 AWS::NotificationsContacts::EmailContact
 AWS::NovaAct::WorkflowDefinition
+AWS::ODB::AutonomousDatabase
 AWS::ODB::CloudAutonomousVmCluster
 AWS::ODB::CloudExadataInfrastructure
 AWS::ODB::CloudVmCluster

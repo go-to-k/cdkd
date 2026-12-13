@@ -1161,6 +1161,7 @@
     "AWS::ObservabilityAdmin::S3TableIntegration": {"path":"Encryption","expected":"object","refused":true},
     "AWS::ObservabilityAdmin::TelemetryPipelines": {"path":"Configuration","expected":"object","refused":true},
     "AWS::ObservabilityAdmin::TelemetryRule": {"path":"RegionStatuses","expected":"array","refused":true},
+    "AWS::ODB::AutonomousDatabase": {"path":"AdminPasswordSourceConfiguration","expected":"object","refused":true},
     "AWS::ODB::CloudAutonomousVmCluster": {"path":"DbServers","expected":"array","refused":true},
     "AWS::ODB::CloudExadataInfrastructure": {"path":"CustomerContactsToSendToOCI","expected":"array","refused":true},
     "AWS::ODB::CloudVmCluster": {"path":"DataCollectionOptions","expected":"object","refused":true},

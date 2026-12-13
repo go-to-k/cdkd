@@ -3891,6 +3891,10 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::ObservabilityAdmin::TelemetryPipelines', [['Name']]],
   ['AWS::ObservabilityAdmin::TelemetryRule', [['Rule', 'AllRegions'], ['RuleName']]],
   [
+    'AWS::ODB::AutonomousDatabase',
+    [['CharacterSet'], ['NcharacterSet'], ['OdbNetworkId'], ['Source'], ['SourceConfiguration']],
+  ],
+  [
     'AWS::ODB::CloudAutonomousVmCluster',
     [
       ['AutonomousDataStorageSizeInTBs'],

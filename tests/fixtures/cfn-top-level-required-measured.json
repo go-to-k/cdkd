@@ -1,7 +1,7 @@
 {
   "_comment": ["Per type of tests/fixtures/cfn-registry-top-level-required.json with a required list: the","properties a CREATE change set of `Properties: {}` named as `Required property [X] not","found` (early validation; nothing executed). Written by scripts/measure-top-level-required.ts","(go-to-k/cdkd#8082); read by scripts/gen-top-level-required.ts."],
   "region": "us-east-1",
-  "measuredOn": "2026-12-11",
+  "measuredOn": "2026-12-13",
   "evidence": "#8082",
   "types": {
     "Alexa::ASK::Skill": {"required":["AuthenticationConfiguration","SkillPackage","VendorId"],"refused":[]},
@@ -449,6 +449,7 @@
     "AWS::CustomerProfiles::EventStream": {"required":["DomainName","EventStreamName","Uri"],"refused":["DomainName","EventStreamName","Uri"]},
     "AWS::CustomerProfiles::EventTrigger": {"required":["DomainName","EventTriggerConditions","EventTriggerName","ObjectTypeName"],"refused":["DomainName","EventTriggerConditions","EventTriggerName","ObjectTypeName"]},
     "AWS::CustomerProfiles::Integration": {"required":["DomainName"],"refused":["DomainName"]},
+    "AWS::CustomerProfiles::IntentDefinition": {"required":["DomainName","IntentDomain","Intents"],"unrecognized":true},
     "AWS::CustomerProfiles::ObjectType": {"required":["Description","DomainName","ObjectTypeName"],"refused":["Description","DomainName","ObjectTypeName"]},
     "AWS::CustomerProfiles::Recommender": {"required":["DomainName","RecommenderName","RecommenderRecipeName"],"refused":["DomainName","RecommenderName","RecommenderRecipeName"]},
     "AWS::CustomerProfiles::RecommenderFilter": {"required":["DomainName","RecommenderFilterExpression","RecommenderFilterName"],"refused":["DomainName","RecommenderFilterExpression","RecommenderFilterName"]},

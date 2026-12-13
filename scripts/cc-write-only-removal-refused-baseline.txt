@@ -193,6 +193,7 @@ AWS::NetworkManager::DirectConnectGatewayAttachment NatGatewayRules RoutingPolic
 AWS::NetworkManager::SiteToSiteVpnAttachment NatGatewayRules RoutingPolicyLabel
 AWS::NetworkManager::TransitGatewayRouteTableAttachment RoutingPolicyLabel
 AWS::NetworkManager::VpcAttachment NatGatewayRules RoutingPolicyLabel
+AWS::ODB::AutonomousDatabase AdminPasswordSourceConfiguration EncryptionKeyConfiguration EncryptionKeyProvider
 AWS::ODB::OdbNetwork CrossRegionS3RestoreSources KmsAccess KmsPolicyDocument S3Access S3PolicyDocument StsAccess StsPolicyDocument ZeroEtlAccess
 AWS::ODB::OdbPeeringConnection AdditionalPeerNetworkCidrs
 AWS::OSIS::Pipeline VpcOptions
