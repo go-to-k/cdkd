@@ -36,6 +36,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-level-removals-batch-4.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from '../../../src/provisioning/cc-top-level-removals-batch-5.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from '../../../src/provisioning/cc-top-level-removals-batch-6.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from '../../../src/provisioning/cc-top-level-removals-batch-7.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
@@ -168,6 +169,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(population.get('AWS::Lambda::Function')).toContain('MemorySize');
     expect(population.get('AWS::SSM::Document')).toContain('Content');
     expect(population.get('AWS::EC2::NetworkInterface')).not.toContain('ConnectionTrackingSpecification');
+    expect(population.get('AWS::SageMaker::ModelPackage')).not.toContain('SourceUri');
+    expect(population.get('AWS::SageMaker::ModelPackage')).not.toContain('ModelCard');
     expect(noHandlers.size).toBeGreaterThan(0);
     expect([...noHandlers].filter((type) => population.has(type))).toEqual([]);
   });
@@ -362,6 +365,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(omitted).toEqual(
       expect.arrayContaining([
         'AWS::SSM::Association Name',
+        'AWS::CustomerProfiles::SegmentDefinition Description',
+        'AWS::CustomerProfiles::SegmentDefinition SegmentSort',
         'AWS::EKS::Cluster KubernetesNetworkConfig',
         'AWS::EKS::Nodegroup ReleaseVersion',
         'AWS::EKS::Nodegroup ScalingConfig',
@@ -399,6 +404,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
     { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
     { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 6 },
+    { number: 7, entries: CC_TOP_LEVEL_REMOVALS_BATCH_7, minTypes: 65, minRefused: 4 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 

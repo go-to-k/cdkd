@@ -3,7 +3,9 @@
  * Control-routed resource, per (type, property), as measured against live AWS
  * and CloudFormation (go-to-k/cdkd#8037).
  *
- * cdkd sends such a removal as a plain Cloud Control `remove` patch. Cloud
+ * By default cdkd sends a Cloud Control `remove` patch. For blocks listed in
+ * `REMOVED_TOP_LEVEL_AS_EMPTY`, a `replace` carries just the read-only members
+ * instead (see `cc-nested-create-only-patch.ts`). Cloud
  * Control applies it to the type's READ model, and the handler decides what
  * that means: it may reset the property, keep the old value, or (where the
  * read model still holds a sibling) send an update the API reads as "leave
@@ -72,6 +74,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from './cc-top-level-removals-batch-3.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from './cc-top-level-removals-batch-4.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from './cc-top-level-removals-batch-5.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from './cc-top-level-removals-batch-6.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -692,7 +695,8 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   CC_TOP_LEVEL_REMOVALS_BATCH_3,
   CC_TOP_LEVEL_REMOVALS_BATCH_4,
   CC_TOP_LEVEL_REMOVALS_BATCH_5,
-  CC_TOP_LEVEL_REMOVALS_BATCH_6
+  CC_TOP_LEVEL_REMOVALS_BATCH_6,
+  CC_TOP_LEVEL_REMOVALS_BATCH_7
 );
 
 /**

@@ -1664,10 +1664,16 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
-**Cloud Control removals have their own table (#8037).** A Cloud
-Control update sends a `remove` patch for a dropped top-level property
-(except write-only keys, described below). The handler can reset the value
-or keep it. For an EC2 network interface, the read model contains both a
+**Cloud Control removals have their own table (#8037).** By default, a
+Cloud Control update sends a `remove` patch for a dropped top-level property.
+The handler can reset the value or keep it. When a removed block contains
+read-only members, a measured exception can send a `replace` with just those
+members. This preserves MediaTailor playback endpoints while restoring DASH
+defaults. Some removals require replacement of the resource itself. For
+example, dropping `ModelCard` or `SourceUri` creates a new SageMaker model
+package version. Write-only keys have separate rules below.
+
+For an EC2 network interface, the read model contains both a
 count and a list of delegated prefixes. Removing either spelling clears
 both, unless the template still declares the other one. Removing an explicit
 IPv6 address list also clears the count. Removing just the IPv6 address
