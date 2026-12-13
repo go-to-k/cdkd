@@ -1,6 +1,7 @@
 /**
  * The shared refusal of an EMPTY (`{}`) nested struct that CloudFormation
  * refuses but a provider would deploy (go-to-k/cdkd#7868, go-to-k/cdkd#7880).
+ * cfn-verdict: empty-struct-refusal (dated in scripts/cfn-verdicts.ts, #8006)
  *
  * A provider builds each request member by member, so a struct declared `{}`
  * carries none of the members it reads. Where it gates the struct on a member
@@ -206,6 +207,7 @@ export function refuseEmptyStruct(
   const refusal = emptyStructRefusal(policy, struct, value, location);
   if (refusal === undefined) return false;
   if (!onUnusable) throw new Error(refusal);
+  // cfn-verdict: empty-struct-refusal (dated in scripts/cfn-verdicts.ts, #8006)
   onUnusable(
     `${location} is empty or not an object, which CloudFormation refuses in a template. ` +
       `Sending what the state record was deployed with, which ${policy.replayOutcome}`

@@ -450,6 +450,8 @@ export function replicationModeCorrection(
  *  - A table-level read block without settings replication ENABLED on a
  *    replica, or beside the same block on a replica.
  *  - `ReadOnDemandThroughputSettings` on a PROVISIONED table.
+ *
+ * cfn-verdict: ddb-gt-table-level-settings (dated in scripts/cfn-verdicts.ts, #8006)
  */
 function tableLevelSettingsRefusal(properties: Record<string, unknown>): string | undefined {
   const replicas = Array.isArray(properties['Replicas'])

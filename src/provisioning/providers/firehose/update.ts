@@ -263,6 +263,7 @@ export async function applyUpdate(
   // destination). cdkd would send an empty UpdateDestination, which Firehose
   // accepts as a no-op (measured: version unchanged), and record a stream
   // with no destination. The template path refuses it before any call.
+  // cfn-verdict: firehose-only-destination-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (
     destKey === undefined &&
     prevDestKey !== undefined &&

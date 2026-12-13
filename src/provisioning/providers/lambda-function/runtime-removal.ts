@@ -32,6 +32,7 @@ export function refuseInlineCodeRuntimeRemoval(
     !Array.isArray(code) &&
     (code as Record<string, unknown>)['ZipFile'] != null;
   if (!inline) return;
+  // cfn-verdict: lambda-inline-code-runtime-removal (dated in scripts/cfn-verdicts.ts, #8006)
   throw markNonRetryable(
     new ProvisioningError(
       `Lambda function ${logicalId}: the template removes Runtime while Code is an inline ` +

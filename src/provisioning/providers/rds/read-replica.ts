@@ -241,6 +241,8 @@ export function ownScopeOf(instanceArn: string | undefined): { region?: string; 
  * so the caller refuses or reports drift. A same-named instance in another
  * region or account is ANOTHER source, which CloudFormation refuses as an
  * immutable change.
+ *
+ * cfn-verdict: rds-read-replica-source-change (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function sameReplicaSource(
   a: string,

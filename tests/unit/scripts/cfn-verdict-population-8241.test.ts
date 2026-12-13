@@ -12,6 +12,8 @@
  *   `CFN_REFUSED_*` / `cfnRefusesRemoval`, or a literal such as
  *   `'refuse-cfn-fails'` / `'cfn-refuses'`) carries a `cfn-verdict:` marker, or
  *   is listed in {@link NOT_A_ROW} with its reason and exact token count;
+ * - outside NOT_A_ROW, each DECLARATION of such a name has a marker within
+ *   reach, so a second table in an already-marked file needs its own;
  * - every module of `CC_TOP_LEVEL_REMOVALS` holding a `refuse-cfn-fails` row
  *   has a ledger row dated at its oldest such measurement. The modules are
  *   found by file name, so a new batch cannot hide in the main module's
@@ -22,35 +24,24 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CFN_VERDICTS, VERDICT_MARKER } from '../../../scripts/cfn-verdicts.ts';
 import {
   CC_TOP_LEVEL_REMOVALS,
   type CcRemovalMeasurement,
 } from '../../../src/provisioning/cc-top-level-removals.js';
-
-const ROOT = join(import.meta.dirname, '../../..');
-
-/** `src/` and `scripts/` sources (`.ts`, `.mjs`), generated tables and the ledger itself left out. */
-function scannedFiles(): string[] {
-  return ['src', 'scripts']
-    .flatMap((dir) =>
-      readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && /\.(?:ts|mjs)$/.test(entry.name) && !entry.name.endsWith('.generated.ts'))
-        .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)))
-    )
-    .filter((file) => file !== 'scripts/cfn-verdicts.ts');
-}
+import { MARKER_REACH, ROOT, verdictScanFiles } from './_cfn-verdict-scan.ts';
 
 /**
- * A CloudFormation refusal named in code: an identifier joining a `CFN` /
- * `cfn` part with a refuse / reject / enforce / fail part, or a kebab literal
- * joining `cfn` with one of those verbs, in either order.
+ * A CloudFormation refusal named in code: an identifier or a kebab literal
+ * joining a `CFN` / `cfn` part with a refuse / reject / enforce / fail part,
+ * in either order (`CFN_REFUSED_*`, `refuseCfnUnresolvableZoneName`).
  */
+const REFUSAL_IDENTIFIER = String.raw`\w*(?:CFN|Cfn|cfn)\w*?(?:REFUS|REJECT|ENFORC|FAIL|Refus|Reject|Enforc|Fail)\w*|\w*?(?:REFUS|REJECT|ENFORC|FAIL|Refus|Reject|Enforc|Fail|refus|reject|enforc|fail)\w*?(?:CFN|Cfn)\w*`;
 const REFUSAL_TOKEN = new RegExp(
   [
-    String.raw`\b\w*(?:CFN|Cfn|cfn)\w*?(?:REFUS|REJECT|ENFORC|FAIL|Refus|Reject|Enforc|Fail)\w*`,
+    String.raw`\b(?:${REFUSAL_IDENTIFIER})`,
     String.raw`'[a-z0-9-]*\bcfn-[a-z0-9-]*(?:refus|reject|enforc|fail)[a-z0-9-]*'`,
     String.raw`'[a-z0-9-]*(?:refus|reject|enforc|fail)[a-z0-9-]*-cfn\b[a-z0-9-]*'`,
   ].join('|'),
@@ -60,6 +51,12 @@ const REFUSAL_TOKEN = new RegExp(
 function refusalTokens(text: string): string[] {
   return [...text.matchAll(REFUSAL_TOKEN)].map((m) => m[0]);
 }
+
+/** A declaration of a refusal-named binding: the table or check a marker belongs beside. */
+const REFUSAL_DECLARATION = new RegExp(
+  String.raw`\b(?:const|let|var|function|class|type|interface|enum)\s+(${REFUSAL_IDENTIFIER})\b`,
+  'g'
+);
 
 /**
  * Files naming a CloudFormation refusal in code without being the site of a
@@ -140,6 +137,22 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     reason:
       '`cfnRefusesRemoval` only decides whether the kept-on-removal warning claims CloudFormation keeps the value; cdkd keeps it either way and refuses nothing.',
   },
+  'src/provisioning/providers/route53/record-set.ts': {
+    tokens: 2,
+    reason: 'Calls the zone-name refusal; dated at route53-hosted-zone-name-spelling.',
+  },
+  'src/provisioning/providers/route53/record-set-group.ts': {
+    tokens: 2,
+    reason: 'Calls the group-shape refusal; dated at route53-record-set-group-shapes.',
+  },
+  'src/cli/commands/local-start-api/state.ts': {
+    tokens: 2,
+    reason: 'Refuses `--from-cfn-stack` with several stacks: a CLI argument check, not a CloudFormation verdict.',
+  },
+  'src/cli/commands/local-state-source.ts': {
+    tokens: 2,
+    reason: 'Refuses `--from-cfn-stack` with several stacks: a CLI argument check, not a CloudFormation verdict.',
+  },
   'src/provisioning/providers/s3-bucket/effective-items.ts': {
     tokens: 1,
     reason: 'Names CFN_ENFORCED_TYPES in a comment; dated at nested-required-types.',
@@ -147,7 +160,7 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
 };
 
 describe('cfn-verdict population: refusals named in code (#8241)', () => {
-  const files = scannedFiles();
+  const files = verdictScanFiles();
   const tokensByFile = new Map(
     files.flatMap((file) => {
       const tokens = refusalTokens(readFileSync(join(ROOT, file), 'utf8'));
@@ -177,6 +190,27 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
     ).toEqual([]);
   });
 
+  it('finds a marker within reach of every declaration of a refusal-named table or check', () => {
+    const unmarked: string[] = [];
+    let declarations = 0;
+    for (const file of files) {
+      if (file in NOT_A_ROW) continue;
+      const lines = readFileSync(join(ROOT, file), 'utf8').split('\n');
+      const markerLines = lines.flatMap((line, i) => (line.match(VERDICT_MARKER) ? [i] : []));
+      lines.forEach((line, i) => {
+        for (const m of line.matchAll(REFUSAL_DECLARATION)) {
+          declarations += 1;
+          if (!markerLines.some((k) => Math.abs(k - i) <= MARKER_REACH)) unmarked.push(`${file}:${i + 1}: ${m[1]}`);
+        }
+      });
+    }
+    expect(declarations).toBeGreaterThan(10);
+    expect(
+      unmarked,
+      'A second refusal table in a file that already has a marker needs its own: put "cfn-verdict: <id>" beside the declaration.'
+    ).toEqual([]);
+  });
+
   it('pins each NOT_A_ROW file to its exact token count, and lists none that carries a marker', () => {
     const counts = Object.fromEntries(Object.keys(NOT_A_ROW).map((file) => [file, tokensByFile.get(file)?.length ?? 0]));
     const pinned = Object.fromEntries(Object.entries(NOT_A_ROW).map(([file, entry]) => [file, entry.tokens]));
@@ -191,6 +225,7 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
       "'refuse-cfn-fails'",
       "'cfn-refuses'",
     ]);
+    expect(refusalTokens('refuseCfnUnresolvableZoneName REFUSED_BY_CFN')).toEqual(['refuseCfnUnresolvableZoneName', 'REFUSED_BY_CFN']);
     expect(refusalTokens("CloudFormation fails it too; 'kept-cfn-parity' CFN_KEEPS_ON_REMOVAL cfn-verdict: x")).toEqual([]);
   });
 });
@@ -199,7 +234,7 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
 async function ccRemovalModules(): Promise<Map<string, ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>>> {
   const dir = 'src/provisioning';
   const batchFiles = readdirSync(join(ROOT, dir))
-    .filter((name) => /^cc-top-level-removals-batch-\d+\.ts$/.test(name))
+    .filter((name) => /^cc-top-level-removals-.+\.ts$/.test(name))
     .map((name) => `${dir}/${name}`);
   const out = new Map<string, ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>>();
   const claimed = new Set<string>();
@@ -214,6 +249,7 @@ async function ccRemovalModules(): Promise<Map<string, ReadonlyMap<string, Reado
         claimed.add(entry[0]);
       }
     }
+    expect(rows.size, `${file} exports no [type, rows] tuples this check can read`).toBeGreaterThan(0);
     out.set(file, rows);
   }
   // The first batch is the main module's own, unexported rows: the remainder.

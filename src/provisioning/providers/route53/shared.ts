@@ -384,6 +384,8 @@ export async function recordedZoneForSwitch(
  * while cdkd's lookup normalizes both. Template paths only: a state record
  * replayed (`replayingState`) or a drift readback cannot be edited through the
  * template, so there it warns and the normalized lookup proceeds.
+ *
+ * cfn-verdict: route53-hosted-zone-name-spelling (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function refuseCfnUnresolvableZoneName(
   provider: Route53Provider,
