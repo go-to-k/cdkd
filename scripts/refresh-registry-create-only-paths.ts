@@ -38,6 +38,7 @@
  * - `tests/fixtures/cfn-registry-unreached-nested-required.json`: the nested
  *   `required` lists reached only through a combinator arm or under an
  *   unreferenced definition (go-to-k/cdkd#8241), so each needs a verdict;
+ *   a schema the walk refuses carries its digest instead;
  * - `tests/fixtures/cfn-registry-closed-objects.json`: per CLOSED nested
  *   object path, the members it may carry (`extractClosedObjectMembers`, the
  *   live confirmation's own parse);
@@ -51,6 +52,7 @@
  * recorded value equal to it is one a read model may leave out.
  */
 
+import { createHash } from 'node:crypto';
 import { renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -268,25 +270,47 @@ export function buildNestedRequiredSnapshot(
 }
 
 /**
+ * The schema with every `description` dropped, digested: a change that can
+ * alter what the schema requires changes it, a reworded description does not.
+ */
+export function schemaDigest(schemaJson: string): string {
+  const strip = (node: unknown): unknown =>
+    Array.isArray(node)
+      ? node.map(strip)
+      : node !== null && typeof node === 'object'
+        ? Object.fromEntries(
+            Object.entries(node)
+              .filter(([key]) => key !== 'description')
+              .map(([key, value]) => [key, strip(value)])
+          )
+        : node;
+  return createHash('sha256').update(JSON.stringify(strip(JSON.parse(schemaJson)))).digest('hex').slice(0, 16);
+}
+
+/** One type's row of the unreached nested-required capture (go-to-k/cdkd#8241). */
+export type UnreachedNestedRequired =
+  | { combinator: Record<string, string[]>; orphan: Record<string, string[]> }
+  | { unmodelled: string };
+
+/**
  * The nested `required` lists a schema reaches only through a combinator arm
  * ({@link extractCombinatorNestedRequired}) or under a definition no property
- * reaches ({@link extractOrphanNestedRequired}), or `null` when the walk
- * refuses to model a conditional schema (go-to-k/cdkd#7953, #8241); any
- * other failure throws, so the refresh fails instead of hiding the rows.
+ * reaches ({@link extractOrphanNestedRequired}) (go-to-k/cdkd#7953, #8241).
+ * A conditional schema the walk refuses to model is recorded as
+ * `{ unmodelled: <schemaDigest> }`, so a change to it still changes the
+ * capture; any other failure throws, so the refresh fails instead of hiding
+ * the rows.
  */
-export function extractUnreachedNestedRequiredOrNull(schemaJson: string): {
-  combinator: Record<string, string[]>;
-  orphan: Record<string, string[]>;
-} | null {
+export function extractUnreachedNestedRequired(schemaJson: string): UnreachedNestedRequired {
   try {
     return {
       combinator: extractCombinatorNestedRequired(schemaJson),
       orphan: extractOrphanNestedRequired(schemaJson),
     };
   } catch (error) {
-    // Only the walk's refusal of a conditional schema reads as `null`: any
-    // other failure is an extraction bug, and a `null` would hide its rows.
-    if (/a conditional this capture does not model/.test((error as Error).message)) return null;
+    if (/a conditional this capture does not model/.test((error as Error).message)) {
+      return { unmodelled: schemaDigest(schemaJson) };
+    }
     throw error;
   }
 }
@@ -295,13 +319,13 @@ export function extractUnreachedNestedRequiredOrNull(schemaJson: string): {
 export function buildUnreachedNestedRequiredSnapshot(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
-): RegistryCapture<ReturnType<typeof extractUnreachedNestedRequiredOrNull>> {
-  return buildCapture(entries, fallbacks, extractUnreachedNestedRequiredOrNull, [
+): RegistryCapture<UnreachedNestedRequired> {
+  return buildCapture(entries, fallbacks, extractUnreachedNestedRequired, [
     'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
     `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the nested \`required\` lists its schema`,
     'reaches only through a oneOf / anyOf arm or an allOf member (combinator) or under a definition',
-    'no property reaches (orphan, keyed <Definition>.<path>); null where the walk refuses a',
-    'conditional schema. Every row needs a verdict or a line in',
+    'no property reaches (orphan, keyed <Definition>.<path>); {unmodelled: <schema digest>} where',
+    'the walk refuses a conditional schema. Every row needs a verdict or a line in',
     'scripts/preflight-unmeasured-baseline.txt (preflight-verdict-population-8241.test.ts,',
     'go-to-k/cdkd#8241). Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
   ]);

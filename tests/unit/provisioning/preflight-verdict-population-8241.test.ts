@@ -19,6 +19,8 @@
  *   154 schema fixtures, so the rest of the registry had no row at all; it is
  *   now `tests/fixtures/cfn-registry-unreached-nested-required.json`. Its
  *   baseline line carries the members, so a changed list fails.
+ * - A site of a `notValidated` type that no change set carried (its first
+ *   change set named nothing, so the rest were recorded unrefused unsent).
  *
  * A capture refresh that adds or changes such an entry fails here. A
  * measurable one is measured. A line is added only for an entry no
@@ -37,18 +39,24 @@ import {
   NESTED_REQUIRED_IN_ORPHANS,
 } from '../../../src/provisioning/nested-required.generated.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import { CLOSED_OBJECT_MEMBERS } from '../../../src/provisioning/closed-object-members.generated.js';
+import { NESTED_REQUIRED } from '../../../src/provisioning/nested-required.generated.js';
+import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
+import { planChunks } from '../../../scripts/measure-undeclared-and-nested-required.ts';
 
 const ROOT = resolve(__dirname, '../../..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
 const readTypes = <T>(path: string): Record<string, T> => (JSON.parse(read(path)) as { types: Record<string, T> }).types;
 
 type Lists = Record<string, string[]>;
-type Unreached = { combinator: Lists; orphan: Lists } | null;
-type Row = { unrecognized?: true; unmodelled?: true; refused?: unknown };
+type Unreached = { combinator: Lists; orphan: Lists } | { unmodelled: string };
+type Row = { unrecognized?: unknown; unmodelled?: unknown; notValidated?: unknown; refused?: unknown };
+const lists = (row: Unreached | undefined): { combinator: Lists; orphan: Lists } =>
+  row && 'combinator' in row ? row : { combinator: {}, orphan: {} };
 
 const BASELINE = 'scripts/preflight-unmeasured-baseline.txt';
 /** Literal, so raising it shows in review: the baseline only shrinks. */
-const CEILING = 984;
+const CEILING = 4437;
 
 const capture = (name: string): Record<string, unknown> => readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);
 const unreachedCapture = readTypes<Unreached>('tests/fixtures/cfn-registry-unreached-nested-required.json');
@@ -109,8 +117,8 @@ function unreachedEntries(capture: Record<string, Unreached>): { lines: string[]
   const lines: string[] = [];
   const findings: string[] = [];
   for (const [type, row] of Object.entries(capture)) {
-    if (row === null) {
-      lines.push(`nested-required-unreached ${type}`);
+    if ('unmodelled' in row) {
+      lines.push(`nested-required-unreached ${type} ${row.unmodelled}`);
       continue;
     }
     for (const [path, members] of Object.entries(row.combinator)) {
@@ -131,7 +139,7 @@ function unreachedEntries(capture: Record<string, Unreached>): { lines: string[]
   for (const [type, roots] of ORPHAN_ROOTS_NOT_TEMPLATE_PATHS) {
     for (const root of roots) {
       if (TOP_LEVEL_PROPERTIES.get(type)?.includes(root)) findings.push(`${type} ${root}: a declared property`);
-      if (!Object.keys(capture[type]?.orphan ?? {}).some((p) => p.split('.')[0] === root)) {
+      if (!Object.keys(lists(capture[type]).orphan).some((p) => p.split('.')[0] === root)) {
         findings.push(`${type} ${root}: stale`);
       }
     }
@@ -143,7 +151,9 @@ function unreachedEntries(capture: Record<string, Unreached>): { lines: string[]
 const MEASUREMENTS: ReadonlyArray<readonly [check: string, measured: string, captures: readonly string[]]> = [
   ['top-level-required', 'cfn-top-level-required-measured', ['top-level-required']],
   ['undeclared', 'cfn-undeclared-measured', ['top-level-properties', 'closed-objects']],
-  ['nested-required', 'cfn-nested-required-measured', ['nested-required']],
+  // A `null` nested capture row is a schema the walk refuses; the unreached
+  // capture carries that schema's digest.
+  ['nested-required', 'cfn-nested-required-measured', ['nested-required', 'unreached-nested-required']],
   ['property-shape', 'cfn-property-shape-measured', ['property-shapes']],
 ];
 
@@ -166,6 +176,30 @@ function unmeasuredRows(): string[] {
   });
 }
 
+/**
+ * One line per site of a `notValidated` type that no change set carried: its
+ * first change set named nothing, so the measurement recorded the rest
+ * unrefused without sending them (`measure-undeclared-and-nested-required.ts`).
+ * Not a verdict: AmplifyUIBuilder Form is `notValidated` yet refused a wrong
+ * property shape. The sites are replayed with the script's own `planChunks`
+ * over the captures the population test holds equal to the measurement.
+ */
+function unsentSites(): string[] {
+  const nested = capture('nested-required') as Record<string, Lists | null>;
+  const closed = capture('closed-objects') as Record<string, Lists>;
+  const top = capture('top-level-required') as Record<string, string[][]>;
+  return Object.entries(readTypes<Row>('tests/fixtures/cfn-undeclared-measured.json'))
+    .filter(([, row]) => row.notValidated === true)
+    .flatMap(([type]) => {
+      const [, ...rest] = planChunks({
+        required: nested[type] ?? {},
+        closed: new Set(Object.keys(closed[type] ?? {})),
+        topRequired: (top[type] ?? []).map((p) => p[0]!),
+      });
+      return rest.flat().map((site) => `not-validated-unsent ${type} ${site}`);
+    });
+}
+
 const baseline = read(BASELINE).split('\n');
 const baselineLines = baseline.filter((l) => l.trim() !== '' && !l.startsWith('#'));
 
@@ -176,17 +210,76 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
       expect(Object.keys(capture(name)).sort(), `cfn-registry-${name}.json holds another type set`).toEqual(types);
     }
     const count = (key: 'combinator' | 'orphan'): number =>
-      Object.values(unreachedCapture).reduce((n, row) => n + Object.keys(row?.[key] ?? {}).length, 0);
+      Object.values(unreachedCapture).reduce((n, row) => n + Object.keys(lists(row)[key]).length, 0);
     expect(count('combinator')).toBeGreaterThanOrEqual(700);
     expect(count('orphan')).toBeGreaterThanOrEqual(150);
   });
 
-  it('records a property-shape verdict on every row it does not baseline', () => {
+  it('spells every row flag strictly, and records a property-shape verdict on every row it does not baseline', () => {
+    // The population tests skip a row on a truthy flag; this baseline keys on
+    // `=== true`, so any other spelling would escape both.
+    for (const [, measured] of MEASUREMENTS) {
+      for (const [type, row] of Object.entries(readTypes<Row>(`tests/fixtures/${measured}.json`))) {
+        for (const flag of ['unrecognized', 'unmodelled', 'notValidated'] as const) {
+          if (flag in row) expect(row[flag], `${measured} ${type} ${flag}`).toBe(true);
+        }
+      }
+    }
     // The other measurements' population tests already require theirs; a
     // shape row without `refused` read as "not refused".
     for (const [type, row] of Object.entries(readTypes<Row>('tests/fixtures/cfn-property-shape-measured.json'))) {
-      if (!row.unrecognized) expect(typeof row.refused, type).toBe('boolean');
+      if (row.unrecognized !== true) expect(typeof row.refused, type).toBe('boolean');
     }
+  });
+
+  it('extends a property-shape verdict to a whole type only where no other measurement saw early validation', () => {
+    // A type is probed at ONE path; its verdict covers every path. That holds
+    // because CloudFormation's early validation is per type: a type accepting
+    // the wrong kind never refused anything else. A type that did is the
+    // counterexample the extrapolation would hide.
+    const measured = (name: string) => readTypes<Record<string, unknown>>(`tests/fixtures/${name}.json`);
+    const top = measured('cfn-top-level-required-measured');
+    const undeclared = measured('cfn-undeclared-measured');
+    const nested = measured('cfn-nested-required-measured');
+    const sawValidation = (type: string): boolean =>
+      ((top[type]?.['refused'] as string[] | undefined)?.length ?? 0) > 0 ||
+      undeclared[type]?.['refused'] === true ||
+      ((undeclared[type]?.['nested'] as { refused: string[] } | undefined)?.refused.length ?? 0) > 0 ||
+      Object.values((nested[type]?.['paths'] as Record<string, { refused: string[] }> | undefined) ?? {}).some(
+        (cell) => cell.refused.length > 0
+      );
+    const accepting = Object.entries(readTypes<Row>('tests/fixtures/cfn-property-shape-measured.json'))
+      .filter(([, row]) => row.refused === false)
+      .map(([type]) => type);
+    expect(accepting.length).toBeGreaterThanOrEqual(100);
+    expect(accepting.filter(sawValidation)).toEqual([]);
+  });
+
+  it('holds the fixture-derived tables, which take precedence at runtime, to the registry captures', () => {
+    const wrong: string[] = [];
+    const nested = capture('nested-required') as Record<string, Lists | null>;
+    for (const [type, rows] of NESTED_REQUIRED) {
+      for (const [path, members] of rows) {
+        const captured = nested[type]?.[path];
+        if (JSON.stringify(captured && [...captured].sort()) !== JSON.stringify(members)) wrong.push(`NESTED_REQUIRED ${type} ${path}`);
+      }
+    }
+    const closed = capture('closed-objects') as Record<string, Lists>;
+    for (const [type, json] of CLOSED_OBJECT_MEMBERS) {
+      for (const [path, members] of Object.entries(JSON.parse(json) as Lists)) {
+        const captured = closed[type]?.[path];
+        if (JSON.stringify(captured && [...captured].sort()) !== JSON.stringify([...members].sort())) {
+          wrong.push(`CLOSED_OBJECT_MEMBERS ${type} ${path}`);
+        }
+      }
+    }
+    const shapes = capture('property-shapes') as Record<string, Record<string, string>>;
+    for (const [type, json] of PROPERTY_SHAPES) {
+      for (const [path, kind] of Object.entries(JSON.parse(json) as Record<string, string>)) {
+        if (shapes[type]?.[path] !== kind) wrong.push(`PROPERTY_SHAPES ${type} ${path}`);
+      }
+    }
+    expect(wrong, 'a schema fixture and the registry capture disagree; refresh both').toEqual([]);
   });
 
   it('holds every runtime combinator / orphan row to the registry capture, and each measured one to its measured members', () => {
@@ -197,7 +290,7 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
     ] as const) {
       for (const [type, rows] of table) {
         for (const [path, members] of rows) {
-          const captured = unreachedCapture[type]?.[key][path];
+          const captured = lists(unreachedCapture[type])[key][path];
           if (JSON.stringify(captured && [...captured].sort()) !== JSON.stringify(members)) {
             wrong.push(`${type} ${path}: the runtime table and the registry capture disagree`);
           }
@@ -210,16 +303,16 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
     expect(measured.sort()).toEqual([...MEASURED_UNREACHED_MEMBERS.keys()].sort());
     for (const [entry, members] of MEASURED_UNREACHED_MEMBERS) {
       const [type, path] = entry.split(' ') as [string, string];
-      const row = unreachedCapture[type];
-      const captured = row?.combinator[path] ?? row?.orphan[path];
+      const row = lists(unreachedCapture[type]);
+      const captured = row.combinator[path] ?? row.orphan[path];
       if (JSON.stringify(captured && [...captured].sort()) !== JSON.stringify(members)) {
         wrong.push(`${entry}: the list changed since it was measured; re-measure`);
       }
     }
     for (const entry of CFN_ACCEPTED_UNREACHED_PATHS) {
       const [type, path] = entry.split(' ') as [string, string];
-      const row = unreachedCapture[type];
-      if (!row || !(path in row.combinator || path in row.orphan)) wrong.push(`${entry}: stale`);
+      const row = lists(unreachedCapture[type]);
+      if (!(path in row.combinator || path in row.orphan)) wrong.push(`${entry}: stale`);
       if (MEASURED_UNREACHED_MEMBERS.has(entry)) wrong.push(`${entry}: also measured enforced`);
     }
     expect(wrong).toEqual([]);
@@ -230,7 +323,7 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
   });
 
   it('flags a new path under a measured root, which the root alone does not cover', () => {
-    const route53 = unreachedCapture['AWS::Route53::RecordSet']!;
+    const route53 = lists(unreachedCapture['AWS::Route53::RecordSet']);
     const capture = {
       ...unreachedCapture,
       'AWS::Route53::RecordSet': { ...route53, orphan: { ...route53.orphan, 'GeoProximityLocation.Other': ['X'] } },
@@ -240,10 +333,10 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
   });
 
   it('holds the baseline EQUAL to every entry with no verdict (a ratchet: it only shrinks)', () => {
-    const computed = [...unmeasuredRows(), ...unreachedEntries(unreachedCapture).lines].sort();
+    const computed = [...unmeasuredRows(), ...unsentSites(), ...unreachedEntries(unreachedCapture).lines].sort();
     expect(
       computed.filter((l) => !baselineLines.includes(l)),
-      'entries with no verdict, or whose capture rows changed: measure them (the runbook, "A registry capture changed")'
+      'entries with no verdict, or whose capture rows changed: measure them (the runbook, "A registry capture changed"); one no measurement reaches gets its line rewritten or added in a reviewed PR'
     ).toEqual([]);
     expect(
       baselineLines.filter((l) => !computed.includes(l)),

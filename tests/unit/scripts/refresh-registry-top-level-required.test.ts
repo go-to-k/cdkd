@@ -13,7 +13,7 @@ import {
   extractTopLevelDefaults,
   extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
-  extractUnreachedNestedRequiredOrNull,
+  extractUnreachedNestedRequired,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
 
 const schema = (typeName: string, required?: unknown): string =>
@@ -115,22 +115,25 @@ describe('the unreached nested-required capture (#8241)', () => {
       ['us-west-2', new Map([['w', unreached('AWS::West::Only')]])],
     ]);
     const row = snapshot.types['AWS::T::N0']!;
-    expect(row).toEqual(extractUnreachedNestedRequiredOrNull(unreached('AWS::T::N0')));
-    expect(row!.combinator).toEqual({ 'A.S': ['M'] });
-    expect(row!.orphan).toEqual({ 'Dead.Inner': ['L'] });
+    expect(row).toEqual(extractUnreachedNestedRequired(unreached('AWS::T::N0')));
+    expect(row).toEqual({ combinator: { 'A.S': ['M'] }, orphan: { 'Dead.Inner': ['L'] } });
     expect(snapshot.homeRegions).toEqual({ 'AWS::West::Only': 'us-west-2' });
   });
 
-  it('records null, never a throw, for a schema the walk refuses to model', () => {
-    const conditional = JSON.stringify({
-      typeName: 'AWS::C::D',
-      properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } } } },
-    });
-    expect(extractUnreachedNestedRequiredOrNull(conditional)).toBeNull();
+  it('records a digest that ignores descriptions, never a throw, for a schema the walk refuses to model', () => {
+    const conditional = (extra: Record<string, unknown>): string =>
+      JSON.stringify({
+        typeName: 'AWS::C::D',
+        properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } }, ...extra } },
+      });
+    const digest = extractUnreachedNestedRequired(conditional({}));
+    expect(digest).toEqual({ unmodelled: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(extractUnreachedNestedRequired(conditional({ description: 'reworded' }))).toEqual(digest);
+    expect(extractUnreachedNestedRequired(conditional({ required: ['Z'] }))).not.toEqual(digest);
   });
 
   it('throws on any other failure, which a null would hide', () => {
-    expect(() => extractUnreachedNestedRequiredOrNull('{not json')).toThrow();
+    expect(() => extractUnreachedNestedRequired('{not json')).toThrow();
   });
 });
 
