@@ -245,6 +245,7 @@ through.
 | `property-coverage` | AWS re-added a property a provider had written off with a `bogusTolerated` rationale, so the rationale is now false |
 | `audit:sdk-attr-coverage:check` | A new read-only `*Arn` / `*ARN` / `*Url` / `*URL` on a type that had none, which a cross-resource `Fn::GetAtt` cannot resolve |
 | `audit:enrichment-coverage:check` | A new computed attribute on a Cloud-Control type that nothing populates on read |
+| `audit:stateful-candidates:check` | A type with a create-only property has no stateful verdict: add it to `STATEFUL_TYPES` or `NOT_GUARDED`, never to the shrink-only baseline (#8241) |
 | `fixture-consumer-tests` | A unit test asserting something about a specific type's schema no longer matches the capture |
 | `sdk-wire-coverage` | A new nested key under a top-level an SDK provider handles, which no wire bag carries yet (the section lists the paths); or a changed `type` / `enum` that a wire bag's value no longer matches |
 | `registry-population-tests` | A registry capture changed under a measurement taken over it, or gained an optional name nobody has decided: see [A registry capture changed](#a-registry-capture-changed) |
