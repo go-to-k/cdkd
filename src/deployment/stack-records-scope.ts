@@ -51,6 +51,8 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
  * its IAM principal records alone ({@link revertStackRecordsView}).
  */
 export interface StackRecordsView {
+  /** Only the current create-first call may match this unsettled holder (#8236). */
+  readonly replacing?: readonly [string, ResourceState];
   /**
    * The stack's records as they stand now, this operation's completed writes
    * included. Read when called: the bag grows and shrinks as the operation
@@ -316,6 +318,22 @@ export function withStackRecords<T>(view: StackRecordsView | undefined, fn: () =
 /** The bound view, or `undefined` when none is. */
 export function getStackRecords(): StackRecordsView | undefined {
   return stackRecordsStore.getStore();
+}
+
+/**
+ * A create-first replacement can meet the object it is about to replace.
+ * Leave live() and survivors() alone: neither concurrent updates nor a
+ * cleanup delete may count that in-flight record as a settled sibling.
+ */
+export function withReplacementHolder<T>(
+  logicalId: string,
+  resourceType: string,
+  old: ResourceState | undefined,
+  create: () => T
+): T {
+  const view = getStackRecords();
+  if (!view || old?.resourceType !== resourceType) return create();
+  return withStackRecords({ ...view, replacing: [logicalId, old] }, create);
 }
 
 /**

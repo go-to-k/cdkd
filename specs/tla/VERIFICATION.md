@@ -22,6 +22,7 @@ not a property-based test.)
 | `traits/` | `tests/unit/deployment/deploy-traits-pbt.test.ts` | `tests/unit/deployment/_traits-harness.ts` (`_traits-hooks.ts`) | `traits-mbt.test.ts` | — |
 | `dag/` | `tests/unit/deployment/deploy-engine-save-chain-pbt.test.ts`, `dag-executor-pbt.test.ts` | `tests/unit/deployment/_save-chain-harness.ts` (`_save-chain-hooks.ts`) | `dag-mbt.test.ts` (S10 / S10w only) | — |
 | `rollback-order/` | `tests/unit/deployment/rollback-replay-order-pbt.test.ts` | (in the test) | — | — |
+| `replacement-holder/` | `tests/unit/deployment/replacement-holder-8236-pbt.test.ts` | (in the test) | — | — |
 
 Notes on the map:
 - `journal-mbt.test.ts` also feeds trace validation: it records each replay's

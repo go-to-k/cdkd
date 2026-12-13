@@ -42,6 +42,8 @@ export function stackRecordHoldingKey(
     ...write,
     properties: scalarText(write.properties) as W['properties'],
   });
+  const own = view.replacing;
+  if (own && holds(asText(own[1]))) return logicalIdShown(own[0]);
   for (const [lid, record] of view.live()) {
     if (holds(asText(record))) return logicalIdShown(lid);
   }
