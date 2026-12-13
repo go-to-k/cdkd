@@ -130,6 +130,27 @@ describe('Cloud Control UPDATE omits a kept removal Cloud Control cannot apply (
     expect(paths.some((p) => p.startsWith('/Labels'))).toBe(true);
   });
 
+  it('removes tags alone when a source-only segment drops its description and sort too (#8242)', async () => {
+    const desired = {
+      DomainName: 'domain',
+      SegmentDefinitionName: 'segment',
+      DisplayName: 'segment',
+      SegmentGroups: {
+        Include: 'ALL',
+        Groups: [{ Type: 'ALL', SourceType: 'ALL', SourceSegments: [{ SegmentDefinitionName: 'base' }] }],
+      },
+    };
+    const previous = {
+      ...desired,
+      Description: 'old',
+      SegmentSort: { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: 'DESC' }] },
+      Tags: [{ Key: 'audit', Value: 'seven' }],
+    };
+    wireCloudControl('domain|segment', previous);
+    await provider.update('Segment', 'domain|segment', 'AWS::CustomerProfiles::SegmentDefinition', desired, previous);
+    expect(patchSent()).toEqual([{ op: 'remove', path: '/Tags' }]);
+  });
+
   it('a key with no omitRemoval row is still removed', async () => {
     const { AssociationName: _n, ...rest } = ASSOC;
     await provider.update('A', 'assoc-1', SSM, rest, ASSOC);

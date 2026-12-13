@@ -47,6 +47,7 @@ import {
   withoutReadbackPlaceholders,
 } from './shared.js';
 import { jobReadResourceAbsence } from './absence.js';
+import { JOB_KEYS } from './readback-keys.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function jobWrapMaskedError(
@@ -574,6 +575,8 @@ export function parameterKeySet(value: unknown): Set<string> {
 
 /** Installed on the provider's prototype (`installMethods`). */
 export const jobMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => JOB_KEYS,
   refuseCreate: jobCreatePreflight,
   readResourceAbsence: jobReadResourceAbsence,
 };

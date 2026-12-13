@@ -1,0 +1,291 @@
+/**
+ * #8040 batch 7, us-east-1. Each property was removed separately through
+ * cdkd and a CloudFormation change set, with before/after service reads.
+ * Additions to types measured in batches 3–6 live with their original rows.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
+ */
+import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
+
+const BATCH_7 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
+const RESET: CcRemovalMeasurement = { ...BATCH_7, verdict: 'reset' };
+const KEPT: CcRemovalMeasurement = { ...BATCH_7, verdict: 'kept-cfn-parity' };
+
+// #8242: Cloud Control reads back both branches of a Dimension, then
+// rejects its own model. SegmentGroups is create-only. CloudFormation
+// leaves these settings untouched even for segments without dimensions.
+const SEGMENT: CcRemovalMeasurement = {
+  ...KEPT,
+  omitRemoval: 'Cloud Control can reject the unchanged SegmentGroups dimensions during update',
+};
+
+function refused(cause: string, nextStep: string): CcRemovalMeasurement {
+  return { ...BATCH_7, verdict: 'refuse-cfn-fails', cause, nextStep };
+}
+
+export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
+  readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
+> = [
+  ['AWS::AmazonMQ::Configuration', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::AmplifyUIBuilder::Component',
+    {
+      BindingProperties: RESET,
+      Children: RESET,
+      Overrides: RESET,
+      Properties: RESET,
+      SchemaVersion: RESET,
+      SourceId: RESET,
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::AmplifyUIBuilder::Theme',
+    {
+      Name: refused(
+        'Amplify UI Builder requires a nonempty theme name on update',
+        'keep Name in the theme template'
+      ),
+      Overrides: RESET,
+      Tags: RESET,
+      Values: RESET,
+    },
+  ],
+  [
+    'AWS::AppIntegrations::Application',
+    {
+      ApplicationConfig: KEPT,
+      Description: KEPT,
+      IframeConfig: KEPT,
+      InitializationTimeout: KEPT,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::AppIntegrations::EventIntegration', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::AppStream::Stack',
+    {
+      ContentRedirection: KEPT,
+      Description: KEPT,
+      DisplayName: KEPT,
+      EmbedHostDomains: KEPT,
+      FeedbackURL: KEPT,
+      RedirectURL: KEPT,
+      StorageConnectorAuthentication: KEPT,
+      StreamingExperienceSettings: KEPT,
+      Tags: RESET,
+      UserSettings: KEPT,
+    },
+  ],
+  ['AWS::Bedrock::ApplicationInferenceProfile', { Tags: RESET }],
+  ['AWS::Bedrock::AutomatedReasoningPolicy', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::Bedrock::DataAutomationLibrary',
+    {
+      LibraryDescription: refused(
+        'Bedrock Data Automation rejects an update without a library description even when tags remain',
+        'keep LibraryDescription in the template with a nonempty description'
+      ),
+    },
+  ],
+  [
+    'AWS::Bedrock::DataAutomationProject',
+    {
+      OverrideConfiguration: RESET,
+      ProjectDescription: RESET,
+      StandardOutputConfiguration: refused(
+        'Bedrock Data Automation requires a non-null standard output configuration on update',
+        'keep StandardOutputConfiguration in the project template'
+      ),
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::Bedrock::Guardrail',
+    {
+      ContentPolicyConfig: RESET,
+      ContextualGroundingPolicyConfig: RESET,
+      Description: RESET,
+      SensitiveInformationPolicyConfig: RESET,
+      Tags: RESET,
+      TopicPolicyConfig: RESET,
+      WordPolicyConfig: RESET,
+    },
+  ],
+  ['AWS::Bedrock::Prompt', { Description: RESET, Tags: RESET }],
+  ['AWS::Bedrock::Session', { SessionMetadata: RESET, Tags: RESET }],
+  ['AWS::BedrockAgentCore::BrowserProfile', { Tags: RESET }],
+  ['AWS::BedrockAgentCore::CodeInterpreterCustom', { Tags: RESET }],
+  ['AWS::BedrockAgentCore::ConfigurationBundle', { Description: KEPT, Tags: RESET }],
+  ['AWS::BedrockAgentCore::Dataset', { Description: KEPT, Tags: RESET }],
+  ['AWS::Cases::CaseRule', { Description: RESET, Tags: RESET }],
+  ['AWS::Cases::Domain', { Tags: RESET }],
+  ['AWS::Cases::Field', { Attributes: RESET, Description: RESET, Tags: RESET }],
+  ['AWS::Cases::Layout', { Tags: RESET }],
+  [
+    'AWS::Cases::Template',
+    {
+      Description: RESET,
+      LayoutConfiguration: RESET,
+      RequiredFields: RESET,
+      Rules: RESET,
+      Status: RESET,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::CodeArtifact::PackageGroup', { ContactInfo: KEPT, Description: KEPT, Tags: RESET }],
+  ['AWS::Config::StoredQuery', { QueryDescription: KEPT, Tags: RESET }],
+  ['AWS::CustomerProfiles::Domain', { Tags: RESET }],
+  [
+    'AWS::CustomerProfiles::ObjectType',
+    {
+      AllowProfileCreation: RESET,
+      ExpirationDays: RESET,
+      MaxProfileObjectCount: RESET,
+      SourcePriority: RESET,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::CustomerProfiles::SegmentDefinition', { Description: SEGMENT, SegmentSort: SEGMENT }],
+  [
+    'AWS::DataBrew::Dataset',
+    { Format: KEPT, FormatOptions: KEPT, PathOptions: RESET, Tags: RESET },
+  ],
+  ['AWS::DataBrew::Ruleset', { Description: RESET }],
+  ['AWS::Deadline::Farm', { CostScaleFactor: KEPT, Description: KEPT, Tags: RESET }],
+  ['AWS::Deadline::Limit', { Description: KEPT }],
+  [
+    'AWS::Deadline::Queue',
+    {
+      AllowedStorageProfileIds: RESET,
+      DefaultBudgetAction: KEPT,
+      Description: KEPT,
+      RequiredFileSystemLocationNames: RESET,
+      SchedulingConfiguration: KEPT,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::Deadline::StorageProfile', { FileSystemLocations: RESET }],
+  [
+    'AWS::EMRServerless::Application',
+    {
+      Architecture: KEPT,
+      AutoStopConfiguration: KEPT,
+      RuntimeConfiguration: KEPT,
+      SchedulerConfiguration: KEPT,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::ElastiCache::ParameterGroup', { Properties: KEPT, Tags: RESET }],
+  ['AWS::EntityResolution::SchemaMapping', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::GameLift::MatchmakingConfiguration',
+    { AcceptanceTimeoutSeconds: KEPT, CustomEventData: KEPT, Description: KEPT, Tags: RESET },
+  ],
+  ['AWS::GreengrassV2::ComponentVersion', { Tags: RESET }],
+  ['AWS::IoTSiteWise::Gateway', { GatewayCapabilitySummaries: KEPT, Tags: RESET }],
+  ['AWS::IoTWireless::DeviceProfile', { Tags: RESET }],
+  ['AWS::IoTWireless::MulticastGroup', { Description: KEPT, Name: KEPT, Tags: RESET }],
+  [
+    'AWS::IoTWireless::NetworkAnalyzerConfiguration',
+    { Description: KEPT, Tags: RESET, TraceContent: KEPT },
+  ],
+  ['AWS::IoTWireless::ServiceProfile', { Tags: RESET }],
+  ['AWS::IoTWireless::WirelessGateway', { Description: KEPT, Name: KEPT, Tags: RESET }],
+  [
+    'AWS::LicenseManager::LicenseConfiguration',
+    { Description: KEPT, LicenseCount: KEPT, Tags: RESET },
+  ],
+  ['AWS::MSK::Configuration', { Description: KEPT }],
+  [
+    'AWS::MediaPackageV2::OriginEndpoint',
+    {
+      Description: RESET,
+      HlsManifests: RESET,
+      LowLatencyHlsManifests: RESET,
+      Segment: RESET,
+      StartoverWindowSeconds: RESET,
+      StreamNameOutputMode: refused(
+        'MediaPackage V2 makes the stream name output mode immutable after endpoint creation',
+        'keep the original StreamNameOutputMode in the template'
+      ),
+      Tags: RESET,
+      UriSeparator: KEPT,
+    },
+  ],
+  [
+    'AWS::MediaTailor::PlaybackConfiguration',
+    {
+      AdDecisionServerConfiguration: RESET,
+      AdsPersonalizationConcurrency: RESET,
+      AvailSuppression: RESET,
+      BeaconingConfiguration: RESET,
+      CdnConfiguration: RESET,
+      DashConfiguration: RESET,
+      HlsConfiguration: KEPT,
+      InsertionMode: RESET,
+      LivePreRollConfiguration: RESET,
+      ManifestProcessingRules: KEPT,
+      PersonalizationThresholdSeconds: RESET,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::MemoryDB::ParameterGroup', { Tags: RESET }],
+  ['AWS::NetworkManager::Connection', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::NetworkManager::Device',
+    {
+      Description: KEPT,
+      Location: KEPT,
+      Model: KEPT,
+      SerialNumber: KEPT,
+      SiteId: KEPT,
+      Tags: RESET,
+      Type: KEPT,
+      Vendor: KEPT,
+    },
+  ],
+  ['AWS::NetworkManager::GlobalNetwork', { Description: KEPT, Tags: RESET }],
+  ['AWS::NetworkManager::Link', { Description: KEPT, Provider: KEPT, Tags: RESET, Type: KEPT }],
+  ['AWS::NetworkManager::Site', { Description: KEPT, Location: KEPT, Tags: RESET }],
+  [
+    'AWS::Omics::RunGroup',
+    { MaxCpus: KEPT, MaxDuration: KEPT, MaxGpus: KEPT, MaxRuns: KEPT, Name: KEPT, Tags: RESET },
+  ],
+  ['AWS::Redshift::ClusterParameterGroup', { Parameters: RESET, Tags: RESET }],
+  [
+    'AWS::ResilienceHub::ResiliencyPolicy',
+    { DataLocationConstraint: KEPT, PolicyDescription: KEPT, Tags: RESET },
+  ],
+  [
+    'AWS::ResilienceHubV2::Policy',
+    {
+      AvailabilitySlo: KEPT,
+      DataRecovery: KEPT,
+      Description: KEPT,
+      MultiAz: KEPT,
+      MultiRegion: KEPT,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::ResilienceHubV2::System', { Description: KEPT, Tags: RESET }],
+  ['AWS::ResilienceHubV2::UserJourney', { Description: KEPT, PolicyArn: KEPT }],
+  ['AWS::SageMaker::ModelCard', { Tags: RESET }],
+  ['AWS::SageMaker::ModelPackage', { CustomerMetadataProperties: RESET }],
+  ['AWS::Wisdom::KnowledgeBase', { Tags: RESET }],
+  [
+    'AWS::Wisdom::MessageTemplate',
+    { DefaultAttributes: KEPT, Description: KEPT, Language: KEPT, Tags: RESET },
+  ],
+  [
+    'AWS::Wisdom::QuickResponse',
+    {
+      ContentType: KEPT,
+      Description: RESET,
+      IsActive: KEPT,
+      Language: KEPT,
+      ShortcutKey: RESET,
+      Tags: RESET,
+    },
+  ],
+];

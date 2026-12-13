@@ -37,6 +37,7 @@ import {
 import { desiredGlueTags, coerceNumber, applyGlueTagDiff } from './shared.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { workflowReadResourceAbsence } from './absence.js';
+import { WORKFLOW_KEYS } from './readback-keys.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function workflowWrapMaskedError(
@@ -402,6 +403,8 @@ export async function getAccountId(this: GlueWorkflowProvider): Promise<string> 
 }
 
 export const workflowMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => WORKFLOW_KEYS,
   readResourceAbsence: workflowReadResourceAbsence,
   buildWorkflowArn,
   getRegion,

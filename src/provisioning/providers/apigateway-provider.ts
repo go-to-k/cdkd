@@ -73,6 +73,7 @@ import {
 } from './apigateway/rest-api.js';
 import {
   canonicalizeDriftProperties,
+  getDriftReadbackKeys,
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
   readCurrentState,
@@ -685,6 +686,11 @@ export class ApiGatewayProvider implements ResourceProvider {
 
   getDriftUnknownPaths(resourceType: string): string[] {
     return getDriftUnknownPaths.call(this, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): string[] {
+    return getDriftReadbackKeys.call(this, resourceType);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {

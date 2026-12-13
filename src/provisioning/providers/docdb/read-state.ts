@@ -170,6 +170,47 @@ export async function readCurrentState(
   }
 }
 
+const DB_INSTANCE_READBACK_KEYS = [
+  'AutoMinorVersionUpgrade',
+  'AvailabilityZone',
+  'CACertificateIdentifier',
+  'DBClusterIdentifier',
+  'DBInstanceClass',
+  'DBInstanceIdentifier',
+  'EnablePerformanceInsights',
+  'PreferredMaintenanceWindow',
+  'Tags',
+] as const;
+const DB_CLUSTER_READBACK_KEYS = [
+  'BackupRetentionPeriod',
+  'CopyTagsToSnapshot',
+  'DBClusterIdentifier',
+  'DBClusterParameterGroupName',
+  'DBSubnetGroupName',
+  'DeletionProtection',
+  'EnableCloudwatchLogsExports',
+  'EngineVersion',
+  'KmsKeyId',
+  'ManageMasterUserPassword',
+  'MasterUsername',
+  'NetworkType',
+  'Port',
+  'PreferredBackupWindow',
+  'PreferredMaintenanceWindow',
+  'ServerlessV2ScalingConfiguration',
+  'StorageEncrypted',
+  'StorageType',
+  'Tags',
+  'VpcSecurityGroupIds',
+] as const;
+
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+export function getDriftReadbackKeys(this: DocDBProvider, resourceType: string): string[] {
+  if (resourceType === 'AWS::DocDB::DBInstance') return [...DB_INSTANCE_READBACK_KEYS];
+  if (resourceType === 'AWS::DocDB::DBCluster') return [...DB_CLUSTER_READBACK_KEYS];
+  return [];
+}
+
 export async function readCurrentStateDBInstance(
   this: DocDBProvider,
   physicalId: string

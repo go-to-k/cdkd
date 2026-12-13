@@ -34,6 +34,9 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 
+/** go-to-k/cdkd#8234: the AWS::CloudFront::CloudFrontOriginAccessIdentity keys readCurrentState reports whenever set. */
+const OAI_KEYS: readonly string[] = ['CloudFrontOriginAccessIdentityConfig'];
+
 /**
  * SDK Provider for AWS::CloudFront::CloudFrontOriginAccessIdentity
  *
@@ -474,6 +477,11 @@ export class CloudFrontOAIProvider implements ResourceProvider {
       if (err instanceof NoSuchCloudFrontOriginAccessIdentity) return RESOURCE_NOT_FOUND;
       throw err;
     }
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::CloudFront::CloudFrontOriginAccessIdentity' ? OAI_KEYS : [];
   }
 
   /**

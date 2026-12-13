@@ -109,6 +109,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.repo.full_name == github.repository
             && github.event.pull_request.head.sha
             || github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       # Node 24 strips type annotations, so `node scripts/*.ts` runs directly
       # (.claude/rules/package-and-release.md). The check imports node builtins only, so

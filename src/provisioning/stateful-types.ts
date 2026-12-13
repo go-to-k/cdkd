@@ -98,8 +98,10 @@
  * reaches with no flag) AND fire a data-bearing signal. Each proposal must
  * end up either on this list or in that script's `NOT_GUARDED` map with a
  * reason; `tests/unit/scripts/stateful-candidates.test.ts` fails on any that
- * is in neither, and on a `NOT_GUARDED` entry the derivation has stopped
- * proposing. Unlike the two bounds above the signals are HEURISTIC — no AWS
+ * is in neither, and on a `NOT_GUARDED` entry that is neither proposed nor a
+ * type of the whole-registry population (#8241). That population, every
+ * registry type with a create-only property, needs a verdict too, or a line of
+ * the shrink-only `scripts/stateful-unreviewed-baseline.txt`. Unlike the two bounds above the signals are HEURISTIC — no AWS
  * artifact states "deleting this destroys user data" — so this bound makes
  * the widening CHECKABLE rather than proven, which is the property a hand
  * pass over the whole tier-2 population could not have.
@@ -592,6 +594,43 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // the two SMS Voice types, AWS ships no deletion protection for it: the
   // release alone puts it here.
   'AWS::Connect::PhoneNumber',
+
+  // Found when the population widened to every registry type with a
+  // create-only property (go-to-k/cdkd#8241); outside tier 2 or missed by
+  // the data-bearing signals (only QLDB fired one). Each holds what users
+  // write through the service's own API, which DELETE + CREATE does not
+  // restore.
+  // HealthOmics analytics stores: the variants and annotations imported into
+  // them. (The sequence and reference stores are written off in `NOT_GUARDED`.)
+  'AWS::Omics::VariantStore',
+  'AWS::Omics::AnnotationStore',
+  // A Lightsail block-storage disk, and snapshots, each a copy of the data
+  // (as `AWS::EC2::Snapshot` and `AWS::ElastiCache::Snapshot` are).
+  'AWS::Lightsail::Disk',
+  'AWS::Lightsail::DiskSnapshot',
+  'AWS::Lightsail::DatabaseSnapshot',
+  'AWS::Lightsail::InstanceSnapshot',
+  'AWS::ElastiCache::ServerlessCacheSnapshot',
+  // A WorkSpace's user volume holds the user's files.
+  'AWS::WorkSpaces::Workspace',
+  // Prometheus metrics ingested into the workspace; Grafana dashboards and
+  // alerts made in the workspace's own UI.
+  'AWS::APS::Workspace',
+  'AWS::Grafana::Workspace',
+  // A Kafka topic's partitions hold its records for the retention period, as
+  // `AWS::Kinesis::Stream` does.
+  'AWS::MSK::Topic',
+  // Agent memory: the events and long-term records written at run time.
+  'AWS::BedrockAgentCore::Memory',
+  // A Studio space's EBS volume holds the user's notebooks and files.
+  'AWS::SageMaker::Space',
+  // A ledger's journal is the data. A signal fires on it, but it is not
+  // provisionable (outside tier 2), so the tier-2 derivation never proposed
+  // it; guarded on the fail-safe side should it become provisionable.
+  'AWS::QLDB::Ledger',
+  // Device position history, written through the API (as the geofences of
+  // `AWS::Location::GeofenceCollection` are).
+  'AWS::Location::Tracker',
 ]);
 
 /**

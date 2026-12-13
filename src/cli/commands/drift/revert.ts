@@ -243,12 +243,18 @@ export async function runRevert(
       if (o.kind !== 'drifted' || writeOnlyUnknown.has(o) || createOnlyDrift.has(o)) continue;
       const record = report.state.resources[o.logicalId];
       if (!record || record.observedBaselineRefused === true) continue;
-      const { provisionedBy } = regionScope(report.region).registry.getProviderFor({
+      const { provider, provisionedBy } = regionScope(report.region).registry.getProviderFor({
         resourceType: o.resourceType,
         provisionedBy: record.provisionedBy,
       });
-      if (provisionedBy !== 'cc-api') continue;
-      const split = unsetKeyRevertSplit(o.resourceType, record, o.changes, o.awsProperties);
+      // go-to-k/cdkd#8234: an SDK provider's read lists the keys it declares.
+      const split = unsetKeyRevertSplit(
+        o.resourceType,
+        record,
+        o.changes,
+        o.awsProperties,
+        provisionedBy === 'cc-api' ? { ccRead: true } : { ccRead: false, provider }
+      );
       if (split.reset.length > 0 || split.refused.length > 0) unsetKeys.set(o, split);
     }
   }

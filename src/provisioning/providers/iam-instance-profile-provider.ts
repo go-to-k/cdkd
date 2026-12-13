@@ -41,6 +41,7 @@ import { reportCreatedResource, retractCreatedResource } from '../created-resour
 import { iamEntityLeftByThisCreate } from './iam-replay-adopt.js';
 import { verifyOwnIdentityBeforeUpdate } from './iam-policy/principal-identity.js';
 import { compareProfileRoleWrites, planProfileRoleChanges } from './iam-instance-profile-roles.js';
+import { instanceProfileReadbackKeys } from './iam-instance-profile-readback-keys.js';
 import { readPrincipalLists } from '../iam-policy-targets.js';
 import type {
   CreateContext,
@@ -868,6 +869,8 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
     if (token === undefined) throw new Error('IAM returned no InstanceProfileId');
     return token;
   }
+
+  readonly getDriftReadbackKeys = instanceProfileReadbackKeys; // go-to-k/cdkd#8234
 
   /**
    * Read the AWS-current IAM instance profile configuration in CFn-property

@@ -35,6 +35,14 @@ import {
 } from './docdb-shared.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const DOCDB_SUBNET_GROUP_READBACK_KEYS: readonly string[] = [
+  'DBSubnetGroupDescription',
+  'DBSubnetGroupName',
+  'SubnetIds',
+  'Tags',
+];
+
 /**
  * AWS DocumentDB DB subnet group provider (`AWS::DocDB::DBSubnetGroup`).
  *
@@ -390,6 +398,11 @@ export class DocDBSubnetGroupProvider implements ResourceProvider {
       },
       (e) => errorNamed(e, 'DBSubnetGroupNotFoundFault')
     );
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return DOCDB_SUBNET_GROUP_READBACK_KEYS;
   }
 
   /**

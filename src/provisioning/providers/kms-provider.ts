@@ -378,6 +378,18 @@ export class KMSProvider implements ResourceProvider {
     return deleteAlias.call(this, logicalId, physicalId, resourceType, context);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::KMS::Alias':
+        return ALIAS_READBACK_KEYS;
+      case 'AWS::KMS::Key':
+        return KEY_READBACK_KEYS;
+      default:
+        return [];
+    }
+  }
+
   /**
    * Read the AWS-current KMS resource configuration in CFn-property shape.
    *
@@ -484,3 +496,18 @@ export class KMSProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const ALIAS_READBACK_KEYS = ['AliasName', 'TargetKeyId'] as const;
+
+const KEY_READBACK_KEYS = [
+  'Description',
+  'EnableKeyRotation',
+  'Enabled',
+  'KeyPolicy',
+  'KeySpec',
+  'KeyUsage',
+  'MultiRegion',
+  'Origin',
+  'Tags',
+] as const;

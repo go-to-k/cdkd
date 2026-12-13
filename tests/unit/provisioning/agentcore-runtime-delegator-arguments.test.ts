@@ -76,7 +76,8 @@ describe('AgentCoreRuntimeProvider delegators hand every argument to the moved b
       // constructor, waitDeps, settledStatus, sendCreateTagCall,
       // wrapCaughtError, create, update, syncTags, delete, buildAttributes,
       // getAttribute
-      own.length + 12
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 13
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

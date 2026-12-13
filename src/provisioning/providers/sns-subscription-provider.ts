@@ -30,6 +30,7 @@ import {
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
 import { readSubscriptionAbsence } from './sns-subscription/absence.js';
+import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
   CreateContext,
@@ -836,6 +837,9 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     );
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys = (): readonly string[] => SNS_SUBSCRIPTION_READBACK_KEYS;
+
   /**
    * Read the AWS-current SNS Subscription configuration in CFn-property shape.
    *
@@ -916,12 +920,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       }
     }
 
-    // FilterPolicyScope / SubscriptionRoleArn: string passthrough.
-    // Emit-when-present so a console-side change surfaces as drift. The drift
-    // comparator only walks keys present in cdkd state, so surfacing a value
-    // the user never templated (e.g. FilterPolicyScope's MessageAttributes
-    // default, which AWS may return even when unset) cannot create a
-    // false-positive drift.
+    // FilterPolicyScope / SubscriptionRoleArn: string passthrough, emitted
+    // when present so a console-side change surfaces as drift.
     if (attributes['FilterPolicyScope'] !== undefined) {
       result['FilterPolicyScope'] = attributes['FilterPolicyScope'];
     }

@@ -68,6 +68,17 @@ import {
 } from './s3-directory-bucket/configurations.js';
 import type { DesiredConfigurations } from './s3-directory-bucket/configurations.js';
 
+/** go-to-k/cdkd#8234: the AWS::S3Express::DirectoryBucket keys readCurrentState reports whenever set. */
+const DIRECTORY_BUCKET_KEYS: readonly string[] = [
+  'BucketEncryption',
+  'BucketName',
+  'DataRedundancy',
+  'InventoryConfigurations',
+  'LifecycleConfiguration',
+  'MetricsConfigurations',
+  'Tags',
+];
+
 /**
  * SDK Provider for AWS::S3Express::DirectoryBucket
  *
@@ -490,6 +501,11 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return this.readState(physicalId);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::S3Express::DirectoryBucket' ? DIRECTORY_BUCKET_KEYS : [];
   }
 
   /**

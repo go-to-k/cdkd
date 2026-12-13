@@ -140,6 +140,30 @@ export {
   tableNameReleaseWait,
 } from './dynamodb-table/table-helpers.js';
 
+/** go-to-k/cdkd#8234: the AWS::DynamoDB::Table keys readCurrentState reports whenever set. */
+// `PointInTimeRecoverySpecification` is left out: omitted on an unknown status,
+// then read as the disabled default (#8234).
+const TABLE_KEYS: readonly string[] = [
+  'AttributeDefinitions',
+  'BillingMode',
+  'ContributorInsightsSpecification',
+  'DeletionProtectionEnabled',
+  'GlobalSecondaryIndexes',
+  'KeySchema',
+  'KinesisStreamSpecification',
+  'LocalSecondaryIndexes',
+  'OnDemandThroughput',
+  'ProvisionedThroughput',
+  'ResourcePolicy',
+  'SSESpecification',
+  'StreamSpecification',
+  'TableClass',
+  'TableName',
+  'Tags',
+  'TimeToLiveSpecification',
+  'VectorIndexes',
+];
+
 export class DynamoDBTableProvider implements ResourceProvider {
   dynamoDBClient: DynamoDBClient;
   private createClient: Promise<DynamoDBClient> | undefined;
@@ -763,6 +787,11 @@ export class DynamoDBTableProvider implements ResourceProvider {
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::DynamoDB::Table' ? TABLE_KEYS : [];
   }
 
   readTableTags(...args: Parameters<typeof readTableTags>): ReturnType<typeof readTableTags> {

@@ -739,13 +739,14 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return readBucketPolicyAbsence(this.s3Client, physicalId, resourceType);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys = (): readonly string[] => ['PolicyDocument'];
+
   /**
-   * Read the AWS-current S3 bucket policy in CFn-property shape: `Bucket` (the
-   * physical id) and `PolicyDocument` (`GetBucketPolicy`, JSON-parsed).
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the bucket is gone (`NoSuchBucket`) or when
-   * no policy is currently attached (`NoSuchBucketPolicy`). The capture right
-   * after cdkd's own write settles it (`settleBucketPolicyRead`, go-to-k/cdkd#6609).
+   * Read the AWS-current bucket policy in CFn shape: `Bucket` (the physical id)
+   * and `PolicyDocument` (`GetBucketPolicy`, JSON-parsed). `RESOURCE_NOT_FOUND`
+   * when the bucket is gone or no policy is attached; the capture right after
+   * cdkd's own write settles it (`settleBucketPolicyRead`, go-to-k/cdkd#6609).
    */
   async readCurrentState(
     physicalId: string,

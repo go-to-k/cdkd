@@ -23,7 +23,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   ['AWS::Route53Resolver::FirewallDomainList', { Tags: RESET }],
   ['AWS::Route53Resolver::FirewallRuleGroup', { Tags: RESET }],
   ['AWS::SageMaker::Action', { Description: KEPT, Properties: RESET, Status: KEPT, Tags: RESET }],
-  ['AWS::SageMaker::AppImageConfig', { KernelGatewayImageConfig: KEPT, Tags: RESET }],
+  // Batch 7 added Code Editor and JupyterLab.
+  [
+    'AWS::SageMaker::AppImageConfig',
+    {
+      CodeEditorAppImageConfig: KEPT,
+      JupyterLabAppImageConfig: KEPT,
+      KernelGatewayImageConfig: KEPT,
+      Tags: RESET,
+    },
+  ],
   ['AWS::SageMaker::Artifact', { ArtifactName: KEPT, Properties: RESET, Tags: RESET }],
   ['AWS::SageMaker::CodeRepository', { Tags: RESET }],
   ['AWS::SageMaker::Context', { Description: KEPT, Properties: RESET, Tags: RESET }],

@@ -590,6 +590,20 @@ export class LambdaPermissionProvider implements ResourceProvider {
     }
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    return [
+      'Action',
+      'EventSourceToken',
+      'FunctionUrlAuthType',
+      'InvokedViaFunctionUrl',
+      'Principal',
+      'PrincipalOrgID',
+      'SourceAccount',
+      'SourceArn',
+    ];
+  }
+
   /**
    * Read the AWS-current Lambda permission in CFn-property shape.
    *

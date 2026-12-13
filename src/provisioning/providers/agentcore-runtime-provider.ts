@@ -97,6 +97,27 @@ function isNonEmptyObject(value: unknown): value is Record<string, unknown> {
   );
 }
 
+const RUNTIME_READBACK_KEYS = [
+  'AgentRuntimeArtifact',
+  'AgentRuntimeName',
+  'AuthorizerConfiguration',
+  'CapacityProviderConfiguration',
+  'CpuConfigurations',
+  'Description',
+  'EnvironmentVariables',
+  'FilesystemConfigurations',
+  'HooksConfiguration',
+  'LifecycleConfiguration',
+  'NetworkConfiguration',
+  'PlatformVersion',
+  'ProtocolConfiguration',
+  'RequestHeaderConfiguration',
+  'ResourceConfigurations',
+  'RoleArn',
+  'Tags',
+  'WorkloadIdentityTemplateArn',
+] as const;
+
 /**
  * Write the members `CreateAgentRuntime` and `UpdateAgentRuntime` take in the
  * same shape: `RequestHeaderConfiguration` (a union, `{}` names no member),
@@ -913,6 +934,11 @@ export class AgentCoreRuntimeProvider implements ResourceProvider {
           `Unsupported attribute: ${attributeName} for AWS::BedrockAgentCore::Runtime`
         );
     }
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return RUNTIME_READBACK_KEYS;
   }
 
   readCurrentState(

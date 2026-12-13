@@ -49,6 +49,7 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { removeScalingPolicyForDelete } from './emr-instance-group-config/remove-scaling-policy.js';
 import {
   canonicalizeGroupDriftProperties,
+  getGroupReadbackKeys,
   readCurrentState as readGroupState,
 } from './emr-instance-group-config/read-state.js';
 import { findGroupForPoll } from './emr-instance-group-config/find-group.js';
@@ -902,6 +903,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
 
   /** go-to-k/cdkd#7912: `emr-instance-group-config/read-state.ts`. */
   canonicalizeDriftProperties = canonicalizeGroupDriftProperties;
+  getDriftReadbackKeys = getGroupReadbackKeys;
 
   /** Drift read-back (go-to-k/cdkd#6769): `emr-instance-group-config/read-state.ts`. */
   readCurrentState(

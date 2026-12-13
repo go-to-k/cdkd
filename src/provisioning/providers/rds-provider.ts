@@ -82,6 +82,7 @@ import {
   importDBInstance,
   importDBCluster,
 } from './rds/read-state.js';
+import { rdsReadbackKeys } from './rds/readback-keys.js';
 
 /**
  * AWS RDS Provider
@@ -878,6 +879,10 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
       desiredProperties,
       attemptedItems
     );
+  }
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return rdsReadbackKeys(resourceType);
   }
   readCurrentState(
     physicalId: string,

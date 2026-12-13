@@ -730,6 +730,12 @@ export class LambdaEventInvokeConfigProvider implements ResourceProvider {
     return undefined;
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    // FunctionName and Qualifier come from the physical id.
+    return ['DestinationConfig', 'MaximumEventAgeInSeconds', 'MaximumRetryAttempts'];
+  }
+
   /**
    * Read the AWS-current async-invoke configuration in CFn-property shape for
    * `cdkd drift`. Surfaces only the keys cdkd writes; the AWS-injected empty

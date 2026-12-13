@@ -416,6 +416,9 @@ jobs:
             env CDKD_GENERATE_BACKFILL=true vp test run property-coverage
           run_check audit:sdk-attr-coverage:check vp run audit:sdk-attr-coverage:check
           run_check audit:enrichment-coverage:check vp run audit:enrichment-coverage:check
+          # go-to-k/cdkd#8241: every create-only type of the refreshed captures
+          # needs a stateful verdict, so a new one reds this until decided.
+          run_check audit:stateful-candidates:check vp run audit:stateful-candidates:check
           # Unit tests that read the fixtures DIRECTLY and assert about their
           # contents. They run under ci.yml's whole-suite job, not under any
           # audit task, so a schema change reddens CI with nothing in the
