@@ -432,6 +432,8 @@ describe('skippedResetUnits', () => {
         soloVaried: [patch([moved, caching('false'), metrics])],
         combinedRemoved: [patch([moved, metrics])],
         combinedKept: [],
+        // B's removal from a bag that never had A sends no caching patch.
+        soloWithoutA: [patch([moved, metrics])],
       })
     ).toEqual([]);
   });
@@ -449,6 +451,26 @@ describe('skippedResetUnits', () => {
         b: ['Items', 0, 'B'],
       })
     ).toEqual(['PutItemsCommand ["Items","*","B"] false']);
+  });
+
+  it("flags B's renamed reset in A's list entry (Codex review)", () => {
+    // B = Items[0].Enabled, sent on the wire as `IsEnabled`.
+    const items = (entry: Record<string, unknown>): string =>
+      call('PutItemsCommand', { Items: [{ Id: 'i', ...entry }] });
+    const runs = {
+      soloRemoved: [items({ A: 1, IsEnabled: false })],
+      soloKept: [],
+      soloVaried: [items({ A: 2, IsEnabled: false })],
+      combinedRemoved: [items({})],
+      combinedKept: [items({})],
+      b: ['Items', 0, 'Enabled'],
+      soloWithoutA: [items({ IsEnabled: false })],
+    };
+    // By its registered wire name (an unregistered one fails the landing
+    // tracer, `sdk-wire-member-renames.ts`).
+    expect(skippedResetUnits({ ...runs, bWireNames: ['IsEnabled'] })).toEqual([
+      'PutItemsCommand ["Items","*","IsEnabled"] false',
+    ]);
   });
 
   it("flags a reset beside A's value at the request's root, outside any list entry", () => {

@@ -265,6 +265,8 @@ export interface CombinedRuns {
   combinedBag?: unknown;
   /** B's path in the bag: its struct and its name scope the derived verdicts. */
   b?: ReadonlyArray<string | number>;
+  /** B's registered wire renames (`sdk-wire-member-renames.ts`), spelled as the wire does. */
+  bWireNames?: readonly string[];
   /** A's paths (one, or every other member of B's struct). */
   a?: ReadonlyArray<ReadonlyArray<string | number>>;
   /**
@@ -312,9 +314,11 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  *   call only for A.
  * - A's list entry: the member sits directly in a list entry (a patch
  *   operation, a change-batch item, a group pair) that holds one of A's
- *   values, and is not named like B: A's entry re-asserted (a method
- *   setting's patch re-sent under its new key once B, part of the key, is
- *   removed). A member nested deeper in the entry is not covered.
+ *   values, and is not named like B (its own name or a registered wire
+ *   rename; an unregistered rename fails the landing tracer): A's entry
+ *   re-asserted (a method setting's patch re-sent under its new key once B,
+ *   part of the key, is removed). A member nested deeper in the entry is not
+ *   covered.
  * - A's own value: an empty container (`{}` / `[]`, which no variation can
  *   vary) named like A, under no member named like B, that B's removal from
  *   a bag without A does not send. A list entry inside a serialized
@@ -373,7 +377,15 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
   const aNames = new Set(
     (runs.a ?? []).map((path) => memberKey(String(path[path.length - 1])))
   );
-  const bName = runs.b === undefined ? undefined : memberKey(String(runs.b[runs.b.length - 1]));
+  // B's names on the wire: its own, plus every registered rename.
+  const bNames = new Set(
+    [...(runs.b === undefined ? [] : [String(runs.b[runs.b.length - 1])]), ...(runs.bWireNames ?? [])].map(
+      memberKey
+    )
+  );
+  const isB = (seg: string | number): boolean => typeof seg === 'string' && bNames.has(memberKey(seg));
+  // What B's removal from a bag without A sends: what B needs on its own.
+  const bAlone = runs.soloWithoutA === undefined ? undefined : requestUnits(runs.soloWithoutA);
   // Commands B's removal sends from a bag that never had A: B's own need.
   const bAloneCommands =
     runs.soloWithoutA === undefined
@@ -395,13 +407,14 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       !sentCommands.has(command) &&
       at.some((l) => aRequests.has(l.i));
     const ofAEntry =
-      name !== bName &&
+      name !== undefined &&
+      !bNames.has(name) &&
       !location.includes(JSON.stringify(DOCUMENT)) &&
       at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
     // Moved, not reset: never under B, and the combined removal sends the
     // same member name and value at another location.
     const segments = JSON.parse(location) as (string | number)[];
-    const underB = segments.some((seg) => typeof seg === 'string' && memberKey(seg) === bName);
+    const underB = segments.some(isB);
     const reshaped =
       name !== undefined &&
       !underB &&
@@ -422,10 +435,10 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       aNames.has(name) &&
       (value === '{}' || value === '[]') &&
       !(JSON.parse(location) as (string | number)[]).some(
-        (seg) => typeof seg === 'string' && memberKey(seg) === bName
+        isB
       ) &&
-      runs.soloWithoutA !== undefined &&
-      !requestUnits(runs.soloWithoutA).has(unit);
+      bAlone !== undefined &&
+      !bAlone.has(unit);
     if (!ofACall && !ofAEntry && !reshaped && !ofAName) out.set(unit, n);
   }
   return out;
@@ -572,6 +585,112 @@ export function unrecordedCombinedRemovalMessage(
 
 /** Resource type -> `<A>+<B>` -> why B's reset is skipped beside A's removal, and what is. */
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
+  'AWS::ApiGateway::Stage': {
+    'MethodSettings.*.CacheDataEncrypted+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CacheDataEncrypted's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/dataEncrypted"',
+      ],
+    },
+    'MethodSettings.*.CacheDataEncrypted+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CacheDataEncrypted's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/dataEncrypted"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/dataEncrypted"',
+      ],
+    },
+    'MethodSettings.*.CacheTtlInSeconds+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CacheTtlInSeconds's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/ttlInSeconds"',
+      ],
+    },
+    'MethodSettings.*.CacheTtlInSeconds+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CacheTtlInSeconds's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/ttlInSeconds"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/ttlInSeconds"',
+      ],
+    },
+    'MethodSettings.*.CachingEnabled+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CachingEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/caching/enabled"',
+      ],
+    },
+    'MethodSettings.*.CachingEnabled+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed CachingEnabled's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/caching/enabled"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/caching/enabled"',
+      ],
+    },
+    'MethodSettings.*.DataTraceEnabled+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed DataTraceEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/logging/dataTrace"',
+      ],
+    },
+    'MethodSettings.*.DataTraceEnabled+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed DataTraceEnabled's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/logging/dataTrace"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/logging/dataTrace"',
+      ],
+    },
+    'MethodSettings.*.LoggingLevel+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed LoggingLevel's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/logging/loglevel"',
+      ],
+    },
+    'MethodSettings.*.LoggingLevel+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed LoggingLevel's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/logging/loglevel"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/logging/loglevel"',
+      ],
+    },
+    'MethodSettings.*.MetricsEnabled+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed MetricsEnabled's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/metrics/enabled"',
+      ],
+    },
+    'MethodSettings.*.MetricsEnabled+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed MetricsEnabled's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/metrics/enabled"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/metrics/enabled"',
+      ],
+    },
+    'MethodSettings.*.ThrottlingBurstLimit+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingBurstLimit's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/throttling/burstLimit"',
+      ],
+    },
+    'MethodSettings.*.ThrottlingBurstLimit+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingBurstLimit's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/throttling/burstLimit"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/throttling/burstLimit"',
+      ],
+    },
+    'MethodSettings.*.ThrottlingRateLimit+MethodSettings.*.HttpMethod': {
+      evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingRateLimit's own patch, re-asserted under the setting's new key once HttpMethod (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/~1pets/*/throttling/rateLimit"',
+      ],
+    },
+    'MethodSettings.*.ThrottlingRateLimit+MethodSettings.*.ResourcePath': {
+      evidence: `${BY_DESIGN}the skipped path is the removed ThrottlingRateLimit's own patch, re-asserted under the setting's new key once ResourcePath (part of the key) is removed`,
+      skips: [
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/GET/throttling/rateLimit"',
+        'UpdateStageCommand ["patchOperations","*","path"] "/*/POST/throttling/rateLimit"',
+      ],
+    },
+  },
   'AWS::ApiGateway::RestApi': {
     'Body+FailOnWarnings': {
       evidence: `${BY_DESIGN}FailOnWarnings is an option of the Body import; with no Body there is no import, so no /name patch re-asserting Name after it`,

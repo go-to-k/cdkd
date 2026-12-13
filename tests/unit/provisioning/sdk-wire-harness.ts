@@ -1514,6 +1514,7 @@ async function combinedRemovalsOf(
         combinedKept: inputsOfOutcome(combinedKept.outcome),
         combinedBag: neither,
         b,
+        bWireNames: wireNames,
         a: group,
       };
       let skipped = skippedResetUnits(runs);
