@@ -9,9 +9,11 @@ import {
   buildTopLevelPropertiesSnapshot,
   buildTopLevelDefaultsSnapshot,
   buildTopLevelRequiredSnapshot,
+  buildUnreachedNestedRequiredSnapshot,
   extractTopLevelDefaults,
   extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
+  extractUnreachedNestedRequired,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
 
 const schema = (typeName: string, required?: unknown): string =>
@@ -86,6 +88,59 @@ describe('the #8099 captures (top-level properties, nested required, closed obje
     });
     expect(extractNestedRequiredOrNull(conditional)).toBeNull();
     expect(extractNestedRequiredOrNull(rich('AWS::X::Y'))).toEqual({ A: ['N'] });
+  });
+});
+
+describe('the unreached nested-required capture (#8241)', () => {
+  const unreached = (typeName: string): string =>
+    JSON.stringify({
+      typeName,
+      properties: {
+        A: {
+          type: 'object',
+          oneOf: [{ properties: { S: { $ref: '#/definitions/Arm' } } }, { properties: { T: {} } }],
+        },
+      },
+      definitions: {
+        Arm: { type: 'object', properties: { M: {} }, required: ['M'] },
+        Dead: { type: 'object', properties: { Inner: { $ref: '#/definitions/Leaf' } } },
+        Leaf: { type: 'object', properties: { L: {} }, required: ['L'] },
+      },
+    });
+
+  it('captures the combinator and orphan lists of every type, a fallback region filling what us-east-1 lacks', () => {
+    const entries = new Map<string, string>();
+    for (let i = 0; i < 1500; i++) entries.set(`t${i}`, unreached(`AWS::T::N${i}`));
+    const snapshot = buildUnreachedNestedRequiredSnapshot(entries, [
+      ['us-west-2', new Map([['w', unreached('AWS::West::Only')]])],
+    ]);
+    const row = snapshot.types['AWS::T::N0']!;
+    expect(row).toEqual(extractUnreachedNestedRequired(unreached('AWS::T::N0')));
+    expect(row).toEqual({ combinator: { 'A.S': ['M'] }, orphan: { 'Dead.Inner': ['L'] } });
+    expect(snapshot.homeRegions).toEqual({ 'AWS::West::Only': 'us-west-2' });
+  });
+
+  it('records a digest that ignores descriptions, never a throw, for a schema the walk refuses to model', () => {
+    const conditional = (extra: Record<string, unknown>): string =>
+      JSON.stringify({
+        typeName: 'AWS::C::D',
+        properties: { A: { type: 'object', properties: {}, dependencies: { X: { required: ['Y'] } }, ...extra } },
+      });
+    const digest = extractUnreachedNestedRequired(conditional({}));
+    expect(digest).toEqual({ unmodelled: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(extractUnreachedNestedRequired(conditional({ description: 'reworded' }))).toEqual(digest);
+    expect(extractUnreachedNestedRequired(conditional({ required: ['Z'] }))).not.toEqual(digest);
+    // A property NAMED description is schema content, not an annotation.
+    const named = (required: string[]): unknown =>
+      extractUnreachedNestedRequired(conditional({ properties: { description: { type: 'object', required } } }));
+    expect(named(['X'])).not.toEqual(named(['Y']));
+    const dependency = (required: string[]): unknown =>
+      extractUnreachedNestedRequired(conditional({ dependencies: { description: { required } } }));
+    expect(dependency(['X'])).not.toEqual(dependency(['Y']));
+  });
+
+  it('throws on any other failure, which a null would hide', () => {
+    expect(() => extractUnreachedNestedRequired('{not json')).toThrow();
   });
 });
 

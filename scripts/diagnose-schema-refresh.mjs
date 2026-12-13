@@ -1048,6 +1048,7 @@ export const CHECK_GUIDANCE = {
     'vp test run \\',
     '  top-level-required-population \\',
     '  undeclared-and-nested-required-population \\',
+    '  preflight-verdict-population-8241 \\',
     '  cc-handler-name-first-letter-8086 \\',
     '  cc-handler-un-named-create-8071',
     '```',
@@ -1062,6 +1063,13 @@ export const CHECK_GUIDANCE = {
     'create in `tests/fixtures/cc-handler-un-named-create-ledger.json`',
     '(`cc-handler-un-named-create-8071.test.ts`). Which capture each script reads:',
     '`docs/schema-refresh-runbook.md`, "A registry capture changed".',
+    'A new or changed row us-east-1 does not recognise, and a new or changed',
+    'combinator or orphan nested-required path, an unsent site of a `notValidated`',
+    'type, or a property-shape path other than the probed one, fail',
+    '`preflight-verdict-population-8241`.',
+    'Measure what a change set can reach; a line goes into',
+    '`scripts/preflight-unmeasured-baseline.txt` only for an entry no measurement',
+    'reaches today, raising its ceiling in a reviewed PR (go-to-k/cdkd#8241).',
   ],
 };
 

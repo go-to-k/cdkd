@@ -400,6 +400,7 @@ measurement is re-run:
 | `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` | `vp run gen:all-matrices` | `top-level-required-population` |
 | `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
+| `cfn-registry-unreached-nested-required.json`; a capture row of a type a measurement above recorded `unrecognized` or `notValidated`; a property-shape path other than the probed one | a combinator / orphan path has no script: measure it with a CREATE change set and list it in `src/provisioning/nested-required.ts`. The scripts measure us-east-1 only, so a type it does not recognise stays unmeasured. An entry no measurement reaches gets its line in `scripts/preflight-unmeasured-baseline.txt`, raising the ceiling in a reviewed PR | `vp run gen:all-matrices` | `preflight-verdict-population-8241` |
 | `cfn-registry-optional-names.json` | no script: decide each new row, and create it once un-named | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
 
 Each measure script needs AWS credentials and runs against us-east-1:
