@@ -139,7 +139,7 @@ done
 echo "[verify] step 6: cdkd drift --revert refuses all three (no provider resets these on removal)"
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 for row in "Queue (AWS::SQS::Queue):RedriveAllowPolicy" "Sub (AWS::SNS::Subscription):FilterPolicy" "Fn (AWS::Lambda::Function):ReservedConcurrentExecutions"; do
-  res="${row%%:*}"; key="${row##*:}"
+  res="${row%:*}"; key="${row##*:}"
   grep -qF "⊘ ${res}: NOT reverted — ${key} was not set when cdkd recorded this resource" "${LOG}" \
     || { echo "[verify] FAIL: no unset-key refusal for ${res}"; exit 1; }
 done
