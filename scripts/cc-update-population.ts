@@ -12,7 +12,8 @@
  * mechanically, never chosen by hand:
  *
  * - Cloud Control-routed: `provider-coverage.json`'s `tier2` (no SDK provider),
- *   plus every SDK-provider type whose `PROPERTY_COVERAGE_BY_TYPE` entry has
+ *   every region-limited `AWS::` type the registry captures hold outside the
+ *   us-east-1 tiers, plus every SDK-provider type whose `PROPERTY_COVERAGE_BY_TYPE` entry has
  *   `ccRouteUnavailable: false`: such a resource auto-routes through Cloud
  *   Control when its template sets an SDK-unwired or unrecognized property
  *   (#614 / #3713), and its updates then meet the same read model;
@@ -161,14 +162,25 @@ export function l2SynthesizedTypes(cdkLibRoot: string): L2Read {
 }
 
 /**
- * The population: every Cloud Control-routed type — `tier2` (no SDK provider)
- * plus the SDK-provider types Cloud Control can still serve.
+ * The population: every Cloud Control-routed type — `tier2` (no SDK provider),
+ * every `AWS::` type the multi-region registry captures hold that the
+ * us-east-1 coverage audit did not see (a region-limited type such as
+ * `AWS::DeviceFarm::Project`: with no SDK provider and outside Tier 3, the
+ * Cloud Control provider takes it), plus the SDK-provider types Cloud
+ * Control can still serve.
  */
 export function ccRoutedTypes(
-  tier2: readonly string[],
+  coverage: {
+    readonly tier1: readonly string[];
+    readonly tier2: readonly string[];
+    readonly tier3: readonly string[];
+  },
+  capturedTypes: readonly string[],
   sdkTypesWithCcRoute: readonly string[]
 ): string[] {
-  return [...new Set([...tier2, ...sdkTypesWithCcRoute])].sort();
+  const audited = new Set([...coverage.tier1, ...coverage.tier2, ...coverage.tier3]);
+  const regionLimited = capturedTypes.filter((t) => t.startsWith('AWS::') && !audited.has(t));
+  return [...new Set([...coverage.tier2, ...regionLimited, ...sdkTypesWithCcRoute])].sort();
 }
 
 /** The SDK-provider types whose resources can auto-route through Cloud Control. */

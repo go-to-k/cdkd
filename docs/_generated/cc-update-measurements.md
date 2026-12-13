@@ -22,11 +22,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1840**
+- Population: **1858**
 - Measured: **238**
-- No mutable property, read from the schema (no row): **339**
+- No mutable property, read from the schema (no row): **342**
 - Not yet measured, attempted (frozen): **5**
-- Not yet measured (baseline): **1258**
+- Not yet measured (baseline): **1273**
 
 <details><summary>Not yet measured, attempted</summary>
 
@@ -125,6 +125,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 - AWS::Detective::OrganizationAdmin
 - AWS::DevOpsGuru::LogAnomalyDetectionIntegration
 - AWS::DevOpsGuru::NotificationChannel
+- AWS::DeviceFarm::Upload
 - AWS::DocDBElastic::ClusterSnapshot
 - AWS::EC2::CapacityManagerDataExport
 - AWS::EC2::CarrierGateway
@@ -226,6 +227,8 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 - AWS::IoT::OTAUpdate
 - AWS::IoT::PolicyPrincipalAttachment
 - AWS::IoT::ThingPrincipalAttachment
+- AWS::IoTManagedIntegrations::CredentialLocker
+- AWS::IoTManagedIntegrations::ProvisioningProfile
 - AWS::IoTSecureTunneling::Tunnel
 - AWS::IoTSiteWise::Application
 - AWS::IoTTwinMaker::SyncJob

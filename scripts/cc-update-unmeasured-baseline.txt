@@ -310,6 +310,7 @@ AWS::CustomerProfiles::Domain
 AWS::CustomerProfiles::DomainObjectType
 AWS::CustomerProfiles::EventTrigger
 AWS::CustomerProfiles::Integration
+AWS::CustomerProfiles::IntentDefinition
 AWS::CustomerProfiles::ObjectType
 AWS::CustomerProfiles::Recommender
 AWS::CustomerProfiles::SegmentDefinition
@@ -382,6 +383,12 @@ AWS::DevOpsAgent::PrivateConnection
 AWS::DevOpsAgent::Service
 AWS::DevOpsAgent::Trigger
 AWS::DevOpsGuru::ResourceCollection
+AWS::DeviceFarm::DevicePool
+AWS::DeviceFarm::InstanceProfile
+AWS::DeviceFarm::NetworkProfile
+AWS::DeviceFarm::Project
+AWS::DeviceFarm::TestGridProject
+AWS::DeviceFarm::VPCEConfiguration
 AWS::DirectConnect::Connection
 AWS::DirectConnect::DirectConnectGateway
 AWS::DirectConnect::DirectConnectGatewayAssociation
@@ -549,6 +556,8 @@ AWS::GameLift::Fleet
 AWS::GameLift::GameSessionQueue
 AWS::GameLift::MatchmakingConfiguration
 AWS::GameLift::Script
+AWS::GameLiftStreams::Application
+AWS::GameLiftStreams::StreamGroup
 AWS::GlobalAccelerator::CrossAccountAttachment
 AWS::Glue::Blueprint
 AWS::Glue::Classifier
@@ -657,6 +666,10 @@ AWS::IoTFleetWise::ModelManifest
 AWS::IoTFleetWise::SignalCatalog
 AWS::IoTFleetWise::StateTemplate
 AWS::IoTFleetWise::Vehicle
+AWS::IoTManagedIntegrations::AccountAssociation
+AWS::IoTManagedIntegrations::CloudConnector
+AWS::IoTManagedIntegrations::ManagedThing
+AWS::IoTManagedIntegrations::OtaTask
 AWS::IoTSiteWise::AccessPolicy
 AWS::IoTSiteWise::Asset
 AWS::IoTSiteWise::AssetModel
@@ -852,6 +865,7 @@ AWS::NetworkSecurityManager::Policy
 AWS::NetworkSecurityManager::Rule
 AWS::NetworkSecurityManager::Scope
 AWS::NetworkSecurityManager::Template
+AWS::NimbleStudio::Studio
 AWS::Notifications::EventRule
 AWS::Notifications::ManagedNotificationAccountContactAssociation
 AWS::Notifications::ManagedNotificationAdditionalChannelAssociation
@@ -925,6 +939,7 @@ AWS::QBusiness::Index
 AWS::QBusiness::Plugin
 AWS::QBusiness::Retriever
 AWS::QBusiness::WebExperience
+AWS::QuickSight::Account
 AWS::QuickSight::ActionConnector
 AWS::QuickSight::Agent
 AWS::QuickSight::Analysis

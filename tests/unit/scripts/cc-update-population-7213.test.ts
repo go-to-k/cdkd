@@ -103,9 +103,19 @@ describe('the Cloud Control-routed population (go-to-k/cdkd#8241)', () => {
       ['AWS::EC2::Volume', { ccRouteUnavailable: true }],
     ]);
     expect(sdkTypesWithCcRoute(coverage)).toEqual(['AWS::Lambda::Function']);
-    expect(
-      ccRoutedTypes(['AWS::KinesisVideo::Stream', 'AWS::Lambda::Function'], sdkTypesWithCcRoute(coverage))
-    ).toEqual(['AWS::KinesisVideo::Stream', 'AWS::Lambda::Function']);
+    const tiers = {
+      tier1: ['AWS::Lambda::Function', 'AWS::EC2::Volume'],
+      tier2: ['AWS::KinesisVideo::Stream'],
+      tier3: ['AWS::AppSync::GraphQLSchema'],
+    };
+    // A captured type the us-east-1 tiers do not list is region-limited and
+    // routed; a captured Tier 3 or non-AWS type is not.
+    const captured = ['AWS::DeviceFarm::Project', 'AWS::AppSync::GraphQLSchema', 'Alexa::ASK::Skill'];
+    expect(ccRoutedTypes(tiers, captured, sdkTypesWithCcRoute(coverage))).toEqual([
+      'AWS::DeviceFarm::Project',
+      'AWS::KinesisVideo::Stream',
+      'AWS::Lambda::Function',
+    ]);
   });
 
   it('derives no-mutable-property only when every top-level property but Tags is create-only or read-only', () => {
@@ -162,9 +172,11 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
     population,
     noSdkProvider: new Set(population),
     schemaNoMutable: DERIVED,
+    captured: new Set(population),
     rows,
     frozen: [measuredPart[0]!],
     ceiling: 1,
+    baselineCeiling: 1,
     baseline: [measuredPart[1]!],
   };
   const T0 = measuredPart[0]!;
@@ -201,7 +213,7 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
       kept: [T1],
       stale: [T1, measuredPart[2]!, DERIVED[0]!, T0, 'AWS::Gone::Type'],
     });
-    const problems = findPopulationProblems({ ...base, baseline });
+    const problems = findPopulationProblems({ ...base, baseline, baselineCeiling: baseline.length });
     expect(problems).toHaveLength(5);
     for (const p of problems) expect(p).toContain('stale line in scripts/cc-update-unmeasured-baseline.txt');
   });
@@ -236,6 +248,36 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
         rows: [...rows, { ...row(DERIVED[0]!), result: 'no-mutable-property' }],
       })
     ).toEqual([]);
+  });
+
+  it('does not count a not-measured row as a measurement', () => {
+    const withRow = [...rows, { ...row(T1), result: 'not-measured' as const }];
+    expect(findPopulationProblems({ ...base, rows: withRow, baseline: [] })).toEqual([
+      expect.stringContaining(`${T1}: routed through Cloud Control, but not measured`),
+    ]);
+    // ...and it does not make the type's baseline line stale.
+    expect(findPopulationProblems({ ...base, rows: withRow })).toEqual([]);
+  });
+
+  it('fails a no-mutable-property row whose captured schema now has a mutable property', () => {
+    const T2 = measuredPart[2]!;
+    const noMut = (extra: Partial<CcUpdateMeasurement>): CcUpdateMeasurement[] => [
+      ...rows.filter((r) => r.type !== T2),
+      { ...row(T2), result: 'no-mutable-property', ...extra },
+    ];
+    expect(findPopulationProblems({ ...base, rows: noMut({}) })).toEqual([
+      expect.stringContaining(`${T2}: recorded 'no-mutable-property', but its schema now has`),
+    ]);
+    expect(findPopulationProblems({ ...base, rows: noMut({ noUpdateHandler: true }) })).toEqual([]);
+    const captured = new Set(population.filter((t) => t !== T2));
+    expect(findPopulationProblems({ ...base, rows: noMut({}), captured })).toEqual([]);
+  });
+
+  it('fails a baseline above its ceiling, but not one a refresh shrank below it', () => {
+    expect(findPopulationProblems({ ...base, baselineCeiling: 0 })).toEqual([
+      expect.stringContaining('above CC_UPDATE_UNMEASURED_BASELINE_CEILING 0'),
+    ]);
+    expect(findPopulationProblems({ ...base, baselineCeiling: 2 })).toEqual([]);
   });
 
   it('fails a frozen length other than the ceiling, in either direction', () => {

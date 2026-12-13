@@ -99,7 +99,8 @@ jobs:
           vp run gen:ref-segment-identifiers
           vp run gen:ref-segment-coverage
           # go-to-k/cdkd#8241: the Cloud Control update table's population is
-          # every Tier 2 type. Regenerating drops the baseline line of a type
+          # every Cloud Control-routed type (Tier 2 plus SDK-provider types with
+          # a Cloud Control route). Regenerating drops the baseline line of a type
           # that left it; a new type with no measurement or schema verdict
           # makes `gen:cc-update-measurements:check` red on the bot PR, as it should.
           vp run gen:cc-update-measurements
@@ -185,7 +186,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "${branch}"
-          git add docs/_generated/ src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json tests/fixtures/cfn-create-handler-verbs.json
+          git add docs/_generated/ src/provisioning/unsupported-types.generated.ts tests/fixtures/cfn-primary-identifiers.json tests/fixtures/cfn-create-handler-verbs.json tests/fixtures/cfn-delete-handler-actions.json scripts/cc-update-unmeasured-baseline.txt
           # The title follows what changed, as the repository's title check
           # requires: a Tier 3 move changes the pre-flight refusal list in
           # src/ and is a user-visible fix that needs a changelog entry; a
@@ -209,6 +210,7 @@ jobs:
           - If \`audit:stateful-candidates:check\` is red, a new Tier-2 type looks data-bearing: add it to \`STATEFUL_TYPES\` (and \`docs/cli-deploy-safety.md\`) or to \`NOT_GUARDED\` with its reason, on this branch.
           - Also review types that LEFT Tier 3 for data they hold: the candidate scan does not propose every one.
           - If \`audit:ref-segment-coverage:check\` is red, a new type's physical id is several fields joined with \`|\`: read its docs page's \`Ref\`, measure it if unclear, then map it in \`ref-values.ts\` or record it in \`REF_SEGMENT_DISPOSITIONS\` (go-to-k/cdkd#6612), on this branch.
+          - If \`gen:cc-update-measurements:check\` is red, a new Cloud Control-routed type has no measurement: measure one update and a \`drift --revert\` and add its row to \`CC_UPDATE_MEASUREMENTS\` (go-to-k/cdkd#8241), on this branch. This refresh does not update the registry captures, so a type with nothing but Tags to update gets its schema verdict only after the weekly schema refresh.
           ${changelog_note}
           EOF
           )

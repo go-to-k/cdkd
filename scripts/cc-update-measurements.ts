@@ -55,6 +55,12 @@ export interface CcUpdateMeasurement {
   readonly fix?: CcUpdateFix;
   /** Why a `refuses` row needs no helper. */
   readonly exemption?: string;
+  /**
+   * A `no-mutable-property` row whose schema has no update handler, so a
+   * property the schema leaves mutable still replaces (go-to-k/cdkd#8241: the
+   * registry captures hold no handlers, so the check cannot read this).
+   */
+  readonly noUpdateHandler?: true;
   /** The issue the measurement or fix belongs to. */
   readonly issue: number;
   /** YYYY-MM-DD */
@@ -516,6 +522,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     type: 'AWS::CloudFront::MonitoringSubscription',
     probe: 'none: the schema has no update handler, so every change replaces it (DELETE then CREATE on the distribution id), as in CloudFormation',
     result: 'no-mutable-property',
+    noUpdateHandler: true,
     issue: 7213,
     measured: '2026-11-29',
     note: 'a subscription created Disabled reads back as absent (NoSuchMonitoringSubscription)',
@@ -1831,6 +1838,13 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   // #7213: needs a second AWS account.
   'AWS::ServiceCatalog::PortfolioShare',
 ];
+
+/**
+ * The most lines `scripts/cc-update-unmeasured-baseline.txt` may hold
+ * (go-to-k/cdkd#8241). It only goes down: lower it when lines are dropped,
+ * never raise it.
+ */
+export const CC_UPDATE_UNMEASURED_BASELINE_CEILING = 1273;
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
 export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 5;

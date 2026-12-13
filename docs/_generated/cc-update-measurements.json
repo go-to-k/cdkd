@@ -457,6 +457,7 @@
       "type": "AWS::CloudFront::MonitoringSubscription",
       "probe": "none: the schema has no update handler, so every change replaces it (DELETE then CREATE on the distribution id), as in CloudFormation",
       "result": "no-mutable-property",
+      "noUpdateHandler": true,
       "issue": 7213,
       "measured": "2026-11-29",
       "note": "a subscription created Disabled reads back as absent (NoSuchMonitoringSubscription)"
@@ -1747,7 +1748,7 @@
     }
   ],
   "population": {
-    "types": 1840,
+    "types": 1858,
     "measured": 238,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
@@ -1833,6 +1834,7 @@
       "AWS::Detective::OrganizationAdmin",
       "AWS::DevOpsGuru::LogAnomalyDetectionIntegration",
       "AWS::DevOpsGuru::NotificationChannel",
+      "AWS::DeviceFarm::Upload",
       "AWS::DocDBElastic::ClusterSnapshot",
       "AWS::EC2::CapacityManagerDataExport",
       "AWS::EC2::CarrierGateway",
@@ -1934,6 +1936,8 @@
       "AWS::IoT::OTAUpdate",
       "AWS::IoT::PolicyPrincipalAttachment",
       "AWS::IoT::ThingPrincipalAttachment",
+      "AWS::IoTManagedIntegrations::CredentialLocker",
+      "AWS::IoTManagedIntegrations::ProvisioningProfile",
       "AWS::IoTSecureTunneling::Tunnel",
       "AWS::IoTSiteWise::Application",
       "AWS::IoTTwinMaker::SyncJob",
@@ -2097,6 +2101,6 @@
       "AWS::Glue::Catalog",
       "AWS::ServiceCatalog::PortfolioShare"
     ],
-    "unmeasuredBaseline": 1258
+    "unmeasuredBaseline": 1273
   }
 }
