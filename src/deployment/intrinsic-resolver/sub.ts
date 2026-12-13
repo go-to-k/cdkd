@@ -509,12 +509,19 @@ export async function resolveSub(
       } else if (pseudoValue !== undefined) {
         replacement = String(pseudoValue);
       } else {
-        // Try to resolve as Ref
+        // Keep an exact Ref match ahead of the attribute fallback.
+        const fallback = varNameStr.includes('.') ? 'GetAtt' : undefined;
         try {
           let fromParameter = false;
-          const value = await resolveRef(resolver, varNameStr, context, () => {
-            fromParameter = true;
-          });
+          const value = await resolveRef(
+            resolver,
+            varNameStr,
+            context,
+            () => {
+              fromParameter = true;
+            },
+            fallback
+          );
           const refusal = subListRefusal(
             resolver,
             `the variable \${${varNameStr}}`,
@@ -536,7 +543,7 @@ export async function resolveSub(
           // refusal was masked at its own throw.
           if (refError instanceof IntrinsicResolutionRefusalError) throw refError;
           // If not found, try to resolve as GetAtt (e.g., "Resource.Attribute")
-          if (varNameStr.includes('.')) {
+          if (fallback) {
             try {
               const value = await resolveGetAtt(resolver, varNameStr, context);
               const refusal = subListRefusal(

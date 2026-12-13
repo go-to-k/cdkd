@@ -1,4 +1,5 @@
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { conditionFingerprint } from '../../../deployment/condition-verdicts.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import {
   nameGenerationCarriedFrom,
@@ -188,6 +189,45 @@ export function rebuiltLogicalIdsFrom(
       )
       .map((r) => r.logicalId)
   );
+}
+
+/**
+ * Import builds records before resolving conditions. Narrow only this run's
+ * records once those verdicts are available. A selective import must keep
+ * edges to resources still owned by the stack, even if the template would
+ * exclude them on the next deploy. Missing rows alone prove nothing.
+ */
+export function dropExcludedDependencies(
+  stack: StackState,
+  template: CloudFormationTemplate,
+  rebuiltIds: ReadonlySet<string>,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): void {
+  if (!conditions) return;
+  const excluded = new Map<string, boolean>();
+  for (const logicalId of rebuiltIds) {
+    const record = stack.resources[logicalId];
+    if (!record?.dependencies?.length) continue;
+    record.dependencies = record.dependencies.filter((id) => {
+      if (Object.hasOwn(stack.resources, id)) return true;
+      const condition = Object.hasOwn(template.Resources, id)
+        ? template.Resources[id]?.Condition
+        : undefined;
+      if (!condition || !Object.hasOwn(conditions, condition) || conditions[condition] !== false) {
+        return true;
+      }
+      // A later selective import can add the target without rebuilding its
+      // readers. Only trust a false verdict whose entire expression is known
+      // without parameter inputs, a stack identity or dynamic lookups.
+      if (!excluded.has(condition)) {
+        excluded.set(
+          condition,
+          conditionFingerprint(template, condition, () => undefined) !== undefined
+        );
+      }
+      return !excluded.get(condition);
+    });
+  }
 }
 
 /**
@@ -417,11 +457,6 @@ export function buildStackState(
 ): StackState {
   const resources: Record<string, ResourceState> =
     selectiveMode && existingState ? { ...existingState.resources } : {};
-  // Template Parameter names are not provisioning-order edges — filter them
-  // from the persisted dependencies (issue #1032), mirroring the deploy
-  // engine's extractAllDependencies. Without this, destroy's state-derived
-  // graph build warns `depends on <Param>, but <Param> not found in template`.
-  const parameterNames = new Set(Object.keys(template.Parameters ?? {}));
   // Issue #3468: computed at most once, and only when a prior record carries a
   // reason-less marker.
   let namesParameter: ParameterNamingVerdict | undefined;
@@ -430,9 +465,7 @@ export function buildStackState(
     if (row.outcome !== 'imported' || !row.physicalId) continue;
     const tmplResource = template.Resources[row.logicalId];
     if (!tmplResource) continue;
-    const deps = [...templateParser.extractDependencies(tmplResource)].filter(
-      (dep) => !parameterNames.has(dep)
-    );
+    const deps = templateParser.resourceDependencies(template, tmplResource);
     // Attribute carry-over: a re-imported row REPLACES the whole
     // ResourceState, so a resource that already had a populated attribute
     // map (from a prior `cdkd deploy` or import) would have it wiped when

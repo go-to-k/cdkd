@@ -1,3 +1,4 @@
+import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
 import { getLogger } from '../utils/logger.js';
 import { displaySafe } from '../utils/display-safe.js';
@@ -68,6 +69,16 @@ export class TemplateParser {
     }
 
     return dependencies;
+  }
+
+  /**
+   * The reference walk sees parameters and both arms of Fn::If. Only
+   * resources in the supplied template can be ordering targets (#1032, #8226).
+   */
+  resourceDependencies(template: CloudFormationTemplate, resource: TemplateResource): string[] {
+    return [...this.extractDependencies(resource)].filter((id) =>
+      Object.hasOwn(template.Resources, id)
+    );
   }
 
   /**
@@ -180,15 +191,10 @@ export class TemplateParser {
           if (isEscaped) continue; // Literal escape — not a reference.
           const placeholder = match[2];
           if (!placeholder) continue;
-          // ${X.AttrName} is an implicit Fn::GetAtt — depend on X (the prefix).
-          // ${X} is an implicit Ref to X.
-          const dot = placeholder.indexOf('.');
-          const name = dot >= 0 ? placeholder.slice(0, dot) : placeholder;
+          const name = subTarget(placeholder, mapKeys);
           if (!name) continue;
           // Skip pseudo parameters (AWS::Region, AWS::AccountId, etc.).
           if (name.startsWith('AWS::')) continue;
-          // Skip names provided by the 2-arg variable map.
-          if (mapKeys?.has(name)) continue;
           dependencies.add(name);
         }
       }

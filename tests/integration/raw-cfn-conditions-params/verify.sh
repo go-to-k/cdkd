@@ -15,11 +15,11 @@
 #      + output ABSENT, and NO "Failed to resolve output" warn (#1028).
 #   2. No-op `cdkd diff --fail` must exit 0 (#1027 — pre-fix it reported
 #      1 to create + 2 to update on a freshly deployed stack).
-#   3. UPDATE (CDKD_TEST_UPDATE=true inlines RetentionSeconds=600). The diff
+#   3. UPDATE (CDKD_TEST_UPDATE=true inlines RetentionSeconds=600 and Env=dev). The diff
 #      must show ONLY the real in-place update (no create, no replacement);
 #      the deploy must update in place (same QueueUrl) to retention 600.
 #   4. Post-update no-op diff --fail exits 0 again.
-#   5. Destroy + assert queue/params/state gone.
+#   5. Check deploy and selective import dependencies, then destroy and assert gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -123,6 +123,13 @@ if grep -q "Failed to resolve output" "${DEPLOY_LOG}"; then
 fi
 echo "    OK: no condition-false output warn (#1028)"
 
+# The value check below proves the attribute was actually resolved. A missing
+# target warning for either the attribute or the pruned parameter is spurious.
+if grep -E 'WorkQueue\.QueueName|ProdOnlyParam' "${DEPLOY_LOG}"; then
+  echo "FAIL: deploy reported a missing reference (#8225, #8226)" >&2
+  exit 1
+fi
+
 QURL="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text)"
 RETENTION_P1="$(aws sqs get-queue-attributes --queue-url "${QURL}" \
   --attribute-names MessageRetentionPeriod --region "${REGION}" \
@@ -204,10 +211,27 @@ if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
 fi
 echo "    OK: post-update no-op diff is clean"
 
-# --- Phase 5: destroy ----------------------------------------------------
+# --- Phase 5: selective import and destroy --------------------------------
+assert_dependencies() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
+    .resources.EnvParam.dependencies == ["WorkQueue"] and
+    (.resources | has("ProdOnlyParam") | not)
+  ' >/dev/null || { echo "FAIL: unexpected resource dependencies after $1 (#8226)" >&2; exit 1; }
+}
+assert_dependencies deploy
+echo "==> Phase 5: re-import EnvParam only"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" import "${STACK}" \
+  --resource "EnvParam=${ENV_PARAM}" --force --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  2>&1 | tee "${DEPLOY_LOG}"
+grep -Eq 'Summary: 1 imported,' "${DEPLOY_LOG}" || { echo "FAIL: EnvParam was not re-imported" >&2; exit 1; }
+assert_dependencies import
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DEPLOY_LOG}"
+if grep -q 'ProdOnlyParam' "${DEPLOY_LOG}"; then
+  echo "FAIL: destroy still references a condition-false parameter (#8226)" >&2
+  exit 1
+fi
 
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 assert_gone "parameter ${ENV_PARAM} still exists after destroy" aws ssm get-parameter --name "${ENV_PARAM}" --region "${REGION}"

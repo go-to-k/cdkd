@@ -13,6 +13,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import {
   hasDependencyCycle,
   withRecordedDependencies,
@@ -222,6 +224,32 @@ describe('a deploy refreshes recorded dependencies from the template (#6308)', (
     for (const call of mockStateBackend.saveState!.mock.calls) {
       expect((call[2] as StackState).resources['A']?.dependencies).toEqual(['B']);
     }
+  });
+
+  it('nested success cannot put a condition-false target back in the child (#8226)', async () => {
+    const template: CloudFormationTemplate = {
+      Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
+      Resources: {
+        Optional: { Type: SSM, Condition: 'Enabled', Properties: { Type: 'String', Value: 'x' } },
+        A: {
+          Type: SSM,
+          Properties: { Type: 'String', Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'a'] } },
+          DependsOn: 'B',
+        },
+        B: { Type: SSM, Properties: { Type: 'String', Value: 'b2' } },
+      },
+    };
+    prime(stateWith({ A: record('a-phys', 'a'), B: record('b-phys', 'b') }), [
+      { logicalId: 'A', changeType: 'NO_CHANGE', resourceType: SSM },
+      updateB(),
+    ]);
+    const engine = makeEngine([['B']], true);
+    engine.dagBuilder = new DagBuilder();
+    await engine.deploy('Parent~Child', template);
+    expect(getLogger().warn).not.toHaveBeenCalledWith(expect.stringContaining('Optional not found'));
+    const lists = journaledSegment().templateDependencies;
+    expect(lists).toEqual({ A: ['B'] });
+    expect(withRecordedDependencies(lastSaved().resources, lists!)?.A?.dependencies).toEqual(['B']);
   });
 
   // Old U -> X, new X -> U with U updated: a failed parent reverts U to its
