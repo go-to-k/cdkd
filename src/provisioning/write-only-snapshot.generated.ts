@@ -2548,6 +2548,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['SourceConfiguration'],
     ],
   ],
+  ['AWS::ODB::AutonomousDatabaseBackup', []],
   ['AWS::ODB::CloudAutonomousVmCluster', []],
   ['AWS::ODB::CloudExadataInfrastructure', []],
   ['AWS::ODB::CloudVmCluster', [['ScanListenerPortTcp']]],

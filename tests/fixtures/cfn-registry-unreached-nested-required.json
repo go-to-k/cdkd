@@ -1354,6 +1354,7 @@
     "AWS::NotificationsContacts::EmailContact": {"combinator":{},"orphan":{}},
     "AWS::NovaAct::WorkflowDefinition": {"combinator":{},"orphan":{}},
     "AWS::ODB::AutonomousDatabase": {"combinator":{},"orphan":{}},
+    "AWS::ODB::AutonomousDatabaseBackup": {"combinator":{},"orphan":{}},
     "AWS::ODB::CloudAutonomousVmCluster": {"combinator":{},"orphan":{}},
     "AWS::ODB::CloudExadataInfrastructure": {"combinator":{},"orphan":{}},
     "AWS::ODB::CloudVmCluster": {"combinator":{},"orphan":{}},

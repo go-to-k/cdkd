@@ -5112,6 +5112,22 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   [
+    'AWS::ODB::AutonomousDatabaseBackup',
+    [
+      ['AutonomousDatabaseBackupArn'],
+      ['AutonomousDatabaseBackupId'],
+      ['DbVersion'],
+      ['IsAutomatic'],
+      ['Ocid'],
+      ['SizeInTBs'],
+      ['Status'],
+      ['TimeAvailableTill'],
+      ['TimeEnded'],
+      ['TimeStarted'],
+      ['Type'],
+    ],
+  ],
+  [
     'AWS::ODB::CloudAutonomousVmCluster',
     [
       ['AutonomousDataStoragePercentage'],
