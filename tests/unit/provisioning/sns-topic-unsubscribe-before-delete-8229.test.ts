@@ -173,6 +173,25 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
     expect(String(warn.mock.calls.at(-1)?.[0])).toContain('sns:ListSubscriptionsByTopic');
   });
 
+  it('warns with the unsubscribe command when Unsubscribe is not granted, and deletes the topic', async () => {
+    snsSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListSubscriptionsByTopicCommand) {
+        return { Subscriptions: [{ SubscriptionArn: SUB_A }] };
+      }
+      if (command instanceof UnsubscribeCommand) {
+        throw awsError('AuthorizationErrorException', 'not authorized', 403);
+      }
+      return {};
+    });
+
+    await new SNSTopicProvider().delete('Topic', TOPIC, 'AWS::SNS::Topic');
+
+    expect(sent().at(-1)).toBe('DeleteTopicCommand');
+    expect(String(warn.mock.calls.at(-1)?.[0])).toContain(
+      `aws sns unsubscribe --subscription-arn ${SUB_A}`
+    );
+  });
+
   it('leaves a subscription SNS refuses to unsubscribe as pending, and deletes the topic', async () => {
     const live = new Set([SUB_A]);
     snsSend.mockImplementation(async (command: { input: any }) => {

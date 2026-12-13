@@ -6,6 +6,7 @@ import {
 import { isAccessDeniedError } from '../../name-lookup.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 
 /**
  * go-to-k/cdkd#8229: unsubscribe every subscription of a topic BEFORE its
@@ -68,8 +69,11 @@ export async function unsubscribeTopicSubscriptions(input: {
             `Could not unsubscribe ${subscriptionArn} before deleting SNS topic ${logicalId} ` +
               `(${describeAwsFailure(error).summary}): DeleteTopic leaves it listed and live for ` +
               `minutes, and a topic re-created under the same name receives its deliveries. ` +
-              `Grant sns:Unsubscribe, or run: aws sns unsubscribe --subscription-arn ${subscriptionArn}`
-          )
+              `Grant sns:Unsubscribe, or run: `
+          ) +
+            pasteableAwsCommand(
+              input.mask
+            )`aws sns unsubscribe --subscription-arn ${subscriptionArn}`.render()
         );
         continue;
       }
