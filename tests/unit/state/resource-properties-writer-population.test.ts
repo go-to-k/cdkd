@@ -210,6 +210,15 @@ function nameOf(node: ts.Node): string | undefined {
   return undefined;
 }
 
+/** Whether `node` sits in a type (`typeof f`, `Parameters<typeof f>`): no call or value there. */
+function inTypePosition(node: ts.Node): boolean {
+  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+    if (ts.isTypeNode(n)) return true;
+    if (ts.isStatement(n) || ts.isExpression(n)) return false;
+  }
+  return false;
+}
+
 /** The innermost named function around `node`. */
 function enclosingName(node: ts.Node): string {
   for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
@@ -290,19 +299,26 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
       ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression,
       declarations
     );
-  /** The `properties` member of the record `expr` holds, under any casts and `undefined`. */
-  const recordMember = (expr: ts.Expression): ts.Symbol | undefined => {
-    let inner: ts.Expression = expr;
-    while (
-      ts.isParenthesizedExpression(inner) ||
-      ts.isAsExpression(inner) ||
-      ts.isNonNullExpression(inner) ||
-      ts.isSatisfiesExpression(inner) ||
-      ts.isTypeAssertionExpression(inner)
-    ) {
-      inner = inner.expression;
+  /**
+   * Whether `expr` holds a record: its own type, or that of what any parens /
+   * `as` / `!` / `satisfies` / type assertion around it wraps, has the
+   * ResourceState member (`undefined` removed). Every level is asked, so a cast
+   * TO the record (`raw as ResourceState`) and one AWAY from it both count.
+   */
+  const holdsRecord = (expr: ts.Expression): boolean => {
+    for (let inner: ts.Expression | undefined = expr; inner !== undefined; ) {
+      const type = checker.getNonNullableType(checker.getTypeAtLocation(inner));
+      if (isTarget(type.getProperty('properties'))) return true;
+      inner =
+        ts.isParenthesizedExpression(inner) ||
+        ts.isAsExpression(inner) ||
+        ts.isNonNullExpression(inner) ||
+        ts.isSatisfiesExpression(inner) ||
+        ts.isTypeAssertionExpression(inner)
+          ? inner.expression
+          : undefined;
     }
-    return checker.getNonNullableType(checker.getTypeAtLocation(inner)).getProperty('properties');
+    return false;
   };
   const importCallers = new Map<string, boolean>();
 
@@ -325,7 +341,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
             (isTarget(checker.getSymbolAtLocation(left.name)) ||
               // Through a cast (`(r as { properties: X }).properties = ...`):
               // the record the cast wraps.
-              (left.name.text === 'properties' && isTarget(recordMember(left.expression))))) ||
+              (left.name.text === 'properties' && holdsRecord(left.expression)))) ||
           (ts.isElementAccessExpression(left) &&
             ts.isStringLiteralLike(left.argumentExpression) &&
             isTarget(
@@ -347,18 +363,22 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
         const spread = literal.properties.some(
           (p) =>
             ts.isSpreadAssignment(p) &&
-            isTarget(recordMember(p.expression))
+            holdsRecord(p.expression)
         );
         if (typed || spread) record(node);
       }
       // Any reference to an import writer outside an import or export clause: a
       // call, or the function handed on as a value (`.map(buildStackState)`).
       if (
-        ts.isIdentifier(node) &&
+        (ts.isIdentifier(node) ||
+          (ts.isStringLiteralLike(node) &&
+            ts.isElementAccessExpression(node.parent) &&
+            node.parent.argumentExpression === node)) &&
         !ts.isImportSpecifier(node.parent) &&
         !ts.isExportSpecifier(node.parent) &&
         !ts.isImportClause(node.parent) &&
         !ts.isFunctionDeclaration(node.parent) &&
+        !inTypePosition(node) &&
         refersTo(node, importWriters)
       ) {
         const fn = outermost(node);
@@ -438,7 +458,8 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `export function probeQuoted(): ${stateType} {\n  return { physicalId: 'p', resourceType: 't', 'properties': {} };\n}\n` +
         `export function probeComputed(): ${stateType} {\n  return { physicalId: 'p', resourceType: 't', ['properties']: {} };\n}\n` +
         `export function probeSpread(r: ${stateType} | undefined) {\n  const out = { ...r, properties: {} };\n  return out;\n}\n` +
-        `export function probeCast(r: ${stateType}): void {\n  (r as { properties: unknown }).properties = {};\n}\n`;
+        `export function probeCast(r: ${stateType}): void {\n  (r as { properties: unknown }).properties = {};\n}\n` +
+        `export function probeCastTo(raw: unknown) {\n  const out = { ...(raw as ${stateType}), properties: {} };\n  return out;\n}\n`;
       // An aliased and a namespaced import-writer call, neither reconciling.
       const callerFile = 'src/cli/commands/import/import-one.ts';
       const callersAdded =
@@ -447,7 +468,9 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `${read(callerFile)}\n` +
         `export function probeAliased(...a: Parameters<typeof probeAssemble>) {\n  return probeAssemble(...a);\n}\n` +
         `export function probeNamespaced(...a: Parameters<typeof probeStackState.buildStackState>) {\n  return probeStackState.buildStackState(...a);\n}\n` +
-        `export function probeHandedOn() {\n  return [probeAssemble];\n}\n`;
+        `export function probeHandedOn() {\n  return [probeAssemble];\n}\n` +
+        `export function probeElementCall(...a: Parameters<typeof probeAssemble>) {\n  return probeStackState['buildStackState'](...a);\n}\n` +
+        `export type ProbeTypeOnly = ReturnType<typeof probeAssemble>;\n`;
       // The real caller with its reconcile call removed.
       const lockedFile = 'src/cli/commands/import/locked-import.ts';
       const locked = read(lockedFile);
@@ -471,6 +494,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         'probeComputed',
         'probeSpread',
         'probeCast',
+        'probeCastTo',
       ]) {
         expect(probed.writers.get(`${writerFile}#${fn}`), fn).toBe(1);
       }
@@ -481,6 +505,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
           .sort()
       ).toEqual([
         `${callerFile}#probeAliased`,
+        `${callerFile}#probeElementCall`,
         `${callerFile}#probeHandedOn`,
         `${callerFile}#probeNamespaced`,
         `${lockedFile}#runLockedImport`,
