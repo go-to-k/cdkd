@@ -329,7 +329,9 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // deletes the old one with its data.
   'AWS::DSQL::Cluster',
   // Oracle Database@AWS. A VM cluster runs the customer's Oracle databases on
-  // its own storage; terminating it destroys them.
+  // its own storage; terminating it destroys them, and an autonomous database
+  // IS one of those databases.
+  'AWS::ODB::AutonomousDatabase',
   'AWS::ODB::CloudAutonomousVmCluster',
   'AWS::ODB::CloudVmCluster',
   // Redshift Serverless splits storage from compute: the NAMESPACE owns the

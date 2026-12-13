@@ -1283,6 +1283,7 @@
     "AWS::Notifications::OrganizationalUnitAssociation": ["notifications:Associate"],
     "AWS::NotificationsContacts::EmailContact": ["notifications-contacts:Create","notifications-contacts:Send"],
     "AWS::NovaAct::WorkflowDefinition": ["iam:Create","nova-act:Create","s3:Put"],
+    "AWS::ODB::AutonomousDatabase": ["iam:Create","iam:Pass","odb:Create","odb:Update"],
     "AWS::ODB::CloudAutonomousVmCluster": ["iam:Create","iam:Pass","odb:Associate","odb:Create"],
     "AWS::ODB::CloudExadataInfrastructure": ["iam:Create","odb:Create"],
     "AWS::ODB::CloudVmCluster": ["iam:Create","iam:Pass","odb:Associate","odb:Create"],

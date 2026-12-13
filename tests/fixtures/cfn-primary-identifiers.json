@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-11",
+  "generatedAt": "2026-12-12",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -1291,6 +1291,7 @@
     "AWS::Notifications::OrganizationalUnitAssociation": ["NotificationConfigurationArn","OrganizationalUnitId"],
     "AWS::NotificationsContacts::EmailContact": ["Arn"],
     "AWS::NovaAct::WorkflowDefinition": ["Arn"],
+    "AWS::ODB::AutonomousDatabase": ["AutonomousDatabaseArn"],
     "AWS::ODB::CloudAutonomousVmCluster": ["CloudAutonomousVmClusterArn"],
     "AWS::ODB::CloudExadataInfrastructure": ["CloudExadataInfrastructureArn"],
     "AWS::ODB::CloudVmCluster": ["CloudVmClusterArn"],
