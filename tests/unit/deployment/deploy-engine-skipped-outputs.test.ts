@@ -35,6 +35,10 @@ import {
 import { resolveTemplateOutputs, computeOutputsDiff } from '../../../src/analyzer/outputs-diff.js';
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
 import {
+  markRefusedBeforeApplying,
+  withChildJournalProbe,
+} from '../../../src/deployment/prior-attempt-scope.js';
+import {
   isMarkedNonRetryable,
   isRecreateRetryableError,
 } from '../../../src/deployment/retryable-errors.js';
@@ -943,6 +947,53 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
     );
     expect(provider['create']).not.toHaveBeenCalled();
     expect(stateBackend.saveState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a parameter outside its AllowedValues', (tpl: CloudFormationTemplate) => {
+      tpl.Parameters = { Env: { Type: 'String', Default: 'prod', AllowedValues: ['dev'] } };
+    }],
+    ['a failed Rules assertion', (tpl: CloudFormationTemplate) => {
+      tpl.Rules = { Guard: { Assertions: [{ Assert: { 'Fn::Equals': ['a', 'b'] } }] } };
+    }],
+  ])(
+    'go-to-k/cdkd#8256: %s, refused by a nested child, writes no journal segment',
+    async (_name, shape) => {
+      const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+      const tpl = template();
+      shape(tpl);
+      // Run as a nested child: it throws before writing a journal segment.
+      const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, tpl));
+      expect(outcome).toMatchObject({ leftNothing: true });
+      expect('error' in outcome && outcome.error).toBeInstanceOf(Error);
+      expect(provider['create']).not.toHaveBeenCalled();
+    }
+  );
+
+  it('go-to-k/cdkd#8256: a nested child that created a resource, then failed its final save, may have applied', async () => {
+    const { engine, provider, stateBackend } = buildEngine({ creates: ['BucketB'] });
+    // Only the final save fails: the per-resource save succeeds, so no failure
+    // path journals a segment, and only the completed operation's note counts.
+    stateBackend.saveState.mockResolvedValueOnce('etag-1').mockRejectedValue(new Error('S3 down'));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: false });
+  });
+
+  it('go-to-k/cdkd#8256: a nested child whose only create was refused before applying left nothing', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    provider['create'].mockRejectedValue(markRefusedBeforeApplying(new Error('name held')));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: true });
+  });
+
+  it('go-to-k/cdkd#8256: a nested child that failed while executing resources may have applied', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    provider['create'].mockRejectedValue(new Error('create failed'));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: false });
   });
 
   it('a rule reads a Number parameter as its raw spelling, not the coerced number (issue #7438)', async () => {

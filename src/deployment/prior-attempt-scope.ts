@@ -232,17 +232,99 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
   return error;
 }
 
+/** What a nested child's deploy did before it threw (go-to-k/cdkd#8256). */
+interface ChildJournalProbe {
+  stackName: string;
+  /** An operation was recorded: completed, or failed and journaled. */
+  recorded: boolean;
+  /** This run's journal segments written, less those its clean rollback popped. */
+  segments: number;
+  popped: boolean;
+}
+
+const childJournalProbe = new AsyncLocalStorage<ChildJournalProbe>();
+
+/**
+ * go-to-k/cdkd#8256: run a nested child stack's deploy, answering, when it
+ * throws, whether it left nothing its parent row can revert. That row's revert
+ * replays only the child's journal segment for the run, so the answer is yes
+ * when the child recorded no operation (a declined `--require-approval`
+ * question, a parameter constraint, a plan refusal, a create refused before
+ * applying), or when its own clean rollback restored everything and popped
+ * its segment. Anything else (a failed final save after its operations, a
+ * force-quit) may have applied. A grandchild notes its own probe.
+ */
+export async function withChildJournalProbe<T>(
+  stackName: string,
+  fn: () => Promise<T>
+): Promise<{ result: T } | { error: unknown; leftNothing: boolean }> {
+  const probe: ChildJournalProbe = { stackName, recorded: false, segments: 0, popped: false };
+  try {
+    return { result: await childJournalProbe.run(probe, fn) };
+  } catch (error) {
+    const leftNothing = !probe.recorded || (probe.popped && probe.segments <= 0);
+    return { error, leftNothing };
+  }
+}
+
+/**
+ * Called where a deploy records a completed or failed operation (`recorded`),
+ * before each journal segment write (`written`), and after a clean rollback
+ * pops this attempt's segment (`popped`).
+ */
+export function noteChildProgress(
+  stackName: string,
+  event: 'recorded' | 'written' | 'popped'
+): void {
+  const probe = childJournalProbe.getStore();
+  if (probe?.stackName !== stackName) return;
+  if (event === 'popped') {
+    probe.popped = true;
+    probe.segments -= 1;
+    return;
+  }
+  probe.recorded = true;
+  if (event === 'written') probe.segments += 1;
+}
+
+const STACK_BOUNDARY = Symbol.for('cdkd.nestedStackBoundary');
+
+/**
+ * go-to-k/cdkd#8256: mark the error a nested child stack's deploy threw, as
+ * its parent row's provider rethrows it, with whether the child left nothing
+ * that row can revert ({@link withChildJournalProbe}). {@link isRefusedBeforeApplying}
+ * reads that verdict and nothing past this link: no mark inside the child, one
+ * on a row whose logical id equals the parent row's (`overrideLogicalId`)
+ * included, speaks for the parent row.
+ */
+export function markStackBoundary<E>(error: E, childLeftNothing: boolean): E {
+  if (!(error instanceof Error) || !Object.isExtensible(error)) return error;
+  Object.defineProperty(error, STACK_BOUNDARY, {
+    value: childLeftNothing ? 'refused' : 'applied',
+    enumerable: false,
+    configurable: true,
+    writable: false,
+  });
+  return error;
+}
+
 /**
  * True when the error, or a link of its bounded `.cause` chain, is marked —
  * walking only links that belong to `logicalId`. The walk stops at the first
  * link naming ANOTHER logical id (a nested stack's child resource, wrapped by
  * the parent `AWS::CloudFormation::Stack` row's error): a child's refusal says
- * nothing about the parent row's own attempted properties.
+ * nothing about the parent row's own attempted properties. A
+ * {@link markStackBoundary} link answers for the child stack as a whole.
  */
 export function isRefusedBeforeApplying(error: unknown, logicalId: string): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && current != null; depth++) {
     if (typeof current === 'object' || typeof current === 'function') {
+      // The child's error, whatever logical id it names: the verdict is the
+      // stack's. Only a nested row's provider call sets it, on what it rethrows
+      // for that row, and no row's error wraps another nested row's.
+      const boundary = (current as Record<symbol, unknown>)[STACK_BOUNDARY];
+      if (boundary !== undefined) return boundary === 'refused';
       const linkId = (current as { logicalId?: unknown }).logicalId;
       if (typeof linkId === 'string' && linkId !== logicalId) return false;
       if ((current as Record<symbol, unknown>)[REFUSED_BEFORE_APPLYING] === true) return true;

@@ -9,7 +9,11 @@ import { type ResourceChange } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { extractTemplateAttributes } from '../record-shape.js';
 import type { FailedOperation } from '../../rollback-executor.js';
-import { isRefusedBeforeApplying, markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
+import {
+  isRefusedBeforeApplying,
+  markRefusedBeforeApplying,
+  noteChildProgress,
+} from '../../prior-attempt-scope.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -356,6 +360,7 @@ export async function provisionCreateUpdateNode(
     failedOperations.push(failedOp);
     // go-to-k/cdkd#7441: its record stays at the previous generation.
     engine.secretsRun.previousGenerationIds.add(logicalId);
+    noteChildProgress(stackName, 'recorded');
     // go-to-k/cdkd#5064 phase 2: the failed replacement's create may have
     // made a resource under the generation it asked for. The record moves
     // past it however the failure is then rolled back (or left), so no
@@ -399,6 +404,7 @@ export async function provisionCreateUpdateNode(
         refused
       );
       failedOperations.push(replacementOrphanOp);
+      noteChildProgress(stackName, 'recorded');
     }
     // go-to-k/cdkd#5511: this operation's deadline fired, which drops the
     // provider's later (marked) error, so what the provider reported to
@@ -433,6 +439,8 @@ export async function provisionCreateUpdateNode(
     throw provisionError;
   }
 
+  // go-to-k/cdkd#8256: a nested child's row now has something to revert.
+  noteChildProgress(stackName, 'recorded');
   completedOperations.push({
     logicalId,
     changeType: change.changeType as 'CREATE' | 'UPDATE',

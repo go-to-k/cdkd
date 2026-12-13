@@ -27,6 +27,30 @@ export function failedCreateRecordedNoPhysicalId(op: FailedOperation): boolean {
 }
 
 /**
+ * go-to-k/cdkd#6118: an UPDATE that deleted and created nothing (a refused one, or one failing before its first write). Its
+ * record is still journaled (the #4355 / #5064 supersede semantics rely on
+ * it), but there is nothing for `cdkd rollback --revert-failed` to revert, so
+ * the settle must not advertise it, and a nested-stack row's revert plans
+ * nothing (go-to-k/cdkd#8256). Provable only from what the journaled op
+ * itself says: an UPDATE with no attempted bag (the mark drops it) and none
+ * of the fields a made or deleted resource sets. A replacement-orphan
+ * companion op is a CREATE, so it never qualifies. Assumes the journal was
+ * written by a cdkd that records the attempted bag (#1198 onward): an older
+ * one's partially applied UPDATE also lacks it and would read as nothing.
+ */
+export function appliedNothing(op: FailedOperation): boolean {
+  return (
+    op.changeType === 'UPDATE' &&
+    op.attemptedProperties === undefined &&
+    op.replacementOrphaned === undefined &&
+    op.oldDeletedBeforeCreate !== true &&
+    op.physicalIdRecoveredFromError !== true &&
+    op.pendingCloudControlRequest === undefined &&
+    op.nameGeneration === undefined
+  );
+}
+
+/**
  * Classify what reverting a FAILED in-flight op (issue #1198) will do
  * against the current state, without touching AWS. Pure — used by both the
  * command's `--revert-failed` plan preview and `replayFailedOperations`.
@@ -124,6 +148,13 @@ export function classifyFailedOp(
   }
   // UPDATE
   if (!current || !op.previousState) return 'skip-failed-absent';
+  // go-to-k/cdkd#8256: a nested-stack row refused before its child changed
+  // anything (the child's plan refusal or declined approval). Its revert
+  // replays the child's journal segment for the run, which the refusal never
+  // wrote, so it could only fail; there is nothing to revert.
+  if (op.resourceType === 'AWS::CloudFormation::Stack' && appliedNothing(op)) {
+    return 'skip-failed-noop';
+  }
   // go-to-k/cdkd#6958 / #7340: the old resource the replacement deleted first
   // is re-created, as CloudFormation's UPDATE_ROLLBACK does, while the record
   // still names it; its replacement's orphan, if any, is deleted first.

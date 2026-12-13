@@ -18,6 +18,10 @@ import {
   passedNoEchoParametersOf,
   physicalNameCopiesOf,
 } from '../../../deployment/secret-redaction.js';
+import {
+  markStackBoundary,
+  withChildJournalProbe,
+} from '../../../deployment/prior-attempt-scope.js';
 
 export async function runChildDeploy(
   this: NestedStackProvider,
@@ -224,9 +228,13 @@ export async function runChildDeploy(
     childUnaddressed: undefined,
   };
 
-  const childResult = await withNestedStackContext(childCtx, () =>
-    childEngine.deploy(childStackName, childTemplate)
+  // go-to-k/cdkd#8256: whether the child left anything this row's revert
+  // could replay.
+  const outcome = await withChildJournalProbe(childStackName, () =>
+    withNestedStackContext(childCtx, () => childEngine.deploy(childStackName, childTemplate))
   );
+  if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
+  const childResult = outcome.result;
   // Issue #1989: hand what the child left unaddressed to the parent engine,
   // which adds it to this run's counters -- the summary rows, `RunCounts`
   // and the exit code. `childResult` already carries the grandchildren's.

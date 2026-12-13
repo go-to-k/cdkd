@@ -61,7 +61,7 @@ CONSTANTS
   Window,       \* awaits exist between "record in newResources + clear sink"
                 \* and completedOperations.push (create.ts:450-474)
   PostFail,     \* a node can fail AFTER completedOperations.push without
-                \* setting engine.interrupted (provision-node.ts:525-541)
+                \* setting engine.interrupted (provision-node.ts:538-554)
   BudgetExit,   \* A6
   FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
                      \* also records a running node's live newResources entry
@@ -172,17 +172,17 @@ CallOK(n) ==
 
 \* Create fails (made or did not make the resource), or a post-create wait
 \* inside provisionResource fails. Catch sets interrupted synchronously
-\* (provision-node.ts:183) and journals failedOp with the marked id
-\* (provision-node.ts:285, 356) -- A3.
+\* (provision-node.ts:188) and journals failedOp with the marked id
+\* (provision-node.ts:290, 360) -- A3.
 Fail(n) ==
   /\ Live /\ st[n] = "running"
   \* from "recorded": newResources holds the id, so failedOp.physicalId is
-  \* set (provision-node.ts:209, 285).
+  \* set (provision-node.ts:214, 289).
   /\ \E made \in (IF ph[n] \in {"called", "recorded"} THEN {TRUE} ELSE BOOLEAN) :
        /\ aws' = [aws EXCEPT ![n] = made]
        /\ failedId' = [failedId EXCEPT ![n] = made]
   /\ st' = [st EXCEPT ![n] = "failed"]
-  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:176)
+  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:181)
   /\ interrupted' = TRUE
   /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
@@ -199,7 +199,7 @@ Record(n) ==
   /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* provision-node.ts:436 completedOperations.push, :525 saveStateAfterResource,
+\* provision-node.ts:449 completedOperations.push, :533 saveStateAfterResource,
 \* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
@@ -213,7 +213,7 @@ Complete(n) ==
                  saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* PostFail: the node already pushed completedOperations and queued its save,
-\* then a later await throws (provision-node.ts:530-541) -- DAG marks it
+\* then a later await throws (provision-node.ts:543-554) -- DAG marks it
 \* failed (dag-executor.ts:327-329). Modelled as a completed node flipping.
 PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]
@@ -263,7 +263,7 @@ Succeeded == ~interrupted /\ ~AnyFailed
 \* execute.ts:455-459 await saveChain; then on failure/interrupt the
 \* pre-rollback save of newResources (execute.ts:522-563), takeOver
 \* (execute.ts:569) and the journal write (rollback-after-failure.ts:150-183),
-\* synchronous up to trackJournalWrite (journal-write.ts:100). On success the
+\* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
   /\ Live /\ run = "drained" /\ ~queued /\ ~saving

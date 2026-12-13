@@ -43,11 +43,11 @@
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:840  success save; deploy-flow.ts:818 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
-     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:193
+     Settle        deploy-flow/success-settle.ts:105 -> rollback/settle.ts:194
                    deleteRollbackJournalBestEffort -> rollback-journal.ts:441
                    + forgetRecordedCreateTokens (success-settle.ts:56)
-     SettleDelFail rollback/settle.ts:283-303: DeleteObject failed -> markRollbackJournalSuperseded
-                   (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:459,
+     SettleDelFail rollback/settle.ts:284-304: DeleteObject failed -> markRollbackJournalSuperseded
+                   (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:490,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
      RbStart       cli/commands/rollback/replay.ts:216 load journal; :371 set aside a
                    superseded segment's completed ops; :668 newest-first loop
@@ -234,13 +234,13 @@ FinalSave ==      \* deploy-flow.ts:840; stamp: deploy-flow.ts:818
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
-Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:193
+Settle ==         \* success-settle.ts:56 forgets only recorded ids; :105 -> settle.ts:194
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SettleDelFail ==  \* settle.ts:283-303: journal survives; supersede ids not read by replay
+SettleDelFail ==  \* settle.ts:284-304: journal survives; supersede ids not read by replay
   /\ pc = "settle" /\ DeleteMayFail
   /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,

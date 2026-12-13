@@ -46,6 +46,7 @@ import {
   partitionDeletedOutsideCdkd,
 } from '../../deleted-outside-cdkd.js';
 import { deletedOutsideReadDeps } from './deleted-outside-read.js';
+import { noteChildProgress } from '../../prior-attempt-scope.js';
 
 /**
  * Who else holds a resource, for the success settle: one same-prefix scan of the bucket's other stacks
@@ -351,9 +352,14 @@ export async function settleJournalAfterCleanRollback(
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): Promise<boolean> {
   const carried = revisionMoves === undefined ? [] : [movesRecord(revisionMoves)];
+  // go-to-k/cdkd#8256: a nested child's popped segment leaves its row nothing to revert.
+  const popAttempt = async (): Promise<void> => {
+    await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
+    noteChildProgress(stackName, 'popped');
+  };
   if (failedOperations.length === 0) {
     try {
-      await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
+      await popAttempt();
     } catch (err) {
       deps.logger.debug(
         safeMsg`Failed to pop the rollback journal segment after the clean rollback: ${asIsMessage(describeAwsFailure(err).detail)}`
@@ -370,7 +376,7 @@ export async function settleJournalAfterCleanRollback(
     failedOperations
   );
   try {
-    await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
+    await popAttempt();
   } catch (err) {
     deps.logger.warn(
       safeMsg`Failed to settle the rollback journal after the clean rollback: ${describeAwsFailure(err).detail}. ` +

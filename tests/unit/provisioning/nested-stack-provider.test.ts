@@ -17,6 +17,7 @@ import {
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
 import type { StackState } from '../../../src/types/state.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { withoutSdkUnwiredProperties } from '../../../src/provisioning/property-coverage.js';
 import {
   isMarkedNonRetryable,
@@ -31,6 +32,11 @@ import {
   recordRecoverableMaskedOutput,
 } from '../../../src/deployment/secret-redaction.js';
 import { withCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
+import {
+  isRefusedBeforeApplying,
+  markRefusedBeforeApplying,
+  noteChildProgress,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import {
   ambientCredentialConfig,
   credentialFingerprint,
@@ -726,6 +732,57 @@ describe('NestedStackProvider', () => {
       expect(result.physicalId).toBe(existingArn);
       expect(result.wasReplaced).toBe(false);
       expect(result.attributes).toEqual({ 'Outputs.BucketName': 'my-bucket-123' });
+    });
+
+    it('go-to-k/cdkd#8256: a child that threw before executing applied nothing its row can revert', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-nested-stack-test-8256-'));
+      const childTemplatePath = join(dir, 'child.nested.template.json');
+      writeFileSync(
+        childTemplatePath,
+        JSON.stringify({ AWSTemplateFormatVersion: '2010-09-09', Resources: {} })
+      );
+      const { DeployEngine } = await import('../../../src/deployment/deploy-engine.js');
+      const updateWith = async (thrown: Error, childWrites: boolean): Promise<unknown> => {
+        vi.mocked(DeployEngine).mockImplementationOnce((() => ({
+          deploy: vi.fn(async (childStackName: string) => {
+            if (childWrites) noteChildProgress(childStackName, 'recorded');
+            throw thrown;
+          }),
+        })) as never);
+        const ctx = makeContext({ nestedTemplates: { Child: childTemplatePath } });
+        return withNestedStackContext(ctx, () =>
+          new NestedStackProvider().update(
+            'Child',
+            'arn:cdkd-local:us-east-1:123456789012:nested-stack/Parent/Child',
+            'AWS::CloudFormation::Stack',
+            {},
+            {}
+          )
+        ).then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      };
+      const asRow = (e: unknown) =>
+        new ProvisioningError('Failed to update resource Child', 'AWS::CloudFormation::Stack', 'Child', undefined, e as Error);
+
+      // The child refused before writing a journal segment: nothing to revert.
+      const decline = new Error('not approved');
+      const refused = await updateWith(decline, false);
+      expect(refused).toBe(decline);
+      expect(isRefusedBeforeApplying(asRow(refused), 'Child')).toBe(true);
+      // The child applied rows before a grandchild refused:
+      // the row's revert replays it, even where the refusal inside is marked.
+      const grandchild = new ProvisioningError(
+        'Failed to update resource Child',
+        'AWS::CloudFormation::Stack',
+        'Child',
+        undefined,
+        markRefusedBeforeApplying(new Error('grandchild declined'))
+      );
+      const applied = await updateWith(grandchild, true);
+      expect(applied).toBe(grandchild);
+      expect(isRefusedBeforeApplying(asRow(applied), 'Child')).toBe(false);
     });
   });
 

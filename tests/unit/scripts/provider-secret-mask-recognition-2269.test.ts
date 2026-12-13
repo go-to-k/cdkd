@@ -876,6 +876,10 @@ const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
     'stamps an EXISTING error object refused-before-applying (#4355); its argument is that error, never a message',
   ],
   [
+    'markStackBoundary',
+    "stamps an EXISTING nested child's error with its stack-boundary verdict (#8256); its argument is that error, never a message",
+  ],
+  [
     'refusedBeforeApplying',
     "ec2-provider's markNonRetryable + markRefusedBeforeApplying (#5446); its argument is an EXISTING error, never a message",
   ],
