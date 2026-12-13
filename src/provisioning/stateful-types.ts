@@ -592,6 +592,43 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // the two SMS Voice types, AWS ships no deletion protection for it: the
   // release alone puts it here.
   'AWS::Connect::PhoneNumber',
+
+  // Found when the population widened to every registry type with a
+  // create-only property (go-to-k/cdkd#8241); no data-bearing signal fired on
+  // them. Each holds what users write through the service's own API, which
+  // DELETE + CREATE does not restore.
+  // HealthOmics stores: the sequences, references, variants and annotations
+  // imported into them. `ReferenceStore`'s `Description` and `Tags` are create-only.
+  'AWS::Omics::SequenceStore',
+  'AWS::Omics::ReferenceStore',
+  'AWS::Omics::VariantStore',
+  'AWS::Omics::AnnotationStore',
+  // A Lightsail block-storage disk, and snapshots, each a copy of the data
+  // (as `AWS::EC2::Snapshot` and `AWS::ElastiCache::Snapshot` are).
+  'AWS::Lightsail::Disk',
+  'AWS::Lightsail::DiskSnapshot',
+  'AWS::Lightsail::DatabaseSnapshot',
+  'AWS::Lightsail::InstanceSnapshot',
+  'AWS::ElastiCache::ServerlessCacheSnapshot',
+  // A WorkSpace's user volume holds the user's files.
+  'AWS::WorkSpaces::Workspace',
+  // Prometheus metrics ingested into the workspace; Grafana dashboards and
+  // alerts made in the workspace's own UI.
+  'AWS::APS::Workspace',
+  'AWS::Grafana::Workspace',
+  // A Kafka topic's partitions hold its records for the retention period, as
+  // `AWS::Kinesis::Stream` does.
+  'AWS::MSK::Topic',
+  // Agent memory: the events and long-term records written at run time.
+  'AWS::BedrockAgentCore::Memory',
+  // A Studio space's EBS volume holds the user's notebooks and files.
+  'AWS::SageMaker::Space',
+  // A ledger's journal is the data. A signal fires on it, but it is outside
+  // tier 2 (not provisionable), so the tier-2 derivation never proposed it.
+  'AWS::QLDB::Ledger',
+  // Device position history, written through the API (as the geofences of
+  // `AWS::Location::GeofenceCollection` are).
+  'AWS::Location::Tracker',
 ]);
 
 /**

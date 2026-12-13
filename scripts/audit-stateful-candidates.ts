@@ -80,6 +80,10 @@
  * Deriving offline from the public schema bundle would be no faster (its
  * snapshot is refreshed by a daily bot PR too) and would miss the types the
  * bundle lacks.
+ *
+ * `--check` also runs the whole-registry layer (#8241, see
+ * `registryPopulation`): every type with a create-only property in the
+ * committed captures, any tier, signal or not, needs a verdict.
  */
 
 import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -369,9 +373,10 @@ export function classifyCandidate(
  *
  * `tests/unit/scripts/stateful-candidates.test.ts` fences BOTH directions:
  * every candidate must be guarded or listed here, AND every entry here must
- * still BE a candidate — an entry whose type stopped being proposed (renamed,
- * schema changed, promoted to an SDK provider) is dead weight that would
- * silently absorb a future type of the same name.
+ * still be a candidate or a type of the whole-registry population (a
+ * create-only property, any tier; #8241) — an entry that is neither (renamed,
+ * schema changed) is dead weight that would silently absorb a future type of
+ * the same name.
  */
 export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   // The rule every entry below is decided by, stated once so a future entry
@@ -568,6 +573,75 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(c) A write-through CACHE in front of DynamoDB: every item it serves is written ' +
       'to the DynamoDB tables, which are separate resources. A recreate starts it cold ' +
       'and loses nothing the tables cannot serve again.',
+  ],
+  // Decided when the population widened to every registry type with a
+  // create-only property (#8241): the types a signal fires on outside tier 2,
+  // and the tier-1 types `docs/cli-deploy-safety.md` already lists as not guarded.
+  [
+    'AWS::AppConfig::Environment',
+    '(a) DECLARED CONTENT: a name, description, monitors and tags under an application. ' +
+      'Its one signal is `DeletionProtectionCheck`; the configuration it serves lives in ' +
+      '`AWS::AppConfig::ConfigurationProfile`, which is guarded.',
+  ],
+  [
+    'AWS::AutoScaling::AutoScalingGroup',
+    '(c) A fleet of interchangeable instances launched from a launch template. Its signal ' +
+      'is `DeletionProtection`; persistent data belongs on volumes or stores of their own.',
+  ],
+  [
+    'AWS::EC2::Instance',
+    '(c) Maintainer decision (#2548, `docs/cli-deploy-safety.md`): the root volume is ' +
+      'temporary by design, and persistent data belongs on an `AWS::EC2::Volume`, which is guarded.',
+  ],
+  [
+    'AWS::EC2::RouteTable',
+    '(a) The table carries only `VpcId` and tags — its routes and subnet associations are ' +
+      'separate template resources, so a recreate restores them.',
+  ],
+  [
+    'AWS::ECS::Cluster',
+    '(c) A grouping of capacity and settings. Services and tasks are separate resources, ' +
+      'and a task keeps data only on storage of its own.',
+  ],
+  [
+    'AWS::Glue::DevEndpoint',
+    '(c) An interactive development endpoint: compute sized by `NumberOfNodes`, with scripts ' +
+      'and libraries read from S3 paths that outlive it.',
+  ],
+  [
+    'AWS::Glue::SecurityConfiguration',
+    '(a) The resource IS its `EncryptionConfiguration`, written in the template. It ' +
+      'encrypts data stored elsewhere and stores none itself.',
+  ],
+  [
+    'AWS::IAM::Role',
+    '(a) A trust policy, inline and managed policies and settings, all in the template.',
+  ],
+  [
+    'AWS::KMS::Alias',
+    '(b) A POINTER at a key (`TargetKeyId`). Deleting an alias leaves the key material, ' +
+      'and `AWS::KMS::Key` is guarded.',
+  ],
+  [
+    'AWS::Lambda::Function',
+    '(a) Code and configuration come from the template and its assets, so a recreate ' +
+      'restores the function.',
+  ],
+  [
+    'AWS::S3Tables::Namespace',
+    '(b) A name inside a table bucket. AWS refuses to delete a namespace that still holds ' +
+      'a table (#2539), so a replacement cannot take a table with it; the tables and the ' +
+      'bucket are guarded.',
+  ],
+  [
+    'AWS::SQS::Queue',
+    '(c) Maintainer decision (#2548): a backlog is transient, and requiring the flag on ' +
+      'every queue rename costs a dev/test workflow more than it protects.',
+  ],
+  [
+    'AWS::StepFunctions::StateMachine',
+    '(a) The state machine IS its definition, written in the template or an S3 location. ' +
+      'Its signal is `EncryptionConfiguration`; execution history is operational output.',
   ],
   [
     'AWS::DMS::ReplicationInstance',
@@ -1046,10 +1120,133 @@ export function undispositioned(
  */
 export function staleNotGuardedEntries(
   report: StatefulCandidateReport,
-  notGuarded: ReadonlyMap<string, string> = NOT_GUARDED
+  notGuarded: ReadonlyMap<string, string> = NOT_GUARDED,
+  population: ReadonlyMap<string, readonly string[]> = new Map()
 ): string[] {
   const proposed = new Set(report.candidates.map((c) => c.typeName));
-  return [...notGuarded.keys()].filter((t) => !proposed.has(t)).sort();
+  return [...notGuarded.keys()].filter((t) => !proposed.has(t) && !population.has(t)).sort();
+}
+
+/*
+ * The WHOLE-REGISTRY population (go-to-k/cdkd#8241).
+ *
+ * The candidate derivation above reads tier 2 only and keeps a type only when
+ * a signal fires, so a tier-1 (SDK provider) type and a type the signals miss
+ * were never asked the question (#8060 was the second shape). This layer asks
+ * it of every registry type with at least one create-only property, from the
+ * committed captures, offline: each must be in `STATEFUL_TYPES`, in
+ * `NOT_GUARDED` with a reason, or in `UNREVIEWED_BASELINE`, a ratchet that only
+ * shrinks. A type new to the capture, or one that gained its first create-only
+ * property, fails `--check` until decided — never by adding it to the baseline.
+ * The signals stay as a PRIORITY, not a filter: a type a signal fires on may
+ * not sit in the baseline, so it is reviewed first.
+ */
+const CREATE_ONLY_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json');
+const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-level-properties.json');
+export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
+
+/** The ratchet's ceiling, a literal: lowered when a baseline line leaves. */
+export const MAX_UNREVIEWED_BASELINE = 1539;
+
+/** Floor on the population, a literal the derivation does not read. */
+export const MIN_REGISTRY_POPULATION = 1500;
+
+function captureTypes(json: string, label: string): Record<string, string[][]> {
+  const types = (JSON.parse(json) as { types?: unknown }).types;
+  if (typeof types !== 'object' || types === null || Object.keys(types).length === 0) {
+    throw new Error(`${label}: no \`types\` map — refusing to read an empty population`);
+  }
+  return types as Record<string, string[][]>;
+}
+
+/**
+ * Every registry type with at least one create-only property (top-level or
+ * nested), mapped to the signal keys that fire on it. A type the create-only
+ * capture lists but the top-level capture lacks throws: its signals would read
+ * as none.
+ */
+export function registryPopulation(
+  createOnlyJson: string,
+  topLevelJson: string
+): Map<string, string[]> {
+  const createOnly = captureTypes(createOnlyJson, 'create-only capture');
+  const topLevel = captureTypes(topLevelJson, 'top-level capture');
+  const out = new Map<string, string[]>();
+  for (const typeName of Object.keys(createOnly).sort()) {
+    if ((createOnly[typeName] ?? []).length === 0) continue;
+    const names = topLevel[typeName];
+    if (names === undefined) {
+      throw new Error(
+        `${typeName} has create-only properties but no top-level capture; refresh both captures`
+      );
+    }
+    const properties = Object.fromEntries(names.map((path) => [path[0], {}]));
+    out.set(typeName, signalsFor(typeName, { properties }));
+  }
+  return out;
+}
+
+export function loadRegistryPopulation(): Map<string, string[]> {
+  return registryPopulation(
+    readFileSync(CREATE_ONLY_CAPTURE, 'utf8'),
+    readFileSync(TOP_LEVEL_CAPTURE, 'utf8')
+  );
+}
+
+export function parseUnreviewedBaseline(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'));
+}
+
+/** Every way the population disagrees with the verdicts, as human-readable lines. */
+export function populationViolations(
+  population: ReadonlyMap<string, readonly string[]>,
+  baseline: readonly string[],
+  guardList: ReadonlySet<string> = STATEFUL_TYPES,
+  notGuarded: ReadonlyMap<string, string> = NOT_GUARDED,
+  maxBaseline: number = MAX_UNREVIEWED_BASELINE
+): string[] {
+  const out: string[] = [];
+  const inBaseline = new Set(baseline);
+  if (population.size < MIN_REGISTRY_POPULATION) {
+    out.push(`registry population ${population.size} is below the floor ${MIN_REGISTRY_POPULATION}`);
+  }
+  const undecided = [...population.keys()].filter(
+    (t) => !guardList.has(t) && !notGuarded.has(t) && !inBaseline.has(t)
+  );
+  if (undecided.length > 0) {
+    out.push(
+      `${undecided.length} type(s) with a create-only property have no verdict — add each to ` +
+        `STATEFUL_TYPES or NOT_GUARDED with its reason, never to the baseline: ${undecided.join(', ')}`
+    );
+  }
+  const signalled = baseline.filter((t) => (population.get(t) ?? []).length > 0);
+  if (signalled.length > 0) {
+    out.push(
+      `${signalled.length} baselined type(s) fire a data-bearing signal and must be reviewed: ` +
+        signalled.map((t) => `${t} [${(population.get(t) ?? []).join(', ')}]`).join(', ')
+    );
+  }
+  const stale = baseline.filter((t) => !population.has(t) || guardList.has(t) || notGuarded.has(t));
+  if (stale.length > 0) {
+    out.push(
+      `${stale.length} baseline line(s) are decided or outside the population; remove them: ` +
+        stale.join(', ')
+    );
+  }
+  if (inBaseline.size !== baseline.length) {
+    out.push('the baseline repeats a type');
+  }
+  if (baseline.length > maxBaseline) {
+    out.push(`the baseline holds ${baseline.length} types, over its ceiling ${maxBaseline}`);
+  }
+  const both = [...notGuarded.keys()].filter((t) => guardList.has(t));
+  if (both.length > 0) {
+    out.push(`in both STATEFUL_TYPES and NOT_GUARDED: ${both.join(', ')}`);
+  }
+  return out;
 }
 
 /**
@@ -1482,11 +1679,24 @@ export function check(jsonPath: string = OUTPUT_JSON): void {
     return;
   }
   const floors = floorViolations(report);
+  let population: Map<string, string[]>;
+  try {
+    population = loadRegistryPopulation();
+    floors.push(
+      ...populationViolations(
+        population,
+        parseUnreviewedBaseline(readFileSync(UNREVIEWED_BASELINE, 'utf8'))
+      )
+    );
+  } catch (err) {
+    population = new Map();
+    floors.push(`cannot read the registry population: ${err instanceof Error ? err.message : String(err)}`);
+  }
   for (const line of floors) {
     console.error(`[stateful-candidates] ${line}`);
   }
   const missing = undispositioned(report);
-  const stale = staleNotGuardedEntries(report);
+  const stale = staleNotGuardedEntries(report, NOT_GUARDED, population);
   if (missing.length > 0) {
     console.error(
       `[stateful-candidates] ${missing.length} candidate(s) are neither in STATEFUL_TYPES ` +
@@ -1498,8 +1708,8 @@ export function check(jsonPath: string = OUTPUT_JSON): void {
   }
   if (stale.length > 0) {
     console.error(
-      `[stateful-candidates] ${stale.length} NOT_GUARDED entr(y|ies) are no longer proposed ` +
-        `by the derivation and dispose of nothing:`
+      `[stateful-candidates] ${stale.length} NOT_GUARDED entr(y|ies) are neither proposed by ` +
+        `the derivation nor in the registry population, and dispose of nothing:`
     );
     for (const t of stale) {
       console.error(`  ${t}`);
@@ -1510,7 +1720,8 @@ export function check(jsonPath: string = OUTPUT_JSON): void {
     return;
   }
   console.log(
-    `[stateful-candidates] OK — all ${report.summary.candidateCount} candidates dispositioned`
+    `[stateful-candidates] OK — all ${report.summary.candidateCount} candidates dispositioned, ` +
+      `and all ${population.size} registry types with a create-only property have a verdict`
   );
 }
 

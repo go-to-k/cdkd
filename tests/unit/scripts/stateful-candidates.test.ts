@@ -56,6 +56,12 @@ import {
   signalsFor,
   staleNotGuardedEntries,
   undispositioned,
+  MAX_UNREVIEWED_BASELINE,
+  UNREVIEWED_BASELINE,
+  loadRegistryPopulation,
+  parseUnreviewedBaseline,
+  populationViolations,
+  registryPopulation,
   validateArgs,
   type RegistrySchema,
   type StatefulCandidateReport,
@@ -70,6 +76,7 @@ const VITE_CONFIG = join(REPO_ROOT, 'vite.config.ts');
 const CI_YML = join(REPO_ROOT, '.github/workflows/ci.yml');
 
 const report: StatefulCandidateReport = loadCachedReport(REPORT_JSON);
+const population = loadRegistryPopulation();
 
 /** A report clone with `mutate` applied — for the guard-the-guard cases. */
 function mutated(mutate: (r: StatefulCandidateReport) => StatefulCandidateReport) {
@@ -994,14 +1001,23 @@ describe('every candidate is dispositioned', () => {
   it('no NOT_GUARDED entry has gone inert', () => {
     // The other direction, and the one nothing else watches: an entry whose
     // type stopped being proposed disposes of nothing, and would silently
-    // absorb a future type of the same name.
-    expect(staleNotGuardedEntries(report, NOT_GUARDED)).toEqual([]);
+    // absorb a future type of the same name. An entry decided from the
+    // whole-registry population (#8241) is live while that population holds it.
+    expect(staleNotGuardedEntries(report, NOT_GUARDED, population)).toEqual([]);
+  });
+
+  it('an entry the registry population holds is live even when no candidate proposes it', () => {
+    const tierOne = 'AWS::SQS::Queue';
+    expect(report.candidates.some((c) => c.typeName === tierOne)).toBe(false);
+    const only = new Map([[tierOne, 'x'.repeat(50)]]);
+    expect(staleNotGuardedEntries(report, only)).toEqual([tierOne]);
+    expect(staleNotGuardedEntries(report, only, population)).toEqual([]);
   });
 
   it('staleNotGuardedEntries actually reports — the empty result is not a stub', () => {
     // Companion to the `toEqual([])` above, which `return []` satisfies.
     const withBogus = new Map([...NOT_GUARDED, ['AWS::Probe::NeverProposed', 'x'.repeat(50)]]);
-    expect(staleNotGuardedEntries(report, withBogus)).toEqual(['AWS::Probe::NeverProposed']);
+    expect(staleNotGuardedEntries(report, withBogus, population)).toEqual(['AWS::Probe::NeverProposed']);
     // ...and an entry that IS proposed is not reported, so it is not a
     // constant-true either.
     const guardedOne = report.candidates[0]!.typeName;
@@ -1044,6 +1060,101 @@ describe('every candidate is dispositioned', () => {
         /^\((a|b|c)\)/
       );
     }
+  });
+});
+
+describe('every registry type with a create-only property has a verdict (#8241)', () => {
+  // The population the tier-2 derivation above cannot see: tier-1 (SDK
+  // provider) types, non-provisionable ones, and every type no signal fires
+  // on (#8060 was one: a create-only property AWS added later).
+  const baseline = parseUnreviewedBaseline(readFileSync(UNREVIEWED_BASELINE, 'utf8'));
+
+  it('the committed population, baseline and verdicts agree', () => {
+    expect(populationViolations(population, baseline)).toEqual([]);
+  });
+
+  it('the population is the whole capture, not a subset (literal floors)', () => {
+    expect(population.size).toBeGreaterThanOrEqual(1700);
+    // Tier 1 is inside it: the SDK-provider types the tier-2 derivation skips.
+    for (const t of ['AWS::SQS::Queue', 'AWS::Lambda::Function', 'AWS::EC2::Instance']) {
+      expect(population.has(t), t).toBe(true);
+    }
+    // A type no signal fires on is inside it too.
+    expect(population.get('AWS::Omics::SequenceStore')).toEqual([]);
+  });
+
+  it('the ratchet ceiling is the baseline size, so a removal must lower it', () => {
+    expect(baseline.length).toBe(MAX_UNREVIEWED_BASELINE);
+  });
+
+  it('a type new to the capture fails until decided, and the baseline is no way out', () => {
+    const grown = new Map([...population, ['AWS::Probe::NewStore', []]]);
+    expect(populationViolations(grown, baseline).join('\n')).toMatch(
+      /1 type\(s\) with a create-only property have no verdict.*AWS::Probe::NewStore/
+    );
+    // Baselining it busts the ceiling.
+    expect(populationViolations(grown, [...baseline, 'AWS::Probe::NewStore']).join('\n')).toMatch(
+      /over its ceiling/
+    );
+  });
+
+  it('a type that gains a create-only property (the #8060 shape) fails until decided', () => {
+    const co = JSON.parse(readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json'), 'utf8'));
+    const tl = readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-top-level-properties.json'), 'utf8');
+    const before = Object.keys(co.types).find((t) => co.types[t].length === 0)!;
+    expect(population.has(before)).toBe(false);
+    co.types[before] = [['Source']];
+    const after = registryPopulation(JSON.stringify(co), tl);
+    expect(populationViolations(after, baseline).join('\n')).toContain(before);
+  });
+
+  it('a signal-firing type may not sit in the baseline', () => {
+    const signalled = new Map([...population, ['AWS::Probe::ThingVault', ['data-store-noun']]]);
+    expect(
+      populationViolations(signalled, [...baseline.slice(1), 'AWS::Probe::ThingVault']).join('\n')
+    ).toMatch(/fire a data-bearing signal.*AWS::Probe::ThingVault \[data-store-noun\]/);
+  });
+
+  it('a decided, unknown or repeated baseline line is stale', () => {
+    const v = (extra: string): string =>
+      populationViolations(population, [...baseline.slice(1), extra], STATEFUL_TYPES, NOT_GUARDED, 1e9).join('\n');
+    expect(v('AWS::DynamoDB::Table')).toMatch(/decided or outside the population/);
+    expect(v('AWS::SQS::Queue')).toMatch(/decided or outside the population/);
+    expect(v('AWS::Probe::Gone')).toMatch(/decided or outside the population/);
+    expect(v(baseline[2]!)).toMatch(/repeats a type/);
+  });
+
+  it('removing a verdict fails: each of STATEFUL_TYPES and NOT_GUARDED is read', () => {
+    const victim = 'AWS::Omics::SequenceStore';
+    const guard = new Set([...STATEFUL_TYPES].filter((t) => t !== victim));
+    expect(populationViolations(population, baseline, guard).join('\n')).toContain(victim);
+    const notGuarded = new Map([...NOT_GUARDED].filter(([t]) => t !== 'AWS::SQS::Queue'));
+    expect(
+      populationViolations(population, baseline, STATEFUL_TYPES, notGuarded).join('\n')
+    ).toContain('AWS::SQS::Queue');
+    const both = new Map([...NOT_GUARDED, [victim, 'x']]);
+    expect(populationViolations(population, baseline, STATEFUL_TYPES, both).join('\n')).toMatch(
+      /in both STATEFUL_TYPES and NOT_GUARDED: AWS::Omics::SequenceStore/
+    );
+  });
+
+  it('refuses an empty capture, and a type the top-level capture lacks', () => {
+    expect(() => registryPopulation('{"types":{}}', '{"types":{"A":[]}}')).toThrow(/no `types`/);
+    expect(() =>
+      registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', '{"types":{"AWS::X::Z":[["Name"]]}}')
+    ).toThrow(/AWS::X::Y has create-only properties but no top-level capture/);
+    expect(populationViolations(new Map(), [])[0]).toMatch(/below the floor/);
+  });
+
+  it('signals are read from the top-level capture', () => {
+    const p = registryPopulation(
+      '{"types":{"AWS::X::Widget":[["Name"]],"AWS::X::Plain":[["Name"]],"AWS::X::None":[]}}',
+      '{"types":{"AWS::X::Widget":[["Name"],["SnapshotWindow"]],"AWS::X::Plain":[["Name"]],"AWS::X::None":[["Name"]]}}'
+    );
+    expect([...p]).toEqual([
+      ['AWS::X::Plain', []],
+      ['AWS::X::Widget', ['snapshot-or-backup']],
+    ]);
   });
 });
 
