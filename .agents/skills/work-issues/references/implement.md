@@ -79,21 +79,20 @@ done                                                               # RIGHT
   `gh issue list --state all --search '<root-cause concept>'` finds a closed
   one, `filing.md`) or a sibling the fix or review turns up proves one. A fix
   keyed on this instance's shape leaves the third open; a name or doc wording
-  that decides coverage is a hand list. The run owes three things, in this or
-  a same-run PR, named in its body — never `next` (b): auditing the sites
-  warmed them (#8215):
+  that decides coverage is a hand list, so its check fails on every NEW
+  input until reviewed. The PR owes three things, named in its body; only
+  item 3 may move, to a same-run PR, never to `next` reason (b) (#8215):
   1. **The mechanism changed**, so the class cannot occur: decide on the
      property that separates the cases (provenance, not value), not on a
      list of known bad inputs.
   2. **Both comparison sides normalized** wherever an artifact of the
      mechanism could still surface, through ONE shared helper.
-  3. **A generated invariant test over the class's input space**, or a fence
-     over every site writing the value, in its own file, never the known
-     instances alone (secret values × literal positions → `NO_CHANGE`, no
-     plaintext); a broken mechanism fails cases neither instance covered.
-     Several entry points: drive EACH one's own input selection, not the
-     shared core (#7339).
-- A defect this lane is NOT fixing gets FILED (`filing.md`, §5-f): a PR-body
+  3. **A generated invariant test over the class's input space** (write
+     sites: a fence over all), in its own file, never the known instances
+     (secret values × literal positions → `NO_CHANGE`, no plaintext);
+     breaking the mechanism must fail cases neither covered. Several entry
+     points: drive EACH one's own input selection, not the core (#7339).
+- A defect this lane is NOT fixing gets FILED (§5-f): a PR-body
   note is never read again once merged (#6871).
 
 ### 5-c. The fix itself
