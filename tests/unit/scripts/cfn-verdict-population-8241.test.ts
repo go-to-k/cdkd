@@ -13,8 +13,10 @@
  *   `'refuse-cfn-fails'` / `'cfn-refuses'`) carries a `cfn-verdict:` marker, or
  *   is listed in {@link NOT_A_ROW} with its reason and exact token count;
  * - every module of `CC_TOP_LEVEL_REMOVALS` holding a `refuse-cfn-fails` row
- *   has a ledger row dated at its oldest such measurement, so the ledger date
- *   is derived from the table and a new batch module cannot go undated.
+ *   has a ledger row dated at its oldest such measurement. The modules are
+ *   found by file name, so a new batch cannot hide in the main module's
+ *   remainder as it can in `cc-top-level-removals-population.test.ts`'s
+ *   hand-listed batches.
  *
  * No CI clock: staleness stays in `.github/workflows/cfn-verdict-staleness.yml`.
  */
@@ -30,12 +32,12 @@ import {
 
 const ROOT = join(import.meta.dirname, '../../..');
 
-/** `src/` and `scripts/` sources, generated tables and the ledger itself left out. */
+/** `src/` and `scripts/` sources (`.ts`, `.mjs`), generated tables and the ledger itself left out. */
 function scannedFiles(): string[] {
   return ['src', 'scripts']
     .flatMap((dir) =>
       readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.generated.ts'))
+        .filter((entry) => entry.isFile() && /\.(?:ts|mjs)$/.test(entry.name) && !entry.name.endsWith('.generated.ts'))
         .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)))
     )
     .filter((file) => file !== 'scripts/cfn-verdicts.ts');
@@ -88,6 +90,10 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
   'scripts/gen-sdk-attr-coverage.ts': {
     tokens: 4,
     reason: 'Reads CFN_REJECTED_GETATT_ATTRIBUTES to leave it out of a coverage report; dated at getatt-cfn-rejected-attributes.',
+  },
+  'scripts/refresh-cfn-schemas.mjs': {
+    tokens: 2,
+    reason: 'Names the measured nested-required sets in its refresh guidance; dated at nested-required-types and nested-required-paths.',
   },
   'scripts/held-key-creates.ts': {
     tokens: 3,
