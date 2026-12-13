@@ -14,6 +14,7 @@ import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
+import { noteJournalSegmentWrite } from '../../prior-attempt-scope.js';
 
 /**
  * Record one rollback-journal segment (issue #1183) so the failed /
@@ -52,6 +53,7 @@ export async function writeRollbackJournalSegment(
   if (!nestedPending && completedOperations.length === 0 && failedOperations.length === 0) {
     return false;
   }
+  noteJournalSegmentWrite(stackName);
   // Redact resolved secret plaintext out of the journal (GHSA fix): the ops
   // carry resolved / attempted properties and previous-state snapshots read
   // from the in-memory working map, which is NOT run through the state save

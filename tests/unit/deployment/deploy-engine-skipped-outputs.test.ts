@@ -33,14 +33,8 @@ import {
   bindingSkippedOutputs,
 } from '../../../src/analyzer/skipped-outputs.js';
 import { resolveTemplateOutputs, computeOutputsDiff } from '../../../src/analyzer/outputs-diff.js';
-import {
-  IntrinsicResolutionRefusalError,
-  ProvisioningError,
-} from '../../../src/utils/error-handler.js';
-import {
-  isRefusedBeforeApplying,
-  markStackBoundary,
-} from '../../../src/deployment/prior-attempt-scope.js';
+import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
+import { withChildJournalProbe } from '../../../src/deployment/prior-attempt-scope.js';
 import {
   isMarkedNonRetryable,
   isRecreateRetryableError,
@@ -960,26 +954,16 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
       tpl.Rules = { Guard: { Assertions: [{ Assert: { 'Fn::Equals': ['a', 'b'] } }] } };
     }],
   ])(
-    'go-to-k/cdkd#8256: %s, refused by a nested child, reads as applied-nothing on its parent row',
+    'go-to-k/cdkd#8256: %s, refused by a nested child, writes no journal segment',
     async (_name, shape) => {
       const { engine, provider } = buildEngine({ creates: ['BucketB'] });
       const tpl = template();
       shape(tpl);
-      const refusal = await engine.deploy(stackName, tpl).then(
-        () => undefined,
-        (e: unknown) => e
-      );
-      expect(refusal).toBeInstanceOf(Error);
+      // Run as a nested child: it throws before writing a journal segment.
+      const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, tpl));
+      expect(outcome).toMatchObject({ wrote: false });
+      expect('error' in outcome && outcome.error).toBeInstanceOf(Error);
       expect(provider['create']).not.toHaveBeenCalled();
-      // As the nested-stack provider rethrows it, wrapped by the parent's row.
-      const row = new ProvisioningError(
-        'Failed to update resource Child',
-        'AWS::CloudFormation::Stack',
-        'Child',
-        undefined,
-        markStackBoundary(refusal as Error)
-      );
-      expect(isRefusedBeforeApplying(row, 'Child')).toBe(true);
     }
   );
 

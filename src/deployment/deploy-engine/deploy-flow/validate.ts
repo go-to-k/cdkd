@@ -1,5 +1,4 @@
 import { safeMsg } from '../../../utils/display-safe.js';
-import { refusingBeforeApplying } from '../../prior-attempt-scope.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -11,7 +10,7 @@ import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
  * graph (moved from `deploy-flow.ts`).
  */
-async function validateAndBuildGraphChecked(
+export async function validateAndBuildGraph(
   engine: DeployEngine,
   {
     currentState,
@@ -103,11 +102,4 @@ async function validateAndBuildGraphChecked(
   const executionLevels = engine.dagBuilder.getExecutionLevels(dag);
   engine.logger.debug(safeMsg`Dependency graph: ${executionLevels.length} execution levels`);
   return { dag, executionLevels };
-}
-
-/** {@link validateAndBuildGraphChecked}; it writes nothing, so its refusals change nothing (go-to-k/cdkd#8256). */
-export async function validateAndBuildGraph(
-  ...args: Parameters<typeof validateAndBuildGraphChecked>
-): ReturnType<typeof validateAndBuildGraphChecked> {
-  return refusingBeforeApplying(validateAndBuildGraphChecked)(...args);
 }

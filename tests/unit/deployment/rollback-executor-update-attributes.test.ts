@@ -121,9 +121,9 @@ async function runArm(
       properties: prevProperties,
       attributes: prevAttributes,
     }),
-    // A failed update that reached AWS journals what it sent; without it a
-    // nested row is planned as a refusal that applied nothing (#8256).
-    attemptedProperties: liveProperties,
+    // A nested row's failed update journals what it sent; without it the row
+    // is planned as a refusal that applied nothing (#8256).
+    ...(type === 'AWS::CloudFormation::Stack' && { attemptedProperties: liveProperties }),
   };
   const state: Record<string, ResourceState> = {
     R: res({ resourceType: type, properties: liveProperties, attributes: { Id: 'sgr-forward' } }),

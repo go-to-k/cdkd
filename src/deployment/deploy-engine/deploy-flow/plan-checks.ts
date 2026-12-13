@@ -21,7 +21,6 @@ import {
   renderUnreplacedTarget,
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
-import { refusingBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   CC_TOP_LEVEL_REMOVAL_REFUSED,
@@ -72,7 +71,7 @@ import type { ResolverContext } from '../../intrinsic-resolver/context.js';
  * The refusals a deploy's plan must pass before any branch acts on it
  * (moved from `deploy-flow.ts`).
  */
-async function refuseUnsafePlanChecks(
+export async function refuseUnsafePlan(
   engine: DeployEngine,
   {
     stackName,
@@ -376,16 +375,6 @@ async function refuseUnsafePlanChecks(
     }
   }
   return { deferredExports };
-}
-
-/**
- * {@link refuseUnsafePlanChecks}. It changes no resource (at most it repairs the
- * exports index), so its refusals change nothing (go-to-k/cdkd#8256).
- */
-export async function refuseUnsafePlan(
-  ...args: Parameters<typeof refuseUnsafePlanChecks>
-): ReturnType<typeof refuseUnsafePlanChecks> {
-  return refusingBeforeApplying(refuseUnsafePlanChecks)(...args);
 }
 
 /**

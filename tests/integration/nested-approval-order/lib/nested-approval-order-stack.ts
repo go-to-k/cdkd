@@ -51,6 +51,7 @@ class Extra extends cdk.NestedStack {
   constructor(scope: Construct, id: string) {
     super(scope, id);
     const role = new iam.Role(this, 'ExtraRole', {
+      roleName: 'cdkd-integ-8256-extra',
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
     });
     role.addToPolicy(new iam.PolicyStatement({ actions: ['sqs:GetQueueUrl'], resources: ['*'] }));

@@ -16,7 +16,6 @@ import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError, DeploymentNotApprovedError } from '../utils/error-handler.js';
 import type { DeployEngineOptions } from './deploy-engine/options.js';
 import { enclosingDeadlineExpired, whileEnclosingDeadlinesPaused } from './resource-deadline.js';
-import { refusingBeforeApplying } from './prior-attempt-scope.js';
 import { markNonRetryable } from './retryable-errors.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -55,7 +54,7 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  * go-to-k/cdkd#4705: only a prompt that waited makes the generated-name
  * lookups re-read).
  */
-async function askDeploymentApproval(args: {
+export async function requireDeploymentApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   changes: Iterable<ResourceChange>;
@@ -194,13 +193,6 @@ async function askDeploymentApproval(args: {
   return approve.autoApproves !== true;
 }
 
-/** {@link askDeploymentApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export async function requireDeploymentApproval(
-  ...args: Parameters<typeof askDeploymentApproval>
-): ReturnType<typeof askDeploymentApproval> {
-  return refusingBeforeApplying(askDeploymentApproval)(...args);
-}
-
 /**
  * go-to-k/cdkd#4705: hand a plan that may destroy something to
  * `options.onDestructivePlan`, BEFORE the approval prompt (a user is never asked
@@ -317,7 +309,7 @@ function approvalAfterTimeout(stackName: string): Error {
  * Resolves `true` once approved, so that path asks nothing more: under
  * `any-change`, `outputsChange` names the Outputs change in the same question.
  */
-async function askOldCopiesApproval(args: {
+export async function requireOldCopiesApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
   state: Pick<StackState, 'supersededResources' | 'resources'>;
@@ -354,13 +346,6 @@ async function askOldCopiesApproval(args: {
   return true;
 }
 
-/** {@link askOldCopiesApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export async function requireOldCopiesApproval(
-  ...args: Parameters<typeof askOldCopiesApproval>
-): ReturnType<typeof askOldCopiesApproval> {
-  return refusingBeforeApplying(askOldCopiesApproval)(...args);
-}
-
 /**
  * `--require-approval=any-change` for a deploy with no resource change whose
  * Outputs (or export set) still change — the AWS CDK CLI asks for any change,
@@ -368,7 +353,7 @@ export async function requireOldCopiesApproval(
  * no-change path persists the outputs. `destructive` never asks here: no
  * resource is touched.
  */
-async function askOutputsOnlyApproval(args: {
+export async function requireOutputsOnlyApproval(args: {
   options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
   stackName: string;
 }): Promise<void> {
@@ -396,13 +381,6 @@ async function askOutputsOnlyApproval(args: {
       )
     );
   }
-}
-
-/** {@link askOutputsOnlyApproval}; its refusals change nothing (go-to-k/cdkd#8256). */
-export async function requireOutputsOnlyApproval(
-  ...args: Parameters<typeof askOutputsOnlyApproval>
-): ReturnType<typeof askOutputsOnlyApproval> {
-  return refusingBeforeApplying(askOutputsOnlyApproval)(...args);
 }
 
 /**

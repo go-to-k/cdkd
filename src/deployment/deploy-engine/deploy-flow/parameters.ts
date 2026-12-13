@@ -7,7 +7,6 @@ import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { carriesInheritedRedaction } from '../../secret-redaction.js';
-import { refusingBeforeApplying } from '../../prior-attempt-scope.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -17,7 +16,7 @@ import { createNoEchoValueMacs, passedSecretParametersOf } from '../../noecho-va
  * Step 2.5 of a deploy: the parameter values, and the per-run secret state
  * derived from them (moved from `deploy-flow.ts`).
  */
-async function resolveDeployParametersChecked(
+export async function resolveDeployParameters(
   engine: DeployEngine,
   template: CloudFormationTemplate
 ): Promise<{
@@ -94,13 +93,6 @@ async function resolveDeployParametersChecked(
     getCurrentNestedStackContext()?.nestedTemplates
   );
   return { parameterValues, backfillNoEchoValues };
-}
-
-/** {@link resolveDeployParametersChecked}; it writes nothing, so its refusals change nothing (go-to-k/cdkd#8256). */
-export async function resolveDeployParameters(
-  ...args: Parameters<typeof resolveDeployParametersChecked>
-): ReturnType<typeof resolveDeployParametersChecked> {
-  return refusingBeforeApplying(resolveDeployParametersChecked)(...args);
 }
 
 /**

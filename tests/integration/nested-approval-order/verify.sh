@@ -59,6 +59,7 @@ STACK="CdkdNestedApprovalOrderExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ROLE="cdkd-integ-7312-child"
+EXTRA_ROLE="cdkd-integ-8256-extra"
 INPUT="/cdkd-integ-7312/input"
 MARKER="/cdkd-integ-7312/marker"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -87,6 +88,10 @@ cleanup() {
     aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${p}" >/dev/null 2>&1
   done
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
+  for p in $(aws iam list-role-policies --role-name "${EXTRA_ROLE}" --query 'PolicyNames' --output text 2>/dev/null); do
+    aws iam delete-role-policy --role-name "${EXTRA_ROLE}" --policy-name "${p}" >/dev/null 2>&1
+  done
+  aws iam delete-role --role-name "${EXTRA_ROLE}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${INPUT}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${MARKER}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -207,6 +212,15 @@ if grep -qF -- "--revert-failed" "${LOG}" || grep -qF -- "delete it manually" "$
 fi
 assert_gone "a refused new nested stack left a rollback journal (#8256)" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
+# ...and created nothing: neither its role nor a record of the nested stack.
+assert_gone "the refused new nested stack created ${EXTRA_ROLE} (#8256)" \
+  aws iam get-role --role-name "${EXTRA_ROLE}"
+EXTRA_KEYS="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}~Extra" \
+  --query 'Contents[?ends_with(Key, `/state.json`)].Key' --output text)" || exit 1
+if [ -n "${EXTRA_KEYS}" ] && [ "${EXTRA_KEYS}" != "None" ]; then
+  echo "FAIL: the refused new nested stack left a state record: ${EXTRA_KEYS} (#8256)" >&2
+  exit 1
+fi
 expect_param "${MARKER}" marker-v1
 
 echo "==> Phase 3: the same with the automatic rollback"
@@ -224,6 +238,8 @@ expect_param "${MARKER}" marker-v1
 expect_policy absent s3:GetObject
 run_cdkd rollback "${STACK}" --revert-failed --yes
 expect_rc 0 "rollback --revert-failed after the rolled-back nested refusal"
+# The refused row's failed-only segment is what it replays, and skips.
+expect_log "left nothing to revert"
 
 echo "==> Phase 4: --yes deploys v2"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --yes
