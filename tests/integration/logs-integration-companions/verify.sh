@@ -155,12 +155,18 @@ cleanup() {
   # Retried: a throttle must not read as "gone". Without the details (or a
   # record of the current integration, or proof it does not exist) nothing
   # below may delete it, or the collection's id is lost with it.
+  # stdout and stderr apart: a CLI warning must not corrupt the JSON.
   integ="unknown"
+  err=""
   for _ in 1 2 3 4 5; do
-    if out="$(aws logs get-integration --integration-name "${INTEGRATION}" --region "${REGION}" --output json 2>&1)"; then
-      printf '%s\n' "${out}" >"${WORK}/cleanup.json"; integ="read"; break
+    if aws logs get-integration --integration-name "${INTEGRATION}" --region "${REGION}" \
+      --output json >"${WORK}/cleanup.json" 2>"${WORK}/cleanup.err" \
+      && jq -e . "${WORK}/cleanup.json" >/dev/null 2>&1; then
+      integ="read"; break
     fi
-    case "${out}" in
+    err="$(cat "${WORK}/cleanup.err" 2>/dev/null)"
+    rm -f "${WORK}/cleanup.json"
+    case "${err}" in
       *ResourceNotFoundException*) integ="absent"; break ;;
     esac
     sleep 5
@@ -177,7 +183,7 @@ cleanup() {
   # its lock, so the record of what is left survives.
   destroyed=false
   if [ "${integ}" = unknown ]; then
-    echo "    WARN: could not read integration ${INTEGRATION} (${out:-no answer}); left it and this run's state in place." >&2
+    echo "    WARN: could not read integration ${INTEGRATION} (${err:-no valid answer}); left it and this run's state in place." >&2
     echo "    WARN: by hand: aws logs get-integration --integration-name ${INTEGRATION} --region ${REGION}, delete each collection/policy/data source it names, then delete the integration and s3://${STATE_BUCKET:-<unset>}/${STATE_PREFIX}/" >&2
   elif [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] \
     && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -185,9 +191,10 @@ cleanup() {
     destroyed=true
   elif [ -n "${STATE_BUCKET:-}" ]; then
     # No state to destroy only on a CONFIRMED 404; a throttle or timeout keeps it.
-    if head="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1)"; then
+    if aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" \
+      >/dev/null 2>"${WORK}/head.err"; then
       :
-    elif grep -qE '\(404\)|Not Found' <<<"${head}"; then
+    elif head="$(cat "${WORK}/head.err" 2>/dev/null)" && grep -qE '\(404\)|Not Found' <<<"${head}"; then
       destroyed=true # the run's own destroy already removed it
     else
       echo "    WARN: could not confirm the state is gone (${head}); keeping it" >&2
