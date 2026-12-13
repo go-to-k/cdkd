@@ -221,7 +221,9 @@ assert_dependencies() {
 assert_dependencies deploy
 echo "==> Phase 5: re-import EnvParam only"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" import "${STACK}" \
-  --resource "EnvParam=${ENV_PARAM}" --force --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+  --resource "EnvParam=${ENV_PARAM}" --force --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  2>&1 | tee "${DEPLOY_LOG}"
+grep -Eq 'Summary: 1 imported,' "${DEPLOY_LOG}" || { echo "FAIL: EnvParam was not re-imported" >&2; exit 1; }
 assert_dependencies import
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \

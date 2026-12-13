@@ -15,11 +15,11 @@ export async function validateAndBuildGraph(
   {
     currentState,
     effectiveTemplate,
-    declaredResources,
+    graphSource,
   }: {
     currentState: StackState;
     effectiveTemplate: CloudFormationTemplate;
-    declaredResources?: CloudFormationTemplate['Resources'];
+    graphSource?: Parameters<DeployEngine['dagBuilder']['buildGraph']>[1];
   }
 ): Promise<{
   dag: ReturnType<DeployEngine['dagBuilder']['buildGraph']>;
@@ -100,10 +100,7 @@ export async function validateAndBuildGraph(
   engine.logger.debug(`All resource properties validated`);
 
   // 4. Build dependency graph
-  const dag = engine.dagBuilder.buildGraph(
-    effectiveTemplate,
-    declaredResources && { declaredResources, conditions: engine.noEchoRun.noEchoConditions ?? {} }
-  );
+  const dag = engine.dagBuilder.buildGraph(effectiveTemplate, graphSource);
   const executionLevels = engine.dagBuilder.getExecutionLevels(dag);
   engine.logger.debug(safeMsg`Dependency graph: ${executionLevels.length} execution levels`);
   return { dag, executionLevels };

@@ -6161,35 +6161,125 @@ describe('cdkd import', () => {
   });
 
   describe('dependencies persisted to state (#1032)', () => {
-    it.each([false, true])('selective import with a conditional target already tracked = %s (#8226)', async (tracked) => {
-      const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
-      const tmpl: CloudFormationTemplate = {
-        Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
-        Resources: {
-          Optional: { ...parameter, Condition: 'Enabled' },
-          Reader: { ...parameter, Properties: {
-            Type: 'String', Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'x'] },
-          } },
-        },
-      };
-      if (tracked) {
-        mockGetState.mockResolvedValueOnce({
-          state: {
-            version: STATE_SCHEMA_VERSION_CURRENT, stackName: 'S', region: 'us-east-1', lastModified: 0, outputs: {},
-            resources: { Optional: { physicalId: 'optional', resourceType: parameter.Type, properties: parameter.Properties } },
+    it('drops only definitively excluded targets when importing a child (#8226)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cdkd-import-child-deps-'));
+      try {
+        const childPath = join(dir, 'Child.nested.template.json');
+        const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
+        writeFileSync(
+          childPath,
+          JSON.stringify({
+            Parameters: { Stage: { Type: 'String', Default: 'dev' } },
+            Conditions: {
+              Disabled: { 'Fn::Equals': ['dev', 'prod'] },
+              FromParent: { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] },
+            },
+            Resources: {
+              Absent: { ...parameter, Condition: 'Disabled' },
+              Uncertain: { ...parameter, Condition: 'FromParent' },
+              Reader: {
+                ...parameter,
+                Properties: {
+                  Type: 'String',
+                  Value: {
+                    'Fn::If': [
+                      'Disabled',
+                      { Ref: 'Absent' },
+                      { 'Fn::If': ['FromParent', { Ref: 'Uncertain' }, 'x'] },
+                    ],
+                  },
+                },
+              },
+            },
+          })
+        );
+        const root = template({
+          Child: {
+            Type: 'AWS::CloudFormation::Stack',
+            Properties: { TemplateURL: 'u', Parameters: { Stage: 'dev' } },
           },
-          etag: '"prior"',
         });
+        mockSynthesize.mockResolvedValue({
+          stacks: [{ ...stackInfo('P', root), nestedTemplates: { Child: childPath } }],
+        });
+        mockHasProvider.mockImplementation((type: string) => type !== 'AWS::CloudFormation::Stack');
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async ({ logicalId }: { logicalId: string }) =>
+            logicalId === 'Reader' ? { physicalId: 'reader', attributes: {} } : null
+          ),
+        });
+        const arn = 'arn:aws:cloudformation:us-east-1:123:stack/Child/uuid';
+        mockGetCfnResourceTree.mockResolvedValue({
+          stackName: 'P',
+          physicalId: 'P',
+          resources: new Map([['Child', arn]]),
+          nested: new Map([
+            [
+              'Child',
+              {
+                stackName: arn,
+                physicalId: arn,
+                resources: new Map([['Reader', 'reader']]),
+                nested: new Map(),
+              },
+            ],
+          ]),
+        });
+        await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+        const saved = mockSaveState.mock.calls.find((c) => c[0] === 'P~Child')![2] as StackState;
+        expect(Object.keys(saved.resources)).toEqual(['Reader']);
+        expect(saved.resources.Reader?.dependencies).toEqual(['Uncertain']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
-      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
-      mockHasProvider.mockReturnValue(true);
-      mockGetProvider.mockImplementation(() => ({
-        import: vi.fn(async () => ({ physicalId: 'reader', attributes: {} })),
-      }));
-      await runImport(['import', '--app', 'x', '--resource', 'Reader=reader', '--yes']);
-      const saved = mockSaveState.mock.calls[0]![2] as StackState;
-      expect(saved.resources.Reader?.dependencies).toEqual(tracked ? ['Optional'] : []);
     });
+
+    it.each([false, true])(
+      'selective import with a conditional target already tracked = %s (#8226)',
+      async (tracked) => {
+        const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
+        const tmpl: CloudFormationTemplate = {
+          Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
+          Resources: {
+            Optional: { ...parameter, Condition: 'Enabled' },
+            Reader: {
+              ...parameter,
+              Properties: {
+                Type: 'String',
+                Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'x'] },
+              },
+            },
+          },
+        };
+        if (tracked) {
+          mockGetState.mockResolvedValueOnce({
+            state: {
+              version: STATE_SCHEMA_VERSION_CURRENT,
+              stackName: 'S',
+              region: 'us-east-1',
+              lastModified: 0,
+              outputs: {},
+              resources: {
+                Optional: {
+                  physicalId: 'optional',
+                  resourceType: parameter.Type,
+                  properties: parameter.Properties,
+                },
+              },
+            },
+            etag: '"prior"',
+          });
+        }
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockImplementation(() => ({
+          import: vi.fn(async () => ({ physicalId: 'reader', attributes: {} })),
+        }));
+        await runImport(['import', '--app', 'x', '--resource', 'Reader=reader', '--yes']);
+        const saved = mockSaveState.mock.calls[0]![2] as StackState;
+        expect(saved.resources.Reader?.dependencies).toEqual(tracked ? ['Optional'] : []);
+      }
+    );
 
     it('filters template Parameter names from imported dependencies', async () => {
       const tmpl: CloudFormationTemplate = {

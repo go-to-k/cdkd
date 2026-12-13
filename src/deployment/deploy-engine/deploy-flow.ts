@@ -539,7 +539,7 @@ export async function doDeployWithPrefetch(
     const { dag, executionLevels } = await validateAndBuildGraph(engine, {
       currentState,
       effectiveTemplate,
-      declaredResources: template.Resources,
+      graphSource: { declaredResources: template.Resources, conditions },
     });
 
     // Each row whose child holds such a name updates, so its child's engine
