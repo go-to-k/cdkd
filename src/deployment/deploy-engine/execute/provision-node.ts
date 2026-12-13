@@ -9,7 +9,11 @@ import { type ResourceChange } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { extractTemplateAttributes } from '../record-shape.js';
 import type { FailedOperation } from '../../rollback-executor.js';
-import { isRefusedBeforeApplying, markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
+import {
+  isRefusedBeforeApplying,
+  markRefusedBeforeApplying,
+  noteChildProgress,
+} from '../../prior-attempt-scope.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -46,7 +50,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
-import { noteChildProgress } from '../../prior-attempt-scope.js';
 
 /**
  * One CREATE / UPDATE node of the create/update DAG phase (go-to-k/cdkd#5835:
@@ -355,9 +358,9 @@ export async function provisionCreateUpdateNode(
       ),
     };
     failedOperations.push(failedOp);
-    noteChildProgress(stackName, 'recorded');
     // go-to-k/cdkd#7441: its record stays at the previous generation.
     engine.secretsRun.previousGenerationIds.add(logicalId);
+    noteChildProgress(stackName, 'recorded');
     // go-to-k/cdkd#5064 phase 2: the failed replacement's create may have
     // made a resource under the generation it asked for. The record moves
     // past it however the failure is then rolled back (or left), so no
