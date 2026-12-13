@@ -8,6 +8,11 @@
 # the patch and re-sent `AccessString`, which the handler refuses without it.
 # Asserts every update lands in place (tags gone, the new access string readable
 # from AWS and kept across the password change), then destroys clean.
+# go-to-k/cdkd#8241 arm: a secret forced onto Cloud Control
+# (--recreate-via-cc-api, then --pin-cc-api) switches GenerateSecretString ->
+# SecretString -> GenerateSecretString. Asserts each switch deploys in place,
+# the literal becomes the secret's value, and switching back generates a new
+# one; before the fix the removal of the property left was refused.
 
 set -euo pipefail
 
@@ -57,6 +62,8 @@ WOKB_SUFFIX="r$(date +%s | tail -c 9)"
 # Throwaway password, never printed (cdkd logs patch paths, not values).
 WOKB_PASSWORD="$(openssl rand -hex 12)Aa1"
 export WOKB_SUFFIX WOKB_PASSWORD
+SECRET_ID="WokbSecret"
+SECRET_DESCRIPTION="cdkd cc-write-only-kept-beside"
 MDB_USER="cdkd-wokb-mdb-${WOKB_SUFFIX}"
 EC_USER="cdkd-wokb-ec-${WOKB_SUFFIX}"
 PHASE_LOG=""
@@ -76,6 +83,13 @@ cleanup() {
     --query "Users[?starts_with(UserId, 'cdkd-wokb-ec-')].UserId" --output text 2>/dev/null); do
     aws elasticache delete-user --user-id "${u}" --region "${REGION}" >/dev/null 2>&1
   done
+  # The secret's name is generated; its description is this fixture's own.
+  for a in $(aws secretsmanager list-secrets --region "${REGION}" \
+    --filters "Key=description,Values=${SECRET_DESCRIPTION}" \
+    --query 'SecretList[].ARN' --output text 2>/dev/null); do
+    aws secretsmanager delete-secret --secret-id "${a}" --force-delete-without-recovery \
+      --region "${REGION}" >/dev/null 2>&1
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -92,20 +106,22 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Deploys phase $1; fails on a non-zero exit, printing the log.
+# Deploys phase $1 with any further deploy flags; fails on a non-zero exit,
+# printing the log.
 deploy_phase() {
-  local rc
+  local rc phase="$1"
+  shift
   PHASE_LOG="$(mktemp)"
   set +e
-  WOKB_PHASE="$1" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${PHASE_LOG}" 2>&1
+  WOKB_PHASE="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" "$@" --yes > "${PHASE_LOG}" 2>&1
   rc=$?
   set -e
   cat "${PHASE_LOG}"
   if grep -qE 'Unknown error|InternalFailure' "${PHASE_LOG}"; then
-    echo "FAIL: phase $1: a Cloud Control update failed without a handler message (#8085 regression)" >&2
+    echo "FAIL: phase ${phase}: a Cloud Control update failed without a handler message (#8085 regression)" >&2
     exit 1
   fi
-  [ "${rc}" -eq 0 ] || { echo "FAIL: phase $1 deploy exited ${rc}" >&2; exit 1; }
+  [ "${rc}" -eq 0 ] || { echo "FAIL: phase ${phase} deploy exited ${rc}" >&2; exit 1; }
   rm -f "${PHASE_LOG}"
 }
 mdb_arn() {
@@ -116,6 +132,13 @@ mdb_access() {
 }
 ec_arn() {
   aws elasticache describe-users --user-id "${EC_USER}" --region "${REGION}" --query 'Users[0].ARN' --output text
+}
+secret_record() { # usage: secret_record <jq-expression over the secret's state record>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg k "${SECRET_ID}" ".resources[\$k]$1"
+}
+# The secret's current value, compared, never printed.
+secret_value() {
+  aws secretsmanager get-secret-value --secret-id "$1" --region "${REGION}" --query SecretString --output text
 }
 ec_access() {
   aws elasticache describe-users --user-id "${EC_USER}" --region "${REGION}" --query 'Users[0].AccessString' --output text
@@ -158,6 +181,34 @@ A=$(ec_access)
 [[ "${A}" == *"+@hash"* ]] || { echo "FAIL: phase 4: the ElastiCache user's AccessString is '${A}' after a password-only change, expected it kept" >&2; exit 1; }
 echo "    OK: the password change applied in place with the AccessString kept"
 
+echo "==> #8241 (phase 5): force the secret onto Cloud Control (--recreate-via-cc-api)"
+deploy_phase 3 --recreate-via-cc-api "${SECRET_ID}" --force-stateful-recreation
+[ "$(secret_record .provisionedBy)" = "cc-api" ] || { echo "FAIL: #8241: the secret is not on Cloud Control after --recreate-via-cc-api; every assertion below would be vacuous" >&2; exit 1; }
+SECRET_ARN=$(secret_record .physicalId)
+GENERATED_0=$(secret_value "${SECRET_ARN}")
+[ -n "${GENERATED_0}" ] && [ "${GENERATED_0}" != "None" ] || { echo "FAIL: #8241: the recreated secret has no generated value" >&2; exit 1; }
+echo "    OK: the secret is on Cloud Control with a generated value"
+
+echo "==> #8241 (phase 6): GenerateSecretString -> SecretString, pinned to Cloud Control"
+WOKB_SECRET="$(openssl rand -hex 16)"
+export WOKB_SECRET
+deploy_phase 3 --pin-cc-api "${SECRET_ID}"
+[ "$(secret_record .provisionedBy)" = "cc-api" ] || { echo "FAIL: #8241: --pin-cc-api did not hold the secret on Cloud Control" >&2; exit 1; }
+[ "$(secret_record .physicalId)" = "${SECRET_ARN}" ] || { echo "FAIL: #8241: the switch replaced the secret" >&2; exit 1; }
+[ "$(secret_value "${SECRET_ARN}")" = "${WOKB_SECRET}" ] || { echo "FAIL: #8241: the secret's value is not the declared SecretString after the switch" >&2; exit 1; }
+echo "    OK: switched in place; the declared SecretString is the secret's value"
+
+echo "==> #8241 (phase 7): SecretString -> GenerateSecretString, pinned to Cloud Control"
+unset WOKB_SECRET
+deploy_phase 3 --pin-cc-api "${SECRET_ID}"
+[ "$(secret_record .provisionedBy)" = "cc-api" ] || { echo "FAIL: #8241: --pin-cc-api did not hold the secret on Cloud Control" >&2; exit 1; }
+[ "$(secret_record .physicalId)" = "${SECRET_ARN}" ] || { echo "FAIL: #8241: the switch back replaced the secret" >&2; exit 1; }
+GENERATED_1=$(secret_value "${SECRET_ARN}")
+[ -n "${GENERATED_1}" ] && [ "${GENERATED_1}" != "None" ] || { echo "FAIL: #8241: no value after switching back" >&2; exit 1; }
+[ "${#GENERATED_1}" -eq 24 ] || { echo "FAIL: #8241: the value after switching back is ${#GENERATED_1} characters, expected a generated 24" >&2; exit 1; }
+[ "${GENERATED_1}" != "${GENERATED_0}" ] || { echo "FAIL: #8241: switching back restored the first generated value instead of generating" >&2; exit 1; }
+echo "    OK: switched back in place; a new value was generated"
+
 echo "==> Destroy"
 WOKB_PHASE=3 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -171,6 +222,13 @@ for probe in "memorydb describe-users --user-name ${MDB_USER}" "elasticache desc
   done
   [ -n "${GONE}" ] || { echo "FAIL: ${probe} still finds the user after destroy" >&2; exit 1; }
 done
+# A force-deleted secret stays describable for a few seconds.
+GONE=""
+for _ in $(seq 1 12); do
+  if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"; then GONE=1; break; fi
+  sleep 5
+done
+[ -n "${GONE}" ] || { echo "FAIL: secret ${SECRET_ARN} survived destroy" >&2; exit 1; }
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "FAIL: state remains after destroy" >&2
   exit 1
