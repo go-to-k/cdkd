@@ -237,7 +237,7 @@ function withAttemptedTags(
 }
 
 /** Every desired tag (CFn `[{Key, Value}]` or a `{key: value}` map) is on the resource. */
-function tagsHeld(desired: unknown, live: unknown): boolean {
+export function tagsHeld(desired: unknown, live: unknown): boolean {
   const asMap = (value: unknown): Map<string, unknown> | undefined => {
     if (value === undefined || value === null) return new Map();
     if (Array.isArray(value)) {

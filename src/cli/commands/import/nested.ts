@@ -667,7 +667,10 @@ export async function importNestedStackChildrenRecursive(args: {
         // in practice every row is rebuilt — passing the set anyway keeps the
         // two call sites the same shape, so a future change to the child walk
         // cannot quietly acquire the preserved-record hazard.
-        childRebuiltIds
+        childRebuiltIds,
+        // go-to-k/cdkd#8212: a nested child is imported only by a migration,
+        // whose records take CloudFormation's deployed properties (#6840).
+        'properties-already-applied'
       );
 
       await recordImportOnRollbackJournal(

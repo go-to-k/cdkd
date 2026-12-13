@@ -1,0 +1,378 @@
+/**
+ * `cdkd drift`'s comparison of one resource's baseline against its live
+ * readback: every normalization and ignore rule drift applies, then the
+ * comparator. Split out of `compare.ts` so `cdkd import` compares a freshly
+ * adopted record's template properties against AWS through the SAME rules
+ * (go-to-k/cdkd#8212), rather than a re-derived subset that would report
+ * phantom differences drift itself suppresses.
+ *
+ * The baseline is `resource.observedProperties` when the record has one,
+ * else `resource.properties`; a caller comparing the template bag passes a
+ * record view without `observedProperties`.
+ */
+import type { ConsoleLogger } from '../../../utils/logger.js';
+import {
+  undeclaredEmptyObservedKeys,
+  calculateResourceDrift,
+  type PropertyDrift,
+} from '../../../analyzer/drift-calculator.js';
+import {
+  type PrincipalUniqueIdResolver,
+  canonicalizePrincipalUniqueIds,
+} from '../../../analyzer/drift-principal-normalize.js';
+import { canonicalizeIpProtocols } from '../../../analyzer/drift-protocol-normalize.js';
+import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
+import {
+  undeclaredGrantDriftKeys,
+  undeclaredGrantIgnorePaths,
+  withUndeclaredGrantBaseline,
+} from '../../../analyzer/drift-undeclared-grants.js';
+import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
+import type { ResourceState } from '../../../types/state.js';
+import {
+  undeclaredUncomparedDriftKeys,
+  undeclaredEmptyComparedDriftKeys,
+  preFixBaselineUncomparedDriftKeys,
+  readOnlyUncomparedDriftPaths,
+  stripDerivedEchoMembers,
+} from './baseline-keys.js';
+import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
+import {
+  formatOwnedPath,
+  scalingOwnedDifferences,
+  scalingOwnedPaths,
+  undeclaredGrantSiblingMembers,
+  stripSiblingOwnedParentMembers,
+} from '../../../provisioning/sibling-owned-members.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
+import {
+  PATTERN_B_NAME_PROPERTIES,
+  derivesPatternBName,
+} from '../../../provisioning/resource-name.js';
+
+/** What {@link computeDriftChanges} compares. */
+export interface ComputeDriftChangesArgs {
+  resource: ResourceState;
+  logicalId: string;
+  provider: ResourceProvider;
+  /**
+   * Where drift names a property its scaler moved (go-to-k/cdkd#7510); absent
+   * for a caller with no drift report to explain.
+   */
+  logger?: Pick<ConsoleLogger, 'info'>;
+  /** The baseline to compare, its secret references already resolved by the caller. */
+  comparisonBaseline: Record<string, unknown>;
+  aws: Record<string, unknown>;
+  resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
+  readContext?: ReadCurrentStateContext;
+  readOnlyPathsLookup?: Promise<readonly string[] | undefined>;
+  writeOnlyPathsLookup?: Promise<readonly string[] | undefined>;
+  notComparedPolicyArns?: ReadonlySet<string>;
+}
+
+/** The property-level differences between the baseline and `aws`, drift's rules applied. */
+export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promise<PropertyDrift[]> {
+  const {
+    resource,
+    logicalId,
+    provider,
+    logger,
+    comparisonBaseline,
+    aws,
+    resolvePrincipalUniqueId,
+    readContext,
+    readOnlyPathsLookup,
+    writeOnlyPathsLookup,
+    notComparedPolicyArns,
+  } = args;
+  const useObserved = resource.observedProperties !== undefined;
+  // Providers can declare state property paths they cannot read back
+  // from AWS (e.g. Lambda `Code`, Secrets Manager `SecretString`). The
+  // CC-API fallback has no provider-specific intuition here — only the
+  // SDK provider's getDriftUnknownPaths is consulted. The recorded
+  // properties are passed so a provider can scope a path to the subset
+  // of resources it is actually unreadable for (API Gateway V2
+  // `TlsConfig` on a non-private integration, issue #1602).
+  const ignorePaths = provider.getDriftUnknownPaths
+    ? provider.getDriftUnknownPaths(resource.resourceType, resource.properties ?? {}, {
+        noEchoLeaves: resource.noEchoLeaves,
+        maskedPropertyFingerprints: resource.maskedPropertyFingerprints,
+      })
+    : [];
+  // Providers can also declare plain-string array paths that are
+  // semantically UNORDERED sets (FSx `WindowsConfiguration.Aliases`, ...).
+  // The comparator sorts those on BOTH sides, so an AWS-side reorder is
+  // not phantom drift. Same CC-API-fallback caveat as ignorePaths above.
+  const unorderedPaths = provider.getDriftUnorderedPaths
+    ? provider.getDriftUnorderedPaths(resource.resourceType)
+    : [];
+  // Observed-baseline blind spot (issue #1498): the snapshot is captured
+  // per-resource BEFORE dependent sibling resources run, so a parent key
+  // that a sibling resource type materializes later (ECS
+  // ClusterCapacityProviderAssociations -> Cluster.CapacityProviders,
+  // AutoScaling::LifecycleHook -> the ASG's hook list, standalone SG
+  // ingress/egress rules) is captured empty and later populated —
+  // permanent phantom drift that `--revert` would then destructively
+  // strip from AWS. Skip top-level keys the template never declared
+  // whose captured value was empty; CFn drift only compares
+  // template-declared properties, so this restores parity for exactly
+  // that class while keeping detection on undeclared keys captured with
+  // a real value (AWS-side defaults a console edit could change). A baseline
+  // RE-captured once the sibling has written (a later update of the parent)
+  // is not empty; the sibling-owned strip below covers that case for every
+  // pair in `provisioning/sibling-owned-members.ts` (go-to-k/cdkd#6610).
+  // go-to-k/cdkd#6627: an IAM principal's undeclared grant keys are compared
+  // on both baselines, so neither skip below applies to them.
+  const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
+  // go-to-k/cdkd#6651: keys no other writer fills (an AgentCore runtime's
+  // `ResourceConfigurations`, ...) are compared even when captured empty.
+  const observedIgnorePaths = useObserved
+    ? undeclaredEmptyObservedKeys(
+        resource.observedProperties!,
+        resource.properties ?? {},
+        undeclaredEmptyComparedDriftKeys(resource.resourceType)
+      ).filter((key) => !grantKeys.includes(key))
+    : [];
+  // Issue #1515: AWS renders an IAM principal inside a resource policy as
+  // either its ARN or its `AROA…` / `AIDA…` unique id, choosing on its own
+  // schedule — so the deploy-time capture and this read can hold two
+  // spellings of ONE principal, which is permanent phantom drift `--revert`
+  // cannot clear (it writes the recorded form back and AWS re-canonicalizes
+  // on write). Canonicalized on BOTH sides, and only for a pair PROVEN
+  // equal by an `iam:GetRole` / `GetUser` lookup; anything unresolvable is
+  // left alone and still reported. No AWS call unless a unique id is
+  // actually present.
+  const normalized = await canonicalizePrincipalUniqueIds(
+    comparisonBaseline,
+    aws,
+    resolvePrincipalUniqueId
+  );
+  // Issue #1643: EC2 owns the spelling of a security-group rule's
+  // `IpProtocol` — it renames the four protocol NUMBERS it has a name for
+  // (`1` -> `icmp`, `6` -> `tcp`, `17` -> `udp`, `58` -> `icmpv6`; measured
+  // us-east-1 2026-08-12, ingress AND egress) and lower-cases a name it is
+  // given. cdkd records what it SENT, so the baseline and this read are two
+  // spellings of ONE protocol — permanent phantom drift `--revert` cannot
+  // clear, since it revokes and re-authorizes into the same state. Pure and
+  // path-scoped to the security-group types (a blanket rewrite would turn an
+  // unrelated `'6'` into `'tcp'`), and applied to BOTH sides so the
+  // `properties`-fallback baseline (the user's raw template) normalizes too.
+  const protocolNormalized = canonicalizeIpProtocols(
+    normalized.baseline,
+    normalized.aws,
+    resource.resourceType
+  );
+  // go-to-k/cdkd#6324 / #6328 / #6418 / #6610: a member a SIBLING record of
+  // the stack writes onto this resource (a managed policy a sibling
+  // `AWS::IAM::ManagedPolicy` attaches, a security-group rule a standalone
+  // `SecurityGroupIngress` authorizes, a topic's standalone subscription, a
+  // cluster's capacity provider association, ...) is that resource's. It
+  // leaves BOTH sides, so a baseline captured after the sibling's write (or
+  // before the fix) compares clean; the table lives in
+  // `provisioning/sibling-owned-members.ts`.
+  const siblingStripped = stripSiblingOwnedParentMembers(
+    resource.resourceType,
+    resource.physicalId,
+    protocolNormalized.baseline,
+    protocolNormalized.aws,
+    resource.properties,
+    readContext
+  );
+  // go-to-k/cdkd#7510: the strip above also gave the baseline the LIVE value
+  // of each property a scaler record of the stack (an Application Auto
+  // Scaling target, an EC2 Auto Scaling policy) owns at runtime, so it is not
+  // drift and `--revert` keeps it. Each one whose value moved is named here.
+  const scaledAway = scalingOwnedDifferences(
+    protocolNormalized.baseline,
+    protocolNormalized.aws,
+    scalingOwnedPaths(resource.resourceType, resource.physicalId, resource.properties, readContext)
+  );
+  if (logger !== undefined && scaledAway.length > 0) {
+    const owners = scaledAway
+      .map((o) => safeMsg`${formatOwnedPath(o.path)} (set by ${o.owner}, ${o.ownerType})`)
+      .join('; ');
+    logger.info(
+      safeMsg`${logicalId} (${resource.resourceType}): ${owners} — changed at runtime by its scaler, so not reported as drift; --revert keeps the live value.`
+    );
+  }
+  // Issue #1784: the provider's own BOTH-SIDES canonicalizer, for a
+  // difference no ignore-path can express — a member of an ARRAY ELEMENT.
+  // `calculateResourceDrift` compares arrays wholesale, so the only
+  // expressible suppression is the whole array; stripping the AWS-managed
+  // member from BOTH bags instead converges an OLD observedProperties
+  // record with a NEW readback while keeping the array compared.
+  //
+  // Position: after the principal (#1515) and IpProtocol (#1643) passes,
+  // and necessarily BEFORE the tag-list / id-array / unordered-path passes,
+  // which run INSIDE `calculateResourceDrift` — an element strip has to
+  // precede the unordered sort or the two sides' canonical sort keys are
+  // computed over different member sets and diverge.
+  //
+  // It rewrites the COMPARISON copies only, so `outcome.awsProperties` —
+  // the raw bag `--revert` diffs against — keeps the stripped member. Note
+  // `--accept` is NOT symmetric with that: it writes each change's
+  // `awsValue`, which comes from these canonicalized bags, so a stripping
+  // canonicalizer means `--accept` persists the stripped shape on a path
+  // that still drifts. That is the intended direction (state should stop
+  // carrying a member the readback no longer reports), but a provider
+  // author must know it is a WRITE, not just a comparison filter.
+  const canonicalized = provider.canonicalizeDriftProperties
+    ? {
+        baseline: provider.canonicalizeDriftProperties(
+          resource.resourceType,
+          siblingStripped.baseline
+        ),
+        aws: provider.canonicalizeDriftProperties(resource.resourceType, siblingStripped.aws),
+      }
+    : siblingStripped;
+  // Issue #3573: the provider's PAIR canonicalizer, for a rule that reads
+  // one side to decide the other -- a readback shape change absorbed only
+  // against a baseline written in the legacy shape. After the per-side
+  // pass, so it sees the same bags the comparator will. `runRevert`
+  // applies it to its desired bag as well.
+  const pairCanonicalized = provider.canonicalizeDriftPair
+    ? await provider.canonicalizeDriftPair(
+        resource.resourceType,
+        canonicalized.baseline,
+        canonicalized.aws,
+        resource.properties ?? {}
+      )
+    : canonicalized;
+  // go-to-k/cdkd#6497: a read's echo of another member (a rotation
+  // schedule's `AutomaticallyAfterDays` beside its `ScheduleExpression`) is
+  // not configuration. `runRevert` strips its desired bag too.
+  const paired = {
+    baseline: stripDerivedEchoMembers(
+      resource.resourceType,
+      pairCanonicalized.baseline,
+      resource.properties ?? {}
+    ),
+    aws: stripDerivedEchoMembers(
+      resource.resourceType,
+      pairCanonicalized.aws,
+      resource.properties ?? {}
+    ),
+  };
+  // Issue #4081: a declared Pattern B name the live one is DERIVED from
+  // (the legacy stack-name prefix, a sanitize rewrite) is the same name.
+  // Inside this function's `withStackScope`, which the check needs.
+  const nameBaseline = canonicalizeDerivedPatternBName(
+    resource.resourceType,
+    paired.baseline,
+    paired.aws
+  );
+  // go-to-k/cdkd#5399: a key the provider says the readback omits at
+  // its default is compared even when the observed baseline lacks it,
+  // which the comparator's baseline-keys-only top-level walk skips.
+  const absentDefaultBaseline = useObserved
+    ? withAbsentDefaultKeys(
+        nameBaseline,
+        paired.aws,
+        driftAbsentMeansDefaultKeys(provider, resource.resourceType, resource.properties)
+      )
+    : nameBaseline;
+  // go-to-k/cdkd#6627: an undeclared grant key's baseline is "none" plus
+  // whatever an earlier capture or `--accept` recorded that AWS still holds,
+  // so only a live member nothing recorded is drift (`drift-undeclared-grants.ts`).
+  // After the sibling strip, so a same-stack sibling's member is on neither side.
+  const comparedBaseline = withUndeclaredGrantBaseline(
+    absentDefaultBaseline,
+    paired.aws,
+    grantKeys,
+    undeclaredGrantSiblingMembers(
+      resource.resourceType,
+      resource.physicalId,
+      grantKeys,
+      resource.properties,
+      readContext,
+      notComparedPolicyArns
+    )
+  );
+  // go-to-k/cdkd#5736 / #5741: an undeclared key another writer owns
+  // (a bucket's NotificationConfiguration) is not compared, whichever
+  // baseline is in use. The table names no IAM principal key: those are
+  // go-to-k/cdkd#6627's grant keys, compared above.
+  const ownedIgnorePaths = [
+    ...undeclaredUncomparedDriftKeys(resource.resourceType, resource.properties),
+    ...undeclaredGrantIgnorePaths(comparedBaseline, paired.aws, grantKeys),
+  ];
+  // go-to-k/cdkd#5749: a baseline value a pre-#5737 cdkd recorded by
+  // mistake (an event source mapping's `Enabled: false`) is not
+  // compared while the template and the live mapping agree on enabled.
+  const preFixIgnorePaths = preFixBaselineUncomparedDriftKeys(
+    resource.resourceType,
+    resource.observedProperties,
+    resource.properties,
+    aws
+  );
+  // go-to-k/cdkd#6485: a read-only position of a Cloud Control model
+  // (`UpdateTime`) is not configuration.
+  const readOnlyIgnorePaths = readOnlyUncomparedDriftPaths(
+    readOnlyPathsLookup ? await readOnlyPathsLookup : undefined,
+    resource.properties
+  );
+  // go-to-k/cdkd#6854: a Cloud Control read never returns a write-only
+  // property, so against the template baseline a declared one read as
+  // removed. Only without an observed baseline, which never holds one.
+  const writeOnlyIgnorePaths =
+    !useObserved && writeOnlyPathsLookup ? ((await writeOnlyPathsLookup) ?? []) : [];
+  const extraIgnorePaths = [
+    ...observedIgnorePaths,
+    ...ownedIgnorePaths,
+    ...preFixIgnorePaths,
+    ...readOnlyIgnorePaths,
+    ...writeOnlyIgnorePaths,
+  ];
+  return calculateResourceDrift(comparedBaseline, paired.aws, {
+    ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
+    unionWalkObjects: useObserved,
+    unorderedPaths,
+    // go-to-k/cdkd#6622: a key added out of band inside a verbatim-echo
+    // document is drift on the template-only baseline too.
+    unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),
+    // go-to-k/cdkd#6761: an order-significant ARN list (Lambda `Layers`) is
+    // not sorted, so `--accept` also records the live order.
+    resourceType: resource.resourceType,
+    // go-to-k/cdkd#8077: a read-only list-element member the template
+    // declares stays compared.
+    declaredProperties: resource.properties ?? {},
+  });
+}
+
+/**
+ * The comparison baseline with a Pattern B resource's declared name replaced
+ * by the live one, when the live name is what the provider derives from it
+ * (issue [#4081](https://github.com/go-to-k/cdkd/issues/4081)).
+ *
+ * A record with no `observedProperties` compares its TEMPLATE bag, whose
+ * `RoleName` / `ManagedPolicyName` / ELBv2 `Name` / ... is the declared name.
+ * The IAM and ELBv2 providers create under `generateResourceNameWithFallback`'s
+ * output instead, which on a stack deployed with the legacy
+ * `--prefix-user-supplied-names` is `<stack>-<name>`: a name difference on
+ * every run, and an exit 1, with nothing drifted. {@link derivesPatternBName}
+ * decides it under either prefix setting, in the CALLER's `withStackScope`
+ * scope, so a live name it does not reproduce (another stack's prefix, a
+ * different name) stays reported.
+ *
+ * Only the COMPARISON copy is rewritten, like the other canonicalizers here:
+ * `--accept` writes nothing for a name that no longer differs, and `--revert`
+ * sends the live name, which no drifted subtree overlays. Returns `baseline`
+ * by identity when nothing applies; the rewrite is onto a null-prototype
+ * record, so an own `__proto__` key survives it.
+ */
+export function canonicalizeDerivedPatternBName(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  if (!hasOwnKey(PATTERN_B_NAME_PROPERTIES, resourceType)) return baseline;
+  const property = PATTERN_B_NAME_PROPERTIES[resourceType]!;
+  const declared = ownValue(baseline, property);
+  const live = ownValue(aws, property);
+  if (declared === live || !derivesPatternBName(resourceType, declared, live)) return baseline;
+  const out = nullPrototypeRecord();
+  for (const [key, value] of Object.entries(baseline)) out[key] = value;
+  out[property] = live;
+  return out;
+}

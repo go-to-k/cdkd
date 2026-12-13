@@ -57,7 +57,7 @@ async function capture(roleName: string): Promise<string[]> {
     getLogger(),
     new ObservedBaselineRefusals(new Set<string>()),
     new Set(['Role', 'Profile'])
-  );
+  , 'reconcile-with-aws');
   // Premise: both records were read.
   expect(lines).toHaveLength(2);
   return lines;

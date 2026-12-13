@@ -783,7 +783,12 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     // from the same `outcome === 'imported'` predicate `buildStackState`
     // uses to decide which records it overwrites, so the two cannot
     // disagree about which `properties` are this run's.
-    rebuiltIds
+    rebuiltIds,
+    // go-to-k/cdkd#8212: a plain import records the TEMPLATE's properties,
+    // which adopting the resource never sent, so each rebuilt record is
+    // reconciled with what AWS holds. A migration records what CloudFormation
+    // last deployed instead (#6840), which CloudFormation applied.
+    migrationCfnStackName === undefined ? 'reconcile-with-aws' : 'properties-already-applied'
   );
 
   // Forward the etag for optimistic locking when state already exists,

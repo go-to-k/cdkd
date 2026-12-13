@@ -1336,7 +1336,7 @@ async function captureVia(
     // The capture takes the refusals VALUE, not a bare id set (issue #3462).
     new ObservedBaselineRefusals(refusedIds),
     rebuiltIds
-  );
+  , 'reconcile-with-aws');
   return { observed: state.resources['Res']!.observedProperties, seen };
 }
 
@@ -1638,7 +1638,7 @@ async function captureInto(
     // The capture takes the refusals VALUE, not a bare id set (issue #3462).
     new ObservedBaselineRefusals(refusedIds),
     rebuiltIds
-  );
+  , 'reconcile-with-aws');
   return { resources: state.resources, readFor };
 }
 
@@ -1955,7 +1955,7 @@ describe('the preserved-refusal debug note names no payload beside cdkd import (
           >[2],
           new ObservedBaselineRefusals(new Set<string>()),
           new Set<string>()
-        );
+        , 'reconcile-with-aws');
         const note = debug.mock.calls
           .map((c) => String(c[0]))
           .find((line) => line.includes('capture SKIPPED for preserved'));

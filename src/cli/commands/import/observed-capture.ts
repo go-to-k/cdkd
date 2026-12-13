@@ -15,6 +15,11 @@ import { hasUnverifiableParameterRefusal, type StackState } from '../../../types
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { ObservedBaselineRefusals } from './types.js';
+import {
+  reconcileImportedProperties,
+  reportImportedPendingChanges,
+  type PendingChangeOutcome,
+} from './pending-changes.js';
 
 /**
  * The empty secrets map the observed-capture redaction below passes. Shared
@@ -64,10 +69,31 @@ export async function captureObservedForImportedResources(
   providerRegistry: ProviderRegistry,
   logger: ReturnType<typeof getLogger>,
   unsafeObservedBaselineLogicalIds: ObservedBaselineRefusals,
-  rebuiltLogicalIds: ReadonlySet<string>
+  rebuiltLogicalIds: ReadonlySet<string>,
+  /**
+   * go-to-k/cdkd#8212: whether each record this run REBUILT from the template
+   * is reconciled with the baseline read here (`pending-changes.ts`), so its
+   * `properties` claim no value AWS does not hold. Required, so every caller
+   * decides: off only where `properties` already come from what was last
+   * APPLIED (a `--migrate-from-cloudformation` record takes CloudFormation's
+   * deployed template, go-to-k/cdkd#6840, and CloudFormation leaves an
+   * out-of-band change alone on its next update).
+   */
+  reconcile: 'reconcile-with-aws' | 'properties-already-applied'
 ): Promise<void> {
   const entries = Object.entries(stackState.resources ?? {});
   if (entries.length === 0) return;
+  const reconciling = reconcile === 'reconcile-with-aws';
+  // go-to-k/cdkd#8212: per rebuilt record, what the reconciliation did, and
+  // the rebuilt records it could not compare (logical id -> type).
+  const pendingOutcomes = new Map<
+    string,
+    { resourceType: string; outcome: PendingChangeOutcome }
+  >();
+  const uncompared = new Map<string, string>();
+  const noteUncompared = (logicalId: string, resourceType: string): void => {
+    if (reconciling && rebuiltLogicalIds.has(logicalId)) uncompared.set(logicalId, resourceType);
+  };
   // go-to-k/cdkd#3869: each read runs under the record's printing bag, as
   // `cdkd drift` does: the provider's own lines name the physical id, which
   // for a resource named from a secret (or a reader of one) no recorded
@@ -243,6 +269,7 @@ export async function captureObservedForImportedResources(
                 : `the next successful deploy`
             }.`
           );
+          noteUncompared(logicalId, resource.resourceType);
           return;
         }
         // Schema v10+ (issue #2944). CLEARED HERE, not on capture success, and the
@@ -267,7 +294,10 @@ export async function captureObservedForImportedResources(
             resourceType: resource.resourceType,
             provisionedBy: resource.provisionedBy,
           }).provider;
-          if (!provider.readCurrentState) return;
+          if (!provider.readCurrentState) {
+            noteUncompared(logicalId, resource.resourceType);
+            return;
+          }
           const observed = await provider.readCurrentState(
             resource.physicalId,
             logicalId,
@@ -385,6 +415,21 @@ export async function captureObservedForImportedResources(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
+            if (reconciling && rebuiltLogicalIds.has(logicalId)) {
+              // go-to-k/cdkd#8212: against the REDACTED baseline just written,
+              // never the raw readback, so nothing reaches `properties` that
+              // `observedProperties` does not already persist.
+              const outcome = await reconcileImportedProperties({
+                logicalId,
+                resource,
+                provider,
+                observed: resource.observedProperties,
+                readContext: buildReadCurrentStateContext(stackState, logicalId),
+              });
+              pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
+            }
+          } else {
+            noteUncompared(logicalId, resource.resourceType);
           }
         } catch (err) {
           // NAME AND SHAPE, never the message. The sibling warn in
@@ -401,8 +446,15 @@ export async function captureObservedForImportedResources(
           logger.debug(
             `observedProperties capture for imported ${logicalId} (${resource.resourceType}) failed: ${err instanceof Error ? err.name : typeof err} — drift will fall back to template properties for this resource until the next successful deploy.`
           );
+          // A throw inside the reconciliation leaves `properties` as they were
+          // (it writes only after its comparison), so the record is uncompared.
+          pendingOutcomes.delete(logicalId);
+          noteUncompared(logicalId, resource.resourceType);
         }
       })
     )
   );
+  if (reconciling) {
+    reportImportedPendingChanges(logger, stackState.stackName, pendingOutcomes, uncompared);
+  }
 }
