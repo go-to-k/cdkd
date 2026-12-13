@@ -130,9 +130,16 @@ export function reconcileUnmeasuredBaseline(
   return { kept: kept.sort(), stale };
 }
 
-/** The ceiling the writer records: only down, a dropped line lowering it with it. */
-export function nextBaselineCeiling(ceiling: number, kept: number): number {
-  return Math.min(ceiling, kept);
+/**
+ * The ceiling the writer records: only down. Every dropped line lowers it by
+ * one, so a type measured in the same change as a hand-added one cannot pass
+ * its place on; and it never sits above the kept count, so a refresh that
+ * drops lines leaves no room behind. A hand edit that removes a line instead
+ * of regenerating is the one swap this cannot see (no base-branch history in
+ * the check): the header's "Never add a line" is review-enforced there.
+ */
+export function nextBaselineCeiling(ceiling: number, kept: number, dropped: number): number {
+  return Math.min(ceiling - dropped, kept);
 }
 
 /** (h): the population against the table, the schema verdicts, the frozen list and the baseline. */
@@ -186,6 +193,7 @@ export function findPopulationProblems(input: PopulationInput): string[] {
     if (
       row.result === 'no-mutable-property' &&
       row.noUpdateHandler !== true &&
+      inPopulation.has(row.type) &&
       !derived.has(row.type)
     ) {
       problems.push(
@@ -597,7 +605,7 @@ function readPopulation(): PopulationRead {
 
 function main(): void {
   const read = readPopulation();
-  const { kept } = reconcileUnmeasuredBaseline({
+  const { kept, stale } = reconcileUnmeasuredBaseline({
     ...read,
     rows: CC_UPDATE_MEASUREMENTS,
     frozen: CC_UPDATE_NOT_YET_MEASURED,
@@ -611,7 +619,7 @@ function main(): void {
   );
   const json = JSON.stringify(report, null, 2) + '\n';
   const md = renderMarkdown(report) + '\n';
-  const baselineText = renderUnmeasuredBaseline(kept, nextBaselineCeiling(read.baselineCeiling, kept.length));
+  const baselineText = renderUnmeasuredBaseline(kept, nextBaselineCeiling(read.baselineCeiling, kept.length, stale.length));
   if (process.argv.includes('--check')) {
     const problems = findProblems(
       CC_UPDATE_MEASUREMENTS,

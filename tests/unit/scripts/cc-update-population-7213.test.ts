@@ -271,14 +271,22 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
       expect.stringContaining(`${T2}: recorded 'no-mutable-property', but its schema`),
     ]);
     expect(findPopulationProblems({ ...base, rows: noMut({ noUpdateHandler: true }) })).toEqual([]);
+    // A row on a type that left the population is not this check's business.
+    expect(
+      findPopulationProblems({ ...base, population: population.filter((t) => t !== T2), rows: noMut({}) })
+    ).toEqual([]);
     // A row the schema backs passes.
     expect(findPopulationProblems({ ...base, schemaNoMutable: [...DERIVED, T2], rows: noMut({}) })).toEqual([]);
   });
 
   it('lowers the ceiling with every dropped line and never raises it', () => {
-    expect(nextBaselineCeiling(1273, 1270)).toBe(1270);
+    expect(nextBaselineCeiling(1273, 1270, 3)).toBe(1270);
+    // A refresh that left the file below its ceiling: no room stays behind.
+    expect(nextBaselineCeiling(1273, 1269, 1)).toBe(1269);
+    // A type measured while another is hand-added: the swap leaves one too many.
+    expect(nextBaselineCeiling(1273, 1273, 1)).toBe(1272);
     // A hand-added line: the writer keeps the ceiling, so the check fails.
-    expect(nextBaselineCeiling(1273, 1274)).toBe(1273);
+    expect(nextBaselineCeiling(1273, 1274, 0)).toBe(1273);
   });
 
   it('fails a baseline above its ceiling, but not one a refresh shrank below it', () => {
