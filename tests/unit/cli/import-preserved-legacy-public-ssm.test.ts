@@ -144,7 +144,7 @@ describe('a PRESERVED legacy record with a public ssm mixed leaf (selective impo
       getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
     } as unknown as Parameters<typeof captureObservedForImportedResources>[1];
     // NOT rebuilt by this run: the preserved-record path.
-    await captureObservedForImportedResources(state, registry, getLogger(), refusals, new Set());
+    await captureObservedForImportedResources(state, registry, getLogger(), refusals, new Set(), 'reconcile-with-aws');
     const record = state.resources['Legacy']!;
     expect(ssmSends).toHaveLength(1);
     expect(record.properties).toEqual({ Url: `https://${PUBLIC_VALUE}/health` });

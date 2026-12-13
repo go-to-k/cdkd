@@ -3194,6 +3194,99 @@ describe('cdkd import', () => {
     expect(state.resources['MyFn']?.observedProperties).toBeUndefined();
   });
 
+  // go-to-k/cdkd#8212: every route that rebuilds a record from the TEMPLATE
+  // records AWS's value where AWS differs, so the next diff shows the
+  // template's change; a migration records CloudFormation's deployed
+  // properties (#6840) and is left as it is.
+  describe('a property AWS holds differently from the template (#8212)', () => {
+    const queueTemplate = () =>
+      template({
+        Queue: {
+          Type: 'AWS::SQS::Queue',
+          Properties: { VisibilityTimeout: 45 },
+          Metadata: { 'aws:cdk:path': 'S/Queue' },
+        },
+      });
+    const savedQueue = (): { properties: Record<string, unknown>; observedProperties?: unknown } =>
+      (mockSaveState.mock.calls[0]![2] as { resources: Record<string, never> }).resources['Queue'];
+    function setup(): void {
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', queueTemplate())] });
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockReturnValue({
+        import: vi.fn(async () => ({ physicalId: 'q-url', attributes: {} })),
+        readCurrentState: vi.fn(async () => ({ VisibilityTimeout: 30 })),
+      });
+    }
+
+    it.each([
+      ['selective --resource', ['--resource', 'Queue=q-url']],
+      ['auto', []],
+    ])('%s: records AWS value and names the resource', async (_l, flags) => {
+      setup();
+      await runImport(['import', '--app', 'x', '--yes', ...flags]);
+      expect(savedQueue().properties).toEqual({ VisibilityTimeout: 30 });
+      expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: 30 });
+      expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+        'Queue (VisibilityTimeout)'
+      );
+    });
+
+    it('a --force re-import over an existing record reconciles the rebuilt record too', async () => {
+      setup();
+      mockGetState.mockResolvedValueOnce({
+        state: {
+          version: 2,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: {
+            Queue: {
+              physicalId: 'q-url',
+              resourceType: 'AWS::SQS::Queue',
+              properties: { VisibilityTimeout: 99 },
+              attributes: {},
+              dependencies: [],
+            },
+          },
+          outputs: {},
+          lastModified: 1,
+        },
+        etag: '"e"',
+      });
+      await runImport(['import', '--app', 'x', '--yes', '--force', '--resource', 'Queue=q-url']);
+      expect(savedQueue().properties).toEqual({ VisibilityTimeout: 30 });
+      expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+        'Queue (VisibilityTimeout)'
+      );
+    });
+
+    it.each([
+      ['keeps the properties CloudFormation deployed', 50, 50],
+      // Unchanged code since the last deploy: the synthesized properties ARE
+      // the deployed ones, so an out-of-band change stays (CloudFormation parity).
+      ['keeps an unchanged row (synthesized = deployed)', 45, 45],
+      // A row the deployed template does not hold keeps the template's
+      // properties, so it is reconciled like a plain import's.
+      ['reconciles a row CloudFormation never deployed', undefined, 30],
+    ])('--migrate-from-cloudformation %s', async (_l, deployed, recorded) => {
+      setup();
+      mockGetCfnResourceTree.mockResolvedValue({
+        stackName: 'S',
+        physicalId: 'S',
+        resources: new Map([['Queue', 'q-url']]),
+        nested: new Map(),
+      });
+      mockReadDeployedTemplate.mockResolvedValue({
+        Resources:
+          deployed === undefined
+            ? {}
+            : { Queue: { Type: 'AWS::SQS::Queue', Properties: { VisibilityTimeout: deployed } } },
+      });
+      await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
+      expect(savedQueue().properties).toEqual({ VisibilityTimeout: recorded });
+      expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: 30 });
+    });
+  });
+
   describe('observedProperties redaction (issue #2828)', () => {
     // `captureObservedForImportedResources` wrote the provider's live readback
     // onto the record VERBATIM. For a resource whose template property is a

@@ -144,10 +144,12 @@ including each one it read through Cloud Control. Such a record still routes
 through Cloud Control, and `--recreate-via-cc-api` refuses a type with no SDK
 provider whatever its record says, so it needs no action.
 
-To correct one anyway, first check with `cdkd diff` that the resource has no
-pending change (the re-import records the current template's properties, so a
-pending one would read as already applied). Then re-import it by its recorded
-physical id, quoted since a composite id contains `|`:
+To correct one anyway, re-import it by its recorded physical id, quoted since
+a composite id contains `|`. A pending change stays pending: the re-import
+records AWS's value wherever AWS differs from the template, except for a
+property it warns about by name (see
+[Check the first diff](import-after.md#check-the-first-diff)), so check those
+with `cdkd diff` first:
 
 ```bash
 cdkd import MyStack --resource '<logicalId>=<physicalId>' --force

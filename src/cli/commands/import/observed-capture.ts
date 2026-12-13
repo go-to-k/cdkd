@@ -10,11 +10,17 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import { buildReadCurrentStateContext } from '../drift.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
+import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { hasUnverifiableParameterRefusal, type StackState } from '../../../types/state.js';
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { ObservedBaselineRefusals } from './types.js';
+import {
+  reconcileImportedProperties,
+  reportImportedPendingChanges,
+  type PendingChangeOutcome,
+} from './pending-changes.js';
 
 /**
  * The empty secrets map the observed-capture redaction below passes. Shared
@@ -28,6 +34,15 @@ import type { ObservedBaselineRefusals } from './types.js';
  * included, since that walk re-resolves every record in the stack.)
  */
 const NO_RECORDED_SECRETS: RecordedSecretValues = new Map();
+
+/** A custom resource or a nested-stack row: no AWS-side configuration to compare. */
+function hasNoComparableConfiguration(resourceType: string): boolean {
+  return (
+    resourceType.startsWith('Custom::') ||
+    resourceType === 'AWS::CloudFormation::CustomResource' ||
+    resourceType === 'AWS::CloudFormation::Stack'
+  );
+}
 
 /**
  * Populate `observedProperties` for every resource in a freshly-built
@@ -64,10 +79,40 @@ export async function captureObservedForImportedResources(
   providerRegistry: ProviderRegistry,
   logger: ReturnType<typeof getLogger>,
   unsafeObservedBaselineLogicalIds: ObservedBaselineRefusals,
-  rebuiltLogicalIds: ReadonlySet<string>
+  rebuiltLogicalIds: ReadonlySet<string>,
+  /**
+   * go-to-k/cdkd#8212: which REBUILT records are reconciled with the baseline
+   * read here (`pending-changes.ts`), so their `properties` claim no value AWS
+   * does not hold. `'reconcile-with-aws'`: every rebuilt record, as a plain
+   * import records the TEMPLATE's properties for each. A SET: only those ids,
+   * from a `--migrate-from-cloudformation` run, whose other records take the
+   * properties CloudFormation last DEPLOYED (go-to-k/cdkd#6840), which it
+   * applied (CloudFormation leaves an out-of-band change alone on its next
+   * update); the set names the rows that kept the template's (one the
+   * deployed template does not hold, or whose deployed properties are
+   * blocked). Required, so every caller decides.
+   */
+  reconcile: 'reconcile-with-aws' | ReadonlySet<string>
 ): Promise<void> {
   const entries = Object.entries(stackState.resources ?? {});
   if (entries.length === 0) return;
+  const reconciles = (logicalId: string): boolean =>
+    rebuiltLogicalIds.has(logicalId) &&
+    (reconcile === 'reconcile-with-aws' || reconcile.has(logicalId));
+  // go-to-k/cdkd#8212: per rebuilt record, what the reconciliation did, and
+  // the rebuilt records it could not compare (logical id -> type).
+  const pendingOutcomes = new Map<
+    string,
+    { resourceType: string; outcome: PendingChangeOutcome }
+  >();
+  const uncompared = new Map<string, string>();
+  // A custom resource and a nested-stack row hold no AWS-side configuration a
+  // read could compare, so they are never named as uncompared.
+  const noteUncompared = (logicalId: string, resourceType: string): void => {
+    if (reconciles(logicalId) && !hasNoComparableConfiguration(resourceType)) {
+      uncompared.set(logicalId, resourceType);
+    }
+  };
   // go-to-k/cdkd#3869: each read runs under the record's printing bag, as
   // `cdkd drift` does: the provider's own lines name the physical id, which
   // for a resource named from a secret (or a reader of one) no recorded
@@ -243,6 +288,7 @@ export async function captureObservedForImportedResources(
                 : `the next successful deploy`
             }.`
           );
+          noteUncompared(logicalId, resource.resourceType);
           return;
         }
         // Schema v10+ (issue #2944). CLEARED HERE, not on capture success, and the
@@ -267,7 +313,10 @@ export async function captureObservedForImportedResources(
             resourceType: resource.resourceType,
             provisionedBy: resource.provisionedBy,
           }).provider;
-          if (!provider.readCurrentState) return;
+          if (!provider.readCurrentState) {
+            noteUncompared(logicalId, resource.resourceType);
+            return;
+          }
           const observed = await provider.readCurrentState(
             resource.physicalId,
             logicalId,
@@ -385,6 +434,29 @@ export async function captureObservedForImportedResources(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
+            if (reconciles(logicalId)) {
+              // go-to-k/cdkd#8212: against the REDACTED baseline just written,
+              // never the raw readback, so nothing reaches `properties` that
+              // `observedProperties` does not already persist. Its own catch:
+              // the baseline above stands whatever the comparison does.
+              try {
+                const outcome = await reconcileImportedProperties({
+                  logicalId,
+                  resource,
+                  provider,
+                  observed: resource.observedProperties,
+                  readContext: buildReadCurrentStateContext(stackState, logicalId),
+                });
+                pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
+              } catch (err) {
+                logger.debug(
+                  safeMsg`Comparing imported ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its template properties are recorded as they are.`
+                );
+                noteUncompared(logicalId, resource.resourceType);
+              }
+            }
+          } else {
+            noteUncompared(logicalId, resource.resourceType);
           }
         } catch (err) {
           // NAME AND SHAPE, never the message. The sibling warn in
@@ -401,8 +473,23 @@ export async function captureObservedForImportedResources(
           logger.debug(
             `observedProperties capture for imported ${logicalId} (${resource.resourceType}) failed: ${err instanceof Error ? err.name : typeof err} — drift will fall back to template properties for this resource until the next successful deploy.`
           );
+          noteUncompared(logicalId, resource.resourceType);
         }
       })
     )
   );
+  // go-to-k/cdkd#8212: written only now, so no record's read or comparison
+  // above saw a sibling's reconciled bag.
+  for (const [logicalId, { outcome }] of pendingOutcomes) {
+    const record = stackState.resources[logicalId];
+    if (record !== undefined && outcome.recorded.length > 0) record.properties = outcome.properties;
+  }
+  if (pendingOutcomes.size > 0 || uncompared.size > 0) {
+    reportImportedPendingChanges(
+      logger,
+      displayStackName(stackState.stackName),
+      pendingOutcomes,
+      uncompared
+    );
+  }
 }

@@ -447,6 +447,12 @@ export async function importNestedStackChildrenRecursive(args: {
         args.parentDeployedTemplate,
         childLogicalId
       );
+      // go-to-k/cdkd#8212: the rows recorded with CloudFormation's DEPLOYED
+      // properties; the rest keep the template's and are reconciled with AWS.
+      let childDeployedSourcedIds: ReadonlySet<string> = new Set([
+        ...childOverlay.recordsDeployed,
+        ...childDeployedOnlyIds,
+      ]);
       let childRecordTemplate = await applyStackTagsToTemplate(
         withDeployedOnlyResources(childOverlay.template, childDeployedOnly.adoptable),
         childStackTags,
@@ -504,16 +510,18 @@ export async function importNestedStackChildrenRecursive(args: {
       );
       const rows = settled.rows;
       if (settled.adopted.size !== childDeployedOnlyIds.size) {
+        const reOverlay = overlayDeployedProperties(
+          childStateTemplate,
+          childDeployedTemplate,
+          logger,
+          displaySafe(childStackName),
+          settled.adopted,
+          childParentFed.secret
+        );
+        childDeployedSourcedIds = new Set([...reOverlay.recordsDeployed, ...settled.adopted]);
         childRecordTemplate = await applyStackTagsToTemplate(
           withDeployedOnlyResources(
-            overlayDeployedProperties(
-              childStateTemplate,
-              childDeployedTemplate,
-              logger,
-              displaySafe(childStackName),
-              settled.adopted,
-              childParentFed.secret
-            ).template,
+            reOverlay.template,
             settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
           ),
           childStackTags,
@@ -667,7 +675,11 @@ export async function importNestedStackChildrenRecursive(args: {
         // in practice every row is rebuilt — passing the set anyway keeps the
         // two call sites the same shape, so a future change to the child walk
         // cannot quietly acquire the preserved-record hazard.
-        childRebuiltIds
+        childRebuiltIds,
+        // go-to-k/cdkd#8212: a nested child is imported only by a migration,
+        // whose records take CloudFormation's deployed properties (#6840),
+        // except the rows that kept the template's: those are reconciled.
+        new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id)))
       );
 
       await recordImportOnRollbackJournal(

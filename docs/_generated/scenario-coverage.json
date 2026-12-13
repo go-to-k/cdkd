@@ -2131,6 +2131,11 @@
       "scenarios": []
     },
     {
+      "name": "import-pending-change",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "import-reimport-masked-attrs",
       "annotated": false,
       "scenarios": []
@@ -5003,6 +5008,7 @@
     "iam-user-group-fix-forward-orphan",
     "imagebuilder-infra-update",
     "import-noecho-parameter",
+    "import-pending-change",
     "import-reimport-masked-attrs",
     "import-secret-observed",
     "inplace-attr-propagation",
