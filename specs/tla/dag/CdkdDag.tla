@@ -263,7 +263,7 @@ Succeeded == ~interrupted /\ ~AnyFailed
 \* execute.ts:455-459 await saveChain; then on failure/interrupt the
 \* pre-rollback save of newResources (execute.ts:522-563), takeOver
 \* (execute.ts:569) and the journal write (rollback-after-failure.ts:150-183),
-\* synchronous up to trackJournalWrite (journal-write.ts:100). On success the
+\* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
   /\ Live /\ run = "drained" /\ ~queued /\ ~saving
