@@ -1,7 +1,7 @@
 {
   "_comment": ["Per type of tests/fixtures/cfn-registry-top-level-properties.json: whether a CREATE change set","(never executed) refused an undeclared top-level key (`Unsupported property`), and per closed","nested object path of tests/fixtures/cfn-registry-closed-objects.json whether it refused an","undeclared member there. Written by scripts/measure-undeclared-and-nested-required.ts","(go-to-k/cdkd#8099); read by scripts/gen-top-level-required.ts and gen-closed-object-members.ts."],
   "region": "us-east-1",
-  "measuredOn": "2026-12-12",
+  "measuredOn": "2026-12-13",
   "evidence": "#8099",
   "types": {
     "Alexa::ASK::Skill": {"refused":false,"nested":{"refused":[],"accepted":["AuthenticationConfiguration","SkillPackage","SkillPackage.Overrides"]},"notValidated":true},
@@ -1365,6 +1365,7 @@
     "AWS::ObservabilityAdmin::TelemetryEnrichment": {"refused":true},
     "AWS::ObservabilityAdmin::TelemetryPipelines": {"refused":true,"nested":{"refused":["Configuration","Pipeline","Pipeline.Configuration","Pipeline.StatusReason","Pipeline.Tags","StatusReason","Tags"],"accepted":[]}},
     "AWS::ObservabilityAdmin::TelemetryRule": {"refused":true,"nested":{"refused":["RegionStatuses","Rule","Rule.DestinationConfiguration","Rule.DestinationConfiguration.CloudtrailParameters","Rule.DestinationConfiguration.CloudtrailParameters.AdvancedEventSelectors","Rule.DestinationConfiguration.LogDeliveryParameters","Rule.DestinationConfiguration.MskMonitoringParameters","Rule.DestinationConfiguration.VPCFlowLogParameters","Rule.DestinationConfiguration.WAFLoggingParameters.RedactedFields.SingleHeader","Tags"],"accepted":[]}},
+    "AWS::ODB::AutonomousDatabase": {"refused":true,"nested":{"refused":["AdminPasswordSourceConfiguration","ApexDetails","ConnectionStringDetails","ConnectionUrls","CustomerContactsToSendToOCI","DbToolsDetails","EncryptionKeyConfiguration","EncryptionKeyConfiguration.AwsEncryptionKey","LongTermBackupSchedule","RemoteDisasterRecoveryConfiguration","ResourcePoolSummary","ScheduledOperations","SourceConfiguration","SourceConfiguration.CloneToRefreshable","SourceConfiguration.CrossRegionDataGuard","SourceConfiguration.CrossRegionDisasterRecovery","SourceConfiguration.DatabaseClone","SourceConfiguration.PointInTimeRestore","SourceConfiguration.RestoreFromBackup","StandbyDb","Tags"],"accepted":[]}},
     "AWS::ODB::CloudAutonomousVmCluster": {"refused":true,"nested":{"refused":["IamRoles","MaintenanceWindow","Tags"],"accepted":[]}},
     "AWS::ODB::CloudExadataInfrastructure": {"refused":true,"nested":{"refused":["CustomerContactsToSendToOCI","MaintenanceWindow","Tags"],"accepted":[]}},
     "AWS::ODB::CloudVmCluster": {"refused":true,"nested":{"refused":["DataCollectionOptions","DbNodes","DbNodes.Tags","IamRoles","Tags"],"accepted":[]}},

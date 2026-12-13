@@ -29822,6 +29822,7 @@ export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>
   'AWS::ObservabilityAdmin::TelemetryEnrichment',
   'AWS::ObservabilityAdmin::TelemetryPipelines',
   'AWS::ObservabilityAdmin::TelemetryRule',
+  'AWS::ODB::AutonomousDatabase',
   'AWS::ODB::CloudAutonomousVmCluster',
   'AWS::ODB::CloudExadataInfrastructure',
   'AWS::ODB::CloudVmCluster',
