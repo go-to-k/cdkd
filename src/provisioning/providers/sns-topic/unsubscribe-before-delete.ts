@@ -69,7 +69,7 @@ export async function unsubscribeTopicSubscriptions(input: {
       const todo = listed.filter((arn) => !leftInPlace.has(arn));
       if (todo.length === 0) return removed;
       if (pass === VERIFY_PASSES) {
-        throw refusal(
+        throw wrapSweepError(
           input,
           `${todo.length} subscription(s) are still listed after Unsubscribe, so the topic ` +
             `was not deleted (DeleteTopic would leave them live). Retry the operation.`
@@ -136,7 +136,7 @@ async function unsubscribeOne(
     const failure = describeAwsFailure(error).summary;
     if (input.strict) {
       throw markNonRetryable(
-        refusal(
+        wrapSweepError(
           input,
           `cdkd could not unsubscribe a subscription of it first (${failure}), and DeleteTopic ` +
             `leaves it live to deliver to a topic created again under the name. Grant ` +
@@ -192,7 +192,7 @@ async function listConfirmed(
     const failure = describeAwsFailure(error).summary;
     if (input.strict) {
       throw markNonRetryable(
-        refusal(
+        wrapSweepError(
           input,
           `cdkd could not list its subscriptions to unsubscribe them first (${failure}), and ` +
             `DeleteTopic leaves them live to deliver to a topic created again under the name. ` +
@@ -216,7 +216,7 @@ async function listConfirmed(
  * The delete's refusal, naming the topic. `markNotGone`: its text names a
  * template logical id, which the already-deleted classifiers must not read.
  */
-function refusal(
+function wrapSweepError(
   input: Parameters<typeof unsubscribeTopicSubscriptions>[0],
   reason: string,
   command = ''
