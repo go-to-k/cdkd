@@ -259,7 +259,7 @@ export async function applyUpdate(
   // go-to-k/cdkd#7538: a template that removes the stream's only destination
   // block fails on CloudFormation before any change ("At least one
   // destination or source configuration update must be provided", real
-  // CloudFormation A/B on ExtendedS3 and S3; the stream kept its
+  // CloudFormation A/B on ExtendedS3 and S3, 2026-12-03; the stream kept its
   // destination). cdkd would send an empty UpdateDestination, which Firehose
   // accepts as a no-op (measured: version unchanged), and record a stream
   // with no destination. The template path refuses it before any call.

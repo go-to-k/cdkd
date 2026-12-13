@@ -380,7 +380,8 @@ export async function recordedZoneForSwitch(
 /**
  * Refuse a `HostedZoneName` CloudFormation would not resolve (go-to-k/cdkd#6540):
  * CloudFormation matches the zone's stored spelling exactly, lower case with
- * the trailing dot, and fails `<zone>` or `<ZONE>.` with NotFound (measured),
+ * the trailing dot, and fails `<zone>` or `<ZONE>.` with NotFound (measured
+ * 2026-11-18),
  * while cdkd's lookup normalizes both. Template paths only: a state record
  * replayed (`replayingState`) or a drift readback cannot be edited through the
  * template, so there it warns and the normalized lookup proceeds.

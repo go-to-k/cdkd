@@ -12,8 +12,8 @@
  *   `CFN_REFUSED_*` / `cfnRefusesRemoval`, or a literal such as
  *   `'refuse-cfn-fails'` / `'cfn-refuses'`) carries a `cfn-verdict:` marker, or
  *   is listed in {@link NOT_A_ROW} with its reason and exact token count;
- * - outside NOT_A_ROW, each DECLARATION of such a name has a marker within
- *   reach, so a second table in an already-marked file needs its own;
+ * - outside NOT_A_ROW, each DECLARATION of such a name claims its own marker
+ *   within reach, so a second table, even beside the first, needs its own;
  * - every module of `CC_TOP_LEVEL_REMOVALS` holding a `refuse-cfn-fails` row
  *   has a ledger row dated at its oldest such measurement. The modules are
  *   found by file name, so a new batch cannot hide in the main module's
@@ -196,18 +196,24 @@ describe('cfn-verdict population: refusals named in code (#8241)', () => {
     for (const file of files) {
       if (file in NOT_A_ROW) continue;
       const lines = readFileSync(join(ROOT, file), 'utf8').split('\n');
-      const markerLines = lines.flatMap((line, i) => (line.match(VERDICT_MARKER) ? [i] : []));
+      // Each declaration claims the nearest marker no other declaration has
+      // claimed, so two tables within reach of one marker cannot share it.
+      const free = new Set(lines.flatMap((line, i) => (line.match(VERDICT_MARKER) ? [i] : [])));
       lines.forEach((line, i) => {
         for (const m of line.matchAll(REFUSAL_DECLARATION)) {
           declarations += 1;
-          if (!markerLines.some((k) => Math.abs(k - i) <= MARKER_REACH)) unmarked.push(`${file}:${i + 1}: ${m[1]}`);
+          const near = [...free]
+            .filter((k) => Math.abs(k - i) <= MARKER_REACH)
+            .sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0];
+          if (near === undefined) unmarked.push(`${file}:${i + 1}: ${m[1]}`);
+          else free.delete(near);
         }
       });
     }
     expect(declarations).toBeGreaterThan(10);
     expect(
       unmarked,
-      'A second refusal table in a file that already has a marker needs its own: put "cfn-verdict: <id>" beside the declaration.'
+      'Each refusal table or check needs its own marker, even beside another: put "cfn-verdict: <id>" next to the declaration.'
     ).toEqual([]);
   });
 

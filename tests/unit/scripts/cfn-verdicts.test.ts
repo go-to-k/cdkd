@@ -459,10 +459,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Stack-name syntax is CloudFormation API semantics, not a handler verdict.',
   },
-  'src/provisioning/providers/s3-bucket/logging-destination.ts': {
-    hits: 1,
-    reason: 'S3 itself refuses a blank bucket name (CloudFormation forwards it); a service limit.',
-  },
   'src/provisioning/providers/s3-bucket/sub-config.ts': {
     hits: 2,
     reason: 'cdkd warns and skips an empty rules collection; it refuses and fails nothing.',

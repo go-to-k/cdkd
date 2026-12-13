@@ -276,6 +276,8 @@ const CFN_IMPORT_REFUSED_DESPITE_REGISTRY: ReadonlyMap<string, string> = new Map
  * The measurement behind a {@link CFN_IMPORT_REFUSED_DESPITE_REGISTRY}
  * entry, or `undefined` when CloudFormation has not been measured refusing the
  * type. Exported for unit tests.
+ *
+ * cfn-verdict: export-import-refused-despite-registry (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function cfnRefusesImportDespiteRegistry(resourceType: string): string | undefined {
   return CFN_IMPORT_REFUSED_DESPITE_REGISTRY.get(resourceType);

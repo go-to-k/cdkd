@@ -45,6 +45,8 @@ export function loggingLogsToItself(loggingConfig: unknown, options?: LoggingRea
  * `undefined` (go-to-k/cdkd#7873). CloudFormation forwards the blank name and
  * S3 answers "The specified bucket is not valid" (measured); cdkd used to read
  * it as "no destination" and turn logging off.
+ *
+ * cfn-verdict: s3-logging-blank-destination (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function blankLoggingDestinationRefusal(loggingConfig: unknown): string | undefined {
   if (typeof loggingConfig !== 'object' || loggingConfig === null) return undefined;

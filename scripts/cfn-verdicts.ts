@@ -1151,6 +1151,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'a RecordSet naming its zone as `<zone>` and as `<ZONE>.`; expect each create to fail with NotFound',
   },
   {
+    id: 's3-logging-blank-destination',
+    file: 'src/provisioning/providers/s3-bucket/logging-destination.ts',
+    subject: '`AWS::S3::Bucket` `LoggingConfiguration.DestinationBucketName: \'\'` (CloudFormation forwards it and S3 answers "The specified bucket is not valid")',
+    kind: 'plan-time',
+    measuredOn: '2026-12-08',
+    evidence: '#7873 (PR #7893)',
+    remeasure: 'a CREATE of a bucket with `LoggingConfiguration: { DestinationBucketName: \'\' }`; expect CREATE_FAILED "The specified bucket is not valid"',
+  },
+  {
     id: 'ddb-gt-table-level-settings',
     file: 'src/provisioning/providers/dynamodb-globaltable/replica-shape.ts',
     subject:
