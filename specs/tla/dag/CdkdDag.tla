@@ -30,7 +30,7 @@
 (*     (constant Reports) reports it to the CreatedResourceSink the moment *)
 (*     the create call returns (provisioning/created-resource-sink.ts).    *)
 (*  A4 S3 state writes are whole-object overwrites, may fail (warn only,   *)
-(*     execute.ts:262-268). The pre-rollback save is assumed to succeed    *)
+(*     execute.ts:259-265). The pre-rollback save is assumed to succeed    *)
 (*     (the journal written beside it names every op anyway). With         *)
 (*     SuccessTail, the success path's end is modelled step by step: the   *)
 (*     re-save of records a failed save left behind (GuardStateBehind),    *)
@@ -61,7 +61,7 @@ CONSTANTS
   Window,       \* awaits exist between "record in newResources + clear sink"
                 \* and completedOperations.push (create.ts:450-474)
   PostFail,     \* a node can fail AFTER completedOperations.push without
-                \* setting engine.interrupted (provision-node.ts:525-541)
+                \* setting engine.interrupted (provision-node.ts:530-546)
   BudgetExit,   \* A6
   FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
                      \* also records a running node's live newResources entry
@@ -89,7 +89,7 @@ VARIABLES
   reg,       \* flusher registered (force-quit-journal.ts:84)
   journal,   \* ids journaled WITH a physical id
   persisted, \* ids in state.json on S3
-  queued,    \* queuedSave !== undefined (execute.ts:170)
+  queued,    \* queuedSave !== undefined (execute.ts:167)
   saving,    \* a savePartialState in flight on the chain
   snap,      \* the records the in-flight save carries
   regress,   \* a save wrote fewer records than the last one (history)
@@ -172,22 +172,22 @@ CallOK(n) ==
 
 \* Create fails (made or did not make the resource), or a post-create wait
 \* inside provisionResource fails. Catch sets interrupted synchronously
-\* (provision-node.ts:183) and journals failedOp with the marked id
-\* (provision-node.ts:285, 356) -- A3.
+\* (provision-node.ts:184) and journals failedOp with the marked id
+\* (provision-node.ts:286, 356) -- A3.
 Fail(n) ==
   /\ Live /\ st[n] = "running"
   \* from "recorded": newResources holds the id, so failedOp.physicalId is
-  \* set (provision-node.ts:209, 285).
+  \* set (provision-node.ts:210, 285).
   /\ \E made \in (IF ph[n] \in {"called", "recorded"} THEN {TRUE} ELSE BOOLEAN) :
        /\ aws' = [aws EXCEPT ![n] = made]
        /\ failedId' = [failedId EXCEPT ![n] = made]
   /\ st' = [st EXCEPT ![n] = "failed"]
-  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:176)
+  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:177)
   /\ interrupted' = TRUE
   /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* saveStateAfterResource (execute.ts:251-271): join a queued save or queue one.
+\* saveStateAfterResource (execute.ts:248-268): join a queued save or queue one.
 Enqueue == queued' = TRUE
 
 \* create.ts:417 newResources[id] = ...; create.ts:450 clearCreatedReport().
@@ -199,7 +199,7 @@ Record(n) ==
   /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* provision-node.ts:436 completedOperations.push, :525 saveStateAfterResource,
+\* provision-node.ts:441 completedOperations.push, :530 saveStateAfterResource,
 \* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
@@ -213,7 +213,7 @@ Complete(n) ==
                  saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* PostFail: the node already pushed completedOperations and queued its save,
-\* then a later await throws (provision-node.ts:530-541) -- DAG marks it
+\* then a later await throws (provision-node.ts:535-546) -- DAG marks it
 \* failed (dag-executor.ts:327-329). Modelled as a completed node flipping.
 PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]
@@ -224,10 +224,10 @@ PostRecordFail(n) ==
                  run, exited, snapKnown, exitKind>>
 
 -----------------------------------------------------------------------------
-(* Save chain (execute.ts:163-271) *)
+(* Save chain (execute.ts:160-268) *)
 
 \* Chain starts the queued save: queuedSave = undefined, then build the
-\* state from LIVE newResources (execute.ts:261-264, 181-196).
+\* state from LIVE newResources (execute.ts:258-261, 181-196).
 SaveStart ==
   /\ Live /\ queued /\ ~saving
   /\ queued' = FALSE /\ saving' = TRUE
@@ -260,9 +260,9 @@ Drain ==
 
 Succeeded == ~interrupted /\ ~AnyFailed
 
-\* execute.ts:458-462 await saveChain; then on failure/interrupt the
-\* pre-rollback save of newResources (execute.ts:525-566), takeOver
-\* (execute.ts:572) and the journal write (rollback-after-failure.ts:150-183),
+\* execute.ts:455-459 await saveChain; then on failure/interrupt the
+\* pre-rollback save of newResources (execute.ts:522-563), takeOver
+\* (execute.ts:569) and the journal write (rollback-after-failure.ts:150-183),
 \* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
@@ -281,7 +281,7 @@ EngineFinish ==
   /\ exitKind' = "engine"
 
 
-\* SuccessTail: the success path past the DAG (execute.ts:717-760, the outputs resolved).
+\* SuccessTail: the success path past the DAG (execute.ts:714-757, the outputs resolved).
 \* GuardStateBehind (#7700's fix): with a record the last save left out, one
 \* more save of the live records runs while the flush is still registered;
 \* without it (main before #7700), takeOver unregisters the flush at once.
@@ -444,7 +444,7 @@ ConcurrencyBound == Cardinality(Running) <= C
 \* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:5-12 / execute.ts:525-528: at exit, every
+\* P3b force-quit-journal.ts:5-12 / execute.ts:522-525: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).
@@ -459,7 +459,7 @@ Learned == {n \in Nodes : aws[n] /\ (ph[n] # "idle" \/ compl[n] \/ failedId[n])}
 NoLostLearnedResource ==
   exited => (Learned \cup snapKnown) \subseteq (persisted \cup journal)
 
-\* P5 execute.ts:163 serialized saves never persist an older record set.
+\* P5 execute.ts:160 serialized saves never persist an older record set.
 SaveMonotone == ~regress
 
 \* P4 every run terminates.
