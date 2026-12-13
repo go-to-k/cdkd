@@ -69,6 +69,28 @@ import {
   importServiceResource,
 } from './servicediscovery/import.js';
 
+/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::HttpNamespace keys readCurrentState reports whenever set. */
+const HTTP_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Tags'];
+
+/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::PrivateDnsNamespace keys readCurrentState reports whenever set. */
+const PRIVATE_DNS_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Properties', 'Tags'];
+
+/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::PublicDnsNamespace keys readCurrentState reports whenever set. */
+const PUBLIC_DNS_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Properties', 'Tags'];
+
+/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::Service keys readCurrentState reports whenever set. */
+const SERVICE_KEYS: readonly string[] = [
+  'Description',
+  'DnsConfig',
+  'HealthCheckConfig',
+  'HealthCheckCustomConfig',
+  'Name',
+  'NamespaceId',
+  'ServiceAttributes',
+  'Tags',
+  'Type',
+];
+
 /**
  * AWS Service Discovery Provider
  *
@@ -470,6 +492,22 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::ServiceDiscovery::HttpNamespace':
+        return HTTP_NAMESPACE_KEYS;
+      case 'AWS::ServiceDiscovery::PrivateDnsNamespace':
+        return PRIVATE_DNS_NAMESPACE_KEYS;
+      case 'AWS::ServiceDiscovery::PublicDnsNamespace':
+        return PUBLIC_DNS_NAMESPACE_KEYS;
+      case 'AWS::ServiceDiscovery::Service':
+        return SERVICE_KEYS;
+      default:
+        return [];
+    }
   }
 
   getDriftUnknownPaths(resourceType: string): string[] {

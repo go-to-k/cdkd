@@ -92,7 +92,8 @@ describe('S3DirectoryBucketProvider delegators hand every argument to the moved 
       // canonicalizeDriftProperties, getCreateClient, getEc2Client,
       // getS3ControlClient, getAzId, getRegion, getAccountId, buildAttributes,
       // buildBucketArn, readCurrentState, readResourceAbsence
-      own.length + 15
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 16
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

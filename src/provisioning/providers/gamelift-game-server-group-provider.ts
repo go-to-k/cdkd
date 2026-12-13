@@ -63,6 +63,15 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 
+const READBACK_KEYS: readonly string[] = [
+  'BalancingStrategy',
+  'GameServerGroupName',
+  'GameServerProtectionPolicy',
+  'InstanceDefinitions',
+  'RoleArn',
+  'Tags',
+];
+
 const RESOURCE_TYPE = 'AWS::GameLift::GameServerGroup';
 
 /** What CloudFormation creates a group with when the template omits the size (go-to-k/cdkd#7549). */
@@ -861,6 +870,11 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       new DescribeGameServerGroupCommand({ GameServerGroupName: physicalId })
     );
     return attributesOf(response.GameServerGroup)[attributeName];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   /**

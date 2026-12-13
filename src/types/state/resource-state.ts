@@ -97,12 +97,14 @@ export interface ResourceState {
    * go-to-k/cdkd#8224: the top-level properties the type's committed registry
    * snapshot lists that `observedProperties` lacked and the template did not
    * declare when a Cloud Control model was captured, sorted, on a
-   * `provisionedBy: 'cc-api'` record only (`provisioning/cc-unset-at-capture.ts`).
-   * A Cloud Control read model leaves an unset property out, so the baseline
+   * `provisionedBy: 'cc-api'` record (`provisioning/cc-unset-at-capture.ts`);
+   * on any other record (go-to-k/cdkd#8234) the keys its SDK provider declares
+   * reading whenever set (`getDriftReadbackKeys`) instead of the snapshot's.
+   * A read model leaves an unset property out, so the baseline
    * alone cannot tell "unset" from "unknown to the read model when captured";
    * this list is that proof, and `cdkd drift` compares a key it names when AWS
-   * now holds a value for it. Written by each full capture of a Cloud Control
-   * read (the deploy's capture, `cdkd state refresh-observed`, `cdkd import`,
+   * now holds a value for it. Written by each full capture of a read (the
+   * deploy's capture, `cdkd state refresh-observed`, `cdkd import`,
    * the rollback replay's re-read); `cdkd drift --accept` adds a key it accepts
    * as removed to an existing list; every other writer of `observedProperties`
    * leaves it, since a key it names and the baseline holds is compared as

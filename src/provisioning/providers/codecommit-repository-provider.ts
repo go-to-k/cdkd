@@ -67,6 +67,14 @@ import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 
 export { RECORDED_IDENTITY_DELETE_GUARD } from './codecommit-repository/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::CodeCommit::Repository keys readCurrentState reports whenever set. */
+const REPOSITORY_KEYS: readonly string[] = [
+  'KmsKeyId',
+  'RepositoryDescription',
+  'RepositoryName',
+  'Tags',
+];
+
 /**
  * AWS CodeCommit Repository Provider
  *
@@ -383,6 +391,11 @@ export class CodeCommitRepositoryProvider implements ResourceProvider {
     _resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::CodeCommit::Repository' ? REPOSITORY_KEYS : [];
   }
 
   /** go-to-k/cdkd#7977: whether the journaled orphan `physicalId` is gone from AWS. */

@@ -295,6 +295,7 @@ export async function finishReverseReplacement(
       stateResources[op.logicalId]!,
       {
         provider: createProvider,
+        routedTo: createProvisionedBy,
         op: { logicalId: op.logicalId, resourceType: oldType },
         desiredProps: resolvedPrevProps,
         restored: stateResources[op.logicalId]!,

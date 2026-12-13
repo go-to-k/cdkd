@@ -66,6 +66,21 @@ import {
   applyTableTagsDiff,
   applyTableBucketTagsDiff,
 } from './s3-tables/tags.js';
+const TABLE_BUCKET_READBACK_KEYS = [
+  'EncryptionConfiguration',
+  'MetricsConfiguration',
+  'StorageClassConfiguration',
+  'TableBucketName',
+  'Tags',
+  'UnreferencedFileRemoval',
+] as const;
+const TABLE_READBACK_KEYS = [
+  'Compaction',
+  'OpenTableFormat',
+  'SnapshotManagement',
+  'Tags',
+] as const;
+
 export { parseNamespaceCompositeId, parseTableCompositeId } from './s3-tables/shared.js';
 
 /**
@@ -348,6 +363,19 @@ export class S3TablesProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     return createTable.call(this, logicalId, resourceType, properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::S3Tables::TableBucket':
+        return TABLE_BUCKET_READBACK_KEYS;
+      case 'AWS::S3Tables::Table':
+        return TABLE_READBACK_KEYS;
+      default:
+        // Namespace reads back only identity keys echoed from the physical id.
+        return [];
+    }
   }
 
   readCurrentState(

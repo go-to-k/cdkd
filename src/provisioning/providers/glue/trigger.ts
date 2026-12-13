@@ -53,6 +53,7 @@ import {
 } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import { triggerReadResourceAbsence } from './absence.js';
+import { TRIGGER_KEYS } from './readback-keys.js';
 
 /**
  * go-to-k/cdkd#5487: the top-level keys `UpdateTrigger`'s `TriggerUpdate`
@@ -581,6 +582,8 @@ export async function triggerImport(
 }
 
 export const triggerMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => TRIGGER_KEYS,
   waitForTriggerDeactivated,
   refuseCreate: triggerCreatePreflight,
   readResourceAbsence: triggerReadResourceAbsence,

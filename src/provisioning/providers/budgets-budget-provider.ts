@@ -613,6 +613,11 @@ export class BudgetsBudgetProvider implements ResourceProvider {
     }
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    return ['Budget', 'NotificationsWithSubscribers', 'ResourceTags'];
+  }
+
   readCurrentState(
     physicalId: string,
     logicalId: string,

@@ -64,6 +64,16 @@ import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { readCurrentState, importImpl } from './stepfunctions/read-state.js';
 
+const STATE_MACHINE_READBACK_KEYS = [
+  'EncryptionConfiguration',
+  'LoggingConfiguration',
+  'RoleArn',
+  'StateMachineName',
+  'StateMachineType',
+  'Tags',
+  'TracingConfiguration',
+] as const;
+
 /**
  * AWS Step Functions State Machine Provider
  *
@@ -605,6 +615,11 @@ export class StepFunctionsProvider implements ResourceProvider {
     };
     walk(body, 'Definition', undefined);
     return [...new Set(aliases)];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return STATE_MACHINE_READBACK_KEYS;
   }
 
   readCurrentState(

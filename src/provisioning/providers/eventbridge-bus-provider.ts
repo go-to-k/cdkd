@@ -12,6 +12,7 @@ import {
   ResourceNotFoundException,
   type Tag,
 } from '@aws-sdk/client-eventbridge';
+import { busReadbackKeys } from './eventbridge-bus/readback-keys.js';
 import { readEventBusAbsence } from './eventbridge-bus/orphan-absence.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -787,6 +788,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
     }
     return Promise.resolve(undefined);
   }
+
+  readonly getDriftReadbackKeys = busReadbackKeys; // go-to-k/cdkd#8234
 
   /**
    * Read the AWS-current EventBus configuration in CFn-property shape.

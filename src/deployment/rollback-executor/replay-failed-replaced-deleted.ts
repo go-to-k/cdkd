@@ -321,6 +321,7 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
       stateResources[op.logicalId]!,
       {
         provider,
+        routedTo: provisionedBy,
         op: { logicalId: op.logicalId, resourceType: oldType },
         desiredProps: resolvedPrevProps,
         restored: stateResources[op.logicalId]!,

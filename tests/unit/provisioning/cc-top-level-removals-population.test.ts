@@ -4,7 +4,8 @@
  * a measured row of `CC_TOP_LEVEL_REMOVALS` or UNMEASURED.
  *
  * - The population is derived from committed snapshots, never from the
- *   ledger. It includes tier 2 and tier 1 with Cloud Control handlers:
+ *   ledger. It includes tier 2, region-limited registry types outside
+ *   the us-east-1 tiers and tier 1 with Cloud Control handlers:
  *   an SDK-backed type can route to Cloud Control on an unwired property
  *   or stay there on a record marked `cc-api`. Use every top-level schema
  *   name, including free-form JSON without a scalar leaf. Exclude read-only
@@ -36,8 +37,10 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-level-removals-batch-4.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from '../../../src/provisioning/cc-top-level-removals-batch-5.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from '../../../src/provisioning/cc-top-level-removals-batch-6.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from '../../../src/provisioning/cc-top-level-removals-batch-7.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
+import { ccRoutedTypes } from '../../../scripts/cc-update-population.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 import {
   TOP_LEVEL_PROPERTIES,
@@ -103,10 +106,13 @@ type Paths = Record<string, ReadonlyArray<readonly string[]>>;
 const coverage = readJson('docs/_generated/provider-coverage.json');
 const typeNames = (key: string): string[] =>
   (coverage[key] as unknown[]).map((t) => typeof t === 'string' ? t : (t as { type: string }).type);
-const tier2 = new Set(typeNames('tier2'));
+const tiers = { tier1: typeNames('tier1'), tier2: typeNames('tier2'), tier3: typeNames('tier3') };
 const noHandlers = new Set(typeNames('tier1NonProvisionable'));
-const tier1WithHandlers = typeNames('tier1').filter((type) => !noHandlers.has(type));
-const ccTypes = [...tier2, ...tier1WithHandlers];
+// Keep the full handler-backed SDK audit, including existing cc-api records.
+// ccRouteUnavailable for unrecognized keys does not decide all routing paths.
+const tier1WithHandlers = tiers.tier1.filter((type) => !noHandlers.has(type));
+const ccOnly = new Set(ccRoutedTypes(tiers, [...TOP_LEVEL_PROPERTIES.keys()], []));
+const ccTypes = [...ccOnly, ...tier1WithHandlers];
 const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
 const createOnly = pathSets('cfn-registry-create-only-paths.json');
 const readOnly = pathSets('cfn-registry-read-only-paths.json');
@@ -124,11 +130,11 @@ for (const type of ccTypes) {
   const keys = TOP_LEVEL_PROPERTIES.get(type) ?? [];
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
   // A write-only key the #8081 ledger owns is decided there, never here.
-  // A measured tier-2 replacement never sends an update patch. SDK types
+  // A measured CC-only replacement never sends an update patch. SDK types
   // can have conditional replacement rules, so keep those in the audit.
   const updatable = new Set(
     keys.filter((k) => !fixed.has(k) && !ccWriteOnlyRemovalLedgerOwns(type, k) &&
-      !(tier2.has(type) && removalMeasuredToReplace(type, [k])))
+      !(ccOnly.has(type) && removalMeasuredToReplace(type, [k])))
   );
   if (updatable.size > 0) population.set(type, updatable);
 }
@@ -150,7 +156,7 @@ const rows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, props]) =>
 
 describe('Cloud Control top-level removal population (#8037)', () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
-    expect(tier2.size).toBeGreaterThanOrEqual(1500);
+    expect(tiers.tier2.length).toBeGreaterThanOrEqual(1500);
     expect(population.size).toBeGreaterThanOrEqual(1200);
     const total = [...population.values()].reduce((n, s) => n + s.size, 0);
     expect(total).toBeGreaterThanOrEqual(5000);
@@ -160,14 +166,17 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     );
   });
 
-  it('covers free-form documents and SDK types with a Cloud Control route (#8040)', () => {
+  it('covers free-form documents, region-limited types and SDK types with handlers (#8040)', () => {
     expect(ccTypes.filter((type) => !TOP_LEVEL_PROPERTIES.has(type))).toEqual([]);
     expect(population.get('AWS::IoT::Policy')).toContain('PolicyDocument');
     expect(population.get('AWS::Cognito::ManagedLoginBranding')).toContain('Settings');
     expect(tier1WithHandlers.length).toBeGreaterThanOrEqual(130);
     expect(population.get('AWS::Lambda::Function')).toContain('MemorySize');
     expect(population.get('AWS::SSM::Document')).toContain('Content');
+    expect(population.get('AWS::DeviceFarm::Project')).toContain('DefaultJobTimeoutMinutes');
     expect(population.get('AWS::EC2::NetworkInterface')).not.toContain('ConnectionTrackingSpecification');
+    expect(population.get('AWS::SageMaker::ModelPackage')).not.toContain('SourceUri');
+    expect(population.get('AWS::SageMaker::ModelPackage')).not.toContain('ModelCard');
     expect(noHandlers.size).toBeGreaterThan(0);
     expect([...noHandlers].filter((type) => population.has(type))).toEqual([]);
   });
@@ -214,10 +223,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
-  it('keeps measured rows on tier 2 until refusal and rollback distinguish SDK updates', () => {
+  it('keeps measured rows off SDK types until refusal and rollback distinguish SDK updates', () => {
     // The baseline tracks both routes. Applying a Cloud Control verdict to
     // an SDK update would also change a deploy that never sends a patch.
-    expect([...CC_TOP_LEVEL_REMOVALS.keys()].filter((type) => !tier2.has(type))).toEqual([]);
+    expect([...CC_TOP_LEVEL_REMOVALS.keys()].filter((type) => !ccOnly.has(type))).toEqual([]);
   });
 
   it('holds every measured row inside the population', () => {
@@ -362,6 +371,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(omitted).toEqual(
       expect.arrayContaining([
         'AWS::SSM::Association Name',
+        'AWS::CustomerProfiles::SegmentDefinition Description',
+        'AWS::CustomerProfiles::SegmentDefinition SegmentSort',
         'AWS::EKS::Cluster KubernetesNetworkConfig',
         'AWS::EKS::Nodegroup ReleaseVersion',
         'AWS::EKS::Nodegroup ScalingConfig',
@@ -399,6 +410,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
     { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
     { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 6 },
+    { number: 7, entries: CC_TOP_LEVEL_REMOVALS_BATCH_7, minTypes: 65, minRefused: 4 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 

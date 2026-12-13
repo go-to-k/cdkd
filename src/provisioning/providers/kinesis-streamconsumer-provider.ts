@@ -578,6 +578,11 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     }
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return STREAM_CONSUMER_READBACK_KEYS;
+  }
+
   /**
    * Read the AWS-current StreamConsumer configuration in CFn-property shape.
    *
@@ -725,3 +730,6 @@ function tagListToMap(tags: CfnTagEntry[]): Record<string, string> | undefined {
   if (tags.length === 0) return undefined;
   return Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const STREAM_CONSUMER_READBACK_KEYS = ['ConsumerName', 'StreamARN', 'Tags'] as const;

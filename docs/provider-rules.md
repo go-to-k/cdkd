@@ -1664,10 +1664,16 @@ ledger, `sdk-wire-nested-removals.ts`), a removal that throws, and a default
 an `update()` sending one call every time also fills in when the property
 was never declared (the wire does not change).
 
-**Cloud Control removals have their own table (#8037).** A Cloud
-Control update sends a `remove` patch for a dropped top-level property
-(except write-only keys, described below). The handler can reset the value
-or keep it. For an EC2 network interface, the read model contains both a
+**Cloud Control removals have their own table (#8037).** By default, a
+Cloud Control update sends a `remove` patch for a dropped top-level property.
+The handler can reset the value or keep it. When a removed block contains
+read-only members, a measured exception can send a `replace` with just those
+members. This preserves MediaTailor playback endpoints while restoring DASH
+defaults. Some removals require replacement of the resource itself. For
+example, dropping `ModelCard` or `SourceUri` creates a new SageMaker model
+package version. Write-only keys have separate rules below.
+
+For an EC2 network interface, the read model contains both a
 count and a list of delegated prefixes. Removing either spelling clears
 both, unless the template still declares the other one. Removing an explicit
 IPv6 address list also clears the count. Removing just the IPv6 address
@@ -2974,6 +2980,10 @@ The ELBv2 attribute bags (`LoadBalancerAttributes`, `TargetGroupAttributes`, `Li
 A key that was SKIPPED (a `getDriftUnknownPaths` entry) and is now read takes the other direction (issue [#6854](https://github.com/go-to-k/cdkd/issues/6854)): completing the legacy baseline from the readback would keep hiding a change made while the key was skipped. `src/provisioning/drift-declared-projection.ts` gives such a baseline the recorded template value, the value the deploy sent, and projects both sides onto the members the template declares, dropping an undeclared member only where it holds a value the service is measured (or documented) to fill, so a member added out of band still reports (DLM `PolicyDetails`, EMR `AutoTerminationPolicy` / `ManagedScalingPolicy`). `--revert` then sends the declared members, as a deploy does. A recorded value holding a `{{resolve:` reference or a mask is not what was sent, so that baseline is completed from the readback instead. Use it only where every send site sends the whole declared value.
 
 It is non-mutating and returns both inputs by identity when nothing applies. It is async only so a provider can resolve the same client region its readback used; it issues no AWS call.
+
+### `getDriftReadbackKeys()`: the keys the readback reports whenever set
+
+Every SDK provider with `readCurrentState` implements `getDriftReadbackKeys(resourceType)` (issue [#8234](https://github.com/go-to-k/cdkd/issues/8234)): the top-level properties its read reports WHENEVER they are set, whether it emits them always or only while AWS holds a value. The observed capture records each declared key the read lacked and the template did not declare (`ccUnsetKeysAtCapture`), and `cdkd drift` compares one AWS later reports set, so a console change to a property never set in CDK code is caught as on the Cloud Control route. Leave out a key the read emits only when the template declares it, one from a separate call whose failure drops it, and one that is not a settable schema property: a wrongly declared key reports phantom drift, a missing one stays uncompared. `[]` is valid. `tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts` fails for a provider that does not implement it. `--revert` sends such a key absent only when `getDriftAbsentMeansDefaultKeys` names it, and otherwise refuses the resource.
 
 ### `getDriftAbsentMeansDefaultKeys()` when the readback omits a property at its default
 

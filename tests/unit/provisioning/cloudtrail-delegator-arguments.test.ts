@@ -68,6 +68,8 @@ const MODULES: Record<string, Record<string, unknown>> = {
 
 /** Methods whose bodies stay on the class. */
 const KEPT_ON_CLASS = new Set([
+  // go-to-k/cdkd#8234: a pure declaration, kept on the class.
+  'getDriftReadbackKeys',
   'constructor',
   'getClient',
   'getCreateClient',

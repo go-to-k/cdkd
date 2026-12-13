@@ -794,6 +794,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       // go-to-k/cdkd#6526: the baseline re-read, as a deploy's update takes it.
       await withRefreshedObservedBaseline(revertedRecord, {
         provider,
+        routedTo: revertVia,
         op,
         desiredProps,
         restored: restoreBase,

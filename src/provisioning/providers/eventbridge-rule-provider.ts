@@ -52,6 +52,19 @@ export interface RuleTarget {
   [key: string]: unknown;
 }
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const EVENTBRIDGE_RULE_READBACK_KEYS: readonly string[] = [
+  'Description',
+  'EventBusName',
+  'EventPattern',
+  'Name',
+  'RoleArn',
+  'ScheduleExpression',
+  'State',
+  'Tags',
+  'Targets',
+];
+
 /**
  * AWS EventBridge Rule Provider
  *
@@ -297,6 +310,11 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     }
 
     throw new Error(`Unsupported attribute: ${attributeName} for AWS::Events::Rule`);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return EVENTBRIDGE_RULE_READBACK_KEYS;
   }
 
   /**

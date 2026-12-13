@@ -56,6 +56,8 @@ import {
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
 
+const READBACK_KEYS: readonly string[] = ['EncryptionConfiguration', 'Tags', 'VectorBucketName'];
+
 /**
  * The `Fn::GetAtt` attributes a vector bucket records, on create and import:
  * `VectorBucketArn` and, go-to-k/cdkd#6242, `CreationTime` — AWS's timestamp
@@ -691,6 +693,11 @@ export class S3VectorsProvider implements ResourceProvider {
 
       nextToken = listResult.nextToken;
     } while (nextToken);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   /**

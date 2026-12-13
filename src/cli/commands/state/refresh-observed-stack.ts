@@ -333,11 +333,12 @@ export async function refreshObservedForStack(
             return;
           }
           let provider;
+          let routedTo: typeof resource.provisionedBy;
           try {
-            provider = providerRegistry.getProviderFor({
+            ({ provider, provisionedBy: routedTo } = providerRegistry.getProviderFor({
               resourceType: resource.resourceType,
               provisionedBy: resource.provisionedBy,
-            }).provider;
+            }));
           } catch {
             unsupported++;
             return;
@@ -536,7 +537,7 @@ export async function refreshObservedForStack(
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
             // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
-            stampCcUnsetKeysAtCapture(resource);
+            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
             // Issue #3466: BOTH fields, and only once a baseline was captured —
             // a marker left without its reason is re-stamped by the next deploy,
             // and a failed read keeps the refusal.

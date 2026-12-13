@@ -37,6 +37,7 @@ import {
   type TableReading,
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
+import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
 
 /**
  * The live table state the two merges need: its current `Parameters` (for
@@ -553,6 +554,8 @@ export async function importTable(
 }
 
 export const tableReadMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
   readLiveTableState,
   buildTableInput,
   buildStorageDescriptor,

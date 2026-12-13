@@ -69,6 +69,40 @@ import {
 } from './lambda-function/read-state.js';
 export { inlineCodeFileNameForRuntime } from './lambda-function/shared.js';
 
+// `RecursiveLoop` / `RuntimeManagementConfig` are left out: their sub-reads drop
+// the key on a swallowed not-found, then report AWS's defaults (#8234).
+const FUNCTION_READBACK_KEYS = [
+  'AcceleratorConfig',
+  'Architectures',
+  'CapacityProviderConfig',
+  'Code',
+  'CodeSigningConfigArn',
+  'DeadLetterConfig',
+  'Description',
+  'DurableConfig',
+  'Environment',
+  'EphemeralStorage',
+  'FileSystemConfigs',
+  'FunctionName',
+  'FunctionScalingConfig',
+  'Handler',
+  'ImageConfig',
+  'KmsKeyArn',
+  'Layers',
+  'LoggingConfig',
+  'MemorySize',
+  'PackageType',
+  'ReservedConcurrentExecutions',
+  'Role',
+  'Runtime',
+  'RuntimeConfig',
+  'Tags',
+  'TenancyConfig',
+  'Timeout',
+  'TracingConfig',
+  'VpcConfig',
+] as const;
+
 /**
  * AWS Lambda Function Provider
  *
@@ -526,6 +560,11 @@ export class LambdaFunctionProvider implements ResourceProvider {
     names: ReadonlySet<string>
   ): Promise<ReadonlySet<string>> {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return FUNCTION_READBACK_KEYS;
   }
 
   readCurrentState(

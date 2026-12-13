@@ -93,6 +93,70 @@ import type { TagChange } from './apigatewayv2/shared.js';
 
 export { resetApiGatewayV2CreateRetryStateForTests } from './apigatewayv2/shared.js';
 
+/** go-to-k/cdkd#8234: per type, the keys the read-back reports whenever AWS has them (ApiId comes from the template, so it is left out). */
+const APIGWV2_READBACK_KEYS: Record<string, readonly string[]> = {
+  'AWS::ApiGatewayV2::Api': [
+    'ApiKeySelectionExpression',
+    'CorsConfiguration',
+    'Description',
+    'DisableExecuteApiEndpoint',
+    'IpAddressType',
+    'Name',
+    'ProtocolType',
+    'RouteSelectionExpression',
+    'Tags',
+    'Version',
+  ],
+  'AWS::ApiGatewayV2::Authorizer': [
+    'AuthorizerType',
+    'IdentitySource',
+    'IdentityValidationExpression',
+    'JwtConfiguration',
+    'Name',
+  ],
+  'AWS::ApiGatewayV2::Integration': [
+    'ConnectionId',
+    'ConnectionType',
+    'ContentHandlingStrategy',
+    'CredentialsArn',
+    'Description',
+    'IntegrationMethod',
+    'IntegrationSubtype',
+    'IntegrationType',
+    'IntegrationUri',
+    'PassthroughBehavior',
+    'PayloadFormatVersion',
+    'RequestParameters',
+    'RequestTemplates',
+    'ResponseParameters',
+    'TemplateSelectionExpression',
+    'TimeoutInMillis',
+    'TlsConfig',
+  ],
+  'AWS::ApiGatewayV2::Route': [
+    'ApiKeyRequired',
+    'AuthorizationScopes',
+    'AuthorizationType',
+    'ModelSelectionExpression',
+    'OperationName',
+    'RequestModels',
+    'RouteKey',
+    'RouteResponseSelectionExpression',
+    'Target',
+  ],
+  'AWS::ApiGatewayV2::Stage': [
+    'AccessLogSettings',
+    'AutoDeploy',
+    'ClientCertificateId',
+    'DefaultRouteSettings',
+    'Description',
+    'RouteSettings',
+    'StageName',
+    'StageVariables',
+    'Tags',
+  ],
+};
+
 /**
  * AWS API Gateway V2 (HTTP API) Provider
  *
@@ -493,6 +557,11 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     properties: Record<string, unknown> = {}
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return APIGWV2_READBACK_KEYS[resourceType] ?? [];
   }
 
   readCurrentState(

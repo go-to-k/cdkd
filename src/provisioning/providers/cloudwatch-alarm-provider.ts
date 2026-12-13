@@ -22,6 +22,7 @@ import { generatedNameFor } from '../resource-name.js';
 import { chunks, withApiLimit } from '../name-lookup.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { readAlarmAbsence } from './cloudwatch-alarm/absence.js';
+import { alarmReadbackKeys } from './cloudwatch-alarm/readback-keys.js';
 import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../import-helpers.js';
 import {
   planTagDiff,
@@ -701,6 +702,8 @@ export class CloudWatchAlarmProvider implements ResourceProvider {
    *  2. `DescribeAlarms` paginated, then `ListTagsForResource(AlarmArn)` per
    *     alarm to match `aws:cdk:path`.
    */
+  readonly getDriftReadbackKeys = alarmReadbackKeys; // go-to-k/cdkd#8234
+
   /**
    * Read the AWS-current CloudWatch Alarm configuration in CFn-property shape.
    *

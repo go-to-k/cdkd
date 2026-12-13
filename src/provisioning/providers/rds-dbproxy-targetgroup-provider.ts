@@ -189,6 +189,17 @@ export class RDSDBProxyTargetGroupProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    // DBProxyName and TargetGroupName come from the record, not AWS.
+    return [
+      'ConnectionPoolConfigurationInfo',
+      'DBClusterIdentifiers',
+      'DBInstanceIdentifiers',
+      'Tags',
+    ];
+  }
+
   readCurrentState(
     physicalId: string,
     _logicalId: string,

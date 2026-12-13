@@ -48,6 +48,16 @@ import {
   READ_AFTER_CREATE_GRACE_POLLS,
 } from './lambda-web-function-arns.js';
 
+const ENDPOINT_READBACK_KEYS = [
+  'AuthType',
+  'Description',
+  'EndpointType',
+  'Regions',
+  'RevisionWeights',
+  'ScalingConfig',
+  'ThrottleConfig',
+] as const;
+
 /**
  * AWS Lambda Web Function Endpoint Provider (go-to-k/cdkd#4926)
  *
@@ -482,6 +492,11 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
       return resp.endpointArn === physicalId ? false : undefined;
     };
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ENDPOINT_READBACK_KEYS;
   }
 
   /** Read the live endpoint for `cdkd drift`, laid onto the recorded bag's shape. */

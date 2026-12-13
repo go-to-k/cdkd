@@ -29,53 +29,121 @@
  * members or service tags alone, a key another resource writes, a masked
  * position). Drift's existing ignore rules still run on the result.
  *
+ * The SDK route (go-to-k/cdkd#8234): an SDK provider's `readCurrentState`
+ * omits unset keys too, but its key set is cdkd code that changes between
+ * releases, so the schema cannot be the universe there: a release that starts
+ * reading a key with a placeholder would report it on every older record. The
+ * provider DECLARES the universe instead (`getDriftReadbackKeys`: the keys its
+ * read reports whenever set), the capture lists only declared keys
+ * ({@link readbackKeysOf}), and drift compares a listed key on that route only
+ * while the provider still declares it.
+ *
  * Performance before parity: nothing here reads AWS. CloudFormation's own
  * drift compares only declared properties, so this goes past parity, as the
  * observed baseline itself does (docs/cli-drift.md is the spec).
  */
 import type { ResourceState } from '../types/state.js';
+import type { ResourceProvider } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
 
 /**
- * The top-level properties of `resourceType`'s registry snapshot that
- * `observed` lacks and `properties` (the template intent) does not declare,
- * sorted; `undefined` for a type the snapshot does not carry. Pure.
+ * The top-level properties of `resourceType`'s registry snapshot (the Cloud
+ * Control route's universe) that `observed` lacks and `properties` (the
+ * template intent) does not declare, sorted; `undefined` for a type the
+ * snapshot does not carry. Pure.
  */
 export function ccUnsetKeysAtCapture(
   resourceType: string,
   observed: Readonly<Record<string, unknown>>,
   properties: Readonly<Record<string, unknown>> | undefined
 ): string[] | undefined {
-  const schema = TOP_LEVEL_PROPERTIES.get(resourceType);
-  if (schema === undefined) return undefined;
-  return schema
+  return unsetKeysOf(TOP_LEVEL_PROPERTIES.get(resourceType), observed, properties);
+}
+
+/** The keys of `universe` `observed` lacks and `properties` does not declare, sorted. */
+function unsetKeysOf(
+  universe: readonly string[] | undefined,
+  observed: Readonly<Record<string, unknown>>,
+  properties: Readonly<Record<string, unknown>> | undefined
+): string[] | undefined {
+  if (universe === undefined) return undefined;
+  return [...new Set(universe)]
     .filter((key) => !hasOwnKey(observed, key) && !hasOwnKey(properties ?? {}, key))
     .sort();
 }
 
 /**
+ * The keys an SDK provider declares its `readCurrentState` reports whenever
+ * set, for `resourceType` (go-to-k/cdkd#8234); `undefined` when the provider
+ * declares none or returns a non-list. Pure.
+ */
+export function readbackKeysOf(
+  provider: Pick<ResourceProvider, 'getDriftReadbackKeys'> | undefined,
+  resourceType: string
+): readonly string[] | undefined {
+  const keys = provider?.getDriftReadbackKeys?.(resourceType);
+  return Array.isArray(keys)
+    ? keys.filter((key): key is string => typeof key === 'string')
+    : undefined;
+}
+
+/**
  * Stamp {@link ResourceState.ccUnsetKeysAtCapture} on a record whose
- * `observedProperties` a full Cloud Control read just replaced: set on a
- * `provisionedBy: 'cc-api'` record of a type the snapshot carries, removed
- * otherwise (a record that left the route, a type the snapshot lacks), so a
- * list never outlives the read it describes on another route. Mutates
- * `record`.
+ * `observedProperties` a full read just replaced: from the registry snapshot
+ * when the read was a Cloud Control one (`routedTo`, the routing decision the
+ * read took; the record's `provisionedBy` by default, which a broken Cloud
+ * Control route can overrule), from `provider`'s declared readback keys
+ * otherwise (go-to-k/cdkd#8234), removed when neither applies (a type
+ * the snapshot lacks, a provider declaring none), so a list never outlives
+ * the read it describes. Mutates `record`.
  */
 export function stampCcUnsetKeysAtCapture(
   record: Pick<
     ResourceState,
     'resourceType' | 'provisionedBy' | 'observedProperties' | 'properties' | 'ccUnsetKeysAtCapture'
-  >
+  >,
+  provider?: Pick<ResourceProvider, 'getDriftReadbackKeys'>,
+  routedTo: ResourceState['provisionedBy'] = record.provisionedBy
 ): void {
   const keys =
-    record.provisionedBy === 'cc-api' && record.observedProperties !== undefined
-      ? ccUnsetKeysAtCapture(record.resourceType, record.observedProperties, record.properties)
-      : undefined;
+    record.observedProperties === undefined
+      ? undefined
+      : routedTo === 'cc-api'
+        ? ccUnsetKeysAtCapture(record.resourceType, record.observedProperties, record.properties)
+        : unsetKeysOf(
+            readbackKeysOf(provider, record.resourceType),
+            record.observedProperties,
+            record.properties
+          );
   if (keys === undefined) delete record.ccUnsetKeysAtCapture;
   else record.ccUnsetKeysAtCapture = keys;
+}
+
+/**
+ * The routing decision (provider and route) for `record` from `registry`, for
+ * a stamp; `undefined`
+ * when the lookup throws (an unregistered type), which stamps no SDK list.
+ */
+export function stampProviderOf(
+  registry: {
+    getProviderFor(input: Pick<ResourceState, 'resourceType' | 'provisionedBy'>): {
+      provider: ResourceProvider;
+      provisionedBy: ResourceState['provisionedBy'];
+    };
+  },
+  record: Pick<ResourceState, 'resourceType' | 'provisionedBy'>
+): { provider: ResourceProvider; provisionedBy: ResourceState['provisionedBy'] } | undefined {
+  try {
+    return registry.getProviderFor({
+      resourceType: record.resourceType,
+      provisionedBy: record.provisionedBy,
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -161,6 +229,31 @@ export function unsetAtCaptureDriftKeys(
       })
     ),
   ].sort();
+}
+
+/**
+ * {@link unsetAtCaptureDriftKeys} for the read in hand (go-to-k/cdkd#8234):
+ * a Cloud Control read (`ccRead`) compares every listed key; an SDK
+ * provider's read only the keys `provider` still declares it reads
+ * ({@link readbackKeysOf}), so a list stamped on another route, or by a
+ * release that declared more, never compares a key this read cannot return.
+ * The one predicate detection and `--revert` share. Pure.
+ */
+export function unsetKeysForRead(
+  resourceType: string,
+  record: Parameters<typeof unsetAtCaptureDriftKeys>[1],
+  aws: Readonly<Record<string, unknown>>,
+  read: {
+    ccRead: boolean;
+    provider?: Pick<ResourceProvider, 'getDriftReadbackKeys'> | undefined;
+    readOnlyPaths?: readonly string[];
+  }
+): string[] {
+  const routeKeys = read.ccRead ? undefined : readbackKeysOf(read.provider, resourceType);
+  if (!read.ccRead && routeKeys === undefined) return [];
+  return unsetAtCaptureDriftKeys(resourceType, record, aws, read.readOnlyPaths ?? []).filter(
+    (key) => routeKeys === undefined || routeKeys.includes(key)
+  );
 }
 
 let siblingWrittenCache: ReadonlyMap<string, ReadonlySet<string>> | undefined;

@@ -2,7 +2,10 @@ import type { DeployEngineOptions } from './options.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
-import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
+import {
+  stampCcUnsetKeysAtCapture,
+  stampProviderOf,
+} from '../../provisioning/cc-unset-at-capture.js';
 export { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { Logger } from '../../types/config.js';
@@ -271,17 +274,12 @@ export class ObservedCapture {
         // so a readback carrying today's plaintext converges on the same
         // answer rather than fabricating one.
         //
-        // A COPY, like the two never-installed sites -- the journal's
-        // `attemptedProperties` above and the no-change re-check below: `observed` is
-        // whatever `provider.readCurrentState` returned, and the
-        // schema-upgrade auto-refresh hands that method the PREVIOUS
-        // generation's `resource.properties` as its 4th argument -- so a
-        // provider returning that argument BY IDENTITY would put a permanent
-        // same-generation mark on a previous-generation object still
-        // installed on the record, which is the fabrication this mark's own
-        // contract forbids. No provider under `src/provisioning/` does that
-        // today (grepped at PR 2753 review), but the contract is delegated to
-        // ~100 implementations with no guard, and the copy costs one spread.
+        // A COPY, like the journal's `attemptedProperties` and the no-change
+        // re-check: the schema-upgrade auto-refresh hands `readCurrentState`
+        // the PREVIOUS generation's `properties`, so a provider returning it BY
+        // IDENTITY would put a same-generation mark on a previous-generation
+        // object, the fabrication this mark forbids. No provider does that
+        // today (PR 2753 review); the copy costs one spread.
         //
         // Pinned from outside by scrubbing the object the provider handed back
         // as a record's `properties` AFTER the deploy: `scrubResourceRecord`
@@ -314,9 +312,11 @@ export class ObservedCapture {
         ) {
           target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
         }
-        // go-to-k/cdkd#8224: the snapshot keys a fresh read lacked (drift's
-        // proof); a masked re-capture is the previous bag, keys unchanged.
-        if (recapturedFrom === undefined) stampCcUnsetKeysAtCapture(target);
+        // #8224 / #8234: the keys a fresh read lacked; a masked re-capture keeps its.
+        if (recapturedFrom === undefined) {
+          const route = stampProviderOf(this.deps.providerRegistry, target);
+          stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
+        }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was
         // written at this line first and is UNREACHABLE: the only two ways a

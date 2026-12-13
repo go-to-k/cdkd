@@ -95,7 +95,8 @@ describe('SecretsManagerSecretProvider delegators hand every argument to the mov
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(SecretsManagerSecretProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, operationSinks, getDriftUnknownPaths
-      own.length + 5
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 6
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

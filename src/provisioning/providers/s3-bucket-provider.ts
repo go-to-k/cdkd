@@ -6,6 +6,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import type { BucketRegionProbe, UnverifiedIdentityCause } from './s3-bucket/create-identity.js';
+import { S3_BUCKET_READBACK_KEYS } from './s3-bucket/readback-keys.js';
 import type { CfnTagEntry } from '../tag-list.js';
 import { type ConsoleLogger, getLogger } from '../../utils/logger.js';
 import type {
@@ -796,6 +797,10 @@ export class S3BucketProvider implements ResourceProvider {
     properties: Record<string, unknown>
   ): Record<string, unknown> {
     return canonicalizeDesiredProperties.call(this, resourceType, properties);
+  }
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return S3_BUCKET_READBACK_KEYS;
   }
   readCurrentState(
     physicalId: string,

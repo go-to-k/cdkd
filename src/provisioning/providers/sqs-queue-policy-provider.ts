@@ -61,6 +61,8 @@ import {
   reReadUntilSettled,
 } from '../settle-after-own-write.js';
 
+const READBACK_KEYS: readonly string[] = ['PolicyDocument', 'Queues'];
+
 /**
  * The skip reasons of a failed create's delete (go-to-k/cdkd#4612): a failure
  * not known to be permanent, so the entry is kept and a re-run checks again.
@@ -755,6 +757,11 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       }
       return { kind: 'unreadable', reason: name ?? 'error' };
     }
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   /**

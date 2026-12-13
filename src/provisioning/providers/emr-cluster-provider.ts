@@ -95,6 +95,26 @@ const EMR_DECLARED_POLICY_KEYS: readonly string[] = [
   'ManagedScalingPolicy',
 ];
 
+const CLUSTER_READBACK_KEYS = [
+  'AutoScalingRole',
+  'CustomAmiId',
+  'EbsRootVolumeIops',
+  'EbsRootVolumeSize',
+  'EbsRootVolumeThroughput',
+  'Instances',
+  'JobFlowRole',
+  'LogUri',
+  'Name',
+  'OSReleaseLabel',
+  'ReleaseLabel',
+  'ScaleDownBehavior',
+  'SecurityConfiguration',
+  'ServiceRole',
+  'StepConcurrencyLevel',
+  'Tags',
+  'VisibleToAllUsers',
+] as const;
+
 /**
  * SDK Provider for `AWS::EMR::Cluster` (EMR on EC2).
  *
@@ -447,6 +467,11 @@ export class EMRClusterProvider implements ResourceProvider {
 
   describeClusterOrUndefined(clusterId: string): Promise<Cluster | undefined> {
     return describeClusterOrUndefined.call(this, clusterId);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return CLUSTER_READBACK_KEYS;
   }
 
   // ─── DRIFT (readCurrentState) ──────────────────────────────────────

@@ -135,8 +135,7 @@ export async function replayFailedOperationsUnbound(
     // whose ops are already proven or demoted and so never reach this skip)
     // re-asks a kept fix-forward orphan the settle's question before skipping
     // it unchecked; the delete arm then runs the holder and identity checks.
-    // No read for any other op, nor in the automatic rollback, which runs
-    // neither check.
+    // No read for any other op, nor in the automatic rollback (no check).
     const classified = classifyFailedOp(op, stateResources, failedOps, options.revisionMoves);
     const action =
       ctx.foreignHolder === undefined
@@ -830,6 +829,7 @@ export async function replayFailedOperationsUnbound(
                   ),
                   {
                     provider,
+                    routedTo: revertVia,
                     op,
                     desiredProps,
                     restored: prev,

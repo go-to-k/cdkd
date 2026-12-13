@@ -93,6 +93,35 @@ export {
   recordIdentityChanged,
 } from './route53/shared.js';
 
+/** go-to-k/cdkd#8234: per type, the keys readCurrentState reports whenever set. */
+const ROUTE53_READBACK_KEYS: Record<string, readonly string[]> = {
+  'AWS::Route53::HostedZone': [
+    'DelegationSetId',
+    'HostedZoneConfig',
+    'HostedZoneFeatures',
+    'HostedZoneTags',
+    'Name',
+    'QueryLoggingConfig',
+    'VPCs',
+  ],
+  'AWS::Route53::RecordSet': [
+    'AZAffinity',
+    'AliasTarget',
+    'CidrRoutingConfig',
+    'Failover',
+    'GeoLocation',
+    'HealthCheckId',
+    'MultiValueAnswer',
+    'Region',
+    'ResourceRecords',
+    'SetIdentifier',
+    'TTL',
+    'Weight',
+  ],
+  // RecordSets is rebuilt from the template's own records, never read from AWS.
+  'AWS::Route53::RecordSetGroup': [],
+};
+
 /**
  * AWS Route 53 Provider
  *
@@ -534,6 +563,11 @@ export class Route53Provider implements ResourceProvider {
     options?: { requireUnambiguousZoneName?: boolean }
   ): Promise<{ hostedZoneId: string; name: string; type: string } | undefined> {
     return resolveRecordSetIdentity.call(this, physicalId, properties, options);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return ROUTE53_READBACK_KEYS[resourceType] ?? [];
   }
 
   readCurrentState(

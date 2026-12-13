@@ -205,6 +205,12 @@ export class AgentCoreBrowserProvider implements ResourceProvider {
     throw new Error(`Unsupported attribute: ${attributeName} for AWS::BedrockAgentCore::Browser`);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // readCurrentState reads nothing: no key can be reported.
+    return [];
+  }
+
   /** No managed properties → nothing can drift. */
   async readCurrentState(): Promise<Record<string, unknown>> {
     return {};

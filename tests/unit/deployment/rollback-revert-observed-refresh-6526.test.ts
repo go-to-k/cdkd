@@ -464,6 +464,27 @@ describe('withRefreshedObservedBaseline (go-to-k/cdkd#6526)', () => {
       args(sdk, vi.fn().mockResolvedValue({ ...RESTORED_LIVE }))
     );
     expect(outSdk).not.toHaveProperty('ccUnsetKeysAtCapture');
+    // go-to-k/cdkd#8234: an SDK provider declaring its read keys stamps them.
+    const declaring = await withRefreshedObservedBaseline(sdk, {
+      ...args(sdk, vi.fn().mockResolvedValue({ ...RESTORED_LIVE })),
+      provider: {
+        readCurrentState: vi.fn().mockResolvedValue({ ...RESTORED_LIVE }),
+        getDriftReadbackKeys: () => ['VersioningConfiguration'],
+      } as unknown as ResourceProvider,
+    });
+    expect(declaring.ccUnsetKeysAtCapture).toEqual(['VersioningConfiguration']);
+    // The route the read took wins over the record's (a broken Cloud Control
+    // route read through the SDK provider): never the schema universe.
+    const ccRecord = { ...res(V1, V1_OBSERVED), provisionedBy: 'cc-api' as const };
+    const overSdk = await withRefreshedObservedBaseline(ccRecord, {
+      ...args(ccRecord, vi.fn().mockResolvedValue({ ...RESTORED_LIVE })),
+      provider: {
+        readCurrentState: vi.fn().mockResolvedValue({ ...RESTORED_LIVE }),
+        getDriftReadbackKeys: () => ['VersioningConfiguration'],
+      } as unknown as ResourceProvider,
+      routedTo: 'sdk',
+    });
+    expect(overSdk.ccUnsetKeysAtCapture).toEqual(['VersioningConfiguration']);
   });
 
   it('never aliases the object the provider returned', async () => {
