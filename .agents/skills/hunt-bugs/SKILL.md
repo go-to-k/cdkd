@@ -101,8 +101,11 @@ stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
 each to its own log. Where cheap, add a **functional** check (put an S3
 object, confirm the notification fired): a clean summary proves nothing.
 Then run each pattern's planned steps in order, and after each one check AWS
-and the state (`cdkd state show`) against the plan: a difference is a
-finding. §4's update and §5's destroy come on top of these steps.
+and the state (`cdkd state show`) against the plan. Judge each difference
+against the docs' promises and CloudFormation's behavior before calling it a
+finding: what CloudFormation does the same way is not one; what breaks a
+documented promise is. §4's update and §5's destroy come on top of these
+steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
