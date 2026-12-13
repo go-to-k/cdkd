@@ -34,8 +34,8 @@ verified gone ("Cleanup is non-negotiable" below).
 
 ### 1. Pick targets
 
-**First list what recent hunts already tried**, and avoid repeating a
-resource family with the operation path it was tried with. Every deployed
+**First list what recent hunts already tried**, and (without an area hint)
+avoid repeating a resource family with the operation path it was tried with. Every deployed
 hunt stack, manual runs included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
 in the versioned state bucket, and the stack name says what it tried:
 ```bash
@@ -44,9 +44,10 @@ aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identit
   --prefix cdkd/CdkdBughunt --output text \
   --query "Versions[?LastModified>='${SINCE}' && ends_with(Key,'/state.json')].[LastModified,Key]" \
   | grep -v '^None' | awk '{split($2,k,"/"); print substr($1,1,10), k[2]}' | sort -u -k2,2 | sort \
-  | awk '{n=$2; sub(/^CdkdBughunt/,"",n); r=n; sub(/[A-Z].*/,"",r); k=$1" "r
-          if (!(k in g)) o[++c]=k; g[k]=g[k]" "substr(n,length(r)+1)}
-         END {for (i=1; i<=c; i++) print o[i]":"g[o[i]]}'   # one line per run
+  | awk '{n=$2; sub(/^CdkdBughunt/,"",n); if (!match(n,/^r[0-9]+/)) next
+          r=substr(n,1,RLENGTH); if (!(r in g)) {o[++c]=r; d[r]=$1}
+          g[r]=g[r]" "substr(n,RLENGTH+1)}
+         END {for (i=1; i<=c; i++) print d[o[i]], o[i]":"g[o[i]]}'   # one line per run
 gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 ```
@@ -58,7 +59,8 @@ differs from the previous one in resource families AND in the operation it
 leans on. An operation is any cdkd command or flag (`node dist/cli.js --help`
 and each command's `--help`), not only update and delete: `rollback`,
 `import`, `export`, `refactor`, `orphan`, `drift --revert`, `diff`, and so on;
-prefer one recent hunts have not used. Among common patterns (principle 1),
+prefer a commonly used one that recent hunts have not leaned on. Update and
+destroy are still tested every run (principle 2). Among common patterns (principle 1),
 prefer the fragile paths: replacement, rollback, cross-resource references,
 custom resources, delete ordering.
 
