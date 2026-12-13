@@ -205,12 +205,12 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
       expect(desired).toEqual(before);
     });
 
-    it.each([false, true])('drops only the empty map on a sibling update (revert=%s)', (revert) => {
-      const live = { Description: 'old', Distributions: [populated, empty] };
+    it.each([false, true])('drops only empty placeholders on a sibling update (revert=%s)', (revert) => {
+      const live = { Description: 'old', Distributions: [configured, readBack] };
       const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Description' }];
-      const desired = { Distributions: [populated, revert ? empty : omitted] };
+      const desired = { Distributions: [configured, revert ? readBack : omitted] };
       const out = withCcReadBackDefaultRemovals(type, patch, desired, live, revert);
-      expect(applyPatch(live, out)).toEqual({ Distributions: [populated, omitted] });
+      expect(applyPatch(live, out)).toEqual({ Distributions: [configured, omitted] });
     });
 
     it.each(['add', 'replace'] as const)('prunes a longer %s without modifying its snapshot or populated maps', (op) => {
