@@ -273,19 +273,25 @@ function expand(spec: string): string[] {
 }
 
 /** A parent path's top-level property. */
-const topOf = (path: string): string => path.split(/[.[{]/)[0]!;
+/** A path's property segments: `A.B[].C` and `A.B[Name].C` read `A B C`. */
+const segmentsOf = (path: string): string[] =>
+  path
+    .replace(/\[[^\]]*\]|\{\}/g, '')
+    .split('.')
+    .filter((s) => s !== '');
 
 /**
- * Per recorded (child, parent): each verdict, and the top-level parent
- * properties its entries name (`*` for a `-` key: the evidence covers every
- * key). A recorded pair covers only the flagged paths under those properties;
- * a flag on any other property is an open entry of its own.
+ * Per recorded (child, parent): each verdict, and the parent property paths
+ * its entries name. A recorded pair covers only the flagged paths at or below
+ * those paths; a flag anywhere else (or on a pair whose key is `-`) is an open
+ * entry of its own.
  */
 const RECORDED = new Map<string, string[]>();
 const RECORDED_KEYS = new Map<string, Set<string>>();
 for (const pair of SIBLING_WRITE_PAIRS) {
   if (pair.parent === '-') continue;
-  const keys = pair.key === '-' ? ['*'] : pair.key.split(' / ').map(topOf);
+  // A `-` key names no property: each flagged path of that pair needs its own review.
+  const keys = pair.key === '-' ? [] : pair.key.split(' / ').map((k) => segmentsOf(k).join('.'));
   for (const c of expand(pair.child)) {
     for (const p of expand(pair.parent)) {
       const id = `${c} ${p}`;
@@ -312,6 +318,24 @@ const REVIEWED_PATHS: Readonly<Record<string, string>> = {
     "a secondary block; the VPC's CidrBlock is its primary block, which the VPC read emits alone",
   'AWS::EC2::VolumeAttachment AWS::EC2::Instance PropagateTagsToVolumeOnCreation':
     'name match on Volume; an attachment never sets the flag',
+  'AWS::EMR::InstanceFleetConfig AWS::EMR::Cluster Instances.CoreInstanceFleet':
+    'a standalone fleet is a TASK fleet (CloudFormation takes no other type); the core fleet is the cluster\'s own',
+  'AWS::EMR::InstanceFleetConfig AWS::EMR::Cluster Instances.MasterInstanceFleet':
+    'a standalone fleet is a TASK fleet; the master fleet is the cluster\'s own',
+  'AWS::EMR::InstanceGroupConfig AWS::EMR::Cluster Instances.CoreInstanceGroup':
+    'a standalone group is a TASK group (the row keys on InstanceRole TASK); the core group is the cluster\'s own',
+  'AWS::EMR::InstanceGroupConfig AWS::EMR::Cluster Instances.MasterInstanceGroup':
+    'a standalone group is a TASK group; the master group is the cluster\'s own',
+  'AWS::EMR::InstanceGroupConfig AWS::EMR::Cluster Instances.CoreInstanceFleet.InstanceTypeConfigs[]':
+    'shared instance-type struct; a group writes no fleet',
+  'AWS::EMR::InstanceGroupConfig AWS::EMR::Cluster Instances.MasterInstanceFleet.InstanceTypeConfigs[]':
+    'shared instance-type struct; a group writes no fleet',
+  'AWS::EMR::InstanceGroupConfig AWS::EMR::Cluster Instances.TaskInstanceFleets[].InstanceTypeConfigs[]':
+    'shared instance-type struct; a group writes no fleet',
+  'AWS::Lambda::EventSourceMapping AWS::Lambda::Function KmsKeyArn':
+    "the mapping's own filter-criteria key; it never writes the function's",
+  'AWS::Lambda::EventSourceMapping AWS::Lambda::Function LoggingConfig':
+    "the mapping's own logging; it never writes the function's",
   'AWS::IAM::ManagedPolicy AWS::IAM::Group Path': "each resource's own IAM path",
   'AWS::IAM::ManagedPolicy AWS::IAM::User Path': "each resource's own IAM path",
   'AWS::IAM::ManagedPolicy AWS::IAM::User Groups':
@@ -328,9 +352,16 @@ const REVIEWED_PATHS: Readonly<Record<string, string>> = {
 /** A recorded pair's flagged paths no recorded key covers. */
 function unrecordedPaths(pair: string, candidate: Candidate): string[] {
   const keys = RECORDED_KEYS.get(pair);
-  if (keys === undefined || keys.has('*')) return [];
+  if (keys === undefined) return [];
   const parent = pair.split(' ')[1]!;
-  return candidate.parentPaths.filter((path) => !keys.has(topOf(path)) && !unreturned(parent, path));
+  const under = (path: string): boolean => {
+    const segments = segmentsOf(path);
+    return [...keys].some((key) => {
+      const k = key.split('.');
+      return k.length <= segments.length && k.every((s, i) => s === segments[i]);
+    });
+  };
+  return candidate.parentPaths.filter((path) => !under(path) && !unreturned(parent, path));
 }
 
 /** A recorded pair's uncovered paths without a {@link REVIEWED_PATHS} reason. */
@@ -529,8 +560,8 @@ function readBaseline(): string[] {
 /**
  * Every type that names an Auto Scaling group at any depth: a
  * `relationshipRefs` entry, or a key containing `AutoScalingGroup` (any
- * case), or `Asg` / `Asgs`. Each is an EC2 Auto Scaling writer, a table row, or
- * an {@link ASG_NOT_A_WRITER} entry.
+ * case), or `Asg` / `Asgs`. Each is an EC2 Auto Scaling writer, a table row,
+ * an {@link ASG_NOT_A_WRITER} entry, or a baseline line.
  */
 function asgReferrers(spec: SpecDb): string[] {
   const out: string[] = [];
