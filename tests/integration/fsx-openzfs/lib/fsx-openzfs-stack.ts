@@ -119,6 +119,23 @@ export class FsxOpenZfsStack extends cdk.Stack {
       cdk.Tags.of(fileSystem).add('dropme', 'yes');
     }
 
+    if (isUpdate) {
+      // go-to-k/cdkd#8241: a Cloud Control-routed child volume declaring the
+      // write-only delete option. verify.sh snapshots it in Phase 2d; FSx
+      // refuses DeleteVolume on a volume with a snapshot unless the call
+      // carries the option, which Cloud Control's DeleteResource drops.
+      const volume = new fsx.CfnVolume(this, 'Vol', {
+        volumeType: 'OPENZFS',
+        name: 'cdkd_vol',
+        openZfsConfiguration: {
+          parentVolumeId: fileSystem.attrRootVolumeId,
+          options: ['DELETE_CHILD_VOLUMES_AND_SNAPSHOTS'],
+        },
+      });
+      volume.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      new cdk.CfnOutput(this, 'VolumeId', { value: volume.attrVolumeId });
+    }
+
     new cdk.CfnOutput(this, 'FileSystemId', { value: fileSystem.ref });
     // Fn::GetAtt DNSName / RootVolumeId — proves the provider's attribute
     // wiring end to end (RootVolumeId is OpenZFS-only).

@@ -12,6 +12,7 @@ import {
   appConfigConfigurationProfileProtectionCheck,
   bedrockAgentSkipInUseCheck,
   codeBuildReportGroupDeleteReports,
+  fsxOpenZfsVolumeDeleteOptions,
   eksAddonPreserveOnDelete,
   kmsReplicaKeyPendingWindow,
   locationApiKeyForceDelete,
@@ -30,9 +31,10 @@ import { networkFirewallKeepNatGateways } from './write-only-delete-parameters/n
  *
  * Every registry type whose committed write-only snapshot
  * (`write-only-snapshot.generated.ts`) holds a path whose last segment looks
- * like a delete option has ONE row here, with its verdict
- * (`tests/unit/provisioning/cc-write-only-delete-parameters-7514.test.ts`
- * derives the candidates from the snapshot and fails on a missing row):
+ * like a delete option, or whose `@aws-cdk/aws-service-spec` documentation
+ * mentions a delete or removal (go-to-k/cdkd#8241), has ONE row here, with its
+ * verdict (`tests/unit/provisioning/cc-write-only-delete-parameters-7514.test.ts`
+ * derives the candidates and fails on a missing row):
  *
  * - `forwarded`: the Cloud Control delete path sends it, through `forward`.
  * - `sdk-provider`: the type's SDK provider sends it, and every record of the
@@ -246,6 +248,12 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
     },
   },
   {
+    // go-to-k/cdkd#8241: reached by the documentation signal (its name says nothing).
+    type: 'AWS::FSx::Volume',
+    path: 'OpenZFSConfiguration/Options',
+    verdict: { kind: 'forwarded', forward: fsxOpenZfsVolumeDeleteOptions },
+  },
+  {
     type: 'AWS::ImageBuilder::Image',
     path: 'DeletionSettings',
     verdict: { kind: 'forwarded', forward: imageBuilderImageDeletionSettings },
@@ -304,6 +312,107 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notOnDelete('AWS::SageMaker::Endpoint', 'RetainDeploymentConfig'),
   notOnDelete('AWS::Timestream::InfluxDBBackup', 'RetentionDays'),
   notOnDelete('AWS::XRay::ResourcePolicy', 'BypassPolicyLockoutCheck'),
+  // go-to-k/cdkd#8241: reached by the documentation signal alone; each text
+  // describes a create or update, never a parameter of the delete call.
+  notOnDelete(
+    'AWS::Cognito::ManagedLoginBranding',
+    'ClientId',
+    'the app client the style is assigned to at create; the doc mentions deleting the style'
+  ),
+  notOnDelete(
+    'AWS::Backup::BackupVault',
+    'LockConfiguration/ChangeableForDays',
+    'a Vault Lock setting; the doc names DeleteBackupVaultLockConfiguration, not the vault delete'
+  ),
+  ...['Custom', 'Episodic', 'Semantic', 'Summary', 'UserPreference'].map((strategy) =>
+    notOnDelete(
+      'AWS::BedrockAgentCore::Memory',
+      `MemoryStrategies/*/${strategy}MemoryStrategy/RecordExpirySpecification`,
+      'a record expiry; the doc says an update derives its removal'
+    )
+  ),
+  notOnDelete(
+    'AWS::S3::Bucket',
+    'LifecycleConfiguration/Rules/*/NoncurrentVersionExpirationInDays',
+    'a lifecycle rule; the doc says expired versions are deleted, not the bucket'
+  ),
+  notOnDelete(
+    'AWS::Cognito::UserPool',
+    'EnabledMfas',
+    'an MFA setting; the doc says how to remove it on update'
+  ),
+  notOnDelete(
+    'AWS::DynamoDB::Table',
+    'ImportSourceSpecification',
+    'an import at create; the doc names DeletionProtectionEnabled'
+  ),
+  notOnDelete(
+    'AWS::ECS::Service',
+    'VolumeConfigurations',
+    'a launch-time volume; the doc says how to remove it on update'
+  ),
+  notOnDelete(
+    'AWS::ElastiCache::ReplicationGroup',
+    'EngineVersion',
+    'an engine version; the doc says a downgrade needs a delete and re-create'
+  ),
+  notOnDelete(
+    'AWS::ElasticBeanstalk::Environment',
+    'OptionSettings',
+    'option settings; the doc covers options removed on update'
+  ),
+  notOnDelete(
+    'AWS::IoTFleetWise::Campaign',
+    'Action',
+    'an update action (SUSPEND removes the campaign from vehicles, not the campaign)'
+  ),
+  notOnDelete(
+    'AWS::Neptune::DBCluster',
+    'SnapshotIdentifier',
+    'a restore at create; the doc describes the replacement that deletes the old cluster'
+  ),
+  ...[
+    'AWS::NetworkManager::ConnectAttachment',
+    'AWS::NetworkManager::DirectConnectGatewayAttachment',
+    'AWS::NetworkManager::SiteToSiteVpnAttachment',
+    'AWS::NetworkManager::VpcAttachment',
+  ].map((type) =>
+    notOnDelete(
+      type,
+      'NatGatewayRules',
+      'the rule set an update replaces; the doc covers rules it removes'
+    )
+  ),
+  notOnDelete(
+    'AWS::PaymentCryptography::Key',
+    'ReplicationRegions',
+    "Regions an update removes from the key's replication; the key delete takes no Region list"
+  ),
+  notOnDelete(
+    'AWS::RDS::DBCluster',
+    'ClusterScalabilityType',
+    'a create-time mode; the doc says it forbids DeleteAutomatedBackups false, which has its own row'
+  ),
+  notOnDelete(
+    'AWS::RDS::DBCluster',
+    'SnapshotIdentifier',
+    'a restore at create; the doc describes the replacement that deletes the old cluster'
+  ),
+  notOnDelete(
+    'AWS::RDS::DBInstance',
+    'DBSnapshotIdentifier',
+    'a restore at create; the doc describes the replacement that deletes the old instance'
+  ),
+  notOnDelete(
+    'AWS::RDS::DBInstance',
+    'SourceDBInstanceIdentifier',
+    'the read-replica source at create; the doc covers promotion on its removal and deletion policies'
+  ),
+  notOnDelete(
+    'AWS::SecretsManager::RotationSchedule',
+    'RotateImmediatelyOnUpdate',
+    'an update-time rotation choice; the doc says the rotation test removes its AWSPENDING version'
+  ),
 ];
 
 /** The `forwarded` rows' direct deletes, per type: what the delete path consults. */

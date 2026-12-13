@@ -962,6 +962,13 @@ export const CHECK_GUIDANCE = {
     'every type the critic classifies is Tier 1 and mints its own physical id —',
     'a different value or a `|`-joined composite for many of the types it',
     'applied to — the live figures are in docs/_generated/sdk-attr-coverage.json.',
+    '',
+    'The same check also fails on a `primaryIdentifier` member the GetAtt',
+    'physical-id fallback serves (go-to-k/cdkd#8241): one of a multi-member',
+    'identifier, or a single-member one not in',
+    '`scripts/getatt-served-identifier-unmeasured-baseline.txt`. Record it in the',
+    'provider, add a resolver arm, or measure it against CloudFormation and list',
+    'it in `src/deployment/intrinsic-resolver/getatt-refusals.ts`.',
   ],
   'fixture-consumer-tests': [
     'A unit test that reads the schema fixtures directly and asserts something',

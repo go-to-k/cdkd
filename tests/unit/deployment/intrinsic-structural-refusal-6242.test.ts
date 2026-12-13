@@ -150,6 +150,15 @@ describe('structural GetAtt refusal (#6242)', () => {
     ).toBeInstanceOf(IntrinsicResolutionRefusalError);
   });
 
+  it('refuses EC2 Route CidrBlock: the physical id is `<routeTableId>|<destination>`, not the CIDR block (#8241)', async () => {
+    const error = await refusalOf(
+      resolve('AWS::EC2::Route', 'rtb-0abc|10.0.0.0/16', 'CidrBlock', 'sdk')
+    );
+    expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
+    expect(String((error as Error).message)).toContain('is not the value CloudFormation returns');
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
   it('refuses VPCGatewayAttachment AttachmentType on a record lacking it: the physical id is `<gatewayId>|<vpcId>`, not IGW / VGW (#7009)', async () => {
     expect(
       await refusalOf(

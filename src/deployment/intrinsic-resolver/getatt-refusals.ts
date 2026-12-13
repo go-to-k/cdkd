@@ -250,9 +250,16 @@ export function isPhysicalIdIdentifier(
  * (`codecommit-repository/create.ts`), while its identifier is `RepositoryId`.
  * `AWS::EC2::VPCGatewayAttachment` records `<gatewayId>|<vpcId>`, while its
  * identifier's `AttachmentType` is `IGW` / `VGW` (go-to-k/cdkd#7009).
+ * `AWS::EC2::Route` records `<routeTableId>|<destination>`, while its
+ * identifier's read-only `CidrBlock` is the destination alone (go-to-k/cdkd#8241).
+ *
+ * `scripts/gen-sdk-attr-coverage.ts` reads this set and lists every identifier
+ * member the fallback still serves; a multi-member identifier there fails
+ * `tests/unit/deployment/getatt-served-identifier-population-8241.test.ts`.
  */
 const IDENTIFIER_NOT_PHYSICAL_ID_TYPES: ReadonlySet<string> = new Set([
   'AWS::CodeCommit::Repository',
+  'AWS::EC2::Route',
   'AWS::EC2::VPCGatewayAttachment',
 ]);
 

@@ -1,0 +1,16 @@
+# Identifier attributes the GetAtt physical-id fallback serves without a measurement (go-to-k/cdkd#8241), one per
+# line: `<type>.<attribute>`. Read from `servedIdentifierAttributes` in docs/_generated/sdk-attr-coverage.json
+# (scripts/gen-sdk-attr-coverage.ts) by tests/unit/deployment/getatt-served-identifier-population-8241.test.ts.
+# Each is a single-member primaryIdentifier of an SDK-backed type that no provider records: cdkd answers the
+# physical id. Measuring one against CloudFormation moves it to PHYSICAL_ID_ATTRIBUTES (the same value),
+# CFN_REJECTED_GETATT_ATTRIBUTES, or IDENTIFIER_NOT_PHYSICAL_ID_TYPES (getatt-refusals.ts), and removes its line;
+# the file only shrinks (BASELINE_CEILING there). An entry a schema refresh or provider change adds is classified
+# there, never added here.
+AWS::CloudFormation::WaitCondition.Id
+AWS::DocDB::DBCluster.Id
+AWS::EC2::NetworkAclEntry.Id
+AWS::EC2::SecurityGroup.Id
+AWS::EC2::SubnetRouteTableAssociation.Id
+AWS::EC2::VPNGatewayRoutePropagation.Id
+AWS::ElasticLoadBalancingV2::ListenerCertificate.Id
+AWS::IAM::Policy.Id

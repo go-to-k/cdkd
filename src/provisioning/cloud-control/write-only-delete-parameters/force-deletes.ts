@@ -4,6 +4,7 @@ import {
   isTransientServerError,
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
+import type { DeleteOpenZFSVolumeOption } from '@aws-sdk/client-fsx';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, isNamed, statusOrGone } from './direct-delete-wait.js';
 
@@ -446,6 +447,65 @@ export const imageBuilderImageDeletionSettings: DirectDelete = {
             return { status: status === 'AVAILABLE' ? 'AVAILABLE_PENDING_DELETE' : status };
           }, ['ResourceNotFoundException']);
         },
+      });
+    } finally {
+      client.destroy();
+    }
+  },
+};
+
+/**
+ * The recorded `OpenZFSConfiguration.Options` of an `AWS::FSx::Volume`
+ * (`DELETE_CHILD_VOLUMES_AND_SNAPSHOTS`), or `undefined` when none is declared.
+ */
+function declaredOpenZfsVolumeOptions(
+  properties: Record<string, unknown> | undefined
+): string[] | undefined {
+  const config = properties?.['OpenZFSConfiguration'];
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) return undefined;
+  const options = (config as Record<string, unknown>)['Options'];
+  if (!Array.isArray(options)) return undefined;
+  const declared = options.filter((o): o is string => typeof o === 'string' && o.trim() !== '');
+  return declared.length > 0 ? declared : undefined;
+}
+
+/**
+ * `AWS::FSx::Volume` `OpenZFSConfiguration.Options` (go-to-k/cdkd#8241; the
+ * file-system sibling is #5431): `DELETE_CHILD_VOLUMES_AND_SNAPSHOTS` makes
+ * `DeleteVolume` delete the volume's child volumes, snapshots and clones,
+ * without which FSx refuses a volume that has any. The Cloud Control
+ * identifier is the volume id; the volume is gone once `DescribeVolumes`
+ * answers `VolumeNotFound` (or lists nothing).
+ */
+export const fsxOpenZfsVolumeDeleteOptions: DirectDelete = {
+  applies: (properties) => declaredOpenZfsVolumeOptions(properties) !== undefined,
+  run: async ({ region, physicalId, properties, logger }) => {
+    const options = declaredOpenZfsVolumeOptions(properties)!;
+    const { FSxClient, DeleteVolumeCommand, DescribeVolumesCommand } =
+      await import('@aws-sdk/client-fsx');
+    const client = new FSxClient({ ...ambientClientDefaults(), region });
+    try {
+      await deleteThenWaitGone({
+        what: `FSx volume ${physicalId}`,
+        resourceType: 'AWS::FSx::Volume',
+        logger,
+        remove: () =>
+          client.send(
+            new DeleteVolumeCommand({
+              VolumeId: physicalId,
+              OpenZFSConfiguration: {
+                Options: options as DeleteOpenZFSVolumeOption[],
+              },
+            })
+          ),
+        status: () =>
+          statusOrGone(async () => {
+            const response = await client.send(
+              new DescribeVolumesCommand({ VolumeIds: [physicalId] })
+            );
+            const volume = response.Volumes?.[0];
+            return volume === undefined ? undefined : { status: volume.Lifecycle };
+          }, ['VolumeNotFound']),
       });
     } finally {
       client.destroy();

@@ -243,7 +243,7 @@ through.
 | Check | What an addition did |
 | --- | --- |
 | `property-coverage` | AWS re-added a property a provider had written off with a `bogusTolerated` rationale, so the rationale is now false |
-| `audit:sdk-attr-coverage:check` | A new read-only `*Arn` / `*ARN` / `*Url` / `*URL` on a type that had none, which a cross-resource `Fn::GetAtt` cannot resolve |
+| `audit:sdk-attr-coverage:check` | A new read-only `*Arn` / `*ARN` / `*Url` / `*URL` on a type that had none, which a cross-resource `Fn::GetAtt` cannot resolve; or a `primaryIdentifier` member the GetAtt physical-id fallback would serve without a verdict (#8241) |
 | `audit:enrichment-coverage:check` | A new computed attribute on a Cloud-Control type that nothing populates on read |
 | `audit:stateful-candidates:check` | A type with a create-only property has no stateful verdict: add it to `STATEFUL_TYPES` or `NOT_GUARDED`, never to the shrink-only baseline (#8241) |
 | `fixture-consumer-tests` | A unit test asserting something about a specific type's schema no longer matches the capture |
