@@ -50,11 +50,13 @@ export const LETTER_FIRST_DESCRIPTION =
  *
  * - `suffix`: named `*Name` / `*Identifier` / `*Id` but typed through a `$ref` to a string
  *   definition, or as `type: ["string"]`.
- * - `primaryIdentifier`: an optional, writable member of the primary identifier: the handler
- *   must fill it when the template leaves it out, whatever it is called.
+ * - `primaryIdentifier`: an optional, writable member of the primary identifier, at any depth:
+ *   the handler must fill it when the template leaves it out, whatever it is called.
  * - `description`: its description says the value is generated when left out
- *   ({@link GENERATED_NAME_DESCRIPTION}); the only signal that reaches a nested member, whose
- *   `property` is its path (`ReplicationConfiguration/Rules/* /Id`, without the space).
+ *   ({@link GENERATED_NAME_DESCRIPTION}).
+ *
+ * A nested row (`primaryIdentifier` or `description`) has its path as its `property`
+ * (`ReplicationConfiguration/Rules/* /Id`, without the space).
  */
 export type OptionalNameSignal = 'suffix' | 'primaryIdentifier' | 'description';
 
@@ -138,8 +140,8 @@ const isStringType = (t: unknown): boolean =>
  * (go-to-k/cdkd#8241) every other optional writable string a handler may generate, with its
  * {@link OptionalNameSignal}, then the nested ones (described, or primary-identifier members).
  *
- * Fail closed: a suffix-named or primary-identifier property whose `$ref` does not resolve is
- * kept as a row (its type unknown), never dropped. Nested walks stop only at a definition already
+ * Fail closed: a suffix-named, primary-identifier or described property whose `$ref` does not
+ * resolve is kept as a row (its type unknown), never dropped. Nested walks stop only at a definition already
  * on the current path (a cycle adds no new member).
  */
 export function extractOptionalNames(schemaJson: string): OptionalNameRow[] {
@@ -212,7 +214,7 @@ export function extractOptionalNames(schemaJson: string): OptionalNameRow[] {
       ? 'suffix'
       : primaryIdentifier.has(pointer)
         ? 'primaryIdentifier'
-        : resolved !== undefined && describesGeneration(prop, resolved)
+        : describesGeneration(prop, resolved ?? prop)
           ? 'description'
           : undefined;
     if (resolved === undefined) {
@@ -252,9 +254,13 @@ export function extractOptionalNames(schemaJson: string): OptionalNameRow[] {
       const resolved = resolveRef(child, schema);
       const isPid = primaryIdentifier.has(childPointer);
       if (resolved === undefined) {
-        if (isPid && !nestedRequired.has(member)) {
-          nested.push(row(`${path}/${member}`, child, child, 'primaryIdentifier'));
-        }
+        if (nestedRequired.has(member)) continue;
+        const signal: OptionalNameSignal | undefined = isPid
+          ? 'primaryIdentifier'
+          : describesGeneration(child, child)
+            ? 'description'
+            : undefined;
+        if (signal !== undefined) nested.push(row(`${path}/${member}`, child, child, signal));
         continue;
       }
       if (isStringType(resolved.type)) {

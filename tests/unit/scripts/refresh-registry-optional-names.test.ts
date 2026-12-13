@@ -149,6 +149,7 @@ describe('extractOptionalNames: rows outside the name suffix (#8241)', () => {
           LoopName: { $ref: '#/definitions/A' },
           CountId: { type: 'integer' },
           Other: { $ref: 'other.json#/Thing' },
+          Described: { $ref: 'other.json#/Thing', description: 'If omitted, the service generates one.' },
         },
         definitions: { A: { $ref: '#/definitions/A' } },
       })
@@ -156,6 +157,7 @@ describe('extractOptionalNames: rows outside the name suffix (#8241)', () => {
     expect(rows).toEqual([
       { property: 'RemoteName', signal: 'suffix' },
       { property: 'LoopName', signal: 'suffix' },
+      { property: 'Described', signal: 'description' },
     ]);
   });
 
