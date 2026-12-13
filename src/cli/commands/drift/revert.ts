@@ -44,6 +44,7 @@ import {
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
+import { type UnsetKeyRevert, unsetKeyRevertSplit } from './revert-unset-keys.js';
 import {
   type RevertRedetect,
   type RevertedResource,
@@ -233,7 +234,37 @@ export async function runRevert(
     )
   );
 
-  printRevertPlan(reports, out, lockRecovery, writeOnlyResend, writeOnlyUnknown, createOnlyDrift);
+  // go-to-k/cdkd#8224: the drifted keys of Cloud Control routed outcomes that
+  // were unset at capture; one with no measured reset on removal refuses the
+  // resource, in the plan and before any update. No AWS call.
+  const unsetKeys = new Map<DriftedOutcome, UnsetKeyRevert>();
+  for (const report of reports) {
+    for (const o of report.outcomes) {
+      if (o.kind !== 'drifted' || writeOnlyUnknown.has(o) || createOnlyDrift.has(o)) continue;
+      const record = report.state.resources[o.logicalId];
+      if (!record || record.observedBaselineRefused === true) continue;
+      const { provisionedBy } = regionScope(report.region).registry.getProviderFor({
+        resourceType: o.resourceType,
+        provisionedBy: record.provisionedBy,
+      });
+      if (provisionedBy !== 'cc-api') continue;
+      const split = unsetKeyRevertSplit(o.resourceType, record, o.changes, o.awsProperties);
+      if (split.reset.length > 0 || split.refused.length > 0) unsetKeys.set(o, split);
+    }
+  }
+  const unsetKeyRefused = new Set(
+    [...unsetKeys].filter(([, split]) => split.refused.length > 0).map(([o]) => o)
+  );
+
+  printRevertPlan(
+    reports,
+    out,
+    lockRecovery,
+    writeOnlyResend,
+    writeOnlyUnknown,
+    createOnlyDrift,
+    unsetKeys
+  );
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -358,7 +389,10 @@ export async function runRevert(
             // A resource refused for its failed write-only lookup is sent
             // nothing, so its attestation stays (#7240).
             driftedOutcomes
-              .filter((o) => !writeOnlyUnknown.has(o) && !createOnlyDrift.has(o))
+              .filter(
+                (o) =>
+                  !writeOnlyUnknown.has(o) && !createOnlyDrift.has(o) && !unsetKeyRefused.has(o)
+              )
               .map((o) => o.logicalId),
             stateBackend
           );
@@ -399,6 +433,7 @@ export async function runRevert(
                   writeOnlyResend: writeOnlyResend.get(outcome) ?? [],
                   writeOnlyLookupFailed: writeOnlyUnknown.has(outcome),
                   createOnlyDrift: createOnlyDrift.get(outcome) ?? [],
+                  unsetKeys: unsetKeys.get(outcome),
                 });
               }
             )
@@ -811,4 +846,10 @@ export interface RevertDriftedOutcomeArgs {
    * resource is refused before `provider.update`, as the plan said.
    */
   createOnlyDrift: readonly string[];
+  /**
+   * The drifted keys that were unset at capture (go-to-k/cdkd#8224): a
+   * `refused` one refuses the resource before `provider.update`, as the plan
+   * said; `reset` ones are sent absent. Absent when there are none.
+   */
+  unsetKeys: UnsetKeyRevert | undefined;
 }

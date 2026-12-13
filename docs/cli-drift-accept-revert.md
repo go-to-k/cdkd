@@ -211,6 +211,23 @@ the whole resource when it cannot tell which live value belongs at the masked
 position. The cases are in
 [cdkd drift: secrets and redacted values](cli-drift-secrets.md#redacted-noecho-baselines).
 
+### A property that was not set at deploy time
+
+On a resource cdkd manages through Cloud Control, drift also reports a property
+your template does not declare that was not set when cdkd recorded the
+resource and is set in AWS now
+([cdkd drift](cli-drift.md#what-drift-compares)). Reverting it means unsetting
+it, and Cloud Control can unset a property only by removing it, which some
+types ignore. So:
+
+- When the type's removal of that property was measured to clear it, the
+  revert removes it.
+- Otherwise the revert refuses the whole resource before any update, marks it
+  `⊘ ... NOT reverted` in the plan, names the property and reports it
+  `update-not-supported`; the run exits 2. Declare the value you want in your
+  template and deploy, or keep the live value with `cdkd drift --accept`.
+  Other resources in the run are still reverted.
+
 ### A revert never replaces a resource
 
 When a provider could reach the recorded values only by deleting the resource

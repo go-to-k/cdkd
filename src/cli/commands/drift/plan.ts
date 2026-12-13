@@ -15,6 +15,7 @@ import { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } from './reve
 import { deepEqualUnordered } from './revert-payload.js';
 import { writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
+import { type UnsetKeyRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import {
   isUndeclaredGrantScalarKey,
@@ -368,7 +369,12 @@ export function printRevertPlan(
    * (go-to-k/cdkd#7989): `runRevert` refuses them, so the plan announces no
    * update for them.
    */
-  createOnlyDrift?: ReadonlyMap<DriftedOutcome, readonly string[]>
+  createOnlyDrift?: ReadonlyMap<DriftedOutcome, readonly string[]>,
+  /**
+   * Drifted outcomes with keys unset at capture (go-to-k/cdkd#8224): one with
+   * a `refused` key is refused by `runRevert`, so the plan announces no update.
+   */
+  unsetKeys?: ReadonlyMap<DriftedOutcome, UnsetKeyRevert>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -418,6 +424,15 @@ export function printRevertPlan(
         // The suggestion, not the message: the message repeats the logical id
         // and type unsanitized, which `reportResource` already printed.
         out.write(`  ⊘ ${reportResource(o)}: NOT reverted — ${refusal.suggestion ?? ''}\n`);
+        continue;
+      }
+      const unsetRefused = unsetKeys?.get(o)?.refused ?? [];
+      if (unsetRefused.length > 0) {
+        out.write(
+          `  ⊘ ${reportResource(o)}: NOT reverted — ` +
+            safeMsg`${unsetKeyRevertRefusal(unsetRefused)}` +
+            `\n`
+        );
         continue;
       }
       const word = o.changes.length === 1 ? 'property path' : 'property paths';

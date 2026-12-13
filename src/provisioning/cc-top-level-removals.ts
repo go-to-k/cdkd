@@ -59,7 +59,9 @@
  * revert toward a record lacking a `refuse-cfn-fails` property keeps the
  * value AWS holds and records it instead (go-to-k/cdkd#8039,
  * `deployment/rollback-executor/replay-cc-removal-keep.ts`).
- * `cdkd drift --revert` never removes a top-level key: its desired side is
+ * `cdkd drift --revert` removes a top-level key only where a `reset` row here
+ * covers a key the record proves was unset (go-to-k/cdkd#8224,
+ * `cli/commands/drift/revert-unset-keys.ts`); otherwise its desired side is
  * the AWS readback overlaid with the record.
  */
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';

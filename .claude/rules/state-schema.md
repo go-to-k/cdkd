@@ -51,6 +51,7 @@ interface ResourceState {
   properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or silently dropped property is absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
+  ccUnsetKeysAtCapture?: string[]; // no bump: snapshot keys a CC read lacked, undeclared; drift compares (#8224)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
@@ -133,7 +134,7 @@ The `imports` sibling for `Fn::GetStackOutput`: one entry per successful **same-
 
 `cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused. AUTHORITY: the field's JSDoc in `src/types/state.ts`.
 
-`observedBaselineRefusalReason` (no bump, #3462) never appears without the marker. `'unverifiable-parameter'`: the resource depends on a parameter not provably deployed at the `Default` both `cdkd import` and `cdkd deploy` bind, so the in-place UPDATE rebuild in `updateInPlace` carries both and takes NO readback. Only a replacement / CREATE clears them, a re-import that HAD a deployed-parameter source ARM 4 did not name, or `state refresh-observed --accept-refused` judged against `--template` (#3466); `buildStackState` carries both across a re-import on an unchanged physical id. Other arms record `'incomplete-resolution'`. ABSENT (older binary, #3468) is read FAIL CLOSED via `resourcesNamingDeclaredParameter` (`src/analyzer/parameter-dependence.ts`, "yes" on an unreadable template): `stampReasonlessParameterRefusals` stamps it at deploy start, before any readback, `buildStackState` carries it; a definition naming no declared parameter clears on UPDATE. "Is a baseline refused?" tests the marker alone; the pair via `hasUnverifiableParameterRefusal`, a template-less REMEDY through `refusedBaselineRemedy` (#3465).
+`observedBaselineRefusalReason` (no bump, #3462) never appears without the marker. `'unverifiable-parameter'`: the resource reads a parameter not provably deployed at the `Default` import and deploy bind, so `updateInPlace`'s rebuild carries both, NO readback. Only a replacement / CREATE clears them, a re-import that HAD a deployed-parameter source ARM 4 did not name, or `state refresh-observed --accept-refused` judged against `--template` (#3466); `buildStackState` carries both across a re-import on an unchanged physical id. Other arms record `'incomplete-resolution'`. ABSENT (older binary, #3468) is read FAIL CLOSED via `resourcesNamingDeclaredParameter` (`src/analyzer/parameter-dependence.ts`, "yes" on an unreadable template): `stampReasonlessParameterRefusals` stamps it at deploy start, before any readback, `buildStackState` carries it; a definition naming no declared parameter clears on UPDATE. "Is a baseline refused?" tests the marker alone; the pair via `hasUnverifiableParameterRefusal`, a template-less REMEDY through `refusedBaselineRemedy` (#3465).
 
 ## `noEchoLeaves` / `noEchoAttributeNames` (v11+)
 
@@ -145,7 +146,7 @@ Per `{{resolve:` token: region, version ids (never a value), READ-route `readVer
 
 ## `unsettledProperties` (v14+, #5380)
 
-Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written by the deploy's failure path from `UpdateContext.markUnsettled` marks (`execute.ts`), unioned, and by every writer of a successful update's result from its `leftUnsettled` (`withLeftUnsettled`: Cloud Control names sent but read back unapplied, which may still land, #8098); a Cloud Control update re-sends each name and confirms it against AWS over a window longer than the lag (`late-apply-settle.ts`), and the rollback plan never skips a record naming one as already reverted. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`) and hands it as `UpdateContext.unsettledProperties`; the update's rebuilt record clears it (keeping its own `leftUnsettled`), as do `recordAfterRollbackUpdate` (whose two rollback callers pass the names as `unsettledProperties`) and `drift --accept` / `--revert`, which keep a name `ResourceProvider.unsettledInTransition` reports still changing. Spreading writers carry it.
+Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = none). Written by the deploy's failure path from `UpdateContext.markUnsettled` marks (`execute.ts`), unioned, and by every writer of a successful update's result from its `leftUnsettled` (`withLeftUnsettled`: CC names read back unapplied, may still land, #8098); a Cloud Control update re-sends each name and confirms it against AWS over a window longer than the lag (`late-apply-settle.ts`), and rollback never skips such a record as reverted. The next deploy forces each name changed (diff, both no-change skips, `changedProperties`) and hands it as `UpdateContext.unsettledProperties`; the update's rebuilt record clears it (keeping its own `leftUnsettled`), as do `recordAfterRollbackUpdate` (whose two rollback callers pass the names as `unsettledProperties`) and `drift --accept` / `--revert`, which keep a name `ResourceProvider.unsettledInTransition` reports still changing. Spreaders carry it.
 
 ## `unsettledItems` (v15+, #5498)
 
@@ -153,7 +154,7 @@ Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredSh
 
 ## `observedProperties` (v3+)
 
-Set per create / update by a fire-and-forget `readCurrentState`, drained by the final save; import sets it. Drift reads it (else `properties`).
+Set per create / update by a fire-and-forget `readCurrentState`, drained at the final save; import too. Drift reads it (else `properties`).
 
 ## Rollback journal (NOT part of the state schema)
 
