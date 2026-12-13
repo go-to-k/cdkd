@@ -207,7 +207,13 @@ export function readCcRoutedTypes(
   return ccRoutedTypes(coverage, Object.keys(captured), sdkTypesWithCcRoute(coverageByType));
 }
 
-/** The SDK-provider types whose resources can auto-route through Cloud Control. */
+/**
+ * The SDK-provider types whose resources can auto-route through Cloud Control.
+ * A `disableCcApiFallback` provider's type is left out on purpose although a
+ * record already marked `provisionedBy: 'cc-api'` stays on Cloud Control: its
+ * one type with write-only keys is `AWS::CloudFormation::Stack`, which the
+ * nested-stack provider never sends there.
+ */
 export function sdkTypesWithCcRoute(
   coverage: ReadonlyMap<string, { readonly ccRouteUnavailable: boolean }>
 ): string[] {

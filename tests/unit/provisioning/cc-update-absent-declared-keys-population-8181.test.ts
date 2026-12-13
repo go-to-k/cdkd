@@ -6,8 +6,9 @@
  * REQUIRED property its schema declares (`TOP_LEVEL_REQUIRED`) — the keys a
  * model validation `required key [K] not found` can name when the read model
  * omits them. Top level only, as the resender is: it re-sends a key only for
- * a `#:` (root) refusal, never a `#/A:` member one. Each row goes through the resender with Cloud Control's refusal text,
- * a live model lacking the key, and the key declared unchanged:
+ * a `#:` (root) refusal, never a `#/A:` member one. Each row goes through the
+ * resender with Cloud Control's refusal text, a live model lacking the key,
+ * and the key declared unchanged:
  *
  * - re-sent ONCE with `add /K <declared>` unless the committed snapshots put
  *   the key at or above a create-only / read-only path or mark it write-only;

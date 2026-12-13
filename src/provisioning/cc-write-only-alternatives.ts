@@ -62,6 +62,10 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
   ['AWS::Config::OrganizationConformancePack', [['TemplateBody', 'TemplateS3Uri']]],
   ['AWS::Route53GlobalResolver::FirewallDomainList', [['DomainFileUrl', 'Domains']]],
   ['AWS::Route53Resolver::FirewallDomainList', [['DomainFileUrl', 'Domains']]],
+  // "To generate a random password, use `GenerateSecretString` instead" (the
+  // `SecretString` description); both write-only, so the read model holds
+  // neither (go-to-k/cdkd#8241).
+  ['AWS::SecretsManager::Secret', [['GenerateSecretString', 'SecretString']]],
   [
     'AWS::StepFunctions::StateMachine',
     [['Definition', 'DefinitionS3Location', 'DefinitionString']],
