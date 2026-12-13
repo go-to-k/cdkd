@@ -383,6 +383,32 @@ describe('overlayDeployedProperties', () => {
     expect(out[1]).toBe(entries[1]);
   });
 
+  // go-to-k/cdkd#8212: which rows a migration records as CloudFormation
+  // deployed them, so the import does not reconcile them with AWS.
+  it('recordsDeployed: overlaid and unchanged rows, never a row whose unchanged text reads a mapping defined differently', () => {
+    const { log } = logger();
+    const synth = tpl(
+      {
+        Same: { Type: 'AWS::SNS::Topic', Properties: { TopicName: 't' } },
+        Changed: { Type: 'AWS::SNS::Topic', Properties: { TopicName: 'new' } },
+        Mapped: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::FindInMap': ['M', 'a', 'b'] } } },
+        Added: { Type: 'AWS::SNS::Topic', Properties: {} },
+      },
+      { Mappings: { M: { a: { b: 'NEW' } } } }
+    );
+    const deployed = tpl(
+      {
+        Same: { Type: 'AWS::SNS::Topic', Properties: { TopicName: 't' } },
+        Changed: { Type: 'AWS::SNS::Topic', Properties: { TopicName: 'old' } },
+        Mapped: { Type: 'AWS::SNS::Topic', Properties: { TopicName: { 'Fn::FindInMap': ['M', 'a', 'b'] } } },
+      },
+      { Mappings: { M: { a: { b: 'OLD' } } } }
+    );
+    const result = overlayDeployedProperties(synth, deployed, log, 'S');
+    expect([...result.recordsDeployed].sort()).toEqual(['Changed', 'Same']);
+    expect([...result.overlaid]).toEqual(['Changed']);
+  });
+
   it('writes a `__proto__` logical id as an OWN key, never as the prototype', () => {
     const synth = tpl(JSON.parse('{"__proto__": {"Type": "AWS::SNS::Topic", "Properties": {"A": 1}}}'));
     const deployed = tpl(JSON.parse('{"__proto__": {"Type": "AWS::SNS::Topic", "Properties": {"A": 2}}}'));

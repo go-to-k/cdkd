@@ -310,7 +310,9 @@ export function reportImportedPendingChanges(
       const keys = notCompared.map((u) => u.key).join(', ');
       logger.warn(
         safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel}: ${keys} ` +
-          `hold a secret, so 'cdkd import' did not compare them with AWS. If AWS holds another ` +
+          (notCompared.length === 1
+            ? `holds a secret, so 'cdkd import' did not compare it with AWS. If AWS holds another `
+            : `hold a secret, so 'cdkd import' did not compare them with AWS. If AWS holds another `) +
           `value there, 'cdkd diff' does not show it and 'cdkd deploy' will not apply it.`
       );
     }

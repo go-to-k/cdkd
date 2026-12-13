@@ -906,8 +906,23 @@ export function overlayDeployedProperties(
     const synthProperties = resource.Properties ?? {};
     const deployedProperties = deployed.Properties ?? {};
     if (isDeepStrictEqual(synthProperties, deployedProperties)) {
-      // The synthesized properties ARE what CloudFormation deployed.
-      unchanged.push(logicalId);
+      // The synthesized properties ARE what CloudFormation deployed, unless a
+      // value they read (a mapping, a condition) is defined differently now:
+      // then the resolved record is the template's, which CloudFormation never
+      // applied (go-to-k/cdkd#8212), and it is compared with AWS instead.
+      if (
+        deployed.Type === resource.Type &&
+        deployedPropertiesBlocker(
+          deployedProperties,
+          synthProperties,
+          synthTemplate,
+          deployedTemplate,
+          adoptedDeployedOnly,
+          noEchoSources
+        ) === undefined
+      ) {
+        unchanged.push(logicalId);
+      }
       continue;
     }
     const blocker =

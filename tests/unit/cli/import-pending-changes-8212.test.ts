@@ -316,7 +316,7 @@ describe('cdkd import records AWS value for a property the template changes (#82
       Password: '{{resolve:secretsmanager:s:SecretString:p}}',
       Port: 1,
     });
-    expect(log.text()).toContain("Password hold a secret, so 'cdkd import' did not compare them");
+    expect(log.text()).toContain("Password holds a secret, so 'cdkd import' did not compare it");
     expect(log.text()).not.toContain('differs from the template');
     expect(log.text()).not.toContain('live-plaintext');
   });
