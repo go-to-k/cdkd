@@ -62,27 +62,18 @@ export function auditResolvedAssetReferences(
  * CloudFormation handles this internally; cdkd retries with exponential backoff.
  */
 /**
- * Extract ALL dependencies for a resource from the template.
- *
- * Uses TemplateParser.extractDependencies() to capture Ref, Fn::GetAtt,
- * and DependsOn dependencies. This ensures the state contains complete
- * dependency information for correct deletion ordering (not just DependsOn).
- *
- * Template Parameter names are filtered out (issue #1032): a `Ref` to a
- * CFn Parameter is not a provisioning-order edge, and the destroy-side
- * graph build (which reconstructs a pseudo-template from state with no
- * `Parameters` section) would warn `depends on <Param>, but <Param> not
- * found in template` for every parameter-referencing resource.
+ * Record the effective template's resource dependencies independently
+ * of scheduling optimizations and implicit edges in the deploy DAG.
  */
 export function extractAllDependencies(
   template: CloudFormationTemplate | undefined,
   logicalId: string
 ): string[] | undefined {
-  const resource = template?.Resources?.[logicalId];
-  if (!resource) return undefined;
+  if (!template?.Resources) return undefined;
   const parser = new TemplateParser();
-  const parameterNames = new Set(Object.keys(template?.Parameters ?? {}));
-  const deps = [...parser.extractDependencies(resource)].filter((dep) => !parameterNames.has(dep));
+  const resource = parser.getResource(template, logicalId);
+  if (!resource) return undefined;
+  const deps = parser.resourceDependencies(template, resource);
   return deps.length > 0 ? deps : undefined;
 }
 

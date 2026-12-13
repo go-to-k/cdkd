@@ -63,7 +63,11 @@
         "Name": "/cdkd-raw-cfn-cond/env",
         "Type": "String",
         "Value": {
-          "Fn::Sub": "${Env}:${WorkQueue.QueueName}:${AWS::StackName}"
+          "Fn::If": [
+            "IsProd",
+            { "Ref": "ProdOnlyParam" },
+            { "Fn::Sub": "${Env}:${WorkQueue.QueueName}:${AWS::StackName}" }
+          ]
         }
       }
     }

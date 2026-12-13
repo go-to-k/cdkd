@@ -417,11 +417,6 @@ export function buildStackState(
 ): StackState {
   const resources: Record<string, ResourceState> =
     selectiveMode && existingState ? { ...existingState.resources } : {};
-  // Template Parameter names are not provisioning-order edges — filter them
-  // from the persisted dependencies (issue #1032), mirroring the deploy
-  // engine's extractAllDependencies. Without this, destroy's state-derived
-  // graph build warns `depends on <Param>, but <Param> not found in template`.
-  const parameterNames = new Set(Object.keys(template.Parameters ?? {}));
   // Issue #3468: computed at most once, and only when a prior record carries a
   // reason-less marker.
   let namesParameter: ParameterNamingVerdict | undefined;
@@ -430,9 +425,7 @@ export function buildStackState(
     if (row.outcome !== 'imported' || !row.physicalId) continue;
     const tmplResource = template.Resources[row.logicalId];
     if (!tmplResource) continue;
-    const deps = [...templateParser.extractDependencies(tmplResource)].filter(
-      (dep) => !parameterNames.has(dep)
-    );
+    const deps = templateParser.resourceDependencies(template, tmplResource);
     // Attribute carry-over: a re-imported row REPLACES the whole
     // ResourceState, so a resource that already had a populated attribute
     // map (from a prior `cdkd deploy` or import) would have it wiped when

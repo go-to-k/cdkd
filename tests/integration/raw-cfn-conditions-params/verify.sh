@@ -123,6 +123,13 @@ if grep -q "Failed to resolve output" "${DEPLOY_LOG}"; then
 fi
 echo "    OK: no condition-false output warn (#1028)"
 
+# The value check below proves the attribute was actually resolved. A missing
+# target warning for either the attribute or the pruned parameter is spurious.
+if grep -E 'WorkQueue\.QueueName|ProdOnlyParam' "${DEPLOY_LOG}" | grep -E 'not found|depends on|Ref WorkQueue\.QueueName'; then
+  echo "FAIL: deploy reported a missing reference (#8225, #8226)" >&2
+  exit 1
+fi
+
 QURL="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text)"
 RETENTION_P1="$(aws sqs get-queue-attributes --queue-url "${QURL}" \
   --attribute-names MessageRetentionPeriod --region "${REGION}" \
@@ -205,9 +212,17 @@ fi
 echo "    OK: post-update no-op diff is clean"
 
 # --- Phase 5: destroy ----------------------------------------------------
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
+  .resources.EnvParam.dependencies == ["WorkQueue"] and
+  (.resources | has("ProdOnlyParam") | not)
+' >/dev/null || { echo "FAIL: unexpected resource dependencies (#8226)" >&2; exit 1; }
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DEPLOY_LOG}"
+if grep -q 'ProdOnlyParam' "${DEPLOY_LOG}"; then
+  echo "FAIL: destroy still references a condition-false parameter (#8226)" >&2
+  exit 1
+fi
 
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 assert_gone "parameter ${ENV_PARAM} still exists after destroy" aws ssm get-parameter --name "${ENV_PARAM}" --region "${REGION}"

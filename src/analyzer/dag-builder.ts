@@ -94,7 +94,10 @@ export class DagBuilder {
    * - Nodes = resource logical IDs
    * - Edges = dependencies (A -> B means B depends on A)
    */
-  buildGraph(template: CloudFormationTemplate): GraphType {
+  buildGraph(
+    template: CloudFormationTemplate,
+    declaredResources?: CloudFormationTemplate['Resources']
+  ): GraphType {
     const graph = new Graph({ directed: true });
 
     this.logger.debug('Building dependency graph...');
@@ -171,6 +174,10 @@ export class DagBuilder {
           graph.setEdge(depId, logicalId); // depId -> logicalId (logicalId depends on depId)
           edgeCount++;
           this.logger.debug(`Added edge from ${displayIdent(depId)} to ${displayIdent(logicalId)}`);
+        } else if (declaredResources && Object.hasOwn(declaredResources, depId)) {
+          // Declared before condition pruning. An inactive Fn::If arm can
+          // still name it, but there is no edge or missing target to report.
+          continue;
         } else if (parameterNames.has(depId)) {
           // `Ref` to a template Parameter, not a resource — no graph edge and
           // no warning. (Common in nested-stack children whose Parameters are

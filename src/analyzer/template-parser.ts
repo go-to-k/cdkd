@@ -71,6 +71,16 @@ export class TemplateParser {
   }
 
   /**
+   * The reference walk sees parameters and both arms of Fn::If. Only
+   * resources in the supplied template can be ordering targets (#1032, #8226).
+   */
+  resourceDependencies(template: CloudFormationTemplate, resource: TemplateResource): string[] {
+    return [...this.extractDependencies(resource)].filter((id) =>
+      Object.hasOwn(template.Resources, id)
+    );
+  }
+
+  /**
    * Extract resource references (Ref / Fn::GetAtt / Fn::Sub / Fn::Join /
    * Fn::Select / Fn::Split) from an arbitrary template value.
    *
