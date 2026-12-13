@@ -122,15 +122,16 @@ export const MEASURED_STATEFUL_NAME_KEYS: Readonly<Record<string, MeasuredNameKe
       "2026-12-12 us-east-1: AlreadyExists \"Resource of type 'Bucket' with identifier '<name>' " +
       'already exists."; the pattern refuses upper case',
   },
-  // go-to-k/cdkd#8246: the name spaces below span the region — a second create
-  // in another AvailabilityZone, or of a snapshot of another source, collided
-  // too — so no create-only parent is kept as a scope.
+  // go-to-k/cdkd#8246: each identifier below is the name alone, so the name
+  // space spans the region and no create-only parent is kept as a scope; a
+  // second create in another AvailabilityZone (disk, database) or of a
+  // snapshot of another source collided too.
   'AWS::Lightsail::Database': {
     property: 'RelationalDatabaseName',
     evidence:
       "2026-12-14 us-east-1: AlreadyExists \"Resource of type 'RelationalDatabase' with " +
-      "identifier '<name>' already exists.\"; a case-only variant created a second database " +
-      '(case-sensitive)',
+      "identifier '<name>' already exists.\" (in another AvailabilityZone too); a case-only " +
+      'variant created a second database (case-sensitive)',
   },
   'AWS::Lightsail::DatabaseSnapshot': {
     property: 'RelationalDatabaseSnapshotName',
