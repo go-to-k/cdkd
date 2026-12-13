@@ -531,7 +531,6 @@ They yield no candidate (`SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA`).
 | `AWS::NimbleStudio::LaunchProfile` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::NimbleStudio::StreamingImage` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::NimbleStudio::StudioComponent` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
-| `AWS::ODB::AutonomousDatabase` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::ODB::AutonomousDatabaseBackup` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::App` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::ElasticLoadBalancerAttachment` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
