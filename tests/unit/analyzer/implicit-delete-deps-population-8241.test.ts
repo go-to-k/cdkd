@@ -3,25 +3,30 @@
  * (`IMPLICIT_DELETE_DEPENDENCIES`) held to a population read from
  * `@aws-cdk/aws-service-spec`, not to the pairs someone happened to hit.
  *
- * A dependent X can keep Y from being deleted only if it holds Y, so a
- * CANDIDATE pair (X, Y) — "X deleted before Y" — is one where a top-level
- * property of X names Y: a `relationshipRefs` entry for Y at any depth of its
- * value, or, within Y's service, a property spelled
+ * A delete order between X and Y matters only if one holds the other, in
+ * either direction: Y's delete refuses while X holds it, or X's delete needs
+ * Y to still exist (Lambda removes a VPC mapping's interfaces only while
+ * their role exists, #7936). So a CANDIDATE pair (X, Y), "X deleted before
+ * Y", is one where a top-level property of X names Y: a `relationshipRefs`
+ * entry for Y at any depth of its value, or, within Y's service, a property or nested member spelled
  * `<Y>` / `<Y>s` / `<Y>Id` / `<Y>Name` / `<Y>Arn` (and plurals), or Y's one
  * primary identifier (X never Y: a type pair cannot order a type against
  * itself). Written as `Ref` / `Fn::GetAtt`, the reference is a
  * recorded dependency and already orders X first; written as a literal name or
  * ARN (an L1 construct's input prop read back as a string), only this table
- * orders it.
+ * or a per-resource edge kind (`IMPLICIT_DELETE_EDGE_KINDS`) orders it. A
+ * fix for a pair X names is a per-resource edge kind, never a type pair
+ * (#7888: a pair over a type any resource can depend on contradicts the
+ * recorded graph).
  *
  * Every candidate carries a verdict: a table edge, a reviewed reason
  * ({@link reviewedVerdict}), or a line of {@link BASELINE_FILE}, which only
  * shrinks. The inputs are the spec and code only, never a daily-refreshed
  * capture (a type's provisionability), so only a spec bump or a code change
- * moves the population. Classifying one takes a probe
- * (delete Y while X still holds it by a literal; does the refusal outlast the
- * dependent-release retry budget while X's own delete completes?) or an API
- * reference saying Y's delete does not refuse. A spec bump that adds a
+ * moves the population. Classifying one takes a probe (delete Y while X still
+ * holds it by a literal: does the refusal outlast the dependent-release retry
+ * budget while X's own delete completes, and does X's delete still complete
+ * with Y gone?) or an API reference answering both. A spec bump that adds a
  * candidate fails here until someone classifies it.
  *
  * A table edge outside the population (an association the service keeps that
@@ -34,12 +39,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
-import { IMPLICIT_DELETE_DEPENDENCIES } from '../../../src/analyzer/implicit-delete-deps.js';
+import {
+  IMPLICIT_DELETE_DEPENDENCIES,
+  IMPLICIT_DELETE_EDGE_KINDS,
+} from '../../../src/analyzer/implicit-delete-deps.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/implicit-delete-deps-unreviewed-baseline.txt';
-const BASELINE_CEILING = 1639;
+const BASELINE_CEILING = 2367;
 
 interface SpecProperty {
   readonly relationshipRefs?: ReadonlyArray<{ readonly cloudFormationType: string }>;
@@ -99,18 +107,39 @@ function referencedTypes(prop: SpecProperty): Set<string> {
 }
 
 /** Whether a top-level property of `dependent` names `held`. */
+/** A top-level property's name and every member name at any depth of its value. */
+function memberNames(key: string, prop: SpecProperty): Set<string> {
+  const out = new Set<string>([key]);
+  const leaf = (t: SpecType, seen: ReadonlySet<string>): void => {
+    if ('element' in t) leaf(t.element, seen);
+    else if ('types' in t) t.types.forEach((u) => leaf(u, seen));
+    else if ('reference' in t && !seen.has(t.reference.$ref)) {
+      const next = new Set([...seen, t.reference.$ref]);
+      for (const [name, member] of Object.entries(
+        SPEC.get('typeDefinition', t.reference.$ref).properties
+      )) {
+        out.add(name);
+        leaf(member.type, next);
+      }
+    }
+  };
+  leaf(prop.type, new Set());
+  return out;
+}
+
 function names(dependent: SpecResource, held: SpecResource): boolean {
   const y = held.cloudFormationType;
   const s = shortName(y);
   const ids = held.primaryIdentifier ?? [];
+  const spells = (key: string): boolean =>
+    (key.startsWith(s) && REFERENCE_SUFFIX.test(key.slice(s.length))) ||
+    key === `${s}s` ||
+    (ids.length === 1 && ids[0] === key && !GENERIC.has(key));
   return Object.entries(dependent.properties).some(([key, prop]) => {
     if (referencedTypes(prop).has(y)) return true;
     if (service(y) !== service(dependent.cloudFormationType)) return false;
-    return (
-      (key.startsWith(s) && REFERENCE_SUFFIX.test(key.slice(s.length))) ||
-      key === `${s}s` ||
-      (ids.length === 1 && ids[0] === key && !GENERIC.has(key))
-    );
+    // A nested member counts too: AppFlow's `SourceFlowConfig.ConnectorProfileName`.
+    return [...memberNames(key, prop)].some(spells);
   });
 }
 
@@ -157,92 +186,32 @@ const HIDDEN_ASSOCIATIONS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Held types whose delete refuses for no holder outside the listed
- * exceptions (each API reference): every candidate `X <type>` is classified
- * by it. An exception is a candidate that needs its own verdict.
+ * Candidates a per-resource edge kind already orders, by the kind's name in
+ * `IMPLICIT_DELETE_EDGE_KINDS`. Only the pairs the kind reads: a composite
+ * alarm's `AlarmRule` names metric and composite alarms, not a log alarm.
  */
-const HELD_DELETE_NEVER_REFUSED: Readonly<
-  Record<string, { readonly reason: string; readonly except: readonly string[] }>
-> = {
-  'AWS::IAM::Role': {
-    reason:
-      'IAM DeleteRole refuses (DeleteConflict) only for attached managed policies, inline ' +
-      'policies and instance profiles; a resource that merely uses the role does not hold it',
-    except: [
-      'AWS::IAM::InstanceProfile',
-      'AWS::IAM::ManagedPolicy',
-      'AWS::IAM::Policy',
-      'AWS::IAM::RolePolicy',
-    ],
-  },
-  'AWS::SNS::Topic': {
-    reason: 'SNS DeleteTopic deletes the topic and its subscriptions; no holder refuses it',
-    except: [],
-  },
-  'AWS::SQS::Queue': {
-    reason: "SQS DeleteQueue deletes a queue regardless of its contents or of who sends to it",
-    except: [],
-  },
-  'AWS::KMS::Key': {
-    reason:
-      'KMS ScheduleKeyDeletion only schedules; a key in use, or a multi-Region primary with ' +
-      'replicas (PendingReplicaDeletion), is accepted',
-    except: [],
-  },
+const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
+  'AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::Alarm': 'composite-alarm-rule',
+  'AWS::Lambda::Function AWS::EC2::SecurityGroup': 'lambda-vpc-eni',
+  'AWS::EC2::NatGateway AWS::EC2::EIP': 'nat-held-address',
+  'AWS::ApiGateway::Stage AWS::ApiGateway::Deployment': 'stage-canary',
 };
 
 /**
- * Held types whose identifier the service assigns at create (a random id), and
- * no dependent property takes a name of: no template in the stack can spell
- * it, so a dependent names it only through `Ref` / `Fn::GetAtt`, which the
- * record keeps as a dependency that orders the dependent first. A table edge
- * onto one is a redundant copy of that order (kept for a record written
- * without the dependency). A type whose dependents may take its NAME (a
- * security group's `GroupName` in an instance's `SecurityGroups`, a launch
- * template's name, a hosted zone's name) is not one.
+ * Candidates decided by a measurement or an API reference, and NOT table
+ * edges. A reason answers both directions (the header): that Y's delete does
+ * not refuse while X holds it is not enough when X's own delete needs Y.
+ * Empty until one is measured; a blanket rule per held type is not a verdict
+ * (a held id can be pasted from an earlier deploy, and a holder's cleanup can
+ * need the held resource, as #7936's role did).
  */
-const HELD_IDENTITY_GENERATED: ReadonlySet<string> = new Set([
-  'AWS::ApiGateway::RestApi',
-  'AWS::ApiGatewayV2::Api',
-  'AWS::CloudFront::CachePolicy',
-  'AWS::CloudFront::KeyGroup',
-  'AWS::CloudFront::OriginAccessControl',
-  'AWS::CloudFront::OriginRequestPolicy',
-  'AWS::CloudFront::PublicKey',
-  'AWS::CloudFront::ResponseHeadersPolicy',
-  'AWS::Cognito::UserPool',
-  'AWS::EC2::Instance',
-  'AWS::EC2::InternetGateway',
-  'AWS::EC2::NetworkInterface',
-  'AWS::EC2::RouteTable',
-  'AWS::EC2::Subnet',
-  'AWS::EC2::TransitGateway',
-  'AWS::EC2::VPC',
-]);
+const REVIEWED: Readonly<Record<string, string>> = {};
 
-/** Candidates decided by a measurement or an API reference, and NOT table edges. */
-const REVIEWED: Readonly<Record<string, string>> = {
-  'AWS::IAM::ManagedPolicy AWS::IAM::Role':
-    "cdkd's role delete detaches every managed policy before DeleteRole " +
-    '(src/provisioning/providers/iam-role/delete.ts step 1), as the CloudFormation handler does',
-  'AWS::IAM::Policy AWS::IAM::Role':
-    "cdkd's role delete deletes every inline policy before DeleteRole (iam-role/delete.ts step 2)",
-  'AWS::IAM::RolePolicy AWS::IAM::Role':
-    "cdkd's role delete deletes every inline policy before DeleteRole (iam-role/delete.ts step 2)",
-  'AWS::IAM::InstanceProfile AWS::IAM::Role':
-    'CloudFormation parity: its role handler holds no RemoveRoleFromInstanceProfile and refuses ' +
-    'too; a Ref orders the profile first, and iam-role/delete.ts step 3 says why cdkd leaves it',
-};
-
-/** The reviewed reason for `pair`, from {@link REVIEWED} or a held-type rule. */
+/** The reviewed reason for `pair`, from {@link REVIEWED} or {@link EDGE_KIND_COVERED}. */
 function reviewedVerdict(pair: string): string | undefined {
   if (Object.hasOwn(REVIEWED, pair)) return REVIEWED[pair];
-  const [x, y] = pair.split(' ') as [string, string];
-  const rule = Object.hasOwn(HELD_DELETE_NEVER_REFUSED, y) ? HELD_DELETE_NEVER_REFUSED[y] : undefined;
-  if (rule !== undefined && !rule.except.includes(x)) return rule.reason;
-  return HELD_IDENTITY_GENERATED.has(y)
-    ? `${y} has a service-assigned id: only a Ref / Fn::GetAtt (a recorded dependency) names it`
-    : undefined;
+  if (Object.hasOwn(EDGE_KIND_COVERED, pair)) return `edge kind ${EDGE_KIND_COVERED[pair]}`;
+  return undefined;
 }
 
 function readBaseline(): string[] {
@@ -281,19 +250,14 @@ describe('implicit-delete-deps: one verdict per spec-derived candidate (#8241)',
   });
 
   it('every reviewed pair is a current candidate outside the table', () => {
-    for (const pair of Object.keys(REVIEWED)) {
+    for (const pair of [...Object.keys(REVIEWED), ...Object.keys(EDGE_KIND_COVERED)]) {
       expect(CANDIDATES.has(pair), pair).toBe(true);
       expect(inTable(pair), pair).toBe(false);
     }
-    for (const [held, rule] of Object.entries(HELD_DELETE_NEVER_REFUSED)) {
-      expect(BY_TYPE.has(held), held).toBe(true);
-      for (const x of rule.except) {
-        expect(CANDIDATES.has(`${x} ${held}`), `stale exception ${x} ${held}`).toBe(true);
-      }
-      const ruled = [...CANDIDATES].filter((pair) => pair.endsWith(` ${held}`));
-      expect(ruled.filter(inTable), `a table edge onto ${held} contradicts its rule`).toEqual([]);
+    const kinds = new Set(IMPLICIT_DELETE_EDGE_KINDS.map((kind) => kind.name));
+    for (const [pair, kind] of Object.entries(EDGE_KIND_COVERED)) {
+      expect(kinds.has(kind), `${pair}: no edge kind ${kind}`).toBe(true);
     }
-    for (const held of HELD_IDENTITY_GENERATED) expect(BY_TYPE.has(held), held).toBe(true);
   });
 
   it('every candidate has a verdict', () => {
@@ -304,9 +268,10 @@ describe('implicit-delete-deps: one verdict per spec-derived candidate (#8241)',
       .sort();
     expect(
       unclassified,
-      'a type naming another has no delete-order verdict: probe whether the held type\'s delete ' +
-        'refuses while the dependent holds it by a literal, then add an IMPLICIT_DELETE_DEPENDENCIES ' +
-        `edge (src/analyzer/implicit-delete-deps.ts) or a REVIEWED reason here (never a line of ${BASELINE_FILE})`
+      'a type naming another has no delete-order verdict: probe both directions (the header), then ' +
+        'add a per-resource edge kind to IMPLICIT_DELETE_EDGE_KINDS (src/analyzer/' +
+        'implicit-delete-deps.ts; never a type pair, #7888) and an EDGE_KIND_COVERED row, or a ' +
+        `REVIEWED reason here (never a line of ${BASELINE_FILE})`
     ).toEqual([]);
   });
 });
