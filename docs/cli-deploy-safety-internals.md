@@ -432,6 +432,11 @@ write-offs, each with its reason, is in
 `scripts/audit-stateful-candidates.ts`, and the proposals themselves — with the
 immutable properties that make each one reachable — in
 [`docs/_generated/stateful-candidates.md`](_generated/stateful-candidates.md).
+Its `--check` also asks every registry type with a create-only property, in
+any tier and whether or not a signal fires, for a verdict: guarded, written
+off, or a line of `scripts/stateful-unreviewed-baseline.txt`, a list that only
+shrinks and may not hold a type a signal fires on (issue
+[#8241](https://github.com/go-to-k/cdkd/issues/8241)).
 
 The rest are hand-curated, because no lower bound can see a delete that
 destroys data with **no opt-in at all**: `AWS::S3Tables::TableBucket` and
