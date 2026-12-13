@@ -104,7 +104,7 @@
             service-referent-detach.ts --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
-            (`currentRecordObservedProperties`, unsettled-marks.ts:12,
+            (`currentRecordObservedProperties`, unsettled-marks.ts:11,
             update-in-place.ts:490, retention-restore.ts:40,
             pipes/removal-restore.ts:110); no usable snapshot: send nothing
             and warn (retention-restore.ts:54, pipes/removal-restore.ts:133).

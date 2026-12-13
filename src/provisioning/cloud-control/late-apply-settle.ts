@@ -84,9 +84,7 @@ function withConfirmed(
   desired: Readonly<Record<string, unknown>>
 ): ResourceUpdateResult {
   if (result.leftUnsettled === undefined) return result;
-  // go-to-k/cdkd#8175: a name a fresh read proved AWS lacks stays unsettled.
-  const proven = new Set(result.provenUnsettled ?? []);
-  const left = result.leftUnsettled.filter((name) => !names.includes(name) || proven.has(name));
+  const left = result.leftUnsettled.filter((name) => !names.includes(name));
   const { leftUnsettled: _left, effectiveProperties, ...rest } = result;
   return {
     ...rest,

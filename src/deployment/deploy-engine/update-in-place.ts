@@ -487,7 +487,7 @@ export async function updateInPlace(
               ...noEchoUpdateContext(engine, logicalId, noEchoOnlyForProvider, changedForProvider),
               ...unsettledMarkSinks(engine, logicalId, resolvedProps, currentResource),
               ...(unsettled.size > 0 && { unsettledProperties: unsettled }),
-              ...recordObservedContext(unsettled, currentResource, resolvedProps), // #7538, #8175
+              ...recordObservedContext(unsettled, currentResource), // #7538, #8175
               ...removedReferentsContext(engine.stackRecordsView, currentResource), // #7538
               ...(unsettledItems.size > 0 && { unsettledItems }),
               ...(unchangedWriteOnlySecrets !== undefined && {

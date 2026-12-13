@@ -127,7 +127,7 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:110;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:108;
 \* update.ts:128): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps

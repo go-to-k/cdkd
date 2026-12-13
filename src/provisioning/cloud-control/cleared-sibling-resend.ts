@@ -173,11 +173,11 @@ export function isExplicitRefusal(error: unknown): boolean {
  * keys still lost (for `leftUnsettled`), the keys the extra send wrote (for
  * the written-keys list), and the read model after it, if any.
  *
- * A second arm keeps tracking a key an EARLIER update of this check left
- * unsettled (`resentUnsettled`): this update re-sent it, and when the fresh
- * read still lacks it, it stays unsettled with a warning instead of being
- * counted applied (`unsettledAfterUpdate` drops a name the read does not
- * report, as it must for read models that omit keys).
+ * A key still lost (or whose extra send was interrupted) goes to
+ * `leftUnsettled` for ONE retry through #8098's path on the next deploy. A
+ * key AWS still lacks after that retry settles silently there (an absent
+ * read is "cannot judge"); the warning here named it. No case was measured
+ * where AWS refuses a declared value twice.
  */
 export async function settleClearedSiblings(
   input: ClearedSiblingInput & {
@@ -194,12 +194,6 @@ export async function settleClearedSiblings(
     reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
     /** The schema's top-level create-only keys, asked only when a key is a candidate. */
     createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
-    /**
-     * Unsettled names the record holds at the template's value (see
-     * `UpdateContext.unsettledHeldByRecord`): an earlier update of this check
-     * left them unsettled, and this update re-sent them.
-     */
-    resentUnsettled?: ReadonlySet<string> | undefined;
     send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
     /**
      * Ops the extra send carries beside its own adds, so Cloud Control's model
@@ -216,34 +210,24 @@ export async function settleClearedSiblings(
 ): Promise<{
   resent: string[];
   stillLost: string[];
-  /** Keys this update wrote that AWS does not hold: never counted written (#8171). */
-  unwritten: string[];
   live: Readonly<Record<string, unknown>> | undefined;
 }> {
-  const none = { resent: [], stillLost: [], unwritten: [], live: undefined };
+  const none = { resent: [], stillLost: [], live: undefined };
   if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
   const first = provenClearedSiblings(input);
-  const reSent = stillMissingResent(input, input.live);
-  if (first.length === 0 && reSent.length === 0) return none;
+  if (first.length === 0) return none;
   const fresh = await input.reread();
   if (fresh === undefined) {
     input.warn(
-      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId} (${input.resourceType}): AWS may no longer hold ${[...first, ...reSent].join(', ')} after this update, though the template did not change ${first.length + reSent.length === 1 ? 'it' : 'them'}, but the confirming read failed; nothing was sent. Check the resource, and change the property in the template to send it again (go-to-k/cdkd#8175).`
+      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId} (${input.resourceType}): AWS may no longer hold ${first.join(', ')} after this update, though the template did not change ${first.length === 1 ? 'it' : 'them'}, but the confirming read failed; nothing was sent. Check the resource, and change the property in the template to send it again (go-to-k/cdkd#8175).`
     );
     return none;
-  }
-  const lostAgain = stillMissingResent(input, fresh).filter((key) => reSent.includes(key));
-  if (lostAgain.length > 0) {
-    input.warn(
-      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId} (${input.resourceType}): AWS still lacks ${lostAgain.join(', ')} after cdkd sent ${lostAgain.length === 1 ? 'it' : 'them'} again; cdkd keeps ${lostAgain.length === 1 ? 'it' : 'them'} unsettled (go-to-k/cdkd#8175).`
-    );
   }
   const createOnly = await input.createOnlyKeys?.();
   const confirmed = provenClearedSiblings({ ...input, live: fresh, createOnly });
   // Only a key BOTH reads lack: a key one read holds proves nothing.
   const keys = confirmed.filter((key) => first.includes(key));
-  const carried = { unwritten: lostAgain, stillLost: lostAgain };
-  if (keys.length === 0) return { resent: [], ...carried, live: fresh };
+  if (keys.length === 0) return { ...none, live: fresh };
   // The one extra send of this update() call is spent (a #8098 re-run of the
   // update): report the keys still lost without sending again.
   if (input.budget.used) {
@@ -251,12 +235,7 @@ export async function settleClearedSiblings(
     if (relost.length > 0)
       input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, relost));
     else input.debug(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, keys));
-    return {
-      resent: [],
-      stillLost: union(keys, lostAgain),
-      unwritten: lostAgain,
-      live: fresh,
-    };
+    return { resent: [], stillLost: keys, live: fresh };
   }
   input.budget.used = true;
   let outcome: { stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined };
@@ -269,17 +248,12 @@ export async function settleClearedSiblings(
       // REFUSED key is reported but not left unsettled: the next deploy would
       // put it in its whole patch and fail there instead (#8175 review).
       input.warn(clearedSiblingRefusedMessage(input.logicalId, input.resourceType, keys, name));
-      return { resent: [], ...carried, live: fresh };
+      return { ...none, live: fresh };
     }
     // Throttled, conflicting or abandoned: the operation may still be running
-    // or land later, so the keys stay unsettled and the next deploy checks.
+    // or land later, so the keys stay unsettled and the next deploy retries.
     input.warn(clearedSiblingInterruptedMessage(input.logicalId, input.resourceType, keys, name));
-    return {
-      resent: [],
-      stillLost: union(keys, lostAgain),
-      unwritten: union(keys, lostAgain),
-      live: fresh,
-    };
+    return { resent: [], stillLost: keys, live: fresh };
   }
   const { stillLost, live } = outcome;
   const restored = keys.filter((key) => !stillLost.includes(key));
@@ -288,36 +262,7 @@ export async function settleClearedSiblings(
     input.info(clearedSiblingResentMessage(input.logicalId, input.resourceType, restored));
   if (stillLost.length > 0)
     input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, stillLost));
-  return {
-    resent: keys,
-    stillLost: union(stillLost, lostAgain),
-    unwritten: union(stillLost, lostAgain),
-    live: live ?? fresh,
-  };
-}
-
-/**
- * The names in `resentUnsettled` this update sent (the resender re-adds
- * them), the template declares non-empty, and `model` lacks: neither
- * write-only, read-model-omitted nor create-only (those never get here).
- */
-function stillMissingResent(
-  input: ClearedSiblingInput & { resentUnsettled?: ReadonlySet<string> | undefined },
-  model: Readonly<Record<string, unknown>> | undefined
-): string[] {
-  if (model === undefined || input.resentUnsettled === undefined) return [];
-  const sent = new Set(input.sent);
-  const omitted = new Set(input.readModelOmitted ?? []);
-  return [...input.resentUnsettled]
-    .filter(
-      (key) =>
-        sent.has(key) &&
-        !isEmpty(input.desired[key]) &&
-        !input.writeOnly.has(key) &&
-        !omitted.has(key) &&
-        isEmpty(model[key])
-    )
-    .sort();
+  return { resent: keys, stillLost, live: live ?? fresh };
 }
 
 function union(a: readonly string[], b: readonly string[]): string[] {
@@ -327,8 +272,8 @@ function union(a: readonly string[], b: readonly string[]): string[] {
 /**
  * Fold {@link settleClearedSiblings}' outcome into the update's result:
  *  - a key the extra send RESTORED joins the written-keys list `sent`
- *    (go-to-k/cdkd#8171's own-write capture); an `unwritten` key leaves it,
- *    or the capture, finding it absent after cdkd wrote it, would record the
+ *    (go-to-k/cdkd#8171's own-write capture); a key still lost does not, or
+ *    the capture, finding it absent after cdkd wrote it, would record the
  *    read model as omitting it;
  *  - the read model after the extra send REPLACES `attributes` (it is the
  *    newest whole model);
@@ -342,22 +287,15 @@ export function applyClearedSiblings(
   outcome: {
     resent: readonly string[];
     stillLost: readonly string[];
-    unwritten?: readonly string[] | undefined;
     live?: Readonly<Record<string, unknown>> | undefined;
   }
 ): void {
   for (const key of outcome.resent) {
     if (!outcome.stillLost.includes(key) && !sent.includes(key)) sent.push(key);
   }
-  for (const key of outcome.unwritten ?? []) {
-    const at = sent.indexOf(key);
-    if (at >= 0) sent.splice(at, 1);
-  }
   if (outcome.live !== undefined) result.attributes = { ...outcome.live };
   if (outcome.stillLost.length > 0) {
     result.leftUnsettled = union(result.leftUnsettled ?? [], outcome.stillLost);
-    // The #8098 confirmation must not settle them on an absent read (see the field).
-    result.provenUnsettled = union(result.provenUnsettled ?? [], outcome.stillLost);
   }
 }
 

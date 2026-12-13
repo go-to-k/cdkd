@@ -358,7 +358,6 @@ describe('settleClearedSiblings (#8175)', () => {
       const warn = vi.fn();
       const out = await run({ warn, send: vi.fn().mockRejectedValue(error) });
       expect(out.stillLost).toEqual(['Description']);
-      expect(out.unwritten).toEqual(['Description']);
       expect(warn.mock.calls[0]?.[0]).toContain('may still be running');
     }
   });
@@ -406,34 +405,6 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a re-sent unsettled key unsettled when AWS still lacks it (C4)', async () => {
-    const warn = vi.fn();
-    const send = vi.fn();
-    const out = await run({
-      warn,
-      send,
-      // The next deploy: settleUnsettledPrevious removed it from the previous side,
-      // the resender sent it, and AWS still lacks it.
-      previous: { ManagedExecution: { Active: false } },
-      desired: { Description: DECLARED },
-      observedBefore: { ManagedExecution: { Active: false } },
-      sent: ['Description'],
-      resentUnsettled: new Set(['Description']),
-    });
-    expect(send).not.toHaveBeenCalled();
-    expect(out.stillLost).toEqual(['Description']);
-    expect(out.unwritten).toEqual(['Description']);
-    expect(warn.mock.calls[0]?.[0]).toContain('still lacks');
-    // Held by the fresh read: settled as before.
-    const held = await run({
-      previous: {},
-      sent: ['Description'],
-      resentUnsettled: new Set(['Description']),
-      reread: vi.fn().mockResolvedValue({ Description: DECLARED }),
-    });
-    expect(held.stillLost).toEqual([]);
-  });
-
   it('never sends on a drift --revert or a rollback replay', async () => {
     for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
       const send = vi.fn();
@@ -447,18 +418,17 @@ describe('settleClearedSiblings (#8175)', () => {
 });
 
 describe('applyClearedSiblings (#8175)', () => {
-  it('replaces attributes with the newest read, adds restored keys to sent, removes unwritten ones', () => {
+  it('replaces attributes with the newest read, adds only restored keys to sent', () => {
     const result = { physicalId: 'p', wasReplaced: false, attributes: { Stale: 1 } } as never as {
       physicalId: string;
       wasReplaced: boolean;
       attributes: Record<string, unknown>;
       leftUnsettled?: string[];
     };
-    const sent = ['ManagedExecution', 'Lost'];
+    const sent = ['ManagedExecution'];
     applyClearedSiblings(result as never, sent, {
-      resent: ['Description'],
+      resent: ['Description', 'Lost'],
       stillLost: ['Lost'],
-      unwritten: ['Lost'],
       live: { Description: DECLARED },
     });
     expect(result.attributes).toEqual({ Description: DECLARED });
@@ -499,25 +469,6 @@ describe('recordObservedContext (#8175)', () => {
       )
     ).toEqual({});
     expect(recordObservedContext(new Set(), record({ provisionedBy: 'cc-api' }))).toEqual({});
-  });
-
-  it('names the unsettled keys the record holds at the template value, never a #7099 one (C4)', () => {
-    const ctx = recordObservedContext(
-      new Set(['Description', 'Changed', 'Empty']),
-      record({
-        provisionedBy: 'cc-api',
-        properties: { Description: DECLARED, Changed: 'previous', Empty: '' },
-      }),
-      { Description: DECLARED, Changed: 'attempted', Empty: '' }
-    );
-    expect([...(ctx.unsettledHeldByRecord ?? [])]).toEqual(['Description']);
-    expect(
-      recordObservedContext(
-        new Set(['Description']),
-        record({ provisionedBy: 'sdk', properties: { Description: DECLARED } }),
-        { Description: DECLARED }
-      )
-    ).toEqual({});
   });
 
   it('keeps #7538’s unsettled field beside it', () => {

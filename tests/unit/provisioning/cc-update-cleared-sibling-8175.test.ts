@@ -330,37 +330,6 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     }
   });
 
-  it('the next deploy keeps a re-sent unsettled key unsettled while AWS still lacks it (C4)', async () => {
-    // AWS refuses to hold it: every write clears it again.
-    const base = mockCloudControlSend.getMockImplementation()!;
-    mockCloudControlSend.mockImplementation((cmd: unknown) => {
-      const out = base(cmd);
-      if (commandName(cmd) === 'UpdateResourceCommand') delete live['Description'];
-      return out;
-    });
-    delete live['Description'];
-    live['ManagedExecution'] = { Active: false };
-    // settleUnsettledPrevious removed Description from the previous side; the
-    // resender's patch adds it.
-    const { Description: _d, ...previous } = v1;
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const provider = new CloudControlProvider();
-    provider.sleep = async (ms: number) => {
-      vi.setSystemTime(Date.now() + ms);
-    };
-    const result = await provider
-      .update('SS', ID, SS, v1, previous, {
-        observedBeforeUpdate: { ...previous, StackSetId: ID },
-        unsettledProperties: new Set(['Description']),
-        unsettledHeldByRecord: new Set(['Description']),
-      })
-      .finally(() => vi.useRealTimers());
-    expect(sentPatches()[0]).toContainEqual({ op: 'add', path: '/Description', value: DESC });
-    expect(result.leftUnsettled).toContain('Description');
-    expect(result.sentTopLevelKeys ?? []).not.toContain('Description');
-    expect(logged.warn.some((m) => m.includes('still lacks Description'))).toBe(true);
-  });
-
   describe('a #8098 confirmation re-run inside the same update() (T3)', () => {
     afterEach(() => {
       vi.useRealTimers();

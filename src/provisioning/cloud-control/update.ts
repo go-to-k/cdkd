@@ -766,7 +766,6 @@ export async function updateInIdLogScope(
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),
         heldBeforeSend: preSendLive,
-        resentUnsettled: updateSent ? context?.unsettledHeldByRecord : undefined,
         // Throttle-retried reads (#8073), as the update's own live read.
         reread: () =>
           updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read(),
