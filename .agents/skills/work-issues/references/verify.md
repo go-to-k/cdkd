@@ -55,7 +55,7 @@ A split of a file THIS branch changes stales the marker and re-runs (ship.md §9
 ### 8-c. The live-test tiers
 
 Run `/verify-pr`, which adds a **live-test of the changed behavior** to
-`/check`; `/check-docs` ONCE per PR, at the FINAL sha.
+`/check`; run `/check-docs` ONCE per PR, at the FINAL sha.
 
 - **Deletion / DAG-order / state-cleanup change** → unmergeable until an
   integ's **destroy** step completes cleanly (`integ-destroy`); a CROSS-CUTTING
@@ -268,4 +268,4 @@ a security finding's fix to the SECURITY reviewer (#5890). **The reviewer set is
 Add ONE reviewer from the provider that did NOT implement, same brief: it
 catches must-fixes same-provider ones pass (#8206). From Claude: `perl -e 'alarm 1500;
 exec @ARGV' codex exec -s read-only -o <existing dir>/codex.md "<brief>"
-</dev/null` — without `</dev/null` it waits on stdin forever (#8204).
+</dev/null` — without `</dev/null` it hangs on stdin (#8204).

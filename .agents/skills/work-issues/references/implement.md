@@ -101,8 +101,8 @@ Fix in the lane's tree, matching the existing pattern (mechanics: AGENTS.md). Ma
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6255); a lane whose claim waits on a
-peer's split builds its module and tests meanwhile (#8175).
+lines gets a sibling module BEFORE you grow it (#6255); a RUNNING lane (§4's
+re-checks done) waiting on a peer's split builds its own new files meanwhile (#8175).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
