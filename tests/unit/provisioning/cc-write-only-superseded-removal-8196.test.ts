@@ -322,6 +322,15 @@ describe('every alternative pair through the finder (#8196)', () => {
     expect(supersedingAlternative(API, 'Body', () => true)).toBe('BodyS3Location');
   });
 
+  it('lets a secret switch between SecretString and GenerateSecretString through, both directions (#8241)', () => {
+    const SECRET = 'AWS::SecretsManager::Secret';
+    expect(refused(SECRET, 'SecretString')).toBe(true);
+    expect(refused(SECRET, 'GenerateSecretString')).toBe(true);
+    expect(refused(SECRET, 'SecretString', 'GenerateSecretString')).toBe(false);
+    expect(refused(SECRET, 'GenerateSecretString', 'SecretString')).toBe(false);
+    expect(refused(SECRET, 'SecretString', 'Description')).toBe(true);
+  });
+
   it.each([
     ['an Fn::If', { 'Fn::If': ['C', LOCATION, { Ref: 'AWS::NoValue' }] }],
     ['an Fn::FindInMap', { 'Fn::FindInMap': ['M', 'k', 'v', { DefaultValue: { Ref: 'AWS::NoValue' } }] }],
@@ -445,9 +454,16 @@ const SUFFIXES = [
   'S3Location', 'S3Uri', 'S3Url', 'S3Path', 'URL', 'URI', 'Url', 'Uri', 'Location', 'Body',
   'String', 'Content', 'Data', 'Markdown', 'Repository', 'Path', 'Source', 'Details',
 ];
+/**
+ * A spelling that asks the service to make the value instead (`Generate` +
+ * the inline property's name, a secret's `GenerateSecretString`, #8241).
+ */
+const PREFIXES = ['Generate'];
 const stem = (name: string): string => {
-  const suffix = SUFFIXES.find((s) => name.endsWith(s) && name.length > s.length);
-  return (suffix === undefined ? name : name.slice(0, -suffix.length)).toLowerCase();
+  const prefix = PREFIXES.find((p) => name.startsWith(p) && name.length > p.length);
+  const bare = prefix === undefined ? name : name.slice(prefix.length);
+  const suffix = SUFFIXES.find((s) => bare.endsWith(s) && bare.length > s.length);
+  return (suffix === undefined ? bare : bare.slice(0, -suffix.length)).toLowerCase();
 };
 
 /**
@@ -495,6 +511,7 @@ describe('the alternative population (#8196)', () => {
   it('derives a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
     expect(candidates.length).toBeGreaterThanOrEqual(20);
     expect(candidates).toContain(`${API} Body BodyS3Location`);
+    expect(candidates).toContain('AWS::SecretsManager::Secret GenerateSecretString SecretString');
   });
 
   it('keeps the groups the stem walk cannot find, documented by their schema descriptions', () => {

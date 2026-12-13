@@ -40,10 +40,11 @@
  * from the caller's route predicate, so a type with an SDK provider is
  * covered while a record routes it through Cloud Control.
  * `tests/unit/provisioning/cc-write-only-removals-population.test.ts` derives
- * every write-only top-level property of the Cloud Control types and requires
- * each to be a delete parameter, a measured row, or named in
- * `scripts/cc-write-only-removal-refused-baseline.txt`, so a new write-only
- * property fails until it is decided.
+ * every write-only top-level property of every Cloud Control-routed type
+ * (go-to-k/cdkd#8241: SDK-provider types a record can route there included)
+ * and requires each to be a delete parameter, a measured row, or named in
+ * `scripts/cc-write-only-removal-refused-baseline.txt` (exact, shrink-only
+ * ceiling), so a new write-only property fails until it is decided.
  *
  * Plan-time only: a rollback replay never passes the plan checks
  * (`.claude/rules/provider-replay-and-refusals.md`).
