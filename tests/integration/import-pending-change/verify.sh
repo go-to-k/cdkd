@@ -19,9 +19,15 @@
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
 # gone_probe returns 0 when the probe fails with a not-found error (resource
 # confirmed gone), 1 when the probe succeeds (resource still exists), and
 # hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,9 +72,17 @@ echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 # Between step 4 and step 5 the queue is in no state record, so a failure there
 # leaves it to the name sweep below. The anchor queue's name is generated; it
 # is destroyed through the state record, which holds it throughout.
+# Armed only once the pre-flight proved neither the state record nor the
+# fixed-name queue existed before this run: a cleanup before that point would
+# destroy someone else's stack or queue.
+CLEANUP_ARMED=0
 cleanup() {
   rc=$?
   set +eu
+  if [ "${CLEANUP_ARMED}" -ne 1 ]; then
+    rm -rf "${WORK}"
+    exit "${rc}"
+  fi
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting cleanup"
   fi
@@ -137,7 +151,7 @@ echo "[verify] step 1: install + build cdkd, install fixture deps"
 echo "[verify] step 1 ok"
 
 echo "[verify] step 2: pre-flight orphan scan"
-if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"; then
   echo "[verify] FAIL: cdkd state ${STATE_KEY} already exists — clean up first"
   exit 1
 fi
@@ -145,6 +159,7 @@ if ! gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${R
   echo "[verify] FAIL: queue ${QUEUE_NAME} already exists — clean up first"
   exit 1
 fi
+CLEANUP_ARMED=1
 
 echo "[verify] step 3: cdkd deploy WITHOUT the template change (VisibilityTimeout 30)"
 (cd "${TEST_DIR}" && env -u CDKD_TEST_UPDATE ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}")
@@ -197,7 +212,7 @@ set +e
 DIFF_RC=$?
 set -e
 DIFF1="$(diff_verdict "${WORK}/diff1.json")"
-if [ "${DIFF1}" != "${QUEUE_ID}:UPDATE" ]; then
+if [ "${DIFF_RC}" -ne 0 ] || [ "${DIFF1}" != "${QUEUE_ID}:UPDATE" ]; then
   tail -20 "${WORK}/diff1.err" >&2 || true
   echo "[verify] FAIL: after the import cdkd diff reported '${DIFF1}' (exit ${DIFF_RC}); expected only '${QUEUE_ID}:UPDATE' (issue #8212)"
   exit 1
@@ -214,11 +229,12 @@ fi
 set +e
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --json) > "${WORK}/diff2.json" 2>"${WORK}/diff2.err"
+DIFF2_RC=$?
 set -e
 DIFF2="$(diff_verdict "${WORK}/diff2.json")"
-if [ "${DIFF2}" != "no-change" ]; then
+if [ "${DIFF2_RC}" -ne 0 ] || [ "${DIFF2}" != "no-change" ]; then
   tail -20 "${WORK}/diff2.err" >&2 || true
-  echo "[verify] FAIL: after the deploy cdkd diff reported '${DIFF2}', expected no-change"
+  echo "[verify] FAIL: after the deploy cdkd diff reported '${DIFF2}' (exit ${DIFF2_RC}), expected no-change"
   exit 1
 fi
 (cd "${TEST_DIR}" && ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}")

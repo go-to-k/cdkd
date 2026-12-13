@@ -3242,7 +3242,7 @@ describe('cdkd import', () => {
             Queue: {
               physicalId: 'q-url',
               resourceType: 'AWS::SQS::Queue',
-              properties: { VisibilityTimeout: 30 },
+              properties: { VisibilityTimeout: 99 },
               attributes: {},
               dependencies: [],
             },
@@ -3254,9 +3254,17 @@ describe('cdkd import', () => {
       });
       await runImport(['import', '--app', 'x', '--yes', '--force', '--resource', 'Queue=q-url']);
       expect(savedQueue().properties).toEqual({ VisibilityTimeout: 30 });
+      expect(infoSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+        'Queue (VisibilityTimeout)'
+      );
     });
 
-    it('--migrate-from-cloudformation keeps the properties CloudFormation deployed', async () => {
+    it.each([
+      ['keeps the properties CloudFormation deployed', 50, 50],
+      // A row the deployed template does not hold keeps the template's
+      // properties, so it is reconciled like a plain import's.
+      ['reconciles a row CloudFormation never deployed', undefined, 30],
+    ])('--migrate-from-cloudformation %s', async (_l, deployed, recorded) => {
       setup();
       mockGetCfnResourceTree.mockResolvedValue({
         stackName: 'S',
@@ -3264,8 +3272,14 @@ describe('cdkd import', () => {
         resources: new Map([['Queue', 'q-url']]),
         nested: new Map(),
       });
+      mockReadDeployedTemplate.mockResolvedValue({
+        Resources:
+          deployed === undefined
+            ? {}
+            : { Queue: { Type: 'AWS::SQS::Queue', Properties: { VisibilityTimeout: deployed } } },
+      });
       await runImport(['import', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
-      expect(savedQueue().properties).toEqual({ VisibilityTimeout: 45 });
+      expect(savedQueue().properties).toEqual({ VisibilityTimeout: recorded });
       expect(savedQueue().observedProperties).toEqual({ VisibilityTimeout: 30 });
     });
   });

@@ -19,6 +19,7 @@ import {
   captureObservedForImportedResources,
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
+import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -59,9 +60,11 @@ async function capture(args: {
   resources: Record<string, ResourceState>;
   read: (logicalId: string) => unknown;
   rebuilt?: string[];
-  mode?: 'reconcile-with-aws' | 'properties-already-applied';
+  mode?: 'reconcile-with-aws' | ReadonlySet<string>;
   refused?: string[];
   noRead?: boolean;
+  unknownPaths?: string[];
+  unknownPathsThrow?: boolean;
 }): Promise<{ state: StackState; log: ReturnType<typeof logger> }> {
   const state: StackState = {
     version: STATE_SCHEMA_VERSION_CURRENT,
@@ -76,6 +79,12 @@ async function capture(args: {
     : {
         readCurrentState: async (_id: string, logicalId: string) =>
           structuredClone(args.read(logicalId)),
+        ...(args.unknownPaths && { getDriftUnknownPaths: () => args.unknownPaths! }),
+        ...(args.unknownPathsThrow && {
+          getDriftUnknownPaths: () => {
+            throw new Error('boom');
+          },
+        }),
       };
   const registry = { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) };
   const log = logger();
@@ -127,30 +136,37 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it('leaves a key AWS does not report (write-only, unread) alone', async () => {
+  it('records a top-level key AWS does not report as absent, so the next deploy adds it', async () => {
     const { state, log } = await capture({
       resources: { Queue: record({ VisibilityTimeout: 45, RedriveAllowPolicy: { a: 1 } }) },
       read: () => ({ VisibilityTimeout: 45 }),
     });
-    expect(state.resources['Queue']!.properties).toEqual({
-      VisibilityTimeout: 45,
-      RedriveAllowPolicy: { a: 1 },
-    });
-    expect(log.info).not.toHaveBeenCalled();
-    expect(log.warn).not.toHaveBeenCalled();
+    expect(state.resources['Queue']!.properties).toEqual({ VisibilityTimeout: 45 });
+    expect(log.text()).toContain('Queue (RedriveAllowPolicy)');
   });
 
-  it('a key whose only difference is a member AWS does not report is left alone', async () => {
+  it("records AWS's container where only a member the template declares is missing from AWS", async () => {
     const { state } = await capture({
-      resources: { Queue: record({ Config: { Kept: 'a', WriteOnly: 'w' } }) },
+      resources: { Queue: record({ Config: { Kept: 'a', Extra: 'w' } }) },
       read: () => ({ Config: { Kept: 'a' } }),
     });
-    expect(state.resources['Queue']!.properties).toEqual({
-      Config: { Kept: 'a', WriteOnly: 'w' },
-    });
+    expect(state.resources['Queue']!.properties).toEqual({ Config: { Kept: 'a' } });
   });
 
-  it('a create-only key is WARNED by name and left at the template value (no replacement)', async () => {
+  it("leaves a path the provider declares unreadable (getDriftUnknownPaths) alone", async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ Code: { ZipFile: 'x' }, VisibilityTimeout: 45 }) },
+      read: () => ({ VisibilityTimeout: 45 }),
+      unknownPaths: ['Code'],
+    });
+    expect(state.resources['Queue']!.properties).toEqual({
+      Code: { ZipFile: 'x' },
+      VisibilityTimeout: 45,
+    });
+    expect(log.info).not.toHaveBeenCalled();
+  });
+
+  it('a key the next diff would REPLACE the resource for is WARNED by name and left at the template value', async () => {
     const { state, log } = await capture({
       resources: { Queue: record({ FifoQueue: true, VisibilityTimeout: 45 }) },
       read: () => ({ FifoQueue: false, VisibilityTimeout: 30 }),
@@ -160,8 +176,29 @@ describe('cdkd import records AWS value for a property the template changes (#82
       VisibilityTimeout: 30,
     });
     expect(log.warn).toHaveBeenCalledTimes(1);
-    expect(String(log.warn.mock.calls[0]![0])).toContain('FifoQueue (create-only');
+    expect(String(log.warn.mock.calls[0]![0])).toContain(
+      'FifoQueue (applying it would replace the resource)'
+    );
     expect(String(log.warn.mock.calls[0]![0])).toContain("'cdkd deploy' will not apply it");
+  });
+
+  it('a NESTED create-only path: a sibling member difference is recorded, the path itself is not', async () => {
+    createOnly.paths = [['Config', 'Immutable']];
+    const sibling = await capture({
+      resources: { Res: record({ Config: { Immutable: 'a', Mutable: 1 } }, { resourceType: 'AWS::Test::Thing' }) },
+      read: () => ({ Config: { Immutable: 'a', Mutable: 2 } }),
+    });
+    expect(sibling.state.resources['Res']!.properties).toEqual({
+      Config: { Immutable: 'a', Mutable: 2 },
+    });
+    const immutable = await capture({
+      resources: { Res: record({ Config: { Immutable: 'a', Mutable: 1 } }, { resourceType: 'AWS::Test::Thing' }) },
+      read: () => ({ Config: { Immutable: 'b', Mutable: 1 } }),
+    });
+    expect(immutable.state.resources['Res']!.properties).toEqual({
+      Config: { Immutable: 'a', Mutable: 1 },
+    });
+    expect(immutable.log.text()).toContain('Config (applying it would replace the resource)');
   });
 
   it.each([
@@ -221,6 +258,78 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(changed.log.text()).toContain('Queue (Tags)');
   });
 
+  it('Tags: an untagged resource (no Tags in the read) records none, so the deploy adds the template tags', async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ Tags: [{ Key: 'team', Value: 'a' }] }) },
+      read: () => ({ VisibilityTimeout: 30 }),
+    });
+    expect(state.resources['Queue']!.properties['Tags']).toEqual([]);
+    expect(log.text()).toContain('Queue (Tags)');
+  });
+
+  it('Tags in the map shape merge the same way', async () => {
+    const { state } = await capture({
+      resources: { Param: record({ Tags: { team: 'a', env: 'prod' } }) },
+      read: () => ({ Tags: { team: 'b', cost: 'x' } }),
+    });
+    expect(state.resources['Param']!.properties['Tags']).toEqual({ team: 'b' });
+  });
+
+  it('Tags in a shape cdkd cannot merge are WARNED and kept', async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ Tags: 'not-a-tag-list' }) },
+      read: () => ({ Tags: [{ Key: 'team', Value: 'a' }] }),
+    });
+    expect(state.resources['Queue']!.properties['Tags']).toBe('not-a-tag-list');
+    expect(log.text()).toContain('Tags (tags in a shape cdkd cannot merge)');
+  });
+
+  it('Tags holding a secret on either side are WARNED and kept', async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ Tags: [{ Key: 'owner', Value: 'declared' }] }) },
+      read: () => ({ Tags: [{ Key: 'owner', Value: '***' }] }),
+    });
+    expect(state.resources['Queue']!.properties['Tags']).toEqual([
+      { Key: 'owner', Value: 'declared' },
+    ]);
+    expect(log.text()).toContain('Tags (holds a secret or dynamic reference)');
+  });
+
+  it('a template secret the comparison skipped is named as not compared, by key only', async () => {
+    const { state, log } = await capture({
+      resources: {
+        Db: record({ Password: '{{resolve:secretsmanager:s:SecretString:p}}', Port: 1 }),
+      },
+      read: () => ({ Password: 'live-plaintext', Port: 1 }),
+    });
+    expect(state.resources['Db']!.properties).toEqual({
+      Password: '{{resolve:secretsmanager:s:SecretString:p}}',
+      Port: 1,
+    });
+    expect(log.text()).toContain('Password (holds a secret, not compared)');
+    expect(log.text()).not.toContain('live-plaintext');
+  });
+
+  it('a throw inside the comparison names the resource as uncompared and leaves its properties', async () => {
+    const { state, log } = await capture({
+      resources: { Queue: record({ VisibilityTimeout: 45 }) },
+      read: () => ({ VisibilityTimeout: 30 }),
+      unknownPathsThrow: true,
+    });
+    expect(state.resources['Queue']!.properties).toEqual({ VisibilityTimeout: 45 });
+    expect(state.resources['Queue']!.observedProperties).toEqual({ VisibilityTimeout: 30 });
+    expect(log.text()).toContain('could not be compared with AWS: Queue');
+  });
+
+  it('a custom resource with no readback is not named as uncompared', async () => {
+    const { log } = await capture({
+      resources: { Cr: record({ ServiceToken: 'arn' }, { resourceType: 'Custom::Thing' }) },
+      read: () => undefined,
+      noRead: true,
+    });
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
   it('a record this run did NOT rebuild (preserved by a selective merge) is never touched', async () => {
     const { state, log } = await capture({
       resources: {
@@ -235,16 +344,29 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(log.text()).not.toContain('Kept');
   });
 
-  it("'properties-already-applied' (a migration's deployed properties) records the template bag unchanged and reports nothing", async () => {
+  it("a migration's id set: an id outside it (deployed properties) is left alone and reports nothing", async () => {
     const { state, log } = await capture({
       resources: { Queue: record({ VisibilityTimeout: 45 }) },
       read: () => ({ VisibilityTimeout: 30 }),
-      mode: 'properties-already-applied',
+      mode: new Set(),
     });
     expect(state.resources['Queue']!.properties).toEqual({ VisibilityTimeout: 45 });
     expect(state.resources['Queue']!.observedProperties).toEqual({ VisibilityTimeout: 30 });
     expect(log.info).not.toHaveBeenCalled();
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("a migration's id set: only the named rebuilt ids are reconciled", async () => {
+    const { state } = await capture({
+      resources: {
+        Kept: record({ VisibilityTimeout: 45 }),
+        Deployed: record({ VisibilityTimeout: 45 }),
+      },
+      read: () => ({ VisibilityTimeout: 30 }),
+      mode: new Set(['Kept']),
+    });
+    expect(state.resources['Kept']!.properties).toEqual({ VisibilityTimeout: 30 });
+    expect(state.resources['Deployed']!.properties).toEqual({ VisibilityTimeout: 45 });
   });
 
   it.each([
@@ -261,5 +383,34 @@ describe('cdkd import records AWS value for a property the template changes (#82
     expect(state.resources['Queue']!.properties).toEqual({ VisibilityTimeout: 45 });
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(String(log.warn.mock.calls[0]![0])).toContain('could not be compared with AWS: Queue');
+  });
+});
+
+describe('reconcileImportedProperties secret coordinates, against an UNMASKED baseline (#8212)', () => {
+  it.each([
+    ['noEchoLeaves', { noEchoLeaves: [['Nested', 'Pw']] }],
+    ['derivedSecretLeaves', { derivedSecretLeaves: [['Nested', 'Pw']] }],
+    ['observedMaskedLeaves', { observedMaskedLeaves: [['Nested', 'Pw']] }],
+    ['maskedPropertyInputFingerprints', { maskedPropertyInputFingerprints: { Nested: 'x' } }],
+  ])('a %s coordinate under the key refuses it', async (_l, extra) => {
+    const outcome = await reconcileImportedProperties({
+      logicalId: 'Res',
+      resource: record({ Nested: { Pw: 'declared' } }, extra as Partial<ResourceState>),
+      provider: {} as never,
+      observed: { Nested: { Pw: 'live' } },
+    });
+    expect(outcome.recorded).toEqual([]);
+    expect(outcome.unrecorded).toEqual([{ key: 'Nested', reason: 'secret' }]);
+    expect(outcome.properties).toEqual({ Nested: { Pw: 'declared' } });
+  });
+
+  it('negative control: no coordinate records the live value', async () => {
+    const outcome = await reconcileImportedProperties({
+      logicalId: 'Res',
+      resource: record({ Nested: { Pw: 'declared' } }),
+      provider: {} as never,
+      observed: { Nested: { Pw: 'live' } },
+    });
+    expect(outcome.recorded).toEqual(['Nested']);
   });
 });

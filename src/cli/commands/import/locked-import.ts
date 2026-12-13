@@ -186,6 +186,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // with their deployed definitions so the next deploy deletes them.
   let deployedOnly: DeployedOnlyPlan = { adoptable: [], blocked: [] };
   let nestedPreRetainTemplates: ReadonlyMap<string, CloudFormationTemplate> = new Map();
+  // go-to-k/cdkd#8212: the ids a migration records with CloudFormation's
+  // DEPLOYED properties (overlaid, or adopted deployed-only rows). Every other
+  // row records the template's and is reconciled with AWS.
+  let deployedSourcedIds: ReadonlySet<string> = new Set();
   if (migrationCfnStackName === undefined && autoModeCfnStackName !== undefined) {
     try {
       deployedTemplate = await readDeployedTemplate(
@@ -218,6 +222,10 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       new Set(deployedOnly.adoptable.map((r) => r.logicalId))
     );
     recordTemplate = withDeployedOnlyResources(overlay.template, deployedOnly.adoptable);
+    deployedSourcedIds = new Set([
+      ...overlay.overlaid,
+      ...deployedOnly.adoptable.map((r) => r.logicalId),
+    ]);
     dispatchResources = [
       ...withDeployedDefinitions(resources, overlay),
       ...deployedOnly.adoptable.map(({ logicalId, resource }) => ({ logicalId, resource })),
@@ -277,23 +285,26 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       deployedTemplate
     );
     deployedOnly = settled.plan;
-    recordTemplate =
-      settled.adopted.size === deployedOnlyIds.size
-        ? plannedRecordTemplate
-        : await applyStackTagsToTemplate(
-            withDeployedOnlyResources(
-              overlayDeployedProperties(
-                stateTemplate,
-                deployedTemplate,
-                logger,
-                displaySafe(stackInfo.stackName),
-                settled.adopted
-              ).template,
-              settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
-            ),
-            recordStackTags,
-            (line) => logger.warn(line)
-          );
+    if (settled.adopted.size === deployedOnlyIds.size) {
+      recordTemplate = plannedRecordTemplate;
+    } else {
+      const reOverlay = overlayDeployedProperties(
+        stateTemplate,
+        deployedTemplate,
+        logger,
+        displaySafe(stackInfo.stackName),
+        settled.adopted
+      );
+      deployedSourcedIds = new Set([...reOverlay.overlaid, ...settled.adopted]);
+      recordTemplate = await applyStackTagsToTemplate(
+        withDeployedOnlyResources(
+          reOverlay.template,
+          settled.plan.adoptable.filter((r) => settled.adopted.has(r.logicalId))
+        ),
+        recordStackTags,
+        (line) => logger.warn(line)
+      );
+    }
     recordTemplate = withSettledDependsOn(recordTemplate, settled.plan.adoptable);
     return settled.rows;
   };
@@ -787,8 +798,11 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     // go-to-k/cdkd#8212: a plain import records the TEMPLATE's properties,
     // which adopting the resource never sent, so each rebuilt record is
     // reconciled with what AWS holds. A migration records what CloudFormation
-    // last deployed instead (#6840), which CloudFormation applied.
-    migrationCfnStackName === undefined ? 'reconcile-with-aws' : 'properties-already-applied'
+    // last deployed (#6840), which CloudFormation applied, except for the rows
+    // that kept the template's: those are reconciled.
+    migrationCfnStackName === undefined
+      ? 'reconcile-with-aws'
+      : new Set([...rebuiltIds].filter((id) => !deployedSourcedIds.has(id)))
   );
 
   // Forward the etag for optimistic locking when state already exists,

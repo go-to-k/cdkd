@@ -17,19 +17,27 @@
  * readback: the same bag the import already persists as `observedProperties`,
  * so this adds no value to state that state did not already hold.
  *
+ * A key or member AWS's read does not report differs like any other value:
+ * the readback contract (`ResourceProvider.readCurrentState`) reports what the
+ * provider manages, an unreadable path is the provider's `getDriftUnknownPaths`
+ * (ignored by the comparison), and on a Cloud Control record the schema's
+ * write-only and read-only paths are looked up and ignored, as `cdkd drift`
+ * does for a record compared against its template. An absent top-level key is
+ * recorded absent, so the next deploy adds it.
+ *
  * NOT RECORDED, WARNED by key name (never value) instead, so a key the next
  * deploy will not apply is named:
- *  - the template value spells a dynamic reference, or the record holds a
- *    secret mask / `NoEcho` / derived-secret position for the key, or the
- *    baseline holds a mask there (a masked or reference-bearing value written
- *    into `properties` would be sent back as text);
- *  - a create-only path differs (recording it would make the next deploy
- *    REPLACE the adopted resource; CloudFormation's import never replaces);
+ *  - the record holds a secret mask / `NoEcho` / derived-secret position for
+ *    the key, or either side holds a mask or a dynamic reference there (a
+ *    masked or reference-bearing value written into `properties` would be
+ *    sent back as text);
+ *  - the template value holds a secret the comparison skipped (a dynamic
+ *    reference this import does not resolve, a `NoEcho` mask), so it was not
+ *    compared;
+ *  - the next diff would REPLACE the resource for the recorded value, by the
+ *    DIFF's own verdict (`DiffCalculator.compareProperties`: hand rules, then
+ *    the schema's create-only paths); CloudFormation's import never replaces;
  *  - `Tags` in a shape this module cannot merge.
- *
- * NOT RECORDED, SILENTLY: a key AWS's read does not report at all (write-only
- * or unread members are not evidence of a difference), and a key whose only
- * differences are members AWS does not report.
  *
  * `Tags` MERGE, as the deploy merges them (`MERGE_SEMANTICS_KEYS`): a tag AWS
  * holds that the template does not declare is not a difference, and the
@@ -41,15 +49,12 @@
  * the read failed or found nothing, or the baseline was refused) cannot be
  * compared; the caller names it in one warning.
  */
-import { isDeepStrictEqual } from 'node:util';
 import { computeDriftChanges } from '../drift/compare-changes.js';
 import { revertPathSegments } from '../drift/redaction.js';
-import { carriesSecretMask } from '../../../deployment/secret-redaction.js';
-import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import {
-  createOnlyChangeRequiresReplacement,
-  getCreateOnlyPropertyPaths,
-} from '../../../provisioning/create-only-properties.js';
+import { writeOnlyDriftPaths } from '../drift/baseline-keys.js';
+import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { getReadOnlyPropertyPaths } from '../../../provisioning/read-only-properties.js';
+import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { tagsHeld } from '../../../deployment/unsettled-convergence.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -58,25 +63,30 @@ import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composi
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { getLogger } from '../../../utils/logger.js';
 
-/** What {@link reconcileImportedProperties} did to one record. */
+/** What {@link reconcileImportedProperties} decided for one record. */
 export interface PendingChangeOutcome {
-  /** Top-level keys whose `properties` value now holds AWS's. */
+  /** Top-level keys whose value in {@link properties} is AWS's. */
   recorded: string[];
-  /** Differing keys left at the template's value, so the next deploy will not apply them. */
+  /** Keys left at the template's value, so the next deploy will not apply a difference there. */
   unrecorded: { key: string; reason: UnrecordedReason }[];
+  /**
+   * The record's `properties` with AWS's value at each recorded key. A NEW
+   * bag: the caller writes it once every record of the stack is compared, so
+   * a sibling's read context never sees a half-reconciled stack.
+   */
+  properties: Record<string, unknown>;
 }
 
-export type UnrecordedReason = 'secret' | 'create-only' | 'tags-shape';
+export type UnrecordedReason = 'secret' | 'secret-not-compared' | 'replacement' | 'tags-shape';
 
 /** The tag key. */
 const TAGS = 'Tags';
 
 /**
  * Compare `resource.properties` (the template's, as the import resolved them)
- * against `observed` (the redacted baseline the import read) and record AWS's
- * value for each top-level key that differs, mutating `resource.properties`.
- * Never throws for a comparison it cannot make: a throw leaves the record
- * untouched and is the caller's to report.
+ * against `observed` (the redacted baseline the import read) and answer the
+ * bag to record, holding AWS's value at each top-level key that differs.
+ * Never mutates `resource`.
  */
 export async function reconcileImportedProperties(args: {
   logicalId: string;
@@ -86,73 +96,88 @@ export async function reconcileImportedProperties(args: {
   readContext?: ReadCurrentStateContext;
 }): Promise<PendingChangeOutcome> {
   const { logicalId, resource, provider, observed } = args;
-  const properties = resource.properties ?? {};
-  // The TEMPLATE bag against the live one: a view with no observed baseline is
-  // what `cdkd drift` compares for a record that has none.
-  const { observedProperties: _baseline, ...view } = resource;
+  const declared = resource.properties ?? {};
+  const resourceType = resource.resourceType;
+  // The TEMPLATE bag against the live one, as `cdkd drift` compares a record
+  // with no observed baseline, with the same Cloud Control schema lookups it
+  // makes for such a record.
+  const cloudControl = resource.provisionedBy === 'cc-api';
   const changes = await computeDriftChanges({
-    resource: view as ResourceState,
+    resource,
+    againstTemplate: true,
     logicalId,
     provider,
-    comparisonBaseline: properties,
+    comparisonBaseline: declared,
     aws: observed,
     // No principal lookup: a unique id AWS reports where the template names an
     // ARN means the principal was re-created, which the template's ARN fixes.
     resolvePrincipalUniqueId: async () => undefined,
     ...(args.readContext && { readContext: args.readContext }),
+    ...(cloudControl && {
+      readOnlyPathsLookup: getReadOnlyPropertyPaths(resourceType),
+      writeOnlyPathsLookup: writeOnlyDriftPaths(resourceType),
+    }),
   });
-  // Group the differences by the top-level key they sit under.
-  const byKey = new Map<string, { awsReported: boolean }>();
+  const differing = new Set<string>();
   for (const change of changes) {
-    const key = topLevelKeyOf(change.path, properties);
-    if (key === undefined) continue;
-    const entry = byKey.get(key) ?? { awsReported: false };
-    if (change.awsValue !== undefined) entry.awsReported = true;
-    byKey.set(key, entry);
+    const key = topLevelKeyOf(change.path, declared);
+    if (key !== undefined && key !== TAGS) differing.add(key);
   }
-  const outcome: PendingChangeOutcome = { recorded: [], unrecorded: [] };
-  // `Tags` is judged by merge, whatever the comparator said about extra tags.
-  byKey.delete(TAGS);
-  const differing = [...byKey]
-    .filter(([key, { awsReported }]) => awsReported && hasOwnKey(observed, key))
-    .map(([key]) => key);
-  const createOnly =
-    differing.length > 0 ? await getCreateOnlyPropertyPaths(resource.resourceType) : [];
-  for (const key of differing.sort()) {
+  const unrecorded: PendingChangeOutcome['unrecorded'] = [];
+  const candidate: Record<string, unknown> = structuredClone(declared);
+  const pending: string[] = [];
+  for (const key of [...differing].sort()) {
     if (secretBearingKey(resource, observed, key)) {
-      outcome.unrecorded.push({ key, reason: 'secret' });
+      unrecorded.push({ key, reason: 'secret' });
       continue;
     }
-    if (
-      createOnlyChangeRequiresReplacement(
-        createOnly,
-        key,
-        properties[key],
-        observed[key],
-        isDeepStrictEqual
-      )
-    ) {
-      outcome.unrecorded.push({ key, reason: 'create-only' });
-      continue;
-    }
-    properties[key] = structuredClone(observed[key]);
-    outcome.recorded.push(key);
+    if (hasOwnKey(observed, key)) candidate[key] = structuredClone(observed[key]);
+    else delete candidate[key];
+    pending.push(key);
   }
-  if (hasOwnKey(properties, TAGS) && hasOwnKey(observed, TAGS)) {
-    const tags = mergedTags(properties[TAGS], observed[TAGS]);
+  // `Tags` merge, whatever the comparator said about tags only AWS holds. A
+  // read reporting no `Tags` key reports no tags.
+  if (hasOwnKey(declared, TAGS)) {
+    const tags = mergedTags(declared[TAGS], hasOwnKey(observed, TAGS) ? observed[TAGS] : undefined);
     if (tags === 'shape') {
-      outcome.unrecorded.push({ key: TAGS, reason: 'tags-shape' });
+      unrecorded.push({ key: TAGS, reason: 'tags-shape' });
     } else if (tags !== undefined) {
       if (secretBearingKey(resource, observed, TAGS)) {
-        outcome.unrecorded.push({ key: TAGS, reason: 'secret' });
+        unrecorded.push({ key: TAGS, reason: 'secret' });
       } else {
-        properties[TAGS] = tags;
-        outcome.recorded.push(TAGS);
+        candidate[TAGS] = tags;
+        pending.push(TAGS);
       }
     }
   }
-  resource.properties = properties;
-  return outcome;
+  // A secret the comparison skips (a dynamic reference, a `NoEcho` mask) was
+  // never compared: say so.
+  for (const key of Object.keys(declared).sort()) {
+    if (differing.has(key) || key === TAGS) continue;
+    if (recordedSecrecyOf(resource, { field: 'properties', key }) !== 'clear') {
+      unrecorded.push({ key, reason: 'secret-not-compared' });
+    }
+  }
+  // The next diff compares the template against what is recorded: a recorded
+  // key it would REPLACE the resource for goes back to the template's value.
+  // Repeated, since a hand rule may read a sibling the previous round restored.
+  if (pending.length > 0) {
+    const diff = new DiffCalculator();
+    for (;;) {
+      const verdicts = await diff.compareProperties(resourceType, candidate, declared);
+      const replacing = verdicts
+        .filter((v) => v.requiresReplacement && pending.includes(v.path))
+        .map((v) => v.path);
+      if (replacing.length === 0) break;
+      for (const key of replacing) {
+        candidate[key] = structuredClone(declared[key]);
+        pending.splice(pending.indexOf(key), 1);
+        unrecorded.push({ key, reason: 'replacement' });
+      }
+    }
+  }
+  unrecorded.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return { recorded: pending.sort(), unrecorded, properties: candidate };
 }
 
 /** The top-level key of `properties` a comparator path sits under. */
@@ -175,22 +200,17 @@ function secretBearingKey(
   observed: Record<string, unknown>,
   key: string
 ): boolean {
-  const declared = (resource.properties ?? {})[key];
-  if (valueMentionsDynamicReference(declared) || carriesSecretMask(declared)) return true;
-  if (valueMentionsDynamicReference(observed[key]) || carriesSecretMask(observed[key])) return true;
+  if (recordedSecrecyOf(resource, { field: 'properties', key }) !== 'clear') return true;
+  if (recordedSecrecyOf({ properties: observed }, { field: 'properties', key }) !== 'clear') {
+    return true;
+  }
   const coordinates = [
-    ...(Array.isArray(resource.noEchoLeaves) ? resource.noEchoLeaves : []),
     ...(Array.isArray(resource.derivedSecretLeaves) ? resource.derivedSecretLeaves : []),
     ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []),
   ];
   if (coordinates.some((c) => Array.isArray(c) && c[0] === key)) return true;
-  for (const field of [
-    resource.maskedPropertyFingerprints,
-    resource.maskedPropertyInputFingerprints,
-  ]) {
-    if (field !== null && typeof field === 'object' && hasOwnKey(field, key)) return true;
-  }
-  return false;
+  const inputs = resource.maskedPropertyInputFingerprints;
+  return inputs !== null && typeof inputs === 'object' && hasOwnKey(inputs, key);
 }
 
 /**
@@ -199,6 +219,7 @@ function secretBearingKey(
  * is not a CloudFormation tag list or tag map.
  */
 function mergedTags(declared: unknown, live: unknown): unknown {
+  if (tagMap(declared) === undefined) return 'shape';
   if (tagsHeld(declared, live)) return undefined;
   const liveMap = tagMap(live);
   if (liveMap === undefined) return 'shape';
@@ -296,8 +317,10 @@ function reasonText(reason: UnrecordedReason): string {
   switch (reason) {
     case 'secret':
       return 'holds a secret or dynamic reference';
-    case 'create-only':
-      return 'create-only: applying it would replace the resource';
+    case 'replacement':
+      return 'applying it would replace the resource';
+    case 'secret-not-compared':
+      return 'holds a secret, not compared';
     case 'tags-shape':
       return 'tags in a shape cdkd cannot merge';
   }

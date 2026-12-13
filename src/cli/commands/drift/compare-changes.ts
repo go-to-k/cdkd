@@ -6,9 +6,9 @@
  * (go-to-k/cdkd#8212), rather than a re-derived subset that would report
  * phantom differences drift itself suppresses.
  *
- * The baseline is `resource.observedProperties` when the record has one,
- * else `resource.properties`; a caller comparing the template bag passes a
- * record view without `observedProperties`.
+ * The baseline is the record's observed baseline when it has one, else its
+ * `properties`; `againstTemplate` compares `properties` whatever the record
+ * holds, as drift does for a record with no observed baseline.
  */
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
@@ -69,6 +69,8 @@ export interface ComputeDriftChangesArgs {
   readOnlyPathsLookup?: Promise<readonly string[] | undefined>;
   writeOnlyPathsLookup?: Promise<readonly string[] | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
+  /** Compare the record's `properties` even where it holds an observed baseline. */
+  againstTemplate?: boolean;
 }
 
 /** The property-level differences between the baseline and `aws`, drift's rules applied. */
@@ -86,7 +88,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     writeOnlyPathsLookup,
     notComparedPolicyArns,
   } = args;
-  const useObserved = resource.observedProperties !== undefined;
+  const observedBaseline = args.againstTemplate ? undefined : resource.observedProperties;
+  const useObserved = observedBaseline !== undefined;
   // Providers can declare state property paths they cannot read back
   // from AWS (e.g. Lambda `Code`, Secrets Manager `SecretString`). The
   // CC-API fallback has no provider-specific intuition here — only the
@@ -129,7 +132,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // `ResourceConfigurations`, ...) are compared even when captured empty.
   const observedIgnorePaths = useObserved
     ? undeclaredEmptyObservedKeys(
-        resource.observedProperties!,
+        observedBaseline!,
         resource.properties ?? {},
         undeclaredEmptyComparedDriftKeys(resource.resourceType)
       ).filter((key) => !grantKeys.includes(key))
@@ -302,7 +305,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // compared while the template and the live mapping agree on enabled.
   const preFixIgnorePaths = preFixBaselineUncomparedDriftKeys(
     resource.resourceType,
-    resource.observedProperties,
+    observedBaseline,
     resource.properties,
     aws
   );
