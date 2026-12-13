@@ -183,6 +183,30 @@ export function ccRoutedTypes(
   return [...new Set([...coverage.tier2, ...regionLimited, ...sdkTypesWithCcRoute])].sort();
 }
 
+/**
+ * {@link ccRoutedTypes} read from a checkout's committed inputs
+ * (`docs/_generated/provider-coverage.json` and the top-level-properties
+ * registry capture), the one reader every Cloud Control population check
+ * shares (go-to-k/cdkd#8241): the measured update table and the removal
+ * populations of `cc-write-only-removals.ts`, `cc-readback-omitted-removals.ts`
+ * and `update-absent-declared-keys.ts`.
+ */
+export function readCcRoutedTypes(
+  repoRoot: string,
+  coverageByType: ReadonlyMap<string, { readonly ccRouteUnavailable: boolean }>
+): string[] {
+  const read = (path: string): unknown => JSON.parse(readFileSync(join(repoRoot, path), 'utf-8'));
+  const coverage = read('docs/_generated/provider-coverage.json') as {
+    tier1: string[];
+    tier2: string[];
+    tier3: string[];
+  };
+  const captured = (
+    read('tests/fixtures/cfn-registry-top-level-properties.json') as { types: RegistryPaths }
+  ).types;
+  return ccRoutedTypes(coverage, Object.keys(captured), sdkTypesWithCcRoute(coverageByType));
+}
+
 /** The SDK-provider types whose resources can auto-route through Cloud Control. */
 export function sdkTypesWithCcRoute(
   coverage: ReadonlyMap<string, { readonly ccRouteUnavailable: boolean }>

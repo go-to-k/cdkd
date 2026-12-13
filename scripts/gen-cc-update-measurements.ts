@@ -49,12 +49,11 @@ import {
 } from './cc-update-measurements.ts';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
 import {
-  ccRoutedTypes,
   l2SynthesizedTypes,
   parseUnmeasuredBaseline,
+  readCcRoutedTypes,
   renderUnmeasuredBaseline,
   schemaNoMutableTypes,
-  sdkTypesWithCcRoute,
   type RegistryPaths,
 } from './cc-update-population.ts';
 import { escapeCell } from './markdown-table.ts';
@@ -66,7 +65,6 @@ const PROVISIONING_DIR = resolve(repoRoot, 'src/provisioning');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/cc-update-measurements.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/cc-update-measurements.md');
 const CDK_LIB_ROOT = resolve(repoRoot, 'node_modules/aws-cdk-lib');
-const PROVIDER_COVERAGE = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
 const BASELINE_FILE = resolve(repoRoot, 'scripts/cc-update-unmeasured-baseline.txt');
 const registryCapture = (name: string): string =>
   resolve(repoRoot, `tests/fixtures/cfn-registry-${name}.json`);
@@ -571,19 +569,10 @@ interface PopulationRead {
 
 function readPopulation(): PopulationRead {
   const l2 = l2SynthesizedTypes(CDK_LIB_ROOT);
-  const coverage = JSON.parse(readFileSync(PROVIDER_COVERAGE, 'utf-8')) as {
-    tier1: string[];
-    tier2: string[];
-    tier3: string[];
-  };
   const capture = (name: string): RegistryPaths =>
     (JSON.parse(readFileSync(registryCapture(name), 'utf-8')) as { types: RegistryPaths }).types;
   const topLevel = capture('top-level-properties');
-  const population = ccRoutedTypes(
-    coverage,
-    Object.keys(topLevel),
-    sdkTypesWithCcRoute(PROPERTY_COVERAGE_BY_TYPE)
-  );
+  const population = readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE);
   return {
     l2Types: l2.types,
     population,
