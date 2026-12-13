@@ -1,5 +1,5 @@
-- **Deleting a resource now names what the service created for it and left
-  in AWS.** Deleting an `AWS::Logs::Integration` (OpenSearch) leaves the
+- **A delete now names what the service created and left in AWS.**
+  Deleting an `AWS::Logs::Integration` (OpenSearch) leaves the
   OpenSearch Serverless collection CloudWatch Logs made for it, billing OCU
   hours, with its four policies and data source; a SageMaker domain leaves
   its home EFS file system and two NFS security groups; a Synthetics canary

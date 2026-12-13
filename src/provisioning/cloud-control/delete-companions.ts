@@ -11,7 +11,6 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
-import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 
@@ -285,9 +284,7 @@ async function sageMakerDomainCompanions(
     } catch (error) {
       unidentified.push(
         `the mount targets of ${efsId} (${describeAwsFailure(error).summary}); list them with ` +
-          withPasteableAwsProfile(
-            `aws efs describe-mount-targets --file-system-id ${efsId} --region ${region}`
-          )
+          cmd`aws efs describe-mount-targets --file-system-id ${efsId} --region ${region}`.render()
       );
     }
     commands.push(cmd`aws efs delete-file-system --file-system-id ${efsId} --region ${region}`);
@@ -350,7 +347,7 @@ async function sageMakerDomainCompanions(
     unidentified.push(
       `the NFS security groups ${groupNames.join(' and ')} (${describeAwsFailure(error).summary}); ` +
         `find them with ` +
-        withPasteableAwsProfile(`aws ec2 describe-security-groups --region ${region}`)
+        cmd`aws ec2 describe-security-groups --region ${region}`.render()
     );
   }
   if (survivors.length === 0 && unidentified.length === 0) return undefined;
@@ -434,13 +431,16 @@ async function canaryCompanions(
  * fails when a type of the population has neither a row here, a
  * {@link DELETE_LEAVES_NOTHING} verdict, nor a line in the unreviewed baseline.
  */
+/** The find-it hints' commands, through the same gate as every printed command. */
+const hint = pasteableAwsCommand();
+
 export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
   'AWS::Logs::Integration': {
     service: 'CloudWatch Logs',
     read: logsIntegrationCompanions,
     findBy: (region) =>
-      `list the collections (${withPasteableAwsProfile(`aws opensearchserverless list-collections --region ${region}`)}) and ` +
-      `read each one's tags (${withPasteableAwsProfile(`aws opensearchserverless list-tags-for-resource --resource-arn <arn> --region ${region}`)}): ` +
+      `list the collections (${hint`aws opensearchserverless list-collections --region ${region}`.render()}) and ` +
+      `read each one's tags (${hint`aws opensearchserverless list-tags-for-resource --resource-arn <arn> --region ${region}`.render()}): ` +
       `CloudWatch Logs tags the collection it created ` +
       `CloudWatchOpenSearchIntegration=Dashboards, and names its policies and data source with ` +
       `the same suffix`,
@@ -453,7 +453,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     findBy: (region) =>
       `the domain's home EFS file system and the security groups named ` +
       `security-group-for-inbound-nfs-<domain id> and security-group-for-outbound-nfs-<domain id> ` +
-      `(${withPasteableAwsProfile(`aws ec2 describe-security-groups --region ${region}`)})`,
+      `(${hint`aws ec2 describe-security-groups --region ${region}`.render()})`,
     evidence:
       '#7126: home EFS and both NFS security groups left (tests/integration/sagemaker-domain-vpc)',
   },
@@ -461,7 +461,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     service: 'Synthetics',
     read: canaryCompanions,
     findBy: (region) =>
-      `the canary's earlier code layer versions (${withPasteableAwsProfile(`aws lambda list-layers --region ${region}`)}; ` +
+      `the canary's earlier code layer versions (${hint`aws lambda list-layers --region ${region}`.render()}; ` +
       `Synthetics names the layer cwsyn-<canary name>-<canary Id>)`,
     evidence: '#8232: Cloud Control delete after a code update left layer version 1 of 2',
   },

@@ -56,6 +56,7 @@ import {
   type CompanionCapture,
 } from './cloud-control/delete-companions.js';
 import { REMNANT_COMPANION_READERS } from './cloud-control/remnant-companions.js';
+import { injectiveKey } from '../state/record-keys.js';
 import {
   agentCoreClientIn,
   failCopiedTagReconcile,
@@ -431,7 +432,7 @@ export class CloudControlProvider implements ResourceProvider {
     protectedEc2: ProtectedEc2Instance | undefined,
     properties: Record<string, unknown> | undefined
   ): Promise<void | ResourceDeleteResult> {
-    const key = `${resourceType}\u0000${physicalId}`;
+    const key = injectiveKey(resourceType, physicalId);
     let companions = this.pendingDeleteCompanions.get(key);
     if (
       !this.pendingDeleteCompanions.has(key) &&
