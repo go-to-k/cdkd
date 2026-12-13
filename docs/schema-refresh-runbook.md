@@ -248,7 +248,7 @@ through.
 | `audit:stateful-candidates:check` | A type with a create-only property has no stateful verdict: add it to `STATEFUL_TYPES` or `NOT_GUARDED`, never to the shrink-only baseline (#8241) |
 | `fixture-consumer-tests` | A unit test asserting something about a specific type's schema no longer matches the capture |
 | `sdk-wire-coverage` | A new nested key under a top-level an SDK provider handles, which no wire bag carries yet (the section lists the paths); or a changed `type` / `enum` that a wire bag's value no longer matches |
-| `registry-population-tests` | A registry capture changed under a measurement taken over it, or gained an optional name nobody has decided: see [A registry capture changed](#a-registry-capture-changed) |
+| `registry-population-tests` | A registry capture changed under a measurement taken over it, or gained an optional name nobody has decided: see [A registry capture changed](#a-registry-capture-changed). `registry-spec-completeness-8241`: a spec type, property or closed nested member the captures lack — fix the refresh script or `FALLBACK_REGIONS` that dropped it, or give it a `SPEC_ONLY` reason (#8241) |
 
 A fourth section, **"Fixtures this report could not read"**, means the
 comparison itself failed for those types — neither their removals nor their

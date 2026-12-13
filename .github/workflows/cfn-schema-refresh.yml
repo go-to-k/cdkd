@@ -461,6 +461,10 @@ jobs:
           }
           run_check sdk-wire-coverage sdk_wire_suites
           vp run gen:all-matrices
+          # go-to-k/cdkd#8241: drop the lines of scripts/registry-spec-gap-baseline.txt
+          # this refresh cleared (it never adds one); Publish commits the result,
+          # and registry-spec-completeness-8241 below holds the rest.
+          vp run gen:registry-spec-gap
           # go-to-k/cdkd#8095: the suites holding a registry capture to what
           # was MEASURED over it (or, for the optional names, decided). A
           # changed capture reds them until the measurement is re-run, so they
@@ -471,7 +475,8 @@ jobs:
               undeclared-and-nested-required-population \
               preflight-verdict-population-8241 \
               cc-handler-name-first-letter-8086 \
-              cc-handler-un-named-create-8071
+              cc-handler-un-named-create-8071 \
+              registry-spec-completeness-8241
           # Through the environment FILE, not a shell variable: each `run:` is
           # its own shell, so a plain assignment here is simply gone by the
           # Diagnose step — and an absent `--failed-checks` reads as "nothing
@@ -559,6 +564,7 @@ jobs:
             src/provisioning/ \
             src/analyzer/replacement-rules/ \
             scripts/cc-update-unmeasured-baseline.txt \
+            scripts/registry-spec-gap-baseline.txt \
             docs/
           git status --porcelain
 
@@ -909,7 +915,7 @@ jobs:
             exit 0
           fi
           if [ -z "${PUBLISHED_PR}" ]; then
-            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-unreached-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-top-level-defaults.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json)
+            regen=$(git status --porcelain -- src/provisioning/ src/analyzer/replacement-rules/ docs/ tests/fixtures/cfn-schemas/ tests/fixtures/cfn-registry-create-only-paths.json tests/fixtures/cfn-registry-read-only-paths.json tests/fixtures/cfn-registry-top-level-required.json tests/fixtures/cfn-registry-top-level-properties.json tests/fixtures/cfn-registry-nested-required.json tests/fixtures/cfn-registry-unreached-nested-required.json tests/fixtures/cfn-registry-closed-objects.json tests/fixtures/cfn-registry-property-shapes.json tests/fixtures/cfn-registry-top-level-defaults.json tests/fixtures/cfn-registry-secret-paths.json tests/fixtures/cfn-registry-unordered-paths.json tests/fixtures/cfn-registry-positional-set-paths.json tests/fixtures/cfn-registry-scalar-types.json tests/fixtures/cfn-registry-optional-names.json tests/fixtures/cfn-docs-updates-not-supported.json scripts/cc-update-unmeasured-baseline.txt scripts/registry-spec-gap-baseline.txt)
             if [ -n "${regen}" ]; then
               echo "::warning::PR ${pr} has no outstanding checks, but regenerating changed files this PR has not committed, so its own CI is still red. Leaving the marking. Run 'vp run gen:all-matrices' on the branch and push."
               echo "${regen}"

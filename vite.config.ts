@@ -727,6 +727,16 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-cc-update-measurements.ts --check',
         cache: false,
       },
+      // Issue #8241: the registry captures against @aws-cdk/aws-service-spec. The
+      // writer only drops cleared lines of scripts/registry-spec-gap-baseline.txt.
+      'gen:registry-spec-gap': {
+        command: 'node --experimental-strip-types scripts/registry-spec-gap.ts',
+        cache: false,
+      },
+      'gen:registry-spec-gap:check': {
+        command: 'node --experimental-strip-types scripts/registry-spec-gap.ts --check',
+        cache: false,
+      },
       // Issue #6612: every compound-id type has a decided CloudFormation `Ref`
       // (a segment mapping, or a recorded "compound" / "no Ref" / ... with source).
       'gen:ref-segment-coverage': {
