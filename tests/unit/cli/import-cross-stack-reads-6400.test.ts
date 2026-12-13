@@ -245,6 +245,10 @@ describe('cdkd import records state.imports (go-to-k/cdkd#6400)', () => {
         Subbed: { Value: { 'Fn::Sub': ['${NotImported}-${X}', { X: { 'Fn::ImportValue': 'SharedTable' } }] } },
         // The read's OWN argument names the unimported resource: skipped.
         Named: { Value: { 'Fn::ImportValue': { 'Fn::Sub': '${NotImported}-export' } } },
+        // Binding the bare name does not bind the missing attribute.
+        Dotted: {
+          Value: { 'Fn::ImportValue': { 'Fn::Sub': ['${NotImported.Arn}', { NotImported: 'local' }] } },
+        },
       },
     } as unknown as CloudFormationTemplate;
     const state = consumerState();

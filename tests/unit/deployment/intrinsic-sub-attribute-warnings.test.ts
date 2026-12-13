@@ -45,7 +45,12 @@ describe('Fn::Sub attribute lookup (#8225)', () => {
         const blocker = deployedPropertiesBlocker(properties, properties, template, template);
         expect(blocker !== undefined).toBe(readsBus);
         const exported = substitutePhase1References(
-          'Reader', properties, undefined, {}, (id) => id === 'Bus', new Set()
+          'Reader',
+          properties,
+          undefined,
+          {},
+          (id) => id === 'Bus',
+          new Set()
         );
         expect(exported.refusals.length).toBe(readsBus ? 1 : 0);
         const renamed = readsBus ? placeholder.replace('Bus', 'New') : placeholder;
@@ -65,6 +70,39 @@ describe('Fn::Sub attribute lookup (#8225)', () => {
       expect(warn).not.toHaveBeenCalled();
     }
   );
+
+  it('keeps local variables separate from renamed references at their destination', async () => {
+    const value = {
+      'Fn::Sub': [
+        '${Bus}/${Bus.Arn}/${New.Arn}/${Old}/${Other}/${CdkdSub0}/${!Bus.Arn}',
+        { Bus: 'local', 'New.Arn': 'bound', Other: 'other', CdkdSub0: 'taken' },
+      ],
+    };
+    const renamed = renameReferencesInValue(
+      value,
+      new Map([
+        ['Bus', 'New'],
+        ['Old', 'Other'],
+      ])
+    );
+    const resolver = new IntrinsicFunctionResolver();
+    expect(
+      await resolver.resolve(renamed, {
+        ...context,
+        template: {
+          Resources: {
+            New: context.template!.Resources.Bus!,
+            Other: context.template!.Resources.Bus!,
+          },
+        },
+        resources: {
+          New: context.resources!.Bus!,
+          Other: { ...context.resources!.Bus!, physicalId: 'id' },
+        },
+      })
+    ).toBe('local/the-arn/bound/id/other/taken/${Bus.Arn}');
+    expect(new TemplateParser().extractReferences(renamed)).toEqual(new Set(['New', 'Other']));
+  });
 
   it('keeps explicit substitutions ahead of attribute lookup', async () => {
     const resolver = new IntrinsicFunctionResolver();

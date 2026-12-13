@@ -211,14 +211,16 @@ function renameSubArgument(arg: unknown, renames: ReadonlyMap<string, string>): 
   if (typeof arg === 'string') return renameSubTemplate(arg, renames, new Set());
   if (Array.isArray(arg) && arg.length >= 1 && typeof arg[0] === 'string') {
     const variables = arg[1];
-    const shadowed = new Set(
-      variables !== null && typeof variables === 'object' && !Array.isArray(variables)
-        ? Object.keys(variables)
-        : []
+    if (variables === null || typeof variables !== 'object' || Array.isArray(variables)) {
+      return [renameSubTemplate(arg[0], renames, new Set()), ...arg.slice(1)];
+    }
+    const bindings = Object.fromEntries(
+      Object.entries(variables).map(([key, item]) => [key, renameReferencesInValue(item, renames)])
     );
     return [
-      renameSubTemplate(arg[0], renames, shadowed),
-      ...arg.slice(1).map((item) => renameReferencesInValue(item, renames)),
+      renameSubTemplate(arg[0], renames, new Set(Object.keys(bindings)), bindings),
+      bindings,
+      ...arg.slice(2).map((item) => renameReferencesInValue(item, renames)),
     ];
   }
   return renameReferencesInValue(arg, renames);
@@ -232,14 +234,37 @@ function renameSubArgument(arg: unknown, renames: ReadonlyMap<string, string>): 
 function renameSubTemplate(
   template: string,
   renames: ReadonlyMap<string, string>,
-  shadowed: ReadonlySet<string>
+  shadowed: ReadonlySet<string>,
+  bindings?: Record<string, unknown>
 ): string {
+  let reserved: Set<string> | undefined;
+  let next = 0;
   return template.replace(/\$\{([^}]*)\}/g, (whole, inner: string) => {
     const target = subTarget(inner, shadowed);
     if (!target) return whole;
     const renamed = renames.get(target);
     if (renamed === undefined) return whole;
-    return `\${${renamed}${inner.slice(target.length)}}`;
+    const suffix = inner.slice(target.length);
+    if (bindings && shadowed.has(renamed + suffix)) {
+      // The destination is a local variable. Keep its existing uses intact
+      // and bind the renamed reference under a fresh, unambiguous key.
+      reserved ??= new Set([
+        ...shadowed,
+        ...renames.values(),
+        ...Array.from(template.matchAll(/\$\{([^}]*)\}/g), (m) => m[1]!),
+      ]);
+      let alias: string;
+      do {
+        alias = `CdkdSub${next++}`;
+      } while (reserved.has(alias));
+      defineOwnKey(
+        bindings,
+        alias,
+        suffix ? { 'Fn::GetAtt': [renamed, suffix.slice(1)] } : { Ref: renamed }
+      );
+      return `\${${alias}}`;
+    }
+    return `\${${renamed}${suffix}}`;
   });
 }
 
