@@ -47,7 +47,7 @@
                    deleteRollbackJournalBestEffort -> rollback-journal.ts:441
                    + forgetRecordedCreateTokens (success-settle.ts:56)
      SettleDelFail rollback/settle.ts:283-303: DeleteObject failed -> markRollbackJournalSuperseded
-                   (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:459,
+                   (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:490,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
      RbStart       cli/commands/rollback/replay.ts:216 load journal; :371 set aside a
                    superseded segment's completed ops; :668 newest-first loop
