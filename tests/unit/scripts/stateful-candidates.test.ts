@@ -4,8 +4,9 @@
  * `STATEFUL_TYPES` had two mechanical lower bounds before this one, and both
  * are derived from `src/provisioning/providers/**` — so both are structurally
  * blind to the tier-2 population, the types with no SDK provider whose
- * replacement routes through Cloud Control API. That population is 1371 types
- * against tier 1's 134, and it is the one issue #2514 was filed about.
+ * replacement routes through Cloud Control API. That population is far larger
+ * than tier 1 (counts: `docs/_generated/provider-coverage.md`), and it is the
+ * one issue #2514 was filed about.
  *
  * `scripts/audit-stateful-candidates.ts` proposes candidates out of it. This
  * file is what makes the proposal binding: every candidate must be either in
@@ -908,7 +909,8 @@ describe('the committed artifact is a real derivation', () => {
   });
 
   it('the REAL magnitudes are pinned, not only the slack floors', () => {
-    // The floors carry deliberate slack (1000 against 1621), so a
+    // The floors carry deliberate slack (1000 against the tier-2 count in
+    // `docs/_generated/stateful-candidates.md`), so a
     // `provider-coverage.json` that lost 300 tier-2 types clears them. These
     // bands are narrow enough to notice that and wide enough to survive AWS
     // shipping new types between regenerations — the same split the sibling

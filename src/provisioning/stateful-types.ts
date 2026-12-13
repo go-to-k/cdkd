@@ -88,9 +88,9 @@
  * **Third bound, and the first that reads the population the other two are
  * blind to** (issue [#2553]): both bounds above are derived from
  * `src/provisioning/providers/**` and `register-providers.ts`, so both can
- * only see types cdkd has an SDK PROVIDER for — 134 of them, against the
- * 1371 tier-2 types that have none and whose replacement routes through
- * Cloud Control's DELETE. That is the population issue [#2514] was filed
+ * only see types cdkd has an SDK PROVIDER for, not the far larger tier-2
+ * population that has none and whose replacement routes through Cloud
+ * Control's DELETE (counts: `docs/_generated/provider-coverage.md`). That is the population issue [#2514] was filed
  * about, and until now it had never been swept.
  * `scripts/audit-stateful-candidates.ts` reads every tier-2 type's
  * CloudFormation registry schema and PROPOSES the ones that declare a
@@ -102,7 +102,7 @@
  * proposing. Unlike the two bounds above the signals are HEURISTIC — no AWS
  * artifact states "deleting this destroys user data" — so this bound makes
  * the widening CHECKABLE rather than proven, which is the property a hand
- * pass over 1371 types could not have.
+ * pass over the whole tier-2 population could not have.
  *
  * Neither fence can see a provider whose delete destroys data with NO opt-in
  * at all — a plainly destructive API call
@@ -303,7 +303,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // `docs/_generated/stateful-candidates.json`, which is where that claim is
   // checkable rather than assumed.
   //
-  // The 27 candidates deliberately left OFF carry their reason in that
+  // The candidates deliberately left OFF (counted in
+  // `docs/_generated/stateful-candidates.md`) carry their reason in that
   // script's `NOT_GUARDED` map, and
   // `tests/unit/scripts/stateful-candidates.test.ts` fails on any candidate
   // in neither place — so this block cannot silently stop keeping up with
