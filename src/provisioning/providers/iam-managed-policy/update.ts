@@ -99,7 +99,7 @@ export async function update(
   });
   if (generatedNameKept) {
     log.debug(
-      `IAM managed policy ${logicalId}: keeping its generated name ${v(oldPolicyName)} (the template names no policy)`
+      `IAM managed policy ${logicalId}: keeping its recorded name ${v(oldPolicyName)} (the template names no policy)`
     );
   }
   const newPolicyName = revertKeepsName || generatedNameKept ? oldPolicyName : derivedPolicyName;

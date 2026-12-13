@@ -138,7 +138,7 @@ export async function update(
   });
   if (generatedNameKept) {
     log.debug(
-      `IAM role ${logicalId}: keeping its generated name ${v(physicalId)} (the template names no role)`
+      `IAM role ${logicalId}: keeping its recorded name ${v(physicalId)} (the template names no role)`
     );
   }
   const newRoleName = revertKeepsName || generatedNameKept ? physicalId : derivedRoleName;

@@ -15,7 +15,8 @@
 #      CDKD_TEST_UPDATE=true (the code now widens it to TWO). State must record
 #      the ONE pattern AWS holds, and the policy's physicalId must be the
 #      inline policy's name.
-#   5. `cdkd diff` shows the widening as an UPDATE of the role, and only that.
+#   5. `cdkd diff` shows the widening as an UPDATE of both roles and the
+#      managed policy, and only that.
 #   6. `cdkd drift` is clean (no DELETED policy) and
 #      `cdkd state refresh-observed --yes` succeeds.
 #   7. `cdkd deploy` applies it: `aws iam get-role` holds TWO patterns, and the
@@ -208,15 +209,24 @@ cfn_physical_id() { # usage: cfn_physical_id <type> <logical-id prefix>
     --query "StackResources[?ResourceType=='$1' && starts_with(LogicalResourceId, '$2')].PhysicalResourceId | [0]" \
     --output text
 }
-UNNAMED_ROLE="$(cfn_physical_id AWS::IAM::Role UnnamedRole)"
-UNNAMED_POLICY_ARN="$(cfn_physical_id AWS::IAM::ManagedPolicy UnnamedPolicy)"
-UNNAMED_POLICY_NAME="${UNNAMED_POLICY_ARN##*/}"
+# Read into locals first: the EXIT trap deletes by UNNAMED_ROLE /
+# UNNAMED_POLICY_ARN, so they take only a name this stack's own record
+# validated (never the CLI's `None` for an empty match).
+role_id_found="$(cfn_physical_id AWS::IAM::Role UnnamedRole)"
+policy_arn_found="$(cfn_physical_id AWS::IAM::ManagedPolicy UnnamedPolicy)"
+UNNAMED_POLICY_NAME="${policy_arn_found##*/}"
+case "${role_id_found}" in
+  ''|None) echo "[verify] FAIL: CloudFormation reported no name for UnnamedRole"; exit 1 ;;
+esac
+case "${policy_arn_found}" in
+  arn:*:iam::*:policy/?*) ;;
+  *) echo "[verify] FAIL: CloudFormation reported '${policy_arn_found}' for UnnamedPolicy, expected a policy ARN"; exit 1 ;;
+esac
+UNNAMED_ROLE="${role_id_found}"
+UNNAMED_POLICY_ARN="${policy_arn_found}"
 # #8263's premise: CloudFormation's suffix is not cdkd's 12 lower-case hex, the
 # only suffix cdkd kept before the fix. Were it, step 7 would pass pre-fix too.
 for name in "${UNNAMED_ROLE}" "${UNNAMED_POLICY_NAME}"; do
-  case "${name}" in
-    ''|None) echo "[verify] FAIL: CloudFormation reported no name for an un-named resource"; exit 1 ;;
-  esac
   if [[ "${name##*-}" =~ ^[0-9a-f]{12}$ ]]; then
     echo "[verify] FAIL: CloudFormation's name '${name}' ends in 12 lower-case hex, so step 7 cannot discriminate #8263"
     exit 1

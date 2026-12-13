@@ -8,8 +8,9 @@
  * mismatch is never a rename anyone asked for: a CloudFormation-migrated or
  * imported name differs from cdkd's derivation by construction. The defect
  * this fences is a MISSING site, so the subject is the population: every
- * `update` function or method under `src/provisioning/providers/` whose body
- * calls a name deriver. Each one consults the guard, or is listed below with
+ * update-path function under `src/provisioning/providers/` whose body
+ * calls a name deriver (an `update`-named function, method or function-valued
+ * property). Each one consults the guard, or is listed below with
  * the reason a derived name cannot rename the resource there.
  *
  * SHAPE, not behaviour: `generated-name-kept-population-8263.test.ts` drives
@@ -61,13 +62,34 @@ function tsFiles(dir: string): string[] {
 function calls(body: ts.Node): Set<string> {
   const names = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      names.add(node.expression.text);
+    if (ts.isCallExpression(node)) {
+      // A bare `f()` and a namespaced `rn.f()` alike.
+      const callee = node.expression;
+      if (ts.isIdentifier(callee)) names.add(callee.text);
+      else if (ts.isPropertyAccessExpression(callee)) names.add(callee.name.text);
     }
     ts.forEachChild(node, visit);
   };
   visit(body);
   return names;
+}
+
+/**
+ * The body of an update-path function: a function, method, or function-valued
+ * property or variable whose name contains `update` (`update`, `updateStage`,
+ * `update = async () => ...`).
+ */
+function updateBody(node: ts.Node): ts.Node | undefined {
+  const named = (name: ts.Node | undefined): boolean =>
+    name !== undefined && ts.isIdentifier(name) && /update/i.test(name.text);
+  if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && named(node.name)) {
+    return node.body;
+  }
+  if ((ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) && named(node.name)) {
+    const init = node.initializer;
+    if (init !== undefined && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) return init.body;
+  }
+  return undefined;
 }
 
 /** Per file: does an `update` body derive a name, and does that body consult the guard? */
@@ -76,14 +98,9 @@ function updateSites(): Map<string, { guarded: boolean }> {
   for (const path of tsFiles(PROVIDERS)) {
     const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
     const visit = (node: ts.Node): void => {
-      const isUpdate =
-        (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
-        node.name !== undefined &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === 'update' &&
-        node.body !== undefined;
-      if (isUpdate) {
-        const called = calls(node.body!);
+      const body = updateBody(node);
+      if (body !== undefined) {
+        const called = calls(body);
         if ([...called].some((name) => DERIVERS.has(name))) {
           const file = relative(SRC_ROOT, path);
           const previous = sites.get(file);
