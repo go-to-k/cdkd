@@ -1,13 +1,28 @@
 /**
  * The population `gen-cc-update-measurements.ts --check` holds the measured
- * table to (go-to-k/cdkd#7213): every Cloud Control-routed resource type an
- * `aws-cdk-lib` L2 construct synthesizes.
+ * table to: every Cloud Control-routed resource type (go-to-k/cdkd#8241), and
+ * within it the types an `aws-cdk-lib` L2 construct synthesizes, which may not
+ * sit in the bulk unmeasured baseline (go-to-k/cdkd#7213).
  *
  * #6676 measured the Cloud Control types the integ fixtures happened to
  * deploy, so a type outside that sample was silently treated as clean, and
  * #7212 (`AWS::AutoScaling::ScheduledAction`, every `scaleOnSchedule` update
- * failed) was such a type. The population is read mechanically, never chosen
- * by hand:
+ * failed) was such a type. #7213 then held only the L2-synthesized types, and
+ * #7798 (an L1-only Kinesis Video type) got past it. The population is read
+ * mechanically, never chosen by hand:
+ *
+ * - Cloud Control-routed: `provider-coverage.json`'s `tier2` (no SDK provider),
+ *   plus every SDK-provider type whose `PROPERTY_COVERAGE_BY_TYPE` entry has
+ *   `ccRouteUnavailable: false`: such a resource auto-routes through Cloud
+ *   Control when its template sets an SDK-unwired or unrecognized property
+ *   (#614 / #3713), and its updates then meet the same read model;
+ * - offline verdict: a type whose every top-level property but `Tags` is
+ *   create-only or read-only in the committed registry captures has nothing
+ *   to probe (`no-mutable-property`, read from the schema, not measured). A
+ *   type with no update handler but mutable-looking properties is not
+ *   derivable here (the captures hold no handlers) and stays measured;
+ *
+ * and, for the L2 part:
  *
  * - the L1 classes: each `*.generated.js` of the installed `aws-cdk-lib`
  *   declares `class Cfn<X> extends ...{[RTTI;]static CFN_RESOURCE_TYPE_NAME=
@@ -20,10 +35,7 @@
  *   line to the module directory it loads (a module with no such L1, as
  *   `core`'s generic `CfnResource`, names none); a symbol with no such line
  *   falls back to EVERY module defining the class, so an unbound site
- *   over-includes;
- * - Cloud Control-routed: the type is in `provider-coverage.json`'s `tier2`
- *   (no SDK provider). A type auto-routed only by an SDK-unwired property is
- *   outside it: whether a resource takes that route depends on what it sets.
+ *   over-includes.
  *
  * Only reads files; a population below the caller's floors is its error to raise.
  */
@@ -148,8 +160,75 @@ export function l2SynthesizedTypes(cdkLibRoot: string): L2Read {
   return { types, unparsedL1Files: unparsedL1Files.sort() };
 }
 
-/** The population: L2-synthesized types with no SDK provider (`tier2`). */
-export function ccUpdatePopulation(l2Types: ReadonlySet<string>, tier2: readonly string[]): string[] {
-  const routed = new Set(tier2);
-  return [...l2Types].filter((t) => routed.has(t)).sort();
+/**
+ * The population: every Cloud Control-routed type — `tier2` (no SDK provider)
+ * plus the SDK-provider types Cloud Control can still serve.
+ */
+export function ccRoutedTypes(
+  tier2: readonly string[],
+  sdkTypesWithCcRoute: readonly string[]
+): string[] {
+  return [...new Set([...tier2, ...sdkTypesWithCcRoute])].sort();
+}
+
+/** The SDK-provider types whose resources can auto-route through Cloud Control. */
+export function sdkTypesWithCcRoute(
+  coverage: ReadonlyMap<string, { readonly ccRouteUnavailable: boolean }>
+): string[] {
+  return [...coverage].filter(([, c]) => !c.ccRouteUnavailable).map(([type]) => type);
+}
+
+/** `types` of a committed `tests/fixtures/cfn-registry-*-paths.json` / `-properties.json` capture. */
+export type RegistryPaths = Readonly<Record<string, readonly (readonly string[])[]>>;
+
+/**
+ * The types with nothing but `Tags` to update, read from the registry
+ * captures: every top-level property is create-only, read-only or `Tags`. A
+ * type absent from `topLevel` is never derived (no schema, no verdict).
+ */
+export function schemaNoMutableTypes(
+  types: readonly string[],
+  topLevel: RegistryPaths,
+  createOnly: RegistryPaths,
+  readOnly: RegistryPaths
+): string[] {
+  const out: string[] = [];
+  for (const type of types) {
+    const props = topLevel[type];
+    if (props === undefined) continue;
+    const fixed = new Set(
+      [...(createOnly[type] ?? []), ...(readOnly[type] ?? [])]
+        .filter((path) => path.length === 1)
+        .map((path) => path[0]!)
+    );
+    if (props.every((path) => path[0] === 'Tags' || fixed.has(path[0]!))) out.push(type);
+  }
+  return out.sort();
+}
+
+/** The baseline file's types (one per line; `#` comments and blank lines skipped). */
+export function parseUnmeasuredBaseline(text: string): string[] {
+  const out: string[] = [];
+  for (const [index, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    if (!/^[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+$/.test(line)) {
+      throw new Error(`cc-update unmeasured baseline line ${index + 1}: not a resource type: ${line}`);
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+export const UNMEASURED_BASELINE_HEADER = [
+  '# GENERATED by scripts/gen-cc-update-measurements.ts (go-to-k/cdkd#8241). Never add a line.',
+  '# Cloud Control-routed types with no measurement row, frozen when the population widened from',
+  '# the L2-synthesized types to every Cloud Control-routed one. Regenerating only removes lines',
+  '# (a type measured, derived from its schema, or gone); a type a registry or coverage refresh',
+  '# adds is measured into scripts/cc-update-measurements.ts before that refresh merges.',
+];
+
+/** Render the baseline file (sorted, unique). */
+export function renderUnmeasuredBaseline(types: Iterable<string>): string {
+  return [...UNMEASURED_BASELINE_HEADER, ...[...new Set(types)].sort()].join('\n') + '\n';
 }
