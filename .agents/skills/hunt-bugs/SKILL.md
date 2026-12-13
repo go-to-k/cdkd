@@ -53,12 +53,12 @@ gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 10
 
 Then use the area hint, else 3-5 common-but-untested patterns. The cheap
 list (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events / API
-GW) is a cost preference, not a menu; run slow ones (RDS / ElastiCache /
-CloudFront) sparingly. Without an area hint, each run differs from the
-previous one in resource families AND in the operation it leans on: update,
-delete, rollback, `drift` / `drift --revert`, or `diff` / `--require-approval`. Among common
-patterns (principle 1), prefer the fragile paths: replacement, rollback,
-cross-resource references, custom resources, delete ordering.
+GW) is a cost preference, not a menu. Without an area hint, each run
+differs from the previous one in resource families AND in the operation it
+leans on: update, delete, rollback, `drift` / `drift --revert`, or `diff` /
+`--require-approval`. Among common patterns (principle 1), prefer the fragile
+paths: replacement, rollback, cross-resource references, custom resources,
+delete ordering.
 
 ### 2. Scaffold a throwaway app
 
