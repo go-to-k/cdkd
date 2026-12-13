@@ -270,20 +270,22 @@ export function buildNestedRequiredSnapshot(
 }
 
 /**
- * The schema with every `description` dropped, digested: a change that can
- * alter what the schema requires changes it, a reworded description does not.
+ * The schema with its `description` annotations dropped, digested: a change
+ * that can alter what the schema requires changes it, a reworded description
+ * does not. A `properties` / `definitions` / `patternProperties` map is walked
+ * as a map, so a property or definition NAMED `description` is kept.
  */
 export function schemaDigest(schemaJson: string): string {
-  const strip = (node: unknown): unknown =>
-    Array.isArray(node)
-      ? node.map(strip)
-      : node !== null && typeof node === 'object'
-        ? Object.fromEntries(
-            Object.entries(node)
-              .filter(([key]) => key !== 'description')
-              .map(([key, value]) => [key, strip(value)])
-          )
-        : node;
+  const MAPS = new Set(['properties', 'definitions', 'patternProperties']);
+  const strip = (node: unknown, isMap = false): unknown => {
+    if (Array.isArray(node)) return node.map((item) => strip(item));
+    if (node === null || typeof node !== 'object') return node;
+    return Object.fromEntries(
+      Object.entries(node)
+        .filter(([key]) => isMap || key !== 'description')
+        .map(([key, value]) => [key, strip(value, !isMap && MAPS.has(key))])
+    );
+  };
   return createHash('sha256').update(JSON.stringify(strip(JSON.parse(schemaJson)))).digest('hex').slice(0, 16);
 }
 

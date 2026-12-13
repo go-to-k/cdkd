@@ -130,6 +130,10 @@ describe('the unreached nested-required capture (#8241)', () => {
     expect(digest).toEqual({ unmodelled: expect.stringMatching(/^[0-9a-f]{16}$/) });
     expect(extractUnreachedNestedRequired(conditional({ description: 'reworded' }))).toEqual(digest);
     expect(extractUnreachedNestedRequired(conditional({ required: ['Z'] }))).not.toEqual(digest);
+    // A property NAMED description is schema content, not an annotation.
+    const named = (required: string[]): unknown =>
+      extractUnreachedNestedRequired(conditional({ properties: { description: { type: 'object', required } } }));
+    expect(named(['X'])).not.toEqual(named(['Y']));
   });
 
   it('throws on any other failure, which a null would hide', () => {

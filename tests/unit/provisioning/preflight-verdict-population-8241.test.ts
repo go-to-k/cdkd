@@ -21,6 +21,8 @@
  *   baseline line carries the members, so a changed list fails.
  * - A site of a `notValidated` type that no change set carried (its first
  *   change set named nothing, so the rest were recorded unrefused unsent).
+ * - The array / object paths a property-shape verdict covers without probing:
+ *   one line per type, so a path a refresh adds changes it.
  *
  * A capture refresh that adds or changes such an entry fails here. A
  * measurable one is measured. A line is added only for an entry no
@@ -35,12 +37,12 @@ import {
   CFN_ENFORCED_ORPHAN_PATHS,
 } from '../../../src/provisioning/nested-required.js';
 import {
+  NESTED_REQUIRED,
   NESTED_REQUIRED_IN_COMBINATORS,
   NESTED_REQUIRED_IN_ORPHANS,
 } from '../../../src/provisioning/nested-required.generated.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { CLOSED_OBJECT_MEMBERS } from '../../../src/provisioning/closed-object-members.generated.js';
-import { NESTED_REQUIRED } from '../../../src/provisioning/nested-required.generated.js';
 import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
 import { planChunks } from '../../../scripts/measure-undeclared-and-nested-required.ts';
 
@@ -56,7 +58,7 @@ const lists = (row: Unreached | undefined): { combinator: Lists; orphan: Lists }
 
 const BASELINE = 'scripts/preflight-unmeasured-baseline.txt';
 /** Literal, so raising it shows in review: the baseline only shrinks. */
-const CEILING = 4437;
+const CEILING = 5943;
 
 const capture = (name: string): Record<string, unknown> => readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);
 const unreachedCapture = readTypes<Unreached>('tests/fixtures/cfn-registry-unreached-nested-required.json');
@@ -182,7 +184,9 @@ function unmeasuredRows(): string[] {
  * unrefused without sending them (`measure-undeclared-and-nested-required.ts`).
  * Not a verdict: AmplifyUIBuilder Form is `notValidated` yet refused a wrong
  * property shape. The sites are replayed with the script's own `planChunks`
- * over the captures the population test holds equal to the measurement.
+ * over the captures the population test holds equal to the measurement. Each
+ * line carries what the site predicts (its required members, `closed` for a
+ * closed object), so a member added to an unsent site changes it.
  */
 function unsentSites(): string[] {
   const nested = capture('nested-required') as Record<string, Lists | null>;
@@ -196,7 +200,32 @@ function unsentSites(): string[] {
         closed: new Set(Object.keys(closed[type] ?? {})),
         topRequired: (top[type] ?? []).map((p) => p[0]!),
       });
-      return rest.flat().map((site) => `not-validated-unsent ${type} ${site}`);
+      return rest.flat().map((site) => {
+        const required = [...((nested[type] ?? {})[site] ?? [])].sort().join(',') || '-';
+        const kind = Object.hasOwn(closed[type] ?? {}, site) ? 'closed' : 'open';
+        return `not-validated-unsent ${type} ${site} ${required} ${kind}`;
+      });
+    });
+}
+
+/**
+ * One line per measured type whose array / object paths other than the probed
+ * one (`probePath`) inherit its property-shape verdict unprobed, with their
+ * count and a digest of the paths and kinds: a path a refresh adds, removes or
+ * re-kinds changes the line. The measurement probes one path per type; the
+ * inheritance is the reviewed assumption the test below cross-checks.
+ */
+function unprobedShapes(): string[] {
+  const shapes = capture('property-shapes') as Record<string, Record<string, string>>;
+  return Object.entries(readTypes<Row & { path?: string }>('tests/fixtures/cfn-property-shape-measured.json'))
+    .filter(([, row]) => row.unrecognized !== true)
+    .flatMap(([type, row]) => {
+      const rows = Object.entries(shapes[type] ?? {})
+        .filter(([path, kind]) => (kind === 'array' || kind === 'object') && path !== row.path)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      if (rows.length === 0) return [];
+      const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12);
+      return [`property-shape-unprobed ${type} ${rows.length} ${digest}`];
     });
 }
 
@@ -333,7 +362,12 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
   });
 
   it('holds the baseline EQUAL to every entry with no verdict (a ratchet: it only shrinks)', () => {
-    const computed = [...unmeasuredRows(), ...unsentSites(), ...unreachedEntries(unreachedCapture).lines].sort();
+    const computed = [
+      ...unmeasuredRows(),
+      ...unsentSites(),
+      ...unprobedShapes(),
+      ...unreachedEntries(unreachedCapture).lines,
+    ].sort();
     expect(
       computed.filter((l) => !baselineLines.includes(l)),
       'entries with no verdict, or whose capture rows changed: measure them (the runbook, "A registry capture changed"); one no measurement reaches gets its line rewritten or added in a reviewed PR'
