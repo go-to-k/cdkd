@@ -1,0 +1,26 @@
+# Properties that may keep AWS from deleting their resource, with no verdict yet for the deletion-protection tables
+# (go-to-k/cdkd#8241), one per line: `<type> <property path>`. Checked by
+# tests/unit/provisioning/protection-flags-population-8241.test.ts, which derives the population from
+# @aws-cdk/aws-service-spec (a member named or documented as deletion / termination protection, at any depth) and from
+# the registry capture's top-level properties. Each line is unmeasured: whether AWS refuses the delete, and whether a
+# flip clears it, needs a check on AWS. This list only shrinks: decide an entry (a PROTECTION_PROPERTY_BY_TYPE row with
+# --remove-protection support, or a reviewed reason in the test), then drop its line and lower the test's ceiling.
+AWS::AgentRegistry::Registry AutoDetectionEnabled
+AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration
+AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration.DeletionProtectionStatus
+AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration.DeletionProtectionThreshold
+AWS::CloudTrail::Dashboard TerminationProtectionEnabled
+AWS::CloudTrail::EventDataStore FederationEnabled
+AWS::CloudTrail::EventDataStore TerminationProtectionEnabled
+AWS::ECS::Gateway DeletionProtection
+AWS::GlobalAccelerator::Accelerator Enabled
+AWS::Neptune::GlobalCluster DeletionProtection
+AWS::NetworkFirewall::Firewall DeleteProtection
+AWS::OpenSearchServerless::Collection DeletionProtection
+AWS::QuickSight::Account TerminationProtectionEnabled
+AWS::Route53Resolver::FirewallRuleGroupAssociation MutationProtection
+AWS::SMSVOICE::NotifyConfiguration DeletionProtectionEnabled
+AWS::SMSVOICE::RcsAgent DeletionProtectionEnabled
+AWS::SSMIncidents::ReplicationSet DeletionProtected
+AWS::WellArchitected::AgentOrganizationalProfile DeletionProtection
+AWS::WellArchitected::AgentProfile DeletionProtection

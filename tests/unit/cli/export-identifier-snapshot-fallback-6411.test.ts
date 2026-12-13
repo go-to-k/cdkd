@@ -57,10 +57,13 @@ describe('fetchPrimaryIdentifier falls back to the schema snapshot (go-to-k/cdkd
     expect(entry.importSupport).toBe('unknown');
   });
 
-  it('still prefers the hand-kept table', async () => {
-    // The one type where the two disagree: the table says GroupId, the snapshot Id.
+  it('answers a hand-kept table type with the registry identifier', async () => {
+    // The table said GroupId here while the registry and the snapshot say Id, so
+    // a DescribeType failure built an identifier CloudFormation IMPORT rejects
+    // (go-to-k/cdkd#8241; every row is now held to the registry capture by
+    // export-composite-id-population-8241.test.ts).
     const entry = await fetchPrimaryIdentifier('AWS::EC2::SecurityGroup', registryWithoutSchemas());
-    expect(entry.fields).toEqual(['GroupId']);
+    expect(entry.fields).toEqual(['Id']);
   });
 
   it('never answers a type measured without a read handler', async () => {
