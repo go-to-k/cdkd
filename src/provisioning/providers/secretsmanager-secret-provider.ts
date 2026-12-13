@@ -266,6 +266,11 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return generateSecretString.call(this, config, options);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(): string[] {
+    return ['Description', 'KmsKeyId', 'Name', 'ReplicaRegions', 'Tags', 'Type'];
+  }
+
   readCurrentState(
     physicalId: string,
     logicalId: string,

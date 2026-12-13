@@ -459,6 +459,12 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     return { physicalId: input.knownPhysicalId, attributes: {} };
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    // None: the read echoes ListenerArn and filters the template's own Certificates, so nothing is AWS-sourced.
+    return [];
+  }
+
   /**
    * The recorded certificates the listener still holds as non-default
    * certificates, in the recorded order. A certificate the listener holds that

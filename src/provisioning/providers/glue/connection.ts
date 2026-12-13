@@ -55,6 +55,7 @@ import {
   logCatalogScopedDeleteSkip,
   notFoundInCatalog,
 } from './ids-catalog.js';
+import { CONNECTION_KEYS } from './readback-keys.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function connectionWrapMaskedError(
@@ -499,4 +500,8 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
 }
 
 /** Installed on the provider's prototype (`installMethods`). */
-export const connectionMethods = { refuseCreate: connectionCreatePreflight };
+export const connectionMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
+  refuseCreate: connectionCreatePreflight,
+};

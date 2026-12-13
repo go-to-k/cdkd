@@ -6,6 +6,9 @@
 # apply MaxErrors in place, and the next deploy and diff must be clean.
 # Before the fix Cloud Control rejected `remove /Name` ("required key [Name]
 # not found") and the deploy rolled back.
+# The audit phases also compare blocked and allowed removals, check
+# service-owned endpoints and retained settings, and verify that only the
+# two measured SageMaker removals create new versions (#8040).
 
 set -euo pipefail
 
@@ -137,13 +140,103 @@ echo "    OK: no drift"
 echo "==> Conditional removals (#8040): create with the properties set"
 KRM_PHASE=audit node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 audit_state() {
-  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '.resources | {Room, TagsOnly, Group, Alarm}'
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '
+    .resources | {Assoc, Room, TagsOnly, Group, Alarm, Playback, Domain, Segment, Library, Project,
+      SourceGroup, CardGroup, StatusGroup, SourcePackage, CardPackage, StatusPackage}
+    | select(all(.[]; (.physicalId | type == "string" and length > 0) and (.properties | type == "object")))
+  '
 }
 BEFORE=$(audit_state)
 ROOM=$(jq -er '.Room.physicalId' <<<"${BEFORE}")
 TAG_ROOM=$(jq -er '.TagsOnly.physicalId' <<<"${BEFORE}")
 GROUP=$(jq -er '.Group.physicalId' <<<"${BEFORE}")
 ALARM=$(jq -er '.Alarm.physicalId' <<<"${BEFORE}")
+PLAYBACK=$(jq -er '.Playback.physicalId' <<<"${BEFORE}")
+DOMAIN=$(jq -er '.Domain.physicalId' <<<"${BEFORE}")
+SEGMENT="segment${KRM_SUFFIX}"
+LIBRARY=$(jq -er '.Library.physicalId' <<<"${BEFORE}")
+PROJECT=$(jq -er '.Project.physicalId' <<<"${BEFORE}")
+GROUP_PREFIX="cdkd-krm-${KRM_SUFFIX}"
+jq -e --arg group "${GROUP_PREFIX}-Source" '
+  .SourcePackage.properties.SourceUri == ("urn:audit:" + $group) and
+  .CardPackage.properties.ModelCard.ModelCardStatus == "Draft" and
+  .StatusPackage.properties.ModelApprovalStatus == "Rejected" and
+  .StatusPackage.properties.CustomerMetadataProperties.audit == "seven" and
+  .Playback.properties.HlsConfiguration == {} and
+  .Playback.properties.DashConfiguration == {OriginManifestType:"SINGLE_PERIOD", MpdLocation:"DISABLED"} and
+  .Segment.properties.Description == "audit-seven" and .Segment.properties.SegmentSort != null and
+  .Library.properties.LibraryDescription == "audit-seven" and .Library.properties.Tags != null and
+  .Project.properties.StandardOutputConfiguration.Document.GenerativeField.State == "ENABLED"
+' <<<"${BEFORE}" >/dev/null || { echo "FAIL: audit state missing initial properties" >&2; exit 1; }
+
+ENDPOINTS=""
+assert_playback() {
+  local live endpoints
+  live=$(aws mediatailor get-playback-configuration --region "${REGION}" --name "${PLAYBACK}") || return 1
+  jq -e --arg name "${PLAYBACK}" --arg origin "$1" --arg location "$2" '
+    .Name == $name and .DashConfiguration.OriginManifestType == $origin and .DashConfiguration.MpdLocation == $location
+  ' <<<"${live}" >/dev/null || { echo "FAIL: unexpected DASH settings" >&2; exit 1; }
+  endpoints=$(jq -ec '
+    [(.DashConfiguration, .HlsConfiguration) | .ManifestEndpointPrefix, .DualStackManifestEndpointPrefix]
+    | select(all(.[]; type == "string" and length > 0))
+  ' <<<"${live}") || { echo "FAIL: missing playback endpoints" >&2; exit 1; }
+  if [ -z "${ENDPOINTS}" ]; then ENDPOINTS="${endpoints}"; fi
+  [ "${endpoints}" = "${ENDPOINTS}" ] || { echo "FAIL: playback endpoints changed" >&2; exit 1; }
+}
+
+assert_segment() {
+  local live
+  live=$(aws customer-profiles get-segment-definition --region "${REGION}" --domain-name "${DOMAIN}" \
+    --segment-definition-name "${SEGMENT}") || return 1
+  jq -e '
+    .Description == "audit-seven" and
+    .SegmentSort.Attributes == [{Name:"AccountNumber", Type:"PROFILE", DataType:"STRING", Order:"DESC"}]
+  ' <<<"${live}" >/dev/null || { echo "FAIL: segment description or sort changed" >&2; exit 1; }
+}
+
+assert_bedrock() {
+  local library project tags
+  library=$(aws bedrock-data-automation get-data-automation-library --region "${REGION}" --library-arn "${LIBRARY}") || return 1
+  project=$(aws bedrock-data-automation get-data-automation-project --region "${REGION}" --project-arn "${PROJECT}") || return 1
+  tags=$(aws bedrock-data-automation list-tags-for-resource --region "${REGION}" --resource-arn "${LIBRARY}" \
+    --query 'tags || `[]`' --output json) || return 1
+  jq -e '.library.libraryDescription == "audit-seven"' <<<"${library}" >/dev/null ||
+    { echo "FAIL: library description changed" >&2; exit 1; }
+  jq -e '.project.standardOutputConfiguration.document.generativeField.state == "ENABLED"' <<<"${project}" >/dev/null ||
+    { echo "FAIL: project standard output changed" >&2; exit 1; }
+  jq -e --arg expected "$1" '
+    [.[] | select(.key == "audit") | .value] == (if $expected == "" then [] else [$expected] end)
+  ' <<<"${tags}" >/dev/null || { echo "FAIL: unexpected library audit tag" >&2; exit 1; }
+}
+
+assert_packages() {
+  local logical arn live
+  for logical in SourcePackage CardPackage StatusPackage; do
+    arn=$(jq -er --arg id "${logical}" '.[$id].physicalId' <<<"$1") || return 1
+    live=$(aws sagemaker describe-model-package --region "${REGION}" --model-package-name "${arn}") || return 1
+    jq -e --arg arn "${arn}" --arg group "${GROUP_PREFIX}-${logical%Package}" --arg id "${logical}" --argjson initial "$2" '
+      .ModelPackageArn == $arn and .ModelPackageGroupName == $group and
+      (if $id == "StatusPackage" then
+         .ModelApprovalStatus == "Rejected" and .CustomerMetadataProperties.audit == "seven"
+       elif $initial | not then (has("SourceUri") or has("ModelCard")) | not
+       elif $id == "SourcePackage" then .SourceUri == ("urn:audit:" + $group)
+       else .ModelCard.ModelCardStatus == "Draft" and
+         (.ModelCard.ModelCardContent | fromjson | .model_overview.model_description == "Metadata only")
+       end)
+    ' <<<"${live}" >/dev/null || { echo "FAIL: unexpected ${logical} version or metadata" >&2; exit 1; }
+  done
+}
+
+assert_packages_gone() {
+  local state=$1 logical arn
+  shift
+  for logical in "$@"; do
+    arn=$(jq -er --arg id "${logical}" '.[$id].physicalId' <<<"${state}") || return 1
+    # SageMaker returns ValidationException here. Only "does not exist" proves deletion.
+    assert_gone "${logical} version still exists" aws sagemaker describe-model-package --region "${REGION}" --model-package-name "${arn}"
+  done
+}
+
 assert_live() {
   local room tag_room alarm
   tag_room=$(aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}") || return 1
@@ -160,8 +253,12 @@ assert_live() {
     { echo "FAIL: unexpected room name or message length" >&2; exit 1; }
   jq -e --argjson points "$2" '.Description == "audit-six" and .DatapointsToAlarm == $points' <<<"${alarm}" >/dev/null ||
     { echo "FAIL: unexpected alarm description or datapoints" >&2; exit 1; }
+  assert_playback "$4" "$5"
+  assert_segment
+  assert_bedrock "$3"
 }
-assert_live 320 3 "${KRM_SUFFIX}"
+assert_live 320 3 "${KRM_SUFFIX}" SINGLE_PERIOD DISABLED
+assert_packages "${BEFORE}" true
 
 assert_blocked() {
   local phase=$1 cmd rc out removal
@@ -181,22 +278,44 @@ assert_blocked() {
 # The alarm reads back a default even when the template supplied none.
 # The room loses both settings together, leaving only tags.
 assert_blocked blocked 'Room (AWS::IVSChat::Room): Name' 'Room (AWS::IVSChat::Room): MaximumMessageLength' \
-  'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Description'
+  'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Description' \
+  'Library (AWS::Bedrock::DataAutomationLibrary): LibraryDescription' \
+  'Project (AWS::Bedrock::DataAutomationProject): StandardOutputConfiguration'
 [ "$(audit_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the state" >&2; exit 1; }
-assert_live 320 3 "${KRM_SUFFIX}"
+assert_live 320 3 "${KRM_SUFFIX}" SINGLE_PERIOD DISABLED
+assert_packages "${BEFORE}" true
 
-echo "==> Remove Name and Description beside explicit settings, in place"
+echo "==> Only the source and card removals replace model package versions"
+PLAN=$(KRM_PHASE=allowed node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)
+jq -e '
+  [.[].destructiveChanges[] | [.logicalId, .impact]] | sort ==
+    [["CardPackage", "WILL_REPLACE"], ["SourcePackage", "WILL_REPLACE"]]
+' <<<"${PLAN}" >/dev/null || { echo "${PLAN}"; echo "FAIL: unexpected replacement plan" >&2; exit 1; }
 KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 AFTER=$(audit_state)
-jq -e --arg room "${ROOM}" --arg alarm "${ALARM}" --arg tags "${TAG_ROOM}" '
-  .TagsOnly.physicalId == $tags and (.TagsOnly.properties | has("Tags") | not) and
-  .Room.physicalId == $room and .Alarm.physicalId == $alarm and
+jq -e --argjson before "${BEFORE}" '
+  def stable_ids: del(.SourcePackage, .CardPackage) | map_values(.physicalId);
+  (stable_ids == ($before | stable_ids)) and
+  ([$before.SourcePackage, $before.CardPackage, .SourcePackage, .CardPackage, .StatusPackage]
+    | map(.physicalId) | unique | length == 5) and
+  .SourcePackage.properties == ($before.SourcePackage.properties | del(.SourceUri)) and
+  .CardPackage.properties == ($before.CardPackage.properties | del(.ModelCard)) and
+  .StatusPackage.properties == ($before.StatusPackage.properties | del(.ModelApprovalStatus)) and
+  (.Playback.properties | (has("DashConfiguration") or has("HlsConfiguration")) | not) and
+  (.Segment.properties | (has("Description") or has("SegmentSort")) | not) and
+  .Segment.properties.SegmentGroups == $before.Segment.properties.SegmentGroups and
+  .Library.properties == ($before.Library.properties | del(.Tags)) and
+  .Project.properties == $before.Project.properties and
+  (.TagsOnly.properties | has("Tags") | not) and
   (.Room.properties | has("Name") | not) and (.Alarm.properties | has("Description") | not)
-' <<<"${AFTER}" >/dev/null || { echo "FAIL: expected in-place removals" >&2; exit 1; }
-assert_live 321 2 ""
+' <<<"${AFTER}" >/dev/null || { echo "FAIL: unexpected identities or removal state" >&2; exit 1; }
+assert_live 321 2 "" MULTI_PERIOD EMT_DEFAULT
+assert_packages "${AFTER}" false
+assert_packages_gone "${BEFORE}" SourcePackage CardPackage
 assert_blocked no-points 'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): DatapointsToAlarm'
 [ "$(audit_state)" = "${AFTER}" ] || { echo "FAIL: alarm refusal changed the state" >&2; exit 1; }
-assert_live 321 2 ""
+assert_live 321 2 "" MULTI_PERIOD EMT_DEFAULT
+assert_packages "${AFTER}" false
 
 echo "==> Destroy"
 KRM_PHASE=allowed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -204,6 +323,15 @@ assert_gone "Room still exists" aws ivschat get-room --region "${REGION}" --iden
 assert_gone "TagsOnly still exists" aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}"
 assert_gone "Alarm still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate --identifier "${ALARM}"
 assert_gone "Group still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplateGroup --identifier "${GROUP}"
+assert_gone "Playback still exists" aws mediatailor get-playback-configuration --region "${REGION}" --name "${PLAYBACK}"
+assert_gone "Segment still exists" aws customer-profiles get-segment-definition --region "${REGION}" --domain-name "${DOMAIN}" --segment-definition-name "${SEGMENT}"
+assert_gone "Domain still exists" aws customer-profiles get-domain --region "${REGION}" --domain-name "${DOMAIN}"
+assert_gone "Library still exists" aws bedrock-data-automation get-data-automation-library --region "${REGION}" --library-arn "${LIBRARY}"
+assert_gone "Project still exists" aws bedrock-data-automation get-data-automation-project --region "${REGION}" --project-arn "${PROJECT}"
+assert_packages_gone "${AFTER}" SourcePackage CardPackage StatusPackage
+for group in Source Card Status; do
+  assert_gone "${group}Group still exists" aws sagemaker describe-model-package-group --region "${REGION}" --model-package-group-name "${GROUP_PREFIX}-${group}"
+done
 assert_gone "${ASSOC_NAME} still exists after destroy" aws ssm describe-association --region "${REGION}" --association-id "${ID}"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "FAIL: state remains after destroy" >&2
@@ -216,4 +344,4 @@ cleanup
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-kept-removal-omission state teardown"
 echo ""
-echo "[verify] PASS — cc-kept-removal-omission: Name removal kept by omission, next deploy clean"
+echo "[verify] PASS — verified omissions, refusals, resets and package replacements"

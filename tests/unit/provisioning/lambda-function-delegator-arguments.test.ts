@@ -128,7 +128,8 @@ describe('LambdaFunctionProvider delegators hand every argument to the moved bod
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(LambdaFunctionProvider.prototype).length).toBe(
-      own.length + 3 // constructor, sleep, getDriftUnknownPaths
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 4 // constructor, sleep, getDriftUnknownPaths
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

@@ -109,6 +109,51 @@ import {
   type RestoreFollowUp,
 } from './neptune/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::Neptune::DBCluster keys readCurrentState reports whenever set. */
+const DB_CLUSTER_KEYS: readonly string[] = [
+  'AssociatedRoles',
+  'BackupRetentionPeriod',
+  'CopyTagsToSnapshot',
+  'DBClusterIdentifier',
+  'DBClusterParameterGroupName',
+  'DBPort',
+  'DBSubnetGroupName',
+  'DeletionProtection',
+  'EnableCloudwatchLogsExports',
+  'EngineVersion',
+  'IamAuthEnabled',
+  'KmsKeyId',
+  'NetworkType',
+  'PreferredBackupWindow',
+  'PreferredMaintenanceWindow',
+  'ServerlessScalingConfiguration',
+  'StorageEncrypted',
+  'Tags',
+  'VpcSecurityGroupIds',
+];
+
+/** go-to-k/cdkd#8234: the AWS::Neptune::DBInstance keys readCurrentState reports whenever set. */
+const DB_INSTANCE_KEYS: readonly string[] = [
+  'AutoMinorVersionUpgrade',
+  'AvailabilityZone',
+  'DBClusterIdentifier',
+  'DBInstanceClass',
+  'DBInstanceIdentifier',
+  'DBParameterGroupName',
+  'DBSubnetGroupName',
+  'PreferredMaintenanceWindow',
+  'PubliclyAccessible',
+  'Tags',
+];
+
+/** go-to-k/cdkd#8234: the AWS::Neptune::DBSubnetGroup keys readCurrentState reports whenever set. */
+const DB_SUBNET_GROUP_KEYS: readonly string[] = [
+  'DBSubnetGroupDescription',
+  'DBSubnetGroupName',
+  'SubnetIds',
+  'Tags',
+];
+
 /**
  * AWS Neptune Provider
  *
@@ -839,6 +884,20 @@ export class NeptuneProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::Neptune::DBCluster':
+        return DB_CLUSTER_KEYS;
+      case 'AWS::Neptune::DBInstance':
+        return DB_INSTANCE_KEYS;
+      case 'AWS::Neptune::DBSubnetGroup':
+        return DB_SUBNET_GROUP_KEYS;
+      default:
+        return [];
+    }
   }
 
   readCurrentStateDBInstance(

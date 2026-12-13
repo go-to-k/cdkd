@@ -429,6 +429,11 @@ export class LambdaNetworkConnectorProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return NETWORK_CONNECTOR_READBACK_KEYS;
+  }
+
   /** Read the live connector for `cdkd drift`, in the CFn shape. */
   async readCurrentState(
     physicalId: string,
@@ -843,3 +848,6 @@ function versionOfArn(arn: string | undefined): number | undefined {
   const match = arn === undefined ? null : /:network-connector:[^:]+:(\d+)$/.exec(arn);
   return match ? Number(match[1]) : undefined;
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const NETWORK_CONNECTOR_READBACK_KEYS = ['Configuration', 'Name', 'OperatorRole', 'Tags'] as const;

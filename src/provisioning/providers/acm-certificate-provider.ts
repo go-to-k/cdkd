@@ -27,6 +27,19 @@ import {
   renderValidationOptions,
 } from './acm-certificate/wait.js';
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const ACM_READBACK_KEYS: readonly string[] = [
+  'CertificateAuthorityArn',
+  'CertificateExport',
+  'CertificateTransparencyLoggingPreference',
+  'CertificateUsage',
+  'DomainName',
+  'KeyAlgorithm',
+  'RootHierarchyType',
+  'SubjectAlternativeNames',
+  'Tags',
+];
+
 /**
  * AWS ACM Certificate Provider
  *
@@ -253,6 +266,11 @@ export class ACMCertificateProvider implements ResourceProvider {
     // `Arn` / `CertificateArn` return the same.
     if (attributeName === 'Arn' || attributeName === 'CertificateArn') return physicalId;
     return undefined;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ACM_READBACK_KEYS;
   }
 
   readCurrentState(

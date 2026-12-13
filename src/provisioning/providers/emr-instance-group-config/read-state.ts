@@ -12,6 +12,21 @@ import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resour
 /** EMR's cluster id form (`j-…`), as `RunJobFlow` mints it. */
 const CLUSTER_ID = /^j-[A-Z0-9]+$/;
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+export const getGroupReadbackKeys = (): readonly string[] => [
+  'AutoScalingPolicy',
+  'BidPrice',
+  'Configurations',
+  'CustomAmiId',
+  'EbsConfiguration',
+  'InstanceCount',
+  'InstanceRole',
+  'InstanceType',
+  'JobFlowId',
+  'Market',
+  'Name',
+];
+
 /**
  * Read an `AWS::EMR::InstanceGroupConfig` back for `cdkd drift` and the
  * deploy-time baseline (go-to-k/cdkd#6769). The physical id is the bare group

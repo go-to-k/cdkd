@@ -98,7 +98,8 @@ describe('KMSProvider delegators hand every argument to the moved body', () => {
     expect(Object.getOwnPropertyNames(KMSProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, getClient, getCreateClient, create,
       // update, delete, readCurrentState, getDriftUnknownPaths, readResourceAbsence
-      own.length + 10
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 11
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

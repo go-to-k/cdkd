@@ -769,6 +769,27 @@ export interface ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**
+   * The top-level keys this provider's `readCurrentState` reports for
+   * `resourceType` WHENEVER the property is set (go-to-k/cdkd#8234): a key the
+   * read leaves out while unset, or always spells, and returns once set. The
+   * observed capture lists each declared key the read lacked and the template
+   * did not declare, and `cdkd drift` compares one AWS later reports set, so a
+   * console change to a property never set in CDK code surfaces on the SDK
+   * route as it does on Cloud Control's (`provisioning/cc-unset-at-capture.ts`).
+   *
+   * Leave a key OUT when the read reports it only sometimes: only when the
+   * template declares it, only when a separate call succeeded (a key policy
+   * read that may be denied), or never. A wrongly declared key reports phantom
+   * drift; a missing one only stays uncompared. `[]` is a valid answer (a
+   * provider whose read reports every key always, or reads nothing).
+   *
+   * REQUIRED of every SDK provider with `readCurrentState`
+   * (`tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts`).
+   * Pure and synchronous: no AWS call.
+   */
+  getDriftReadbackKeys?(resourceType: string): readonly string[];
+
+  /**
    * Top-level keys whose ABSENCE from an `observedProperties` baseline records
    * the property's DEFAULT state, because `readCurrentState` omits the key
    * while the property is at its default (go-to-k/cdkd#5399: a GlobalTable on

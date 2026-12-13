@@ -114,6 +114,18 @@ import {
 } from './fsx-filesystem/read-state.js';
 export { VARIANT_MUTABLE_SUBPROPS, aliasDelta } from './fsx-filesystem/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::FSx::FileSystem keys readCurrentState reports whenever set. */
+const FILE_SYSTEM_KEYS: readonly string[] = [
+  'FileSystemType',
+  'FileSystemTypeVersion',
+  'KmsKeyId',
+  'NetworkType',
+  'StorageCapacity',
+  'StorageType',
+  'SubnetIds',
+  'Tags',
+];
+
 /**
  * SDK Provider for `AWS::FSx::FileSystem`.
  *
@@ -646,6 +658,11 @@ export class FSxFileSystemProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::FSx::FileSystem' ? FILE_SYSTEM_KEYS : [];
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

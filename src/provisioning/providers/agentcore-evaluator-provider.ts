@@ -172,6 +172,16 @@ function tagMapToCfnList(tags: Record<string, string>): Array<{ Key: string; Val
   return Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
 }
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const AGENTCORE_EVALUATOR_READBACK_KEYS: readonly string[] = [
+  'Description',
+  'EvaluatorConfig',
+  'EvaluatorName',
+  'KmsKeyArn',
+  'Level',
+  'Tags',
+];
+
 /**
  * AWS BedrockAgentCore Evaluator Provider
  */
@@ -677,6 +687,11 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
 
     throw new Error(`Unsupported attribute: ${attributeName} for AWS::BedrockAgentCore::Evaluator`);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return AGENTCORE_EVALUATOR_READBACK_KEYS;
   }
 
   /**

@@ -381,6 +381,10 @@ export class ASGProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, _resourceType, attributeName, logicalId);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return AUTO_SCALING_GROUP_READBACK_KEYS;
+  }
   readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -644,3 +648,41 @@ export class ASGProvider implements ResourceProvider {
     return applyNotificationConfigurationsDiff.call(this, physicalId, next, prev);
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const AUTO_SCALING_GROUP_READBACK_KEYS = [
+  'AutoScalingGroupName',
+  'AvailabilityZoneDistribution',
+  'AvailabilityZoneIds',
+  'AvailabilityZoneImpairmentPolicy',
+  'AvailabilityZones',
+  'CapacityRebalance',
+  'CapacityReservationSpecification',
+  'Context',
+  'Cooldown',
+  'DefaultInstanceWarmup',
+  'DeletionProtection',
+  'DesiredCapacity',
+  'DesiredCapacityType',
+  'HealthCheckGracePeriod',
+  'HealthCheckType',
+  'InstanceLifecyclePolicy',
+  'InstanceMaintenancePolicy',
+  'LaunchTemplate',
+  'LifecycleHookSpecificationList',
+  'LoadBalancerNames',
+  'MaxInstanceLifetime',
+  'MaxSize',
+  'MetricsCollection',
+  'MinSize',
+  'MixedInstancesPolicy',
+  'NewInstancesProtectedFromScaleIn',
+  'NotificationConfigurations',
+  'PlacementGroup',
+  'ServiceLinkedRoleARN',
+  'Tags',
+  'TargetGroupARNs',
+  'TerminationPolicies',
+  'TrafficSources',
+  'VPCZoneIdentifier',
+] as const;

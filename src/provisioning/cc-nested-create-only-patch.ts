@@ -190,15 +190,19 @@ export function withRemovedBlockDefaults(
 
 /**
  * Top-level properties, per type, whose REMOVAL Cloud Control refuses
- * because a read-only member lives directly under them, and which the type's
- * handler clears when sent as an empty object instead. Each entry is
+ * because a read-only member lives directly under them. Replacing each
+ * object with only its live read-only members matches CloudFormation. Each entry is
  * MEASURED: Route 53 (go-to-k/cdkd#6690, us-east-1) refused
  * `remove /HostedZoneFeatures` and a `replace` without `ChangeHistory`
  * (`readOnlyProperties [/properties/HostedZoneFeatures/ChangeHistory] cannot
  * be updated`), and applied `replace /HostedZoneFeatures` holding only the
  * live `ChangeHistory`, disabling the change guardrails it had enabled.
+ * MediaTailor (#8240) likewise needs the live ManifestEndpointPrefix
+ * under both blocks. Sending just that prefix restores the DASH defaults
+ * and preserves the HLS endpoint, as CloudFormation does.
  */
 export const REMOVED_TOP_LEVEL_AS_EMPTY: Readonly<Record<string, readonly string[]>> = {
+  'AWS::MediaTailor::PlaybackConfiguration': ['DashConfiguration', 'HlsConfiguration'],
   'AWS::Route53::HostedZone': ['HostedZoneFeatures'],
 };
 

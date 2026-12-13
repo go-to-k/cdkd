@@ -23,7 +23,9 @@
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceState } from '../../../types/state.js';
-import { unsetAtCaptureDriftKeys } from '../../../provisioning/cc-unset-at-capture.js';
+import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import type { ResourceProvider } from '../../../types/resource.js';
+import { driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../provisioning/cc-top-level-removals.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
@@ -38,11 +40,13 @@ export interface UnsetKeyRevert {
 }
 
 /**
- * Split the drifted top-level keys of `changes` that
- * {@link unsetAtCaptureDriftKeys} names by whether a Cloud Control removal is
- * measured to reset each. `awsProperties` is the raw read, where detection
- * read the canonicalized one; intersecting with the drifted paths keeps the
- * answer to keys detection reported. Pure.
+ * Split the drifted top-level keys of `changes` that {@link unsetKeysForRead}
+ * names by whether removing each resets it: on the Cloud Control route a
+ * `reset` row of `CC_TOP_LEVEL_REMOVALS`, on an SDK provider's
+ * (go-to-k/cdkd#8234) a key its `getDriftAbsentMeansDefaultKeys` names (that
+ * hook's contract: its `update()` removal path resets the key). `awsProperties`
+ * is the raw read, where detection read the canonicalized one; intersecting
+ * with the drifted paths keeps the answer to keys detection reported. Pure.
  */
 export function unsetKeyRevertSplit(
   resourceType: string,
@@ -51,17 +55,32 @@ export function unsetKeyRevertSplit(
     'observedProperties' | 'properties' | 'ccUnsetKeysAtCapture' | 'observedMaskedLeaves'
   >,
   changes: readonly PropertyDrift[],
-  awsProperties: Readonly<Record<string, unknown>>
+  awsProperties: Readonly<Record<string, unknown>>,
+  route:
+    | { ccRead: true }
+    | {
+        ccRead: false;
+        provider: Pick<ResourceProvider, 'getDriftReadbackKeys' | 'getDriftAbsentMeansDefaultKeys'>;
+      } = { ccRead: true }
 ): UnsetKeyRevert {
   const drifted = new Set(changes.map((change) => change.path.split('.', 1)[0]));
   // go-to-k/cdkd#6627's IAM grant keys revert member-wise under their own rule.
   const grants = undeclaredGrantDriftKeys(resourceType, record.properties);
-  const keys = unsetAtCaptureDriftKeys(resourceType, record, awsProperties).filter(
-    (key) => drifted.has(key) && !grants.includes(key)
-  );
-  const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
-  const resets = (key: string): boolean =>
-    measured !== undefined && hasOwnKey(measured, key) && measured[key]!.verdict === 'reset';
+  const keys = unsetKeysForRead(resourceType, record, awsProperties, {
+    ccRead: route.ccRead,
+    ...(!route.ccRead && { provider: route.provider }),
+  }).filter((key) => drifted.has(key) && !grants.includes(key));
+  const resets = route.ccRead
+    ? (key: string): boolean => {
+        const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
+        return (
+          measured !== undefined && hasOwnKey(measured, key) && measured[key]!.verdict === 'reset'
+        );
+      }
+    : (key: string): boolean =>
+        driftAbsentMeansDefaultKeys(route.provider, resourceType, record.properties ?? {}).includes(
+          key
+        );
   return { reset: keys.filter(resets), refused: keys.filter((key) => !resets(key)) };
 }
 
@@ -70,8 +89,8 @@ export function unsetKeyRevertRefusal(keys: readonly string[]): string {
   const one = keys.length === 1;
   return (
     `${keys.join(', ')} ${one ? 'was' : 'were'} not set when cdkd recorded this resource ` +
-    `and ${one ? 'is' : 'are'} not in the template, and a Cloud Control update can unset ` +
-    `${one ? 'it' : 'them'} only by a removal that is not measured to reset ${one ? 'it' : 'them'} ` +
+    `and ${one ? 'is' : 'are'} not in the template, and an update can unset ` +
+    `${one ? 'it' : 'them'} only by a removal that is not known to reset ${one ? 'it' : 'them'} ` +
     `(the type may keep the value). Declare the value you want in the template and deploy, ` +
     `or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`
   );

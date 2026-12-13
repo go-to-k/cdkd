@@ -67,6 +67,7 @@ import {
   isSameResource,
   resourceIdentity,
   readIdIfExists,
+  getDriftReadbackKeys,
   readCurrentState,
   getDriftUnknownPaths,
   readUserCurrentState,
@@ -503,6 +504,11 @@ export class IAMUserGroupProvider implements ResourceProvider {
    */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return resourceType === 'AWS::IAM::User' ? ['Groups'] : [];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): string[] {
+    return getDriftReadbackKeys.call(this, resourceType);
   }
 
   getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {

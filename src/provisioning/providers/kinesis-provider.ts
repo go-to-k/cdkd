@@ -50,6 +50,18 @@ import {
 } from './kinesis/read-state.js';
 import { importImpl } from './kinesis/import.js';
 
+const READBACK_KEYS: readonly string[] = [
+  'DesiredShardLevelMetrics',
+  'MaxRecordSizeInKiB',
+  'Name',
+  'RecordDistributionStrategy',
+  'RetentionPeriodHours',
+  'ShardCount',
+  'StreamEncryption',
+  'StreamModeDetails',
+  'Tags',
+];
+
 /**
  * AWS Kinesis Stream Provider
  *
@@ -290,6 +302,11 @@ export class KinesisStreamProvider implements ResourceProvider {
     names: ReadonlySet<string>
   ): Promise<ReadonlySet<string>> {
     return unsettledInTransition.call(this, physicalId, _logicalId, _resourceType, names);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   readCurrentState(

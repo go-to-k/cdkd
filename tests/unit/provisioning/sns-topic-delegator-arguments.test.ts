@@ -85,7 +85,8 @@ describe('SNSTopicProvider delegators hand every argument to the moved body', ()
       // constructor, callerAccount, topicHeldBefore, wrapCaughtError,
       // getAttribute, getDriftUnknownPaths, canonicalizeDriftProperties,
       // generatedCreateName, lookupNeedsResolvedProperties
-      own.length + 10
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 11
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

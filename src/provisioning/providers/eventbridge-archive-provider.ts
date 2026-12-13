@@ -659,6 +659,11 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
     return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return ARCHIVE_READBACK_KEYS;
+  }
+
   /**
    * The archive as `DescribeArchive` reports it, in CFn property shape.
    * `EventPattern` is parsed back to an object (state holds it the way the
@@ -723,3 +728,13 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
     }
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const ARCHIVE_READBACK_KEYS = [
+  'ArchiveName',
+  'Description',
+  'EventPattern',
+  'KmsKeyIdentifier',
+  'RetentionDays',
+  'SourceArn',
+] as const;

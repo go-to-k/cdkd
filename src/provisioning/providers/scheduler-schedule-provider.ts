@@ -299,6 +299,10 @@ export class SchedulerScheduleProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, resourceType, attributeName, logicalId);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return SCHEDULE_READBACK_KEYS;
+  }
   readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -312,3 +316,17 @@ export class SchedulerScheduleProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const SCHEDULE_READBACK_KEYS = [
+  'Description',
+  'EndDate',
+  'FlexibleTimeWindow',
+  'KmsKeyArn',
+  'Name',
+  'ScheduleExpression',
+  'ScheduleExpressionTimezone',
+  'StartDate',
+  'State',
+  'Target',
+] as const;

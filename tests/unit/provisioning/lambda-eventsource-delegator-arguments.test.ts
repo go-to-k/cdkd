@@ -83,7 +83,8 @@ describe('LambdaEventSourceMappingProvider delegators hand every argument to the
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(LambdaEventSourceMappingProvider.prototype).length).toBe(
-      own.length + 5 // constructor, getCreateClient, operationSinks, wrapMaskedError, readResourceAbsence
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 6 // constructor, getCreateClient, operationSinks, wrapMaskedError, readResourceAbsence
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });
