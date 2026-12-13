@@ -15,9 +15,9 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
  *   fix the zone's baseline kept the config, so `cdkd drift` reported it lost
  *   and `--revert` re-created it.
  * - A standalone `AWS::AccessAnalyzer::ArchiveRule` adds a rule to an analyzer
- *   whose template declares its own `ArchiveRules`. The analyzer's baseline is
- *   read before the sibling exists, so before the fix `cdkd drift` reported the
- *   sibling's rule as drift and `--revert` deleted it.
+ *   whose template declares its own `ArchiveRules`. `rule` adds it while the
+ *   analyzer is unchanged, so its baseline lacks it: before the fix `cdkd
+ *   drift` reported the sibling's rule as drift and `--revert` deleted it.
  *
  * Needs us-east-1 (Route 53 query logs go to a us-east-1 log group) and an
  * account with no account-level analyzer in the region (quota 1).
@@ -35,8 +35,9 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
 
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
 
+    const logGroupName = '/aws/route53/cdkd-drift-sibling-qlc';
     const logGroup = new logs.CfnLogGroup(this, 'QueryLogs', {
-      logGroupName: '/aws/route53/cdkd-drift-sibling-qlc',
+      logGroupName,
       retentionInDays: 1,
     });
     const policy = new logs.CfnResourcePolicy(this, 'QueryLogsPolicy', {
@@ -65,26 +66,38 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
         type: 'AWS::Route53::QueryLoggingConfig',
         properties: {
           HostedZoneId: zone.ref,
-          CloudWatchLogsLogGroupArn: logGroup.attrArn,
+          // The documented form, without the `:*` the log group's Arn carries.
+          CloudWatchLogsLogGroupArn: cdk.Stack.of(this).formatArn({
+            service: 'logs',
+            resource: 'log-group',
+            resourceName: logGroupName,
+            arnFormat: cdk.ArnFormat.COLON_RESOURCE_NAME,
+          }),
         },
       });
-      config.node.addDependency(policy);
+      config.node.addDependency(policy, logGroup);
     }
 
+    const analyzerName = 'cdkd-drift-sibling-analyzer';
     const analyzer = new accessanalyzer.CfnAnalyzer(this, 'Analyzer', {
-      analyzerName: 'cdkd-drift-sibling-analyzer',
+      analyzerName,
       type: 'ACCOUNT',
       archiveRules: [{ ruleName: 'cdkd-own', filter: [{ property: 'isPublic', eq: ['false'] }] }],
     });
-    // A standalone rule's Filter is a map; `Ref` of the analyzer is its ARN.
-    new cdk.CfnResource(this, 'SiblingRule', {
-      type: 'AWS::AccessAnalyzer::ArchiveRule',
-      properties: {
-        AnalyzerName: analyzer.ref,
-        RuleName: 'cdkd-sibling',
-        Filter: { resourceType: { Eq: ['AWS::S3::Bucket'] } },
-      },
-    });
+    // Added by a LATER deploy (`rule`) with the analyzer unchanged, so the
+    // analyzer's baseline cannot hold it. A standalone rule's AnalyzerName is
+    // a name (no ARN) and its Filter a map.
+    if (modes.includes('rule')) {
+      const rule = new cdk.CfnResource(this, 'SiblingRule', {
+        type: 'AWS::AccessAnalyzer::ArchiveRule',
+        properties: {
+          AnalyzerName: analyzerName,
+          RuleName: 'cdkd-sibling',
+          Filter: { resourceType: { Eq: ['AWS::S3::Bucket'] } },
+        },
+      });
+      rule.node.addDependency(analyzer);
+    }
 
     new cdk.CfnOutput(this, 'ZoneId', { value: zone.ref });
     new cdk.CfnOutput(this, 'LogGroupArn', { value: logGroup.attrArn });
