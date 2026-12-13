@@ -3276,7 +3276,10 @@ and `Fn::Sub` from the template. It walks both branches of `Fn::If` and
 keeps only logical IDs in the resource set after condition evaluation.
 Parameters and resources excluded by a false `Condition` leave no entry.
 
-A successful deploy refreshes these lists even when no resource changed.
+Deploy refreshes these lists for each stack it processes successfully, even
+when no resource changed. Destroying an older stack before such a refresh
+can still report a missing dependency. Import updates the lists on records
+it rebuilds and keeps references to resources already tracked in state.
 Scheduling edges added by the deployment graph are separate. At destroy
 time, cdkd rebuilds the graph from state and adds implicit deletion edges.
 

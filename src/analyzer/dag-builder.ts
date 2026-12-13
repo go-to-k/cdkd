@@ -7,6 +7,7 @@ import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import { DependencyError } from '../utils/error-handler.js';
 import { splitGetAttStringForm } from '../deployment/secret-redaction.js';
+import { takenFnIfArms } from '../deployment/recreate-target-readers.js';
 
 const { Graph, alg } = graphlib;
 type GraphType = graphlib.Graph;
@@ -88,6 +89,22 @@ export class DagBuilder {
   }
 
   /**
+   * Include the same optional policy references for graph edges and diagnostics.
+   */
+  private graphDependencies(resource: TemplateResource): Set<string> {
+    const dependencies = this.parser.extractDependencies(resource);
+    if (this.options.updatePolicyReferences === true && resource.Type === 'AWS::Lambda::Alias') {
+      const aliasPolicy = (resource.UpdatePolicy as Record<string, unknown> | undefined)?.[
+        'CodeDeployLambdaAliasUpdate'
+      ];
+      if (aliasPolicy !== undefined) {
+        for (const ref of this.parser.extractReferences(aliasPolicy)) dependencies.add(ref);
+      }
+    }
+    return dependencies;
+  }
+
+  /**
    * Build dependency graph from CloudFormation template
    *
    * Creates a directed graph where:
@@ -96,7 +113,10 @@ export class DagBuilder {
    */
   buildGraph(
     template: CloudFormationTemplate,
-    declaredResources?: CloudFormationTemplate['Resources']
+    source?: {
+      declaredResources: CloudFormationTemplate['Resources'];
+      conditions: Readonly<Record<string, boolean>>;
+    }
   ): GraphType {
     const graph = new Graph({ directed: true });
 
@@ -147,15 +167,8 @@ export class DagBuilder {
         continue;
       }
 
-      const dependencies = this.parser.extractDependencies(resource);
-      if (this.options.updatePolicyReferences === true && resource.Type === 'AWS::Lambda::Alias') {
-        const aliasPolicy = (resource.UpdatePolicy as Record<string, unknown> | undefined)?.[
-          'CodeDeployLambdaAliasUpdate'
-        ];
-        if (aliasPolicy !== undefined) {
-          for (const ref of this.parser.extractReferences(aliasPolicy)) dependencies.add(ref);
-        }
-      }
+      const dependencies = this.graphDependencies(resource);
+      let selected: Set<string> | undefined;
       // When relaxation is enabled, compute the subset of DependsOn entries
       // (NOT Ref / GetAtt — those are real data dependencies) that the CDK
       // injected defensively for runtime egress reasons. Skip them at edge
@@ -174,10 +187,6 @@ export class DagBuilder {
           graph.setEdge(depId, logicalId); // depId -> logicalId (logicalId depends on depId)
           edgeCount++;
           this.logger.debug(`Added edge from ${displayIdent(depId)} to ${displayIdent(logicalId)}`);
-        } else if (declaredResources && Object.hasOwn(declaredResources, depId)) {
-          // Declared before condition pruning. An inactive Fn::If arm can
-          // still name it, but there is no edge or missing target to report.
-          continue;
         } else if (parameterNames.has(depId)) {
           // `Ref` to a template Parameter, not a resource — no graph edge and
           // no warning. (Common in nested-stack children whose Parameters are
@@ -186,6 +195,15 @@ export class DagBuilder {
             `Skipped Parameter reference from ${displayIdent(logicalId)} to ${displayIdent(depId)}`
           );
         } else {
+          // Only a pruned target can be a false positive. Check the selected
+          // arms lazily, once per reader, without changing scheduling edges.
+          // An unconditional DependsOn or an active Ref still warrants a warning.
+          if (source && Object.hasOwn(source.declaredResources, depId)) {
+            selected ??= this.graphDependencies(
+              takenFnIfArms(resource, source.conditions) as TemplateResource
+            );
+            if (!selected.has(depId)) continue;
+          }
           // SANITIZED, and this line is why the whole file is
           // (go-to-k/cdkd#3426). A logical id reads like a value CloudFormation
           // validated, and it is not one: cdkd parses the template as JSON, so a

@@ -34,7 +34,9 @@ Pre-fix behavior this fixture pins against regressions:
    `0 to create, 1 to update, 0 to delete` with no replacement; the deploy
    updates in place (same QueueUrl).
 4. **Post-update no-op diff** exits 0 again.
-5. **Destroy** + assert queue / parameters / state gone.
+5. **Selective import and destroy**. Check that `EnvParam` depends only on
+   `WorkQueue` before and after re-importing it. Destroy must leave no queue,
+   parameters or state and print no warning about the excluded parameter.
 
 ## Run
 

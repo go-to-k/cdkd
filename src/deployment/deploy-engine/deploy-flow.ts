@@ -857,7 +857,8 @@ export async function doDeployWithPrefetch(
     clock.lap('final state save');
     return await settleSuccessfulDeploy(engine, {
       stackName,
-      template,
+      // A child's journal must derive the same edges as its successful save.
+      template: effectiveTemplate,
       currentState,
       currentEtag,
       changes,

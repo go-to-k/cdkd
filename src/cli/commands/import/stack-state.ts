@@ -191,6 +191,36 @@ export function rebuiltLogicalIdsFrom(
 }
 
 /**
+ * Import builds records before resolving conditions. Narrow only this run's
+ * records once those verdicts are available. A selective import must keep
+ * edges to resources still owned by the stack, even if the template would
+ * exclude them on the next deploy. Missing rows alone prove nothing.
+ */
+export function dropExcludedDependencies(
+  stack: StackState,
+  template: CloudFormationTemplate,
+  rebuiltIds: ReadonlySet<string>,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): void {
+  if (!conditions) return;
+  for (const logicalId of rebuiltIds) {
+    const record = stack.resources[logicalId];
+    if (!record?.dependencies?.length) continue;
+    record.dependencies = record.dependencies.filter((id) => {
+      if (Object.hasOwn(stack.resources, id)) return true;
+      const condition = Object.hasOwn(template.Resources, id)
+        ? template.Resources[id]?.Condition
+        : undefined;
+      return (
+        condition === undefined ||
+        !Object.hasOwn(conditions, condition) ||
+        conditions[condition] !== false
+      );
+    });
+  }
+}
+
+/**
  * The attributes bag an imported row records, given what the provider's
  * `import()` returned (`row`) and the stored bag of the SAME physical id
  * (`prior`; `undefined` when there is none or the id changed — attributes

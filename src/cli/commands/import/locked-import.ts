@@ -67,6 +67,7 @@ import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-target
 import {
   buildStackState,
   claimRegistryMarkerAfterImport,
+  dropExcludedDependencies,
   rebuiltLogicalIdsFrom,
   recordImportOnRollbackJournal,
 } from './stack-state.js';
@@ -764,6 +765,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // go-to-k/cdkd#7580 / #7590: an `Fn::If` the resolution's conditions
   // decide, on the definitions this run records.
   const rebuiltIds = rebuiltLogicalIdsFrom(rows, recordTemplate);
+  dropExcludedDependencies(stackState, recordTemplate, rebuiltIds, rootConditionVerdicts);
   const recordOutcome =
     migrationCfnStackName !== undefined
       ? 'cdkd state was not written and the CloudFormation stack was not deleted'

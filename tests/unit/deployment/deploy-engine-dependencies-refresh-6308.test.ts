@@ -226,6 +226,29 @@ describe('a deploy refreshes recorded dependencies from the template (#6308)', (
 
   // Old U -> X, new X -> U with U updated: a failed parent reverts U to its
   // old record, so a child that gave X the new edge would record U <-> X.
+  it('nested success cannot put a condition-false target back in the child (#8226)', async () => {
+    const template: CloudFormationTemplate = {
+      Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
+      Resources: {
+        Optional: { Type: SSM, Condition: 'Enabled', Properties: { Type: 'String', Value: 'x' } },
+        A: {
+          Type: SSM,
+          Properties: { Type: 'String', Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'a'] } },
+          DependsOn: 'B',
+        },
+        B: { Type: SSM, Properties: { Type: 'String', Value: 'b2' } },
+      },
+    };
+    prime(stateWith({ A: record('a-phys', 'a'), B: record('b-phys', 'b') }), [
+      { logicalId: 'A', changeType: 'NO_CHANGE', resourceType: SSM },
+      updateB(),
+    ]);
+    await makeEngine([['B']], true).deploy('Parent~Child', template);
+    const lists = journaledSegment().templateDependencies;
+    expect(lists).toEqual({ A: ['B'] });
+    expect(withRecordedDependencies(lastSaved().resources, lists!)?.A?.dependencies).toEqual(['B']);
+  });
+
   it('nested child: an unchanged record drops stale ids but gains none', async () => {
     const template: CloudFormationTemplate = {
       Resources: {

@@ -19,7 +19,7 @@
 #      must show ONLY the real in-place update (no create, no replacement);
 #      the deploy must update in place (same QueueUrl) to retention 600.
 #   4. Post-update no-op diff --fail exits 0 again.
-#   5. Destroy + assert queue/params/state gone.
+#   5. Check deploy and selective import dependencies, then destroy and assert gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -125,7 +125,7 @@ echo "    OK: no condition-false output warn (#1028)"
 
 # The value check below proves the attribute was actually resolved. A missing
 # target warning for either the attribute or the pruned parameter is spurious.
-if grep -E 'WorkQueue\.QueueName|ProdOnlyParam' "${DEPLOY_LOG}" | grep -E 'not found|depends on|Ref WorkQueue\.QueueName'; then
+if grep -E 'WorkQueue\.QueueName|ProdOnlyParam' "${DEPLOY_LOG}"; then
   echo "FAIL: deploy reported a missing reference (#8225, #8226)" >&2
   exit 1
 fi
@@ -211,11 +211,18 @@ if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
 fi
 echo "    OK: post-update no-op diff is clean"
 
-# --- Phase 5: destroy ----------------------------------------------------
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
-  .resources.EnvParam.dependencies == ["WorkQueue"] and
-  (.resources | has("ProdOnlyParam") | not)
-' >/dev/null || { echo "FAIL: unexpected resource dependencies (#8226)" >&2; exit 1; }
+# --- Phase 5: selective import and destroy --------------------------------
+assert_dependencies() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
+    .resources.EnvParam.dependencies == ["WorkQueue"] and
+    (.resources | has("ProdOnlyParam") | not)
+  ' >/dev/null || { echo "FAIL: unexpected resource dependencies after $1 (#8226)" >&2; exit 1; }
+}
+assert_dependencies deploy
+echo "==> Phase 5: re-import EnvParam only"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" import "${STACK}" \
+  --resource "EnvParam=${ENV_PARAM}" --force --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+assert_dependencies import
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DEPLOY_LOG}"

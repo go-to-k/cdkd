@@ -18,7 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
-import type { StackState } from '../../../src/types/state.js';
+import { STATE_SCHEMA_VERSION_CURRENT, type StackState } from '../../../src/types/state.js';
 // Type-only import — erased at runtime, so it does NOT trigger the
 // `vi.mock('../../../src/cli/commands/retire-cfn-stack.js', ...)` factory
 // below. Re-typing the hoisted `mockGetCfnResourceTree` spy against the
@@ -6161,6 +6161,36 @@ describe('cdkd import', () => {
   });
 
   describe('dependencies persisted to state (#1032)', () => {
+    it.each([false, true])('selective import with a conditional target already tracked = %s (#8226)', async (tracked) => {
+      const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
+      const tmpl: CloudFormationTemplate = {
+        Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
+        Resources: {
+          Optional: { ...parameter, Condition: 'Enabled' },
+          Reader: { ...parameter, Properties: {
+            Type: 'String', Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'x'] },
+          } },
+        },
+      };
+      if (tracked) {
+        mockGetState.mockResolvedValueOnce({
+          state: {
+            version: STATE_SCHEMA_VERSION_CURRENT, stackName: 'S', region: 'us-east-1', lastModified: 0, outputs: {},
+            resources: { Optional: { physicalId: 'optional', resourceType: parameter.Type, properties: parameter.Properties } },
+          },
+          etag: '"prior"',
+        });
+      }
+      mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+      mockHasProvider.mockReturnValue(true);
+      mockGetProvider.mockImplementation(() => ({
+        import: vi.fn(async () => ({ physicalId: 'reader', attributes: {} })),
+      }));
+      await runImport(['import', '--app', 'x', '--resource', 'Reader=reader', '--yes']);
+      const saved = mockSaveState.mock.calls[0]![2] as StackState;
+      expect(saved.resources.Reader?.dependencies).toEqual(tracked ? ['Optional'] : []);
+    });
+
     it('filters template Parameter names from imported dependencies', async () => {
       const tmpl: CloudFormationTemplate = {
         AWSTemplateFormatVersion: '2010-09-09',
