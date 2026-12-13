@@ -539,6 +539,7 @@ export async function doDeployWithPrefetch(
     const { dag, executionLevels } = await validateAndBuildGraph(engine, {
       currentState,
       effectiveTemplate,
+      graphSource: { declaredResources: template.Resources, conditions },
     });
 
     // Each row whose child holds such a name updates, so its child's engine
@@ -856,7 +857,8 @@ export async function doDeployWithPrefetch(
     clock.lap('final state save');
     return await settleSuccessfulDeploy(engine, {
       stackName,
-      template,
+      // A child's journal must derive the same edges as its successful save.
+      template: effectiveTemplate,
       currentState,
       currentEtag,
       changes,

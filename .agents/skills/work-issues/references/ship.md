@@ -13,10 +13,11 @@ auto-mode classifier can refuse the PARENT's calls too: any refused call goes
 to `AskUserQuestion`, never a reworded retry (#4059); only
 `/run-integ` step 9's one retry (marker set or ledger push) is exempt.
 Ship from a SECOND sibling on the PR's branch while that tree holds a follow-up
-(`git -C <MAIN_CHECKOUT> worktree add <MAIN_CHECKOUT>/.claude/worktrees/<name> <branch>`,
+or another PR's branch (gates read the CWD, #8230)
+(`git -C <MAIN_CHECKOUT> worktree add .claude/worktrees/<name> <branch>`,
 then `mise trust` in it: untrusted, markgate lists no scope and `tla-sync-gate`
 refuses, #8149), running BOTH the integ and the merge there. No fix brief goes to a lane whose
-tree runs an integ: queue it until `verify.sh rc=` prints (#7683 batch 8). A `src/**` fix
+tree runs an integ: queue it until `verify.sh rc=` prints. A `src/**` fix
 round DURING an integ edits a `--detach` sibling, never the integ's tree, not
 even commit-without-push (the marker hashes that tree's delta, not the sha its
 `dist/` ran, #6475), pushes
@@ -41,11 +42,10 @@ step 4** — its isolation rules are not per-lane:
 - cap fixtures in flight per region at what the account's VPC / EIP / NAT
   quotas carry, else spread across regions;
 - a building fixture runs alone in its tree (`/run-integ` step 1's grep,
-  re-run on each fixture ADDED, #6438).
+  per fixture ADDED, #6438).
 
 The PARENT checks all six before granting each further lane's integ. For ANY
-wait the user can see (CI, integ, a lane), tell the user its ETA and queue
-unasked, at its start and every ~30 min (#6762).
+wait the user can see (CI, integ, a lane), tell its ETA and queue unasked, at its start and every ~30 min (#6762).
 A subagent running a turn's
 integs, marker and ledger has no interim report: a handback ENDS it until a `SendMessage` resumes
 it (#5245); the `.live` Monitor below is the only progress signal. Its brief

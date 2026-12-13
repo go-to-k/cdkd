@@ -9,8 +9,8 @@ import type { Construct } from 'constructs';
  * keyed by a parameter Ref, Conditions on resources AND outputs, and
  * Fn::Sub over parameters + GetAtt.
  *
- * CDKD_TEST_UPDATE=true inlines RetentionSeconds=600 via CfnInclude's
- * `parameters` option (the real in-place UPDATE the fixture asserts).
+ * CDKD_TEST_UPDATE=true inlines RetentionSeconds=600 and the current Env.
+ * The latter makes IsProd independent of parameter defaults on re-import.
  */
 export class RawCfnStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -19,7 +19,7 @@ export class RawCfnStack extends cdk.Stack {
 
     new cfninc.CfnInclude(this, 'Included', {
       templateFile: 'raw-template.json',
-      parameters: update ? { RetentionSeconds: 600 } : undefined,
+      parameters: update ? { RetentionSeconds: 600, Env: 'dev' } : undefined,
     });
   }
 }

@@ -55,6 +55,7 @@ import {
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import {
   buildStackState,
+  dropExcludedDependencies,
   rebuiltLogicalIdsFrom,
   recordImportOnRollbackJournal,
 } from './stack-state.js';
@@ -650,6 +651,12 @@ export async function importNestedStackChildrenRecursive(args: {
       const childConditions = verdictsIndependentOfParameters(
         childStateTemplate,
         importConditionVerdictsOf(childStackState)
+      );
+      dropExcludedDependencies(
+        childStackState,
+        childRecordTemplate,
+        childRebuiltIds,
+        childConditions
       );
       // go-to-k/cdkd#7592: `nested-preflight.ts` checked the definitions this
       // child planned before the root's write; a row the settle above moved
