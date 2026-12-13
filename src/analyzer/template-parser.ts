@@ -190,6 +190,9 @@ export class TemplateParser {
           if (isEscaped) continue; // Literal escape — not a reference.
           const placeholder = match[2];
           if (!placeholder) continue;
+          // resolveSub checks the whole variable before trying Ref or GetAtt.
+          // A binding for X does not bind X.Arn, and vice versa.
+          if (mapKeys?.has(placeholder)) continue;
           // ${X.AttrName} is an implicit Fn::GetAtt — depend on X (the prefix).
           // ${X} is an implicit Ref to X.
           const dot = placeholder.indexOf('.');
@@ -197,8 +200,6 @@ export class TemplateParser {
           if (!name) continue;
           // Skip pseudo parameters (AWS::Region, AWS::AccountId, etc.).
           if (name.startsWith('AWS::')) continue;
-          // Skip names provided by the 2-arg variable map.
-          if (mapKeys?.has(name)) continue;
           dependencies.add(name);
         }
       }

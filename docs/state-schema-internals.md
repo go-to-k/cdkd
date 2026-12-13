@@ -3280,6 +3280,8 @@ Deploy refreshes these lists for each stack it processes successfully, even
 when no resource changed. Destroying an older stack before such a refresh
 can still report a missing dependency. Import updates the lists on records
 it rebuilds and keeps references to resources already tracked in state.
+Import also keeps a dependency when a parameter default or an unknown stack
+identity could make the condition differ from the deployed value.
 Scheduling edges added by the deployment graph are separate. At destroy
 time, cdkd rebuilds the graph from state and adds implicit deletion edges.
 

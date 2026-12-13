@@ -6282,6 +6282,43 @@ describe('cdkd import', () => {
       }
     );
 
+    it.each(['AWS::StackName', 'AWS::StackId', 'Stage'])(
+      'keeps the dependency across two selective imports when %s is uncertain (#8226)',
+      async (name) => {
+        const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
+        const tmpl: CloudFormationTemplate = {
+          Parameters: { Stage: { Type: 'String', Default: 'dev' } },
+          Conditions: { Enabled: { 'Fn::Equals': [{ Ref: name }, 'S'] } },
+          Resources: {
+            Optional: { ...parameter, Condition: 'Enabled' },
+            Reader: {
+              ...parameter,
+              Properties: {
+                Type: 'String',
+                Value: { 'Fn::If': ['Enabled', { Ref: 'Optional' }, 'x'] },
+              },
+            },
+          },
+        };
+        mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+        mockHasProvider.mockReturnValue(true);
+        mockGetProvider.mockReturnValue({
+          import: vi.fn(async ({ logicalId }: { logicalId: string }) => ({
+            physicalId: logicalId.toLowerCase(),
+            attributes: {},
+          })),
+        });
+        await runImport(['import', '--app', 'x', '--resource', 'Reader=reader', '--yes']);
+        const first = mockSaveState.mock.calls[0]![2] as StackState;
+        expect(Object.keys(first.resources)).toEqual(['Reader']);
+        mockGetState.mockResolvedValueOnce({ state: first, etag: '"prior"' });
+        await runImport(['import', '--app', 'x', '--resource', 'Optional=optional', '--force', '--yes']);
+        const second = mockSaveState.mock.calls.at(-1)![2] as StackState;
+        expect(second.resources.Optional?.physicalId).toBe('optional');
+        expect(second.resources.Reader?.dependencies).toEqual(['Optional']);
+      }
+    );
+
     it('filters template Parameter names from imported dependencies', async () => {
       const tmpl: CloudFormationTemplate = {
         AWSTemplateFormatVersion: '2010-09-09',

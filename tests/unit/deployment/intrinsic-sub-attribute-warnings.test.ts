@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { TemplateParser } from '../../../src/analyzer/template-parser.js';
 import {
   IntrinsicFunctionResolver,
   type ResolverContext,
@@ -17,6 +18,19 @@ const context: ResolverContext = {
 };
 
 describe('Fn::Sub attribute lookup (#8225)', () => {
+  for (const placeholder of ['Bus', 'Bus.Arn', 'Bus.Nested.Arn']) {
+    for (const key of ['Bus', 'Bus.Arn', 'Bus.Nested.Arn']) {
+      it(`only an exact binding of ${placeholder} by ${key} suppresses the target`, () => {
+        const value = {
+          'Fn::Sub': ['${' + placeholder + '}', { [key]: { Ref: 'Source' } }],
+        };
+        expect(new TemplateParser().extractReferences(value)).toEqual(
+          new Set(key === placeholder ? ['Source'] : ['Source', 'Bus'])
+        );
+      });
+    }
+  }
+
   it.each(['${Bus.Arn}', ['${Bus.Arn}', {}]].map((sub) => ({ sub })))(
     'resolves $sub without a missing Ref warning',
     async ({ sub }) => {

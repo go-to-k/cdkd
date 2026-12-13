@@ -72,7 +72,15 @@
           "Fn::If": [
             "IsProd",
             { "Ref": "ProdOnlyParam" },
-            { "Fn::Sub": "${Env}:${WorkQueue.QueueName}:${AWS::StackName}" }
+            {
+              "Fn::Sub": [
+                "${WorkQueue}:${WorkQueue.QueueName}:${ProdOnlyParam.Arn}",
+                {
+                  "WorkQueue": { "Ref": "Env" },
+                  "ProdOnlyParam.Arn": { "Ref": "AWS::StackName" }
+                }
+              ]
+            }
           ]
         }
       }

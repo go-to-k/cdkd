@@ -15,7 +15,7 @@
 #      + output ABSENT, and NO "Failed to resolve output" warn (#1028).
 #   2. No-op `cdkd diff --fail` must exit 0 (#1027 — pre-fix it reported
 #      1 to create + 2 to update on a freshly deployed stack).
-#   3. UPDATE (CDKD_TEST_UPDATE=true inlines RetentionSeconds=600). The diff
+#   3. UPDATE (CDKD_TEST_UPDATE=true inlines RetentionSeconds=600 and Env=dev). The diff
 #      must show ONLY the real in-place update (no create, no replacement);
 #      the deploy must update in place (same QueueUrl) to retention 600.
 #   4. Post-update no-op diff --fail exits 0 again.

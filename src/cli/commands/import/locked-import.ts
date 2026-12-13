@@ -27,7 +27,11 @@ import {
   warnMigrationOrphans,
 } from './import-one.js';
 import { importNestedStackChildrenRecursive, synthesizeNestedStackArn } from './nested.js';
-import { importConditionVerdictsOf, NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
+import {
+  importConditionVerdictsOf,
+  NO_PARENT_FED_PARAMETERS,
+  verdictsIndependentOfParameters,
+} from './nested-noecho.js';
 import {
   planNestedImportChecks,
   refuseNestedImportPropertyViolations,
@@ -765,7 +769,14 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   // go-to-k/cdkd#7580 / #7590: an `Fn::If` the resolution's conditions
   // decide, on the definitions this run records.
   const rebuiltIds = rebuiltLogicalIdsFrom(rows, recordTemplate);
-  dropExcludedDependencies(stackState, recordTemplate, rebuiltIds, rootConditionVerdicts);
+  // Defaults and placeholder stack identities cannot rule out a target
+  // that a later selective import may add without rebuilding its readers.
+  dropExcludedDependencies(
+    stackState,
+    recordTemplate,
+    rebuiltIds,
+    verdictsIndependentOfParameters(recordTemplate, rootConditionVerdicts)
+  );
   const recordOutcome =
     migrationCfnStackName !== undefined
       ? 'cdkd state was not written and the CloudFormation stack was not deleted'
