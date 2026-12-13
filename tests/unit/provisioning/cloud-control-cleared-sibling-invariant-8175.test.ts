@@ -226,7 +226,7 @@ describe('settleClearedSiblings (#8175)', () => {
   const run = (over: Record<string, unknown> = {}) =>
     settleClearedSiblings({
       ...base,
-      budget: { used: false, restored: [] },
+      budget: { used: false, restored: [], pending: [], refused: [] },
       reread: vi.fn().mockResolvedValue(LOST),
       send: vi.fn().mockResolvedValue({ Description: DECLARED }),
       ...over,
@@ -396,13 +396,56 @@ describe('settleClearedSiblings (#8175)', () => {
   });
 
   it('a #8098 re-run that finds a key this budget restored lost again warns (K-N1)', async () => {
-    const budget = { used: true, restored: ['Description'] };
+    const budget = { used: true, restored: ['Description'], pending: [], refused: [] };
     const warn = vi.fn();
     const send = vi.fn();
     const out = await run({ budget, warn, send });
     expect(send).not.toHaveBeenCalled();
     expect(out.stillLost).toEqual(['Description']);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a #8098 re-run keeps a key an earlier run of the call left lost (C11)', async () => {
+    const budget = clearedSiblingBudgetOf({});
+    const first = await run({
+      budget,
+      send: vi.fn().mockRejectedValue(
+        Object.assign(new Error('x'), { name: 'CloudControlWaitAbandonedError' })
+      ),
+    });
+    expect(first.stillLost).toEqual(['Description']);
+    // The re-run's pre-send read already lacks it: no candidate, nothing sent.
+    const send = vi.fn();
+    const rerun = await run({ budget, send, heldBeforeSend: {} });
+    expect(send).not.toHaveBeenCalled();
+    expect(rerun.stillLost).toEqual(['Description']);
+  });
+
+  it('a key AWS refused never reaches the next deploy, even via a re-run (C2)', async () => {
+    const budget = clearedSiblingBudgetOf({});
+    const warn = vi.fn();
+    await run({
+      budget,
+      warn,
+      send: vi.fn().mockRejectedValue(
+        Object.assign(new Error('x'), {
+          name: 'CloudControlOperationFailedError',
+          ccErrorCode: 'AccessDenied',
+        })
+      ),
+    });
+    // The refusal names the handler code (C12).
+    expect(warn.mock.calls[0]?.[0]).toContain('CloudControlOperationFailedError AccessDenied');
+    // A re-run whose pre-send read failed proves it again: the spent budget must not hand it on.
+    const rerun = await run({ budget, send: vi.fn() });
+    expect(rerun.stillLost).toEqual([]);
+  });
+
+  it('a key a later run restores leaves the pending set', async () => {
+    const budget = { used: false, restored: [], pending: ['Description'], refused: [] };
+    const out = await run({ budget, send: vi.fn().mockResolvedValue({ Description: DECLARED }) });
+    expect(out.stillLost).toEqual([]);
+    expect(budget.pending).toEqual([]);
   });
 
   it('never sends on a drift --revert or a rollback replay', async () => {

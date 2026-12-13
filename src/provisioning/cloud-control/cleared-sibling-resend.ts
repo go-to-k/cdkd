@@ -179,39 +179,56 @@ export function isExplicitRefusal(error: unknown): boolean {
  * read is "cannot judge"); the warning here named it. No case was measured
  * where AWS refuses a declared value twice.
  */
-export async function settleClearedSiblings(
-  input: ClearedSiblingInput & {
-    logicalId: string;
-    resourceType: string;
-    desiredFromAwsReadback?: boolean | undefined;
-    replayingState?: boolean | undefined;
-    /**
-     * A fresh read of the live model, throttle-retried (undefined when the
-     * read failed). A key is sent only when the update's own read-back AND
-     * this read both lack it: the update's model can be an empty map after a
-     * failed sparse read-back, or a partial event model.
-     */
-    reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
-    /** The schema's top-level create-only keys, asked only when a key is a candidate. */
-    createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
-    send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
-    /**
-     * Ops the extra send carries beside its own adds, so Cloud Control's model
-     * validation passes as it did for the update (go-to-k/cdkd#8181's learned
-     * re-adds of required keys the read model omits).
-     */
-    carried?: readonly JsonPatchOp[] | undefined;
-    warn: (message: string) => void;
-    info: (message: string) => void;
-    debug: (message: string) => void;
-    /** The `update()` call's budget ({@link clearedSiblingBudgetOf}). */
-    budget: ClearedSiblingBudget;
-  }
-): Promise<{
+type SettleInput = ClearedSiblingInput & {
+  logicalId: string;
+  resourceType: string;
+  desiredFromAwsReadback?: boolean | undefined;
+  replayingState?: boolean | undefined;
+  /**
+   * A fresh read of the live model, throttle-retried (undefined when the
+   * read failed). A key is sent only when the update's own read-back AND
+   * this read both lack it: the update's model can be an empty map after a
+   * failed sparse read-back, or a partial event model.
+   */
+  reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
+  /** The schema's top-level create-only keys, asked only when a key is a candidate. */
+  createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
+  send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
+  /**
+   * Ops the extra send carries beside its own adds, so Cloud Control's model
+   * validation passes as it did for the update (go-to-k/cdkd#8181's learned
+   * re-adds of required keys the read model omits).
+   */
+  carried?: readonly JsonPatchOp[] | undefined;
+  warn: (message: string) => void;
+  info: (message: string) => void;
+  debug: (message: string) => void;
+  /** The `update()` call's budget ({@link clearedSiblingBudgetOf}). */
+  budget: ClearedSiblingBudget;
+};
+
+type SettleOutcome = {
   resent: string[];
   stillLost: string[];
   live: Readonly<Record<string, unknown>> | undefined;
-}> {
+};
+
+export async function settleClearedSiblings(input: SettleInput): Promise<SettleOutcome> {
+  const out = await settleCore(input);
+  // One update() call, whatever #8098 re-runs inside it: a key an earlier run
+  // left lost stays lost in the final result (its pre-send read no longer
+  // shows it, so a re-run cannot find it again), and a key AWS refused is
+  // never handed to the next deploy.
+  const budget = input.budget;
+  const restored = out.resent.filter((key) => !out.stillLost.includes(key));
+  const stillLost = union(budget.pending, out.stillLost).filter(
+    (key) => !budget.refused.includes(key) && !restored.includes(key)
+  );
+  budget.pending = stillLost;
+  return { ...out, stillLost };
+}
+
+async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   const none = { resent: [], stillLost: [], live: undefined };
   if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
   const first = provenClearedSiblings(input);
@@ -242,12 +259,16 @@ export async function settleClearedSiblings(
   try {
     outcome = await resendClearedSiblings(keys, input.desired, input.send, input.carried);
   } catch (error) {
-    const name = error instanceof Error ? error.name : 'unknown error';
+    const code = (error as { ccErrorCode?: unknown } | undefined)?.ccErrorCode;
+    const name =
+      (error instanceof Error ? error.name : 'unknown error') +
+      (typeof code === 'string' ? ` ${code}` : '');
     if (isExplicitRefusal(error)) {
       // The update itself succeeded: a refused extra send never fails it. A
       // REFUSED key is reported but not left unsettled: the next deploy would
       // put it in its whole patch and fail there instead (#8175 review).
       input.warn(clearedSiblingRefusedMessage(input.logicalId, input.resourceType, keys, name));
+      input.budget.refused = union(input.budget.refused, keys);
       return { ...none, live: fresh };
     }
     // Throttled, conflicting or abandoned: the operation may still be running
@@ -310,6 +331,10 @@ export function applyClearedSiblings(
 export interface ClearedSiblingBudget {
   used: boolean;
   restored: string[];
+  /** Keys a run of this call left lost (still lost, or the send interrupted). */
+  pending: string[];
+  /** Keys AWS refused the extra send for: never left unsettled. */
+  refused: string[];
 }
 
 const budgets = new WeakMap<object, ClearedSiblingBudget>();
@@ -317,7 +342,7 @@ const budgets = new WeakMap<object, ClearedSiblingBudget>();
 export function clearedSiblingBudgetOf(owner: object): ClearedSiblingBudget {
   let budget = budgets.get(owner);
   if (budget === undefined) {
-    budget = { used: false, restored: [] };
+    budget = { used: false, restored: [], pending: [], refused: [] };
     budgets.set(owner, budget);
   }
   return budget;
