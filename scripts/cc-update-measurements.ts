@@ -8,7 +8,9 @@
  * cdkd fixes such a type with a per-type helper (`CcUpdateFix`); this table
  * records which Cloud Control-routed types were measured and how.
  *
- * A type joins by MEASUREMENT, never by reading its schema: a real update of
+ * A type whose registry schema leaves nothing but Tags to update needs no row:
+ * `cc-update-population.ts` derives that verdict (go-to-k/cdkd#8241). Any
+ * other type joins by MEASUREMENT, never by reading its schema: a real update of
  * ONE property served by the service's main update call, plus a
  * `drift --revert`, against real AWS. A `clean` row proves only that the probed
  * property's API accepted the read model — one probe cannot prove a type clean
@@ -53,6 +55,13 @@ export interface CcUpdateMeasurement {
   readonly fix?: CcUpdateFix;
   /** Why a `refuses` row needs no helper. */
   readonly exemption?: string;
+  /**
+   * A `no-mutable-property` row whose schema has no update handler, so a
+   * property the schema leaves mutable still replaces (go-to-k/cdkd#8241: the
+   * registry captures hold no handlers, so the check cannot read this; it
+   * silences the schema cross-check, so a reviewer confirms the claim).
+   */
+  readonly noUpdateHandler?: true;
   /** The issue the measurement or fix belongs to. */
   readonly issue: number;
   /** YYYY-MM-DD */
@@ -514,6 +523,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     type: 'AWS::CloudFront::MonitoringSubscription',
     probe: 'none: the schema has no update handler, so every change replaces it (DELETE then CREATE on the distribution id), as in CloudFormation',
     result: 'no-mutable-property',
+    noUpdateHandler: true,
     issue: 7213,
     measured: '2026-11-29',
     note: 'a subscription created Disabled reads back as absent (NoSuchMonitoringSubscription)',
@@ -1805,11 +1815,12 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
 ];
 
 /**
- * The population types (`cc-update-population.ts`: every Cloud Control-routed
- * type an `aws-cdk-lib` L2 construct synthesizes) with no row above yet
- * (go-to-k/cdkd#7213). Frozen and SHRINK-ONLY: `--check` fails on a population
- * type in neither this list nor the table, on an entry that has a row or left
- * the population, and when the length differs from
+ * Population types (`cc-update-population.ts`) whose measurement was
+ * attempted and blocked, each with the reason (go-to-k/cdkd#7213); the
+ * never-attempted rest waits in `scripts/cc-update-unmeasured-baseline.txt`
+ * (go-to-k/cdkd#8241). Frozen and SHRINK-ONLY: `--check` fails on an entry
+ * that has a row, a schema-derived `no-mutable-property` verdict or left the
+ * population, and when the length differs from
  * {@link CC_UPDATE_NOT_YET_MEASURED_CEILING}. Measure a type and move it to
  * the table, lowering the ceiling with it. Raising the ceiling is a visible
  * diff the code cannot refuse (there is no baseline to compare with), so a
@@ -1821,8 +1832,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   'AWS::AppSync::DomainName',
   // #7213: needs an AppSync::DomainName (above).
   'AWS::AppSync::DomainNameApiAssociation',
-  // #7213: this account cannot create launch configurations ("not available in your account").
-  'AWS::AutoScaling::LaunchConfiguration',
   // #7213: create refused for this account's principal (KMS AccessDeniedException), from the CLI too.
   'AWS::EC2::ClientVpnEndpoint',
   // #7213: the L2 default shape is refused ("Create glue native catalog is not supported"); a federated catalog needs Lake Formation / Redshift setup.
@@ -1832,4 +1841,4 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
 ];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 6;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 5;

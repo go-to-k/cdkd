@@ -22,10 +22,14 @@
  *       REACHES (its relative imports, followed transitively: a helper the
  *       update path imports through another module, go-to-k/cdkd#8168) that
  *       is neither a fix nor in `NOT_READ_MODEL_FIX_MODULES`;
- *   (h) the population (`cc-update-population.ts`, go-to-k/cdkd#7213): a type
- *       in neither the table nor the frozen `CC_UPDATE_NOT_YET_MEASURED`, a
- *       frozen entry that has a row or left the population, a frozen length
- *       other than its ceiling, or a population read below its floor.
+ *   (h) the population (`cc-update-population.ts`, go-to-k/cdkd#7213 /
+ *       #8241: every Cloud Control-routed type): a type with no row, no
+ *       schema-derived `no-mutable-property` verdict, no frozen
+ *       `CC_UPDATE_NOT_YET_MEASURED` entry and no line in the shrink-only
+ *       `cc-update-unmeasured-baseline.txt`; an L2-synthesized type in that
+ *       baseline; a stale baseline line; a frozen entry that has a row, a
+ *       schema verdict or left the population; a frozen length other than its
+ *       ceiling; or a population read below its floor.
  * Helper modules are read as TEXT, never imported.
  *
  * Usage:
@@ -43,7 +47,16 @@ import {
   type CcUpdateFix,
   type CcUpdateMeasurement,
 } from './cc-update-measurements.ts';
-import { ccUpdatePopulation, l2SynthesizedTypes } from './cc-update-population.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
+import {
+  ccRoutedTypes,
+  l2SynthesizedTypes,
+  parseUnmeasuredBaseline,
+  renderUnmeasuredBaseline,
+  schemaNoMutableTypes,
+  sdkTypesWithCcRoute,
+  type RegistryPaths,
+} from './cc-update-population.ts';
 import { escapeCell } from './markdown-table.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -54,33 +67,94 @@ const OUT_JSON = resolve(repoRoot, 'docs/_generated/cc-update-measurements.json'
 const OUT_MD = resolve(repoRoot, 'docs/_generated/cc-update-measurements.md');
 const CDK_LIB_ROOT = resolve(repoRoot, 'node_modules/aws-cdk-lib');
 const PROVIDER_COVERAGE = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
+const BASELINE_FILE = resolve(repoRoot, 'scripts/cc-update-unmeasured-baseline.txt');
+const registryCapture = (name: string): string =>
+  resolve(repoRoot, `tests/fixtures/cfn-registry-${name}.json`);
 
 /**
- * Floors on the population read (go-to-k/cdkd#7213): a parser that stopped
- * matching the installed `aws-cdk-lib` would otherwise find a small or empty
- * population and pass (h) vacuously. Measured on aws-cdk-lib 2.276.0: 311 L2
- * types, 181 of them Cloud Control-routed.
+ * Floors on the population read (go-to-k/cdkd#7213, #8241): a parser that
+ * stopped matching the installed `aws-cdk-lib`, or a coverage / registry file
+ * read empty, would otherwise find a small population and pass (h) vacuously.
+ * Measured at #8241: 311 L2 types; 1,840 Cloud Control-routed types (1,711
+ * `tier2` + 129 SDK-provider types with a Cloud Control route), plus 18
+ * region-limited types (1,858); 383 of them `no-mutable-property` from the
+ * schema.
  */
-export const POPULATION_FLOORS = { l2Types: 250, population: 140 } as const;
+export const POPULATION_FLOORS = { l2Types: 250, population: 1500, schemaNoMutable: 250 } as const;
 
-/** (h): the population against the table and the frozen list. */
-export function findPopulationProblems(
-  l2TypeCount: number,
-  population: readonly string[],
-  rows: readonly CcUpdateMeasurement[],
-  frozen: readonly string[],
-  ceiling: number,
-  unparsedL1Files: readonly string[] = []
-): string[] {
+export interface PopulationInput {
+  /** Every type an `aws-cdk-lib` L2 construct synthesizes (any route). */
+  readonly l2Types: ReadonlySet<string>;
+  /** Every Cloud Control-routed type (`ccRoutedTypes`). */
+  readonly population: readonly string[];
+  /**
+   * The population types with no SDK provider, which take Cloud Control on
+   * every update. Their L2-synthesized part is #7213's population, held to a
+   * row or a frozen entry; an SDK-provider type takes Cloud Control only on an
+   * SDK-unwired property, so it may wait in the baseline.
+   */
+  readonly noSdkProvider: ReadonlySet<string>;
+  /** Population types whose schema leaves nothing but `Tags` to update. */
+  readonly schemaNoMutable: readonly string[];
+  readonly rows: readonly CcUpdateMeasurement[];
+  /** `CC_UPDATE_NOT_YET_MEASURED`: attempted, blocked, each with its reason. */
+  readonly frozen: readonly string[];
+  readonly ceiling: number;
+  /** The baseline file's `# Ceiling: N`: the most lines it may hold. */
+  readonly baselineCeiling: number;
+  /** The committed `scripts/cc-update-unmeasured-baseline.txt` types. */
+  readonly baseline: readonly string[];
+  readonly unparsedL1Files?: readonly string[];
+}
+
+/**
+ * The baseline split: `kept` (still in the population with no row, no schema
+ * verdict and no frozen entry, so still owed a measurement) and `stale` (the
+ * rest, and repeats), which the writer drops. The writer never adds a line.
+ */
+export function reconcileUnmeasuredBaseline(
+  input: Pick<PopulationInput, 'population' | 'schemaNoMutable' | 'rows' | 'frozen' | 'baseline'>
+): { kept: string[]; stale: string[] } {
+  const owed = new Set(input.population);
+  for (const t of input.schemaNoMutable) owed.delete(t);
+  for (const r of input.rows) if (r.result !== 'not-measured') owed.delete(r.type);
+  for (const t of input.frozen) owed.delete(t);
+  const kept: string[] = [];
+  const stale: string[] = [];
+  const seen = new Set<string>();
+  for (const type of input.baseline) {
+    if (owed.has(type) && !seen.has(type)) kept.push(type);
+    else stale.push(type);
+    seen.add(type);
+  }
+  return { kept: kept.sort(), stale };
+}
+
+/**
+ * The ceiling the writer records: only down. Every dropped line lowers it by
+ * one, so a type measured in the same change as a hand-added one cannot pass
+ * its place on; and it never sits above the kept count, so a refresh that
+ * drops lines leaves no room behind. A hand edit that removes a line instead
+ * of regenerating is the one swap this cannot see (no base-branch history in
+ * the check): the header's "Never add a line" is review-enforced there.
+ */
+export function nextBaselineCeiling(ceiling: number, kept: number, dropped: number): number {
+  return Math.min(ceiling - dropped, kept);
+}
+
+/** (h): the population against the table, the schema verdicts, the frozen list and the baseline. */
+export function findPopulationProblems(input: PopulationInput): string[] {
+  const { l2Types, population, noSdkProvider, schemaNoMutable, rows, frozen, ceiling, baseline } =
+    input;
   const problems: string[] = [];
-  for (const file of unparsedL1Files) {
+  for (const file of input.unparsedL1Files ?? []) {
     problems.push(
       `population: aws-cdk-lib/${file} declares a resource type the L1 parse did not read (a new compiled shape? update scripts/cc-update-population.ts)`
     );
   }
-  if (l2TypeCount < POPULATION_FLOORS.l2Types) {
+  if (l2Types.size < POPULATION_FLOORS.l2Types) {
     problems.push(
-      `population: read ${l2TypeCount} L2-synthesized types, below the floor ${POPULATION_FLOORS.l2Types} (parser out of date with aws-cdk-lib?)`
+      `population: read ${l2Types.size} L2-synthesized types, below the floor ${POPULATION_FLOORS.l2Types} (parser out of date with aws-cdk-lib?)`
     );
   }
   if (population.length < POPULATION_FLOORS.population) {
@@ -88,22 +162,74 @@ export function findPopulationProblems(
       `population: ${population.length} Cloud Control-routed types, below the floor ${POPULATION_FLOORS.population}`
     );
   }
-  const measured = new Set(rows.map((r) => r.type));
+  if (schemaNoMutable.length < POPULATION_FLOORS.schemaNoMutable) {
+    problems.push(
+      `population: ${schemaNoMutable.length} types with no mutable property read from the registry captures, below the floor ${POPULATION_FLOORS.schemaNoMutable} (capture shape changed?)`
+    );
+  }
+  // A `not-measured` row records a type; it decides nothing.
+  const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
+  const derived = new Set(schemaNoMutable);
   const inPopulation = new Set(population);
   const frozenSet = new Set(frozen);
+  const baselineSet = new Set(baseline);
   for (const type of population) {
-    if (!measured.has(type) && !frozenSet.has(type)) {
+    if (measured.has(type) || derived.has(type) || frozenSet.has(type)) continue;
+    if (!baselineSet.has(type)) {
       problems.push(
-        `${type}: synthesized by an aws-cdk-lib L2 construct and routed through Cloud Control, but not measured — measure its update and add a row (see the header of scripts/cc-update-measurements.ts)`
+        `${type}: routed through Cloud Control, but not measured and not derivable from its schema — measure its update and add a row (see the header of scripts/cc-update-measurements.ts)`
+      );
+    } else if (l2Types.has(type) && noSdkProvider.has(type)) {
+      problems.push(
+        `${type}: synthesized by an aws-cdk-lib L2 construct and always routed through Cloud Control, so it may not wait in scripts/cc-update-unmeasured-baseline.txt — measure its update and add a row before the aws-cdk-lib bump merges`
       );
     }
+  }
+  // The reverse direction: a `no-mutable-property` row the schema does not
+  // back (a spec bump added a mutable property, or the capture lost the type)
+  // is out of date, unless the row records that the schema has no update
+  // handler at all.
+  for (const row of rows) {
+    if (
+      row.result === 'no-mutable-property' &&
+      row.noUpdateHandler !== true &&
+      inPopulation.has(row.type) &&
+      !derived.has(row.type)
+    ) {
+      problems.push(
+        `${row.type}: recorded 'no-mutable-property', but its schema (or the capture's lack of one) does not show nothing but Tags to update — measure an update, or set noUpdateHandler if the schema has no update handler`
+      );
+    }
+  }
+  // The schema verdict is only as good as the captures: a type measured with
+  // an update the schema calls impossible means the derivation misreads it.
+  for (const row of rows) {
+    if (derived.has(row.type) && (row.result === 'clean' || row.result === 'refuses')) {
+      problems.push(
+        `${row.type}: measured '${row.result}', but its schema leaves nothing but Tags to update — the schema derivation in scripts/cc-update-population.ts misreads this type`
+      );
+    }
+  }
+  for (const type of reconcileUnmeasuredBaseline(input).stale) {
+    problems.push(
+      `${type}: stale line in scripts/cc-update-unmeasured-baseline.txt (measured, derived from its schema, frozen, repeated, or no longer Cloud Control-routed) — run \`vp run gen:cc-update-measurements\``
+    );
   }
   for (const type of frozen) {
     if (measured.has(type)) {
       problems.push(`${type}: has a measurement row — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
     } else if (!inPopulation.has(type)) {
       problems.push(`${type}: no longer in the population — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
+    } else if (derived.has(type)) {
+      problems.push(`${type}: its schema leaves nothing to update — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
     }
+  }
+  // The writer lowers the ceiling with every line it drops, so a hand-added
+  // line (or one refilling a dropped one's place) always exceeds it.
+  if (baseline.length > input.baselineCeiling) {
+    problems.push(
+      `scripts/cc-update-unmeasured-baseline.txt has ${baseline.length} lines, above its ceiling ${input.baselineCeiling} — the baseline only shrinks: measure the type instead, never raise the ceiling`
+    );
   }
   if (frozenSet.size !== frozen.length) problems.push('CC_UPDATE_NOT_YET_MEASURED: duplicate entry');
   if (frozen.length !== ceiling) {
@@ -312,30 +438,40 @@ export function findProblems(
 export interface CcUpdateReport {
   readonly summary: Readonly<Record<CcUpdateMeasurement['result'] | 'types', number>>;
   readonly rows: readonly CcUpdateMeasurement[];
-  /** go-to-k/cdkd#7213: the L2 population and its frozen unmeasured part. */
+  /** go-to-k/cdkd#7213 / #8241: the Cloud Control-routed population and how each part is decided. */
   readonly population: {
     readonly types: number;
     readonly measured: number;
+    /** No row: the schema leaves nothing but `Tags` to update. */
+    readonly schemaNoMutable: readonly string[];
     readonly notYetMeasured: readonly string[];
+    /** Lines of `scripts/cc-update-unmeasured-baseline.txt`. */
+    readonly unmeasuredBaseline: number;
   };
 }
 
 export function buildReport(
   rows: readonly CcUpdateMeasurement[],
   population: readonly string[] = [],
-  frozen: readonly string[] = []
+  frozen: readonly string[] = [],
+  schemaNoMutable: readonly string[] = [],
+  baseline: readonly string[] = []
 ): CcUpdateReport {
   const sorted = [...rows].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
   const summary = { types: sorted.length } as Record<CcUpdateMeasurement['result'] | 'types', number>;
   for (const result of RESULTS) summary[result] = sorted.filter((r) => r.result === result).length;
-  const measuredTypes = new Set(sorted.map((r) => r.type));
+  const measuredTypes = new Set(
+    sorted.filter((r) => r.result !== 'not-measured').map((r) => r.type)
+  );
   return {
     summary,
     rows: sorted,
     population: {
       types: population.length,
       measured: population.filter((t) => measuredTypes.has(t)).length,
+      schemaNoMutable: schemaNoMutable.filter((t) => !measuredTypes.has(t)).sort(),
       notYetMeasured: [...frozen].sort(),
+      unmeasuredBaseline: baseline.length,
     },
   };
 }
@@ -364,17 +500,32 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     '## Population',
     '',
-    'Every Cloud Control-routed type an `aws-cdk-lib` L2 construct synthesizes ' +
-      '(`scripts/cc-update-population.ts`, go-to-k/cdkd#7213). `--check` fails on one ' +
-      'in neither the table nor the frozen not-yet-measured list below, which only shrinks.',
+    'Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources ' +
+      'auto-route through Cloud Control on an SDK-unwired property ' +
+      '(`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one ' +
+      'with no row, no schema verdict, no frozen entry and no line in ' +
+      '`scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, ' +
+      'and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not ' +
+      'wait in the baseline.',
     '',
     `- Population: **${report.population.types}**`,
     `- Measured: **${report.population.measured}**`,
-    `- Not yet measured (frozen): **${report.population.notYetMeasured.length}**`,
+    `- No mutable property, read from the schema (no row): **${report.population.schemaNoMutable.length}**`,
+    `- Not yet measured, attempted (frozen): **${report.population.notYetMeasured.length}**`,
+    `- Not yet measured (baseline): **${report.population.unmeasuredBaseline}**`,
     '',
-    '<details><summary>Not yet measured</summary>',
+    '<details><summary>Not yet measured, attempted</summary>',
     '',
     ...report.population.notYetMeasured.map((t) => `- ${t}`),
+    '',
+    '</details>',
+    '',
+    '<details><summary>No mutable property, read from the schema</summary>',
+    '',
+    'Every top-level property but `Tags` is create-only or read-only in the committed registry ' +
+      'captures, so there is no update to probe.',
+    '',
+    ...report.population.schemaNoMutable.map((t) => `- ${t}`),
     '',
     '</details>',
     '',
@@ -408,25 +559,67 @@ function atomicWrite(path: string, content: string): void {
   renameSync(tmp, path);
 }
 
-function readPopulation(): {
-  l2TypeCount: number;
+interface PopulationRead {
+  l2Types: Set<string>;
   population: string[];
+  noSdkProvider: Set<string>;
+  schemaNoMutable: string[];
+  baseline: string[];
+  baselineCeiling: number;
   unparsedL1Files: string[];
-} {
+}
+
+function readPopulation(): PopulationRead {
   const l2 = l2SynthesizedTypes(CDK_LIB_ROOT);
-  const tier2 = (JSON.parse(readFileSync(PROVIDER_COVERAGE, 'utf-8')) as { tier2: string[] }).tier2;
+  const coverage = JSON.parse(readFileSync(PROVIDER_COVERAGE, 'utf-8')) as {
+    tier1: string[];
+    tier2: string[];
+    tier3: string[];
+  };
+  const capture = (name: string): RegistryPaths =>
+    (JSON.parse(readFileSync(registryCapture(name), 'utf-8')) as { types: RegistryPaths }).types;
+  const topLevel = capture('top-level-properties');
+  const population = ccRoutedTypes(
+    coverage,
+    Object.keys(topLevel),
+    sdkTypesWithCcRoute(PROPERTY_COVERAGE_BY_TYPE)
+  );
   return {
-    l2TypeCount: l2.types.size,
-    population: ccUpdatePopulation(l2.types, tier2),
+    l2Types: l2.types,
+    population,
+    noSdkProvider: new Set(population.filter((t) => !PROPERTY_COVERAGE_BY_TYPE.has(t))),
+    schemaNoMutable: schemaNoMutableTypes(
+      population,
+      topLevel,
+      capture('create-only-paths'),
+      capture('read-only-paths')
+    ),
+    // A missing baseline fails closed (readFileSync throws): rebuilding it
+    // from the population would silently re-baseline every unmeasured type.
+    ...(({ types, ceiling }) => ({ baseline: types, baselineCeiling: ceiling }))(
+      parseUnmeasuredBaseline(readFileSync(BASELINE_FILE, 'utf-8'))
+    ),
     unparsedL1Files: l2.unparsedL1Files,
   };
 }
 
 function main(): void {
-  const { l2TypeCount, population, unparsedL1Files } = readPopulation();
-  const report = buildReport(CC_UPDATE_MEASUREMENTS, population, CC_UPDATE_NOT_YET_MEASURED);
+  const read = readPopulation();
+  const { kept, stale } = reconcileUnmeasuredBaseline({
+    ...read,
+    rows: CC_UPDATE_MEASUREMENTS,
+    frozen: CC_UPDATE_NOT_YET_MEASURED,
+  });
+  const report = buildReport(
+    CC_UPDATE_MEASUREMENTS,
+    read.population,
+    CC_UPDATE_NOT_YET_MEASURED,
+    read.schemaNoMutable,
+    kept
+  );
   const json = JSON.stringify(report, null, 2) + '\n';
   const md = renderMarkdown(report) + '\n';
+  const baselineText = renderUnmeasuredBaseline(kept, nextBaselineCeiling(read.baselineCeiling, kept.length, stale.length));
   if (process.argv.includes('--check')) {
     const problems = findProblems(
       CC_UPDATE_MEASUREMENTS,
@@ -434,18 +627,17 @@ function main(): void {
       updatePathHelperModules()
     );
     problems.push(
-      ...findPopulationProblems(
-        l2TypeCount,
-        population,
-        CC_UPDATE_MEASUREMENTS,
-        CC_UPDATE_NOT_YET_MEASURED,
-        CC_UPDATE_NOT_YET_MEASURED_CEILING,
-        unparsedL1Files
-      )
+      ...findPopulationProblems({
+        ...read,
+        rows: CC_UPDATE_MEASUREMENTS,
+        frozen: CC_UPDATE_NOT_YET_MEASURED,
+        ceiling: CC_UPDATE_NOT_YET_MEASURED_CEILING,
+      })
     );
     for (const [path, want] of [
       [OUT_JSON, json],
       [OUT_MD, md],
+      [BASELINE_FILE, baselineText],
     ] as const) {
       if (!existsSync(path) || readFileSync(path, 'utf-8') !== want) {
         problems.push(`${path}: stale — run \`vp run gen:cc-update-measurements\``);
@@ -459,15 +651,18 @@ function main(): void {
     }
     process.stderr.write(
       `cc-update-measurements: OK — ${report.summary.types} types, ` +
-        `${report.summary.refuses} refusing, all with a registered fix or exemption.\n`
+        `${report.summary.refuses} refusing, all with a registered fix or exemption; ` +
+        `${report.population.types} Cloud Control-routed, ${kept.length} in the unmeasured baseline.\n`
     );
     return;
   }
   mkdirSync(dirname(OUT_JSON), { recursive: true });
   atomicWrite(OUT_JSON, json);
   atomicWrite(OUT_MD, md);
+  atomicWrite(BASELINE_FILE, baselineText);
   process.stderr.write(
-    `cc-update-measurements: wrote cc-update-measurements.{json,md} — ${report.summary.types} types.\n`
+    `cc-update-measurements: wrote cc-update-measurements.{json,md} — ${report.summary.types} types; ` +
+      `${kept.length} in the unmeasured baseline (${read.baseline.length - kept.length} dropped).\n`
   );
 }
 

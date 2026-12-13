@@ -28,7 +28,15 @@ ACL), so the rollback phase also checks the B settings are put back.
    creates back; the B records' settings are what AWS holds afterwards, and
    `AssocB` records the subnet's live association id, which the rollback's
    replace minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)).
-4. **Destroy**: the function, detector, user, group, VPC and state file are
+4. **Switch ACLs under the same logical ID.** `CDKD_TEST_UPDATE=rename,move`
+   keeps `AssocB` and moves the subnet from ACL Y to ACL X. The replacement
+   must recognize the association restored by rollback and record the new
+   live ID ([#8236](https://github.com/go-to-k/cdkd/issues/8236)).
+5. **Roll back the same ID.** `CDKD_TEST_UPDATE=rename,fail` switches
+   `AssocB` to ACL Y before the dependent queue fails under `--no-rollback`.
+   Check the recorded association ID against EC2 on Y, then again on X
+   after `cdkd rollback` restores it.
+6. **Destroy**: the function, detector, user, group, VPC and state file are
    gone. The subnet has no dependency on the ACLs, so an ACL delete can run
    first: it succeeds only because `AssocB`'s delete moved the subnet off it.
 

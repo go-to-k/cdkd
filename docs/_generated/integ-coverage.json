@@ -11578,6 +11578,7 @@
         "export-common-shapes",
         "import-migrate-removed-resource",
         "noecho-named-producer",
+        "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
         "secret-derived-immutable-names",
@@ -11604,6 +11605,10 @@
           "literal"
         ],
         "noecho-named-producer": [
+          "l1",
+          "literal"
+        ],
+        "recreate-sns-topic-subscriptions": [
           "l1",
           "literal"
         ],
@@ -11690,6 +11695,7 @@
         "noecho-parameter-masking",
         "partial-create-handback",
         "perf-cross-backend-check",
+        "recreate-sns-topic-subscriptions",
         "refactor-command",
         "refactor-lambda-version",
         "refactor-move",
@@ -11875,6 +11881,10 @@
         ],
         "perf-cross-backend-check": [
           "l2",
+          "literal"
+        ],
+        "recreate-sns-topic-subscriptions": [
+          "l1",
           "literal"
         ],
         "refactor-command": [
@@ -12156,6 +12166,7 @@
         "perf-cross-backend-check",
         "pipes-fix-forward-orphan",
         "pipes-input-template-removal",
+        "recreate-sns-topic-subscriptions",
         "refactor-command",
         "refactor-lambda-version",
         "refactor-move",
@@ -12508,6 +12519,10 @@
         ],
         "pipes-input-template-removal": [
           "l2"
+        ],
+        "recreate-sns-topic-subscriptions": [
+          "l1",
+          "literal"
         ],
         "refactor-command": [
           "l2"

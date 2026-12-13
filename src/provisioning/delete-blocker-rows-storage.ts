@@ -411,11 +411,9 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
     'SetQueueAttributesCommand',
     perms('sqs:SetQueueAttributes (the delete itself)')
   ),
-  none(
-    'AWS::SNS::Topic',
-    'DeleteTopicCommand',
-    perms('sns:GetTopicAttributes, sns:DeleteTopic (DeleteTopic removes the subscriptions)')
-  ),
+  none('AWS::SNS::Topic', 'DeleteTopicCommand', perms('sns:GetTopicAttributes, sns:DeleteTopic'), [
+    'the subscriptions (ListSubscriptionsByTopic, Unsubscribe; sns-topic/unsubscribe-before-delete.ts): DeleteTopic leaves them listed and delivering for minutes, to a topic re-created under the name too (measured, go-to-k/cdkd#8229)',
+  ]),
   none(
     'AWS::SNS::Subscription',
     'UnsubscribeCommand',

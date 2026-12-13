@@ -183,13 +183,14 @@ referenced value did not in fact move is updated in place rather than destroyed
 and re-created.
 
 The one exception is a dependent AWS stores INSIDE the replaced resource (a
-Lambda function's `Permission` / `Version` / `Alias` / `EventInvokeConfig`, an
-SNS topic's `Subscription` / `TopicPolicy`, a queue or bucket policy, a log
+Lambda function's `Permission` / `Version` / `Alias`, an SNS topic's
+`Subscription` (the topic's delete unsubscribes it first) / `TopicPolicy`, a queue or bucket policy, a log
 group's filters, a role's inline policies, a scalable target's `ScalingPolicy`,
 listed in `src/deployment/child-of-recreated-parent.ts`): when the replacement
 destroyed the old resource and the new one holds the same physical id, such a
 dependent went with the old one, so the engine re-creates it, without a delete,
-whatever its resolved value (issue #4411).
+whatever its resolved value (issue #4411). Each entry rests on a live
+same-name delete-then-re-create measurement (issue #8229).
 
 ### In-place attribute propagation to dependents
 
