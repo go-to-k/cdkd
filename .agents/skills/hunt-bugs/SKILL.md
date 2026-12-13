@@ -69,11 +69,12 @@ set of resources plus a sequence of two or more cdkd operations a user would
 run in a row, besides the deploy that creates them and the destroy that
 removes them, where each step acts on the state the previous one left, with
 the failures and out-of-band changes real use brings. Two shapes, as examples
-only: a deploy under `--no-rollback` that fails partway, then `cdkd rollback`;
-a resource orphaned, then imported back. Before scaffolding, write each
-pattern's plan: the steps, and what AWS and the state should hold after each
-one. A plan that reads as one command over several resources is too thin;
-extend its sequence.
+only: an update deploy under `--no-rollback` that fails partway, then
+`cdkd rollback`; a resource orphaned, then imported back. Before scaffolding,
+write each pattern's plan: the steps, and after each one what AWS and the
+state should hold and what the command itself should print or exit with (a
+`diff` line, a refusal). A plan that reads as one command over several
+resources is too thin; extend its sequence.
 
 **Start each pattern from a hypothesis of where a bug may be**, not from a
 resource. Two sources that have paid off, among others:
@@ -108,12 +109,15 @@ stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
 `node dist/cli.js deploy <Stack> -a <path-to-cdk.out> --state-bucket <bucket>`,
 each to its own log. Where cheap, add a **functional** check (put an S3
 object, confirm the notification fired): a clean summary proves nothing.
-Then run each pattern's planned steps in order, and after each one check AWS
-and the state (`cdkd state show`) against the plan. Judge each difference
-against the docs' promises and CloudFormation's behavior before calling it a
-finding: what CloudFormation does the same way is not one; what breaks a
-documented promise is. §4's update and §5's destroy come on top of these
-steps.
+Then run each pattern's planned steps in order, and after each one check AWS,
+the state (`cdkd state show`) and the command's own output and exit code
+against the plan. A step that changes the template uses an app variant
+synthesized up front to its own directory
+(`npx cdk synth -q -o cdk.out.<step>`, then `-a` that directory): never
+re-synth while deploys run (principle 4). Judge each difference against the
+docs' promises and CloudFormation's behavior before calling it a finding: what
+CloudFormation does the same way is not one; what breaks a documented promise
+is. §4's update and §5's destroy come on top of these steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
