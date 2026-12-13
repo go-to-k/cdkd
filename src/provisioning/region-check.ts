@@ -105,6 +105,14 @@ export interface DeleteContext extends SecretMaskingContext {
   forceDataDelete?: boolean;
 
   /**
+   * go-to-k/cdkd#8232: set by the failed-CREATE remnant cleanup, whose own
+   * sweep (`remnant-companions.ts`) removes what the service created for the
+   * remnant AFTER this delete. The Cloud Control provider then reports no
+   * survivors for a type that sweep covers (`delete-companions.ts`).
+   */
+  remnantOfFailedCreate?: boolean;
+
+  /**
    * go-to-k/cdkd#4156: the delete twin of `UpdateContext.inlinePolicyClaimed`,
    * set by the deploy's DELETE phase for an `AWS::IAM::Policy` (which runs
    * after every create and update), and by a rollback delete of one (a

@@ -327,9 +327,10 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
       'deployment/deploy-engine/delete.ts',
       'deployment/deploy-engine/update-in-place/replace-fallback.ts',
       'provisioning/cc-protection-properties.ts',
+      'provisioning/cloud-control/delete-companions.ts',
       'provisioning/cloud-control/poll-failure.ts',
     ]);
-    // FIVE governed sites: the engine's DELETE and UPDATE arms (one each, in
+    // SIX governed sites (`delete-companions.ts`'s pre-delete read, #8232): the engine's DELETE and UPDATE arms (one each, in
     // their #4200 split-out modules), plus one each in `destroy-runner/delete-resource.ts`,
     // `cloud-control/poll-failure.ts` (the CC provider's delete classifier,
     // split out of `cloud-control-provider.ts` by #5835) and
@@ -339,7 +340,7 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
     // — `cleanupFailedCreateRemnant`'s early return — and is deliberately NOT
     // in this population: its partner classifier is the REGEX helper
     // `isNotFoundMessage`, which carries no literal needles, so no needle-driven
-    // scan can find it. It has its own behavioural case instead. Say FIVE
+    // scan can find it. It has its own behavioural case instead. Say SIX
     // GOVERNED, never "every classifier".
     expect(
       governed,
@@ -348,7 +349,7 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
         'into a helper or a const, the site is still governed and still needs the guard — do ' +
         'NOT resolve this by editing the expected list, which drops the site from the ' +
         'population permanently.'
-    ).toHaveLength(5);
+    ).toHaveLength(6);
     expect(governed.filter((s) => s.file === 'deployment/deploy-engine/delete.ts')).toHaveLength(1);
     expect(governed.filter((s) => s.file === 'deployment/deploy-engine/update-in-place/replace-fallback.ts')).toHaveLength(1);
     expect(

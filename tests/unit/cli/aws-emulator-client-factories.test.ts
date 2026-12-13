@@ -63,6 +63,8 @@ const REVIEWED_OVERRIDES: Record<string, string> = {
     "the state backend's region rebuild reuses its own client's credentials (built with awsClientDefaults)",
   'src/deployment/intrinsic-resolver/stack-state.ts#credentials':
     'Fn::GetStackOutput RoleArn: credentials from an sts:AssumeRole sent through a client built with awsClientDefaults, i.e. issued by the emulator',
+  'src/provisioning/cloud-control/delete-companions.ts#credentials':
+    "the pre-delete companion reads reuse the Cloud Control client's resolved credentials (built with awsClientDefaults), so they act as the delete's identity",
   'src/provisioning/cloud-control/update-apigwv2-reimport.ts#credentials':
     "a sibling client reuses the first client's resolved credentials (built with awsClientDefaults)",
   'src/provisioning/providers/custom-resource-response-endpoint.ts#credentials':

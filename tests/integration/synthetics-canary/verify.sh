@@ -169,7 +169,23 @@ rm -rf "$(dirname "${LAYER_ZIP}")"
 echo "    OK: script UPDATE reached AWS (code layer ${BASE_LAYER##*:} -> ${NEW_LAYER##*:})"
 
 echo "==> Destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROY_LOG="$(mktemp)"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${DESTROY_LOG}" 2>&1 \
+  || { cat "${DESTROY_LOG}"; echo "FAIL: destroy failed" >&2; exit 1; }
+# go-to-k/cdkd#8232: the delete removes the CURRENT code layer version only;
+# the destroy names the earlier one with the command that deletes it.
+L10_LAYER="cwsyn-${LCANARY}-${LCANARY_ID}"
+L10_LEFT="aws lambda delete-layer-version --layer-name ${L10_LAYER} --version-number ${BASE_LAYER##*:} --region ${REGION}"
+grep -qF -- "${L10_LEFT}" "${DESTROY_LOG}" \
+  || { cat "${DESTROY_LOG}"; echo "FAIL: #8232: the destroy did not name the kept layer version: ${L10_LEFT}" >&2; exit 1; }
+grep -qF -- "--version-number ${NEW_LAYER##*:} " "${DESTROY_LOG}" \
+  && { cat "${DESTROY_LOG}"; echo "FAIL: #8232: the destroy named the deleted current layer version" >&2; exit 1; }
+# shellcheck disable=SC2086 # cdkd's printed command, unquoted words
+${L10_LEFT} >/dev/null
+L10_VERSIONS=$(aws lambda list-layer-versions --layer-name "${L10_LAYER}" --region "${REGION}" \
+  --query 'length(LayerVersions)' --output text)
+[ "${L10_VERSIONS}" = "0" ] || { echo "FAIL: #8232: ${L10_VERSIONS} layer versions remain after the printed delete" >&2; exit 1; }
+echo "    OK: destroy named the kept layer version ${BASE_LAYER##*:}; its printed command deleted it (#8232)"
 
 assert_gone "canary still exists after destroy" aws synthetics get-canary --name "${CANARY}" --region "${REGION}"
 assert_gone "puppeteer 10.0 canary still exists after destroy" aws synthetics get-canary --name "${LCANARY}" --region "${REGION}"
