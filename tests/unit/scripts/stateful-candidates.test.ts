@@ -1083,6 +1083,40 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     expect(population.get('AWS::Omics::SequenceStore')).toEqual([]);
   });
 
+  it('the population is every capture type with a create-only path, recomputed independently', () => {
+    const co = JSON.parse(
+      readFileSync(join(REPO_ROOT, 'tests/fixtures/cfn-registry-create-only-paths.json'), 'utf8')
+    ).types as Record<string, unknown[]>;
+    const expected = Object.keys(co)
+      .filter((t) => co[t]!.length > 0)
+      .sort();
+    expect([...population.keys()]).toEqual(expected);
+  });
+
+  it('check() exits 1 when the baseline disagrees, through the population wiring', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'stateful-baseline-'));
+    const short = join(dir, 'baseline.txt');
+    writeFileSync(short, baseline.slice(1).join('\n') + '\n');
+    const before = process.exitCode;
+    try {
+      process.exitCode = undefined;
+      check(REPORT_JSON, short);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = undefined;
+      check(REPORT_JSON, UNREVIEWED_BASELINE);
+      expect(process.exitCode).toBeUndefined();
+    } finally {
+      process.exitCode = before;
+    }
+  });
+
+  it('a NOT_GUARDED reason must name its write-off arm', () => {
+    const bare = new Map([...NOT_GUARDED].map(([t, r]) => [t, t === 'AWS::SQS::Queue' ? '' : r]));
+    expect(
+      populationViolations(population, baseline, STATEFUL_TYPES, bare).join('\n')
+    ).toMatch(/name no \(a\)\/\(b\)\/\(c\) write-off arm or are too short: AWS::SQS::Queue/);
+  });
+
   it('the ratchet ceiling is the baseline size, so a removal must lower it', () => {
     expect(baseline.length).toBe(MAX_UNREVIEWED_BASELINE);
   });
@@ -1125,7 +1159,7 @@ describe('every registry type with a create-only property has a verdict (#8241)'
   });
 
   it('removing a verdict fails: each of STATEFUL_TYPES and NOT_GUARDED is read', () => {
-    const victim = 'AWS::Omics::SequenceStore';
+    const victim = 'AWS::Omics::VariantStore';
     const guard = new Set([...STATEFUL_TYPES].filter((t) => t !== victim));
     expect(populationViolations(population, baseline, guard).join('\n')).toContain(victim);
     const notGuarded = new Map([...NOT_GUARDED].filter(([t]) => t !== 'AWS::SQS::Queue'));
@@ -1134,12 +1168,17 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     ).toContain('AWS::SQS::Queue');
     const both = new Map([...NOT_GUARDED, [victim, 'x']]);
     expect(populationViolations(population, baseline, STATEFUL_TYPES, both).join('\n')).toMatch(
-      /in both STATEFUL_TYPES and NOT_GUARDED: AWS::Omics::SequenceStore/
+      /in both STATEFUL_TYPES and NOT_GUARDED: AWS::Omics::VariantStore/
     );
   });
 
   it('refuses an empty capture, and a type the top-level capture lacks', () => {
     expect(() => registryPopulation('{"types":{}}', '{"types":{"A":[]}}')).toThrow(/no `types`/);
+    for (const bad of ['null', '[[]]', '["Name"]', '[[""]]', '[[1]]']) {
+      expect(() =>
+        registryPopulation(`{"types":{"AWS::X::Y":${bad}}}`, '{"types":{"AWS::X::Y":[["Name"]]}}')
+      ).toThrow(/AWS::X::Y is not a list of property paths/);
+    }
     expect(() =>
       registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', '{"types":{"AWS::X::Z":[["Name"]]}}')
     ).toThrow(/AWS::X::Y has create-only properties but no top-level capture/);

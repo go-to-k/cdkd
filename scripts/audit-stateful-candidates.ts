@@ -580,8 +580,8 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   [
     'AWS::AppConfig::Environment',
     '(a) DECLARED CONTENT: a name, description, monitors and tags under an application. ' +
-      'Its one signal is `DeletionProtectionCheck`; the configuration it serves lives in ' +
-      '`AWS::AppConfig::ConfigurationProfile`, which is guarded.',
+      'Its one signal is `DeletionProtectionCheck`; the configuration it serves is held or ' +
+      'pointed at by `AWS::AppConfig::ConfigurationProfile`, which is guarded.',
   ],
   [
     'AWS::AutoScaling::AutoScalingGroup',
@@ -632,6 +632,18 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(b) A name inside a table bucket. AWS refuses to delete a namespace that still holds ' +
       'a table (#2539), so a replacement cannot take a table with it; the tables and the ' +
       'bucket are guarded.',
+  ],
+  [
+    'AWS::Omics::ReferenceStore',
+    '(b) HealthOmics refuses to delete a reference store that still holds a reference ' +
+      '(each must be deleted first), so a replacement cannot take one with it: the delete ' +
+      'fails instead, as with `AWS::S3Tables::Namespace`.',
+  ],
+  [
+    'AWS::Omics::SequenceStore',
+    '(b) HealthOmics refuses to delete a sequence store that still holds a read set ' +
+      '(each must be deleted first), so a replacement cannot take one with it: the delete ' +
+      'fails instead, as with `AWS::S3Tables::Namespace`.',
   ],
   [
     'AWS::SQS::Queue',
@@ -1149,12 +1161,23 @@ export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreview
 export const MAX_UNREVIEWED_BASELINE = 1539;
 
 /** Floor on the population, a literal the derivation does not read. */
-export const MIN_REGISTRY_POPULATION = 1500;
+export const MIN_REGISTRY_POPULATION = 1700;
 
 function captureTypes(json: string, label: string): Record<string, string[][]> {
   const types = (JSON.parse(json) as { types?: unknown }).types;
   if (typeof types !== 'object' || types === null || Object.keys(types).length === 0) {
     throw new Error(`${label}: no \`types\` map — refusing to read an empty population`);
+  }
+  // Every value a list of non-empty string paths: a malformed entry must not
+  // read as "no create-only property" or "no signal".
+  for (const [typeName, paths] of Object.entries(types)) {
+    const ok =
+      Array.isArray(paths) &&
+      paths.every(
+        (p: unknown) =>
+          Array.isArray(p) && p.length > 0 && p.every((seg) => typeof seg === 'string' && seg !== '')
+      );
+    if (!ok) throw new Error(`${label}: ${typeName} is not a list of property paths`);
   }
   return types as Record<string, string[][]>;
 }
@@ -1241,6 +1264,15 @@ export function populationViolations(
   }
   if (baseline.length > maxBaseline) {
     out.push(`the baseline holds ${baseline.length} types, over its ceiling ${maxBaseline}`);
+  }
+  const unargued = [...notGuarded].filter(
+    ([, reason]) => reason.length <= 40 || !/^\((a|b|c)\)/.test(reason)
+  );
+  if (unargued.length > 0) {
+    out.push(
+      `NOT_GUARDED reason(s) name no (a)/(b)/(c) write-off arm or are too short: ` +
+        unargued.map(([t]) => t).join(', ')
+    );
   }
   const both = [...notGuarded.keys()].filter((t) => guardList.has(t));
   if (both.length > 0) {
@@ -1643,7 +1675,10 @@ function rederive(): void {
   writeReport(deriveReport(loadTier2(), readCachedSchema));
 }
 
-export function check(jsonPath: string = OUTPUT_JSON): void {
+export function check(
+  jsonPath: string = OUTPUT_JSON,
+  baselinePath: string = UNREVIEWED_BASELINE
+): void {
   let report: StatefulCandidateReport;
   try {
     report = loadCachedReport(jsonPath);
@@ -1685,7 +1720,7 @@ export function check(jsonPath: string = OUTPUT_JSON): void {
     floors.push(
       ...populationViolations(
         population,
-        parseUnreviewedBaseline(readFileSync(UNREVIEWED_BASELINE, 'utf8'))
+        parseUnreviewedBaseline(readFileSync(baselinePath, 'utf8'))
       )
     );
   } catch (err) {

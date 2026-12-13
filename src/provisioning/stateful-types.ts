@@ -98,8 +98,10 @@
  * reaches with no flag) AND fire a data-bearing signal. Each proposal must
  * end up either on this list or in that script's `NOT_GUARDED` map with a
  * reason; `tests/unit/scripts/stateful-candidates.test.ts` fails on any that
- * is in neither, and on a `NOT_GUARDED` entry the derivation has stopped
- * proposing. Unlike the two bounds above the signals are HEURISTIC — no AWS
+ * is in neither, and on a `NOT_GUARDED` entry that is neither proposed nor a
+ * type of the whole-registry population (#8241). That population, every
+ * registry type with a create-only property, needs a verdict too, or a line of
+ * the shrink-only `scripts/stateful-unreviewed-baseline.txt`. Unlike the two bounds above the signals are HEURISTIC — no AWS
  * artifact states "deleting this destroys user data" — so this bound makes
  * the widening CHECKABLE rather than proven, which is the property a hand
  * pass over the whole tier-2 population could not have.
@@ -597,10 +599,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // create-only property (go-to-k/cdkd#8241); no data-bearing signal fired on
   // them. Each holds what users write through the service's own API, which
   // DELETE + CREATE does not restore.
-  // HealthOmics stores: the sequences, references, variants and annotations
-  // imported into them. `ReferenceStore`'s `Description` and `Tags` are create-only.
-  'AWS::Omics::SequenceStore',
-  'AWS::Omics::ReferenceStore',
+  // HealthOmics analytics stores: the variants and annotations imported into
+  // them. (The sequence and reference stores are written off in `NOT_GUARDED`.)
   'AWS::Omics::VariantStore',
   'AWS::Omics::AnnotationStore',
   // A Lightsail block-storage disk, and snapshots, each a copy of the data
@@ -623,8 +623,9 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::BedrockAgentCore::Memory',
   // A Studio space's EBS volume holds the user's notebooks and files.
   'AWS::SageMaker::Space',
-  // A ledger's journal is the data. A signal fires on it, but it is outside
-  // tier 2 (not provisionable), so the tier-2 derivation never proposed it.
+  // A ledger's journal is the data. A signal fires on it, but it is not
+  // provisionable (outside tier 2), so the tier-2 derivation never proposed
+  // it; guarded on the fail-safe side should it become provisionable.
   'AWS::QLDB::Ledger',
   // Device position history, written through the API (as the geofences of
   // `AWS::Location::GeofenceCollection` are).

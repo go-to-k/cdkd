@@ -467,7 +467,8 @@ jobs:
               top-level-required-population \
               undeclared-and-nested-required-population \
               cc-handler-name-first-letter-8086 \
-              cc-handler-un-named-create-8071
+              cc-handler-un-named-create-8071 \
+              stateful-candidates
           # Through the environment FILE, not a shell variable: each `run:` is
           # its own shell, so a plain assignment here is simply gone by the
           # Diagnose step — and an absent `--failed-checks` reads as "nothing
