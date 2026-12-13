@@ -134,6 +134,9 @@ describe('the unreached nested-required capture (#8241)', () => {
     const named = (required: string[]): unknown =>
       extractUnreachedNestedRequired(conditional({ properties: { description: { type: 'object', required } } }));
     expect(named(['X'])).not.toEqual(named(['Y']));
+    const dependency = (required: string[]): unknown =>
+      extractUnreachedNestedRequired(conditional({ dependencies: { description: { required } } }));
+    expect(dependency(['X'])).not.toEqual(dependency(['Y']));
   });
 
   it('throws on any other failure, which a null would hide', () => {
