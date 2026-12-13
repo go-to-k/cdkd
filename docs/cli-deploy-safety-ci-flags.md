@@ -379,7 +379,8 @@ and property without the value.
   Until each nested stack has asked, the parent changes only the resources
   that nested stack reads from (its parameters and dependencies), so declining
   leaves the parent's other resources untouched; the nested stack fails and
-  the parent rolls back what did change. The nested stack's
+  the parent rolls back what did change. No revert is advised for the nested
+  stack, which changed nothing, and `cdkd rollback --revert-failed` skips it. The nested stack's
   `--resource-timeout` clock stops while its question is open.
 - **Under `any-change`**, a parent whose only changes are nested-stack updates
   does not ask for them itself.
