@@ -14,8 +14,6 @@ import {
   noteChildProgress,
   withChildJournalProbe,
 } from '../../../src/deployment/prior-attempt-scope.js';
-import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
-import type { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import type { RollbackDeps } from '../../../src/deployment/deploy-engine/rollback/deps.js';
@@ -42,11 +40,11 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
 
   it.each<[string, Array<Parameters<typeof noteChildProgress>[1]>, boolean]>([
     ['threw before executing any resource', [], true],
-    ['threw while executing, nothing journaled (a failed final save)', ['executing'], false],
-    ['wrote a segment it kept (--no-rollback, a partial rollback)', ['executing', 'written'], false],
-    ['rolled itself back cleanly and popped its segment', ['executing', 'written', 'popped'], true],
-    ['popped its segment and kept a failed-only one', ['executing', 'written', 'popped', 'written'], false],
-    ['wrote two segments and popped one', ['executing', 'written', 'written', 'popped'], false],
+    ['recorded operations, nothing journaled (a failed final save)', ['recorded'], false],
+    ['wrote a segment it kept (--no-rollback, a partial rollback)', ['recorded', 'written'], false],
+    ['rolled itself back cleanly and popped its segment', ['recorded', 'written', 'popped'], true],
+    ['popped its segment and kept a failed-only one', ['recorded', 'written', 'popped', 'written'], false],
+    ['wrote two segments and popped one', ['recorded', 'written', 'written', 'popped'], false],
   ])('a child that %s: leftNothing is %s', async (_name, steps, leftNothing) => {
     expect(await run(steps)).toMatchObject({ leftNothing });
   });
@@ -55,33 +53,48 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
     let inner: unknown;
     const outer = await withChildJournalProbe(CHILD, async () => {
       inner = await withChildJournalProbe(`${CHILD}~Grand`, async () => {
-        noteChildProgress(`${CHILD}~Grand`, 'executing');
+        noteChildProgress(`${CHILD}~Grand`, 'recorded');
         throw thrown();
       });
-      noteChildProgress('Parent', 'executing');
+      noteChildProgress('Parent', 'recorded');
       throw thrown();
     });
     expect(inner).toMatchObject({ leftNothing: false });
     expect(outer).toMatchObject({ leftNothing: true });
   });
 
-  it('the journal writer notes every segment it sends, and no empty one', async () => {
+  it('the journal writer counts every segment it sends, and no empty one', async () => {
     // Every read of the deps throws: the note must precede anything the write reads.
     const deps = new Proxy({} as RollbackDeps, {
       get() {
         throw new Error('deps read');
       },
     });
+    const popping = {
+      stateBackend: { popRollbackJournalSegment: vi.fn(async () => undefined) },
+      stackRegion: 'us-east-1',
+      logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() },
+    } as unknown as RollbackDeps;
     const op = { logicalId: 'Q', changeType: 'UPDATE', resourceType: 'AWS::SQS::Queue' };
-    const writing = await withChildJournalProbe(CHILD, async () => {
-      await writeRollbackJournalSegment(deps, CHILD, [op as never], [], 'no-rollback-failure', false).catch(
+    const write = () =>
+      writeRollbackJournalSegment(deps, CHILD, [op as never], [], 'no-rollback-failure', false).catch(
         () => undefined
       );
+    // Two segments written, one popped: one is left for the row's revert.
+    const twoWritten = await withChildJournalProbe(CHILD, async () => {
+      noteChildProgress(CHILD, 'recorded');
+      await write();
+      await write();
+      await settleJournalAfterCleanRollback(popping, CHILD, [], false);
       throw thrown();
     });
-    expect(writing).toMatchObject({ leftNothing: false });
+    expect(twoWritten).toMatchObject({ leftNothing: false });
+    // An empty segment is not written, so the pop leaves nothing.
     const empty = await withChildJournalProbe(CHILD, async () => {
+      noteChildProgress(CHILD, 'recorded');
+      await write();
       await writeRollbackJournalSegment(deps, CHILD, [], [], 'no-rollback-failure', false);
+      await settleJournalAfterCleanRollback(popping, CHILD, [], false);
       throw thrown();
     });
     expect(empty).toMatchObject({ leftNothing: true });
@@ -96,7 +109,7 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
       }) as unknown as RollbackDeps;
     const settled = (deps: RollbackDeps) =>
       withChildJournalProbe(CHILD, async () => {
-        noteChildProgress(CHILD, 'executing');
+        noteChildProgress(CHILD, 'recorded');
         noteChildProgress(CHILD, 'written');
         await settleJournalAfterCleanRollback(deps, CHILD, [], false);
         throw thrown();
@@ -109,27 +122,6 @@ describe('withChildJournalProbe (go-to-k/cdkd#8256)', () => {
         })
       )
     ).toMatchObject({ leftNothing: false });
-  });
-
-  it('a deploy notes its resource execution before anything it runs can throw', async () => {
-    const engine = new Proxy({} as DeployEngine, {
-      get() {
-        throw new Error('engine read');
-      },
-    });
-    const outcome = await withChildJournalProbe(CHILD, async () => {
-      await (executeDeployment as (...a: unknown[]) => Promise<unknown>)(
-        engine,
-        { Resources: {} },
-        { resources: {} },
-        new Map(),
-        {},
-        [],
-        CHILD,
-        { Resources: {} }
-      );
-    });
-    expect(outcome).toMatchObject({ leftNothing: false });
   });
 
   it('passes a result through', async () => {

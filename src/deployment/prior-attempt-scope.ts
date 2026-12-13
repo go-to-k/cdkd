@@ -235,7 +235,8 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
 /** What a nested child's deploy did before it threw (go-to-k/cdkd#8256). */
 interface ChildJournalProbe {
   stackName: string;
-  executing: boolean;
+  /** An operation was recorded: completed, or failed and journaled. */
+  recorded: boolean;
   /** This run's journal segments written, less those its clean rollback popped. */
   segments: number;
   popped: boolean;
@@ -247,33 +248,33 @@ const childJournalProbe = new AsyncLocalStorage<ChildJournalProbe>();
  * go-to-k/cdkd#8256: run a nested child stack's deploy, answering, when it
  * throws, whether it left nothing its parent row can revert. That row's revert
  * replays only the child's journal segment for the run, so the answer is yes
- * when the child threw before executing any resource (a declined
- * `--require-approval` question, a parameter constraint, a plan refusal), or
- * when its own clean rollback restored everything and popped its segment.
- * Anything else (a failed final save, a force-quit) may have applied. A
- * grandchild notes its own probe.
+ * when the child recorded no operation (a declined `--require-approval`
+ * question, a parameter constraint, a plan refusal, a create refused before
+ * applying), or when its own clean rollback restored everything and popped
+ * its segment. Anything else (a failed final save after its operations, a
+ * force-quit) may have applied. A grandchild notes its own probe.
  */
 export async function withChildJournalProbe<T>(
   stackName: string,
   fn: () => Promise<T>
 ): Promise<{ result: T } | { error: unknown; leftNothing: boolean }> {
-  const probe: ChildJournalProbe = { stackName, executing: false, segments: 0, popped: false };
+  const probe: ChildJournalProbe = { stackName, recorded: false, segments: 0, popped: false };
   try {
     return { result: await childJournalProbe.run(probe, fn) };
   } catch (error) {
-    const leftNothing = !probe.executing || (probe.popped && probe.segments <= 0);
+    const leftNothing = !probe.recorded || (probe.popped && probe.segments <= 0);
     return { error, leftNothing };
   }
 }
 
 /**
- * Called where a deploy starts executing resources (`executing`), before each
- * journal segment write (`written`), and after a clean rollback pops this
- * attempt's segment (`popped`).
+ * Called where a deploy records a completed or failed operation (`recorded`),
+ * before each journal segment write (`written`), and after a clean rollback
+ * pops this attempt's segment (`popped`).
  */
 export function noteChildProgress(
   stackName: string,
-  event: 'executing' | 'written' | 'popped'
+  event: 'recorded' | 'written' | 'popped'
 ): void {
   const probe = childJournalProbe.getStore();
   if (probe?.stackName !== stackName) return;
@@ -282,7 +283,7 @@ export function noteChildProgress(
     probe.segments -= 1;
     return;
   }
-  probe.executing = true;
+  probe.recorded = true;
   if (event === 'written') probe.segments += 1;
 }
 

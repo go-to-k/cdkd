@@ -46,6 +46,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
+import { noteChildProgress } from '../../prior-attempt-scope.js';
 
 /**
  * One CREATE / UPDATE node of the create/update DAG phase (go-to-k/cdkd#5835:
@@ -354,6 +355,7 @@ export async function provisionCreateUpdateNode(
       ),
     };
     failedOperations.push(failedOp);
+    noteChildProgress(stackName, 'recorded');
     // go-to-k/cdkd#7441: its record stays at the previous generation.
     engine.secretsRun.previousGenerationIds.add(logicalId);
     // go-to-k/cdkd#5064 phase 2: the failed replacement's create may have
@@ -399,6 +401,7 @@ export async function provisionCreateUpdateNode(
         refused
       );
       failedOperations.push(replacementOrphanOp);
+      noteChildProgress(stackName, 'recorded');
     }
     // go-to-k/cdkd#5511: this operation's deadline fired, which drops the
     // provider's later (marked) error, so what the provider reported to
@@ -433,6 +436,8 @@ export async function provisionCreateUpdateNode(
     throw provisionError;
   }
 
+  // go-to-k/cdkd#8256: a nested child's row now has something to revert.
+  noteChildProgress(stackName, 'recorded');
   completedOperations.push({
     logicalId,
     changeType: change.changeType as 'CREATE' | 'UPDATE',

@@ -67,7 +67,6 @@ import type { AffectedExport } from '../export-change-guard.js';
 import { retryStateSaveOverOwnWrite } from '../../state/state-save-conflict.js';
 import { StateError } from '../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { noteChildProgress } from '../prior-attempt-scope.js';
 
 /**
  * Execute deployment by processing resources via event-driven DAG dispatch.
@@ -86,9 +85,7 @@ import { noteChildProgress } from '../prior-attempt-scope.js';
 export function executeDeployment(
   ...args: ExecuteDeploymentArgs
 ): ReturnType<typeof executeDeploymentBody> {
-  const [engine, , , , , , stackName] = args;
-  // go-to-k/cdkd#8256: from here a nested child may change resources.
-  noteChildProgress(stackName, 'executing');
+  const [engine] = args;
   const run = (): ReturnType<typeof executeDeploymentBody> =>
     withForceQuitFlushScope((register) => executeDeploymentBody(register, ...args));
   if (engine.options.parentStackInfo !== undefined) return run();

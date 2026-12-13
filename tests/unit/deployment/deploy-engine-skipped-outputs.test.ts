@@ -34,7 +34,10 @@ import {
 } from '../../../src/analyzer/skipped-outputs.js';
 import { resolveTemplateOutputs, computeOutputsDiff } from '../../../src/analyzer/outputs-diff.js';
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
-import { withChildJournalProbe } from '../../../src/deployment/prior-attempt-scope.js';
+import {
+  markRefusedBeforeApplying,
+  withChildJournalProbe,
+} from '../../../src/deployment/prior-attempt-scope.js';
 import {
   isMarkedNonRetryable,
   isRecreateRetryableError,
@@ -966,6 +969,22 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
       expect(provider['create']).not.toHaveBeenCalled();
     }
   );
+
+  it('go-to-k/cdkd#8256: a nested child that created a resource, then failed its final save, may have applied', async () => {
+    const { engine, provider, stateBackend } = buildEngine({ creates: ['BucketB'] });
+    stateBackend.saveState.mockRejectedValue(new Error('S3 down'));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: false });
+  });
+
+  it('go-to-k/cdkd#8256: a nested child whose only create was refused before applying left nothing', async () => {
+    const { engine, provider } = buildEngine({ creates: ['BucketB'] });
+    provider['create'].mockRejectedValue(markRefusedBeforeApplying(new Error('name held')));
+    const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
+    expect(provider['create']).toHaveBeenCalled();
+    expect(outcome).toMatchObject({ leftNothing: true });
+  });
 
   it('go-to-k/cdkd#8256: a nested child that failed while executing resources may have applied', async () => {
     const { engine, provider } = buildEngine({ creates: ['BucketB'] });

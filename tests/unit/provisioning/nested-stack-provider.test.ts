@@ -745,7 +745,7 @@ describe('NestedStackProvider', () => {
       const updateWith = async (thrown: Error, childWrites: boolean): Promise<unknown> => {
         vi.mocked(DeployEngine).mockImplementationOnce((() => ({
           deploy: vi.fn(async (childStackName: string) => {
-            if (childWrites) noteChildProgress(childStackName, 'executing');
+            if (childWrites) noteChildProgress(childStackName, 'recorded');
             throw thrown;
           }),
         })) as never);
