@@ -30,8 +30,9 @@
  * Every named key must pass, else the refusal propagates as it came. The
  * learned ops ride every later send of the same update (the empty-key /
  * named-member retries of `sendWithEmptyKeyRetry` call this wrapper per
- * attempt), so this module adds ONE send at most per `update()` call (a #8098
- * confirmation re-send is a new call and may re-learn it: nothing was applied). A protection flip never
+ * attempt), and the budget is shared by every run inside one `update()` call
+ * (a #8098 confirmation re-runs it), so this module adds ONE send at most per
+ * `update()` call. A protection flip never
  * reaches it (only `update()` wraps its send), and a `drift --revert` bag only
  * holds the key when its baseline did.
  */
@@ -113,9 +114,35 @@ export function absentDeclaredKeyAdds(
 }
 
 /**
+ * The re-send budget of ONE `update()` call: whether its one re-send was spent,
+ * and the ops it learned. Shared by every run of the update inside that call
+ * (a #8098 confirmation re-runs it), so the bound holds per call.
+ */
+export interface AbsentKeyBudget {
+  used: boolean;
+  learned: JsonPatchOp[];
+}
+
+const budgets = new WeakMap<object, AbsentKeyBudget>();
+
+/**
+ * The budget for the `update()` call `owner` identifies (an object that call
+ * creates once and hands to every run, its id log).
+ */
+export function absentKeyBudgetOf(owner: object): AbsentKeyBudget {
+  let budget = budgets.get(owner);
+  if (budget === undefined) {
+    budget = { used: false, learned: [] };
+    budgets.set(owner, budget);
+  }
+  return budget;
+}
+
+/**
  * `send`, re-sent ONCE with the declared value of each unchanged top-level key
  * a refusal names as missing (see the module doc). Ops learned that way ride
- * every later send through the returned function.
+ * every later send through the returned function, unless that send already
+ * writes at or under the same top-level key.
  */
 export function absentDeclaredKeyResender<T>(args: {
   readonly desired: Readonly<Record<string, unknown>>;
@@ -126,15 +153,18 @@ export function absentDeclaredKeyResender<T>(args: {
   readonly readLiveModel: () => Promise<Record<string, unknown> | undefined>;
   readonly send: (patch: readonly JsonPatchOp[]) => Promise<T>;
   readonly onResend: (keys: readonly string[]) => void;
+  /** Shared across runs of one `update()` call; a fresh one by default. */
+  readonly budget?: AbsentKeyBudget;
 }): (patch: readonly JsonPatchOp[]) => Promise<T> {
-  let learned: JsonPatchOp[] = [];
-  let used = false;
+  const budget = args.budget ?? { used: false, learned: [] };
+  const topKey = (op: JsonPatchOp): string | undefined => parsePointer(op.path)?.[0];
   return async (patch) => {
-    const out = [...patch, ...learned.filter((op) => !patch.some((p) => p.path === op.path))];
+    const written = new Set(patch.map(topKey));
+    const out = [...patch, ...budget.learned.filter((op) => !written.has(topKey(op)))];
     try {
       return await args.send(out);
     } catch (error) {
-      if (used) throw error;
+      if (budget.used) throw error;
       const keys = requiredTopLevelKeysNamedIn(error);
       if (keys.length === 0) throw error;
       let live: Record<string, unknown> | undefined;
@@ -153,8 +183,8 @@ export function absentDeclaredKeyResender<T>(args: {
         schema,
       });
       if (adds === undefined) throw error;
-      used = true;
-      learned = adds;
+      budget.used = true;
+      budget.learned = adds;
       args.onResend(keys);
       return args.send([...out, ...adds]);
     }

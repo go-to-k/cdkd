@@ -4,7 +4,7 @@
  * re-sent once with the declared, unchanged value; a `drift --revert` removal
  * of a key the live model lacks warns.
  */
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const mockCloudFormationSend = vi.hoisted(() => vi.fn());
@@ -221,6 +221,19 @@ describe('absentDeclaredKeyResender: one extra send at most (go-to-k/cdkd#8181)'
     expect(send.mock.calls[2]![0]).toEqual([tagsOp, own]);
   });
 
+  it('a later attempt writing UNDER the learned key does not get the whole-key add', async () => {
+    const send = vi
+      .fn<(p: readonly JsonPatchOp[]) => Promise<string>>()
+      .mockRejectedValueOnce(validation(USERS_REFUSAL))
+      .mockRejectedValueOnce(validation('Model validation failed (#/Tags: bad)'))
+      .mockResolvedValueOnce('ok');
+    const { wrapped } = make(send);
+    await expect(wrapped([tagsOp])).rejects.toThrow('#/Tags');
+    const member: JsonPatchOp = { op: 'add', path: '/Users/0', value: 'u' };
+    await expect(wrapped([tagsOp, member])).resolves.toBe('ok');
+    expect(send.mock.calls[2]![0]).toEqual([tagsOp, member]);
+  });
+
   it('passes any other refusal through untouched', async () => {
     const error = validation('Model validation failed (#/Tags: bad)');
     const send = vi.fn<(p: readonly JsonPatchOp[]) => Promise<string>>().mockRejectedValue(error);
@@ -380,6 +393,47 @@ describe('CloudControlProvider.update re-sends a required key the read model omi
       )
     ).rejects.toThrow(/required key \[VirtualMfaDeviceName\]/);
     expect(sentPatches()).toHaveLength(1);
+  });
+
+  describe('a #8098 confirmation re-run inside the same update() (go-to-k/cdkd#8181 review)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('shares the one re-send: the re-run sends the learned key up front, never a second refusal', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      live = { ...MFA_LIVE, Tags: [{ Key: 'k', Value: 'v' }] };
+      const base = mockCloudControlSend.getMockImplementation()!;
+      let accepted = 0;
+      mockCloudControlSend.mockImplementation((cmd: unknown) => {
+        const out = base(cmd) as Promise<unknown>;
+        if (commandName(cmd) !== 'UpdateResourceCommand') return out;
+        return out.then((value) => {
+          // The first accepted write lands late (never, here); the re-run's lands.
+          accepted += 1;
+          if (accepted >= 2) live = { ...live, Tags: [{ Key: 'k', Value: 'v2' }] };
+          return value;
+        });
+      });
+      const provider = new CloudControlProvider();
+      provider.sleep = async (ms: number) => {
+        vi.setSystemTime(Date.now() + ms);
+      };
+      await provider.update(
+        'Mfa',
+        MFA_LIVE.SerialNumber,
+        MFA,
+        { ...declared, Tags: [{ Key: 'k', Value: 'v2' }] },
+        { ...declared, Tags: [{ Key: 'k', Value: 'v' }] },
+        { unsettledProperties: new Set(['Tags']) }
+      );
+      const patches = sentPatches();
+      // Run 1: refused, then re-sent with /Users. Run 2 (the #8098 re-send): /Users up front.
+      expect(patches).toHaveLength(3);
+      expect(patches[0]!.some((op) => op.path === '/Users')).toBe(false);
+      expect(patches[1]).toContainEqual({ op: 'add', path: '/Users', value: ['u'] });
+      expect(patches[2]).toContainEqual({ op: 'add', path: '/Users', value: ['u'] });
+    });
   });
 
   it('a rollback replay (replayingState) re-sends too', async () => {

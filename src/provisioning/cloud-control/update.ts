@@ -83,6 +83,7 @@ import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import {
   absentDeclaredKeyResendLine,
   absentDeclaredKeyResender,
+  absentKeyBudgetOf,
 } from './update-absent-declared-keys.js';
 
 // The ReimportApi half (go-to-k/cdkd#5260), split out for the size cap.
@@ -605,6 +606,8 @@ export async function updateInIdLogScope(
             },
             readLiveModel,
             onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
+            // One budget per update() call: its id log is created once and shared by a #8098 re-run.
+            budget: absentKeyBudgetOf(idLog),
             send: async (ops) => {
               // A retry reads afresh (a write before a failure; a failed pre-read).
               live.invalidate();

@@ -145,7 +145,14 @@ if grep -qF 'required key [Users] not found' <<<"${OUT}"; then
   exit 1
 fi
 if [ "${RC}" = "0" ]; then
-  echo "NOTE: #8181: the Tags change deployed (rc=0); CloudFormation fails it with IAM 403"
+  # Exit 0 must mean the change reached IAM, never an update that was skipped.
+  V=$(aws iam list-mfa-device-tags --serial-number "${SERIAL}" \
+    --query "Tags[?Key=='cdkd-integ'].Value" --output text)
+  [ "${V}" = "issue-8181" ] || {
+    echo "FAIL: #8181: the Tags change exited 0 but IAM holds cdkd-integ='${V}', expected issue-8181" >&2
+    exit 1
+  }
+  echo "NOTE: #8181: the Tags change deployed (rc=0) and IAM holds it; CloudFormation fails it with IAM 403"
 else
   grep -qF 'The security token included in the request is invalid' <<<"${OUT}" || {
     echo "FAIL: #8181: the Tags change failed (rc=${RC}) without IAM's 403 from the handler" >&2
