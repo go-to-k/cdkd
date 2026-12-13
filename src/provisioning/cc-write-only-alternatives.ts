@@ -54,13 +54,6 @@ export const CC_WRITE_ONLY_ALTERNATIVES: ReadonlyMap<
   ['AWS::AppSync::ChannelNamespace', [['CodeHandlers', 'CodeS3Location']]],
   ['AWS::Bedrock::Flow', [['Definition', 'DefinitionS3Location', 'DefinitionString']]],
   ['AWS::DevOpsAgent::Asset', [['Files', 'Zip']]],
-  [
-    'AWS::CloudFormation::Stack',
-    [
-      ['StackPolicyBody', 'StackPolicyURL'],
-      ['TemplateBody', 'TemplateURL'],
-    ],
-  ],
   ['AWS::CloudFormation::StackSet', [['TemplateBody', 'TemplateURL']]],
   [
     'AWS::Config::ConformancePack',

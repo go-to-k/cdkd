@@ -1716,7 +1716,7 @@ a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
 sibling carries the whole definition to the handler; a bare removal, one
 beside an unchanged sibling, or one whose sibling is an `Fn::If` /
-`Fn::FindInMap` that may resolve to no value, still is. The rollback keep
+`Fn::FindInMap` that may resolve to `AWS::NoValue`, still is. The rollback keep
 judges a revert the same way, so it never sends both definitions.
 One ledger decides each (type, property): a write-only key #8040 measured as
 kept or refused stays in `CC_TOP_LEVEL_REMOVALS`. A rollback revert through

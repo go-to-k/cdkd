@@ -291,24 +291,64 @@ function siblingSent(sibling: string, change: ResourceChange): boolean {
   return desired === undefined || !mayVanish(desired[sibling]);
 }
 
-/** Absent, null, or an intrinsic that may resolve to `AWS::NoValue`. */
+/**
+ * Absent, null, or an intrinsic that may resolve to `AWS::NoValue`: a
+ * `Ref: AWS::NoValue`, an `Fn::If` either branch of which may, or an
+ * `Fn::FindInMap` whose `DefaultValue` may. Two concrete branches, or a
+ * lookup with no such default, always resolve to a value.
+ */
 function mayVanish(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   if (typeof value !== 'object' || Array.isArray(value)) return false;
   const keys = Object.keys(value);
   if (keys.length !== 1) return false;
-  const [key] = keys;
-  const inner = (value as Record<string, unknown>)[key!];
-  return key === 'Fn::If' || key === 'Fn::FindInMap' || (key === 'Ref' && inner === 'AWS::NoValue');
+  const key = keys[0]!;
+  const inner = (value as Record<string, unknown>)[key];
+  if (key === 'Ref') return inner === 'AWS::NoValue';
+  if (key === 'Fn::If') {
+    // An unexpected shape is treated as one that may vanish.
+    return !Array.isArray(inner) || inner.length !== 3 || inner.slice(1).some(mayVanish);
+  }
+  if (key === 'Fn::FindInMap') {
+    if (!Array.isArray(inner)) return true;
+    const options = inner[3];
+    if (options === undefined) return false;
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) return true;
+    return (
+      Object.hasOwn(options, 'DefaultValue') &&
+      mayVanish((options as Record<string, unknown>)['DefaultValue'])
+    );
+  }
+  return false;
 }
 
-/** Whether the change's resolved desired bag (else its diff rows) declares `key`. */
+/**
+ * Whether the change's resolved desired bag (else its diff rows) declares
+ * `key`: a `Ref: AWS::NoValue` declares nothing, while any other intrinsic
+ * counts as declared, so a key that may hold a value blocks.
+ */
 function keyDeclared(key: string, change: ResourceChange, record: ResourceState): boolean {
   const desired = change.desiredProperties;
-  if (desired !== undefined) return desired[key] !== undefined && desired[key] !== null;
   const pc = change.propertyChanges?.find((row) => row.path === key);
-  const value = pc !== undefined ? pc.newValue : record.properties?.[key];
-  return value !== undefined && value !== null;
+  const value =
+    desired !== undefined
+      ? desired[key]
+      : pc !== undefined
+        ? pc.newValue
+        : record.properties?.[key];
+  return !isNoValue(value);
+}
+
+/** Absent, null, or a literal `Ref: AWS::NoValue`. */
+function isNoValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length === 1 &&
+    keys[0] === 'Ref' &&
+    (value as Record<string, unknown>)['Ref'] === 'AWS::NoValue'
+  );
 }
 
 /**

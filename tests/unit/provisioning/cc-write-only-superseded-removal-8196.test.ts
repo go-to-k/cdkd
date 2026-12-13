@@ -346,12 +346,41 @@ describe('every alternative pair through the finder (#8196)', () => {
     expect(find(value)).toEqual(['Body']);
     // A plain intrinsic (a parameter's Ref inside) always resolves: it supersedes.
     expect(find({ Bucket: { Ref: 'P' }, Key: 'k' })).toEqual([]);
+    // So does an Fn::If between two definitions, and a lookup with no NoValue default.
+    expect(find({ 'Fn::If': ['C', LOCATION, { Bucket: 'b2', Key: 'k2' }] })).toEqual([]);
+    expect(find({ 'Fn::FindInMap': ['M', 'k', 'v'] })).toEqual([]);
+    expect(find({ 'Fn::FindInMap': ['M', 'k', 'v', { DefaultValue: LOCATION }] })).toEqual([]);
   });
 
   it('lets a Bedrock flow switch DefinitionString -> DefinitionS3Location through: the patch drops the read-back Definition', () => {
     const flow = 'AWS::Bedrock::Flow';
     expect(refused(flow, 'DefinitionString')).toBe(true);
     expect(refused(flow, 'DefinitionString', 'DefinitionS3Location')).toBe(false);
+    // Through the finder, a Definition spelled Ref AWS::NoValue declares nothing.
+    const viaFinder = (definition: unknown) =>
+      findCcWriteOnlyRemovalRefusals({
+        changes: new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              resourceType: flow,
+              changeType: 'UPDATE',
+              desiredProperties: { DefinitionS3Location: LOCATION, Definition: definition },
+              propertyChanges: [
+                { path: 'DefinitionString', oldValue: 'v', newValue: undefined, requiresReplacement: false },
+                { path: 'DefinitionS3Location', oldValue: undefined, newValue: LOCATION, requiresReplacement: false },
+              ],
+            } as ResourceChange,
+          ],
+        ]),
+        stateResources: {
+          R: { resourceType: flow, physicalId: 'p', properties: { DefinitionString: 'v' } } as never,
+        },
+        routesToCloudControl: () => true,
+      }).map((row) => row.property);
+    expect(viaFinder({ Ref: 'AWS::NoValue' })).toEqual([]);
+    expect(viaFinder({ nodes: [] })).toEqual(['DefinitionString']);
     // Declaring Definition too keeps it in the model beside the sibling: refused.
     const declared = (k: string) => k === 'DefinitionS3Location' || k === 'Definition';
     expect(
@@ -425,6 +454,10 @@ const stem = (name: string): string => {
  * Name-derived pairs no group holds, with why.
  */
 const NOT_ALTERNATIVES: ReadonlyMap<string, string> = new Map<string, string>([
+  // Alternatives, but a nested stack never routes through Cloud Control
+  // (NestedStackProvider disables the fallback), so no removal reaches here.
+  ['AWS::CloudFormation::Stack StackPolicyURL StackPolicyBody', 'never on Cloud Control'],
+  ['AWS::CloudFormation::Stack TemplateURL TemplateBody', 'never on Cloud Control'],
   // Alternatives, but both siblings are create-only: sending one replaces the
   // workflow, which the finder already leaves alone, so no group is needed.
   ['AWS::Omics::Workflow readmeMarkdown readmePath', 'create-only sibling'],
@@ -462,6 +495,20 @@ describe('the alternative population (#8196)', () => {
   it('derives a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
     expect(candidates.length).toBeGreaterThanOrEqual(20);
     expect(candidates).toContain(`${API} Body BodyS3Location`);
+  });
+
+  it('keeps the groups the stem walk cannot find, documented by their schema descriptions', () => {
+    // Written out: dropping one of these rows escapes the candidate walk.
+    const pinned: [string, string[]][] = [
+      ['AWS::AppSync::ChannelNamespace', ['CodeHandlers', 'CodeS3Location']],
+      ['AWS::DevOpsAgent::Asset', ['Files', 'Zip']],
+      ['AWS::Route53GlobalResolver::FirewallDomainList', ['DomainFileUrl', 'Domains']],
+      ['AWS::Route53Resolver::FirewallDomainList', ['DomainFileUrl', 'Domains']],
+      ['AWS::Config::ConformancePack', ['TemplateBody', 'TemplateS3Uri', 'TemplateSSMDocumentDetails']],
+    ];
+    for (const [type, group] of pinned) {
+      expect(CC_WRITE_ONLY_ALTERNATIVES.get(type), type).toContainEqual(group);
+    }
   });
 
   it('classifies every candidate: one alternative group, or a named non-alternative', () => {
