@@ -2,6 +2,7 @@
  * `cdkd drift`: `--accept`: write the AWS-current values into state.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -559,11 +560,14 @@ export async function runAccept(
         // go-to-k/cdkd#7158: an echo of a secret under a key the template
         // lacks, in what this writes, is masked and named, as every other
         // readback writer does.
-        resources[outcome.logicalId] = withOffTemplateEchoesMasked(
+        const acceptedRecord = withOffTemplateEchoesMasked(
           { ...settled, observedProperties: written },
           { readback: outcome.awsProperties },
           new Set([report.region, report.stackName])
         );
+        // go-to-k/cdkd#8224: a key accepted as removed is unset from now on.
+        listAcceptedRemovals(acceptedRecord, existing.observedProperties);
+        resources[outcome.logicalId] = acceptedRecord;
       }
 
       // `skippedOutputs` (issue #2740) is dropped rather than spread through,

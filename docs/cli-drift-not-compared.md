@@ -235,6 +235,7 @@ of the report.
 | Difference | Why drift ignores it |
 | --- | --- |
 | A key your template did not declare, recorded empty | AWS or another resource fills it in later. |
+| A key a Cloud Control read left out, now empty, at the schema default, or written by another resource | It is still unset, or another resource owns it. |
 | A tag whose key starts with `aws:` | CDK and AWS add these. |
 | An ELBv2 attribute AWS stopped returning | AWS changes that set on its own. |
 | A name with the stack-name prefix | It is the same name. |
@@ -248,6 +249,13 @@ never declared it, a later value there is not drift. Another resource or AWS
 fills such keys in after the deploy. Examples are a cluster's
 `CapacityProviders` and the rules of a security group that are declared as
 separate resources.
+
+A key a Cloud Control read left out because it was not set follows a related
+but narrower rule ([cdkd drift](cli-drift.md#what-drift-compares)). A later
+value there is drift, except when it is empty, the schema's own default, made
+only of read-only members or of AWS service tags, or when the key is one that
+another resource type writes onto this one (such as a topic's `Subscription`
+or a cluster's `CapacityProviders`), wherever that resource lives.
 
 A key your template did not declare is still compared when cdkd recorded a
 real value for it, such as a default AWS applied. An IAM role's, user's or

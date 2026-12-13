@@ -37,6 +37,7 @@ import {
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
+import { unsetAtCaptureDriftKeys } from '../../../provisioning/cc-unset-at-capture.js';
 import {
   formatOwnedPath,
   scalingOwnedDifferences,
@@ -270,9 +271,25 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // which the comparator's baseline-keys-only top-level walk skips.
   const absentDefaultBaseline = useObserved
     ? withAbsentDefaultKeys(
-        nameBaseline,
+        withAbsentDefaultKeys(
+          nameBaseline,
+          paired.aws,
+          driftAbsentMeansDefaultKeys(provider, resource.resourceType, resource.properties)
+        ),
         paired.aws,
-        driftAbsentMeansDefaultKeys(provider, resource.resourceType, resource.properties)
+        // go-to-k/cdkd#8224: a key the Cloud Control read model left out as
+        // unset at capture that AWS now holds a value for. A Cloud Control read
+        // only (`readOnlyPathsLookup` marks one), so a list a record carried
+        // off the route is never read against another read's shape. An IAM
+        // grant key keeps go-to-k/cdkd#6627's own member-wise rule.
+        readOnlyPathsLookup !== undefined
+          ? unsetAtCaptureDriftKeys(
+              resource.resourceType,
+              resource,
+              paired.aws,
+              (await readOnlyPathsLookup) ?? []
+            ).filter((key) => !grantKeys.includes(key))
+          : []
       )
     : nameBaseline;
   // go-to-k/cdkd#6627: an undeclared grant key's baseline is "none" plus

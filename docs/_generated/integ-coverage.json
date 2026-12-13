@@ -11046,6 +11046,7 @@
         "destroy-data-guard",
         "destroy-failed-delete-keeps-dependencies",
         "diff-intrinsic-target-change",
+        "drift-cc-unset-keys",
         "drift-revert",
         "drift-revert-arrays",
         "drift-revert-cloudfront-dependents",
@@ -11195,6 +11196,10 @@
         ],
         "diff-intrinsic-target-change": [
           "l2"
+        ],
+        "drift-cc-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-revert": [
           "l2"
@@ -11652,6 +11657,7 @@
         "cross-region-concurrent-stacks",
         "deep-getatt-chains",
         "deployment-events",
+        "drift-cc-unset-keys",
         "drift-revert",
         "drift-revert-arrays",
         "drift-sns-sibling-subscription",
@@ -11767,6 +11773,10 @@
         ],
         "deployment-events": [
           "l2"
+        ],
+        "drift-cc-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-revert": [
           "l2"

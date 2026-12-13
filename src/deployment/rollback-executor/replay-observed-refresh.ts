@@ -1,4 +1,5 @@
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
+import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -170,12 +171,17 @@ export async function withRefreshedObservedBaseline(
   if (scrubbed === undefined) return unread(record, refresh);
   // go-to-k/cdkd#7152: a secret reference's plaintext the readback echoed
   // under a key the template lacks, learned from the raw readback.
-  return withOffTemplateEchoesMasked(
+  const refreshed = withOffTemplateEchoesMasked(
     { ...record, observedProperties: scrubbed },
     { properties: restored.properties, readback: observed },
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
+  // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it (a
+  // re-created record's list was dropped with its stale baseline).
+  const stamped = { ...refreshed };
+  stampCcUnsetKeysAtCapture(stamped);
+  return stamped;
 }
 
 /**

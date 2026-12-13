@@ -2725,6 +2725,7 @@ interface ResourceState {
   properties: Record<string, unknown>          // Resolved template intent (what cdkd was asked to deploy)
   observedProperties?: Record<string, unknown> // AWS-current snapshot at deploy time (drift baseline)
   ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
+  ccUnsetKeysAtCapture?: string[]             // optional, no bump: snapshot top-level keys a Cloud Control capture's read lacked and the template did not declare; drift compares one AWS later sets (issue #8224)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata
