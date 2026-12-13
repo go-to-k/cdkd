@@ -128,6 +128,10 @@ describe('the unreached nested-required capture (#8241)', () => {
     });
     expect(extractUnreachedNestedRequiredOrNull(conditional)).toBeNull();
   });
+
+  it('throws on any other failure, which a null would hide', () => {
+    expect(() => extractUnreachedNestedRequiredOrNull('{not json')).toThrow();
+  });
 });
 
 describe('extractTopLevelDefaults (#8171)', () => {

@@ -271,8 +271,8 @@ export function buildNestedRequiredSnapshot(
  * The nested `required` lists a schema reaches only through a combinator arm
  * ({@link extractCombinatorNestedRequired}) or under a definition no property
  * reaches ({@link extractOrphanNestedRequired}), or `null` when the walk
- * refuses to model the schema, as {@link extractNestedRequiredOrNull}
- * (go-to-k/cdkd#7953, #8241).
+ * refuses to model a conditional schema (go-to-k/cdkd#7953, #8241); any
+ * other failure throws, so the refresh fails instead of hiding the rows.
  */
 export function extractUnreachedNestedRequiredOrNull(schemaJson: string): {
   combinator: Record<string, string[]>;
@@ -283,8 +283,11 @@ export function extractUnreachedNestedRequiredOrNull(schemaJson: string): {
       combinator: extractCombinatorNestedRequired(schemaJson),
       orphan: extractOrphanNestedRequired(schemaJson),
     };
-  } catch {
-    return null;
+  } catch (error) {
+    // Only the walk's refusal of a conditional schema reads as `null`: any
+    // other failure is an extraction bug, and a `null` would hide its rows.
+    if (/a conditional this capture does not model/.test((error as Error).message)) return null;
+    throw error;
   }
 }
 

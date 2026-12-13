@@ -1049,10 +1049,11 @@ export const CHECK_GUIDANCE = {
     'create in `tests/fixtures/cc-handler-un-named-create-ledger.json`',
     '(`cc-handler-un-named-create-8071.test.ts`). Which capture each script reads:',
     '`docs/schema-refresh-runbook.md`, "A registry capture changed".',
-    'A row the region does not recognise, and a combinator or orphan nested-required',
-    'path, fail `preflight-verdict-population-8241` until measured (a region-only',
-    'type in its `homeRegions` region); never add a line to',
-    '`scripts/preflight-unmeasured-baseline.txt` (go-to-k/cdkd#8241).',
+    'A new or changed row us-east-1 does not recognise, and a new or changed',
+    'combinator or orphan nested-required path, fail `preflight-verdict-population-8241`.',
+    'Measure what a change set can reach; a line goes into',
+    '`scripts/preflight-unmeasured-baseline.txt` only for an entry no measurement',
+    'reaches today, raising its ceiling in a reviewed PR (go-to-k/cdkd#8241).',
   ],
 };
 
