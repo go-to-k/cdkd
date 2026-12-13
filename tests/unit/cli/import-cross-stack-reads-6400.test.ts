@@ -145,6 +145,19 @@ describe('cdkd import records state.imports (go-to-k/cdkd#6400)', () => {
     expect(state.outputs).toEqual({});
   });
 
+  it('records an export named by a dotted Sub variable without needing its prefix in state', async () => {
+    const template = {
+      Resources: { Param: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } } },
+      Outputs: {
+        Imported: { Value: { 'Fn::ImportValue': { 'Fn::Sub': ['${Missing.Arn}', { 'Missing.Arn': 'SharedBucket' }] } } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const state = consumerState();
+    state.resources['Param']!.properties = { Type: 'String', Value: 'x' };
+    await importInto(state, template, { SharedBucket: 'bucket-1' });
+    expect(state.imports).toEqual([{ ...SHARED_TABLE, exportName: 'SharedBucket' }]);
+  });
+
   it('skips an Output whose Condition is false', async () => {
     const template = {
       Conditions: { Never: { 'Fn::Equals': ['a', 'b'] } },

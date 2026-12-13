@@ -6282,13 +6282,18 @@ describe('cdkd import', () => {
       }
     );
 
-    it.each(['AWS::StackName', 'AWS::StackId', 'Stage'])(
-      'keeps the dependency across two selective imports when %s is uncertain (#8226)',
-      async (name) => {
+    it.each(
+      ['AWS::StackName', 'AWS::StackId', 'Stage'].flatMap((name) => [
+        { Ref: name },
+        { 'Fn::Sub': '${' + name + '}' },
+      ])
+    )(
+      'keeps the dependency across two selective imports when %j is uncertain (#8226)',
+      async (expression) => {
         const parameter = { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: 'x' } };
         const tmpl: CloudFormationTemplate = {
           Parameters: { Stage: { Type: 'String', Default: 'dev' } },
-          Conditions: { Enabled: { 'Fn::Equals': [{ Ref: name }, 'S'] } },
+          Conditions: { Enabled: { 'Fn::Equals': [expression, 'other'] } },
           Resources: {
             Optional: { ...parameter, Condition: 'Enabled' },
             Reader: {

@@ -10,6 +10,7 @@
  * proposal is therefore allowed to be loose, never to guess: two candidates
  * that look the same are reported AMBIGUOUS and left to the user.
  */
+import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { dynamicReferenceTokens, SECRET_MASK } from '../deployment/secret-redaction.js';
@@ -201,11 +202,12 @@ export function referencedLogicalIds(
         const text = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
         // A name the variable map binds is a local, not a resource.
         const vars: unknown = Array.isArray(arg) ? arg[1] : undefined;
-        const local = (name: string): boolean =>
-          vars !== null && typeof vars === 'object' && Object.hasOwn(vars, name);
+        const bound =
+          vars !== null && typeof vars === 'object' ? new Set(Object.keys(vars)) : undefined;
         if (typeof text === 'string') {
-          for (const match of text.matchAll(/\$\{([^}!][^}.]*)/g)) {
-            if (!local(match[1]!)) out.add(match[1]!);
+          for (const match of text.matchAll(/\$\{([^}]*)\}/g)) {
+            const target = subTarget(match[1]!, bound);
+            if (target) out.add(target);
           }
         }
       }

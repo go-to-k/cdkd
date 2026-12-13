@@ -1,3 +1,4 @@
+import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
 import { getLogger } from '../utils/logger.js';
 import { displaySafe } from '../utils/display-safe.js';
@@ -190,13 +191,7 @@ export class TemplateParser {
           if (isEscaped) continue; // Literal escape — not a reference.
           const placeholder = match[2];
           if (!placeholder) continue;
-          // resolveSub checks the whole variable before trying Ref or GetAtt.
-          // A binding for X does not bind X.Arn, and vice versa.
-          if (mapKeys?.has(placeholder)) continue;
-          // ${X.AttrName} is an implicit Fn::GetAtt — depend on X (the prefix).
-          // ${X} is an implicit Ref to X.
-          const dot = placeholder.indexOf('.');
-          const name = dot >= 0 ? placeholder.slice(0, dot) : placeholder;
+          const name = subTarget(placeholder, mapKeys);
           if (!name) continue;
           // Skip pseudo parameters (AWS::Region, AWS::AccountId, etc.).
           if (name.startsWith('AWS::')) continue;

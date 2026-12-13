@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { TemplateParser } from '../../../src/analyzer/template-parser.js';
+import { extractGetAttRefs } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
+import { referencedLogicalIds } from '../../../src/analyzer/refactor-pairing.js';
+import { substitutePhase1References } from '../../../src/cli/commands/export/phase1-references.js';
+import { deployedPropertiesBlocker } from '../../../src/cli/commands/import/deployed-properties.js';
+import { renameReferencesInValue } from '../../../src/state/logical-id-rename.js';
 import {
   IntrinsicFunctionResolver,
   type ResolverContext,
@@ -27,6 +32,26 @@ describe('Fn::Sub attribute lookup (#8225)', () => {
         expect(new TemplateParser().extractReferences(value)).toEqual(
           new Set(key === placeholder ? ['Source'] : ['Source', 'Bus'])
         );
+        const readsBus = key !== placeholder;
+        const properties = { Value: value };
+        const template = {
+          Resources: {
+            Reader: { Type: 'AWS::SSM::Parameter', Properties: properties },
+            Source: { Type: 'AWS::SSM::Parameter', Properties: {} },
+          },
+        };
+        expect(extractGetAttRefs(value).has('Bus')).toBe(readsBus);
+        expect(referencedLogicalIds(template, 'Reader').has('Bus')).toBe(readsBus);
+        const blocker = deployedPropertiesBlocker(properties, properties, template, template);
+        expect(blocker !== undefined).toBe(readsBus);
+        const exported = substitutePhase1References(
+          'Reader', properties, undefined, {}, (id) => id === 'Bus', new Set()
+        );
+        expect(exported.refusals.length).toBe(readsBus ? 1 : 0);
+        const renamed = readsBus ? placeholder.replace('Bus', 'New') : placeholder;
+        expect(renameReferencesInValue(value, new Map([['Bus', 'New']]))).toEqual({
+          'Fn::Sub': ['${' + renamed + '}', { [key]: { Ref: 'Source' } }],
+        });
       });
     }
   }

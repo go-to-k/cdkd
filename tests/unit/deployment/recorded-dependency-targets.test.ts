@@ -30,6 +30,7 @@ describe('record only resource targets in the effective template (#8226)', () =>
       { 'Fn::Sub': '${' + target + '.Arn}' },
     ]) {
       const source: CloudFormationTemplate = {
+        Conditions: { Enabled: { 'Fn::Equals': ['dev', 'prod'] } },
         Parameters: { Stage: { Type: 'String' } },
         Resources: {
           [target]: { ...queue, Condition: 'Enabled' },

@@ -1,4 +1,5 @@
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { subTarget } from '../../../utils/sub-target.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   DescribeStacksCommand,
@@ -252,10 +253,8 @@ const STACK_LOCAL_INTRINSICS: ReadonlySet<string> = new Set([
 function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<string>): void {
   for (const match of text.matchAll(/\$\{([^}]*)\}/g)) {
     const inner = match[1] ?? '';
-    if (inner.startsWith('!')) continue;
-    const name = inner.split('.')[0]!.trim();
-    if (name.length === 0 || localVariables.has(name)) continue;
-    out.add(name);
+    const name = subTarget(inner, localVariables)?.trim();
+    if (name) out.add(name);
   }
 }
 

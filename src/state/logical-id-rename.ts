@@ -1,3 +1,4 @@
+import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { stackInstanceIdCarriedFrom, type ResourceState, type StackState } from '../types/state.js';
 import { defineOwnKey, hasOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
@@ -234,13 +235,11 @@ function renameSubTemplate(
   shadowed: ReadonlySet<string>
 ): string {
   return template.replace(/\$\{([^}]*)\}/g, (whole, inner: string) => {
-    if (inner.startsWith('!')) return whole;
-    const dot = inner.indexOf('.');
-    const target = dot === -1 ? inner : inner.slice(0, dot);
-    if (shadowed.has(target) || shadowed.has(inner)) return whole;
+    const target = subTarget(inner, shadowed);
+    if (!target) return whole;
     const renamed = renames.get(target);
     if (renamed === undefined) return whole;
-    return `\${${renamed}${dot === -1 ? '' : inner.slice(dot)}}`;
+    return `\${${renamed}${inner.slice(target.length)}}`;
   });
 }
 

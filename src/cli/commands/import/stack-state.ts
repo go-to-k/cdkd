@@ -1,4 +1,5 @@
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { conditionFingerprint } from '../../../deployment/condition-verdicts.js';
 import { CrossPrefixGuard } from '../../../state/stack-registry.js';
 import {
   nameGenerationCarriedFrom,
@@ -203,6 +204,7 @@ export function dropExcludedDependencies(
   conditions: Readonly<Record<string, boolean>> | undefined
 ): void {
   if (!conditions) return;
+  const excluded = new Map<string, boolean>();
   for (const logicalId of rebuiltIds) {
     const record = stack.resources[logicalId];
     if (!record?.dependencies?.length) continue;
@@ -211,11 +213,19 @@ export function dropExcludedDependencies(
       const condition = Object.hasOwn(template.Resources, id)
         ? template.Resources[id]?.Condition
         : undefined;
-      return (
-        condition === undefined ||
-        !Object.hasOwn(conditions, condition) ||
-        conditions[condition] !== false
-      );
+      if (!condition || !Object.hasOwn(conditions, condition) || conditions[condition] !== false) {
+        return true;
+      }
+      // A later selective import can add the target without rebuilding its
+      // readers. Only trust a false verdict whose entire expression is known
+      // without parameter inputs, a stack identity or dynamic lookups.
+      if (!excluded.has(condition)) {
+        excluded.set(
+          condition,
+          conditionFingerprint(template, condition, () => undefined) !== undefined
+        );
+      }
+      return !excluded.get(condition);
     });
   }
 }
