@@ -1712,9 +1712,12 @@ managed one) passes only while its new key is declared on the same deploy.
 Nor is a SUPERSEDED removal refused (#8196): one whose documented alternative
 (`Body` / `BodyS3Location`, a group of `CC_WRITE_ONLY_ALTERNATIVES` in
 `src/provisioning/cc-write-only-alternatives.ts`) the same update sends with
-a new value, every other member of the group being write-only, since that
-sibling carries the whole definition to the handler; a bare removal, or one
-beside an unchanged sibling, still is.
+a new value, every other member of the group being write-only (or a
+read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
+sibling carries the whole definition to the handler; a bare removal, one
+beside an unchanged sibling, or one whose sibling is an `Fn::If` /
+`Fn::FindInMap` that may resolve to no value, still is. The rollback keep
+judges a revert the same way, so it never sends both definitions.
 One ledger decides each (type, property): a write-only key #8040 measured as
 kept or refused stays in `CC_TOP_LEVEL_REMOVALS`. A rollback revert through
 Cloud Control keeps the forward record's value, or warns on
