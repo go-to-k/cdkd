@@ -8,7 +8,8 @@
  *
  * Each row is a one-property removal from a non-default value: the same
  * `cdk synth` template through cdkd (Cloud Control) and through
- * CloudFormation, read back from the service API (us-east-1, 2026-12-12 UTC).
+ * CloudFormation, read back from the service API (us-east-1, 2026-12-12 UTC
+ * unless dated separately).
  * The rows left unmeasured stay in
  * `scripts/cc-top-level-removal-unmeasured-baseline.txt`; why each was left
  * is in the #8040 comments.
@@ -241,6 +242,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       MemoryExecutionRoleArn: KEPT,
       NamespaceKeys: RESET,
       StreamDeliveryResources: KEPT,
+      Tags: { ...RESET, measuredOn: '2026-12-13' }, // Batch 7
     },
   ],
   ['AWS::BedrockAgentCore::OAuth2CredentialProvider', { Tags: RESET }],

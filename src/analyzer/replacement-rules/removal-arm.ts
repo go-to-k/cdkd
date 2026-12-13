@@ -102,6 +102,14 @@ export const MEASURED_REMOVAL_REPLACEMENTS: ReadonlyMap<string, RemovalReplaceme
         'CloudFormation replaces the group (fails the update on a named one: "a custom-named resource requires replacing"); a change is in place',
     },
   ],
+  // Both conditional create-only fields were removed independently.
+  ...(['ModelCard', 'SourceUri'] as const).map((prop): [string, RemovalReplacement] => [
+    ['AWS::SageMaker::ModelPackage', prop].join('#'),
+    {
+      refs: [8040],
+      measured: `CloudFormation created a new package version without ${prop}. Cloud Control rejected the in-place removal as not updatable.`,
+    },
+  ]),
   // --- hand replacementProperties whose removal was measured
   // AWS::AppSync::GraphQLApi ApiType / Visibility are not listed: their removal is planned
   // in place and the provider's update() refuses it (#8112, #8113).

@@ -51,8 +51,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-13T13:32:50Z	PASS	206	verify.sh	rc ok, orph clean, PR #8223
-cc-api-fallback-transitions	2026-12-13T13:31:04Z	PASS	85	verify.sh	rc ok, orph clean, PR #8223
+cc-api-fallback	2026-12-13T16:54:42Z	PASS	226	verify.sh	PR #8249 f31c3114e us-east-1 rc 0, destroy 2 deleted and 0 errors, 0 orphans
+cc-api-fallback-transitions	2026-12-13T16:52:35Z	PASS	101	verify.sh	PR #8249 f31c3114e us-east-1 rc 0, destroy 2 deleted and 0 errors, 0 orphans
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -60,7 +60,7 @@ cc-final-snapshot-handlers	2026-12-09T10:27:30Z	PASS	1394	verify.sh	rc ok, orph 
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clean
-cc-kept-removal-omission	2026-12-13T13:32:46Z	PASS	155	verify.sh	rc ok, orph clean, PR #8223
+cc-kept-removal-omission	2026-12-13T16:55:10Z	PASS	256	verify.sh	PR #8249 f31c3114e us-east-1 rc 0, destroy 16 deleted and 0 errors, 0 orphans
 cc-late-apply-rollback	2026-12-11T20:43:03Z	PASS	715	verify.sh	all 5 arms pass at 10fe4ce4e, destroy 0 errors, orph clean
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
 cc-nested-create-only-update	2026-12-12T20:33:08Z	PASS	65	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
@@ -491,7 +491,7 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-sns-topic-subscriptions	2026-12-13T14:42:53Z	PASS	170	verify.sh	rc ok, orph clean
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-13T13:32:02Z	PASS	150	verify.sh	rc ok, orph clean, PR #8223
+recreate-via-cc-api	2026-12-13T16:53:47Z	PASS	170	verify.sh	PR #8249 f31c3114e us-east-1 rc 0, destroy 3 deleted and 0 errors, 0 orphans
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

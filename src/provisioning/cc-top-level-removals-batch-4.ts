@@ -114,7 +114,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   ['AWS::IoT::Thing', { AttributePayload: KEPT }],
   // Both handlers cleared the attribute payload but kept the group description.
   ['AWS::IoT::ThingGroup', { Tags: RESET, ThingGroupProperties: RESET }],
-  ['AWS::IoTSiteWise::Asset', { AssetDescription: RESET, AssetExternalId: KEPT, Tags: RESET }],
+  // Batch 7 added the asset properties, hierarchies and interface relationships.
+  [
+    'AWS::IoTSiteWise::Asset',
+    {
+      AssetDescription: RESET,
+      AssetExternalId: KEPT,
+      AssetHierarchies: RESET,
+      AssetProperties: RESET,
+      Tags: RESET,
+    },
+  ],
   [
     'AWS::IoTSiteWise::AssetModel',
     {
@@ -123,6 +133,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
         'IoT SiteWise cannot set an existing asset model external ID to null',
         'keep AssetModelExternalId in the template'
       ),
+      AssetModelHierarchies: RESET,
+      EnforcedAssetModelInterfaceRelationships: RESET,
       Tags: RESET,
     },
   ],
