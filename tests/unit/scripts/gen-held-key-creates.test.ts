@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   NAME_ADOPTING_FILE,
   OUT_JSON,
@@ -26,6 +26,7 @@ import {
   baselineTypes,
   buildReport,
   createActionVerb,
+  UNCAPTURED,
   createWritePopulation,
   writesExisting,
   type AnalyzeInputs,
@@ -52,6 +53,9 @@ import {
   type HeldKeyRow,
 } from '../../../scripts/held-key-creates.ts';
 import { CREATE_SENDS } from '../../../scripts/held-key-create-sends.ts';
+import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { CreateCommandReader, READ_ONLY_COMMAND, registeredClasses, sdkCreateCommands } from '../../../scripts/sdk-create-commands.ts';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
@@ -60,6 +64,9 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 
 await loadProviderClasses();
+
+// The real-tree cases walk every provider's source.
+vi.setConfig({ testTimeout: CONTENDED_CASE_TIMEOUT_MS });
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const disk: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
@@ -102,7 +109,8 @@ function host(over: Record<string, string> = {}): SourceHost {
     [PARENT_SLOT_FILE]: disk(PARENT_SLOT_FILE),
     [CREATE_ACTIONS_FILE]: REAL_CC_ACTIONS,
     [DELETE_ACTIONS_FILE]: disk(DELETE_ACTIONS_FILE),
-    [UNREVIEWED_BASELINE_FILE]: disk(UNREVIEWED_BASELINE_FILE),
+    // No create-write population unless a test names one (`ccRouted`), so no baseline either.
+    [UNREVIEWED_BASELINE_FILE]: '',
     ...over,
   };
   return (p) => {
@@ -133,7 +141,7 @@ function analyzeFx(
   slots?: Parameters<typeof analyze>[3],
   inputs: AnalyzeInputs = {}
 ): Findings {
-  return analyze(h, rows, foreign, slots, { commands: () => ({}), sends: {}, ...inputs });
+  return analyze(h, rows, foreign, slots, { commands: () => ({}), sends: {}, ccRouted: [], writeRows: {}, ...inputs });
 }
 
 describe('gen-held-key-creates (#7372)', () => {
@@ -474,7 +482,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     'AWS::X::Wild': ['own-object', 'inferred', ['x:*']],
     'AWS::X::Undone': ['member', 'inferred', ['s3:PutBucketPolicy']],
   };
-  const fixture = (baseline = 'AWS::X::NoDelete\nAWS::X::Odd\n', over: Record<string, string> = {}): SourceHost =>
+  const fixture = (baseline = 'AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Regional\n', over: Record<string, string> = {}): SourceHost =>
     host({
       [PRIMARY_IDENTIFIERS_FILE]: IDS,
       [CREATE_VERBS_FILE]: VERBS,
@@ -484,23 +492,29 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       [UNREVIEWED_BASELINE_FILE]: `# comment\n\n${baseline}`,
       ...over,
     });
+  // Every fixture type is Cloud Control-routed but the SDK one; Regional has no capture.
+  const CC_ROUTED = [...Object.keys(JSON.parse(IDS).primaryIdentifiers).filter((t) => t !== 'AWS::B::Upsert'), 'AWS::X::Regional'];
   const run = (h: SourceHost, rows: Record<string, CreateWriteRow> = WRITE_ROWS): Findings =>
-    analyzeFx(h, ROWS, FOREIGN, SLOTS, { writeRows: rows });
+    analyzeFx(h, ROWS, FOREIGN, SLOTS, { writeRows: rows, ccRouted: CC_ROUTED });
 
   it('takes a type whose create, beside its create verb, sends a write its delete can undo, an unknown verb, or a wildcard', () => {
-    // Slot: already in the slot population. Plain: reads only. Tagged: tagging only. Upsert: an SDK provider.
+    // Slot: already in the slot population. Plain: reads only. Tagged: tagging only. Upsert: an SDK provider
+    // no record routes through Cloud Control. Regional: routed, but the capture lacks it, so it is taken.
     // Odd: a verb CREATE_ACTION_ROLES lacks counts as a write. Wild: `x:*` may send anything, `x:List*` reads.
     // Another service's write counts where the delete also writes through it (Undone), or the delete capture
     // lacks the type (NoDelete); not where the delete only reads it (NotUndone, Helper).
-    const population = createWritePopulation(ACTIONS, DELETES, ['AWS::X::Slot'], ['AWS::B::Upsert']);
+    const population = createWritePopulation(ACTIONS, DELETES, ['AWS::X::Slot'], CC_ROUTED);
     expect(Object.fromEntries(population)).toEqual({
       'AWS::X::Configured': ['x:RegisterDefaultConfigured'],
       'AWS::X::NoDelete': ['s3:PutBucketPolicy'],
       'AWS::X::Odd': ['x:FrobnicateParent'],
       'AWS::X::Policied': ['x:PutPolicy'],
+      'AWS::X::Regional': [UNCAPTURED],
       'AWS::X::Undone': ['s3:PutBucketPolicy'],
       'AWS::X::Wild': ['x:*'],
     });
+    // An SDK type a record can route through Cloud Control is taken like any other.
+    expect(createWritePopulation(ACTIONS, DELETES, [], ['AWS::B::Upsert']).get('AWS::B::Upsert')).toEqual(['x:PutUpsert']);
     expect(run(fixture())).toMatchObject({ slots: [], writes: [] });
   });
 
@@ -509,13 +523,13 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     expect(run(fixture(), rest).writes).toEqual([
       'AWS::X::Policied: no CREATE_WRITE_SLOTS row (its create also sends x:PutPolicy: what does that do on a parent another record holds?)',
     ]);
-    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Policied\n')).writes).toEqual([
+    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Policied\nAWS::X::Regional\n')).writes).toEqual([
       `AWS::X::Policied: classified in CREATE_WRITE_SLOTS, so delete its line from ${UNREVIEWED_BASELINE_FILE}`,
     ]);
     expect(run(fixture(), { ...WRITE_ROWS, 'AWS::X::Plain': ['own-object', 'x', ['x:DescribePlain']] }).writes).toEqual([
       'AWS::X::Plain: a CREATE_WRITE_SLOTS row naming no type of the population (its create no longer writes anything existing, or it left the registry)',
     ]);
-    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Plain\nAWS::X::Odd\n')).writes).toEqual([
+    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Plain\nAWS::X::Odd\nAWS::X::Regional\n')).writes).toEqual([
       'AWS::X::Plain: in scripts/held-key-creates-unreviewed-baseline.txt but not in the population — delete the line',
       'AWS::X::Odd: listed twice in scripts/held-key-creates-unreviewed-baseline.txt',
     ]);
@@ -541,6 +555,11 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     const both = fixture(undefined, { [PARENT_SLOT_FILE]: SLOT_SRC.replace("  'AWS::X::Slot': x,", "  'AWS::X::Slot': x,\n  'AWS::X::Policied': x,") });
     expect(run(both, rows).slots).toEqual([]);
     expect(run(both).slots).toEqual(['AWS::X::Policied: in PARENT_SLOT_TYPES without an overwrites-slot row']);
+    // `own-object` belongs to CREATE_WRITE_SLOTS: a slot-population row says what happens on the parent.
+    expect(analyzeFx(fixture(), ROWS, FOREIGN, { 'AWS::X::Slot': ['own-object', 'x'] }, { writeRows: WRITE_ROWS, ccRouted: CC_ROUTED }).slots).toEqual([
+      'AWS::X::Slot: own-object is a CREATE_WRITE_SLOTS verdict; say what the create does on the parent',
+      'AWS::X::Slot: in PARENT_SLOT_TYPES without an overwrites-slot row',
+    ]);
   });
 
   it('reads the role verb after Batch / Admin, and leaves tagging out', () => {
@@ -563,12 +582,16 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
   it('classifies the real population, with an exact baseline and floors', () => {
     const registered = registeredTypes(disk(REGISTER_FILE));
     const slotPopulation = parentSlotPopulation(disk(PRIMARY_IDENTIFIERS_FILE), disk(CREATE_VERBS_FILE), registered);
-    const population = createWritePopulation(disk(CREATE_ACTIONS_FILE), disk(DELETE_ACTIONS_FILE), slotPopulation, registered);
+    const ccRouted = readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE);
+    const population = createWritePopulation(disk(CREATE_ACTIONS_FILE), disk(DELETE_ACTIONS_FILE), slotPopulation, ccRouted);
     const baseline = baselineTypes(disk(UNREVIEWED_BASELINE_FILE));
     // The ceiling only goes down: classify a type, delete its line, lower this number.
-    expect(baseline.length).toBe(132);
+    expect(baseline.length).toBe(222);
     expect([...Object.keys(CREATE_WRITE_SLOTS), ...baseline].sort()).toEqual([...population.keys()].sort());
-    expect(population.size).toBeGreaterThanOrEqual(320);
+    expect(population.size).toBeGreaterThanOrEqual(400);
+    // A region-limited type has no capture and is taken; an SDK type that can route through Cloud Control is in.
+    expect([...population].filter(([, w]) => w.includes(UNCAPTURED)).length).toBeGreaterThanOrEqual(15);
+    expect(population.get('AWS::Logs::LogGroup')).toContain('logs:PutResourcePolicy');
     // Another service's write its delete undoes: the bucket policy a storage configuration sets.
     expect(population.get('AWS::IVS::StorageConfiguration')).toEqual(['s3:PutBucketPolicy']);
     expect(population.get('AWS::SSM::PatchBaseline')).toEqual(['ssm:RegisterDefaultPatchBaseline', 'ssm:RegisterPatchBaselineForPatchGroup']);
@@ -612,7 +635,39 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
       mkdirSync(dirname(join(root, rel)), { recursive: true });
       writeFileSync(join(root, rel), text);
     };
-    write('src/provisioning/provider-classes.ts', `export { P } from './providers/p.js';\nexport * from './providers/q.js';`);
+    write(
+      'src/provisioning/provider-classes.ts',
+      `export { P } from './providers/p.js';\nexport * from './providers/q.js';\nexport { R } from './providers/r.js';`
+    );
+    write(
+      'src/provisioning/providers/r.ts',
+      [
+        `import { FCommand, GCommand, HCommand, PutRolePolicyCommand as PutPolicy } from '@aws-sdk/client-x';`,
+        `import * as sdk from '@aws-sdk/client-y';`,
+        `import Helper from './helper-default.js';`,
+        `class Field { run() { return new sdk.AttachYCommand({}); } }`,
+        `export class R {`,
+        `  private readonly field = new Field();`,
+        `  private readonly other: Helper;`,
+        `  constructor() { this.other = new Helper(); }`,
+        `  create(l: string, resourceType: string): unknown {`,
+        `    switch (resourceType) {`,
+        `      case 'AWS::R::F':`,
+        `        new FCommand({});`,
+        `      case 'AWS::R::G':`,
+        `        return [new GCommand({}), new PutPolicy({}), this.field.run(), this.other.go()];`,
+        `      case 'AWS::R::H':`,
+        `        return new HCommand({});`,
+        `    }`,
+        `    return undefined;`,
+        `  }`,
+        `}`,
+      ].join('\n')
+    );
+    write(
+      'src/provisioning/providers/helper-default.ts',
+      `import { SetZCommand } from '@aws-sdk/client-z';\nexport default class Helper { go() { return new SetZCommand({}); } }`
+    );
     write(
       'src/provisioning/providers/p.ts',
       [
@@ -666,6 +721,14 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
     expect(reader.createCommands('P', 'AWS::P::B2')).toEqual(['AttachCommand', 'CreateBCommand', 'DeleteBCommand', 'PutHCommand', 'SetNsCommand']);
     // Any other type: the default clause, through a method table installed on the prototype.
     expect(reader.createCommands('P', 'AWS::P::C')).toEqual(['RegisterMCommand']);
+    // F falls through into G's clause, which ends in a return; an aliased import records the exported name,
+    // a namespace import its member, and `this.field.run()` / `this.other.go()` follow the class each field
+    // holds (a default import included).
+    const gCommands = ['AttachYCommand', 'GCommand', 'PutRolePolicyCommand', 'SetZCommand'];
+    expect(reader.createCommands('R', 'AWS::R::F')).toEqual(['FCommand', ...gCommands].sort());
+    expect(reader.createCommands('R', 'AWS::R::G')).toEqual(gCommands);
+    // No clause and no default takes the type: every clause counts.
+    expect(reader.createCommands('R', 'AWS::R::Other')).toEqual(['FCommand', 'HCommand', ...gCommands].sort());
     // `go.call(this, ...)` delegates with the provider as `this`; `!==` keeps the branch the type takes.
     expect(reader.createCommands('Q', 'AWS::Q::Q')).toEqual(['CreateGoCommand']);
     expect(registeredClasses(`const p = new P();\nregistry.register('AWS::P::A', p);\nregistry.register('AWS::Q::Q', new Q());`)).toEqual(
@@ -680,6 +743,7 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
     expect(READ_ONLY_COMMAND.test('CreateTagsCommand')).toBe(true);
     expect(READ_ONLY_COMMAND.test('PutBucketTaggingCommand')).toBe(true);
     expect(READ_ONLY_COMMAND.test('PutRolePolicyCommand')).toBe(false);
+    expect(READ_ONLY_COMMAND.test('CreateDistributionWithTagsCommand')).toBe(false);
   });
 
   it('pins every registered type of the real tree to what its create sends, with floors', () => {

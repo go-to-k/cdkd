@@ -36,7 +36,7 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::CloudFormation::WaitCondition': [],
   'AWS::CloudFormation::WaitConditionHandle': [],
   'AWS::CloudFront::CloudFrontOriginAccessIdentity': ['CreateCloudFrontOriginAccessIdentityCommand'],
-  'AWS::CloudFront::Distribution': ['CreateDistributionCommand'],
+  'AWS::CloudFront::Distribution': ['CreateDistributionCommand', 'CreateDistributionWithTagsCommand'],
   'AWS::CloudFront::OriginAccessControl': ['CreateOriginAccessControlCommand'],
   'AWS::CloudTrail::Trail': ['CreateTrailCommand', 'PutEventConfigurationCommand', 'PutEventSelectorsCommand', 'PutInsightSelectorsCommand', 'StartLoggingCommand'],
   'AWS::CloudWatch::Alarm': ['PutMetricAlarmCommand'],

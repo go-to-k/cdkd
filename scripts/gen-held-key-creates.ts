@@ -61,6 +61,8 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { escapeCell } from './markdown-table.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
+import { readCcRoutedTypes } from './cc-update-population.ts';
 import { CREATE_SENDS } from './held-key-create-sends.ts';
 import { sdkCreateCommands } from './sdk-create-commands.ts';
 import {
@@ -199,23 +201,28 @@ export function writesExisting(action: string): boolean {
   return (CREATE_ACTION_ROLES[verb] ?? 'write') === 'write';
 }
 
+/** What a type with no create-handler capture (a region-limited type) is pinned to: fail closed. */
+export const UNCAPTURED = '(no create-handler capture)';
+
 /**
- * go-to-k/cdkd#8241: the Cloud Control types {@link parentSlotPopulation} leaves out (no SDK
- * provider, a single-segment identifier, a create-family verb of its own service) whose create
+ * go-to-k/cdkd#8241: the Cloud Control-routed types (`ccRouted`: every type with no SDK provider,
+ * region-limited ones included, plus the SDK types a record can still route through Cloud
+ * Control, `readCcRoutedTypes`) that {@link parentSlotPopulation} leaves out, whose create
  * handler ALSO sends an action that writes something that may exist already
  * ({@link writesExisting}: a Put, Set, Associate, Attach, Update, Register, ...). The create
  * verb no longer clears the type: a Create beside an `AssociateX` may land on a slot another
  * record holds. An action of another service counts where the type's delete handler also writes
  * through that service (`s3:PutBucketPolicy` beside a delete's `s3:DeleteBucketPolicy`): only
  * then can the old record's delete undo what the new record wrote; a type the delete capture
- * lacks counts every such action. Maps each type to its actions, sorted: `CREATE_WRITE_SLOTS`
- * pins its verdict to them.
+ * lacks counts every such action, and a type the create capture lacks is taken as
+ * {@link UNCAPTURED}. Maps each type to its actions, sorted: `CREATE_WRITE_SLOTS` pins its verdict
+ * to them.
  */
 export function createWritePopulation(
   createActionsJson: string,
   deleteActionsJson: string,
   slotPopulation: readonly string[],
-  registered: readonly string[]
+  ccRouted: readonly string[]
 ): Map<string, string[]> {
   const actions = (JSON.parse(createActionsJson) as { createActions?: Record<string, unknown> }).createActions;
   if (actions === undefined || Object.keys(actions).length === 0) {
@@ -226,17 +233,22 @@ export function createWritePopulation(
     throw new Error(`${DELETE_ACTIONS_FILE} lists no deleteActions`);
   }
   const namespace = (e: string): string => e.slice(0, e.indexOf(':'));
-  const isAction = (e: unknown): e is string => typeof e === 'string' && e.includes(':');
-  const skip = new Set([...registered, ...slotPopulation]);
+  const isAction = (e: unknown): e is string => typeof e === 'string' && (e === '*' || e.includes(':'));
+  const skip = new Set(slotPopulation);
   const out = new Map<string, string[]>();
-  for (const [type, list] of Object.entries(actions).sort(([a], [b]) => a.localeCompare(b))) {
-    if (skip.has(type) || !Array.isArray(list)) continue;
+  for (const type of [...new Set(ccRouted)].sort()) {
+    if (skip.has(type)) continue;
+    const list = actions[type];
+    if (!Array.isArray(list)) {
+      out.set(type, [UNCAPTURED]);
+      continue;
+    }
     const del = deletes[type];
     const undoes = Array.isArray(del) ? new Set(del.filter(isAction).filter(writesExisting).map(namespace)) : undefined;
     const writes = list
       .filter(isAction)
       .filter(writesExisting)
-      .filter((e) => isOwnNamespace(type, namespace(e)) || undoes === undefined || undoes.has(namespace(e)))
+      .filter((e) => e === '*' || isOwnNamespace(type, namespace(e)) || undoes === undefined || undoes.has(namespace(e)))
       .sort();
     if (writes.length > 0) out.set(type, writes);
   }
@@ -326,6 +338,7 @@ function slotProblems(
       out.push(`${type}: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none`);
     }
     if (!population.includes(type)) out.push(`${type}: a CLOUD_CONTROL_SLOTS row naming no type of the population`);
+    if (verdict === 'own-object') out.push(`${type}: own-object is a CREATE_WRITE_SLOTS verdict; say what the create does on the parent`);
     if (verdict === 'overwrites-slot' && !guarded.has(type)) {
       out.push(`${type}: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`);
     }
@@ -360,6 +373,8 @@ export interface Findings {
 export interface AnalyzeInputs {
   readonly writeRows?: Readonly<Record<string, CreateWriteRow>>;
   readonly sends?: Readonly<Record<string, readonly string[]>>;
+  /** The Cloud Control-routed types; the default reads them as `readCcRoutedTypes` does. */
+  readonly ccRouted?: readonly string[];
   /** `type -> commands its create can send`; the default reads the providers' source. */
   readonly commands?: () => Readonly<Record<string, readonly string[]>>;
 }
@@ -450,7 +465,12 @@ export function analyze(
     outside: outsideProblems(rows, foreign, host),
     slots: slotProblems(slotPopulation, slots, parentSlotTypes(host(PARENT_SLOT_FILE)), writeRows),
     writes: writeProblems(
-      createWritePopulation(host(CREATE_ACTIONS_FILE), host(DELETE_ACTIONS_FILE), slotPopulation, registered),
+      createWritePopulation(
+        host(CREATE_ACTIONS_FILE),
+        host(DELETE_ACTIONS_FILE),
+        slotPopulation,
+        inputs.ccRouted ?? readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE)
+      ),
       writeRows,
       baselineTypes(host(UNREVIEWED_BASELINE_FILE))
     ),

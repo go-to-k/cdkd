@@ -51,7 +51,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::CloudFormation::WaitCondition` | unique | a cdkd id with a random part per create |  |  |  |
 | `AWS::CloudFormation::WaitConditionHandle` | unique | a signal URL with a random key per create |  |  |  |
 | `AWS::CloudFront::CloudFrontOriginAccessIdentity` | unique | an AWS-minted id per create (a fresh CallerReference) |  |  | CreateCloudFrontOriginAccessIdentityCommand |
-| `AWS::CloudFront::Distribution` | unique | an AWS-minted id per create (a fresh CallerReference); a taken alias is refused |  |  | CreateDistributionCommand |
+| `AWS::CloudFront::Distribution` | unique | an AWS-minted id per create (a fresh CallerReference); a taken alias is refused |  |  | CreateDistributionCommand, CreateDistributionWithTagsCommand |
 | `AWS::CloudFront::OriginAccessControl` | refuses | CreateOriginAccessControl: a taken name is refused (already-exists) |  |  | CreateOriginAccessControlCommand |
 | `AWS::CloudTrail::Trail` | refuses | CreateTrail: a taken name is refused (already-exists) |  |  | CreateTrailCommand, PutEventConfigurationCommand, PutEventSelectorsCommand, PutInsightSelectorsCommand, StartLoggingCommand |
 | `AWS::CloudWatch::Alarm` | adopts-same-id | PutMetricAlarm overwrites the alarm of that name | an explicit name any resource holds is refused before the create (#4180) | cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064) | PutMetricAlarmCommand |
@@ -814,7 +814,6 @@ the create itself makes.
 | `AWS::EC2::IPAMResourceDiscovery` | own-object | ModifyIpamResourceDiscovery act on the IPAMResourceDiscovery its own create makes (inferred) | ec2:ModifyIpamResourceDiscovery |
 | `AWS::EC2::NetworkInterface` | own-object | ModifyNetworkInterfaceAttribute, ModifyPublicIpDnsNameOptions act on the NetworkInterface its own create makes (inferred) | ec2:ModifyNetworkInterfaceAttribute, ec2:ModifyPublicIpDnsNameOptions |
 | `AWS::EC2::RouteServerEndpoint` | own-object | AuthorizeSecurityGroupIngress act on the RouteServerEndpoint its own create makes (inferred) | ec2:AuthorizeSecurityGroupIngress |
-| `AWS::EC2::RouteServerPeer` | own-object | AuthorizeSecurityGroupIngress act on the RouteServerPeer its own create makes (inferred) | ec2:AuthorizeSecurityGroupIngress |
 | `AWS::EC2::TrafficMirrorFilter` | own-object | ModifyTrafficMirrorFilterNetworkServices act on the TrafficMirrorFilter its own create makes (inferred) | ec2:ModifyTrafficMirrorFilterNetworkServices |
 | `AWS::EC2::TransitGateway` | own-object | ModifyTransitGateway, ModifyTransitGatewayOptions act on the TransitGateway its own create makes (inferred) | ec2:ModifyTransitGateway, ec2:ModifyTransitGatewayOptions |
 | `AWS::EC2::Volume` | own-object | ModifyVolumeAttribute act on the Volume its own create makes (inferred) | ec2:ModifyVolumeAttribute |
@@ -830,13 +829,11 @@ the create itself makes.
 | `AWS::ElasticLoadBalancing::LoadBalancer` | own-object | ConfigureHealthCheck, ModifyLoadBalancerAttributes, RegisterInstancesWithLoadBalancer, SetLoadBalancerPoliciesForBackendServer, SetLoadBalancerPoliciesOfListener act on the LoadBalancer its own create makes (inferred) | elasticloadbalancing:ConfigureHealthCheck, elasticloadbalancing:ModifyLoadBalancerAttributes, elasticloadbalancing:RegisterInstancesWithLoadBalancer, elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer, elasticloadbalancing:SetLoadBalancerPoliciesOfListener |
 | `AWS::Evidently::Experiment` | own-object | StartExperiment act on the Experiment its own create makes (inferred) | evidently:StartExperiment |
 | `AWS::Evidently::Launch` | own-object | StartLaunch act on the Launch its own create makes (inferred) | evidently:StartLaunch |
-| `AWS::FraudDetector::Detector` | same-id | Arn carries DetectorId; PutDetector upserts the detector of that id, and PutEventType / PutLabel / PutOutcome upsert by name (inferred) | frauddetector:PutDetector, frauddetector:PutEntityType, frauddetector:PutEventType, frauddetector:PutLabel, frauddetector:PutOutcome, frauddetector:UpdateDetectorVersionStatus |
-| `AWS::FraudDetector::EventType` | same-id | Arn carries the event type name; PutEventType upserts by name (inferred) | frauddetector:PutEntityType, frauddetector:PutEventType, frauddetector:PutLabel |
 | `AWS::FraudDetector::List` | own-object | UpdateList act on the List its own create makes (inferred) | frauddetector:UpdateList |
 | `AWS::GameLift::ContainerFleet` | own-object | PutScalingPolicy, StopFleetActions, UpdateFleetCapacity act on the ContainerFleet its own create makes (inferred) | gamelift:PutScalingPolicy, gamelift:StopFleetActions, gamelift:UpdateFleetCapacity |
 | `AWS::GameLift::Fleet` | own-object | PutScalingPolicy, UpdateFleetCapacity act on the Fleet its own create makes (inferred) | gamelift:PutScalingPolicy, gamelift:UpdateFleetCapacity |
 | `AWS::Grafana::Workspace` | own-object | UpdateWorkspaceAuthentication act on the Workspace its own create makes (inferred) | grafana:UpdateWorkspaceAuthentication |
-| `AWS::IAM::VirtualMFADevice` | own-object | EnableMFADevice act on the VirtualMFADevice its own create makes (inferred) | iam:EnableMFADevice |
+| `AWS::IAM::VirtualMFADevice` | member | EnableMFADevice binds the new device to a user, who can hold several MFA devices (inferred) | iam:EnableMFADevice |
 | `AWS::ImageBuilder::Image` | own-object | StartImagePipelineExecution act on the Image its own create makes (inferred) | imagebuilder:StartImagePipelineExecution |
 | `AWS::Interconnect::Connection` | own-object | AcceptConnectionProposal act on the Connection its own create makes (inferred) | interconnect:AcceptConnectionProposal |
 | `AWS::IoT::Certificate` | same-id | Id is the certificate id, a hash of the certificate: registering one certificate twice gives one identifier (inferred) | iot:RegisterCertificate, iot:RegisterCertificateWithoutCA |
@@ -919,7 +916,7 @@ the create itself makes.
 | `AWS::S3ObjectLambda::AccessPoint` | own-object | PutAccessPointConfigurationForObjectLambda act on the AccessPoint its own create makes (inferred) | s3:PutAccessPointConfigurationForObjectLambda |
 | `AWS::S3Outposts::AccessPoint` | own-object | PutAccessPointPolicy act on the AccessPoint its own create makes (inferred) | s3-outposts:PutAccessPointPolicy |
 | `AWS::S3Outposts::Bucket` | own-object | PutLifecycleConfiguration act on the Bucket its own create makes (inferred) | s3-outposts:PutLifecycleConfiguration |
-| `AWS::S3Tables::StorageLens` | same-id | StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id (inferred) | s3tables:PutStorageLensConfiguration, s3tables:PutTableBucketPolicy |
+| `AWS::S3Tables::StorageLens` | same-id | StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id, and PutTableBucketPolicy writes the policy of the export table bucket the create itself makes (inferred) | s3tables:PutStorageLensConfiguration, s3tables:PutTableBucketPolicy |
 | `AWS::SageMaker::ModelPackage` | own-object | UpdateModelPackage act on the ModelPackage its own create makes (inferred) | sagemaker:UpdateModelPackage |
 | `AWS::SageMaker::ModelPackageGroup` | own-object | PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred) | sagemaker:PutModelPackageGroupPolicy |
 | `AWS::SecurityAgent::AgentSpace` | own-object | UpdateIntegratedResources act on the AgentSpace its own create makes (inferred) | securityagent:UpdateIntegratedResources |
@@ -941,7 +938,7 @@ the create itself makes.
 | `AWS::Wisdom::MessageTemplate` | own-object | DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred) | wisdom:DeleteMessageTemplateAttachment |
 | `AWS::WorkSpacesWeb::Portal` | own-object | AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred) | workspaces-web:AssociateBrowserSettings, workspaces-web:AssociateDataProtectionSettings, workspaces-web:AssociateIpAccessSettings, workspaces-web:AssociateNetworkSettings, workspaces-web:AssociateSessionLogger, workspaces-web:AssociateTrustStore, workspaces-web:AssociateUserAccessLoggingSettings, workspaces-web:AssociateUserSettings |
 
-Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 132 types.
+Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which only shrinks): 222 types.
 
 - `AWS::APS::Scraper`
 - `AWS::APS::Workspace`
@@ -949,30 +946,47 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::AmazonMQ::Broker`
 - `AWS::Amplify::App`
 - `AWS::Amplify::Branch`
+- `AWS::ApiGateway::Account`
+- `AWS::ApiGateway::Deployment`
+- `AWS::ApiGateway::Method`
+- `AWS::ApiGateway::RestApi`
+- `AWS::ApiGateway::Stage`
 - `AWS::ApiGateway::VpcLink`
+- `AWS::ApiGatewayV2::Api`
 - `AWS::ApiGatewayV2::VpcLink`
 - `AWS::AppIntegrations::DataIntegration`
 - `AWS::AppStream::ImageBuilder`
+- `AWS::AppSync::GraphQLApi`
 - `AWS::Assurance::Environment`
 - `AWS::Athena::DataCatalog`
+- `AWS::AutoScaling::AutoScalingGroup`
 - `AWS::B2BI::Profile`
 - `AWS::B2BI::Transformer`
 - `AWS::Backup::BackupAccessPoint`
 - `AWS::Batch::ComputeEnvironment`
 - `AWS::BedrockAgentCore::Gateway`
 - `AWS::BedrockAgentCore::OAuth2CredentialProvider`
+- `AWS::BedrockAgentCore::Runtime`
 - `AWS::BillingConductor::BillingGroup`
+- `AWS::Budgets::Budget`
 - `AWS::CertificateManager::AcmeDomainValidation`
 - `AWS::CloudHSM::Cluster`
 - `AWS::CloudTrail::EventDataStore`
+- `AWS::CloudTrail::Trail`
+- `AWS::CloudWatch::Alarm`
 - `AWS::CloudWatch::Domain`
 - `AWS::CloudWatch::DomainForOrganization`
+- `AWS::CodeBuild::Project`
+- `AWS::CodeCommit::Repository`
 - `AWS::CodeConnections::Host`
+- `AWS::Cognito::UserPool`
 - `AWS::Connect::EmailAddress`
+- `AWS::Connect::Instance`
 - `AWS::Connect::Workspace`
 - `AWS::ControlTower::LandingZone`
 - `AWS::CredentialBroker::CredentialProviderPool`
 - `AWS::CustomerProfiles::Domain`
+- `AWS::CustomerProfiles::IntentDefinition`
 - `AWS::DMS::ReplicationConfig`
 - `AWS::DataSync::LocationAzureBlob`
 - `AWS::DataSync::LocationFSxONTAP`
@@ -984,40 +998,95 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::DataZone::Domain`
 - `AWS::Deadline::Monitor`
 - `AWS::DevOpsAgent::AgentSpace`
+- `AWS::DeviceFarm::DevicePool`
+- `AWS::DeviceFarm::InstanceProfile`
+- `AWS::DeviceFarm::NetworkProfile`
+- `AWS::DeviceFarm::Project`
+- `AWS::DeviceFarm::TestGridProject`
+- `AWS::DeviceFarm::Upload`
+- `AWS::DeviceFarm::VPCEConfiguration`
 - `AWS::DirectConnect::Lag`
 - `AWS::DirectConnect::ResiliencyGroup`
 - `AWS::DirectoryService::MicrosoftAD`
 - `AWS::DirectoryService::SimpleAD`
 - `AWS::DocDBElastic::Cluster`
+- `AWS::DynamoDB::GlobalTable`
+- `AWS::DynamoDB::Table`
+- `AWS::EC2::EIP`
+- `AWS::EC2::Instance`
 - `AWS::EC2::KeyPair`
+- `AWS::EC2::RouteServerPeer`
+- `AWS::EC2::SecurityGroup`
+- `AWS::EC2::SecurityGroupIngress`
+- `AWS::EC2::Subnet`
+- `AWS::EC2::SubnetNetworkAclAssociation`
+- `AWS::EC2::SubnetRouteTableAssociation`
+- `AWS::EC2::VPC`
 - `AWS::EC2::VPCEndpointService`
+- `AWS::EC2::VPCGatewayAttachment`
 - `AWS::EC2::VerifiedAccessEndpoint`
 - `AWS::EC2::VerifiedAccessInstance`
+- `AWS::ECR::Repository`
 - `AWS::ECS::CapacityProvider`
+- `AWS::ECS::TaskDefinition`
+- `AWS::EFS::FileSystem`
 - `AWS::EKS::Capability`
+- `AWS::EMR::InstanceFleetConfig`
+- `AWS::EMR::InstanceGroupConfig`
 - `AWS::EMR::Studio`
 - `AWS::EMRContainers::Endpoint`
 - `AWS::EMRServerless::Application`
 - `AWS::EVS::Environment`
+- `AWS::ElastiCache::CacheCluster`
+- `AWS::ElasticLoadBalancingV2::Listener`
+- `AWS::ElasticLoadBalancingV2::LoadBalancer`
+- `AWS::ElasticLoadBalancingV2::TargetGroup`
 - `AWS::EntityResolution::MatchingWorkflow`
 - `AWS::EventSchemas::Discoverer`
+- `AWS::Events::EventBus`
+- `AWS::Events::Rule`
 - `AWS::EventsV2::EventSource`
 - `AWS::FSx::S3AccessPointAttachment`
+- `AWS::FraudDetector::Detector`
+- `AWS::FraudDetector::EventType`
 - `AWS::GameLift::GameSessionQueue`
+- `AWS::GameLiftStreams::Application`
+- `AWS::GameLiftStreams::StreamGroup`
 - `AWS::GlobalAccelerator::Accelerator`
 - `AWS::Glue::Catalog`
 - `AWS::Glue::IdentityCenterConfiguration`
 - `AWS::GreengrassV2::Deployment`
 - `AWS::HealthLake::FHIRDatastore`
+- `AWS::IAM::Group`
+- `AWS::IAM::InstanceProfile`
+- `AWS::IAM::ManagedPolicy`
+- `AWS::IAM::Role`
+- `AWS::IAM::User`
 - `AWS::IVS::StorageConfiguration`
 - `AWS::IVSChat::LoggingConfiguration`
+- `AWS::IoTManagedIntegrations::AccountAssociation`
+- `AWS::IoTManagedIntegrations::CloudConnector`
+- `AWS::IoTManagedIntegrations::CredentialLocker`
+- `AWS::IoTManagedIntegrations::ManagedThing`
+- `AWS::IoTManagedIntegrations::OtaTask`
+- `AWS::IoTManagedIntegrations::ProvisioningProfile`
 - `AWS::IoTSiteWise::Application`
 - `AWS::IoTSiteWise::Asset`
 - `AWS::IoTSiteWise::Project`
+- `AWS::KMS::Key`
 - `AWS::KafkaConnect::Connector`
+- `AWS::Kinesis::Stream`
+- `AWS::Kinesis::StreamConsumer`
+- `AWS::Lambda::Function`
+- `AWS::Lambda::Permission`
+- `AWS::Lambda::WebFunctionRevision`
 - `AWS::LaunchWizard::Deployment`
+- `AWS::Lightsail::Alarm`
 - `AWS::Lightsail::Instance`
 - `AWS::Lightsail::StaticIp`
+- `AWS::Logs::DeliveryDestination`
+- `AWS::Logs::DeliverySource`
+- `AWS::Logs::LogGroup`
 - `AWS::M2::Deployment`
 - `AWS::M2::Environment`
 - `AWS::MPA::IdentitySource`
@@ -1027,9 +1096,12 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::MediaConnect::RouterInput`
 - `AWS::MediaConnect::RouterOutput`
 - `AWS::MediaLive::Cluster`
+- `AWS::Neptune::DBCluster`
+- `AWS::Neptune::DBInstance`
 - `AWS::NeptuneGraph::PrivateGraphEndpoint`
 - `AWS::NetworkFirewall::ContainerAssociation`
 - `AWS::NetworkFirewall::Firewall`
+- `AWS::NimbleStudio::Studio`
 - `AWS::ODB::OdbNetwork`
 - `AWS::ODB::OdbPeeringConnection`
 - `AWS::ObservabilityAdmin::TelemetryPipelines`
@@ -1041,6 +1113,9 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::Proton::EnvironmentTemplate`
 - `AWS::Proton::ServiceTemplate`
 - `AWS::QBusiness::Application`
+- `AWS::QuickSight::Account`
+- `AWS::RDS::DBCluster`
+- `AWS::RDS::DBInstance`
 - `AWS::RDS::Integration`
 - `AWS::RUM::AppMonitor`
 - `AWS::Redshift::ClusterSubnetGroup`
@@ -1049,10 +1124,20 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::Redshift::ScheduledAction`
 - `AWS::RedshiftServerless::Namespace`
 - `AWS::RefactorSpaces::Environment`
+- `AWS::Route53::HostedZone`
+- `AWS::Route53::RecordSet`
+- `AWS::S3::Bucket`
+- `AWS::S3::BucketPolicy`
+- `AWS::S3Express::DirectoryBucket`
 - `AWS::S3Files::FileSystem`
+- `AWS::S3Tables::Table`
+- `AWS::S3Tables::TableBucket`
 - `AWS::SCN::Instance`
 - `AWS::SMSVOICE::Pool`
+- `AWS::SNS::Subscription`
+- `AWS::SNS::Topic`
 - `AWS::SSM::CloudConnector`
+- `AWS::SSM::Parameter`
 - `AWS::SSM::PatchBaseline`
 - `AWS::SSMQuickSetup::ConfigurationManager`
 - `AWS::SageMaker::Cluster`
@@ -1062,10 +1147,12 @@ Not yet classified (`scripts/held-key-creates-unreviewed-baseline.txt`, which on
 - `AWS::SageMaker::ProcessingJob`
 - `AWS::SageMaker::Project`
 - `AWS::SageMaker::Workforce`
+- `AWS::SecretsManager::Secret`
 - `AWS::SecurityAgent::Application`
 - `AWS::SecurityLake::DataLake`
 - `AWS::SecurityLake::Subscriber`
 - `AWS::SecurityLake::SubscriberNotification`
+- `AWS::ServiceDiscovery::Service`
 - `AWS::StorageGateway::NFSFileShare`
 - `AWS::StorageGateway::SMBFileShare`
 - `AWS::Synthetics::Canary`

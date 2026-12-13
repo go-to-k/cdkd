@@ -793,7 +793,8 @@ function handlerActions(schemaJson: string, handler: 'create' | 'delete'): strin
   if (!Array.isArray(permissions)) return undefined;
   const actions = new Set<string>();
   for (const p of permissions) {
-    if (typeof p === 'string' && p.indexOf(':') > 0) actions.add(p);
+    // A bare `*` (every action) is kept: dropping it would read the handler as sending nothing.
+    if (typeof p === 'string' && (p === '*' || p.indexOf(':') > 0)) actions.add(p);
   }
   return [...actions].sort();
 }

@@ -16,9 +16,14 @@
  * the parameter with `===` / `!==` to a type literal keeps only the branch the type takes, so a
  * provider registered for several types pins each one's own commands.
  *
- * BOUND: a method reached through an instance field (`this.helper.run()`), a value computed at run
- * time, or a module outside `src/` is not followed. The set is what the create can send, not what a
- * given template makes it send.
+ * A field the class constructs (`helper = new C()`, or `this.helper = new C()` in the constructor)
+ * is followed through `this.helper.run()`; an aliased or namespace `@aws-sdk/*` import records the
+ * command's exported name.
+ *
+ * BOUND: a value computed at run time (a helper passed in, a command class chosen from a map, a
+ * destructured `await import('@aws-sdk/...')`), a
+ * field assigned anything but `new C()`, or a module outside `src/` is not followed. The set is
+ * what the create can send, not what a given template makes it send.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -35,7 +40,8 @@ type FnLike = ts.FunctionLikeDeclaration;
  * A command that reads, or only tags: adding or dropping one does not change what the create does
  * to a held key, so it stays out of the pin.
  */
-export const READ_ONLY_COMMAND = /^(?:Get|Describe|List|Head|Lookup|Search|Check|Validate|Query|Scan|Tag|Untag)[A-Z]|Tags(?:Command$|To|From|For)|Tagging/;
+export const READ_ONLY_COMMAND =
+  /^(?:Get|Describe|List|Head|Lookup|Search|Check|Validate|Query|Scan|Tag|Untag)[A-Z]|^(?:Create|Delete)TagsCommand$|^(?:AddTagsTo|RemoveTagsFrom|ChangeTagsFor)[A-Z]|TaggingCommand$/;
 
 interface ModuleIndex {
   readonly file: string;
@@ -47,8 +53,10 @@ interface ModuleIndex {
   readonly imports: Map<string, { file: string; name: string }>;
   /** local namespace name -> module, for `import * as ns from './x.js'`. */
   readonly namespaces: Map<string, string>;
-  /** local names imported from an `@aws-sdk/*` package. */
-  readonly sdk: Set<string>;
+  /** local name -> exported name, for a name imported from an `@aws-sdk/*` package (`as` aliases resolved). */
+  readonly sdk: Map<string, string>;
+  /** local names of `import * as sdk from '@aws-sdk/...'`. */
+  readonly sdkNamespaces: Set<string>;
   /** exported name -> { module, name } for `export { a as b } from './x.js'`. */
   readonly reexports: Map<string, { file: string; name: string }>;
   /** modules of `export * from './x.js'`. */
@@ -93,15 +101,24 @@ export class CreateCommandReader {
       objects: new Map(),
       imports: new Map(),
       namespaces: new Map(),
-      sdk: new Set(),
+      sdk: new Map(),
+      sdkNamespaces: new Set(),
       reexports: new Map(),
       starExports: [],
     };
+    const isDefault = (st: ts.Node): boolean =>
+      ts.canHaveModifiers(st) && (ts.getModifiers(st) ?? []).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
     for (const st of sf.statements) {
-      if (ts.isFunctionDeclaration(st) && st.name !== undefined) idx.functions.set(st.name.text, st);
-      else if (ts.isClassDeclaration(st) && st.name !== undefined) {
-        idx.classes.set(st.name.text, st);
+      if (ts.isFunctionDeclaration(st) && (st.name !== undefined || isDefault(st))) {
+        if (st.name !== undefined) idx.functions.set(st.name.text, st);
+        if (isDefault(st)) idx.functions.set('default', st);
+      } else if (ts.isClassDeclaration(st) && (st.name !== undefined || isDefault(st))) {
+        if (st.name !== undefined) idx.classes.set(st.name.text, st);
+        if (isDefault(st)) idx.classes.set('default', st);
         this.classModules.set(st, idx);
+      } else if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression)) {
+        // `export default name;`
+        idx.reexports.set('default', { file, name: st.expression.text });
       }
       else if (ts.isVariableStatement(st)) {
         for (const d of st.declarationList.declarations) {
@@ -116,15 +133,23 @@ export class CreateCommandReader {
         if (clause === undefined) continue;
         if (spec.startsWith('@aws-sdk/')) {
           const b = clause.namedBindings;
-          if (b !== undefined && ts.isNamedImports(b)) for (const el of b.elements) idx.sdk.add(el.name.text);
+          if (b !== undefined && ts.isNamedImports(b)) {
+            for (const el of b.elements) idx.sdk.set(el.name.text, (el.propertyName ?? el.name).text);
+          } else if (b !== undefined && ts.isNamespaceImport(b)) idx.sdkNamespaces.add(b.name.text);
           continue;
         }
         const target = this.resolveSpecifier(file, spec);
         if (target === undefined) continue;
+        if (clause.name !== undefined) idx.imports.set(clause.name.text, { file: target, name: 'default' });
         const b = clause.namedBindings;
         if (b !== undefined && ts.isNamespaceImport(b)) idx.namespaces.set(b.name.text, target);
         else if (b !== undefined && ts.isNamedImports(b)) {
           for (const el of b.elements) idx.imports.set(el.name.text, { file: target, name: (el.propertyName ?? el.name).text });
+        }
+      } else if (ts.isExportDeclaration(st) && st.moduleSpecifier === undefined && st.exportClause !== undefined && ts.isNamedExports(st.exportClause)) {
+        // `export { local as name };`
+        for (const el of st.exportClause.elements) {
+          if (el.propertyName !== undefined) idx.reexports.set(el.name.text, { file, name: el.propertyName.text });
         }
       } else if (ts.isExportDeclaration(st) && st.moduleSpecifier !== undefined && ts.isStringLiteral(st.moduleSpecifier)) {
         const target = this.resolveSpecifier(file, st.moduleSpecifier.text);
@@ -197,6 +222,42 @@ export class CreateCommandReader {
     return undefined;
   }
 
+  /** The class a field of `cls` holds: `helper = new C()`, or `this.helper = new C()` in the constructor. */
+  private fieldClass(cls: ts.ClassDeclaration, field: string): Hit | undefined {
+    const mod = this.classModules.get(cls);
+    if (mod === undefined) return undefined;
+    const fromNew = (e: ts.Expression | undefined): Hit | undefined => {
+      if (e === undefined || !ts.isNewExpression(e) || !ts.isIdentifier(e.expression)) return undefined;
+      const hit = this.lookupLocal(mod, e.expression.text);
+      return hit?.cls === undefined ? undefined : hit;
+    };
+    for (const m of cls.members) {
+      if (ts.isPropertyDeclaration(m) && m.name.getText() === field) {
+        const hit = fromNew(m.initializer);
+        if (hit !== undefined) return hit;
+      }
+      if (ts.isConstructorDeclaration(m) && m.body !== undefined) {
+        let hit: Hit | undefined;
+        const scan = (n: ts.Node): void => {
+          if (
+            hit === undefined &&
+            ts.isBinaryExpression(n) &&
+            n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(n.left) &&
+            n.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            n.left.name.text === field
+          ) {
+            hit = fromNew(n.right);
+          }
+          ts.forEachChild(n, scan);
+        };
+        scan(m.body);
+        if (hit !== undefined) return hit;
+      }
+    }
+    return undefined;
+  }
+
   private objectMember(mod: ModuleIndex, obj: ts.ObjectLiteralExpression, name: string): { mod: ModuleIndex; fn: FnLike } | undefined {
     for (const p of obj.properties) {
       if (p.name === undefined || p.name.getText() !== name) continue;
@@ -250,10 +311,22 @@ export class CreateCommandReader {
           const clauses = n.caseBlock.clauses;
           let i = clauses.findIndex((c) => ts.isCaseClause(c) && literal(c.expression) === type);
           if (i < 0) i = clauses.findIndex((c) => ts.isDefaultClause(c));
-          // A clause with no statements falls through to the next one.
-          for (; i >= 0 && i < clauses.length; i++) {
-            clauses[i]!.statements.forEach(visit);
-            if (clauses[i]!.statements.length > 0) break;
+          // No clause takes the type: every clause counts (fail closed).
+          if (i < 0) {
+            clauses.forEach((c) => c.statements.forEach(visit));
+            return;
+          }
+          // A clause falls through to the next one until it ends in a break, return, throw or continue.
+          for (; i < clauses.length; i++) {
+            const statements = clauses[i]!.statements;
+            statements.forEach(visit);
+            const last = statements[statements.length - 1];
+            if (
+              last !== undefined &&
+              (ts.isBreakStatement(last) || ts.isReturnStatement(last) || ts.isThrowStatement(last) || ts.isContinueStatement(last))
+            ) {
+              break;
+            }
           }
           return;
         }
@@ -283,8 +356,22 @@ export class CreateCommandReader {
             if (m !== undefined) queue.push({ mod: m.mod, cls, node: m.fn });
           }
         };
+        const record = (name: string): void => {
+          if (name.endsWith('Command') && !READ_ONLY_COMMAND.test(name)) out.add(name);
+        };
         if (ts.isPropertyAccessExpression(n)) {
           const target = n.expression;
+          if (ts.isIdentifier(target) && mod.sdkNamespaces.has(target.text)) {
+            record(n.name.text);
+          } else if (
+            ts.isPropertyAccessExpression(target) &&
+            target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            cls !== undefined
+          ) {
+            // `this.helper.run()`: a field the class constructs.
+            const field = this.fieldClass(cls, target.name.text);
+            if (field !== undefined) follow(field, n.name.text);
+          }
           if (target.kind === ts.SyntaxKind.ThisKeyword && cls !== undefined) {
             const m = this.method(mod, cls, n.name.text);
             if (m !== undefined) queue.push({ mod: m.mod, cls: m.cls, node: m.fn });
@@ -300,7 +387,8 @@ export class CreateCommandReader {
           const hit = this.lookupLocal(mod, n.expression.text);
           if (hit?.cls !== undefined) follow(hit);
         } else if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
-          if (mod.sdk.has(n.text) && n.text.endsWith('Command') && !READ_ONLY_COMMAND.test(n.text)) out.add(n.text);
+          const exported = mod.sdk.get(n.text);
+          if (exported !== undefined) record(exported);
           else {
             const hit = this.lookupLocal(mod, n.text);
             if (hit?.fn !== undefined) follow(hit);
