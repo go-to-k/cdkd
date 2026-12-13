@@ -909,7 +909,8 @@ describe('the committed artifact is a real derivation', () => {
   });
 
   it('the REAL magnitudes are pinned, not only the slack floors', () => {
-    // The floors carry deliberate slack (1000 against 1621), so a
+    // The floors carry deliberate slack (1000 against the tier-2 count in
+    // `docs/_generated/stateful-candidates.md`), so a
     // `provider-coverage.json` that lost 300 tier-2 types clears them. These
     // bands are narrow enough to notice that and wide enough to survive AWS
     // shipping new types between regenerations — the same split the sibling

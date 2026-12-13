@@ -7,7 +7,7 @@
  * consumes `DeleteContext.forceDataDelete`. BOTH can only see types cdkd has
  * an SDK provider for, because both are derived from
  * `src/provisioning/providers/**` and `register-providers.ts`. The larger
- * population by two orders of magnitude — tier 2, the types with no SDK
+ * population by an order of magnitude — tier 2, the types with no SDK
  * provider that route through Cloud Control API — had no derivation at all,
  * and the hand passes that widened the guard list (PR #2519, issue #2548)
  * were both walks of the provider directory, so they could not have seen it.
@@ -26,9 +26,9 @@
  *      `src/analyzer/diff-calculator.ts` consults the hand-authored
  *      `ReplacementRulesRegistry` first and falls back to
  *      `create-only-properties.ts`'s schema resolution for every type the
- *      registry does not cover, which is all but two of tier 2
- *      (`AWS::EC2::Volume` and `AWS::Lambda::Version` have rules; the rest
- *      take the schema fallback). A registry rule is
+ *      registry does not cover, which is all but a handful of tier 2 (the
+ *      ones with a rule, such as `AWS::EC2::Volume` and
+ *      `AWS::Lambda::Version`; the rest take the schema fallback). A registry rule is
  *      deliberately NOT an exemption here: it makes the replacement
  *      classification more certain, not less.
  *   2. At least one DATA-BEARING SIGNAL fires on the schema's own property
@@ -61,8 +61,8 @@
  *   node scripts/audit-stateful-candidates.ts --regenerate # call AWS; rewrite cache
  *   node scripts/audit-stateful-candidates.ts --check      # offline: cache vs guard list
  *
- * Regeneration issues a `cloudformation:DescribeType` per tier-2 type (1371 at
- * the time of writing), so budget the same 10-30 minutes as
+ * Regeneration issues a `cloudformation:DescribeType` per tier-2 type, so
+ * budget the same 10-30 minutes as
  * `vp run audit:coverage:regenerate` and expect the same throttling. Raw
  * schemas are cached under the gitignored `.cache/cfn-tier2-schemas/` so a
  * re-derivation after a signal change costs no AWS calls (`--regenerate`
@@ -590,7 +590,7 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
  * under the measured values, since their job is total collapse, not drift.
  */
 export const FLOORS = {
-  /** Tier-2 types the coverage cache must list. Measured: 1371 (deduped). */
+  /** Tier-2 types the coverage cache must list. Measured: see the report. */
   tier2: 1000,
   /** Registry schemas the run must have read. Measured: see the report. */
   schemasRead: 1000,
