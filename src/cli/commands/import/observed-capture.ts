@@ -10,7 +10,7 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import { buildReadCurrentStateContext } from '../drift.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
-import { displayStackName } from '../../../utils/display-safe.js';
+import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { hasUnverifiableParameterRefusal, type StackState } from '../../../types/state.js';
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
@@ -450,7 +450,7 @@ export async function captureObservedForImportedResources(
                 pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
               } catch (err) {
                 logger.debug(
-                  `Comparing imported ${logicalId} (${resource.resourceType}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its template properties are recorded as they are.`
+                  safeMsg`Comparing imported ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.resourceType)}) with AWS failed: ${err instanceof Error ? err.name : typeof err} — its template properties are recorded as they are.`
                 );
                 noteUncompared(logicalId, resource.resourceType);
               }
