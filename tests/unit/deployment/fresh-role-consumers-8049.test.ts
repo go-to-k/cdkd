@@ -40,7 +40,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const REGISTRY = resolve(REPO, 'tests/fixtures/cfn-registry-scalar-types.json');
 const BASELINE_FILE = 'scripts/fresh-role-consumer-unmeasured-baseline.txt';
-const BASELINE_CEILING = 179;
+const BASELINE_CEILING = 184;
 
 interface MeasuredConsumer {
   readonly type: string;
@@ -401,7 +401,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   // #8241 (reached through the spec): `ActionParams.EnableIoTLoggingParams.RoleArnForLogging` unmeasured.
   { type: 'AWS::IoT::MitigationAction', paths: 'ActionParams.EnableIoTLoggingParams.RoleArnForLogging RoleArn' },
   { type: 'AWS::IoT::ProvisioningTemplate', paths: 'ProvisioningRoleArn', anchors: ["cannot be assumed"], cadence: 'iam' },
-  { type: 'AWS::IoT::RoleAlias', paths: 'RoleAliasArn RoleArn' },
+  // #8241: `RoleAliasArn` is the alias's own ARN, no longer walked.
+  { type: 'AWS::IoT::RoleAlias', paths: 'RoleArn' },
   { type: 'AWS::IoT::Stream', paths: 'RoleArn', refusals: [`Permission denied when attempting to assume role ${ARN}. (Service: Iot, Status Code: 400)`] },
   { type: 'AWS::IoT::TopicRuleDestination', paths: 'VpcProperties.RoleArn', anchors: ["AWS IoT (iot.amazonaws.com) is unable to assume role"], cadence: 'iam' },
   { type: 'AWS::IoTCoreDeviceAdvisor::SuiteDefinition', paths: 'SuiteDefinitionConfiguration.DevicePermissionRoleArn' },
@@ -417,7 +418,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Lambda::WebFunctionRevision', paths: 'ServiceConfig.ExecutionRoleArn', anchors: ["cannot be assumed", "execution role", "trust policy"], cadence: 'iam' },
   { type: 'AWS::Lex::Bot', paths: 'RoleArn' },
   { type: 'AWS::Logs::Destination', paths: 'RoleArn', anchors: ["Could not deliver test message"], cadence: 'generic' },
-  { type: 'AWS::Logs::Integration', paths: 'ResourceConfig.OpenSearchResourceConfig.DataSourceRoleArn' },
+  // #8241 (reached through the spec): `ResourceConfig.OpenSearchResourceConfig.DashboardViewerPrincipals[]` unmeasured.
+  { type: 'AWS::Logs::Integration', paths: 'ResourceConfig.OpenSearchResourceConfig.DashboardViewerPrincipals[] ResourceConfig.OpenSearchResourceConfig.DataSourceRoleArn' },
   { type: 'AWS::Logs::ScheduledQuery', paths: 'DestinationConfiguration.S3Configuration.RoleArn ExecutionRoleArn' },
   { type: 'AWS::MWAAServerless::Workflow', paths: 'RoleArn' },
   { type: 'AWS::MediaConnect::Flow', paths: 'Source.Decryption.RoleArn Source.RouterIntegrationTransitDecryption.EncryptionKeyConfiguration.SecretsManager.RoleArn VpcInterfaces[].RoleArn', refusals: [`Bad request: Unable to assume role: ${ARN} Add mediaconnect.amazonaws.com as a trusted entity and try again.`] },
@@ -486,7 +488,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::Scheduler::Schedule', paths: 'Target.RoleArn', anchors: ["execution role"], cadence: 'iam' },
   { type: 'AWS::SecurityAgent::AgentSpace', paths: 'AwsResources.IamRoles[]' },
   { type: 'AWS::SecurityAgent::Application', paths: 'RoleArn' },
-  { type: 'AWS::ServiceCatalog::LaunchRoleConstraint', paths: 'RoleArn' },
+  // #8241 (reached through the spec): `LocalRoleName` unmeasured.
+  { type: 'AWS::ServiceCatalog::LaunchRoleConstraint', paths: 'LocalRoleName RoleArn' },
   { type: 'AWS::ServiceCatalog::StackSetConstraint', paths: 'AdminRole ExecutionRole' },
   { type: 'AWS::Synthetics::Canary', paths: 'ExecutionRoleArn' },
   { type: 'AWS::Transcribe::Vocabulary', paths: 'DataAccessRoleArn', refusals: [`The S3 URI that you provided can't be accessed. Make sure that you have read permission and try your request again. (Service: Transcribe, Status Code: 400)`] },
@@ -505,6 +508,7 @@ const MEASURED: readonly MeasuredConsumer[] = [
  * other role paths stay in the ledger.
  */
 const NOT_A_ROLE: Readonly<Record<string, { readonly paths: string; readonly is: string }>> = {
+  'AWS::AmazonMQ::Broker': { paths: 'LdapServerMetadata.RoleName LdapServerMetadata.UserRoleName', is: 'an LDAP role or group name' },
   'AWS::Bedrock::Prompt': { paths: 'Variants[].TemplateConfiguration.Chat.Messages[].Role', is: 'a chat message role (user / assistant)' },
   'AWS::Bedrock::PromptVersion': { paths: 'Variants[].TemplateConfiguration.Chat.Messages[].Role', is: 'a chat message role (user / assistant)' },
   'AWS::Cognito::IdentityPoolRoleAttachment': { paths: 'RoleMappings{}.Type', is: 'the role-mapping type enum (Token / Rules)' },
@@ -514,8 +518,9 @@ const NOT_A_ROLE: Readonly<Record<string, { readonly paths: string; readonly is:
   'AWS::EC2::SqlHaStandbyDetectedInstance': { paths: 'SqlServerCredentials', is: 'a Secrets Manager secret ARN' },
   'AWS::EMR::InstanceGroupConfig': { paths: 'InstanceRole', is: 'the group role enum (MASTER / CORE / TASK)' },
   'AWS::ElastiCache::GlobalReplicationGroup': { paths: 'Members[].Role', is: 'a replication role enum (PRIMARY / SECONDARY)' },
+  'AWS::IAM::ServiceLinkedRole': { paths: 'RoleName', is: "the service-linked role's own name, an output" },
   'AWS::IdentityStore::User': { paths: 'Roles[].Value', is: "a user's job role, free text" },
-  'AWS::Kendra::DataSource': { paths: 'DataSourceConfiguration.WebCrawlerConfiguration.AuthenticationConfiguration.BasicAuthentication[].Credentials DataSourceConfiguration.WebCrawlerConfiguration.ProxyConfiguration.Credentials', is: 'a Secrets Manager secret ARN' },
+  'AWS::Kendra::DataSource': { paths: 'CustomDocumentEnrichmentConfiguration.PostExtractionHookConfiguration.LambdaArn CustomDocumentEnrichmentConfiguration.PreExtractionHookConfiguration.LambdaArn DataSourceConfiguration.WebCrawlerConfiguration.AuthenticationConfiguration.BasicAuthentication[].Credentials DataSourceConfiguration.WebCrawlerConfiguration.ProxyConfiguration.Credentials', is: 'a Secrets Manager secret ARN, and a Lambda function ARN its documentation calls a role' },
   'AWS::Lambda::Permission': { paths: 'SourceArn', is: "the invoking resource's ARN, a condition matched as a string" },
   'AWS::MediaLive::Node': { paths: 'Role', is: 'a node role enum (ACTIVE / BACKUP)' },
   'AWS::Organizations::Account': { paths: 'RoleName', is: 'the name of a role Organizations creates in the new account, not one it reads' },
@@ -539,8 +544,9 @@ function registryTypes(): Record<string, ScalarTree> {
 }
 
 /**
- * A key naming a role, or a list of roles (`Role`, `RoleArn`, `IamRoles`,
- * `RoleArns`, `ExecutionRoleARN`, `IamRoleForIdentityCenterApplicationArn`),
+ * A key naming a role, or a list of roles (`Role`, `RoleArn`, `RoleName`,
+ * `IamRoles`, `RoleArns`, `ExecutionRoleARN`,
+ * `IamRoleForIdentityCenterApplicationArn`),
  * or a property that takes a role under
  * another name (API Gateway's `Credentials` / `CredentialsArn`, Cognito's
  * `SnsCallerArn`).
@@ -548,7 +554,7 @@ function registryTypes(): Record<string, ScalarTree> {
  * A role property named otherwise, or one the snapshot does not type as a
  * single string scalar (`'s'`), is reached by {@link specRolePaths}.
  */
-const ROLE_KEY = /(roles?(arns?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;
+const ROLE_KEY = /(roles?(arns?|names?)?|role\w*arns?|credentials(arn)?|callerarn)$/i;
 
 /**
  * A consumer reached through an instance profile rather than a role property
@@ -566,9 +572,9 @@ const INSTANCE_PROFILE_KEY = /instanceprofile(arn|name)?$/i;
 
 /** Whether a string-typed leaf names a role or an instance profile. */
 function namesRole(type: string, key: string, parentKey: string, topLevel: boolean): boolean {
+  if (topLevel && isOwnName(type, key)) return false;
   if (ROLE_KEY.test(key)) return true;
   if (type.startsWith('AWS::DMS::')) return false;
-  if (topLevel && isOwnName(type, key)) return false;
   return INSTANCE_PROFILE_KEY.test(key) || (/^(arn|name)$/i.test(key) && INSTANCE_PROFILE_KEY.test(parentKey));
 }
 
@@ -590,6 +596,7 @@ function isOwnName(type: string, key: string): boolean {
  * {@link NOT_A_ROLE} path.
  */
 const ROLE_REF = /^AWS::IAM::(Role|InstanceProfile)$/;
+const PRINCIPAL_KEY = /principals?(arns?)?$/i;
 const ROLE_DOC = new RegExp(
   String.raw`^\W*(specifies |identifies |contains |provides )?` +
     String.raw`(the |an? |one or more |a list of |list of |array of )?` +
@@ -654,7 +661,10 @@ function specRolePaths(spec: SpecDb): Map<string, string[]> {
           !(prefix === '' && isOwnName(type, key)) &&
           ((prop.relationshipRefs ?? []).some((ref) => ROLE_REF.test(ref.cloudFormationType)) ||
             ROLE_DOC.test(prop.documentation ?? ''));
-        const named = namesRole(type, key, parentKey, prefix === '');
+        // A principal the documentation says may be an IAM role: a resource
+        // policy or grant naming a role (EKS `PrincipalArn`, Lambda `Principal`).
+        const principal = PRINCIPAL_KEY.test(key) && /\bIAM roles?\b/i.test(prop.documentation ?? '');
+        const named = principal || namesRole(type, key, parentKey, prefix === '');
         const leaf = (t: SpecType, path: string): void => {
           if ('element' in t) leaf(t.element, `${path}${t.type === 'array' ? '[]' : '{}'}`);
           else if ('types' in t) for (const member of t.types) leaf(member, path);
@@ -784,7 +794,10 @@ describe('fresh-role consumer ledger (#8049)', () => {
     // untyped), and a snapshot type whose role path the snapshot does not type.
     expect(Object.keys(types)).not.toContain('AWS::IoTEvents::DetectorModel');
     expect(population.get('AWS::IoTEvents::DetectorModel')).toBe('RoleArn');
-    expect(population.get('AWS::Kendra::DataSource')).toContain('RoleArn');
+    expect(nameOnly.get('AWS::AppConfig::Extension')).toBeUndefined();
+    expect(population.get('AWS::AppConfig::Extension')).toBe('Actions{}[].RoleArn');
+    // A principal documented as possibly an IAM role.
+    expect(population.get('AWS::EKS::AccessEntry')).toContain('PrincipalArn');
     // A type cdkd refuses as non-provisionable creates nothing.
     expect(specPaths.get('AWS::MediaLive::Channel')).toContain('RoleArn');
     expect(population.has('AWS::MediaLive::Channel')).toBe(false);
@@ -805,7 +818,8 @@ describe('fresh-role consumer ledger (#8049)', () => {
   it('names each measured type once, and only types the registry knows', () => {
     const seen = MEASURED.map((row) => row.type);
     expect(new Set(seen).size).toBe(seen.length);
-    for (const type of seen) expect(Object.keys(types)).toContain(type);
+    // A type the snapshot lacks is measurable too, once the spec knows it.
+    for (const type of seen) expect(type in types || specPaths.has(type)).toBe(true);
   });
 
   it('records, for each measured type, exactly the role paths the registry gives it', () => {
@@ -929,6 +943,8 @@ describe('fresh-role consumer ledger (#8049)', () => {
     // registry or spec refresh adds is measured or recorded in NOT_A_ROLE;
     // raising the ceiling instead is a decision its PR body states, for a type
     // no one can create here (go-to-k/cdkd#8241).
-    expect(readBaseline().size).toBeLessThanOrEqual(BASELINE_CEILING);
+    // Equal, not at most: a measurement lowers the literal in the same PR, so
+    // the slot it frees cannot be reused silently.
+    expect(readBaseline().size, `set BASELINE_CEILING to ${readBaseline().size}`).toBe(BASELINE_CEILING);
   });
 });

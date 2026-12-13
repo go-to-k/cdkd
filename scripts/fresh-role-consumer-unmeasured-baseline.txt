@@ -143,10 +143,14 @@ AWS::EC2::EnclaveCertificateIamRoleAssociation RoleArn
 # EXTERNAL: DeliverCrossAccountRole needs a cross-account role (s3: 'not applicable for s3 delivery'; cloud-watch-logs:...
 # #8241, reached through the spec (relationshipRefs): DeliverLogsPermissionArn, not attempted
 AWS::EC2::FlowLog DeliverCrossAccountRole DeliverLogsPermissionArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::EC2::VPCEndpointServicePermissions AllowedPrincipals[]
 # EXTERNAL: PeerRoleArn is a cross-account role in the peer account
 AWS::EC2::VPCPeeringConnection PeerRoleArn
 # EXTERNAL: needs a genuine upstream registry (same-account ecr upstream: 'Upstream registry URL cannot be the same as...
 AWS::ECR::PullThroughCacheRule CustomRoleArn UpstreamRoleArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::EKS::AccessEntry PrincipalArn
 # EXTERNAL: ArgoCD needs IAM Identity Center
 AWS::EKS::Capability Configuration.ArgoCd.RbacRoleMappings[].Role RoleArn
 # EXTERNAL: needs an EKS cluster with worker capacity, a registered virtual cluster/namespace and an ACM certificate (n...
@@ -216,8 +220,8 @@ AWS::IoTSiteWise::Task TaskConfiguration.ContainerTaskConfiguration.TaskExecutio
 # EXTERNAL: needs an MSK cluster (provisioned, >25 min, hourly billing) plus a custom connector plugin JAR; not attempted
 AWS::KafkaConnect::Connector ServiceExecutionRoleArn
 # UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
-# #8241, reached through the spec (documentation, and paths the registry snapshot does not type): CustomDocumentEnrichmentConfiguration.PostExtractionHookConfiguration.LambdaArn CustomDocumentEnrichmentConfiguration.PreExtractionHookConfiguration.LambdaArn, not attempted; DataSourceConfiguration.WebCrawlerConfiguration.AuthenticationConfiguration.BasicAuthentication[].Credentials DataSourceConfiguration.WebCrawlerConfiguration.ProxyConfiguration.Credentials recorded NOT_A_ROLE
-AWS::Kendra::DataSource CustomDocumentEnrichmentConfiguration.PostExtractionHookConfiguration.LambdaArn CustomDocumentEnrichmentConfiguration.PreExtractionHookConfiguration.LambdaArn CustomDocumentEnrichmentConfiguration.RoleArn RoleArn
+# #8241, reached through the spec (paths the registry snapshot does not type): RoleArn, not attempted; the Credentials paths and the hook LambdaArn paths are recorded NOT_A_ROLE
+AWS::Kendra::DataSource CustomDocumentEnrichmentConfiguration.RoleArn RoleArn
 # UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
 AWS::Kendra::Faq RoleArn
 # UNAVAILABLE: CREATE failed for I: Amazon Kendra is no longer accepting new customers. (Service: Kendra, Status Code: 400)
@@ -289,6 +293,10 @@ AWS::QuickSight::ActionConnector AuthenticationConfig.AuthenticationMetadata.Iam
 AWS::QuickSight::DataSource AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn AlternateDataSourceParameters[].AthenaParameters.RoleArn AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn AlternateDataSourceParameters[].S3Parameters.RoleArn AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.ConsumerAccountRoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].AthenaParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].RedshiftParameters.IAMParameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].S3Parameters.RoleArn Credentials.CredentialPair.AlternateDataSourceParameters[].SnowflakeParameters.DatabaseAccessControlRole Credentials.CredentialPair.AlternateDataSourceParameters[].StarburstParameters.DatabaseAccessControlRole DataSourceParameters.AthenaParameters.ConsumerAccountRoleArn DataSourceParameters.AthenaParameters.RoleArn DataSourceParameters.RedshiftParameters.IAMParameters.RoleArn DataSourceParameters.S3Parameters.RoleArn DataSourceParameters.SnowflakeParameters.DatabaseAccessControlRole DataSourceParameters.StarburstParameters.DatabaseAccessControlRole
 # ACCOUNT-LEVEL: no QuickSight account subscription (describe-account-subscription: "The account does not exist"); subscribi...
 AWS::QuickSight::VPCConnection RoleArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::RAM::PrincipalAssociation Principal
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::RAM::ResourceShare Principals[]
 # EXTERNAL: "Domain name 'l8059m7.example.com' for managed endpoint not allowlisted." (earlier: "Missing domain name.")
 AWS::RTBFabric::ResponderGateway ManagedEndpointConfiguration.AutoScalingGroupsConfiguration.RoleArn ManagedEndpointConfiguration.EksEndpointsConfiguration.RoleArn
 # EXTERNAL: no IAM Identity Center instance in account (sso-admin list-instances empty)
@@ -296,7 +304,8 @@ AWS::Redshift::RedshiftIdcApplication IamRoleArn
 # UNAVAILABLE: CC: "Unknown error"; CLI create/list-stream-processors AccessDeniedException for this principal (old role too)
 AWS::Rekognition::StreamProcessor RoleArn
 # EXTERNAL: CrossAccountRoleArns needs a role from ANOTHER account: "Cannot provide cross account role from primary acc...
-AWS::ResilienceHubV2::Service PermissionModel.CrossAccountRoleArns[].CrossAccountRoleArn
+# #8241, reached through the spec (a RoleName key): PermissionModel.InvokerRoleName, not attempted
+AWS::ResilienceHubV2::Service PermissionModel.CrossAccountRoleArns[].CrossAccountRoleArn PermissionModel.InvokerRoleName
 # UNAVAILABLE: needs an application group; AppRegistry Application create refused: "AWS Service Catalog AppRegistry is in...
 AWS::ResourceGroups::TagSyncTask RoleArn
 # ACCOUNT-LEVEL: needs the per-region AccessGrantsInstance singleton (none exists in account)
@@ -346,6 +355,8 @@ AWS::SecurityLake::Subscriber SubscriberRoleArn
 AWS::SecurityLake::SubscriberNotification NotificationConfiguration.HttpsNotificationConfiguration.TargetRoleArn
 # ACCOUNT-LEVEL: account-wide DRT access grant (needs Shield Advanced subscription)
 AWS::Shield::DRTAccess RoleArn
+# #8241, reached through the spec: a principal documented as possibly an IAM role
+AWS::Signer::ProfilePermission Principal
 # UNAVAILABLE: IAM refuses principal simspaceweaver.amazonaws.com ("Invalid principal in policy") -- service unavailable (...
 AWS::SimSpaceWeaver::Simulation RoleArn
 # EXTERNAL: requires an activated gateway (EC2/VM appliance activation key)
