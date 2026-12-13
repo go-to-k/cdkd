@@ -594,6 +594,17 @@ export interface UpdateContext extends SecretMaskingContext {
   readModelOmittedKeys?: readonly string[] | undefined;
 
   /**
+   * go-to-k/cdkd#8175: the unsettled names whose RECORD value equals the
+   * template's (non-empty), on a `cc-api` record: a key an earlier update's
+   * cleared-sibling check left unsettled (that record keeps the template's
+   * value, where #7099 keeps the previous one). When this update re-sent one
+   * and the read still lacks it, Cloud Control keeps it unsettled with a
+   * warning instead of counting it applied. Set only by the deploy's in-place
+   * UPDATE.
+   */
+  unsettledHeldByRecord?: ReadonlySet<string> | undefined;
+
+  /**
    * go-to-k/cdkd#6824: top-level NAMES (never values) whose previous side is a
    * `{{resolve:...}}` reference the template still spells the same way, at
    * the very secret version the record attests AWS was last sent. Decided by

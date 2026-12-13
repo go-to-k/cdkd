@@ -6,7 +6,7 @@
  * loss from the record's pre-update snapshot and the post-update read-back,
  * and sends the declared value once more.
  */
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const mockCloudFormationSend = vi.hoisted(() => vi.fn());
@@ -39,6 +39,7 @@ import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-o
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
+import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/read.js';
 
 const SS = 'AWS::CloudFormation::StackSet';
 const ID = 'c8175-ss:0000';
@@ -180,6 +181,8 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(patches[1]).toEqual([{ op: 'add', path: '/Description', value: DESC }]);
     expect(live['Description']).toBe(DESC);
     expect(result.sentTopLevelKeys).toContain('Description');
+    // The newest read replaces the attributes: Description is back (masked as a non-attribute key).
+    expect(Object.keys(result.attributes ?? {})).toContain('Description');
     expect(result.leftUnsettled ?? []).not.toContain('Description');
     expect(logged.info.some((m) => m.includes('[cc-cleared-sibling]'))).toBe(true);
     expect(logged.warn.filter((m) => m.includes('[cc-cleared-sibling]'))).toEqual([]);
@@ -254,6 +257,132 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(result.leftUnsettled ?? []).not.toContain('Description');
     expect(result.sentTopLevelKeys ?? []).not.toContain('Description');
     expect(logged.warn.some((m) => m.includes('ValidationException'))).toBe(true);
+  });
+
+  it('a read before the send that already lacked the key: lost out of band, nothing sent (T1)', async () => {
+    // Removed out of band since the last deploy; the snapshot still holds it.
+    delete live['Description'];
+    await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+      observedBeforeUpdate: observedV0,
+    });
+    const reads = mockCloudControlSend.mock.calls.map(([c]) => commandName(c));
+    // The pre-send read happened before the update (the path this pins).
+    expect(reads.indexOf('GetResourceCommand')).toBeLessThan(reads.indexOf('UpdateResourceCommand'));
+    expect(sentPatches()).toHaveLength(1);
+  });
+
+  it('a create-only key is never sent back (the schema wiring, path.length === 1)', async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        ...SCHEMA,
+        createOnlyProperties: [...SCHEMA.createOnlyProperties, '/properties/Description'],
+      }),
+    });
+    await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+      observedBeforeUpdate: observedV0,
+    });
+    expect(sentPatches()).toHaveLength(1);
+  });
+
+  it('a throttled confirming read is retried, not read as "nothing to send" (K1)', async () => {
+    ccModelReadRetryDelays.sleep = () => Promise.resolve();
+    try {
+      const base = mockCloudControlSend.getMockImplementation()!;
+      let updates = 0;
+      let throttled = false;
+      mockCloudControlSend.mockImplementation((cmd: unknown) => {
+        if (commandName(cmd) === 'UpdateResourceCommand') updates += 1;
+        // The first read after the sparse read-back is the confirming read.
+        if (commandName(cmd) === 'GetResourceCommand' && updates === 1 && !throttled) {
+          const reads = mockCloudControlSend.mock.calls.filter(
+            ([c]) => commandName(c) === 'GetResourceCommand'
+          ).length;
+          if (reads >= 3) {
+            throttled = true;
+            return Promise.reject(
+              Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+            );
+          }
+        }
+        return base(cmd);
+      });
+      await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+        observedBeforeUpdate: observedV0,
+      });
+      expect(throttled).toBe(true);
+      expect(sentPatches()).toHaveLength(2);
+      expect(live['Description']).toBe(DESC);
+    } finally {
+      delete ccModelReadRetryDelays.sleep;
+    }
+  });
+
+  it('the next deploy keeps a re-sent unsettled key unsettled while AWS still lacks it (C4)', async () => {
+    // AWS refuses to hold it: every write clears it again.
+    const base = mockCloudControlSend.getMockImplementation()!;
+    mockCloudControlSend.mockImplementation((cmd: unknown) => {
+      const out = base(cmd);
+      if (commandName(cmd) === 'UpdateResourceCommand') delete live['Description'];
+      return out;
+    });
+    delete live['Description'];
+    live['ManagedExecution'] = { Active: false };
+    // settleUnsettledPrevious removed Description from the previous side; the
+    // resender's patch adds it.
+    const { Description: _d, ...previous } = v1;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const provider = new CloudControlProvider();
+    provider.sleep = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+    };
+    const result = await provider
+      .update('SS', ID, SS, v1, previous, {
+        observedBeforeUpdate: { ...previous, StackSetId: ID },
+        unsettledProperties: new Set(['Description']),
+        unsettledHeldByRecord: new Set(['Description']),
+      })
+      .finally(() => vi.useRealTimers());
+    expect(sentPatches()[0]).toContainEqual({ op: 'add', path: '/Description', value: DESC });
+    expect(result.leftUnsettled).toContain('Description');
+    expect(result.sentTopLevelKeys ?? []).not.toContain('Description');
+    expect(logged.warn.some((m) => m.includes('still lacks Description'))).toBe(true);
+  });
+
+  describe('a #8098 confirmation re-run inside the same update() (T3)', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('spends one extra send per update() call: the re-run warns, never sends a fourth', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const base = mockCloudControlSend.getMockImplementation()!;
+      let accepted = 0;
+      mockCloudControlSend.mockImplementation((cmd: unknown) => {
+        const before = live['Tags'];
+        const out = base(cmd) as Promise<unknown>;
+        if (commandName(cmd) !== 'UpdateResourceCommand') return out;
+        accepted += 1;
+        // The first Tags write lands late (never, here); the re-run's lands.
+        if (accepted === 1) live['Tags'] = before;
+        return out;
+      });
+      const provider = new CloudControlProvider();
+      provider.sleep = async (ms: number) => {
+        vi.setSystemTime(Date.now() + ms);
+      };
+      const tags = [{ Key: 'k1', Value: 'v2' }];
+      await provider.update('SS', ID, SS, { ...v1, Tags: tags }, v0, {
+        observedBeforeUpdate: observedV0,
+        unsettledProperties: new Set(['Tags']),
+      });
+      const patches = sentPatches();
+      // Run 1: the update, then #8175's add. Run 2 (the #8098 re-send): the update only.
+      expect(patches).toHaveLength(3);
+      expect(patches[1]).toEqual([{ op: 'add', path: '/Description', value: DESC }]);
+      expect(patches[2]!.some((op) => op.path === '/Description')).toBe(false);
+      // Run 2 cleared it again: the key run 1 restored is reported, once.
+      expect(logged.warn.filter((m) => m.includes('[cc-cleared-sibling]'))).toHaveLength(1);
+    });
   });
 
   it('composes with #8181: its in-send re-send first, then ours once; three sends at most', async () => {

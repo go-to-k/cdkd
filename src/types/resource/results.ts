@@ -189,6 +189,13 @@ interface ResourceUpdateResultBase
    * cannot tell. Names only, never a value.
    */
   leftUnsettled?: readonly string[];
+  /**
+   * go-to-k/cdkd#8175: the names in {@link leftUnsettled} a fresh read PROVED
+   * AWS lacks (a declared key an update cleared, or one still missing after
+   * cdkd re-sent it). The #8098 confirmation reads an absent key as "cannot
+   * judge" and settles it; it must not settle these. Names only.
+   */
+  provenUnsettled?: readonly string[];
 }
 
 /**

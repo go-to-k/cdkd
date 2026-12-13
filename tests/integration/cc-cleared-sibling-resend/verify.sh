@@ -46,20 +46,22 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 . ../s3-versions.sh
 
-STACK="CdkdCcClearedSiblingResendExample"
 REGION="${AWS_REGION:-us-east-1}"
-STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CSR_SUFFIX="r$(date +%s | tail -c 9)"
 export CSR_SUFFIX
+# Run-unique: cleanup's `state destroy` can never reach another run's record.
+STACK="CdkdCcClearedSiblingResend-${CSR_SUFFIX}"
+export CSR_STACK="${STACK}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 SS_NAME="cdkd-csr-ss-${CSR_SUFFIX}"
 DESC="cdkd integ stack set description (#8175)"
 
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes >/dev/null 2>&1
   # Only THIS run's names (its suffix): never a concurrent run's in another region.
   aws cloudformation delete-stack-set --stack-set-name "${SS_NAME}" --region "${REGION}" >/dev/null 2>&1
   for r in "cdkd-csr-admin-${CSR_SUFFIX}" "cdkd-csr-exec-${CSR_SUFFIX}"; do

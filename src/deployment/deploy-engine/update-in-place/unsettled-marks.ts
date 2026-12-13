@@ -1,6 +1,7 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { sameUncutValue } from '../../../provisioning/cloud-control/unapplied-update.js';
 
 /**
  * go-to-k/cdkd#7538: `UpdateContext.currentRecordObservedProperties`, the
@@ -26,25 +27,55 @@ export function unsettledObservedContext(
  */
 export function recordObservedContext(
   unsettled: ReadonlySet<string>,
-  currentResource: ResourceState
+  currentResource: ResourceState,
+  resolvedProps?: Readonly<Record<string, unknown>>
 ): {
   currentRecordObservedProperties?: Readonly<Record<string, unknown>>;
   observedBeforeUpdate?: Readonly<Record<string, unknown>>;
   readModelOmittedKeys?: readonly string[];
+  unsettledHeldByRecord?: ReadonlySet<string>;
 } {
   const base = unsettledObservedContext(unsettled, currentResource);
-  if (
-    currentResource.provisionedBy !== 'cc-api' ||
-    currentResource.observedProperties === undefined
-  )
-    return base;
+  if (currentResource.provisionedBy !== 'cc-api') return base;
+  const held = heldByRecord(unsettled, currentResource.properties ?? {}, resolvedProps);
   return {
     ...base,
-    observedBeforeUpdate: currentResource.observedProperties,
-    ...(currentResource.ccReadModelOmittedKeys !== undefined && {
-      readModelOmittedKeys: currentResource.ccReadModelOmittedKeys,
+    ...(currentResource.observedProperties !== undefined && {
+      observedBeforeUpdate: currentResource.observedProperties,
     }),
+    ...((currentResource.observedProperties !== undefined || held.size > 0) &&
+      currentResource.ccReadModelOmittedKeys !== undefined && {
+        readModelOmittedKeys: currentResource.ccReadModelOmittedKeys,
+      }),
+    ...(held.size > 0 && { unsettledHeldByRecord: held }),
   };
+}
+
+/**
+ * go-to-k/cdkd#8175: the unsettled names whose record value equals the
+ * template's (non-empty): a key the cleared-sibling check left unsettled
+ * (the record keeps the template's value), never one #7099 left (the record
+ * keeps the PREVIOUS value there).
+ */
+function heldByRecord(
+  unsettled: ReadonlySet<string>,
+  recorded: Readonly<Record<string, unknown>>,
+  resolvedProps: Readonly<Record<string, unknown>> | undefined
+): ReadonlySet<string> {
+  if (resolvedProps === undefined) return new Set();
+  return new Set(
+    [...unsettled].filter(
+      (name) =>
+        !isEmptyValue(resolvedProps[name]) && sameUncutValue(recorded[name], resolvedProps[name])
+    )
+  );
+}
+
+function isEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value).length === 0;
+  return false;
 }
 
 /**

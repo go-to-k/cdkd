@@ -766,7 +766,10 @@ export async function updateInIdLogScope(
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),
         heldBeforeSend: preSendLive,
-        reread: () => this.readCcResourceModel(resourceType, physicalId, idLog),
+        resentUnsettled: updateSent ? context?.unsettledHeldByRecord : undefined,
+        // Throttle-retried reads (#8073), as the update's own live read.
+        reread: () =>
+          updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read(),
         createOnlyKeys: async () =>
           new Set(
             (await getCreateOnlyPropertyPaths(resourceType))
@@ -776,7 +779,7 @@ export async function updateInIdLogScope(
         carried: absentKeyBudgetOf(idLog).learned,
         send: async (ops) => {
           await submit(ops);
-          return this.readCcResourceModel(resourceType, physicalId, idLog);
+          return updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog).read();
         },
         warn: (message) => idLog.warn(message),
         info: (message) => idLog.info(message),

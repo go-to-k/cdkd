@@ -5,9 +5,12 @@ import {
   resendClearedSiblings,
   settleClearedSiblings,
   clearedSiblingBudgetOf,
+  isExplicitRefusal,
+  applyClearedSiblings,
 } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
 import { recordObservedContext } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { updateLiveModel } from '../../../src/provisioning/cloud-control/update-live-read.js';
 
 // go-to-k/cdkd#8175: an update whose AWS side effect clears a declared key the
 // template did not change (a StackSet's Description when ManagedExecution is
@@ -27,7 +30,13 @@ const observedAxis: Axis<'had' | 'lacked' | 'other' | 'no-snapshot'> = [
   'other',
   'no-snapshot',
 ];
-const readBackAxis: Axis<'had' | 'lacked' | 'null' | 'other'> = ['had', 'lacked', 'null', 'other'];
+const readBackAxis: Axis<'had' | 'lacked' | 'null' | 'empty' | 'other'> = [
+  'had',
+  'lacked',
+  'null',
+  'empty',
+  'other',
+];
 const writeOnlyAxis: Axis<boolean> = [false, true];
 const omittedAxis: Axis<boolean> = [false, true];
 const sentAxis: Axis<boolean> = [false, true];
@@ -62,6 +71,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
                 const live: Record<string, unknown> = { Sibling: 2 };
                 if (readBack === 'had') live['Key'] = declared;
                 if (readBack === 'null') live['Key'] = null;
+                if (readBack === 'empty') live['Key'] = shape === 'string' ? '' : shape === 'object' ? {} : [];
                 if (readBack === 'other') live['Key'] = shaped(shape, OTHER);
                 const keys = provenClearedSiblings({
                   previous,
@@ -75,7 +85,7 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
                 const expected =
                   !changed &&
                   observed === 'had' &&
-                  (readBack === 'lacked' || readBack === 'null') &&
+                  (readBack === 'lacked' || readBack === 'null' || readBack === 'empty') &&
                   !writeOnly &&
                   !omitted &&
                   !sent;
@@ -89,9 +99,9 @@ describe('provenClearedSiblings — generated invariant over the input space (#8
               }
 
   it('covers both verdicts (floors)', () => {
-    // 2 read-back arms (lacked, null) × 3 shapes in the proven cell.
-    expect(cells.filter((c) => c.proven)).toHaveLength(6);
-    expect(cells).toHaveLength(768);
+    // 3 read-back arms (lacked, null, empty) × 3 shapes in the proven cell.
+    expect(cells.filter((c) => c.proven)).toHaveLength(9);
+    expect(cells).toHaveLength(960);
   });
 
   it('never proves an empty declared value, nor a key the previous side lacks', () => {
@@ -216,7 +226,7 @@ describe('settleClearedSiblings (#8175)', () => {
   const run = (over: Record<string, unknown> = {}) =>
     settleClearedSiblings({
       ...base,
-      budget: { used: false },
+      budget: { used: false, restored: [] },
       reread: vi.fn().mockResolvedValue(LOST),
       send: vi.fn().mockResolvedValue({ Description: DECLARED }),
       ...over,
@@ -311,6 +321,113 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(clearedSiblingBudgetOf({}).used).toBe(false);
   });
 
+  it('sends only a key BOTH reads lack (C1): the fresh read lacking another key proves nothing', async () => {
+    const send = vi.fn();
+    const out = await run({
+      send,
+      previous: { Description: DECLARED, Other: 'o', ManagedExecution: { Active: true } },
+      desired: { Description: DECLARED, Other: 'o' },
+      observedBefore: { Description: DECLARED, Other: 'o' },
+      // The update's read-back lacks Description only; the fresh read lacks Other only.
+      live: { Other: 'o' },
+      reread: vi.fn().mockResolvedValue({ Description: DECLARED }),
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(out.resent).toEqual([]);
+  });
+
+  it('a failed confirming read sends nothing and says so (K1)', async () => {
+    const send = vi.fn();
+    const warn = vi.fn();
+    await run({ send, warn, reread: vi.fn().mockResolvedValue(undefined) });
+    expect(send).not.toHaveBeenCalled();
+    expect(warn.mock.calls[0]?.[0]).toContain('the confirming read failed');
+  });
+
+  it('an interrupted extra send (abandoned wait, throttle, conflict) keeps the key unsettled (C2)', async () => {
+    const interrupted = [
+      Object.assign(new Error('abandoned'), { name: 'CloudControlWaitAbandonedError' }),
+      Object.assign(new Error('slow down'), { name: 'ThrottlingException' }),
+      Object.assign(new Error('busy'), { name: 'ConcurrentModificationException' }),
+      Object.assign(new Error('failed'), {
+        name: 'CloudControlOperationFailedError',
+        ccErrorCode: 'ResourceConflict',
+      }),
+    ];
+    for (const error of interrupted) {
+      const warn = vi.fn();
+      const out = await run({ warn, send: vi.fn().mockRejectedValue(error) });
+      expect(out.stillLost).toEqual(['Description']);
+      expect(out.unwritten).toEqual(['Description']);
+      expect(warn.mock.calls[0]?.[0]).toContain('may still be running');
+    }
+  });
+
+  it('an explicit refusal is reported, never left unsettled (C2)', async () => {
+    const refusals = [
+      Object.assign(new Error('bad'), { name: 'ValidationException' }),
+      Object.assign(new Error('failed'), {
+        name: 'CloudControlOperationFailedError',
+        ccErrorCode: 'InvalidRequest',
+      }),
+    ];
+    for (const error of refusals) {
+      const warn = vi.fn();
+      const out = await run({ warn, send: vi.fn().mockRejectedValue(error) });
+      expect(out.stillLost).toEqual([]);
+      expect(warn.mock.calls[0]?.[0]).toContain(error.name);
+    }
+  });
+
+  it('isExplicitRefusal classifies by class and Cloud Control error code', () => {
+    const failed = (code?: string) =>
+      Object.assign(new Error('x'), { name: 'CloudControlOperationFailedError', ccErrorCode: code });
+    expect(isExplicitRefusal(failed('NotUpdatable'))).toBe(true);
+    expect(isExplicitRefusal(failed(undefined))).toBe(true);
+    expect(isExplicitRefusal(failed('Throttling'))).toBe(false);
+    expect(isExplicitRefusal(failed('NotStabilized'))).toBe(false);
+    expect(isExplicitRefusal(Object.assign(new Error('x'), { name: 'TimeoutError' }))).toBe(false);
+    expect(isExplicitRefusal('text')).toBe(false);
+  });
+
+  it('a #8098 re-run that finds a key this budget restored lost again warns (K-N1)', async () => {
+    const budget = { used: true, restored: ['Description'] };
+    const warn = vi.fn();
+    const send = vi.fn();
+    const out = await run({ budget, warn, send });
+    expect(send).not.toHaveBeenCalled();
+    expect(out.stillLost).toEqual(['Description']);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a re-sent unsettled key unsettled when AWS still lacks it (C4)', async () => {
+    const warn = vi.fn();
+    const send = vi.fn();
+    const out = await run({
+      warn,
+      send,
+      // The next deploy: settleUnsettledPrevious removed it from the previous side,
+      // the resender sent it, and AWS still lacks it.
+      previous: { ManagedExecution: { Active: false } },
+      desired: { Description: DECLARED },
+      observedBefore: { ManagedExecution: { Active: false } },
+      sent: ['Description'],
+      resentUnsettled: new Set(['Description']),
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(out.stillLost).toEqual(['Description']);
+    expect(out.unwritten).toEqual(['Description']);
+    expect(warn.mock.calls[0]?.[0]).toContain('still lacks');
+    // Held by the fresh read: settled as before.
+    const held = await run({
+      previous: {},
+      sent: ['Description'],
+      resentUnsettled: new Set(['Description']),
+      reread: vi.fn().mockResolvedValue({ Description: DECLARED }),
+    });
+    expect(held.stillLost).toEqual([]);
+  });
+
   it('never sends on a drift --revert or a rollback replay', async () => {
     for (const flag of [{ desiredFromAwsReadback: true }, { replayingState: true }]) {
       const send = vi.fn();
@@ -320,6 +437,27 @@ describe('settleClearedSiblings (#8175)', () => {
       expect(reread).not.toHaveBeenCalled();
       expect(out.resent).toEqual([]);
     }
+  });
+});
+
+describe('applyClearedSiblings (#8175)', () => {
+  it('replaces attributes with the newest read, adds restored keys to sent, removes unwritten ones', () => {
+    const result = { physicalId: 'p', wasReplaced: false, attributes: { Stale: 1 } } as never as {
+      physicalId: string;
+      wasReplaced: boolean;
+      attributes: Record<string, unknown>;
+      leftUnsettled?: string[];
+    };
+    const sent = ['ManagedExecution', 'Lost'];
+    applyClearedSiblings(result as never, sent, {
+      resent: ['Description'],
+      stillLost: ['Lost'],
+      unwritten: ['Lost'],
+      live: { Description: DECLARED },
+    });
+    expect(result.attributes).toEqual({ Description: DECLARED });
+    expect(sent).toEqual(['ManagedExecution', 'Description']);
+    expect(result.leftUnsettled).toEqual(['Lost']);
   });
 });
 
@@ -357,6 +495,25 @@ describe('recordObservedContext (#8175)', () => {
     expect(recordObservedContext(new Set(), record({ provisionedBy: 'cc-api' }))).toEqual({});
   });
 
+  it('names the unsettled keys the record holds at the template value, never a #7099 one (C4)', () => {
+    const ctx = recordObservedContext(
+      new Set(['Description', 'Changed', 'Empty']),
+      record({
+        provisionedBy: 'cc-api',
+        properties: { Description: DECLARED, Changed: 'previous', Empty: '' },
+      }),
+      { Description: DECLARED, Changed: 'attempted', Empty: '' }
+    );
+    expect([...(ctx.unsettledHeldByRecord ?? [])]).toEqual(['Description']);
+    expect(
+      recordObservedContext(
+        new Set(['Description']),
+        record({ provisionedBy: 'sdk', properties: { Description: DECLARED } }),
+        { Description: DECLARED }
+      )
+    ).toEqual({});
+  });
+
   it('keeps #7538’s unsettled field beside it', () => {
     const ctx = recordObservedContext(
       new Set(['Description']),
@@ -364,5 +521,44 @@ describe('recordObservedContext (#8175)', () => {
     );
     expect(ctx.currentRecordObservedProperties).toEqual({ Description: DECLARED });
     expect(ctx.observedBeforeUpdate).toEqual({ Description: DECLARED });
+  });
+});
+
+describe('UpdateLiveModel.peek (#8175): only a COMPLETED read, never one in flight', () => {
+  const ids = { logicalId: 'SS', physicalId: 'p', resourceType: 'AWS::CloudFormation::StackSet' };
+
+  it('is undefined before any read, while one is in flight, and after invalidate', async () => {
+    let resolve!: (v: { model: Record<string, unknown> }) => void;
+    const live = updateLiveModel(
+      () => new Promise((r) => (resolve = r)),
+      ids
+    );
+    expect(live.peek?.()).toBeUndefined();
+    const reading = live.read();
+    expect(live.peek?.()).toBeUndefined();
+    resolve({ model: { Description: DECLARED } });
+    await reading;
+    expect(live.peek?.()).toEqual({ Description: DECLARED });
+    live.invalidate();
+    expect(live.peek?.()).toBeUndefined();
+  });
+
+  it('is undefined after a failed read, and never starts one', async () => {
+    const readOutcome = vi.fn().mockResolvedValue({ failure: 'AccessDenied', transient: false });
+    const live = updateLiveModel(readOutcome, ids);
+    expect(live.peek?.()).toBeUndefined();
+    expect(readOutcome).not.toHaveBeenCalled();
+    await live.read();
+    expect(live.peek?.()).toBeUndefined();
+  });
+
+  it('a read invalidated while in flight never becomes the peeked model', async () => {
+    let resolve!: (v: { model: Record<string, unknown> }) => void;
+    const live = updateLiveModel(() => new Promise((r) => (resolve = r)), ids);
+    const reading = live.read();
+    live.invalidate();
+    resolve({ model: { Description: DECLARED } });
+    await reading;
+    expect(live.peek?.()).toBeUndefined();
   });
 });
