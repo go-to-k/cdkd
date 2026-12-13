@@ -823,9 +823,11 @@ Every SDK provider's create is classified by what it does on such a held key
 — refuses, adopts the same physical id, upserts under another id, or always
 makes a new object — in the generated
 [held-key create table](_generated/held-key-creates.md); a new provider fails
-CI until it has a row, and one whose create lands on a held object names the
+CI until it has a row, one whose create lands on a held object names the
 guard its delete uses (issue
-[#7372](https://github.com/go-to-k/cdkd/issues/7372)):
+[#7372](https://github.com/go-to-k/cdkd/issues/7372)), and a create that starts
+sending another SDK command fails CI until its row is re-read (issue
+[#8241](https://github.com/go-to-k/cdkd/issues/8241)):
 
 | Kind of create | Types | What the delete leaves |
 | --- | --- | --- |
@@ -835,7 +837,7 @@ guard its delete uses (issue
 | Subnet association | SubnetNetworkAclAssociation | the subnet on the ACL a surviving record declares; a rollback that moves it points that record at the association id AWS minted ([#7395](https://github.com/go-to-k/cdkd/issues/7395)) |
 | Cloud Control | any type | a resource whose identifier another surviving Cloud Control record carries |
 | Cloud Control | SNS Subscription | a subscription ARN a surviving record of either route carries ([#7394](https://github.com/go-to-k/cdkd/issues/7394)) |
-| Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot section](_generated/held-key-creates.md) classifies every Cloud Control `Association` / `Attachment` type with a composite identifier ([#8076](https://github.com/go-to-k/cdkd/issues/8076)) |
+| Cloud Control, parent slot | VPC DHCP options association, WAFv2 web ACL association | a parent slot holding another value (a replacement wrote it under a new identifier); a rollback re-creates an old record whose slot moved on rather than re-adopting it. The table's [parent-slot sections](_generated/held-key-creates.md) classify every Cloud Control type with a composite identifier, a create handler that sends no create action of its own service, or one that also puts, sets, associates or otherwise writes something that may exist ([#8076](https://github.com/go-to-k/cdkd/issues/8076), [#8105](https://github.com/go-to-k/cdkd/issues/8105), [#8241](https://github.com/go-to-k/cdkd/issues/8241)) |
 
 `S3BucketProvider.assertExistingBucketRegion` is the create-side twin of
 `assertRegionMatch`. It reads the bucket's region from the

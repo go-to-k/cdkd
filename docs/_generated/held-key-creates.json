@@ -11,1071 +11,1777 @@
       "verdict": "adopts-same-id",
       "create": "UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount",
       "guard": "#7322: its delete sends nothing, so no record removes the shared object",
-      "outside": "cfn-adopts: a region singleton every stack writes; CloudFormation updates it in place too (#7322)"
+      "outside": "cfn-adopts: a region singleton every stack writes; CloudFormation updates it in place too (#7322)",
+      "sends": [
+        "UpdateAccountCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::Authorizer",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAuthorizerCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::Deployment",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDeploymentCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::Method",
       "verdict": "refuses",
       "create": "PutMethod answers ConflictException for a method the resource has",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "DeleteMethodCommand",
+        "PutIntegrationCommand",
+        "PutIntegrationResponseCommand",
+        "PutMethodCommand",
+        "PutMethodResponseCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::Resource",
       "verdict": "refuses",
       "create": "CreateResource answers ConflictException for a path part the parent has",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateResourceCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::RestApi",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateRestApiCommand",
+        "DeleteRestApiCommand",
+        "ImportRestApiCommand",
+        "PutRestApiCommand",
+        "UpdateRestApiCommand"
+      ]
     },
     {
       "type": "AWS::ApiGateway::Stage",
       "verdict": "refuses",
       "create": "CreateStage: a key its parent already holds is refused (conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateStageCommand",
+        "DeleteStageCommand",
+        "UpdateStageCommand"
+      ]
     },
     {
       "type": "AWS::ApiGatewayV2::Api",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateApiCommand"
+      ]
     },
     {
       "type": "AWS::ApiGatewayV2::Authorizer",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAuthorizerCommand"
+      ]
     },
     {
       "type": "AWS::ApiGatewayV2::Integration",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateIntegrationCommand"
+      ]
     },
     {
       "type": "AWS::ApiGatewayV2::Route",
       "verdict": "refuses",
       "create": "CreateRoute: a key its parent already holds is refused (conflict) (route key)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateRouteCommand"
+      ]
     },
     {
       "type": "AWS::ApiGatewayV2::Stage",
       "verdict": "refuses",
       "create": "CreateStage: a key its parent already holds is refused (conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateStageCommand"
+      ]
     },
     {
       "type": "AWS::AppConfig::Environment",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateEnvironmentCommand"
+      ]
     },
     {
       "type": "AWS::AppSync::ApiKey",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateApiKeyCommand"
+      ]
     },
     {
       "type": "AWS::AppSync::DataSource",
       "verdict": "refuses",
       "create": "CreateDataSource: a key its parent already holds is refused (conflict) (name)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDataSourceCommand"
+      ]
     },
     {
       "type": "AWS::AppSync::GraphQLApi",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateGraphqlApiCommand",
+        "DeleteGraphqlApiCommand",
+        "PutGraphqlApiEnvironmentVariablesCommand"
+      ]
     },
     {
       "type": "AWS::AppSync::GraphQLSchema",
       "verdict": "adopts-same-id",
       "create": "StartSchemaCreation replaces the one schema of the API; the id is the API id",
       "guard": "schema deleted with its API: its delete sends nothing, so no record removes the shared object",
-      "outside": "cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: StartSchemaCreation replaces the API's schema under both (measured, A/B comments on #7433)",
+      "sends": [
+        "StartSchemaCreationCommand"
+      ]
     },
     {
       "type": "AWS::AppSync::Resolver",
       "verdict": "refuses",
       "create": "CreateResolver: a key its parent already holds is refused (conflict) (type and field)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateResolverCommand"
+      ]
     },
     {
       "type": "AWS::AutoScaling::AutoScalingGroup",
       "verdict": "refuses",
       "create": "CreateAutoScalingGroup: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAutoScalingGroupCommand",
+        "DeleteAutoScalingGroupCommand",
+        "EnableMetricsCollectionCommand",
+        "ModifyInstanceAttributeCommand",
+        "PutNotificationConfigurationCommand",
+        "UpdateAutoScalingGroupCommand"
+      ]
     },
     {
       "type": "AWS::BedrockAgentCore::Browser",
       "verdict": "adopts-same-id",
       "create": "reads the AWS-managed default browser; nothing is created",
       "guard": "AWS-managed default: its delete sends nothing, so no record removes the shared object",
-      "outside": "no-outside-holder: reads the AWS-managed default; nothing is created or deleted"
+      "outside": "no-outside-holder: reads the AWS-managed default; nothing is created or deleted",
+      "sends": []
     },
     {
       "type": "AWS::BedrockAgentCore::CodeInterpreter",
       "verdict": "adopts-same-id",
       "create": "reads the AWS-managed default code interpreter; nothing is created",
       "guard": "AWS-managed default: its delete sends nothing, so no record removes the shared object",
-      "outside": "no-outside-holder: reads the AWS-managed default; nothing is created or deleted"
+      "outside": "no-outside-holder: reads the AWS-managed default; nothing is created or deleted",
+      "sends": []
     },
     {
       "type": "AWS::BedrockAgentCore::Evaluator",
       "verdict": "refuses",
       "create": "CreateEvaluator: a taken name is refused (already-exists) (ConflictException, SDK model)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateEvaluatorCommand"
+      ]
     },
     {
       "type": "AWS::BedrockAgentCore::Runtime",
       "verdict": "refuses",
       "create": "CreateAgentRuntime: a taken name is refused (ConflictException); a template-declared ClientToken reused inside the service idempotency window is answered with the runtime it made, as CloudFormation sends it too",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAgentRuntimeCommand",
+        "DeleteAgentRuntimeCommand"
+      ]
     },
     {
       "type": "AWS::Budgets::Budget",
       "verdict": "refuses",
       "create": "CreateBudget: a taken name is refused (already-exists) (DuplicateRecordException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateBudgetCommand"
+      ]
     },
     {
       "type": "AWS::CertificateManager::Certificate",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the idempotency token is per create)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "ChangeResourceRecordSetsCommand",
+        "DeleteCertificateCommand",
+        "RequestCertificateCommand"
+      ]
     },
     {
       "type": "AWS::CloudFormation::Stack",
       "verdict": "unique",
       "create": "a cdkd child stack keyed on the parent and the logical id",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AssumeRoleCommand",
+        "CancelUpdateStackCommand",
+        "ContinueUpdateRollbackCommand",
+        "CreateAliasCommand",
+        "CreateKeyCommand",
+        "CreateStackCommand",
+        "DeleteObjectCommand",
+        "DeleteObjectsCommand",
+        "DeleteStackCommand",
+        "GenerateMacCommand",
+        "PutObjectCommand",
+        "ScheduleKeyDeletionCommand",
+        "UpdateAliasCommand",
+        "UpdateStackCommand"
+      ]
     },
     {
       "type": "AWS::CloudFormation::WaitCondition",
       "verdict": "unique",
       "create": "a cdkd id with a random part per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": []
     },
     {
       "type": "AWS::CloudFormation::WaitConditionHandle",
       "verdict": "unique",
       "create": "a signal URL with a random key per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": []
     },
     {
       "type": "AWS::CloudFront::CloudFrontOriginAccessIdentity",
       "verdict": "unique",
       "create": "an AWS-minted id per create (a fresh CallerReference)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateCloudFrontOriginAccessIdentityCommand"
+      ]
     },
     {
       "type": "AWS::CloudFront::Distribution",
       "verdict": "unique",
       "create": "an AWS-minted id per create (a fresh CallerReference); a taken alias is refused",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDistributionCommand"
+      ]
     },
     {
       "type": "AWS::CloudFront::OriginAccessControl",
       "verdict": "refuses",
       "create": "CreateOriginAccessControl: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateOriginAccessControlCommand"
+      ]
     },
     {
       "type": "AWS::CloudTrail::Trail",
       "verdict": "refuses",
       "create": "CreateTrail: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTrailCommand",
+        "PutEventConfigurationCommand",
+        "PutEventSelectorsCommand",
+        "PutInsightSelectorsCommand",
+        "StartLoggingCommand"
+      ]
     },
     {
       "type": "AWS::CloudWatch::Alarm",
       "verdict": "adopts-same-id",
       "create": "PutMetricAlarm overwrites the alarm of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "PutMetricAlarmCommand"
+      ]
     },
     {
       "type": "AWS::CloudWatch::AnomalyDetector",
       "verdict": "adopts-same-id",
       "create": "PutAnomalyDetector upserts the model of a metric descriptor, which the id encodes (measured)",
       "guard": "delete asks the surviving records (src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts)",
-      "outside": "cfn-adopts: PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432)"
+      "outside": "cfn-adopts: PutAnomalyDetector upserts under both, and both deletes remove it (measured on #7432)",
+      "sends": [
+        "PutAnomalyDetectorCommand"
+      ]
     },
     {
       "type": "AWS::CodeBuild::Project",
       "verdict": "refuses",
       "create": "CreateProject: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateProjectCommand",
+        "CreateWebhookCommand",
+        "UpdateProjectVisibilityCommand"
+      ]
     },
     {
       "type": "AWS::CodeCommit::Repository",
       "verdict": "refuses",
       "create": "CreateRepository: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateCommitCommand",
+        "CreateRepositoryCommand",
+        "DeleteRepositoryCommand",
+        "PutRepositoryTriggersCommand"
+      ]
     },
     {
       "type": "AWS::Cognito::UserPool",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateUserPoolCommand",
+        "DeleteUserPoolCommand",
+        "SetUserPoolMfaConfigCommand"
+      ]
     },
     {
       "type": "AWS::Connect::Instance",
       "verdict": "unique",
       "create": "an AWS-minted id per create; a taken InstanceAlias is refused",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateInstanceCommand",
+        "DeleteInstanceCommand",
+        "UpdateInstanceAttributeCommand"
+      ]
     },
     {
       "type": "AWS::DLM::LifecyclePolicy",
       "verdict": "unique",
       "create": "an AWS-minted id per create; a second default policy of a resource type is refused",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateLifecyclePolicyCommand"
+      ]
     },
     {
       "type": "AWS::DocDB::DBCluster",
       "verdict": "refuses",
       "create": "CreateDBCluster: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBClusterCommand",
+        "ModifyDBClusterCommand",
+        "RestoreDBClusterFromSnapshotCommand",
+        "RestoreDBClusterToPointInTimeCommand"
+      ]
     },
     {
       "type": "AWS::DocDB::DBInstance",
       "verdict": "refuses",
       "create": "CreateDBInstance: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBInstanceCommand"
+      ]
     },
     {
       "type": "AWS::DocDB::DBSubnetGroup",
       "verdict": "refuses",
       "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBSubnetGroupCommand"
+      ]
     },
     {
       "type": "AWS::DynamoDB::GlobalTable",
       "verdict": "refuses",
       "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTableCommand",
+        "DeleteResourcePolicyCommand",
+        "DeleteScalingPolicyCommand",
+        "DeleteTableCommand",
+        "DeregisterScalableTargetCommand",
+        "DisableKinesisStreamingDestinationCommand",
+        "EnableKinesisStreamingDestinationCommand",
+        "PutResourcePolicyCommand",
+        "PutScalingPolicyCommand",
+        "RegisterScalableTargetCommand",
+        "UpdateContinuousBackupsCommand",
+        "UpdateContributorInsightsCommand",
+        "UpdateKinesisStreamingDestinationCommand",
+        "UpdateTableCommand",
+        "UpdateTimeToLiveCommand"
+      ]
     },
     {
       "type": "AWS::DynamoDB::Table",
       "verdict": "refuses",
       "create": "CreateTable: a taken name is refused (already-exists) (ResourceInUseException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTableCommand",
+        "DeleteResourcePolicyCommand",
+        "DeleteTableCommand",
+        "DisableKinesisStreamingDestinationCommand",
+        "EnableKinesisStreamingDestinationCommand",
+        "PutResourcePolicyCommand",
+        "UpdateContinuousBackupsCommand",
+        "UpdateContributorInsightsCommand",
+        "UpdateKinesisStreamingDestinationCommand",
+        "UpdateTimeToLiveCommand"
+      ]
     },
     {
       "type": "AWS::EC2::EIP",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AllocateAddressCommand",
+        "AssociateAddressCommand",
+        "ReleaseAddressCommand"
+      ]
     },
     {
       "type": "AWS::EC2::Instance",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AssociateIamInstanceProfileCommand",
+        "AttachVolumeCommand",
+        "CreateAssociationCommand",
+        "DeleteAssociationCommand",
+        "ModifyInstanceAttributeCommand",
+        "RunInstancesCommand",
+        "TerminateInstancesCommand"
+      ]
     },
     {
       "type": "AWS::EC2::InternetGateway",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateInternetGatewayCommand"
+      ]
     },
     {
       "type": "AWS::EC2::NatGateway",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateNatGatewayCommand"
+      ]
     },
     {
       "type": "AWS::EC2::NetworkAcl",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateNetworkAclCommand"
+      ]
     },
     {
       "type": "AWS::EC2::NetworkAclEntry",
       "verdict": "refuses",
       "create": "CreateNetworkAclEntry refuses a rule number the ACL has",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateNetworkAclEntryCommand"
+      ]
     },
     {
       "type": "AWS::EC2::Route",
       "verdict": "refuses",
       "create": "CreateRoute answers RouteAlreadyExists",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateRouteCommand"
+      ]
     },
     {
       "type": "AWS::EC2::RouteTable",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateRouteTableCommand"
+      ]
     },
     {
       "type": "AWS::EC2::SecurityGroup",
       "verdict": "refuses",
       "create": "CreateSecurityGroup: a taken name is refused (already-exists) (InvalidGroup.Duplicate); a generated name carries the logical id",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AuthorizeSecurityGroupEgressCommand",
+        "AuthorizeSecurityGroupIngressCommand",
+        "CreateSecurityGroupCommand",
+        "DeleteSecurityGroupCommand",
+        "RevokeSecurityGroupEgressCommand"
+      ]
     },
     {
       "type": "AWS::EC2::SecurityGroupIngress",
       "verdict": "adopts-same-id",
       "create": "an identical rule is shared: the create meets InvalidPermission.Duplicate and adopts the rule a stack record holds",
       "guard": "#4492: its delete leaves a rule a surviving record of the stack holds",
-      "outside": "cfn-refuses: a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492)"
+      "outside": "cfn-refuses: a duplicate rule is InvalidPermission.Duplicate; cdkd takes one back only on its own evidence (#4355, #4492)",
+      "sends": [
+        "AuthorizeSecurityGroupIngressCommand"
+      ]
     },
     {
       "type": "AWS::EC2::Subnet",
       "verdict": "refuses",
       "create": "CreateSubnet refuses an overlapping CIDR (InvalidSubnet.Conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateSubnetCommand",
+        "DeleteSubnetCommand",
+        "ModifySubnetAttributeCommand"
+      ]
     },
     {
       "type": "AWS::EC2::SubnetNetworkAclAssociation",
       "verdict": "upserts-other-id",
       "create": "ReplaceNetworkAclAssociation moves the subnet whatever association it is on, and mints a new association id",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2/network-acl.ts)",
-      "outside": "cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433)"
+      "outside": "cfn-refuses: a subnet on a non-default network ACL refuses with AlreadyExists (measured, A/B comments on #7433)",
+      "sends": [
+        "ReplaceNetworkAclAssociationCommand"
+      ]
     },
     {
       "type": "AWS::EC2::SubnetRouteTableAssociation",
       "verdict": "refuses",
       "create": "AssociateRouteTable answers Resource.AlreadyAssociated",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AssociateRouteTableCommand"
+      ]
     },
     {
       "type": "AWS::EC2::VPC",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateVpcCommand",
+        "DeleteVpcCommand",
+        "ModifyVpcAttributeCommand"
+      ]
     },
     {
       "type": "AWS::EC2::VPCEndpoint",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateVpcEndpointCommand"
+      ]
     },
     {
       "type": "AWS::EC2::VPCGatewayAttachment",
       "verdict": "adopts-same-id",
       "create": "AttachVpnGateway succeeds on a gateway attached to the same VPC (measured); AttachInternetGateway answers Resource.AlreadyAssociated (measured)",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2/gateway-attachment.ts)",
-      "outside": "aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433)"
+      "outside": "aws-refuses: AttachInternetGateway refuses a gateway already attached (measured, A/B comments on #7433)",
+      "sends": [
+        "AttachInternetGatewayCommand",
+        "AttachVpnGatewayCommand"
+      ]
     },
     {
       "type": "AWS::EC2::VPNGatewayRoutePropagation",
       "verdict": "upserts-other-id",
       "create": "EnableVgwRoutePropagation succeeds on a table already propagating the gateway (measured)",
       "guard": "delete asks the surviving records (src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.ts)",
-      "outside": "cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: EnableVgwRoutePropagation succeeds on a propagation already enabled under both (measured, A/B comments on #7433)",
+      "sends": [
+        "EnableVgwRoutePropagationCommand"
+      ]
     },
     {
       "type": "AWS::ECR::Repository",
       "verdict": "refuses",
       "create": "CreateRepository: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateRepositoryCommand",
+        "PutLifecyclePolicyCommand",
+        "SetRepositoryPolicyCommand"
+      ]
     },
     {
       "type": "AWS::ECS::Cluster",
       "verdict": "adopts-same-id",
       "create": "CreateCluster hands back the cluster of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateClusterCommand"
+      ]
     },
     {
       "type": "AWS::ECS::Service",
       "verdict": "adopts-same-id",
       "create": "CreateService with identical parameters hands back the ACTIVE service of that name",
       "guard": "delete asks the surviving records (src/provisioning/providers/ecs/service-delete.ts)",
-      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433)"
+      "outside": "aws-refuses: CreateService refuses a service name the cluster holds, even with identical settings (AWS refusal measured live, comment on #7433)",
+      "sends": [
+        "CreateServiceCommand",
+        "DeleteServiceCommand"
+      ]
     },
     {
       "type": "AWS::ECS::TaskDefinition",
       "verdict": "unique",
       "create": "RegisterTaskDefinition mints a new revision",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "RegisterTaskDefinitionCommand"
+      ]
     },
     {
       "type": "AWS::EFS::AccessPoint",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the client token carries the logical id)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAccessPointCommand"
+      ]
     },
     {
       "type": "AWS::EFS::FileSystem",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the creation token carries the logical id)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateFileSystemCommand",
+        "DeleteFileSystemCommand",
+        "PutBackupPolicyCommand",
+        "PutFileSystemPolicyCommand",
+        "PutLifecycleConfigurationCommand",
+        "UpdateFileSystemProtectionCommand"
+      ]
     },
     {
       "type": "AWS::EFS::MountTarget",
       "verdict": "refuses",
       "create": "CreateMountTarget answers MountTargetConflict for an AZ the file system has one in",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateMountTargetCommand"
+      ]
     },
     {
       "type": "AWS::ElastiCache::CacheCluster",
       "verdict": "refuses",
       "create": "CreateCacheCluster: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateCacheClusterCommand"
+      ]
     },
     {
       "type": "AWS::ElastiCache::SubnetGroup",
       "verdict": "refuses",
       "create": "CreateCacheSubnetGroup: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateCacheSubnetGroupCommand"
+      ]
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::Listener",
       "verdict": "adopts-same-id",
       "create": "CreateListener with identical settings hands back the listener on the port; other settings answer DuplicateListener",
       "guard": "delete asks the surviving records (src/provisioning/providers/elbv2/listener.ts)",
-      "outside": "cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured, A/B comments on #7433)"
+      "outside": "cfn-refuses: an identical listener on the port refuses with AlreadyExists (measured, A/B comments on #7433)",
+      "sends": [
+        "CreateListenerCommand",
+        "DeleteListenerCommand",
+        "ModifyListenerAttributesCommand"
+      ]
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
       "verdict": "upserts-other-id",
       "create": "AddListenerCertificates succeeds on a certificate the listener holds",
       "guard": "delete asks the surviving records (src/provisioning/providers/elbv2-listener-certificate-provider.ts)",
-      "outside": "cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: AddListenerCertificates succeeds on a certificate already added, and both deletes remove it (measured, A/B comments on #7433)",
+      "sends": [
+        "AddListenerCertificatesCommand"
+      ]
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
       "verdict": "adopts-same-id",
       "create": "CreateLoadBalancer with identical settings hands back the load balancer of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateLoadBalancerCommand",
+        "DeleteLoadBalancerCommand",
+        "ModifyCapacityReservationCommand",
+        "ModifyLoadBalancerAttributesCommand",
+        "SetSecurityGroupsCommand"
+      ]
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
       "verdict": "adopts-same-id",
       "create": "CreateTargetGroup with identical settings hands back the target group of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateTargetGroupCommand",
+        "DeleteTargetGroupCommand",
+        "ModifyTargetGroupAttributesCommand",
+        "RegisterTargetsCommand"
+      ]
     },
     {
       "type": "AWS::EMR::Cluster",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "RunJobFlowCommand",
+        "SetTerminationProtectionCommand",
+        "TerminateJobFlowsCommand"
+      ]
     },
     {
       "type": "AWS::EMR::InstanceFleetConfig",
       "verdict": "refuses",
       "create": "AddInstanceFleet refuses a second fleet of a type",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddInstanceFleetCommand"
+      ]
     },
     {
       "type": "AWS::EMR::InstanceGroupConfig",
       "verdict": "refuses",
       "create": "AddInstanceGroups refuses a second MASTER / CORE group; a TASK group is new each time",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddInstanceGroupsCommand",
+        "ModifyInstanceGroupsCommand"
+      ]
     },
     {
       "type": "AWS::Events::Archive",
       "verdict": "refuses",
       "create": "CreateArchive: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateArchiveCommand",
+        "DeleteArchiveCommand"
+      ]
     },
     {
       "type": "AWS::Events::EventBus",
       "verdict": "refuses",
       "create": "CreateEventBus: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateEventBusCommand",
+        "PutPermissionCommand"
+      ]
     },
     {
       "type": "AWS::Events::Rule",
       "verdict": "adopts-same-id",
       "create": "PutRule overwrites the rule of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "DeleteRuleCommand",
+        "PutRuleCommand",
+        "PutTargetsCommand",
+        "RemoveTargetsCommand"
+      ]
     },
     {
       "type": "AWS::FSx::FileSystem",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the client token carries the logical id)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateFileSystemCommand",
+        "CreateFileSystemFromBackupCommand",
+        "DeleteFileSystemCommand"
+      ]
     },
     {
       "type": "AWS::GameLift::GameServerGroup",
       "verdict": "refuses",
       "create": "CreateGameServerGroup: a taken name is refused (already-exists) (ConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateGameServerGroupCommand",
+        "DeleteGameServerGroupCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Connection",
       "verdict": "refuses",
       "create": "CreateConnection: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateConnectionCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Crawler",
       "verdict": "refuses",
       "create": "CreateCrawler: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateCrawlerCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Database",
       "verdict": "refuses",
       "create": "CreateDatabase: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDatabaseCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Job",
       "verdict": "refuses",
       "create": "CreateJob: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateJobCommand"
+      ]
     },
     {
       "type": "AWS::Glue::SecurityConfiguration",
       "verdict": "refuses",
       "create": "CreateSecurityConfiguration: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateSecurityConfigurationCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Table",
       "verdict": "refuses",
       "create": "CreateTable: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTableCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Trigger",
       "verdict": "refuses",
       "create": "CreateTrigger: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTriggerCommand"
+      ]
     },
     {
       "type": "AWS::Glue::Workflow",
       "verdict": "refuses",
       "create": "CreateWorkflow: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateWorkflowCommand"
+      ]
     },
     {
       "type": "AWS::IAM::AccessKey",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAccessKeyCommand",
+        "DeleteAccessKeyCommand",
+        "UpdateAccessKeyCommand"
+      ]
     },
     {
       "type": "AWS::IAM::Group",
       "verdict": "refuses",
       "create": "CreateGroup: a taken name is refused (already-exists) (EntityAlreadyExists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AttachGroupPolicyCommand",
+        "CreateGroupCommand",
+        "DeleteGroupCommand",
+        "DeleteGroupPolicyCommand",
+        "DetachGroupPolicyCommand",
+        "PutGroupPolicyCommand"
+      ]
     },
     {
       "type": "AWS::IAM::InstanceProfile",
       "verdict": "refuses",
       "create": "CreateInstanceProfile: a taken name is refused (already-exists) (EntityAlreadyExists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddRoleToInstanceProfileCommand",
+        "CreateInstanceProfileCommand",
+        "DeleteInstanceProfileCommand",
+        "RemoveRoleFromInstanceProfileCommand"
+      ]
     },
     {
       "type": "AWS::IAM::ManagedPolicy",
       "verdict": "refuses",
       "create": "CreatePolicy: a taken name is refused (already-exists) (EntityAlreadyExists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AttachGroupPolicyCommand",
+        "AttachRolePolicyCommand",
+        "AttachUserPolicyCommand",
+        "CreatePolicyCommand",
+        "DeletePolicyCommand",
+        "DeletePolicyVersionCommand",
+        "DetachGroupPolicyCommand",
+        "DetachRolePolicyCommand",
+        "DetachUserPolicyCommand"
+      ]
     },
     {
       "type": "AWS::IAM::Policy",
       "verdict": "adopts-same-id",
       "create": "Put*Policy overwrites an inline policy of an explicit name on a shared principal",
       "guard": "#4156: its delete keeps a policy name another resource of the deploy has written",
-      "outside": "cfn-refuses: a principal holding the inline policy name refuses (\"The policy X already exists on the role Y\", measured on #7432)"
+      "outside": "cfn-refuses: a principal holding the inline policy name refuses (\"The policy X already exists on the role Y\", measured on #7432)",
+      "sends": [
+        "DeleteGroupPolicyCommand",
+        "DeleteRolePolicyCommand",
+        "DeleteUserPolicyCommand",
+        "PutGroupPolicyCommand",
+        "PutRolePolicyCommand",
+        "PutUserPolicyCommand"
+      ]
     },
     {
       "type": "AWS::IAM::Role",
       "verdict": "refuses",
       "create": "CreateRole: a taken name is refused (already-exists) (EntityAlreadyExists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AttachRolePolicyCommand",
+        "CreateRoleCommand",
+        "DeleteRoleCommand",
+        "DeleteRolePolicyCommand",
+        "DetachRolePolicyCommand",
+        "PutRolePolicyCommand"
+      ]
     },
     {
       "type": "AWS::IAM::User",
       "verdict": "refuses",
       "create": "CreateUser: a taken name is refused (already-exists) (EntityAlreadyExists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddUserToGroupCommand",
+        "AttachUserPolicyCommand",
+        "CreateLoginProfileCommand",
+        "CreateUserCommand",
+        "DeleteLoginProfileCommand",
+        "DeleteUserCommand",
+        "DeleteUserPermissionsBoundaryCommand",
+        "DeleteUserPolicyCommand",
+        "DetachUserPolicyCommand",
+        "PutUserPermissionsBoundaryCommand",
+        "PutUserPolicyCommand",
+        "RemoveUserFromGroupCommand",
+        "UpdateLoginProfileCommand"
+      ]
     },
     {
       "type": "AWS::IAM::UserToGroupAddition",
       "verdict": "upserts-other-id",
       "create": "AddUserToGroup succeeds for a member of the group (measured); the id is the logical id",
       "guard": "delete asks the surviving records (src/provisioning/providers/iam-user-group/user-to-group-addition.ts)",
-      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: AddUserToGroup succeeds on a member, and both deletes remove it (measured, A/B comments on #7433)",
+      "sends": [
+        "AddUserToGroupCommand"
+      ]
     },
     {
       "type": "AWS::Kinesis::Stream",
       "verdict": "refuses",
       "create": "CreateStream: a taken name is refused (already-exists) (ResourceInUseException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateStreamCommand",
+        "DecreaseStreamRetentionPeriodCommand",
+        "EnableEnhancedMonitoringCommand",
+        "IncreaseStreamRetentionPeriodCommand",
+        "StartStreamEncryptionCommand"
+      ]
     },
     {
       "type": "AWS::Kinesis::StreamConsumer",
       "verdict": "refuses",
       "create": "RegisterStreamConsumer: a taken name is refused (already-exists) (ResourceInUseException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "RegisterStreamConsumerCommand"
+      ]
     },
     {
       "type": "AWS::KinesisFirehose::DeliveryStream",
       "verdict": "refuses",
       "create": "CreateDeliveryStream: a taken name is refused (already-exists) (ResourceInUseException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDeliveryStreamCommand"
+      ]
     },
     {
       "type": "AWS::KMS::Alias",
       "verdict": "refuses",
       "create": "CreateAlias: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateAliasCommand"
+      ]
     },
     {
       "type": "AWS::KMS::Key",
       "verdict": "unique",
       "create": "an AWS-minted id per create",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateKeyCommand",
+        "DisableKeyCommand",
+        "EnableKeyRotationCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::EventInvokeConfig",
       "verdict": "adopts-same-id",
       "create": "PutFunctionEventInvokeConfig upserts the configuration of a function + qualifier, which the id names",
       "guard": "delete asks the surviving records (src/provisioning/providers/lambda-event-invoke-config-provider.ts)",
-      "outside": "cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)"
+      "outside": "cfn-adopts: PutFunctionEventInvokeConfig upserts under both, and both deletes remove it (measured on #7432)",
+      "sends": [
+        "PutFunctionEventInvokeConfigCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::EventSourceMapping",
       "verdict": "refuses",
       "create": "an AWS-minted id per create; a second mapping of one source and function is refused (ResourceConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateEventSourceMappingCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::Function",
       "verdict": "refuses",
       "create": "CreateFunction: a taken name is refused (already-exists) (ResourceConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateFunctionCommand",
+        "DeleteFunctionCommand",
+        "PutFunctionConcurrencyCommand",
+        "PutFunctionRecursionConfigCommand",
+        "PutFunctionScalingConfigCommand",
+        "PutRuntimeManagementConfigCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::LayerVersion",
       "verdict": "unique",
       "create": "PublishLayerVersion mints a new version",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "PublishLayerVersionCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::MicrovmImage",
       "verdict": "refuses",
       "create": "CreateMicrovmImage: a taken name is refused (already-exists) (ConflictException, SDK model)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateMicrovmImageCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::NetworkConnector",
       "verdict": "refuses",
       "create": "CreateNetworkConnector: a taken name is refused (already-exists) (conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateNetworkConnectorCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::Permission",
       "verdict": "unique",
       "create": "the statement id carries the logical id",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddPermissionCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::Url",
       "verdict": "refuses",
       "create": "CreateFunctionUrlConfig refuses a function that has one (ResourceConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateFunctionUrlConfigCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::WebFunctionEndpoint",
       "verdict": "refuses",
       "create": "CreateWebFunctionEndpoint: a key its parent already holds is refused (conflict) (ConflictException, SDK model)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateWebFunctionEndpointCommand"
+      ]
     },
     {
       "type": "AWS::Lambda::WebFunctionRevision",
       "verdict": "unique",
       "create": "CreateWebFunctionRevision mints a new revision",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateWebFunctionRevisionCommand",
+        "DeleteWebFunctionRevisionCommand"
+      ]
     },
     {
       "type": "AWS::Lightsail::Alarm",
       "verdict": "adopts-same-id",
       "create": "PutAlarm overwrites the alarm of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "PutAlarmCommand"
+      ]
     },
     {
       "type": "AWS::Logs::Delivery",
       "verdict": "refuses",
       "create": "CreateDelivery refuses a source and destination pair that has one (ConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDeliveryCommand"
+      ]
     },
     {
       "type": "AWS::Logs::DeliveryDestination",
       "verdict": "refuses",
       "create": "PutDeliveryDestination would upsert, so cdkd reads the name first and refuses a taken one",
       "guard": "refuseExisting: its create refuses a name any resource holds",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "PutDeliveryDestinationCommand",
+        "PutDeliveryDestinationPolicyCommand"
+      ]
     },
     {
       "type": "AWS::Logs::DeliverySource",
       "verdict": "refuses",
       "create": "PutDeliverySource would upsert, so cdkd reads the name first and refuses a taken one",
       "guard": "refuseExisting: its create refuses a name any resource holds",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "PutDeliverySourceCommand"
+      ]
     },
     {
       "type": "AWS::Logs::LogGroup",
       "verdict": "adopts-same-id",
       "create": "CreateLogGroup refuses a taken name itself (#6655); kept in the set for the create-time question",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateLogGroupCommand",
+        "DeleteLogGroupCommand",
+        "PutBearerTokenAuthenticationCommand",
+        "PutDataProtectionPolicyCommand",
+        "PutIndexPolicyCommand",
+        "PutRetentionPolicyCommand"
+      ]
     },
     {
       "type": "AWS::Neptune::DBCluster",
       "verdict": "refuses",
       "create": "CreateDBCluster: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddRoleToDBClusterCommand",
+        "CreateDBClusterCommand",
+        "ModifyDBClusterCommand",
+        "RemoveRoleFromDBClusterCommand",
+        "RestoreDBClusterFromSnapshotCommand",
+        "RestoreDBClusterToPointInTimeCommand"
+      ]
     },
     {
       "type": "AWS::Neptune::DBInstance",
       "verdict": "refuses",
       "create": "CreateDBInstance: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBInstanceCommand"
+      ]
     },
     {
       "type": "AWS::Neptune::DBSubnetGroup",
       "verdict": "refuses",
       "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBSubnetGroupCommand"
+      ]
     },
     {
       "type": "AWS::Pipes::Pipe",
       "verdict": "refuses",
       "create": "CreatePipe: a taken name is refused (already-exists) (ConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreatePipeCommand",
+        "DeletePipeCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBCluster",
       "verdict": "refuses",
       "create": "CreateDBCluster: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddRoleToDBClusterCommand",
+        "AddRoleToDBInstanceCommand",
+        "CreateDBClusterCommand",
+        "DeleteDBClusterCommand",
+        "DeleteDBInstanceCommand",
+        "DisableHttpEndpointCommand",
+        "EnableHttpEndpointCommand",
+        "ModifyDBClusterCommand",
+        "RemoveRoleFromDBClusterCommand",
+        "RemoveRoleFromDBInstanceCommand",
+        "RestoreDBClusterFromSnapshotCommand",
+        "RestoreDBClusterToPointInTimeCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBInstance",
       "verdict": "refuses",
       "create": "CreateDBInstance: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AddRoleToDBClusterCommand",
+        "AddRoleToDBInstanceCommand",
+        "CreateDBInstanceCommand",
+        "CreateDBInstanceReadReplicaCommand",
+        "ModifyDBInstanceCommand",
+        "RebootDBInstanceCommand",
+        "RemoveRoleFromDBClusterCommand",
+        "RemoveRoleFromDBInstanceCommand",
+        "RestoreDBInstanceFromDBSnapshotCommand",
+        "RestoreDBInstanceToPointInTimeCommand",
+        "StartDBInstanceAutomatedBackupsReplicationCommand",
+        "StopDBInstanceAutomatedBackupsReplicationCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBProxy",
       "verdict": "refuses",
       "create": "CreateDBProxy: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBProxyCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBProxyEndpoint",
       "verdict": "refuses",
       "create": "CreateDBProxyEndpoint: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBProxyEndpointCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBProxyTargetGroup",
       "verdict": "refuses",
       "create": "RegisterDBProxyTargets refuses a target the proxy has (DBProxyTargetAlreadyRegisteredFault, SDK model); a group declaring no target registers and deregisters nothing",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "DeregisterDBProxyTargetsCommand",
+        "ModifyDBProxyTargetGroupCommand",
+        "RegisterDBProxyTargetsCommand"
+      ]
     },
     {
       "type": "AWS::RDS::DBSubnetGroup",
       "verdict": "refuses",
       "create": "CreateDBSubnetGroup: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDBSubnetGroupCommand"
+      ]
     },
     {
       "type": "AWS::Route53::HostedZone",
       "verdict": "unique",
       "create": "an AWS-minted id per create (the CallerReference carries the logical id)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "AssociateVPCWithHostedZoneCommand",
+        "CreateHostedZoneCommand",
+        "CreateQueryLoggingConfigCommand",
+        "DeleteHostedZoneCommand",
+        "DeleteQueryLoggingConfigCommand",
+        "UpdateHostedZoneFeaturesCommand"
+      ]
     },
     {
       "type": "AWS::Route53::RecordSet",
       "verdict": "refuses",
       "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "ChangeResourceRecordSetsCommand"
+      ]
     },
     {
       "type": "AWS::Route53::RecordSetGroup",
       "verdict": "refuses",
       "create": "ChangeResourceRecordSets CREATE refuses a record that exists",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "ChangeResourceRecordSetsCommand"
+      ]
     },
     {
       "type": "AWS::S3::Bucket",
       "verdict": "adopts-same-id",
       "create": "CreateBucket answers BucketAlreadyOwnedByYou for a bucket of this account",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateBucketCommand",
+        "CreateBucketMetadataConfigurationCommand",
+        "DeleteBucketCommand",
+        "DeleteBucketMetadataConfigurationCommand",
+        "PutBucketAbacCommand",
+        "PutBucketAccelerateConfigurationCommand",
+        "PutBucketAnalyticsConfigurationCommand",
+        "PutBucketCorsCommand",
+        "PutBucketDefaultStorageClassCommand",
+        "PutBucketEncryptionCommand",
+        "PutBucketIntelligentTieringConfigurationCommand",
+        "PutBucketInventoryConfigurationCommand",
+        "PutBucketLifecycleConfigurationCommand",
+        "PutBucketLoggingCommand",
+        "PutBucketMetricsConfigurationCommand",
+        "PutBucketNotificationConfigurationCommand",
+        "PutBucketOwnershipControlsCommand",
+        "PutBucketReplicationCommand",
+        "PutBucketVersioningCommand",
+        "PutBucketWebsiteCommand",
+        "PutObjectLockConfigurationCommand",
+        "PutPublicAccessBlockCommand",
+        "UpdateBucketMetadataAnnotationTableConfigurationCommand",
+        "UpdateBucketMetadataInventoryTableConfigurationCommand",
+        "UpdateBucketMetadataJournalTableConfigurationCommand"
+      ]
     },
     {
       "type": "AWS::S3::BucketPolicy",
       "verdict": "refuses",
       "create": "another record holding the bucket policy is refused before PutBucketPolicy",
       "guard": "#6109: its create refuses a bucket whose policy another record holds",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "DeleteBucketPolicyCommand",
+        "PutBucketPolicyCommand"
+      ]
     },
     {
       "type": "AWS::S3Express::DirectoryBucket",
       "verdict": "refuses",
       "create": "CreateBucket: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateBucketCommand",
+        "DeleteBucketEncryptionCommand",
+        "DeleteBucketInventoryConfigurationCommand",
+        "DeleteBucketLifecycleCommand",
+        "DeleteBucketMetricsConfigurationCommand",
+        "PutBucketEncryptionCommand",
+        "PutBucketInventoryConfigurationCommand",
+        "PutBucketLifecycleConfigurationCommand",
+        "PutBucketMetricsConfigurationCommand"
+      ]
     },
     {
       "type": "AWS::S3Tables::Namespace",
       "verdict": "refuses",
       "create": "CreateNamespace: a key its parent already holds is refused (conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateNamespaceCommand"
+      ]
     },
     {
       "type": "AWS::S3Tables::Table",
       "verdict": "refuses",
       "create": "CreateTable: a key its parent already holds is refused (conflict)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTableCommand",
+        "PutTableMaintenanceConfigurationCommand"
+      ]
     },
     {
       "type": "AWS::S3Tables::TableBucket",
       "verdict": "refuses",
       "create": "CreateTableBucket: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateTableBucketCommand",
+        "PutTableBucketLoggingCommand",
+        "PutTableBucketMaintenanceConfigurationCommand",
+        "PutTableBucketMetricsConfigurationCommand",
+        "PutTableBucketReplicationCommand"
+      ]
     },
     {
       "type": "AWS::S3Vectors::VectorBucket",
       "verdict": "refuses",
       "create": "CreateVectorBucket: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateVectorBucketCommand"
+      ]
     },
     {
       "type": "AWS::Scheduler::Schedule",
       "verdict": "refuses",
       "create": "CreateSchedule: a taken name is refused (already-exists) (ConflictException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateScheduleCommand"
+      ]
     },
     {
       "type": "AWS::SecretsManager::Secret",
       "verdict": "refuses",
       "create": "CreateSecret: a taken name is refused (already-exists) (ResourceExistsException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateSecretCommand"
+      ]
     },
     {
       "type": "AWS::ServiceDiscovery::HttpNamespace",
       "verdict": "refuses",
       "create": "CreateHttpNamespace: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateHttpNamespaceCommand"
+      ]
     },
     {
       "type": "AWS::ServiceDiscovery::PrivateDnsNamespace",
       "verdict": "refuses",
       "create": "CreatePrivateDnsNamespace: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreatePrivateDnsNamespaceCommand"
+      ]
     },
     {
       "type": "AWS::ServiceDiscovery::PublicDnsNamespace",
       "verdict": "refuses",
       "create": "CreatePublicDnsNamespace: a taken name is refused (already-exists)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreatePublicDnsNamespaceCommand"
+      ]
     },
     {
       "type": "AWS::ServiceDiscovery::Service",
       "verdict": "refuses",
       "create": "CreateService: a taken name is refused (already-exists) in the namespace",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateServiceCommand",
+        "DeleteServiceCommand",
+        "UpdateServiceAttributesCommand"
+      ]
     },
     {
       "type": "AWS::SNS::Subscription",
       "verdict": "adopts-same-id",
       "create": "Subscribe hands back the subscription of a topic + endpoint (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-subscription-provider.ts)",
-      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: Subscribe hands back the existing subscription under both, and both deletes unsubscribe it (measured, A/B comments on #7433)",
+      "sends": [
+        "SubscribeCommand"
+      ]
     },
     {
       "type": "AWS::SNS::Topic",
       "verdict": "adopts-same-id",
       "create": "CreateTopic hands back the topic of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateTopicCommand",
+        "DeleteTopicCommand",
+        "SetTopicAttributesCommand",
+        "SubscribeCommand",
+        "UnsubscribeCommand"
+      ]
     },
     {
       "type": "AWS::SNS::TopicPolicy",
       "verdict": "upserts-other-id",
       "create": "SetTopicAttributes overwrites the one policy of each topic (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sns-topic-policy-provider.ts)",
-      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: SetTopicAttributes overwrites the policy under both (measured, A/B comments on #7433)",
+      "sends": [
+        "SetTopicAttributesCommand"
+      ]
     },
     {
       "type": "AWS::SQS::Queue",
       "verdict": "adopts-same-id",
       "create": "CreateQueue hands back the queue of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateQueueCommand"
+      ]
     },
     {
       "type": "AWS::SQS::QueuePolicy",
       "verdict": "upserts-other-id",
       "create": "SetQueueAttributes overwrites the one policy of each queue (#7371)",
       "guard": "delete asks the surviving records (src/provisioning/providers/sqs-queue-policy-provider.ts)",
-      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433)"
+      "outside": "cfn-adopts: SetQueueAttributes overwrites the policy under both (measured, A/B comments on #7433)",
+      "sends": [
+        "SetQueueAttributesCommand"
+      ]
     },
     {
       "type": "AWS::SSM::Document",
       "verdict": "refuses",
       "create": "CreateDocument answers DocumentAlreadyExists on a taken name",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateDocumentCommand",
+        "DeleteDocumentCommand"
+      ]
     },
     {
       "type": "AWS::SSM::Parameter",
       "verdict": "refuses",
       "create": "PutParameter with Overwrite false answers ParameterAlreadyExists",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "PutParameterCommand"
+      ]
     },
     {
       "type": "AWS::StepFunctions::StateMachine",
       "verdict": "adopts-same-id",
       "create": "CreateStateMachine hands back an identical state machine of that name",
       "guard": "an explicit name any resource holds is refused before the create (#4180)",
-      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)"
+      "outside": "cfn-refuses: an explicit name any resource holds is refused (#4180); a generated name carries the stack instance id (#5064)",
+      "sends": [
+        "CreateStateMachineCommand"
+      ]
     },
     {
       "type": "AWS::WAFv2::WebACL",
       "verdict": "refuses",
       "create": "CreateWebACL: a taken name is refused (already-exists) (WAFDuplicateItemException)",
       "guard": "",
-      "outside": ""
+      "outside": "",
+      "sends": [
+        "CreateWebACLCommand"
+      ]
     }
   ],
   "cloudControl": [
@@ -3761,5 +4467,1783 @@
       "verdict": "same-id",
       "evidence": "Id is the account id; one configuration per account (inferred)"
     }
+  ],
+  "createWrites": [
+    {
+      "type": "AWS::AIOps::InvestigationGroup",
+      "verdict": "own-object",
+      "evidence": "PutInvestigationGroupPolicy act on the InvestigationGroup its own create makes (inferred)",
+      "writes": [
+        "aiops:PutInvestigationGroupPolicy"
+      ]
+    },
+    {
+      "type": "AWS::AmazonMQ::Configuration",
+      "verdict": "own-object",
+      "evidence": "UpdateConfiguration act on the Configuration its own create makes (inferred)",
+      "writes": [
+        "mq:UpdateConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::AmplifyGen3::App",
+      "verdict": "own-object",
+      "evidence": "PutEnvironmentVariables, UpdateEnvironment act on the App its own create makes (inferred)",
+      "writes": [
+        "amplifygen3:PutEnvironmentVariables",
+        "amplifygen3:UpdateEnvironment"
+      ]
+    },
+    {
+      "type": "AWS::AmplifyGen3::Environment",
+      "verdict": "own-object",
+      "evidence": "PutEnvironmentVariables, UpdateEnvironment act on the Environment its own create makes (inferred)",
+      "writes": [
+        "amplifygen3:PutEnvironmentVariables",
+        "amplifygen3:UpdateEnvironment"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::ApiKey",
+      "verdict": "own-object",
+      "evidence": "PUT act on the ApiKey its own create makes (inferred)",
+      "writes": [
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::ClientCertificate",
+      "verdict": "own-object",
+      "evidence": "PUT act on the ClientCertificate its own create makes (inferred)",
+      "writes": [
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::DomainName",
+      "verdict": "own-object",
+      "evidence": "AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred)",
+      "writes": [
+        "apigateway:AddCertificateToDomain",
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::DomainNameAccessAssociation",
+      "verdict": "own-object",
+      "evidence": "PUT act on the DomainNameAccessAssociation its own create makes (inferred)",
+      "writes": [
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::DomainNameV2",
+      "verdict": "own-object",
+      "evidence": "PUT, UpdateDomainNamePolicy act on the DomainNameV2 its own create makes (inferred)",
+      "writes": [
+        "apigateway:PUT",
+        "apigateway:UpdateDomainNamePolicy"
+      ]
+    },
+    {
+      "type": "AWS::ApiGateway::UsagePlan",
+      "verdict": "own-object",
+      "evidence": "PUT act on the UsagePlan its own create makes (inferred)",
+      "writes": [
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::ApiGatewayV2::DomainName",
+      "verdict": "own-object",
+      "evidence": "AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred)",
+      "writes": [
+        "apigateway:AddCertificateToDomain",
+        "apigateway:PUT"
+      ]
+    },
+    {
+      "type": "AWS::AppFlow::Flow",
+      "verdict": "own-object",
+      "evidence": "StartFlow act on the Flow its own create makes (inferred)",
+      "writes": [
+        "appflow:StartFlow"
+      ]
+    },
+    {
+      "type": "AWS::ApplicationInsights::Application",
+      "verdict": "own-object",
+      "evidence": "UpdateComponentConfiguration act on the Application its own create makes (inferred)",
+      "writes": [
+        "applicationinsights:UpdateComponentConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::ApplicationSignals::ServiceLevelObjective",
+      "verdict": "own-object",
+      "evidence": "BatchUpdateExclusionWindows act on the ServiceLevelObjective its own create makes (inferred)",
+      "writes": [
+        "application-signals:BatchUpdateExclusionWindows"
+      ]
+    },
+    {
+      "type": "AWS::AppStream::AppBlockBuilder",
+      "verdict": "own-object",
+      "evidence": "AssociateAppBlockBuilderAppBlock, StartAppBlockBuilder act on the AppBlockBuilder its own create makes (inferred)",
+      "writes": [
+        "appstream:AssociateAppBlockBuilderAppBlock",
+        "appstream:StartAppBlockBuilder"
+      ]
+    },
+    {
+      "type": "AWS::AppStream::Fleet",
+      "verdict": "own-object",
+      "evidence": "StartFleet act on the Fleet its own create makes (inferred)",
+      "writes": [
+        "appstream:StartFleet"
+      ]
+    },
+    {
+      "type": "AWS::ARCZonalShift::ZonalAutoshiftConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is ResourceIdentifier, the resource the setting belongs to; two records on one resource carry one identifier (inferred)",
+      "writes": [
+        "arc-zonal-shift:UpdateZonalAutoshiftConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Athena::CapacityReservation",
+      "verdict": "own-object",
+      "evidence": "PutCapacityAssignmentConfiguration act on the CapacityReservation its own create makes (inferred)",
+      "writes": [
+        "athena:PutCapacityAssignmentConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Backup::BackupVault",
+      "verdict": "own-object",
+      "evidence": "PutBackupVaultAccessPolicy, PutBackupVaultLockConfiguration, PutBackupVaultNotifications act on the BackupVault its own create makes (inferred)",
+      "writes": [
+        "backup:PutBackupVaultAccessPolicy",
+        "backup:PutBackupVaultLockConfiguration",
+        "backup:PutBackupVaultNotifications"
+      ]
+    },
+    {
+      "type": "AWS::Backup::LogicallyAirGappedBackupVault",
+      "verdict": "own-object",
+      "evidence": "AssociateBackupVaultMpaApprovalTeam, PutBackupVaultAccessPolicy, PutBackupVaultNotifications act on the LogicallyAirGappedBackupVault its own create makes (inferred)",
+      "writes": [
+        "backup:AssociateBackupVaultMpaApprovalTeam",
+        "backup:PutBackupVaultAccessPolicy",
+        "backup:PutBackupVaultNotifications"
+      ]
+    },
+    {
+      "type": "AWS::BcmPricingCalculator::BillEstimate",
+      "verdict": "own-object",
+      "evidence": "UpdateBillEstimate act on the BillEstimate its own create makes (inferred)",
+      "writes": [
+        "bcm-pricing-calculator:UpdateBillEstimate"
+      ]
+    },
+    {
+      "type": "AWS::BcmPricingCalculator::BillScenario",
+      "verdict": "own-object",
+      "evidence": "UpdateBillScenario act on the BillScenario its own create makes (inferred)",
+      "writes": [
+        "bcm-pricing-calculator:UpdateBillScenario"
+      ]
+    },
+    {
+      "type": "AWS::BcmPricingCalculator::WorkloadEstimate",
+      "verdict": "own-object",
+      "evidence": "UpdateWorkloadEstimate act on the WorkloadEstimate its own create makes (inferred)",
+      "writes": [
+        "bcm-pricing-calculator:UpdateWorkloadEstimate"
+      ]
+    },
+    {
+      "type": "AWS::Bedrock::Agent",
+      "verdict": "own-object",
+      "evidence": "AssociateAgentCollaborator, AssociateAgentKnowledgeBase, PrepareAgent act on the Agent its own create makes (inferred)",
+      "writes": [
+        "bedrock:AssociateAgentCollaborator",
+        "bedrock:AssociateAgentKnowledgeBase",
+        "bedrock:PrepareAgent"
+      ]
+    },
+    {
+      "type": "AWS::Bedrock::Flow",
+      "verdict": "own-object",
+      "evidence": "PrepareFlow act on the Flow its own create makes (inferred)",
+      "writes": [
+        "bedrock:PrepareFlow"
+      ]
+    },
+    {
+      "type": "AWS::Bedrock::KnowledgeBase",
+      "verdict": "own-object",
+      "evidence": "AssociateThirdPartyKnowledgeBase act on the KnowledgeBase its own create makes (inferred)",
+      "writes": [
+        "bedrock:AssociateThirdPartyKnowledgeBase"
+      ]
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Harness",
+      "verdict": "own-object",
+      "evidence": "DeleteAgentRuntime, DeleteAgentRuntimeEndpoint, DeleteMemory, DeleteWorkloadIdentity, UpdateAgentRuntime, UpdateAgentRuntimeEndpoint act on the Harness its own create makes (inferred)",
+      "writes": [
+        "bedrock-agentcore:DeleteAgentRuntime",
+        "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
+        "bedrock-agentcore:DeleteMemory",
+        "bedrock-agentcore:DeleteWorkloadIdentity",
+        "bedrock-agentcore:UpdateAgentRuntime",
+        "bedrock-agentcore:UpdateAgentRuntimeEndpoint"
+      ]
+    },
+    {
+      "type": "AWS::BedrockAgentCore::HarnessEndpoint",
+      "verdict": "own-object",
+      "evidence": "UpdateAgentRuntimeEndpoint act on the HarnessEndpoint its own create makes (inferred)",
+      "writes": [
+        "bedrock-agentcore:UpdateAgentRuntimeEndpoint"
+      ]
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "verdict": "own-object",
+      "evidence": "UpdateMemoryRecordExpirySpecification act on the Memory its own create makes (inferred)",
+      "writes": [
+        "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+      ]
+    },
+    {
+      "type": "AWS::BedrockAgentCore::Policy",
+      "verdict": "own-object",
+      "evidence": "ManageAdminPolicy, ManageResourceScopedPolicy act on the Policy its own create makes (inferred)",
+      "writes": [
+        "bedrock-agentcore:ManageAdminPolicy",
+        "bedrock-agentcore:ManageResourceScopedPolicy"
+      ]
+    },
+    {
+      "type": "AWS::Billing::BillingView",
+      "verdict": "own-object",
+      "evidence": "AssociateSourceViews act on the BillingView its own create makes (inferred)",
+      "writes": [
+        "billing:AssociateSourceViews"
+      ]
+    },
+    {
+      "type": "AWS::BillingConductor::CustomLineItem",
+      "verdict": "own-object",
+      "evidence": "BatchAssociateResourcesToCustomLineItem act on the CustomLineItem its own create makes (inferred)",
+      "writes": [
+        "billingconductor:BatchAssociateResourcesToCustomLineItem"
+      ]
+    },
+    {
+      "type": "AWS::BillingConductor::PricingPlan",
+      "verdict": "own-object",
+      "evidence": "AssociatePricingRules act on the PricingPlan its own create makes (inferred)",
+      "writes": [
+        "billingconductor:AssociatePricingRules"
+      ]
+    },
+    {
+      "type": "AWS::Chatbot::MicrosoftTeamsChannelConfiguration",
+      "verdict": "own-object",
+      "evidence": "AssociateToConfiguration act on the MicrosoftTeamsChannelConfiguration its own create makes (inferred)",
+      "writes": [
+        "chatbot:AssociateToConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Chatbot::SlackChannelConfiguration",
+      "verdict": "own-object",
+      "evidence": "AssociateToConfiguration act on the SlackChannelConfiguration its own create makes (inferred)",
+      "writes": [
+        "chatbot:AssociateToConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Chime::AppInstanceUser",
+      "verdict": "own-object",
+      "evidence": "PutAppInstanceUserExpirationSettings act on the AppInstanceUser its own create makes (inferred)",
+      "writes": [
+        "chime:PutAppInstanceUserExpirationSettings"
+      ]
+    },
+    {
+      "type": "AWS::CleanRooms::ConfiguredTable",
+      "verdict": "own-object",
+      "evidence": "DeleteConfiguredTable, DeleteConfiguredTableAnalysisRule act on the ConfiguredTable its own create makes (inferred)",
+      "writes": [
+        "cleanrooms:DeleteConfiguredTable",
+        "cleanrooms:DeleteConfiguredTableAnalysisRule"
+      ]
+    },
+    {
+      "type": "AWS::CloudTrail::Dashboard",
+      "verdict": "own-object",
+      "evidence": "StartDashboardRefresh, StartQuery act on the Dashboard its own create makes (inferred)",
+      "writes": [
+        "CloudTrail:StartDashboardRefresh",
+        "CloudTrail:StartQuery"
+      ]
+    },
+    {
+      "type": "AWS::CodeArtifact::Domain",
+      "verdict": "own-object",
+      "evidence": "PutDomainPermissionsPolicy act on the Domain its own create makes (inferred)",
+      "writes": [
+        "codeartifact:PutDomainPermissionsPolicy"
+      ]
+    },
+    {
+      "type": "AWS::CodeArtifact::PackageGroup",
+      "verdict": "own-object",
+      "evidence": "UpdatePackageGroup, UpdatePackageGroupOriginConfiguration act on the PackageGroup its own create makes (inferred)",
+      "writes": [
+        "codeartifact:UpdatePackageGroup",
+        "codeartifact:UpdatePackageGroupOriginConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::CodeArtifact::Repository",
+      "verdict": "own-object",
+      "evidence": "AssociateExternalConnection, AssociateWithDownstreamRepository, PutRepositoryPermissionsPolicy act on the Repository its own create makes (inferred)",
+      "writes": [
+        "codeartifact:AssociateExternalConnection",
+        "codeartifact:AssociateWithDownstreamRepository",
+        "codeartifact:PutRepositoryPermissionsPolicy"
+      ]
+    },
+    {
+      "type": "AWS::CodeGuruProfiler::ProfilingGroup",
+      "verdict": "own-object",
+      "evidence": "AddNotificationChannels, PutPermission act on the ProfilingGroup its own create makes (inferred)",
+      "writes": [
+        "codeguru-profiler:AddNotificationChannels",
+        "codeguru-profiler:PutPermission"
+      ]
+    },
+    {
+      "type": "AWS::CodePipeline::Pipeline",
+      "verdict": "own-object",
+      "evidence": "DisableStageTransition act on the Pipeline its own create makes (inferred)",
+      "writes": [
+        "codepipeline:DisableStageTransition"
+      ]
+    },
+    {
+      "type": "AWS::Connect::EvaluationForm",
+      "verdict": "own-object",
+      "evidence": "ActivateEvaluationForm act on the EvaluationForm its own create makes (inferred)",
+      "writes": [
+        "connect:ActivateEvaluationForm"
+      ]
+    },
+    {
+      "type": "AWS::Connect::Queue",
+      "verdict": "own-object",
+      "evidence": "AssociateQueueEmailAddresses, AssociateQueueQuickConnects act on the Queue its own create makes (inferred)",
+      "writes": [
+        "connect:AssociateQueueEmailAddresses",
+        "connect:AssociateQueueQuickConnects"
+      ]
+    },
+    {
+      "type": "AWS::Connect::RoutingProfile",
+      "verdict": "own-object",
+      "evidence": "AssociateRoutingProfileQueues act on the RoutingProfile its own create makes (inferred)",
+      "writes": [
+        "connect:AssociateRoutingProfileQueues"
+      ]
+    },
+    {
+      "type": "AWS::Connect::Rule",
+      "verdict": "own-object",
+      "evidence": "DeleteRule act on the Rule its own create makes (inferred)",
+      "writes": [
+        "connect:DeleteRule"
+      ]
+    },
+    {
+      "type": "AWS::Connect::TaskTemplate",
+      "verdict": "own-object",
+      "evidence": "DeleteTaskTemplate act on the TaskTemplate its own create makes (inferred)",
+      "writes": [
+        "connect:DeleteTaskTemplate"
+      ]
+    },
+    {
+      "type": "AWS::Connect::User",
+      "verdict": "own-object",
+      "evidence": "AssociateUserProficiencies act on the User its own create makes (inferred)",
+      "writes": [
+        "connect:AssociateUserProficiencies"
+      ]
+    },
+    {
+      "type": "AWS::DataPipeline::Pipeline",
+      "verdict": "own-object",
+      "evidence": "ActivatePipeline, PutPipelineDefinition act on the Pipeline its own create makes (inferred)",
+      "writes": [
+        "datapipeline:ActivatePipeline",
+        "datapipeline:PutPipelineDefinition"
+      ]
+    },
+    {
+      "type": "AWS::DAX::ParameterGroup",
+      "verdict": "own-object",
+      "evidence": "UpdateParameterGroup act on the ParameterGroup its own create makes (inferred)",
+      "writes": [
+        "dax:UpdateParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::Detective::Graph",
+      "verdict": "own-object",
+      "evidence": "UpdateOrganizationConfiguration act on the Graph its own create makes (inferred)",
+      "writes": [
+        "detective:UpdateOrganizationConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::DirectConnect::PrivateVirtualInterface",
+      "verdict": "own-object",
+      "evidence": "ConfirmPrivateVirtualInterface act on the PrivateVirtualInterface its own create makes (inferred)",
+      "writes": [
+        "directconnect:ConfirmPrivateVirtualInterface"
+      ]
+    },
+    {
+      "type": "AWS::DirectConnect::PublicVirtualInterface",
+      "verdict": "own-object",
+      "evidence": "ConfirmPublicVirtualInterface act on the PublicVirtualInterface its own create makes (inferred)",
+      "writes": [
+        "directconnect:ConfirmPublicVirtualInterface"
+      ]
+    },
+    {
+      "type": "AWS::DirectConnect::TransitVirtualInterface",
+      "verdict": "own-object",
+      "evidence": "ConfirmTransitVirtualInterface act on the TransitVirtualInterface its own create makes (inferred)",
+      "writes": [
+        "directconnect:ConfirmTransitVirtualInterface"
+      ]
+    },
+    {
+      "type": "AWS::DocDB::DBClusterParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyDBClusterParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::DSQL::Cluster",
+      "verdict": "own-object",
+      "evidence": "AddPeerCluster, DeleteClusterPolicy, PutClusterPolicy, PutMultiRegionProperties, PutWitnessRegion, UpdateCluster, UpdateClusterRecoveryConfiguration act on the Cluster its own create makes (inferred)",
+      "writes": [
+        "dsql:AddPeerCluster",
+        "dsql:DeleteClusterPolicy",
+        "dsql:PutClusterPolicy",
+        "dsql:PutMultiRegionProperties",
+        "dsql:PutWitnessRegion",
+        "dsql:UpdateCluster",
+        "dsql:UpdateClusterRecoveryConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::EC2::CapacityReservation",
+      "verdict": "own-object",
+      "evidence": "CancelCapacityReservation act on the CapacityReservation its own create makes (inferred)",
+      "writes": [
+        "ec2:CancelCapacityReservation"
+      ]
+    },
+    {
+      "type": "AWS::EC2::CapacityReservationFleet",
+      "verdict": "own-object",
+      "evidence": "CancelCapacityReservation, CancelCapacityReservationFleets, ModifyCapacityReservationFleet act on the CapacityReservationFleet its own create makes (inferred)",
+      "writes": [
+        "ec2:CancelCapacityReservation",
+        "ec2:CancelCapacityReservationFleets",
+        "ec2:ModifyCapacityReservationFleet"
+      ]
+    },
+    {
+      "type": "AWS::EC2::ClientVpnEndpoint",
+      "verdict": "own-object",
+      "evidence": "ModifyClientVpnEndpointAuthorizationPolicy act on the ClientVpnEndpoint its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyClientVpnEndpointAuthorizationPolicy"
+      ]
+    },
+    {
+      "type": "AWS::EC2::IPAM",
+      "verdict": "own-object",
+      "evidence": "ModifyIpamResourceDiscovery act on the IPAM its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyIpamResourceDiscovery"
+      ]
+    },
+    {
+      "type": "AWS::EC2::IPAMPrefixListResolverTarget",
+      "verdict": "minted-id",
+      "evidence": "IpamPrefixListResolverTargetId minted per create; ModifyManagedPrefixList syncs CIDRs into the list, and the delete sends no prefix-list write (inferred)",
+      "writes": [
+        "ec2:ModifyManagedPrefixList"
+      ]
+    },
+    {
+      "type": "AWS::EC2::IPAMResourceDiscovery",
+      "verdict": "own-object",
+      "evidence": "ModifyIpamResourceDiscovery act on the IPAMResourceDiscovery its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyIpamResourceDiscovery"
+      ]
+    },
+    {
+      "type": "AWS::EC2::NetworkInterface",
+      "verdict": "own-object",
+      "evidence": "ModifyNetworkInterfaceAttribute, ModifyPublicIpDnsNameOptions act on the NetworkInterface its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyNetworkInterfaceAttribute",
+        "ec2:ModifyPublicIpDnsNameOptions"
+      ]
+    },
+    {
+      "type": "AWS::EC2::RouteServerEndpoint",
+      "verdict": "own-object",
+      "evidence": "AuthorizeSecurityGroupIngress act on the RouteServerEndpoint its own create makes (inferred)",
+      "writes": [
+        "ec2:AuthorizeSecurityGroupIngress"
+      ]
+    },
+    {
+      "type": "AWS::EC2::RouteServerPeer",
+      "verdict": "own-object",
+      "evidence": "AuthorizeSecurityGroupIngress act on the RouteServerPeer its own create makes (inferred)",
+      "writes": [
+        "ec2:AuthorizeSecurityGroupIngress"
+      ]
+    },
+    {
+      "type": "AWS::EC2::TrafficMirrorFilter",
+      "verdict": "own-object",
+      "evidence": "ModifyTrafficMirrorFilterNetworkServices act on the TrafficMirrorFilter its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyTrafficMirrorFilterNetworkServices"
+      ]
+    },
+    {
+      "type": "AWS::EC2::TransitGateway",
+      "verdict": "own-object",
+      "evidence": "ModifyTransitGateway, ModifyTransitGatewayOptions act on the TransitGateway its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyTransitGateway",
+        "ec2:ModifyTransitGatewayOptions"
+      ]
+    },
+    {
+      "type": "AWS::EC2::Volume",
+      "verdict": "own-object",
+      "evidence": "ModifyVolumeAttribute act on the Volume its own create makes (inferred)",
+      "writes": [
+        "ec2:ModifyVolumeAttribute"
+      ]
+    },
+    {
+      "type": "AWS::EC2::VPCEndpointServicePermissions",
+      "verdict": "same-id",
+      "evidence": "Id is ServiceId; the record owns the service's one allowed-principal set (inferred)",
+      "writes": [
+        "ec2:DeleteVpcEndpointServicePermissions",
+        "ec2:ModifyVpcEndpointServicePermissions"
+      ]
+    },
+    {
+      "type": "AWS::EC2::VPCPeeringConnection",
+      "verdict": "own-object",
+      "evidence": "AcceptVpcPeeringConnection, ModifyVpcPeeringConnectionOptions act on the VPCPeeringConnection its own create makes (inferred)",
+      "writes": [
+        "ec2:AcceptVpcPeeringConnection",
+        "ec2:ModifyVpcPeeringConnectionOptions"
+      ]
+    },
+    {
+      "type": "AWS::ECR::PublicPremiumRepository",
+      "verdict": "own-object",
+      "evidence": "SetPremiumRepositoryPolicy, SetRepositoryState act on the PublicPremiumRepository its own create makes (inferred)",
+      "writes": [
+        "ecr-public:SetPremiumRepositoryPolicy",
+        "ecr-public:SetRepositoryState"
+      ]
+    },
+    {
+      "type": "AWS::ECR::PublicRepository",
+      "verdict": "own-object",
+      "evidence": "PutRepositoryCatalogData, SetRepositoryPolicy act on the PublicRepository its own create makes (inferred)",
+      "writes": [
+        "ecr-public:PutRepositoryCatalogData",
+        "ecr-public:SetRepositoryPolicy"
+      ]
+    },
+    {
+      "type": "AWS::ECR::PullThroughCacheRule",
+      "verdict": "own-object",
+      "evidence": "DeletePullThroughCacheRule act on the PullThroughCacheRule its own create makes (inferred)",
+      "writes": [
+        "ecr:DeletePullThroughCacheRule"
+      ]
+    },
+    {
+      "type": "AWS::ECR::RepositoryCreationTemplate",
+      "verdict": "own-object",
+      "evidence": "PutLifecyclePolicy, SetRepositoryPolicy act on the RepositoryCreationTemplate its own create makes (inferred)",
+      "writes": [
+        "ecr:PutLifecyclePolicy",
+        "ecr:SetRepositoryPolicy"
+      ]
+    },
+    {
+      "type": "AWS::ECS::ExpressGatewayService",
+      "verdict": "own-object",
+      "evidence": "RegisterTaskDefinition act on the ExpressGatewayService its own create makes (inferred)",
+      "writes": [
+        "ecs:RegisterTaskDefinition"
+      ]
+    },
+    {
+      "type": "AWS::ElastiCache::ParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyCacheParameterGroup act on the ParameterGroup its own create makes (inferred)",
+      "writes": [
+        "elasticache:ModifyCacheParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::ElastiCache::ReplicationGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyReplicationGroup act on the ReplicationGroup its own create makes (inferred)",
+      "writes": [
+        "elasticache:ModifyReplicationGroup"
+      ]
+    },
+    {
+      "type": "AWS::ElasticLoadBalancing::LoadBalancer",
+      "verdict": "own-object",
+      "evidence": "ConfigureHealthCheck, ModifyLoadBalancerAttributes, RegisterInstancesWithLoadBalancer, SetLoadBalancerPoliciesForBackendServer, SetLoadBalancerPoliciesOfListener act on the LoadBalancer its own create makes (inferred)",
+      "writes": [
+        "elasticloadbalancing:ConfigureHealthCheck",
+        "elasticloadbalancing:ModifyLoadBalancerAttributes",
+        "elasticloadbalancing:RegisterInstancesWithLoadBalancer",
+        "elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer",
+        "elasticloadbalancing:SetLoadBalancerPoliciesOfListener"
+      ]
+    },
+    {
+      "type": "AWS::Evidently::Experiment",
+      "verdict": "own-object",
+      "evidence": "StartExperiment act on the Experiment its own create makes (inferred)",
+      "writes": [
+        "evidently:StartExperiment"
+      ]
+    },
+    {
+      "type": "AWS::Evidently::Launch",
+      "verdict": "own-object",
+      "evidence": "StartLaunch act on the Launch its own create makes (inferred)",
+      "writes": [
+        "evidently:StartLaunch"
+      ]
+    },
+    {
+      "type": "AWS::FraudDetector::Detector",
+      "verdict": "same-id",
+      "evidence": "Arn carries DetectorId; PutDetector upserts the detector of that id, and PutEventType / PutLabel / PutOutcome upsert by name (inferred)",
+      "writes": [
+        "frauddetector:PutDetector",
+        "frauddetector:PutEntityType",
+        "frauddetector:PutEventType",
+        "frauddetector:PutLabel",
+        "frauddetector:PutOutcome",
+        "frauddetector:UpdateDetectorVersionStatus"
+      ]
+    },
+    {
+      "type": "AWS::FraudDetector::EventType",
+      "verdict": "same-id",
+      "evidence": "Arn carries the event type name; PutEventType upserts by name (inferred)",
+      "writes": [
+        "frauddetector:PutEntityType",
+        "frauddetector:PutEventType",
+        "frauddetector:PutLabel"
+      ]
+    },
+    {
+      "type": "AWS::FraudDetector::List",
+      "verdict": "own-object",
+      "evidence": "UpdateList act on the List its own create makes (inferred)",
+      "writes": [
+        "frauddetector:UpdateList"
+      ]
+    },
+    {
+      "type": "AWS::GameLift::ContainerFleet",
+      "verdict": "own-object",
+      "evidence": "PutScalingPolicy, StopFleetActions, UpdateFleetCapacity act on the ContainerFleet its own create makes (inferred)",
+      "writes": [
+        "gamelift:PutScalingPolicy",
+        "gamelift:StopFleetActions",
+        "gamelift:UpdateFleetCapacity"
+      ]
+    },
+    {
+      "type": "AWS::GameLift::Fleet",
+      "verdict": "own-object",
+      "evidence": "PutScalingPolicy, UpdateFleetCapacity act on the Fleet its own create makes (inferred)",
+      "writes": [
+        "gamelift:PutScalingPolicy",
+        "gamelift:UpdateFleetCapacity"
+      ]
+    },
+    {
+      "type": "AWS::Grafana::Workspace",
+      "verdict": "own-object",
+      "evidence": "UpdateWorkspaceAuthentication act on the Workspace its own create makes (inferred)",
+      "writes": [
+        "grafana:UpdateWorkspaceAuthentication"
+      ]
+    },
+    {
+      "type": "AWS::IAM::VirtualMFADevice",
+      "verdict": "own-object",
+      "evidence": "EnableMFADevice act on the VirtualMFADevice its own create makes (inferred)",
+      "writes": [
+        "iam:EnableMFADevice"
+      ]
+    },
+    {
+      "type": "AWS::ImageBuilder::Image",
+      "verdict": "own-object",
+      "evidence": "StartImagePipelineExecution act on the Image its own create makes (inferred)",
+      "writes": [
+        "imagebuilder:StartImagePipelineExecution"
+      ]
+    },
+    {
+      "type": "AWS::Interconnect::Connection",
+      "verdict": "own-object",
+      "evidence": "AcceptConnectionProposal act on the Connection its own create makes (inferred)",
+      "writes": [
+        "interconnect:AcceptConnectionProposal"
+      ]
+    },
+    {
+      "type": "AWS::IoT::Certificate",
+      "verdict": "same-id",
+      "evidence": "Id is the certificate id, a hash of the certificate: registering one certificate twice gives one identifier (inferred)",
+      "writes": [
+        "iot:RegisterCertificate",
+        "iot:RegisterCertificateWithoutCA"
+      ]
+    },
+    {
+      "type": "AWS::IoT::DomainConfiguration",
+      "verdict": "own-object",
+      "evidence": "UpdateDomainConfiguration act on the DomainConfiguration its own create makes (inferred)",
+      "writes": [
+        "iot:UpdateDomainConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::IoT::SecurityProfile",
+      "verdict": "member",
+      "evidence": "AttachSecurityProfile adds the new profile to each target; a target holds many profiles (inferred)",
+      "writes": [
+        "iot:AttachSecurityProfile"
+      ]
+    },
+    {
+      "type": "AWS::IoT::ThingType",
+      "verdict": "own-object",
+      "evidence": "DeprecateThingType act on the ThingType its own create makes (inferred)",
+      "writes": [
+        "iot:DeprecateThingType"
+      ]
+    },
+    {
+      "type": "AWS::IoT::TopicRuleDestination",
+      "verdict": "own-object",
+      "evidence": "UpdateTopicRuleDestination act on the TopicRuleDestination its own create makes (inferred)",
+      "writes": [
+        "iot:UpdateTopicRuleDestination"
+      ]
+    },
+    {
+      "type": "AWS::IoTFleetWise::DecoderManifest",
+      "verdict": "own-object",
+      "evidence": "UpdateDecoderManifest act on the DecoderManifest its own create makes (inferred)",
+      "writes": [
+        "iotfleetwise:UpdateDecoderManifest"
+      ]
+    },
+    {
+      "type": "AWS::IoTFleetWise::ModelManifest",
+      "verdict": "own-object",
+      "evidence": "UpdateModelManifest act on the ModelManifest its own create makes (inferred)",
+      "writes": [
+        "iotfleetwise:UpdateModelManifest"
+      ]
+    },
+    {
+      "type": "AWS::IoTSiteWise::AssetModel",
+      "verdict": "own-object",
+      "evidence": "PutAssetModelInterfaceRelationship, UpdateAssetModel, UpdateAssetModelCompositeModel act on the AssetModel its own create makes (inferred)",
+      "writes": [
+        "iotsitewise:PutAssetModelInterfaceRelationship",
+        "iotsitewise:UpdateAssetModel",
+        "iotsitewise:UpdateAssetModelCompositeModel"
+      ]
+    },
+    {
+      "type": "AWS::IoTSiteWise::Gateway",
+      "verdict": "own-object",
+      "evidence": "UpdateGatewayCapabilityConfiguration act on the Gateway its own create makes (inferred)",
+      "writes": [
+        "iotsitewise:UpdateGatewayCapabilityConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Kendra::Index",
+      "verdict": "own-object",
+      "evidence": "UpdateIndex act on the Index its own create makes (inferred)",
+      "writes": [
+        "kendra:UpdateIndex"
+      ]
+    },
+    {
+      "type": "AWS::KendraRanking::ExecutionPlan",
+      "verdict": "own-object",
+      "evidence": "UpdateRescoreExecutionPlan act on the ExecutionPlan its own create makes (inferred)",
+      "writes": [
+        "kendra-ranking:UpdateRescoreExecutionPlan"
+      ]
+    },
+    {
+      "type": "AWS::Kinesis::Channel",
+      "verdict": "own-object",
+      "evidence": "AssociateStreamsWithChannel act on the Channel its own create makes (inferred)",
+      "writes": [
+        "kinesis:AssociateStreamsWithChannel"
+      ]
+    },
+    {
+      "type": "AWS::Kinesis::Queue",
+      "verdict": "own-object",
+      "evidence": "AssociateStreamsWithQueue act on the Queue its own create makes (inferred)",
+      "writes": [
+        "kinesis:AssociateStreamsWithQueue"
+      ]
+    },
+    {
+      "type": "AWS::KinesisAnalyticsV2::Application",
+      "verdict": "own-object",
+      "evidence": "UpdateApplicationMaintenanceConfiguration act on the Application its own create makes (inferred)",
+      "writes": [
+        "kinesisanalytics:UpdateApplicationMaintenanceConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::KinesisAnalyticsV2::Snapshot",
+      "verdict": "own-object",
+      "evidence": "ImportSnapshot act on the Snapshot its own create makes (inferred)",
+      "writes": [
+        "kinesisanalytics:ImportSnapshot"
+      ]
+    },
+    {
+      "type": "AWS::KMS::ReplicaKey",
+      "verdict": "own-object",
+      "evidence": "DisableKey, ReplicateKey act on the ReplicaKey its own create makes (inferred)",
+      "writes": [
+        "kms:DisableKey",
+        "kms:ReplicateKey"
+      ]
+    },
+    {
+      "type": "AWS::Lambda::Alias",
+      "verdict": "own-object",
+      "evidence": "PutProvisionedConcurrencyConfig act on the Alias its own create makes (inferred)",
+      "writes": [
+        "lambda:PutProvisionedConcurrencyConfig"
+      ]
+    },
+    {
+      "type": "AWS::Lambda::Version",
+      "verdict": "own-object",
+      "evidence": "PutFunctionScalingConfig, PutProvisionedConcurrencyConfig, PutRuntimeManagementConfig act on the Version its own create makes (inferred)",
+      "writes": [
+        "lambda:PutFunctionScalingConfig",
+        "lambda:PutProvisionedConcurrencyConfig",
+        "lambda:PutRuntimeManagementConfig"
+      ]
+    },
+    {
+      "type": "AWS::Lex::Bot",
+      "verdict": "own-object",
+      "evidence": "BuildBotLocale, DeleteBotLocale, DeleteBotReplica, DeleteCustomVocabulary, DeleteIntent, DeleteSlot, DeleteSlotType, StartImport, UpdateBot, UpdateBotAlias, UpdateBotLocale, UpdateCustomVocabulary, UpdateIntent, UpdateSlot, UpdateSlotType act on the Bot its own create makes (inferred)",
+      "writes": [
+        "lex:BuildBotLocale",
+        "lex:DeleteBotLocale",
+        "lex:DeleteBotReplica",
+        "lex:DeleteCustomVocabulary",
+        "lex:DeleteIntent",
+        "lex:DeleteSlot",
+        "lex:DeleteSlotType",
+        "lex:StartImport",
+        "lex:UpdateBot",
+        "lex:UpdateBotAlias",
+        "lex:UpdateBotLocale",
+        "lex:UpdateCustomVocabulary",
+        "lex:UpdateIntent",
+        "lex:UpdateSlot",
+        "lex:UpdateSlotType"
+      ]
+    },
+    {
+      "type": "AWS::LicenseManager::ReportGenerator",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create; UpdateServiceSettings writes the account setting reports need, and the delete (DeleteLicenseManagerReportGenerator alone) leaves it (inferred)",
+      "writes": [
+        "license-manager:UpdateServiceSettings"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::Bucket",
+      "verdict": "member",
+      "evidence": "SetResourceAccessForBucket grants instances access to the new bucket; an instance can reach many buckets (inferred)",
+      "writes": [
+        "lightsail:SetResourceAccessForBucket",
+        "lightsail:UpdateBucket",
+        "lightsail:UpdateBucketBundle"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::Container",
+      "verdict": "own-object",
+      "evidence": "UpdateContainerService act on the Container its own create makes (inferred)",
+      "writes": [
+        "lightsail:UpdateContainerService"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::Database",
+      "verdict": "own-object",
+      "evidence": "UpdateRelationalDatabase, UpdateRelationalDatabaseParameters act on the Database its own create makes (inferred)",
+      "writes": [
+        "lightsail:UpdateRelationalDatabase",
+        "lightsail:UpdateRelationalDatabaseParameters"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::Disk",
+      "verdict": "own-object",
+      "evidence": "DisableAddOn, EnableAddOn act on the Disk its own create makes (inferred)",
+      "writes": [
+        "lightsail:DisableAddOn",
+        "lightsail:EnableAddOn"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::Distribution",
+      "verdict": "own-object",
+      "evidence": "AttachCertificateToDistribution, DetachCertificateFromDistribution, UpdateDistribution, UpdateDistributionBundle act on the Distribution its own create makes (inferred)",
+      "writes": [
+        "lightsail:AttachCertificateToDistribution",
+        "lightsail:DetachCertificateFromDistribution",
+        "lightsail:UpdateDistribution",
+        "lightsail:UpdateDistributionBundle"
+      ]
+    },
+    {
+      "type": "AWS::Lightsail::LoadBalancer",
+      "verdict": "own-object",
+      "evidence": "AttachInstancesToLoadBalancer, DetachInstancesFromLoadBalancer, UpdateLoadBalancerAttribute act on the LoadBalancer its own create makes (inferred)",
+      "writes": [
+        "lightsail:AttachInstancesToLoadBalancer",
+        "lightsail:DetachInstancesFromLoadBalancer",
+        "lightsail:UpdateLoadBalancerAttribute"
+      ]
+    },
+    {
+      "type": "AWS::Logs::ScheduledQuery",
+      "verdict": "own-object",
+      "evidence": "StartQuery act on the ScheduledQuery its own create makes (inferred)",
+      "writes": [
+        "logs:StartQuery"
+      ]
+    },
+    {
+      "type": "AWS::MediaConnect::Bridge",
+      "verdict": "own-object",
+      "evidence": "AddBridgeOutputs, AddBridgeSources act on the Bridge its own create makes (inferred)",
+      "writes": [
+        "mediaconnect:AddBridgeOutputs",
+        "mediaconnect:AddBridgeSources"
+      ]
+    },
+    {
+      "type": "AWS::MediaConnect::Flow",
+      "verdict": "own-object",
+      "evidence": "AddFlowMediaStreams, AddFlowSources, AddFlowVpcInterfaces act on the Flow its own create makes (inferred)",
+      "writes": [
+        "mediaconnect:AddFlowMediaStreams",
+        "mediaconnect:AddFlowSources",
+        "mediaconnect:AddFlowVpcInterfaces"
+      ]
+    },
+    {
+      "type": "AWS::MediaConnect::FlowSource",
+      "verdict": "member",
+      "evidence": "AddFlowSources adds a named source to the flow; a flow holds several sources, each its own ARN (inferred)",
+      "writes": [
+        "mediaconnect:AddFlowSources"
+      ]
+    },
+    {
+      "type": "AWS::MediaLive::Node",
+      "verdict": "own-object",
+      "evidence": "UpdateNode act on the Node its own create makes (inferred)",
+      "writes": [
+        "medialive:UpdateNode"
+      ]
+    },
+    {
+      "type": "AWS::MediaPackage::Channel",
+      "verdict": "own-object",
+      "evidence": "ConfigureLogs, UpdateChannel act on the Channel its own create makes (inferred)",
+      "writes": [
+        "mediapackage:ConfigureLogs",
+        "mediapackage:UpdateChannel"
+      ]
+    },
+    {
+      "type": "AWS::MediaPackage::PackagingGroup",
+      "verdict": "own-object",
+      "evidence": "ConfigureLogs act on the PackagingGroup its own create makes (inferred)",
+      "writes": [
+        "mediapackage-vod:ConfigureLogs"
+      ]
+    },
+    {
+      "type": "AWS::MediaTailor::Channel",
+      "verdict": "own-object",
+      "evidence": "ConfigureLogsForChannel act on the Channel its own create makes (inferred)",
+      "writes": [
+        "mediatailor:ConfigureLogsForChannel"
+      ]
+    },
+    {
+      "type": "AWS::MGN::Connector",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create; InitializeService is the account's idempotent one-time setup, which no delete reverses (inferred)",
+      "writes": [
+        "mgn:InitializeService"
+      ]
+    },
+    {
+      "type": "AWS::MGN::NetworkMigrationDefinition",
+      "verdict": "minted-id",
+      "evidence": "Arn minted per create; InitializeService is the account's idempotent one-time setup, which no delete reverses (inferred)",
+      "writes": [
+        "mgn:InitializeService"
+      ]
+    },
+    {
+      "type": "AWS::MSK::Cluster",
+      "verdict": "own-object",
+      "evidence": "UpdateConnectivity act on the Cluster its own create makes (inferred)",
+      "writes": [
+        "kafka:UpdateConnectivity"
+      ]
+    },
+    {
+      "type": "AWS::Neptune::DBClusterParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyDBClusterParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::Neptune::DBParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyDBParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::NetworkManager::ConnectAttachment",
+      "verdict": "own-object",
+      "evidence": "UpdateAttachmentNatConfiguration act on the ConnectAttachment its own create makes (inferred)",
+      "writes": [
+        "networkmanager:UpdateAttachmentNatConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::NetworkManager::DirectConnectGatewayAttachment",
+      "verdict": "own-object",
+      "evidence": "UpdateAttachmentNatConfiguration act on the DirectConnectGatewayAttachment its own create makes (inferred)",
+      "writes": [
+        "networkmanager:UpdateAttachmentNatConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::NetworkManager::SiteToSiteVpnAttachment",
+      "verdict": "own-object",
+      "evidence": "UpdateAttachmentNatConfiguration act on the SiteToSiteVpnAttachment its own create makes (inferred)",
+      "writes": [
+        "networkmanager:UpdateAttachmentNatConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::NetworkManager::VpcAttachment",
+      "verdict": "own-object",
+      "evidence": "UpdateAttachmentNatConfiguration act on the VpcAttachment its own create makes (inferred)",
+      "writes": [
+        "networkmanager:UpdateAttachmentNatConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Notifications::EventRule",
+      "verdict": "own-object",
+      "evidence": "UpdateEventRule act on the EventRule its own create makes (inferred)",
+      "writes": [
+        "notifications:UpdateEventRule"
+      ]
+    },
+    {
+      "type": "AWS::Notifications::NotificationConfiguration",
+      "verdict": "own-object",
+      "evidence": "UpdateNotificationConfiguration act on the NotificationConfiguration its own create makes (inferred)",
+      "writes": [
+        "notifications:UpdateNotificationConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::Oam::Sink",
+      "verdict": "own-object",
+      "evidence": "PutSinkPolicy act on the Sink its own create makes (inferred)",
+      "writes": [
+        "oam:PutSinkPolicy"
+      ]
+    },
+    {
+      "type": "AWS::ObservabilityAdmin::Connector",
+      "verdict": "own-object",
+      "evidence": "DeleteConnector, PutConnectorTelemetryManifest act on the Connector its own create makes (inferred)",
+      "writes": [
+        "observabilityadmin:DeleteConnector",
+        "observabilityadmin:PutConnectorTelemetryManifest"
+      ]
+    },
+    {
+      "type": "AWS::ODB::AutonomousDatabase",
+      "verdict": "own-object",
+      "evidence": "UpdateAutonomousDatabase act on the AutonomousDatabase its own create makes (inferred)",
+      "writes": [
+        "odb:UpdateAutonomousDatabase"
+      ]
+    },
+    {
+      "type": "AWS::ODB::CloudAutonomousVmCluster",
+      "verdict": "own-object",
+      "evidence": "AssociateIamRoleToResource act on the CloudAutonomousVmCluster its own create makes (inferred)",
+      "writes": [
+        "odb:AssociateIamRoleToResource"
+      ]
+    },
+    {
+      "type": "AWS::ODB::CloudVmCluster",
+      "verdict": "own-object",
+      "evidence": "AssociateIamRoleToResource act on the CloudVmCluster its own create makes (inferred)",
+      "writes": [
+        "odb:AssociateIamRoleToResource"
+      ]
+    },
+    {
+      "type": "AWS::Omics::SequenceStore",
+      "verdict": "own-object",
+      "evidence": "PutS3AccessPolicy act on the SequenceStore its own create makes (inferred)",
+      "writes": [
+        "omics:PutS3AccessPolicy"
+      ]
+    },
+    {
+      "type": "AWS::OpenSearchServerless::Collection",
+      "verdict": "member",
+      "evidence": "AddCollectionToCollectionGroup adds the new collection to a group that holds many (inferred)",
+      "writes": [
+        "aoss:AddCollectionToCollectionGroup"
+      ]
+    },
+    {
+      "type": "AWS::Organizations::Account",
+      "verdict": "own-object",
+      "evidence": "MoveAccount act on the Account its own create makes (inferred)",
+      "writes": [
+        "organizations:MoveAccount"
+      ]
+    },
+    {
+      "type": "AWS::Organizations::Policy",
+      "verdict": "member",
+      "evidence": "AttachPolicy adds the new policy to each target; a target holds many policies (inferred)",
+      "writes": [
+        "organizations:AttachPolicy"
+      ]
+    },
+    {
+      "type": "AWS::OSIS::Pipeline",
+      "verdict": "own-object",
+      "evidence": "PutResourcePolicy act on the Pipeline its own create makes (inferred)",
+      "writes": [
+        "osis:PutResourcePolicy"
+      ]
+    },
+    {
+      "type": "AWS::PaymentCryptography::Key",
+      "verdict": "own-object",
+      "evidence": "PutResourcePolicy act on the Key its own create makes (inferred)",
+      "writes": [
+        "payment-cryptography:PutResourcePolicy"
+      ]
+    },
+    {
+      "type": "AWS::PricingPlanManager::Subscription",
+      "verdict": "own-object",
+      "evidence": "CancelSubscriptionChange act on the Subscription its own create makes (inferred)",
+      "writes": [
+        "pricingplanmanager:CancelSubscriptionChange"
+      ]
+    },
+    {
+      "type": "AWS::Rbin::Rule",
+      "verdict": "own-object",
+      "evidence": "LockRule act on the Rule its own create makes (inferred)",
+      "writes": [
+        "rbin:LockRule"
+      ]
+    },
+    {
+      "type": "AWS::RDS::DBClusterParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyDBClusterParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::RDS::DBParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyDBParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::RDS::OptionGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyOptionGroup act on the OptionGroup its own create makes (inferred)",
+      "writes": [
+        "rds:ModifyOptionGroup"
+      ]
+    },
+    {
+      "type": "AWS::Redshift::Cluster",
+      "verdict": "own-object",
+      "evidence": "EnableLogging, ModifyClusterMaintenance, PutResourcePolicy act on the Cluster its own create makes (inferred)",
+      "writes": [
+        "redshift:EnableLogging",
+        "redshift:ModifyClusterMaintenance",
+        "redshift:PutResourcePolicy"
+      ]
+    },
+    {
+      "type": "AWS::Redshift::ClusterParameterGroup",
+      "verdict": "own-object",
+      "evidence": "ModifyClusterParameterGroup act on the ClusterParameterGroup its own create makes (inferred)",
+      "writes": [
+        "redshift:ModifyClusterParameterGroup"
+      ]
+    },
+    {
+      "type": "AWS::ResilienceHub::App",
+      "verdict": "own-object",
+      "evidence": "AddDraftAppVersionResourceMappings, PutDraftAppVersionTemplate act on the App its own create makes (inferred)",
+      "writes": [
+        "resiliencehub:AddDraftAppVersionResourceMappings",
+        "resiliencehub:PutDraftAppVersionTemplate"
+      ]
+    },
+    {
+      "type": "AWS::ResourceExplorer2::Index",
+      "verdict": "own-object",
+      "evidence": "DeleteIndex, UpdateIndexType act on the Index its own create makes (inferred)",
+      "writes": [
+        "resource-explorer-2:DeleteIndex",
+        "resource-explorer-2:UpdateIndexType"
+      ]
+    },
+    {
+      "type": "AWS::ResourceGroups::Group",
+      "verdict": "member",
+      "evidence": "GroupResources adds resources to the new group; a resource can be in many groups (inferred)",
+      "writes": [
+        "resource-groups:GroupResources"
+      ]
+    },
+    {
+      "type": "AWS::ResourceGroups::TagSyncTask",
+      "verdict": "own-object",
+      "evidence": "StartTagSyncTask act on the TagSyncTask its own create makes (inferred)",
+      "writes": [
+        "resource-groups:StartTagSyncTask"
+      ]
+    },
+    {
+      "type": "AWS::RoboMaker::Robot",
+      "verdict": "member",
+      "evidence": "RegisterRobot adds the new robot to a fleet that holds many (inferred)",
+      "writes": [
+        "robomaker:RegisterRobot"
+      ]
+    },
+    {
+      "type": "AWS::RolesAnywhere::Profile",
+      "verdict": "own-object",
+      "evidence": "DeleteAttributeMapping, PutAttributeMapping act on the Profile its own create makes (inferred)",
+      "writes": [
+        "rolesanywhere:DeleteAttributeMapping",
+        "rolesanywhere:PutAttributeMapping"
+      ]
+    },
+    {
+      "type": "AWS::Route53::CidrCollection",
+      "verdict": "own-object",
+      "evidence": "ChangeCidrCollection act on the CidrCollection its own create makes (inferred)",
+      "writes": [
+        "route53:ChangeCidrCollection"
+      ]
+    },
+    {
+      "type": "AWS::Route53GlobalResolver::FirewallDomainList",
+      "verdict": "own-object",
+      "evidence": "ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred)",
+      "writes": [
+        "route53globalresolver:ImportFirewallDomains",
+        "route53globalresolver:UpdateFirewallDomains"
+      ]
+    },
+    {
+      "type": "AWS::Route53Resolver::FirewallDomainList",
+      "verdict": "own-object",
+      "evidence": "ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred)",
+      "writes": [
+        "route53resolver:ImportFirewallDomains",
+        "route53resolver:UpdateFirewallDomains"
+      ]
+    },
+    {
+      "type": "AWS::Route53Resolver::FirewallRuleGroup",
+      "verdict": "own-object",
+      "evidence": "DeleteFirewallRule act on the FirewallRuleGroup its own create makes (inferred)",
+      "writes": [
+        "route53resolver:DeleteFirewallRule"
+      ]
+    },
+    {
+      "type": "AWS::RTBFabric::ResponderGateway",
+      "verdict": "own-object",
+      "evidence": "AssociateCertificate act on the ResponderGateway its own create makes (inferred)",
+      "writes": [
+        "rtbfabric:AssociateCertificate"
+      ]
+    },
+    {
+      "type": "AWS::S3::AccessGrantsInstance",
+      "verdict": "own-object",
+      "evidence": "AssociateAccessGrantsIdentityCenter act on the AccessGrantsInstance its own create makes (inferred)",
+      "writes": [
+        "s3:AssociateAccessGrantsIdentityCenter"
+      ]
+    },
+    {
+      "type": "AWS::S3::AccessPoint",
+      "verdict": "own-object",
+      "evidence": "PutAccessPointPolicy, PutAccessPointPublicAccessBlock act on the AccessPoint its own create makes (inferred)",
+      "writes": [
+        "s3:PutAccessPointPolicy",
+        "s3:PutAccessPointPublicAccessBlock"
+      ]
+    },
+    {
+      "type": "AWS::S3Express::AccessPoint",
+      "verdict": "own-object",
+      "evidence": "PutAccessPointPolicy, PutAccessPointScope act on the AccessPoint its own create makes (inferred)",
+      "writes": [
+        "s3express:PutAccessPointPolicy",
+        "s3express:PutAccessPointScope"
+      ]
+    },
+    {
+      "type": "AWS::S3ObjectLambda::AccessPoint",
+      "verdict": "own-object",
+      "evidence": "PutAccessPointConfigurationForObjectLambda act on the AccessPoint its own create makes (inferred)",
+      "writes": [
+        "s3:PutAccessPointConfigurationForObjectLambda"
+      ]
+    },
+    {
+      "type": "AWS::S3Outposts::AccessPoint",
+      "verdict": "own-object",
+      "evidence": "PutAccessPointPolicy act on the AccessPoint its own create makes (inferred)",
+      "writes": [
+        "s3-outposts:PutAccessPointPolicy"
+      ]
+    },
+    {
+      "type": "AWS::S3Outposts::Bucket",
+      "verdict": "own-object",
+      "evidence": "PutLifecycleConfiguration act on the Bucket its own create makes (inferred)",
+      "writes": [
+        "s3-outposts:PutLifecycleConfiguration"
+      ]
+    },
+    {
+      "type": "AWS::S3Tables::StorageLens",
+      "verdict": "same-id",
+      "evidence": "StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id (inferred)",
+      "writes": [
+        "s3tables:PutStorageLensConfiguration",
+        "s3tables:PutTableBucketPolicy"
+      ]
+    },
+    {
+      "type": "AWS::SageMaker::ModelPackage",
+      "verdict": "own-object",
+      "evidence": "UpdateModelPackage act on the ModelPackage its own create makes (inferred)",
+      "writes": [
+        "sagemaker:UpdateModelPackage"
+      ]
+    },
+    {
+      "type": "AWS::SageMaker::ModelPackageGroup",
+      "verdict": "own-object",
+      "evidence": "PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred)",
+      "writes": [
+        "sagemaker:PutModelPackageGroupPolicy"
+      ]
+    },
+    {
+      "type": "AWS::SecurityAgent::AgentSpace",
+      "verdict": "own-object",
+      "evidence": "UpdateIntegratedResources act on the AgentSpace its own create makes (inferred)",
+      "writes": [
+        "securityagent:UpdateIntegratedResources"
+      ]
+    },
+    {
+      "type": "AWS::SES::EmailIdentity",
+      "verdict": "own-object",
+      "evidence": "PutEmailIdentityDkimAttributes, PutEmailIdentityFeedbackAttributes, PutEmailIdentityMailFromAttributes act on the EmailIdentity its own create makes (inferred)",
+      "writes": [
+        "ses:PutEmailIdentityDkimAttributes",
+        "ses:PutEmailIdentityFeedbackAttributes",
+        "ses:PutEmailIdentityMailFromAttributes"
+      ]
+    },
+    {
+      "type": "AWS::SES::Tenant",
+      "verdict": "own-object",
+      "evidence": "UpdateReputationEntityPolicy act on the Tenant its own create makes (inferred)",
+      "writes": [
+        "ses:UpdateReputationEntityPolicy"
+      ]
+    },
+    {
+      "type": "AWS::Shield::Protection",
+      "verdict": "own-object",
+      "evidence": "AssociateHealthCheck, DeleteProtection, EnableApplicationLayerAutomaticResponse act on the Protection its own create makes (inferred)",
+      "writes": [
+        "shield:AssociateHealthCheck",
+        "shield:DeleteProtection",
+        "shield:EnableApplicationLayerAutomaticResponse"
+      ]
+    },
+    {
+      "type": "AWS::SMSVOICE::ConfigurationSet",
+      "verdict": "own-object",
+      "evidence": "AssociateProtectConfiguration, SetDefaultMessageFeedbackEnabled, SetDefaultSenderId, UpdateEventDestination act on the ConfigurationSet its own create makes (inferred)",
+      "writes": [
+        "sms-voice:AssociateProtectConfiguration",
+        "sms-voice:SetDefaultMessageFeedbackEnabled",
+        "sms-voice:SetDefaultSenderId",
+        "sms-voice:UpdateEventDestination"
+      ]
+    },
+    {
+      "type": "AWS::SMSVOICE::PhoneNumber",
+      "verdict": "own-object",
+      "evidence": "PutKeyword, UpdatePhoneNumber act on the PhoneNumber its own create makes (inferred)",
+      "writes": [
+        "sms-voice:PutKeyword",
+        "sms-voice:UpdatePhoneNumber"
+      ]
+    },
+    {
+      "type": "AWS::SMSVOICE::ProtectConfiguration",
+      "verdict": "own-object",
+      "evidence": "UpdateProtectConfigurationCountryRuleSet act on the ProtectConfiguration its own create makes (inferred)",
+      "writes": [
+        "sms-voice:UpdateProtectConfigurationCountryRuleSet"
+      ]
+    },
+    {
+      "type": "AWS::SMSVOICE::RcsAgent",
+      "verdict": "own-object",
+      "evidence": "UpdateRcsAgent act on the RcsAgent its own create makes (inferred)",
+      "writes": [
+        "sms-voice:UpdateRcsAgent"
+      ]
+    },
+    {
+      "type": "AWS::SSMContacts::Contact",
+      "verdict": "own-object",
+      "evidence": "AssociateContact act on the Contact its own create makes (inferred)",
+      "writes": [
+        "ssm-contacts:AssociateContact"
+      ]
+    },
+    {
+      "type": "AWS::SSMIncidents::ReplicationSet",
+      "verdict": "own-object",
+      "evidence": "UpdateDeletionProtection act on the ReplicationSet its own create makes (inferred)",
+      "writes": [
+        "ssm-incidents:UpdateDeletionProtection"
+      ]
+    },
+    {
+      "type": "AWS::SSO::InstanceAccessControlAttributeConfiguration",
+      "verdict": "same-id",
+      "evidence": "Id is InstanceArn; the instance holds one configuration (inferred)",
+      "writes": [
+        "sso:UpdateApplicationProfileForAWSAccountInstance"
+      ]
+    },
+    {
+      "type": "AWS::SupportAuthZ::SupportPermit",
+      "verdict": "own-object",
+      "evidence": "RegisterKey act on the SupportPermit its own create makes (inferred)",
+      "writes": [
+        "supportauthz:RegisterKey"
+      ]
+    },
+    {
+      "type": "AWS::Synthetics::Group",
+      "verdict": "member",
+      "evidence": "AssociateResource adds canaries to the new group; a canary can be in several groups (inferred)",
+      "writes": [
+        "synthetics:AssociateResource"
+      ]
+    },
+    {
+      "type": "AWS::Transfer::User",
+      "verdict": "own-object",
+      "evidence": "ImportSshPublicKey act on the User its own create makes (inferred)",
+      "writes": [
+        "transfer:ImportSshPublicKey"
+      ]
+    },
+    {
+      "type": "AWS::VerifiedPermissions::PolicyStore",
+      "verdict": "own-object",
+      "evidence": "PutSchema act on the PolicyStore its own create makes (inferred)",
+      "writes": [
+        "verifiedpermissions:PutSchema"
+      ]
+    },
+    {
+      "type": "AWS::WellArchitected::Lens",
+      "verdict": "own-object",
+      "evidence": "ImportLens act on the Lens its own create makes (inferred)",
+      "writes": [
+        "wellarchitected:ImportLens"
+      ]
+    },
+    {
+      "type": "AWS::Wisdom::MessageTemplate",
+      "verdict": "own-object",
+      "evidence": "DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred)",
+      "writes": [
+        "wisdom:DeleteMessageTemplateAttachment"
+      ]
+    },
+    {
+      "type": "AWS::WorkSpacesWeb::Portal",
+      "verdict": "own-object",
+      "evidence": "AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred)",
+      "writes": [
+        "workspaces-web:AssociateBrowserSettings",
+        "workspaces-web:AssociateDataProtectionSettings",
+        "workspaces-web:AssociateIpAccessSettings",
+        "workspaces-web:AssociateNetworkSettings",
+        "workspaces-web:AssociateSessionLogger",
+        "workspaces-web:AssociateTrustStore",
+        "workspaces-web:AssociateUserAccessLoggingSettings",
+        "workspaces-web:AssociateUserSettings"
+      ]
+    }
+  ],
+  "unreviewed": [
+    "AWS::APS::Scraper",
+    "AWS::APS::Workspace",
+    "AWS::AccountAccess::Application",
+    "AWS::AmazonMQ::Broker",
+    "AWS::Amplify::App",
+    "AWS::Amplify::Branch",
+    "AWS::ApiGateway::VpcLink",
+    "AWS::ApiGatewayV2::VpcLink",
+    "AWS::AppIntegrations::DataIntegration",
+    "AWS::AppStream::ImageBuilder",
+    "AWS::Assurance::Environment",
+    "AWS::Athena::DataCatalog",
+    "AWS::B2BI::Profile",
+    "AWS::B2BI::Transformer",
+    "AWS::Backup::BackupAccessPoint",
+    "AWS::Batch::ComputeEnvironment",
+    "AWS::BedrockAgentCore::Gateway",
+    "AWS::BedrockAgentCore::OAuth2CredentialProvider",
+    "AWS::BillingConductor::BillingGroup",
+    "AWS::CertificateManager::AcmeDomainValidation",
+    "AWS::CloudHSM::Cluster",
+    "AWS::CloudTrail::EventDataStore",
+    "AWS::CloudWatch::Domain",
+    "AWS::CloudWatch::DomainForOrganization",
+    "AWS::CodeConnections::Host",
+    "AWS::Connect::EmailAddress",
+    "AWS::Connect::Workspace",
+    "AWS::ControlTower::LandingZone",
+    "AWS::CredentialBroker::CredentialProviderPool",
+    "AWS::CustomerProfiles::Domain",
+    "AWS::DMS::ReplicationConfig",
+    "AWS::DataSync::LocationAzureBlob",
+    "AWS::DataSync::LocationFSxONTAP",
+    "AWS::DataSync::LocationFSxWindows",
+    "AWS::DataSync::LocationHDFS",
+    "AWS::DataSync::LocationObjectStorage",
+    "AWS::DataSync::LocationSMB",
+    "AWS::DataSync::Task",
+    "AWS::DataZone::Domain",
+    "AWS::Deadline::Monitor",
+    "AWS::DevOpsAgent::AgentSpace",
+    "AWS::DirectConnect::Lag",
+    "AWS::DirectConnect::ResiliencyGroup",
+    "AWS::DirectoryService::MicrosoftAD",
+    "AWS::DirectoryService::SimpleAD",
+    "AWS::DocDBElastic::Cluster",
+    "AWS::EC2::KeyPair",
+    "AWS::EC2::VPCEndpointService",
+    "AWS::EC2::VerifiedAccessEndpoint",
+    "AWS::EC2::VerifiedAccessInstance",
+    "AWS::ECS::CapacityProvider",
+    "AWS::EKS::Capability",
+    "AWS::EMR::Studio",
+    "AWS::EMRContainers::Endpoint",
+    "AWS::EMRServerless::Application",
+    "AWS::EVS::Environment",
+    "AWS::EntityResolution::MatchingWorkflow",
+    "AWS::EventSchemas::Discoverer",
+    "AWS::EventsV2::EventSource",
+    "AWS::FSx::S3AccessPointAttachment",
+    "AWS::GameLift::GameSessionQueue",
+    "AWS::GlobalAccelerator::Accelerator",
+    "AWS::Glue::Catalog",
+    "AWS::Glue::IdentityCenterConfiguration",
+    "AWS::GreengrassV2::Deployment",
+    "AWS::HealthLake::FHIRDatastore",
+    "AWS::IVS::StorageConfiguration",
+    "AWS::IVSChat::LoggingConfiguration",
+    "AWS::IoTSiteWise::Application",
+    "AWS::IoTSiteWise::Asset",
+    "AWS::IoTSiteWise::Project",
+    "AWS::KafkaConnect::Connector",
+    "AWS::LaunchWizard::Deployment",
+    "AWS::Lightsail::Instance",
+    "AWS::Lightsail::StaticIp",
+    "AWS::M2::Deployment",
+    "AWS::M2::Environment",
+    "AWS::MPA::IdentitySource",
+    "AWS::MSK::Channel",
+    "AWS::MSK::Replicator",
+    "AWS::MSK::VpcConnection",
+    "AWS::MediaConnect::RouterInput",
+    "AWS::MediaConnect::RouterOutput",
+    "AWS::MediaLive::Cluster",
+    "AWS::NeptuneGraph::PrivateGraphEndpoint",
+    "AWS::NetworkFirewall::ContainerAssociation",
+    "AWS::NetworkFirewall::Firewall",
+    "AWS::ODB::OdbNetwork",
+    "AWS::ODB::OdbPeeringConnection",
+    "AWS::ObservabilityAdmin::TelemetryPipelines",
+    "AWS::OpenSearchServerless::SecurityConfig",
+    "AWS::OpenSearchServerless::VpcEndpoint",
+    "AWS::PCAConnectorAD::DirectoryRegistration",
+    "AWS::Panorama::ApplicationInstance",
+    "AWS::Panorama::Package",
+    "AWS::Proton::EnvironmentTemplate",
+    "AWS::Proton::ServiceTemplate",
+    "AWS::QBusiness::Application",
+    "AWS::RDS::Integration",
+    "AWS::RUM::AppMonitor",
+    "AWS::Redshift::ClusterSubnetGroup",
+    "AWS::Redshift::QEV2IdcApplication",
+    "AWS::Redshift::RedshiftIdcApplication",
+    "AWS::Redshift::ScheduledAction",
+    "AWS::RedshiftServerless::Namespace",
+    "AWS::RefactorSpaces::Environment",
+    "AWS::S3Files::FileSystem",
+    "AWS::SCN::Instance",
+    "AWS::SMSVOICE::Pool",
+    "AWS::SSM::CloudConnector",
+    "AWS::SSM::PatchBaseline",
+    "AWS::SSMQuickSetup::ConfigurationManager",
+    "AWS::SageMaker::Cluster",
+    "AWS::SageMaker::ClusterSchedulerConfig",
+    "AWS::SageMaker::ComputeQuota",
+    "AWS::SageMaker::NotebookInstance",
+    "AWS::SageMaker::ProcessingJob",
+    "AWS::SageMaker::Project",
+    "AWS::SageMaker::Workforce",
+    "AWS::SecurityAgent::Application",
+    "AWS::SecurityLake::DataLake",
+    "AWS::SecurityLake::Subscriber",
+    "AWS::SecurityLake::SubscriberNotification",
+    "AWS::StorageGateway::NFSFileShare",
+    "AWS::StorageGateway::SMBFileShare",
+    "AWS::Synthetics::Canary",
+    "AWS::Transfer::Server",
+    "AWS::Transfer::WebApp",
+    "AWS::Transfer::Workflow",
+    "AWS::VpcLattice::AccessLogSubscription",
+    "AWS::VpcLattice::TargetGroup",
+    "AWS::Wisdom::KnowledgeBase"
   ]
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  CREATE_ACTIONS_FILE,
   CREATE_VERBS_FILE,
   DELETE_ACTIONS_FILE,
   IDENTIFIERS_FILE,
@@ -11,9 +12,11 @@ import {
   REF_SEGMENT_DISPOSITIONS,
   SDK_COMPOUND_ID_TYPES,
   buildReport,
+  buildCreateActionSnapshot,
   buildCreateVerbSnapshot,
   buildDeleteActionSnapshot,
   buildSnapshot,
+  createHandlerActions,
   createHandlerVerbs,
   deleteHandlerActions,
   findGaps,
@@ -23,10 +26,12 @@ import {
   orderedPrimaryIdentifier,
   parseMappedTypes,
   refDivergentTypesOf,
+  serializeCreateActionSnapshot,
   serializeCreateVerbSnapshot,
   serializeDeleteActionSnapshot,
   serializeSnapshot,
   tableEntriesOf,
+  type CreateActionSnapshot,
   type CreateVerbSnapshot,
   type DeleteActionSnapshot,
   type IdentifierSnapshot,
@@ -394,5 +399,41 @@ describe('gen-ref-segment-coverage: snapshot capture', () => {
     // Captured from the same bundle as the create verbs, by the same refresh.
     const create = JSON.parse(readFileSync(CREATE_VERBS_FILE, 'utf8')) as CreateVerbSnapshot;
     expect(snap.generatedAt).toBe(create.generatedAt);
+  });
+
+  it('captures each create handler action whole, sorted and de-duplicated (#8241)', () => {
+    const schema = (permissions: unknown): string => JSON.stringify({ handlers: { create: { permissions } } });
+    expect(createHandlerActions(schema(['ssm:RegisterDefaultPatchBaseline', 'ssm:CreatePatchBaseline', 'ssm:CreatePatchBaseline', 'Bare', 7]))).toEqual([
+      'ssm:CreatePatchBaseline',
+      'ssm:RegisterDefaultPatchBaseline',
+    ]);
+    expect(createHandlerActions(JSON.stringify({ handlers: { delete: { permissions: ['x:DeleteY'] } } }))).toBeUndefined();
+    const snap = buildCreateActionSnapshot(
+      { tier1: ['AWS::X::Y'], tier2: ['AWS::X::Z', 'AWS::X::Gone'] },
+      new Map([
+        ['aws-x-y.json', schema(['x:CreateY', 'x:PutYPolicy'])],
+        ['aws-x-z.json', JSON.stringify({})],
+      ]),
+      (t) => t.toLowerCase().replace(/::/g, '-') + '.json',
+      '2026-12-12'
+    );
+    expect(snap.createActions).toEqual({ 'AWS::X::Y': ['x:CreateY', 'x:PutYPolicy'] });
+    expect(JSON.parse(serializeCreateActionSnapshot(snap))).toEqual(snap);
+  });
+
+  it('the committed create-action capture round-trips and agrees with the create verb capture, type by type (#8241)', () => {
+    const text = readFileSync(CREATE_ACTIONS_FILE, 'utf8');
+    const snap = JSON.parse(text) as CreateActionSnapshot;
+    expect(serializeCreateActionSnapshot(snap)).toBe(text);
+    const verbs = JSON.parse(readFileSync(CREATE_VERBS_FILE, 'utf8')) as CreateVerbSnapshot;
+    expect(snap.generatedAt).toBe(verbs.generatedAt);
+    // The same types, and each type's verbs are what its full actions reduce to: one bundle, one refresh.
+    expect(Object.keys(snap.createActions)).toEqual(Object.keys(verbs.createVerbs));
+    for (const [type, actions] of Object.entries(snap.createActions)) {
+      expect(createHandlerVerbs(JSON.stringify({ handlers: { create: { permissions: actions } } })), type).toEqual(
+        verbs.createVerbs[type]
+      );
+    }
+    expect(Object.keys(snap.createActions).length).toBeGreaterThanOrEqual(1800);
   });
 });

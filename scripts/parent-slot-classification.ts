@@ -44,16 +44,24 @@
  *                         the delete leaves a record a survivor carries).
  *   - `minted-id`       — every create makes a new object under an
  *                         AWS-minted identifier; nothing is shared.
+ *   - `own-object`      — (`CREATE_WRITE_SLOTS` only) the actions that write
+ *                         something existing configure the object the create
+ *                         itself makes, never a parent another record holds.
  *
  * Each row names its evidence: measured (a live probe, named), documented (the
  * service API reference), or inferred (the identifier and the call's shape).
- * BOUND: a create-family verb is believed to make a new object, so a slot
- * written by a `Create*` call under a single identifier is outside the second
- * rule; a verdict is a hand classification, re-read when a type's create
- * changes.
+ * A type outside both rules whose create handler, beside a create-family verb,
+ * sends an action that may write something existing (`CREATE_ACTION_ROLES`,
+ * `tests/fixtures/cfn-create-handler-actions.json`) of its own service, or of
+ * another service its delete handler also writes through, is classified in
+ * `CREATE_WRITE_SLOTS`, pinned to those actions (go-to-k/cdkd#8241).
+ *
+ * BOUND: a `Create*` call under a single identifier that itself lands on a
+ * slot, with no other writing action, is outside every rule; a verdict is a
+ * hand classification.
  */
 
-export type ParentSlotVerdict = 'overwrites-slot' | 'displaces' | 'refuses' | 'member' | 'same-id' | 'minted-id';
+export type ParentSlotVerdict = 'overwrites-slot' | 'displaces' | 'refuses' | 'member' | 'same-id' | 'minted-id' | 'own-object';
 
 /**
  * Create-handler verbs that make a new object (`cfn-create-handler-verbs.json` spelling). A verb
@@ -661,4 +669,355 @@ export const CLOUD_CONTROL_SLOTS: Readonly<Record<string, readonly [ParentSlotVe
   'AWS::WorkspacesInstances::VolumeAssociation': ['member', 'Id is (instance, volume, device) (inferred)'],
   'AWS::XRay::ResourcePolicy': ['same-id', 'Id is PolicyName; Put upserts by name (inferred)'],
   'AWS::XRay::TransactionSearchConfig': ['same-id', 'Id is the account id; one configuration per account (inferred)'],
+};
+
+/**
+ * go-to-k/cdkd#8241: what one create-handler action does, keyed by the lower-cased leading word
+ * of the action after an optional `Batch` / `Admin` (`ssm:RegisterDefaultPatchBaseline` →
+ * `register`), for every verb `tests/fixtures/cfn-create-handler-actions.json` holds (the
+ * population test fails on a verb missing here; a verb missing at run time counts as `write`):
+ *
+ *   - `create` — makes a new object ({@link CREATE_FAMILY_VERBS}, lower-cased);
+ *   - `read`   — reads only;
+ *   - `side`   — tags, passes a role, uses a key or a data-plane permission: writes no value
+ *                another record can hold;
+ *   - `write`  — writes, attaches, removes or starts something that may exist already
+ *                (the fail-closed default).
+ */
+export type CreateActionRole = 'create' | 'read' | 'side' | 'write';
+
+export const CREATE_ACTION_ROLES: Readonly<Record<string, CreateActionRole>> = {
+  // create
+  allocate: 'create',
+  copy: 'create',
+  create: 'create',
+  issue: 'create',
+  launch: 'create',
+  post: 'create',
+  provision: 'create',
+  publish: 'create',
+  purchase: 'create',
+  request: 'create',
+  restore: 'create',
+  run: 'create',
+  // read
+  autocomplete: 'read', // geo:Autocomplete
+  calculate: 'read', // geo:CalculateRoute
+  check: 'read',
+  describe: 'read',
+  detect: 'read',
+  does: 'read', // s3:DoesObjectExist
+  domain: 'read', // sdb:DomainMetadata
+  geocode: 'read',
+  get: 'read',
+  head: 'read',
+  list: 'read',
+  optimize: 'read', // geo:OptimizeWaypoints
+  query: 'read',
+  reverse: 'read', // geo:ReverseGeocode
+  scan: 'read',
+  search: 'read',
+  select: 'read',
+  snap: 'read', // geo:SnapToRoads
+  suggest: 'read',
+  test: 'read', // cloudformation:TestType
+  validate: 'read',
+  verify: 'read', // cloudfront:VerifyDnsConfiguration
+  view: 'read',
+  // side
+  allow: 'side', // logs:AllowVendedLogDeliveryForResource (permission-only)
+  api: 'side', // aoss:APIAccessAll
+  assume: 'side',
+  connect: 'side', // kafka-cluster:Connect
+  decrypt: 'side',
+  encrypt: 'side',
+  export: 'side', // evidently:ExportProjectAsConfiguration
+  generate: 'side',
+  invoke: 'side', // lambda:InvokeFunction
+  pass: 'side',
+  re: 'side', // kms:ReEncrypt*
+  retire: 'side',
+  send: 'side', // notifications-contacts:SendActivationCode
+  sign: 'side',
+  tag: 'side',
+  untag: 'side',
+  use: 'side', // appflow:UseConnectorProfile
+  // write
+  abort: 'write',
+  accept: 'write',
+  acquire: 'write',
+  activate: 'write',
+  add: 'write',
+  application: 'write',
+  apply: 'write',
+  assign: 'write',
+  associate: 'write',
+  attach: 'write',
+  authorize: 'write',
+  build: 'write',
+  call: 'write',
+  cancel: 'write',
+  change: 'write',
+  claim: 'write',
+  configure: 'write',
+  confirm: 'write',
+  dashboards: 'write',
+  delete: 'write',
+  deprecate: 'write',
+  deregister: 'write',
+  detach: 'write',
+  disable: 'write',
+  disassociate: 'write',
+  enable: 'write',
+  exit: 'write',
+  gateway: 'write',
+  git: 'write',
+  grant: 'write',
+  group: 'write',
+  import: 'write',
+  increase: 'write',
+  initialize: 'write',
+  link: 'write',
+  lock: 'write',
+  manage: 'write',
+  modify: 'write',
+  monitor: 'write',
+  mount: 'write',
+  move: 'write',
+  open: 'write',
+  patch: 'write',
+  pause: 'write',
+  populate: 'write',
+  prepare: 'write',
+  put: 'write',
+  reboot: 'write',
+  register: 'write',
+  reject: 'write',
+  remove: 'write',
+  replace: 'write',
+  replicate: 'write',
+  resize: 'write',
+  rest: 'write',
+  resume: 'write',
+  revoke: 'write',
+  rollback: 'write',
+  rotate: 'write',
+  schedule: 'write',
+  set: 'write',
+  start: 'write',
+  stop: 'write',
+  stream: 'write',
+  subscribe: 'write',
+  suspend: 'write',
+  synchronize: 'write',
+  terminate: 'write',
+  unauthorize: 'write',
+  unsubscribe: 'write',
+  update: 'write',
+  upload: 'write',
+  write: 'write',
+};
+
+/** A `CREATE_WRITE_SLOTS` row: the verdict, its evidence, and the actions it was read against. */
+export type CreateWriteRow = readonly [ParentSlotVerdict, string, readonly string[]];
+
+/**
+ * go-to-k/cdkd#8241: what each type of the create-write population (see the file header) does on
+ * a parent another record of the stack holds. The third element is the actions that may write
+ * something existing (`createWritePopulation` in `scripts/gen-held-key-creates.ts`), exactly as `tests/fixtures/cfn-create-handler-actions.json` holds
+ * them: when a schema refresh changes them, CI fails until the row is re-read. A type not yet
+ * classified is a line in `scripts/held-key-creates-unreviewed-baseline.txt` instead.
+ */
+export const CREATE_WRITE_SLOTS: Readonly<Record<string, CreateWriteRow>> = {
+  'AWS::AIOps::InvestigationGroup': ['own-object', 'PutInvestigationGroupPolicy act on the InvestigationGroup its own create makes (inferred)', ['aiops:PutInvestigationGroupPolicy']],
+  'AWS::ARCZonalShift::ZonalAutoshiftConfiguration': ['same-id', 'Id is ResourceIdentifier, the resource the setting belongs to; two records on one resource carry one identifier (inferred)', ['arc-zonal-shift:UpdateZonalAutoshiftConfiguration']],
+  'AWS::AmazonMQ::Configuration': ['own-object', 'UpdateConfiguration act on the Configuration its own create makes (inferred)', ['mq:UpdateConfiguration']],
+  'AWS::AmplifyGen3::App': ['own-object', 'PutEnvironmentVariables, UpdateEnvironment act on the App its own create makes (inferred)', ['amplifygen3:PutEnvironmentVariables', 'amplifygen3:UpdateEnvironment']],
+  'AWS::AmplifyGen3::Environment': ['own-object', 'PutEnvironmentVariables, UpdateEnvironment act on the Environment its own create makes (inferred)', ['amplifygen3:PutEnvironmentVariables', 'amplifygen3:UpdateEnvironment']],
+  'AWS::ApiGateway::ApiKey': ['own-object', 'PUT act on the ApiKey its own create makes (inferred)', ['apigateway:PUT']],
+  'AWS::ApiGateway::ClientCertificate': ['own-object', 'PUT act on the ClientCertificate its own create makes (inferred)', ['apigateway:PUT']],
+  'AWS::ApiGateway::DomainName': ['own-object', 'AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred)', ['apigateway:AddCertificateToDomain', 'apigateway:PUT']],
+  'AWS::ApiGateway::DomainNameAccessAssociation': ['own-object', 'PUT act on the DomainNameAccessAssociation its own create makes (inferred)', ['apigateway:PUT']],
+  'AWS::ApiGateway::DomainNameV2': ['own-object', 'PUT, UpdateDomainNamePolicy act on the DomainNameV2 its own create makes (inferred)', ['apigateway:PUT', 'apigateway:UpdateDomainNamePolicy']],
+  'AWS::ApiGateway::UsagePlan': ['own-object', 'PUT act on the UsagePlan its own create makes (inferred)', ['apigateway:PUT']],
+  'AWS::ApiGatewayV2::DomainName': ['own-object', 'AddCertificateToDomain, PUT act on the DomainName its own create makes (inferred)', ['apigateway:AddCertificateToDomain', 'apigateway:PUT']],
+  'AWS::AppFlow::Flow': ['own-object', 'StartFlow act on the Flow its own create makes (inferred)', ['appflow:StartFlow']],
+  'AWS::AppStream::AppBlockBuilder': ['own-object', 'AssociateAppBlockBuilderAppBlock, StartAppBlockBuilder act on the AppBlockBuilder its own create makes (inferred)', ['appstream:AssociateAppBlockBuilderAppBlock', 'appstream:StartAppBlockBuilder']],
+  'AWS::AppStream::Fleet': ['own-object', 'StartFleet act on the Fleet its own create makes (inferred)', ['appstream:StartFleet']],
+  'AWS::ApplicationInsights::Application': ['own-object', 'UpdateComponentConfiguration act on the Application its own create makes (inferred)', ['applicationinsights:UpdateComponentConfiguration']],
+  'AWS::ApplicationSignals::ServiceLevelObjective': ['own-object', 'BatchUpdateExclusionWindows act on the ServiceLevelObjective its own create makes (inferred)', ['application-signals:BatchUpdateExclusionWindows']],
+  'AWS::Athena::CapacityReservation': ['own-object', 'PutCapacityAssignmentConfiguration act on the CapacityReservation its own create makes (inferred)', ['athena:PutCapacityAssignmentConfiguration']],
+  'AWS::Backup::BackupVault': ['own-object', 'PutBackupVaultAccessPolicy, PutBackupVaultLockConfiguration, PutBackupVaultNotifications act on the BackupVault its own create makes (inferred)', ['backup:PutBackupVaultAccessPolicy', 'backup:PutBackupVaultLockConfiguration', 'backup:PutBackupVaultNotifications']],
+  'AWS::Backup::LogicallyAirGappedBackupVault': ['own-object', 'AssociateBackupVaultMpaApprovalTeam, PutBackupVaultAccessPolicy, PutBackupVaultNotifications act on the LogicallyAirGappedBackupVault its own create makes (inferred)', ['backup:AssociateBackupVaultMpaApprovalTeam', 'backup:PutBackupVaultAccessPolicy', 'backup:PutBackupVaultNotifications']],
+  'AWS::BcmPricingCalculator::BillEstimate': ['own-object', 'UpdateBillEstimate act on the BillEstimate its own create makes (inferred)', ['bcm-pricing-calculator:UpdateBillEstimate']],
+  'AWS::BcmPricingCalculator::BillScenario': ['own-object', 'UpdateBillScenario act on the BillScenario its own create makes (inferred)', ['bcm-pricing-calculator:UpdateBillScenario']],
+  'AWS::BcmPricingCalculator::WorkloadEstimate': ['own-object', 'UpdateWorkloadEstimate act on the WorkloadEstimate its own create makes (inferred)', ['bcm-pricing-calculator:UpdateWorkloadEstimate']],
+  'AWS::Bedrock::Agent': ['own-object', 'AssociateAgentCollaborator, AssociateAgentKnowledgeBase, PrepareAgent act on the Agent its own create makes (inferred)', ['bedrock:AssociateAgentCollaborator', 'bedrock:AssociateAgentKnowledgeBase', 'bedrock:PrepareAgent']],
+  'AWS::Bedrock::Flow': ['own-object', 'PrepareFlow act on the Flow its own create makes (inferred)', ['bedrock:PrepareFlow']],
+  'AWS::Bedrock::KnowledgeBase': ['own-object', 'AssociateThirdPartyKnowledgeBase act on the KnowledgeBase its own create makes (inferred)', ['bedrock:AssociateThirdPartyKnowledgeBase']],
+  'AWS::BedrockAgentCore::Harness': ['own-object', 'DeleteAgentRuntime, DeleteAgentRuntimeEndpoint, DeleteMemory, DeleteWorkloadIdentity, UpdateAgentRuntime, UpdateAgentRuntimeEndpoint act on the Harness its own create makes (inferred)', ['bedrock-agentcore:DeleteAgentRuntime', 'bedrock-agentcore:DeleteAgentRuntimeEndpoint', 'bedrock-agentcore:DeleteMemory', 'bedrock-agentcore:DeleteWorkloadIdentity', 'bedrock-agentcore:UpdateAgentRuntime', 'bedrock-agentcore:UpdateAgentRuntimeEndpoint']],
+  'AWS::BedrockAgentCore::HarnessEndpoint': ['own-object', 'UpdateAgentRuntimeEndpoint act on the HarnessEndpoint its own create makes (inferred)', ['bedrock-agentcore:UpdateAgentRuntimeEndpoint']],
+  'AWS::BedrockAgentCore::Memory': ['own-object', 'UpdateMemoryRecordExpirySpecification act on the Memory its own create makes (inferred)', ['bedrock-agentcore:UpdateMemoryRecordExpirySpecification']],
+  'AWS::BedrockAgentCore::Policy': ['own-object', 'ManageAdminPolicy, ManageResourceScopedPolicy act on the Policy its own create makes (inferred)', ['bedrock-agentcore:ManageAdminPolicy', 'bedrock-agentcore:ManageResourceScopedPolicy']],
+  'AWS::Billing::BillingView': ['own-object', 'AssociateSourceViews act on the BillingView its own create makes (inferred)', ['billing:AssociateSourceViews']],
+  'AWS::BillingConductor::CustomLineItem': ['own-object', 'BatchAssociateResourcesToCustomLineItem act on the CustomLineItem its own create makes (inferred)', ['billingconductor:BatchAssociateResourcesToCustomLineItem']],
+  'AWS::BillingConductor::PricingPlan': ['own-object', 'AssociatePricingRules act on the PricingPlan its own create makes (inferred)', ['billingconductor:AssociatePricingRules']],
+  'AWS::Chatbot::MicrosoftTeamsChannelConfiguration': ['own-object', 'AssociateToConfiguration act on the MicrosoftTeamsChannelConfiguration its own create makes (inferred)', ['chatbot:AssociateToConfiguration']],
+  'AWS::Chatbot::SlackChannelConfiguration': ['own-object', 'AssociateToConfiguration act on the SlackChannelConfiguration its own create makes (inferred)', ['chatbot:AssociateToConfiguration']],
+  'AWS::Chime::AppInstanceUser': ['own-object', 'PutAppInstanceUserExpirationSettings act on the AppInstanceUser its own create makes (inferred)', ['chime:PutAppInstanceUserExpirationSettings']],
+  'AWS::CleanRooms::ConfiguredTable': ['own-object', 'DeleteConfiguredTable, DeleteConfiguredTableAnalysisRule act on the ConfiguredTable its own create makes (inferred)', ['cleanrooms:DeleteConfiguredTable', 'cleanrooms:DeleteConfiguredTableAnalysisRule']],
+  'AWS::CloudTrail::Dashboard': ['own-object', 'StartDashboardRefresh, StartQuery act on the Dashboard its own create makes (inferred)', ['CloudTrail:StartDashboardRefresh', 'CloudTrail:StartQuery']],
+  'AWS::CodeArtifact::Domain': ['own-object', 'PutDomainPermissionsPolicy act on the Domain its own create makes (inferred)', ['codeartifact:PutDomainPermissionsPolicy']],
+  'AWS::CodeArtifact::PackageGroup': ['own-object', 'UpdatePackageGroup, UpdatePackageGroupOriginConfiguration act on the PackageGroup its own create makes (inferred)', ['codeartifact:UpdatePackageGroup', 'codeartifact:UpdatePackageGroupOriginConfiguration']],
+  'AWS::CodeArtifact::Repository': ['own-object', 'AssociateExternalConnection, AssociateWithDownstreamRepository, PutRepositoryPermissionsPolicy act on the Repository its own create makes (inferred)', ['codeartifact:AssociateExternalConnection', 'codeartifact:AssociateWithDownstreamRepository', 'codeartifact:PutRepositoryPermissionsPolicy']],
+  'AWS::CodeGuruProfiler::ProfilingGroup': ['own-object', 'AddNotificationChannels, PutPermission act on the ProfilingGroup its own create makes (inferred)', ['codeguru-profiler:AddNotificationChannels', 'codeguru-profiler:PutPermission']],
+  'AWS::CodePipeline::Pipeline': ['own-object', 'DisableStageTransition act on the Pipeline its own create makes (inferred)', ['codepipeline:DisableStageTransition']],
+  'AWS::Connect::EvaluationForm': ['own-object', 'ActivateEvaluationForm act on the EvaluationForm its own create makes (inferred)', ['connect:ActivateEvaluationForm']],
+  'AWS::Connect::Queue': ['own-object', 'AssociateQueueEmailAddresses, AssociateQueueQuickConnects act on the Queue its own create makes (inferred)', ['connect:AssociateQueueEmailAddresses', 'connect:AssociateQueueQuickConnects']],
+  'AWS::Connect::RoutingProfile': ['own-object', 'AssociateRoutingProfileQueues act on the RoutingProfile its own create makes (inferred)', ['connect:AssociateRoutingProfileQueues']],
+  'AWS::Connect::Rule': ['own-object', 'DeleteRule act on the Rule its own create makes (inferred)', ['connect:DeleteRule']],
+  'AWS::Connect::TaskTemplate': ['own-object', 'DeleteTaskTemplate act on the TaskTemplate its own create makes (inferred)', ['connect:DeleteTaskTemplate']],
+  'AWS::Connect::User': ['own-object', 'AssociateUserProficiencies act on the User its own create makes (inferred)', ['connect:AssociateUserProficiencies']],
+  'AWS::DAX::ParameterGroup': ['own-object', 'UpdateParameterGroup act on the ParameterGroup its own create makes (inferred)', ['dax:UpdateParameterGroup']],
+  'AWS::DSQL::Cluster': ['own-object', 'AddPeerCluster, DeleteClusterPolicy, PutClusterPolicy, PutMultiRegionProperties, PutWitnessRegion, UpdateCluster, UpdateClusterRecoveryConfiguration act on the Cluster its own create makes (inferred)', ['dsql:AddPeerCluster', 'dsql:DeleteClusterPolicy', 'dsql:PutClusterPolicy', 'dsql:PutMultiRegionProperties', 'dsql:PutWitnessRegion', 'dsql:UpdateCluster', 'dsql:UpdateClusterRecoveryConfiguration']],
+  'AWS::DataPipeline::Pipeline': ['own-object', 'ActivatePipeline, PutPipelineDefinition act on the Pipeline its own create makes (inferred)', ['datapipeline:ActivatePipeline', 'datapipeline:PutPipelineDefinition']],
+  'AWS::Detective::Graph': ['own-object', 'UpdateOrganizationConfiguration act on the Graph its own create makes (inferred)', ['detective:UpdateOrganizationConfiguration']],
+  'AWS::DirectConnect::PrivateVirtualInterface': ['own-object', 'ConfirmPrivateVirtualInterface act on the PrivateVirtualInterface its own create makes (inferred)', ['directconnect:ConfirmPrivateVirtualInterface']],
+  'AWS::DirectConnect::PublicVirtualInterface': ['own-object', 'ConfirmPublicVirtualInterface act on the PublicVirtualInterface its own create makes (inferred)', ['directconnect:ConfirmPublicVirtualInterface']],
+  'AWS::DirectConnect::TransitVirtualInterface': ['own-object', 'ConfirmTransitVirtualInterface act on the TransitVirtualInterface its own create makes (inferred)', ['directconnect:ConfirmTransitVirtualInterface']],
+  'AWS::DocDB::DBClusterParameterGroup': ['own-object', 'ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)', ['rds:ModifyDBClusterParameterGroup']],
+  'AWS::EC2::CapacityReservation': ['own-object', 'CancelCapacityReservation act on the CapacityReservation its own create makes (inferred)', ['ec2:CancelCapacityReservation']],
+  'AWS::EC2::CapacityReservationFleet': ['own-object', 'CancelCapacityReservation, CancelCapacityReservationFleets, ModifyCapacityReservationFleet act on the CapacityReservationFleet its own create makes (inferred)', ['ec2:CancelCapacityReservation', 'ec2:CancelCapacityReservationFleets', 'ec2:ModifyCapacityReservationFleet']],
+  'AWS::EC2::ClientVpnEndpoint': ['own-object', 'ModifyClientVpnEndpointAuthorizationPolicy act on the ClientVpnEndpoint its own create makes (inferred)', ['ec2:ModifyClientVpnEndpointAuthorizationPolicy']],
+  'AWS::EC2::IPAM': ['own-object', 'ModifyIpamResourceDiscovery act on the IPAM its own create makes (inferred)', ['ec2:ModifyIpamResourceDiscovery']],
+  'AWS::EC2::IPAMPrefixListResolverTarget': ['minted-id', 'IpamPrefixListResolverTargetId minted per create; ModifyManagedPrefixList syncs CIDRs into the list, and the delete sends no prefix-list write (inferred)', ['ec2:ModifyManagedPrefixList']],
+  'AWS::EC2::IPAMResourceDiscovery': ['own-object', 'ModifyIpamResourceDiscovery act on the IPAMResourceDiscovery its own create makes (inferred)', ['ec2:ModifyIpamResourceDiscovery']],
+  'AWS::EC2::NetworkInterface': ['own-object', 'ModifyNetworkInterfaceAttribute, ModifyPublicIpDnsNameOptions act on the NetworkInterface its own create makes (inferred)', ['ec2:ModifyNetworkInterfaceAttribute', 'ec2:ModifyPublicIpDnsNameOptions']],
+  'AWS::EC2::RouteServerEndpoint': ['own-object', 'AuthorizeSecurityGroupIngress act on the RouteServerEndpoint its own create makes (inferred)', ['ec2:AuthorizeSecurityGroupIngress']],
+  'AWS::EC2::RouteServerPeer': ['own-object', 'AuthorizeSecurityGroupIngress act on the RouteServerPeer its own create makes (inferred)', ['ec2:AuthorizeSecurityGroupIngress']],
+  'AWS::EC2::TrafficMirrorFilter': ['own-object', 'ModifyTrafficMirrorFilterNetworkServices act on the TrafficMirrorFilter its own create makes (inferred)', ['ec2:ModifyTrafficMirrorFilterNetworkServices']],
+  'AWS::EC2::TransitGateway': ['own-object', 'ModifyTransitGateway, ModifyTransitGatewayOptions act on the TransitGateway its own create makes (inferred)', ['ec2:ModifyTransitGateway', 'ec2:ModifyTransitGatewayOptions']],
+  'AWS::EC2::VPCEndpointServicePermissions': ['same-id', 'Id is ServiceId; the record owns the service\'s one allowed-principal set (inferred)', ['ec2:DeleteVpcEndpointServicePermissions', 'ec2:ModifyVpcEndpointServicePermissions']],
+  'AWS::EC2::VPCPeeringConnection': ['own-object', 'AcceptVpcPeeringConnection, ModifyVpcPeeringConnectionOptions act on the VPCPeeringConnection its own create makes (inferred)', ['ec2:AcceptVpcPeeringConnection', 'ec2:ModifyVpcPeeringConnectionOptions']],
+  'AWS::EC2::Volume': ['own-object', 'ModifyVolumeAttribute act on the Volume its own create makes (inferred)', ['ec2:ModifyVolumeAttribute']],
+  'AWS::ECR::PublicPremiumRepository': ['own-object', 'SetPremiumRepositoryPolicy, SetRepositoryState act on the PublicPremiumRepository its own create makes (inferred)', ['ecr-public:SetPremiumRepositoryPolicy', 'ecr-public:SetRepositoryState']],
+  'AWS::ECR::PublicRepository': ['own-object', 'PutRepositoryCatalogData, SetRepositoryPolicy act on the PublicRepository its own create makes (inferred)', ['ecr-public:PutRepositoryCatalogData', 'ecr-public:SetRepositoryPolicy']],
+  'AWS::ECR::PullThroughCacheRule': ['own-object', 'DeletePullThroughCacheRule act on the PullThroughCacheRule its own create makes (inferred)', ['ecr:DeletePullThroughCacheRule']],
+  'AWS::ECR::RepositoryCreationTemplate': ['own-object', 'PutLifecyclePolicy, SetRepositoryPolicy act on the RepositoryCreationTemplate its own create makes (inferred)', ['ecr:PutLifecyclePolicy', 'ecr:SetRepositoryPolicy']],
+  'AWS::ECS::ExpressGatewayService': ['own-object', 'RegisterTaskDefinition act on the ExpressGatewayService its own create makes (inferred)', ['ecs:RegisterTaskDefinition']],
+  'AWS::ElastiCache::ParameterGroup': ['own-object', 'ModifyCacheParameterGroup act on the ParameterGroup its own create makes (inferred)', ['elasticache:ModifyCacheParameterGroup']],
+  'AWS::ElastiCache::ReplicationGroup': ['own-object', 'ModifyReplicationGroup act on the ReplicationGroup its own create makes (inferred)', ['elasticache:ModifyReplicationGroup']],
+  'AWS::ElasticLoadBalancing::LoadBalancer': ['own-object', 'ConfigureHealthCheck, ModifyLoadBalancerAttributes, RegisterInstancesWithLoadBalancer, SetLoadBalancerPoliciesForBackendServer, SetLoadBalancerPoliciesOfListener act on the LoadBalancer its own create makes (inferred)', ['elasticloadbalancing:ConfigureHealthCheck', 'elasticloadbalancing:ModifyLoadBalancerAttributes', 'elasticloadbalancing:RegisterInstancesWithLoadBalancer', 'elasticloadbalancing:SetLoadBalancerPoliciesForBackendServer', 'elasticloadbalancing:SetLoadBalancerPoliciesOfListener']],
+  'AWS::Evidently::Experiment': ['own-object', 'StartExperiment act on the Experiment its own create makes (inferred)', ['evidently:StartExperiment']],
+  'AWS::Evidently::Launch': ['own-object', 'StartLaunch act on the Launch its own create makes (inferred)', ['evidently:StartLaunch']],
+  'AWS::FraudDetector::Detector': ['same-id', 'Arn carries DetectorId; PutDetector upserts the detector of that id, and PutEventType / PutLabel / PutOutcome upsert by name (inferred)', ['frauddetector:PutDetector', 'frauddetector:PutEntityType', 'frauddetector:PutEventType', 'frauddetector:PutLabel', 'frauddetector:PutOutcome', 'frauddetector:UpdateDetectorVersionStatus']],
+  'AWS::FraudDetector::EventType': ['same-id', 'Arn carries the event type name; PutEventType upserts by name (inferred)', ['frauddetector:PutEntityType', 'frauddetector:PutEventType', 'frauddetector:PutLabel']],
+  'AWS::FraudDetector::List': ['own-object', 'UpdateList act on the List its own create makes (inferred)', ['frauddetector:UpdateList']],
+  'AWS::GameLift::ContainerFleet': ['own-object', 'PutScalingPolicy, StopFleetActions, UpdateFleetCapacity act on the ContainerFleet its own create makes (inferred)', ['gamelift:PutScalingPolicy', 'gamelift:StopFleetActions', 'gamelift:UpdateFleetCapacity']],
+  'AWS::GameLift::Fleet': ['own-object', 'PutScalingPolicy, UpdateFleetCapacity act on the Fleet its own create makes (inferred)', ['gamelift:PutScalingPolicy', 'gamelift:UpdateFleetCapacity']],
+  'AWS::Grafana::Workspace': ['own-object', 'UpdateWorkspaceAuthentication act on the Workspace its own create makes (inferred)', ['grafana:UpdateWorkspaceAuthentication']],
+  'AWS::IAM::VirtualMFADevice': ['own-object', 'EnableMFADevice act on the VirtualMFADevice its own create makes (inferred)', ['iam:EnableMFADevice']],
+  'AWS::ImageBuilder::Image': ['own-object', 'StartImagePipelineExecution act on the Image its own create makes (inferred)', ['imagebuilder:StartImagePipelineExecution']],
+  'AWS::Interconnect::Connection': ['own-object', 'AcceptConnectionProposal act on the Connection its own create makes (inferred)', ['interconnect:AcceptConnectionProposal']],
+  'AWS::IoT::Certificate': ['same-id', 'Id is the certificate id, a hash of the certificate: registering one certificate twice gives one identifier (inferred)', ['iot:RegisterCertificate', 'iot:RegisterCertificateWithoutCA']],
+  'AWS::IoT::DomainConfiguration': ['own-object', 'UpdateDomainConfiguration act on the DomainConfiguration its own create makes (inferred)', ['iot:UpdateDomainConfiguration']],
+  'AWS::IoT::SecurityProfile': ['member', 'AttachSecurityProfile adds the new profile to each target; a target holds many profiles (inferred)', ['iot:AttachSecurityProfile']],
+  'AWS::IoT::ThingType': ['own-object', 'DeprecateThingType act on the ThingType its own create makes (inferred)', ['iot:DeprecateThingType']],
+  'AWS::IoT::TopicRuleDestination': ['own-object', 'UpdateTopicRuleDestination act on the TopicRuleDestination its own create makes (inferred)', ['iot:UpdateTopicRuleDestination']],
+  'AWS::IoTFleetWise::DecoderManifest': ['own-object', 'UpdateDecoderManifest act on the DecoderManifest its own create makes (inferred)', ['iotfleetwise:UpdateDecoderManifest']],
+  'AWS::IoTFleetWise::ModelManifest': ['own-object', 'UpdateModelManifest act on the ModelManifest its own create makes (inferred)', ['iotfleetwise:UpdateModelManifest']],
+  'AWS::IoTSiteWise::AssetModel': ['own-object', 'PutAssetModelInterfaceRelationship, UpdateAssetModel, UpdateAssetModelCompositeModel act on the AssetModel its own create makes (inferred)', ['iotsitewise:PutAssetModelInterfaceRelationship', 'iotsitewise:UpdateAssetModel', 'iotsitewise:UpdateAssetModelCompositeModel']],
+  'AWS::IoTSiteWise::Gateway': ['own-object', 'UpdateGatewayCapabilityConfiguration act on the Gateway its own create makes (inferred)', ['iotsitewise:UpdateGatewayCapabilityConfiguration']],
+  'AWS::KMS::ReplicaKey': ['own-object', 'DisableKey, ReplicateKey act on the ReplicaKey its own create makes (inferred)', ['kms:DisableKey', 'kms:ReplicateKey']],
+  'AWS::Kendra::Index': ['own-object', 'UpdateIndex act on the Index its own create makes (inferred)', ['kendra:UpdateIndex']],
+  'AWS::KendraRanking::ExecutionPlan': ['own-object', 'UpdateRescoreExecutionPlan act on the ExecutionPlan its own create makes (inferred)', ['kendra-ranking:UpdateRescoreExecutionPlan']],
+  'AWS::Kinesis::Channel': ['own-object', 'AssociateStreamsWithChannel act on the Channel its own create makes (inferred)', ['kinesis:AssociateStreamsWithChannel']],
+  'AWS::Kinesis::Queue': ['own-object', 'AssociateStreamsWithQueue act on the Queue its own create makes (inferred)', ['kinesis:AssociateStreamsWithQueue']],
+  'AWS::KinesisAnalyticsV2::Application': ['own-object', 'UpdateApplicationMaintenanceConfiguration act on the Application its own create makes (inferred)', ['kinesisanalytics:UpdateApplicationMaintenanceConfiguration']],
+  'AWS::KinesisAnalyticsV2::Snapshot': ['own-object', 'ImportSnapshot act on the Snapshot its own create makes (inferred)', ['kinesisanalytics:ImportSnapshot']],
+  'AWS::Lambda::Alias': ['own-object', 'PutProvisionedConcurrencyConfig act on the Alias its own create makes (inferred)', ['lambda:PutProvisionedConcurrencyConfig']],
+  'AWS::Lambda::Version': ['own-object', 'PutFunctionScalingConfig, PutProvisionedConcurrencyConfig, PutRuntimeManagementConfig act on the Version its own create makes (inferred)', ['lambda:PutFunctionScalingConfig', 'lambda:PutProvisionedConcurrencyConfig', 'lambda:PutRuntimeManagementConfig']],
+  'AWS::Lex::Bot': ['own-object', 'BuildBotLocale, DeleteBotLocale, DeleteBotReplica, DeleteCustomVocabulary, DeleteIntent, DeleteSlot, DeleteSlotType, StartImport, UpdateBot, UpdateBotAlias, UpdateBotLocale, UpdateCustomVocabulary, UpdateIntent, UpdateSlot, UpdateSlotType act on the Bot its own create makes (inferred)', ['lex:BuildBotLocale', 'lex:DeleteBotLocale', 'lex:DeleteBotReplica', 'lex:DeleteCustomVocabulary', 'lex:DeleteIntent', 'lex:DeleteSlot', 'lex:DeleteSlotType', 'lex:StartImport', 'lex:UpdateBot', 'lex:UpdateBotAlias', 'lex:UpdateBotLocale', 'lex:UpdateCustomVocabulary', 'lex:UpdateIntent', 'lex:UpdateSlot', 'lex:UpdateSlotType']],
+  'AWS::LicenseManager::ReportGenerator': ['minted-id', 'Arn minted per create; UpdateServiceSettings writes the account setting reports need, and the delete (DeleteLicenseManagerReportGenerator alone) leaves it (inferred)', ['license-manager:UpdateServiceSettings']],
+  'AWS::Lightsail::Bucket': ['member', 'SetResourceAccessForBucket grants instances access to the new bucket; an instance can reach many buckets (inferred)', ['lightsail:SetResourceAccessForBucket', 'lightsail:UpdateBucket', 'lightsail:UpdateBucketBundle']],
+  'AWS::Lightsail::Container': ['own-object', 'UpdateContainerService act on the Container its own create makes (inferred)', ['lightsail:UpdateContainerService']],
+  'AWS::Lightsail::Database': ['own-object', 'UpdateRelationalDatabase, UpdateRelationalDatabaseParameters act on the Database its own create makes (inferred)', ['lightsail:UpdateRelationalDatabase', 'lightsail:UpdateRelationalDatabaseParameters']],
+  'AWS::Lightsail::Disk': ['own-object', 'DisableAddOn, EnableAddOn act on the Disk its own create makes (inferred)', ['lightsail:DisableAddOn', 'lightsail:EnableAddOn']],
+  'AWS::Lightsail::Distribution': ['own-object', 'AttachCertificateToDistribution, DetachCertificateFromDistribution, UpdateDistribution, UpdateDistributionBundle act on the Distribution its own create makes (inferred)', ['lightsail:AttachCertificateToDistribution', 'lightsail:DetachCertificateFromDistribution', 'lightsail:UpdateDistribution', 'lightsail:UpdateDistributionBundle']],
+  'AWS::Lightsail::LoadBalancer': ['own-object', 'AttachInstancesToLoadBalancer, DetachInstancesFromLoadBalancer, UpdateLoadBalancerAttribute act on the LoadBalancer its own create makes (inferred)', ['lightsail:AttachInstancesToLoadBalancer', 'lightsail:DetachInstancesFromLoadBalancer', 'lightsail:UpdateLoadBalancerAttribute']],
+  'AWS::Logs::ScheduledQuery': ['own-object', 'StartQuery act on the ScheduledQuery its own create makes (inferred)', ['logs:StartQuery']],
+  'AWS::MGN::Connector': ['minted-id', 'Arn minted per create; InitializeService is the account\'s idempotent one-time setup, which no delete reverses (inferred)', ['mgn:InitializeService']],
+  'AWS::MGN::NetworkMigrationDefinition': ['minted-id', 'Arn minted per create; InitializeService is the account\'s idempotent one-time setup, which no delete reverses (inferred)', ['mgn:InitializeService']],
+  'AWS::MSK::Cluster': ['own-object', 'UpdateConnectivity act on the Cluster its own create makes (inferred)', ['kafka:UpdateConnectivity']],
+  'AWS::MediaConnect::Bridge': ['own-object', 'AddBridgeOutputs, AddBridgeSources act on the Bridge its own create makes (inferred)', ['mediaconnect:AddBridgeOutputs', 'mediaconnect:AddBridgeSources']],
+  'AWS::MediaConnect::Flow': ['own-object', 'AddFlowMediaStreams, AddFlowSources, AddFlowVpcInterfaces act on the Flow its own create makes (inferred)', ['mediaconnect:AddFlowMediaStreams', 'mediaconnect:AddFlowSources', 'mediaconnect:AddFlowVpcInterfaces']],
+  'AWS::MediaConnect::FlowSource': ['member', 'AddFlowSources adds a named source to the flow; a flow holds several sources, each its own ARN (inferred)', ['mediaconnect:AddFlowSources']],
+  'AWS::MediaLive::Node': ['own-object', 'UpdateNode act on the Node its own create makes (inferred)', ['medialive:UpdateNode']],
+  'AWS::MediaPackage::Channel': ['own-object', 'ConfigureLogs, UpdateChannel act on the Channel its own create makes (inferred)', ['mediapackage:ConfigureLogs', 'mediapackage:UpdateChannel']],
+  'AWS::MediaPackage::PackagingGroup': ['own-object', 'ConfigureLogs act on the PackagingGroup its own create makes (inferred)', ['mediapackage-vod:ConfigureLogs']],
+  'AWS::MediaTailor::Channel': ['own-object', 'ConfigureLogsForChannel act on the Channel its own create makes (inferred)', ['mediatailor:ConfigureLogsForChannel']],
+  'AWS::Neptune::DBClusterParameterGroup': ['own-object', 'ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)', ['rds:ModifyDBClusterParameterGroup']],
+  'AWS::Neptune::DBParameterGroup': ['own-object', 'ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred)', ['rds:ModifyDBParameterGroup']],
+  'AWS::NetworkManager::ConnectAttachment': ['own-object', 'UpdateAttachmentNatConfiguration act on the ConnectAttachment its own create makes (inferred)', ['networkmanager:UpdateAttachmentNatConfiguration']],
+  'AWS::NetworkManager::DirectConnectGatewayAttachment': ['own-object', 'UpdateAttachmentNatConfiguration act on the DirectConnectGatewayAttachment its own create makes (inferred)', ['networkmanager:UpdateAttachmentNatConfiguration']],
+  'AWS::NetworkManager::SiteToSiteVpnAttachment': ['own-object', 'UpdateAttachmentNatConfiguration act on the SiteToSiteVpnAttachment its own create makes (inferred)', ['networkmanager:UpdateAttachmentNatConfiguration']],
+  'AWS::NetworkManager::VpcAttachment': ['own-object', 'UpdateAttachmentNatConfiguration act on the VpcAttachment its own create makes (inferred)', ['networkmanager:UpdateAttachmentNatConfiguration']],
+  'AWS::Notifications::EventRule': ['own-object', 'UpdateEventRule act on the EventRule its own create makes (inferred)', ['notifications:UpdateEventRule']],
+  'AWS::Notifications::NotificationConfiguration': ['own-object', 'UpdateNotificationConfiguration act on the NotificationConfiguration its own create makes (inferred)', ['notifications:UpdateNotificationConfiguration']],
+  'AWS::ODB::AutonomousDatabase': ['own-object', 'UpdateAutonomousDatabase act on the AutonomousDatabase its own create makes (inferred)', ['odb:UpdateAutonomousDatabase']],
+  'AWS::ODB::CloudAutonomousVmCluster': ['own-object', 'AssociateIamRoleToResource act on the CloudAutonomousVmCluster its own create makes (inferred)', ['odb:AssociateIamRoleToResource']],
+  'AWS::ODB::CloudVmCluster': ['own-object', 'AssociateIamRoleToResource act on the CloudVmCluster its own create makes (inferred)', ['odb:AssociateIamRoleToResource']],
+  'AWS::OSIS::Pipeline': ['own-object', 'PutResourcePolicy act on the Pipeline its own create makes (inferred)', ['osis:PutResourcePolicy']],
+  'AWS::Oam::Sink': ['own-object', 'PutSinkPolicy act on the Sink its own create makes (inferred)', ['oam:PutSinkPolicy']],
+  'AWS::ObservabilityAdmin::Connector': ['own-object', 'DeleteConnector, PutConnectorTelemetryManifest act on the Connector its own create makes (inferred)', ['observabilityadmin:DeleteConnector', 'observabilityadmin:PutConnectorTelemetryManifest']],
+  'AWS::Omics::SequenceStore': ['own-object', 'PutS3AccessPolicy act on the SequenceStore its own create makes (inferred)', ['omics:PutS3AccessPolicy']],
+  'AWS::OpenSearchServerless::Collection': ['member', 'AddCollectionToCollectionGroup adds the new collection to a group that holds many (inferred)', ['aoss:AddCollectionToCollectionGroup']],
+  'AWS::Organizations::Account': ['own-object', 'MoveAccount act on the Account its own create makes (inferred)', ['organizations:MoveAccount']],
+  'AWS::Organizations::Policy': ['member', 'AttachPolicy adds the new policy to each target; a target holds many policies (inferred)', ['organizations:AttachPolicy']],
+  'AWS::PaymentCryptography::Key': ['own-object', 'PutResourcePolicy act on the Key its own create makes (inferred)', ['payment-cryptography:PutResourcePolicy']],
+  'AWS::PricingPlanManager::Subscription': ['own-object', 'CancelSubscriptionChange act on the Subscription its own create makes (inferred)', ['pricingplanmanager:CancelSubscriptionChange']],
+  'AWS::RDS::DBClusterParameterGroup': ['own-object', 'ModifyDBClusterParameterGroup act on the DBClusterParameterGroup its own create makes (inferred)', ['rds:ModifyDBClusterParameterGroup']],
+  'AWS::RDS::DBParameterGroup': ['own-object', 'ModifyDBParameterGroup act on the DBParameterGroup its own create makes (inferred)', ['rds:ModifyDBParameterGroup']],
+  'AWS::RDS::OptionGroup': ['own-object', 'ModifyOptionGroup act on the OptionGroup its own create makes (inferred)', ['rds:ModifyOptionGroup']],
+  'AWS::RTBFabric::ResponderGateway': ['own-object', 'AssociateCertificate act on the ResponderGateway its own create makes (inferred)', ['rtbfabric:AssociateCertificate']],
+  'AWS::Rbin::Rule': ['own-object', 'LockRule act on the Rule its own create makes (inferred)', ['rbin:LockRule']],
+  'AWS::Redshift::Cluster': ['own-object', 'EnableLogging, ModifyClusterMaintenance, PutResourcePolicy act on the Cluster its own create makes (inferred)', ['redshift:EnableLogging', 'redshift:ModifyClusterMaintenance', 'redshift:PutResourcePolicy']],
+  'AWS::Redshift::ClusterParameterGroup': ['own-object', 'ModifyClusterParameterGroup act on the ClusterParameterGroup its own create makes (inferred)', ['redshift:ModifyClusterParameterGroup']],
+  'AWS::ResilienceHub::App': ['own-object', 'AddDraftAppVersionResourceMappings, PutDraftAppVersionTemplate act on the App its own create makes (inferred)', ['resiliencehub:AddDraftAppVersionResourceMappings', 'resiliencehub:PutDraftAppVersionTemplate']],
+  'AWS::ResourceExplorer2::Index': ['own-object', 'DeleteIndex, UpdateIndexType act on the Index its own create makes (inferred)', ['resource-explorer-2:DeleteIndex', 'resource-explorer-2:UpdateIndexType']],
+  'AWS::ResourceGroups::Group': ['member', 'GroupResources adds resources to the new group; a resource can be in many groups (inferred)', ['resource-groups:GroupResources']],
+  'AWS::ResourceGroups::TagSyncTask': ['own-object', 'StartTagSyncTask act on the TagSyncTask its own create makes (inferred)', ['resource-groups:StartTagSyncTask']],
+  'AWS::RoboMaker::Robot': ['member', 'RegisterRobot adds the new robot to a fleet that holds many (inferred)', ['robomaker:RegisterRobot']],
+  'AWS::RolesAnywhere::Profile': ['own-object', 'DeleteAttributeMapping, PutAttributeMapping act on the Profile its own create makes (inferred)', ['rolesanywhere:DeleteAttributeMapping', 'rolesanywhere:PutAttributeMapping']],
+  'AWS::Route53::CidrCollection': ['own-object', 'ChangeCidrCollection act on the CidrCollection its own create makes (inferred)', ['route53:ChangeCidrCollection']],
+  'AWS::Route53GlobalResolver::FirewallDomainList': ['own-object', 'ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred)', ['route53globalresolver:ImportFirewallDomains', 'route53globalresolver:UpdateFirewallDomains']],
+  'AWS::Route53Resolver::FirewallDomainList': ['own-object', 'ImportFirewallDomains, UpdateFirewallDomains act on the FirewallDomainList its own create makes (inferred)', ['route53resolver:ImportFirewallDomains', 'route53resolver:UpdateFirewallDomains']],
+  'AWS::Route53Resolver::FirewallRuleGroup': ['own-object', 'DeleteFirewallRule act on the FirewallRuleGroup its own create makes (inferred)', ['route53resolver:DeleteFirewallRule']],
+  'AWS::S3::AccessGrantsInstance': ['own-object', 'AssociateAccessGrantsIdentityCenter act on the AccessGrantsInstance its own create makes (inferred)', ['s3:AssociateAccessGrantsIdentityCenter']],
+  'AWS::S3::AccessPoint': ['own-object', 'PutAccessPointPolicy, PutAccessPointPublicAccessBlock act on the AccessPoint its own create makes (inferred)', ['s3:PutAccessPointPolicy', 's3:PutAccessPointPublicAccessBlock']],
+  'AWS::S3Express::AccessPoint': ['own-object', 'PutAccessPointPolicy, PutAccessPointScope act on the AccessPoint its own create makes (inferred)', ['s3express:PutAccessPointPolicy', 's3express:PutAccessPointScope']],
+  'AWS::S3ObjectLambda::AccessPoint': ['own-object', 'PutAccessPointConfigurationForObjectLambda act on the AccessPoint its own create makes (inferred)', ['s3:PutAccessPointConfigurationForObjectLambda']],
+  'AWS::S3Outposts::AccessPoint': ['own-object', 'PutAccessPointPolicy act on the AccessPoint its own create makes (inferred)', ['s3-outposts:PutAccessPointPolicy']],
+  'AWS::S3Outposts::Bucket': ['own-object', 'PutLifecycleConfiguration act on the Bucket its own create makes (inferred)', ['s3-outposts:PutLifecycleConfiguration']],
+  'AWS::S3Tables::StorageLens': ['same-id', 'StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id (inferred)', ['s3tables:PutStorageLensConfiguration', 's3tables:PutTableBucketPolicy']],
+  'AWS::SES::EmailIdentity': ['own-object', 'PutEmailIdentityDkimAttributes, PutEmailIdentityFeedbackAttributes, PutEmailIdentityMailFromAttributes act on the EmailIdentity its own create makes (inferred)', ['ses:PutEmailIdentityDkimAttributes', 'ses:PutEmailIdentityFeedbackAttributes', 'ses:PutEmailIdentityMailFromAttributes']],
+  'AWS::SES::Tenant': ['own-object', 'UpdateReputationEntityPolicy act on the Tenant its own create makes (inferred)', ['ses:UpdateReputationEntityPolicy']],
+  'AWS::SMSVOICE::ConfigurationSet': ['own-object', 'AssociateProtectConfiguration, SetDefaultMessageFeedbackEnabled, SetDefaultSenderId, UpdateEventDestination act on the ConfigurationSet its own create makes (inferred)', ['sms-voice:AssociateProtectConfiguration', 'sms-voice:SetDefaultMessageFeedbackEnabled', 'sms-voice:SetDefaultSenderId', 'sms-voice:UpdateEventDestination']],
+  'AWS::SMSVOICE::PhoneNumber': ['own-object', 'PutKeyword, UpdatePhoneNumber act on the PhoneNumber its own create makes (inferred)', ['sms-voice:PutKeyword', 'sms-voice:UpdatePhoneNumber']],
+  'AWS::SMSVOICE::ProtectConfiguration': ['own-object', 'UpdateProtectConfigurationCountryRuleSet act on the ProtectConfiguration its own create makes (inferred)', ['sms-voice:UpdateProtectConfigurationCountryRuleSet']],
+  'AWS::SMSVOICE::RcsAgent': ['own-object', 'UpdateRcsAgent act on the RcsAgent its own create makes (inferred)', ['sms-voice:UpdateRcsAgent']],
+  'AWS::SSMContacts::Contact': ['own-object', 'AssociateContact act on the Contact its own create makes (inferred)', ['ssm-contacts:AssociateContact']],
+  'AWS::SSMIncidents::ReplicationSet': ['own-object', 'UpdateDeletionProtection act on the ReplicationSet its own create makes (inferred)', ['ssm-incidents:UpdateDeletionProtection']],
+  'AWS::SSO::InstanceAccessControlAttributeConfiguration': ['same-id', 'Id is InstanceArn; the instance holds one configuration (inferred)', ['sso:UpdateApplicationProfileForAWSAccountInstance']],
+  'AWS::SageMaker::ModelPackage': ['own-object', 'UpdateModelPackage act on the ModelPackage its own create makes (inferred)', ['sagemaker:UpdateModelPackage']],
+  'AWS::SageMaker::ModelPackageGroup': ['own-object', 'PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred)', ['sagemaker:PutModelPackageGroupPolicy']],
+  'AWS::SecurityAgent::AgentSpace': ['own-object', 'UpdateIntegratedResources act on the AgentSpace its own create makes (inferred)', ['securityagent:UpdateIntegratedResources']],
+  'AWS::Shield::Protection': ['own-object', 'AssociateHealthCheck, DeleteProtection, EnableApplicationLayerAutomaticResponse act on the Protection its own create makes (inferred)', ['shield:AssociateHealthCheck', 'shield:DeleteProtection', 'shield:EnableApplicationLayerAutomaticResponse']],
+  'AWS::SupportAuthZ::SupportPermit': ['own-object', 'RegisterKey act on the SupportPermit its own create makes (inferred)', ['supportauthz:RegisterKey']],
+  'AWS::Synthetics::Group': ['member', 'AssociateResource adds canaries to the new group; a canary can be in several groups (inferred)', ['synthetics:AssociateResource']],
+  'AWS::Transfer::User': ['own-object', 'ImportSshPublicKey act on the User its own create makes (inferred)', ['transfer:ImportSshPublicKey']],
+  'AWS::VerifiedPermissions::PolicyStore': ['own-object', 'PutSchema act on the PolicyStore its own create makes (inferred)', ['verifiedpermissions:PutSchema']],
+  'AWS::WellArchitected::Lens': ['own-object', 'ImportLens act on the Lens its own create makes (inferred)', ['wellarchitected:ImportLens']],
+  'AWS::Wisdom::MessageTemplate': ['own-object', 'DeleteMessageTemplateAttachment act on the MessageTemplate its own create makes (inferred)', ['wisdom:DeleteMessageTemplateAttachment']],
+  'AWS::WorkSpacesWeb::Portal': ['own-object', 'AssociateBrowserSettings, AssociateDataProtectionSettings, AssociateIpAccessSettings, AssociateNetworkSettings, AssociateSessionLogger, AssociateTrustStore, AssociateUserAccessLoggingSettings, AssociateUserSettings act on the Portal its own create makes (inferred)', ['workspaces-web:AssociateBrowserSettings', 'workspaces-web:AssociateDataProtectionSettings', 'workspaces-web:AssociateIpAccessSettings', 'workspaces-web:AssociateNetworkSettings', 'workspaces-web:AssociateSessionLogger', 'workspaces-web:AssociateTrustStore', 'workspaces-web:AssociateUserAccessLoggingSettings', 'workspaces-web:AssociateUserSettings']],
 };

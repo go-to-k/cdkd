@@ -778,7 +778,8 @@ export default defineConfig({
         cache: false,
       },
       // Re-captures tests/fixtures/cfn-primary-identifiers.json (and, for #8105,
-      // cfn-create-handler-verbs.json; for #8172, cfn-delete-handler-actions.json) from AWS's
+      // cfn-create-handler-verbs.json; for #8172, cfn-delete-handler-actions.json; for #8241,
+      // cfn-create-handler-actions.json) from AWS's
       // public schema bundle (network, no AWS identity). NOT in CI or
       // gen:all-matrices: the capture is the oracle the critic reads.
       'gen:ref-segment-identifiers': {
