@@ -23,11 +23,10 @@ const KEPT: CcRemovalMeasurement = { ...BATCH_2, verdict: 'kept-cfn-parity' };
 const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
 const RESET_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
 const KEPT_3: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
-const RESET_5: CcRemovalMeasurement = {
-  measuredOn: '2026-12-13',
-  evidence: '#8040',
-  verdict: 'reset',
-};
+const DEC_13 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
+const RESET_5: CcRemovalMeasurement = { ...DEC_13, verdict: 'reset' };
+const RESET_8 = RESET_5;
+const KEPT_8: CcRemovalMeasurement = { ...DEC_13, verdict: 'kept-cfn-parity' };
 
 /**
  * A required property of the registry schema, removed: CloudFormation fails
@@ -123,7 +122,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       ),
     },
   ],
-  ['AWS::Backup::BackupVault', { Notifications: RESET }],
+  ['AWS::Backup::BackupVault', { BackupVaultTags: RESET_8, Notifications: RESET }],
   [
     'AWS::Batch::ComputeEnvironment',
     {
@@ -558,13 +557,19 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
   ],
   [
     'AWS::MediaConvert::Queue',
-    { ConcurrentJobs: KEPT, Description: RESET, MaximumConcurrentFeeds: KEPT, Status: RESET },
+    {
+      Tags: RESET_8,
+      ConcurrentJobs: KEPT,
+      Description: RESET,
+      MaximumConcurrentFeeds: KEPT,
+      Status: RESET,
+    },
   ],
   ['AWS::MemoryDB::User', { AccessString: KEPT, Tags: RESET_3 }],
   ['AWS::Neptune::DBClusterParameterGroup', { Tags: RESET }],
   ['AWS::Neptune::DBParameterGroup', { Tags: RESET }],
   ['AWS::RDS::DBClusterParameterGroup', { Tags: RESET }],
-  ['AWS::RDS::DBParameterGroup', { Tags: RESET }],
+  ['AWS::RDS::DBParameterGroup', { Parameters: KEPT_8, Tags: RESET }],
   ['AWS::RDS::OptionGroup', { OptionConfigurations: RESET, Tags: RESET }],
   [
     'AWS::Rbin::Rule',

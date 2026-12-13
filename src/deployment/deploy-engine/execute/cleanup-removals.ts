@@ -14,6 +14,10 @@
  * record against a fresh read and hands the deleted ones back, so the queued
  * pass drops their records in its one conditional write.
  */
+import {
+  projectCleanupTarget,
+  retainedReferences,
+} from '../../../analyzer/implicit-delete-deps.js';
 import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -108,6 +112,10 @@ export function removalCleanup(run: DeployRun): RemovalCleanup | undefined {
             : [],
           ...(record?.physicalId !== undefined && { physicalId: record.physicalId }),
           ...(record?.properties !== undefined && { properties: record.properties }),
+          ...(record !== undefined && {
+            ...projectCleanupTarget(record),
+            retainedRefs: retainedReferences(record),
+          }),
           remove: (waitedFor) =>
             deleteRemoval(
               run,

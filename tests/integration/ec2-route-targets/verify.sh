@@ -91,6 +91,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PL_NAME="cdkd-route-targets-pl"
 PL_VERSION_PARAM="cdkd-route-targets-pl-version"
 TGW_TAG="cdkd-route-targets-tgw"
+unset CDKD_TGW_TAGS_ONLY
 TGW_ATTACHMENT_TAG="cdkd-route-targets-tgw-attachment"
 VPC_TAG="cdkd-route-targets-vpc"
 VGW_TAG="cdkd-route-targets-vgw"
@@ -163,6 +164,14 @@ cleanup() {
     --filters "Name=tag:Name,Values=${VPC_TAG}" \
     --query 'Vpcs[0].VpcId' --output text 2>/dev/null)"
   if [ -n "${vpc_id}" ] && [ "${vpc_id}" != "None" ]; then
+    local instance_id
+    for instance_id in $(aws ec2 describe-instances --region "${REGION}" \
+      --filters "Name=vpc-id,Values=${vpc_id}" "Name=tag:Name,Values=cdkd-route-targets-instance" \
+        "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
+      --query 'Reservations[].Instances[].InstanceId' --output text); do
+      aws ec2 terminate-instances --region "${REGION}" --instance-ids "${instance_id}" >/dev/null
+      aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${instance_id}"
+    done
     local igw_id
     igw_id="$(aws ec2 describe-internet-gateways --region "${REGION}" \
       --filters "Name=attachment.vpc-id,Values=${vpc_id}" \
@@ -245,6 +254,16 @@ attachment_type_of() {
 }
 
 # --- Phase 1: deploy baseline (pl-route -> IGW, cidr-route -> TGW) ----------
+# EC2 can place an unpinned subnet in a zone without t3.nano. Keep the
+# same supported zone across every synthesis, including the update.
+CDKD_ROUTE_TARGETS_AZ="$(aws ec2 describe-instance-type-offerings --region "${REGION}" \
+  --location-type availability-zone --filters Name=instance-type,Values=t3.nano \
+  --query 'sort(InstanceTypeOfferings[].Location) | [0]' --output text)"
+if [[ -z "${CDKD_ROUTE_TARGETS_AZ}" || "${CDKD_ROUTE_TARGETS_AZ}" == None ]]; then
+  echo "FAIL: no availability zone offers t3.nano in ${REGION}" >&2
+  exit 1
+fi
+export CDKD_ROUTE_TARGETS_AZ
 echo "==> Phase 1: deploy (prefix-list route -> IGW, CIDR route -> TGW)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_ODB_PROBE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -395,8 +414,29 @@ echo "    drift clean after deploy"
 # AWS snapshot (GatewayId) with the recorded TransitGatewayId overlaid; before
 # #7356 ReplaceRoute received both and AWS refused it (InvalidParameterCombination).
 echo "==> Phase 1a: swap the TGW route's target to the IGW out of band, then drift --revert"
+INSTANCE_ROUTE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -ec '.resources.InstanceRoute | select(.properties.InstanceId == .observedProperties.InstanceId
+    and .properties.NetworkInterfaceId == null and .observedProperties.NetworkInterfaceId != null)
+    | .observedProperties | [.InstanceId, .NetworkInterfaceId]')
+instance_targets() {
+  aws ec2 describe-route-tables --region "${REGION}" --route-table-ids "${RTB_ID}" \
+    --query "RouteTables[0].Routes[?DestinationCidrBlock=='10.230.0.0/16'].[InstanceId,NetworkInterfaceId] | [0]" \
+    --output json | jq -c .
+}
+[ "$(instance_targets)" = "${INSTANCE_ROUTE}" ] || { echo "FAIL: instance route not recorded"; exit 1; }
+aws ec2 replace-route --region "${REGION}" --route-table-id "${RTB_ID}" \
+  --destination-cidr-block 10.230.0.0/16 --gateway-id "${IGW_ID}"
+[ "$(instance_targets)" = '[null,null]' ] || { echo "FAIL: instance target did not change"; exit 1; }
 aws ec2 replace-route --region "${REGION}" --route-table-id "${RTB_ID}" \
   --destination-cidr-block 10.200.0.0/16 --gateway-id "${IGW_ID}"
+ACL_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er '.resources.Acl.physicalId')
+acl_rule() {
+  aws ec2 describe-network-acls --region "${REGION}" --network-acl-ids "${ACL_ID}" |
+    jq -ec '.NetworkAcls[0].Entries[] | select(.RuleNumber == 123 and .Egress == false)'
+}
+aws ec2 replace-network-acl-entry --region "${REGION}" --network-acl-id "${ACL_ID}" \
+  --rule-number 123 --protocol -1 --rule-action deny --cli-input-json '{"Egress":false}' --ipv6-cidr-block '2001:db8::/64'
+acl_rule | jq -e '.Ipv6CidrBlock == "2001:db8::/64" and .CidrBlock == null' >/dev/null
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
 if [ "${DRIFT_RC}" != "1" ]; then
@@ -411,15 +451,17 @@ if [ "${SWAPPED_BACK}" != "${TGW_ID}	None" ]; then
   exit 1
 fi
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
-echo "    drift --revert restored the TGW target (one target sent) and drift is clean"
+acl_rule | jq -e '.CidrBlock == "192.0.2.0/24" and .Ipv6CidrBlock == null' >/dev/null
+[ "$(instance_targets)" = "${INSTANCE_ROUTE}" ] || { echo "FAIL: instance target not restored"; exit 1; }
+echo "    drift --revert restored the TGW target and IPv4 ACL rule, and drift is clean"
 
 # Every Route record that exists is the SDK provider's: the routing guard the
 # #5631 backfill keeps (the ODB probe route itself never gets a record).
 ROUTE_ROUTES="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).state.resources;const out=Object.keys(r).filter(k=>r[k].resourceType==="AWS::EC2::Route").sort().map(k=>`${k}=${r[k].provisionedBy??"<absent>"}`);process.stdout.write(out.join(" "))})')"
-if [ "${ROUTE_ROUTES}" != "PrefixListRoute=sdk TgwRoute=sdk VgwRoute=sdk" ]; then
-  echo "FAIL: Route records expected 'PrefixListRoute=sdk TgwRoute=sdk VgwRoute=sdk', got '${ROUTE_ROUTES}'" >&2
+if [ "${ROUTE_ROUTES}" != "InstanceRoute=sdk PrefixListRoute=sdk TgwRoute=sdk VgwRoute=sdk" ]; then
+  echo "FAIL: expected all four Route records on the SDK route, got '${ROUTE_ROUTES}'" >&2
   exit 1
 fi
 echo "    every Route record provisioned by the SDK provider (${ROUTE_ROUTES})"
@@ -499,6 +541,18 @@ echo "    no ODB probe route in AWS or in state"
 # leaves the route table without the route between the two calls, so the SDK
 # call log pins which calls the update sent even when the timing does not bite.
 echo "==> Phase 2: re-deploy swapping prefix-list route target to the TGW"
+assert_association_disabled() {
+  local value
+  value=$(aws ec2 describe-transit-gateways --region "${REGION}" --transit-gateway-ids "${TGW_ID}" \
+    --query 'TransitGateways[0].Options.DefaultRouteTableAssociation' --output text) || return 1
+  [ "${value}" = disable ] || { echo "FAIL: expected disabled TGW association, got ${value}"; exit 1; }
+}
+assert_association_disabled
+if OUT=$(env -u CDKD_TEST_ODB_PROBE CDKD_TGW_TAGS_ONLY=true CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --dry-run 2>&1); then
+  echo "FAIL: accepted removal leaving only TGW tags"; exit 1
+fi
+grep -qF 'DefaultRouteTableAssociation is removed from the template' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
 P2_CALLS="$(mktemp -t cdkd-route-targets-p2-calls.XXXXXX)"
 # cdkd APPENDS one line at exit: start from no file, so its existence below
 # proves the log took effect.
@@ -506,6 +560,11 @@ rm -f "${P2_CALLS}"
 env -u CDKD_TEST_ODB_PROBE CDKD_SDK_CALL_LOG="${P2_CALLS}" CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
+assert_association_disabled
+aws ec2 describe-transit-gateways --region "${REGION}" --transit-gateway-ids "${TGW_ID}" |
+  jq -e '.TransitGateways[0].Options.TransitGatewayCidrBlocks == ["10.30.0.0/24"]' >/dev/null
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e '.resources.Tgw | .provisionedBy == "cc-api" and (.properties | has("DefaultRouteTableAssociation") | not)' >/dev/null
 if [ ! -s "${P2_CALLS}" ]; then
   echo "FAIL: the SDK call log ${P2_CALLS} was not written — CDKD_SDK_CALL_LOG did not take effect" >&2
   exit 1

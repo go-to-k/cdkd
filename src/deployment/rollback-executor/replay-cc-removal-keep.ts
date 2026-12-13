@@ -62,6 +62,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
+  declaresCcProperty,
   refusalAppliesBeside,
   refusesRemoval,
   topLevelRequiredDecides,
@@ -155,7 +156,7 @@ export function classifyCcRemovals(
   // handler sends nothing for `[]` either, so AWS would keep the value.
   const restoredHolds = (property: string): boolean => {
     const value = restored?.[property];
-    if (value === undefined) return false;
+    if (!declaresCcProperty(value)) return false;
     return !(
       measured[property]?.refusedWhenEmptied === true &&
       Array.isArray(value) &&
@@ -168,13 +169,14 @@ export function classifyCcRemovals(
   };
   for (const [property, measurement] of Object.entries(measured)) {
     if (!refusesRemoval(measurement)) continue;
+    if (measurement.onlyViaCloudControl && !viaCloudControl) continue;
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     // A row CloudFormation fails only beside (or only without) a sibling is
     // judged against the restored record, the revert's desired side (#8040).
-    const declared = (sibling: string): boolean =>
-      restored?.[sibling] !== undefined && restored[sibling] !== null;
-    if (!refusalAppliesBeside(measurement, declared)) continue;
+    const declared = (sibling: string): boolean => declaresCcProperty(restored?.[sibling]);
+    if (!refusalAppliesBeside(measurement, declared, (key) => [removedFrom[key], restored?.[key]]))
+      continue;
     sort(property);
   }
   if (!viaCloudControl) return out;
@@ -182,8 +184,7 @@ export function classifyCcRemovals(
   // (the restored record declares it with a value the forward record lacked)
   // is no removal AWS keeps, as the plan check judges it forward; keeping it
   // would send both definitions (`Body` and `BodyS3Location`).
-  const restoredDeclares = (key: string): boolean =>
-    restored?.[key] !== undefined && restored[key] !== null;
+  const restoredDeclares = (key: string): boolean => declaresCcProperty(restored?.[key]);
   const superseded = (property: string): boolean =>
     supersedingAlternative(
       resourceType,
@@ -339,10 +340,14 @@ export function keptRemovalWarning(
   const holds = readbackOmitted
     ? 'The restored record holds the value the reverted update sent, which AWS may hold and Cloud Control cannot read back'
     : 'The restored record holds the value AWS keeps';
+  const row = table.get(resourceType)?.[property];
+  const refusal = row?.onlyViaCloudControl
+    ? 'Cloud Control deploys are refused if the template omits all mutable settings'
+    : `a deploy of a template without ${safe(property)} is refused`;
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): ${safe(property)} is kept, not removed: ` +
     `${t.cause}. ${holds}, ` +
-    `so a deploy of a template without ${safe(property)} is refused. ` +
+    `so ${refusal}. ` +
     `Instead: ${t.nextStep}.`
   );
 }

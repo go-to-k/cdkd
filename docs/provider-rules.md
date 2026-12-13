@@ -1711,7 +1711,26 @@ on `--revert-failed`), records it and warns
 The removal audit covers all updatable top-level schema properties,
 including free-form JSON. It also tracks SDK-backed types with Cloud Control
 handlers because an unwired property or a previous deployment can select
-that route. The plan-time table applies only to types without an SDK provider.
+that route. An SDK update follows the provider's own removal rules. For
+example, removing the last of `Description`, `EventPattern` and `RetentionDays`
+from an EventBridge archive fails under CloudFormation. cdkd refuses that
+removal on the Cloud Control route. The SDK provider skips the empty request
+and keeps the settings. When any one stays declared, both routes allow the
+removal and preserve the omitted setting.
+For a transit gateway, keeping a `Description` allows the removal of
+`DefaultRouteTableAssociation`. Adding or removing a CIDR also allows
+the update. Tags or an unchanged CIDR list alone
+leave CloudFormation with an empty modification request that EC2 rejects.
+For a regional WAF IP set or rule group, omitting `IPAddressVersion` or
+`Capacity` respectively preserves its value while other edits still apply.
+When a service keeps a removed reference, the template can lose a dependency
+that AWS still enforces. For example, a Resilience Hub app still uses
+its policy after `ResiliencyPolicyArn` is removed. When deleting both,
+cdkd matches the observed ARN to the policy's physical ID and deletes
+the app first. The same ordering applies to old copies after replacement.
+For retained IDs, cdkd checks the target type as well. For example, a
+Network Manager device's site ID identifies a site only within its global
+network. cdkd uses both IDs to match the site's physical ID.
 Removing `ConnectionTrackingSpecification` from a network interface replaces
 the interface, so its physical ID changes. Removing `EnablePrimaryIpv6`
 replaces the interface if it was true. Removing false is refused in place.

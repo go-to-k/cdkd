@@ -75,6 +75,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from './cc-top-level-removals-batch-4.j
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from './cc-top-level-removals-batch-5.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from './cc-top-level-removals-batch-6.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from './cc-top-level-removals-batch-7.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from './cc-top-level-removals-batch-8.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 
 /** What AWS and CloudFormation do with a removed top-level property. */
@@ -114,6 +115,10 @@ export interface CcRemovalMeasurement {
    * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
    */
   readonly onlyWhileUndeclared?: readonly string[];
+  /** A change of membership also gives the handler something to modify. */
+  readonly onlyWhileSetUnchanged?: string;
+  /** Restrict this refusal to the in-place Cloud Control route on a shared type. */
+  readonly onlyViaCloudControl?: true;
   /**
    * For `kept-cfn-parity`: the property is schema-required and the top-level
    * required pre-flight does not enforce it, so Cloud Control's model
@@ -696,7 +701,8 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   CC_TOP_LEVEL_REMOVALS_BATCH_4,
   CC_TOP_LEVEL_REMOVALS_BATCH_5,
   CC_TOP_LEVEL_REMOVALS_BATCH_6,
-  CC_TOP_LEVEL_REMOVALS_BATCH_7
+  CC_TOP_LEVEL_REMOVALS_BATCH_7,
+  CC_TOP_LEVEL_REMOVALS_BATCH_8
 );
 
 /**
@@ -759,7 +765,7 @@ export function ccKeptRemovalKeysToOmit(
   const measured = table.get(resourceType);
   if (measured === undefined || previous === undefined) return new Set();
   const held = (bag: Readonly<Record<string, unknown>> | undefined, key: string): boolean =>
-    bag !== undefined && Object.hasOwn(bag, key) && bag[key] !== undefined && bag[key] !== null;
+    bag !== undefined && Object.hasOwn(bag, key) && declaresCcProperty(bag[key]);
   return new Set(
     Object.entries(measured)
       .filter(
@@ -789,9 +795,14 @@ function emptiedAndRefused(measurement: CcRemovalMeasurement, desired: unknown):
   return measurement.refusedWhenEmptied === true && Array.isArray(desired) && desired.length === 0;
 }
 
+/** Cloud Control strips nulls when building the update model, including CDK overrides. */
+export function declaresCcProperty(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
 /** A recorded value whose removal changes nothing: absent, null, or an empty array. */
 function nothingRecorded(value: unknown): boolean {
-  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+  return !declaresCcProperty(value) || (Array.isArray(value) && value.length === 0);
 }
 
 /**
@@ -802,7 +813,8 @@ function nothingRecorded(value: unknown): boolean {
  */
 export function refusalAppliesBeside(
   measurement: CcRemovalMeasurement,
-  declared: (sibling: string) => boolean
+  declared: (sibling: string) => boolean,
+  values: (sibling: string) => readonly [unknown, unknown]
 ): boolean {
   if (
     measurement.onlyWhileDeclared !== undefined &&
@@ -810,7 +822,20 @@ export function refusalAppliesBeside(
   ) {
     return false;
   }
-  return measurement.onlyWhileUndeclared?.some(declared) !== true;
+  if (measurement.onlyWhileUndeclared?.some(declared)) return false;
+  const key = measurement.onlyWhileSetUnchanged;
+  if (!key) return true;
+  // EC2 adds and removes individual CIDRs. Reordering or exchanging an
+  // absent list for [] sends neither operation. Do not refuse an unresolved
+  // change that may supply a real option once resolved.
+  const [before, after] = values(key);
+  if (before === after) return true;
+  if (!Array.isArray(before ?? []) || !Array.isArray(after ?? [])) return false;
+  const oldMembers = new Set<unknown>(Array.isArray(before) ? before : []);
+  const newMembers = new Set<unknown>(Array.isArray(after) ? after : []);
+  return (
+    oldMembers.size === newMembers.size && [...oldMembers].every((item) => newMembers.has(item))
+  );
 }
 
 /**
@@ -825,7 +850,7 @@ function siblingDeclared(
 ): boolean {
   const change = propertyChanges.find((pc) => pc.path === sibling);
   const value = change !== undefined ? change.newValue : recorded?.[sibling];
-  return value !== undefined && value !== null;
+  return declaresCcProperty(value);
 }
 
 /**
@@ -833,14 +858,14 @@ function siblingDeclared(
  * (`refusesRemoval`), or empty a `refusedWhenEmptied` one.
  *
  * A row is judged from the diff's own property change (its resolved desired
- * side is `undefined`, so a condition-collapsed `AWS::NoValue` counts) and
+ * side is absent or null, so a condition-collapsed `AWS::NoValue` counts) and
  * the RECORD's value, which must hold something to remove. Not refused: a
  * resource this deploy CERTAINLY replaces (a property change requiring
  * replacement on the template's own word, which is how `--replace-resource`
  * marks its targets), a `--recreate-via-*` target, and a record of another
- * type. Every row's type has no SDK provider (the population test checks
- * this), so its update always goes through Cloud Control, whatever
- * `provisionedBy` a record carries (`cdkd import` writes `sdk`). A
+ * type. Refusals on types with an SDK provider require the actual in-place
+ * update route. A record alone cannot tell us (`cdkd import` writes `sdk`,
+ * and a deploy can pin an update to Cloud Control). A
  * replacement CEILING (a promoted reader whose referent may keep its value)
  * is still refused: when the value does not move, the engine updates in
  * place and sends the removal. The cost, stated: when a ceiling's referent
@@ -852,6 +877,11 @@ export function findCcTopLevelRemovalRefusals(input: {
   stateResources: Record<string, ResourceState>;
   /** This stack's `--recreate-via-*` targets, which are re-created rather than updated. */
   recreateTargetIds?: ReadonlySet<string> | undefined;
+  routesToCloudControl?: (
+    logicalId: string,
+    change: ResourceChange,
+    record: ResourceState
+  ) => boolean;
   /** The measured rows; tests pass their own. */
   table?: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>>;
 }): CcTopLevelRemovalRefusal[] {
@@ -871,17 +901,30 @@ export function findCcTopLevelRemovalRefusals(input: {
       if (!Object.hasOwn(measured, pc.path)) continue;
       const measurement = measured[pc.path]!;
       if (!refusesRemoval(measurement)) continue;
-      if (pc.newValue !== undefined && !emptiedAndRefused(measurement, pc.newValue)) continue;
+      const emptied = emptiedAndRefused(measurement, pc.newValue);
+      if (declaresCcProperty(pc.newValue) && !emptied) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
       const declared = (sibling: string): boolean =>
         siblingDeclared(sibling, propertyChanges, record.properties);
-      if (!refusalAppliesBeside(measurement, declared)) continue;
+      if (
+        !refusalAppliesBeside(measurement, declared, (key) => {
+          const change = propertyChanges.find((item) => item.path === key);
+          const previous = record.properties?.[key];
+          return [previous, change ? change.newValue : previous];
+        })
+      )
+        continue;
+      if (
+        measurement.onlyViaCloudControl &&
+        !input.routesToCloudControl?.(logicalId, change, record)
+      )
+        continue;
       refused.push({
         logicalId,
         resourceType: change.resourceType,
         property: pc.path,
         measurement,
-        ...(pc.newValue !== undefined ? { emptied: true } : {}),
+        ...(emptied ? { emptied: true } : {}),
       });
     }
   }

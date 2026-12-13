@@ -234,9 +234,9 @@ export async function runRevert(
     )
   );
 
-  // go-to-k/cdkd#8224: the drifted keys of Cloud Control routed outcomes that
-  // were unset at capture; one with no measured reset on removal refuses the
-  // resource, in the plan and before any update. No AWS call.
+  // A drifted key unset at capture needs a known reset or an SDK update
+  // that restores its alternate (#8266). Otherwise refuse the resource in
+  // the plan and before any update. No AWS call.
   const unsetKeys = new Map<DriftedOutcome, UnsetKeyRevert>();
   for (const report of reports) {
     for (const o of report.outcomes) {

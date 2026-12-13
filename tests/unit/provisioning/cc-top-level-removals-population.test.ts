@@ -38,6 +38,7 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-
 import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from '../../../src/provisioning/cc-top-level-removals-batch-5.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_6 } from '../../../src/provisioning/cc-top-level-removals-batch-6.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_7 } from '../../../src/provisioning/cc-top-level-removals-batch-7.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_8 } from '../../../src/provisioning/cc-top-level-removals-batch-8.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { ccRoutedTypes } from '../../../scripts/cc-update-population.js';
@@ -199,7 +200,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     // all vanish fails.
     expect(conditioned.length).toBeGreaterThanOrEqual(43);
     const unknown = conditioned.flatMap(({ type, property, measurement }) =>
-      [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? [])]
+      [...(measurement.onlyWhileDeclared ?? []), ...(measurement.onlyWhileUndeclared ?? []),
+        ...(measurement.onlyWhileSetUnchanged ? [measurement.onlyWhileSetUnchanged] : [])]
         .filter((sibling) => sibling === property || !known(type).has(sibling))
         .map((sibling) => `${type} ${property}: ${sibling}`)
     );
@@ -223,10 +225,19 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
-  it('keeps measured rows off SDK types until refusal and rollback distinguish SDK updates', () => {
-    // The baseline tracks both routes. Applying a Cloud Control verdict to
-    // an SDK update would also change a deploy that never sends a patch.
-    expect([...CC_TOP_LEVEL_REMOVALS.keys()].filter((type) => !ccOnly.has(type))).toEqual([]);
+  it('requires route-specific refusals and plain observations on SDK-backed types (#8040)', () => {
+    const shared = rows.filter(({ type }) => !ccOnly.has(type));
+    expect(shared.length).toBeGreaterThanOrEqual(15);
+    for (const { type, property, measurement } of shared) {
+      const label = `${type}.${property}`;
+      expect(tier1WithHandlers, label).toContain(type);
+      if (refusesRemoval(measurement)) {
+        expect(measurement.onlyViaCloudControl, label).toBe(true);
+      } else {
+        expect(Object.keys(measurement).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
+      }
+      expect(secret[type]?.writeOnly?.some(([key]) => key === property), label).not.toBe(true);
+    }
   });
 
   it('holds every measured row inside the population', () => {
@@ -408,9 +419,10 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 2, entries: CC_TOP_LEVEL_REMOVALS_BATCH_2, minTypes: 70, minRefused: 20 },
     { number: 3, entries: CC_TOP_LEVEL_REMOVALS_BATCH_3, minTypes: 100, minRefused: 40 },
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
-    { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
+    { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 4 },
     { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 6 },
     { number: 7, entries: CC_TOP_LEVEL_REMOVALS_BATCH_7, minTypes: 65, minRefused: 4 },
+    { number: 8, entries: CC_TOP_LEVEL_REMOVALS_BATCH_8, minTypes: 67, minRefused: 10 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 
@@ -506,6 +518,74 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
     expect(refusedRows.length).toBeGreaterThanOrEqual(1);
   });
 
+  // Keep the controls independent of the ledger: losing a condition must not
+  // also remove the test case that would have caught the broader refusal.
+  it('allows each archive removal beside either remaining setting on Cloud Control (#8040)', () => {
+    const type = 'AWS::Events::Archive';
+    const settings = { Description: 'before', EventPattern: '{"source":["example"]}', RetentionDays: 3 };
+    for (const [property, value] of Object.entries(settings)) {
+      const find = (remaining: Record<string, unknown>) => findCcTopLevelRemovalRefusals({
+        stateResources: { R: { ...record(type, property, value)['R']!, properties: {
+          SourceArn: 'arn:aws:events:us-east-1:<ACCOUNT_ID>:event-bus/bus', [property]: value, ...remaining,
+        } } },
+        changes: change(type, property, undefined),
+        routesToCloudControl: () => true,
+      });
+      expect(find({}).map(r => r.property)).toEqual([property]);
+      for (const [key, other] of Object.entries(settings)) {
+        if (key !== property) expect(find({ [key]: other })).toEqual([]);
+      }
+    }
+  });
+
+  it('distinguishes transit gateway modify options from tags and unchanged CIDRs (#8040)', () => {
+    const type = 'AWS::EC2::TransitGateway';
+    const property = 'DefaultRouteTableAssociation';
+    const find = (remaining: Record<string, unknown>) => findCcTopLevelRemovalRefusals({
+      stateResources: { R: { ...record(type, property, 'disable')['R']!, properties: {
+        [property]: 'disable', ...remaining,
+      } } },
+      changes: change(type, property, undefined),
+      routesToCloudControl: () => true,
+    });
+    for (const other of [{}, { Tags: [{ Key: 'k', Value: 'v' }] }, { TransitGatewayCidrBlocks: ['10.0.0.0/24'] }]) {
+      expect(find(other).map(r => r.property)).toEqual([property]);
+    }
+    for (const [key, value] of Object.entries({
+      Description: '', DnsSupport: 'enable', VpnEcmpSupport: 'enable', EncryptionSupport: 'disable',
+      SecurityGroupReferencingSupport: 'disable', AutoAcceptSharedAttachments: 'disable',
+      DefaultRouteTablePropagation: 'enable',
+    })) {
+      expect(find({ [key]: value })).toEqual([]);
+    }
+  });
+
+  it('accepts a transit gateway removal alongside a real CIDR change (#8040)', () => {
+    const type = 'AWS::EC2::TransitGateway';
+    const property = 'DefaultRouteTableAssociation';
+    const key = 'TransitGatewayCidrBlocks';
+    const a = '10.29.0.0/24';
+    const b = '10.30.0.0/24';
+    const find = (oldValue: unknown, newValue: unknown) => findCcTopLevelRemovalRefusals({
+      stateResources: { R: { ...record(type, property, 'disable')['R']!, properties: {
+        [property]: 'disable', [key]: oldValue,
+      } } },
+      changes: change(type, property, undefined, { propertyChanges: [
+        { path: property, oldValue: 'disable', newValue: undefined, requiresReplacement: false },
+        { path: key, oldValue, newValue, requiresReplacement: false },
+      ] }),
+      routesToCloudControl: () => true,
+    });
+    expect(find(undefined, [a])).toEqual([]);
+    expect(find([a], undefined)).toEqual([]);
+    expect(find([a], [b])).toEqual([]);
+    expect(find([a], [a, b])).toEqual([]);
+    expect(find([a], { Ref: 'NextCidrs' })).toEqual([]);
+    expect(find({ Ref: 'PreviousCidrs' }, [a])).toEqual([]);
+    expect(find([a, b], [b, a])).toHaveLength(1);
+    expect(find([], undefined)).toHaveLength(1);
+  });
+
   it('allows removing the only tag from a room with no settings (#8040)', () => {
     const type = 'AWS::IVSChat::Room';
     expect(findCcTopLevelRemovalRefusals({
@@ -548,16 +628,27 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
         findCcTopLevelRemovalRefusals({
           changes,
           stateResources: record(type, property, recorded.value),
+          routesToCloudControl: () => true,
           recreateTargetIds: recreate,
         });
       const removal = find(change(type, property, undefined));
+      expect(find(change(type, property, null)), `${type} ${property}: null override`).toEqual(removal);
       if (removal.length !== 1 || removal[0]!.property !== property) {
         wrong.push(`${type} ${property}: removal not refused`);
       }
       // A sibling-conditioned row is not refused once its condition fails.
       const measurement = CC_TOP_LEVEL_REMOVALS.get(type)![property]!;
+      if (measurement.onlyViaCloudControl) {
+        const sdk = findCcTopLevelRemovalRefusals({
+          changes: change(type, property, undefined),
+          stateResources: record(type, property, ['x']),
+          routesToCloudControl: () => false,
+        });
+        if (sdk.length) wrong.push(`${type} ${property}: refused on SDK route`);
+      }
       for (const sibling of measurement.onlyWhileDeclared ?? []) {
         const gone = findCcTopLevelRemovalRefusals({
+          routesToCloudControl: () => true,
           changes: change(type, property, undefined, {
             propertyChanges: [
               { path: property, oldValue: ['x'], newValue: undefined, requiresReplacement: false },
@@ -575,6 +666,7 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
       }
       for (const sibling of measurement.onlyWhileUndeclared ?? []) {
         const beside = findCcTopLevelRemovalRefusals({
+          routesToCloudControl: () => true,
           changes: change(type, property, undefined),
           stateResources: {
             R: { ...record(type, property, ['x'])['R']!, properties: { [property]: ['x'], [sibling]: true } },

@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as events from 'aws-cdk-lib/aws-events';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * Integ probe for `AWS::Events::Archive` — the "keep events for replay"
@@ -14,16 +15,16 @@ import * as events from 'aws-cdk-lib/aws-events';
  *
  * Phase 3 (CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true): a second, L1
  * archive drops its Description and EventPattern, which leaves none of
- * EventPattern / RetentionDays / Description declared. CloudFormation keeps a
- * removed archive property live; cdkd used to send UpdateArchive with only
- * the name, which AWS refuses (go-to-k/cdkd#7538). The deploy must succeed
- * with both values still live.
+ * EventPattern / RetentionDays / Description declared. The SDK provider
+ * skips that empty request (#7538). Phase 4 uses Cloud Control to check
+ * CloudFormation's last-setting refusal and rollback (#8040).
  *
  * Destroy exercises the archive-before-bus deletion ordering (the archive
  * references the bus via SourceArn).
  *
  * covers: AWS::Events::EventBus
  * covers: AWS::Events::Archive
+ * covers: AWS::SQS::Queue
  * Confirmed CLEAN by a /hunt-bugs sweep (2026-07-17); this fixture is the
  * regression guard.
  */
@@ -49,16 +50,19 @@ export class EventbridgeArchiveStack extends cdk.Stack {
     });
 
     // L1, so the removal phase declares nothing an L2 would re-emit.
-    new events.CfnArchive(this, 'RemovalArchive', {
+    const phase = process.env.CDKD_ARCHIVE_CC;
+    const archive = new events.CfnArchive(this, 'RemovalArchive', {
       sourceArn: bus.eventBusArn,
       archiveName: 'cdkd-integ-archive-removal',
-      ...(removal
-        ? {}
-        : {
-            description: 'cdkd integ removal arm',
-            eventPattern: { source: ['integ.removal'] },
-          }),
+      description: !removal ? 'cdkd integ removal arm' :
+        phase === 'fail' || phase === 'both' || phase === 'one' ? 'cc retained' : undefined,
+      eventPattern: !removal || phase === 'both' ? { source: ['integ.removal'] } : undefined,
     });
+    if (phase === 'null') archive.addPropertyOverride('Description', null);
+    if (phase === 'fail') {
+      // AWS rejects a one-second retention period after the archive update.
+      new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 }).addDependency(archive);
+    }
 
     new cdk.CfnOutput(this, 'BusName', { value: bus.eventBusName });
   }

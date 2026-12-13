@@ -118,6 +118,7 @@ async function runArm(
     live = async () => undefined,
     failures = 0,
     currentExtra = {},
+    revertVia = 'cc-api',
   }: {
     type?: string;
     restored: Record<string, unknown>;
@@ -126,6 +127,7 @@ async function runArm(
     live?: () => Promise<unknown>;
     failures?: number;
     currentExtra?: Partial<ResourceState>;
+    revertVia?: 'cc-api' | 'sdk';
   }
 ): Promise<ArmRun> {
   const update = vi.fn().mockResolvedValue({ physicalId: res(type, {}).physicalId });
@@ -137,7 +139,7 @@ async function runArm(
     providerRegistry: {
       getProviderFor: () => ({
         provider: { update, readCurrentState },
-        provisionedBy: 'cc-api',
+        provisionedBy: revertVia,
       }),
     } as unknown as RollbackExecutorContext['providerRegistry'],
   };
@@ -265,6 +267,56 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
   });
 });
 
+it.each(['revert', 'revert-failed'] as const)('%s uses the actual Archive replay route (#8040)', async (arm) => {
+  const forward = { Description: 'forward' };
+  for (const revertVia of ['sdk', 'cc-api'] as const) {
+    const run = await runArm(arm, {
+      type: 'AWS::Events::Archive',
+      revertVia,
+      restored: {},
+      current: arm === 'revert' ? forward : {},
+      attempted: forward,
+      live: async () => forward,
+    });
+    const expected = revertVia === 'sdk' ? {} : forward;
+    expect(run.update.mock.calls[0]![3]).toEqual(expected);
+    expect(run.record?.properties).toEqual(expected);
+    if (revertVia === 'sdk') {
+      expect(warned(run)).not.toContain('Description is kept');
+    } else {
+      expect(warned(run)).toContain('Description is kept');
+      expect(warned(run)).toContain('Cloud Control');
+    }
+  }
+});
+
+it('judges CIDR additions and removals in the rollback direction (#8040)', () => {
+  const type = 'AWS::EC2::TransitGateway';
+  const property = 'DefaultRouteTableAssociation';
+  const a = '10.29.0.0/24';
+  const b = '10.30.0.0/24';
+  const classify = (current: string[], restored: string[]) =>
+    classifyCcRemovals(type, { TransitGatewayCidrBlocks: restored }, {
+      [property]: 'disable', TransitGatewayCidrBlocks: current,
+    }, CC_TOP_LEVEL_REMOVALS, [], true).keep;
+  expect(classify([], [a])).toEqual([]);
+  expect(classify([a], [])).toEqual([]);
+  expect(classify([a], [b])).toEqual([]);
+  expect(classify([a, b], [b, a])).toEqual([property]);
+});
+
+it('keeps the last archive setting only on a Cloud Control revert (#8040)', () => {
+  const type = 'AWS::Events::Archive';
+  for (const property of ['Description', 'EventPattern', 'RetentionDays']) {
+    const classify = (viaCc: boolean, restored = {}) =>
+      classifyCcRemovals(type, restored, { [property]: 'value' }, CC_TOP_LEVEL_REMOVALS, [], viaCc).keep;
+    expect(classify(false)).toEqual([]);
+    expect(classify(true)).toEqual([property]);
+    expect(classify(true, { [property]: null })).toEqual([property]);
+    expect(classify(true, { [property === 'Description' ? 'RetentionDays' : 'Description']: 1 })).toEqual([]);
+  }
+});
+
 describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) => {
   const base = baseBag(type, property);
   it('the table has at least one refuse row (the population is not empty)', () => {
@@ -289,7 +341,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       const current = { ...res(type, { ...base }), [field]: [[property]] };
       const out = await keepLiveCcRemovals(
         provider as never,
-        { logicalId: 'Assoc', resourceType: type },
+        { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
         current.physicalId,
         restored,
         {
@@ -303,6 +355,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       expect(warns.join('\n')).toContain(`AWS may keep the ${property}`);
       // The completed arm reads the same markers.
       const kept = keepRecordedCcRemovals({
+        viaCloudControl: true,
         logicalId: 'Assoc',
         resourceType: type,
         restored,
@@ -318,7 +371,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
-      { logicalId: 'Assoc', resourceType: type },
+      { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
       {
@@ -338,7 +391,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => null } as never,
-      { logicalId: 'Assoc', resourceType: type },
+      { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
       { removedFrom: { [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
@@ -353,7 +406,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
     const restored = res(type, { ...base });
     const out = await keepLiveCcRemovals(
       { readCurrentState: async () => ({ [property]: [SG_LIVE] }) } as never,
-      { logicalId: 'Assoc', resourceType: type },
+      { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
       { removedFrom: { [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }

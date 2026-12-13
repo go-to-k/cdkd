@@ -20,12 +20,11 @@ properties the read left out (`ccUnsetKeysAtCapture`), and drift compares them.
 4. Out of band: bucket versioning enabled, a topic `DisplayName`, a workgroup
    `Description`.
 5. `cdkd drift` reports all three (exit 1).
-6. `cdkd drift --revert --yes` (exit 2): the workgroup's `Description` removal
-   is measured to reset, so it is removed; the bucket and topic have no
-   measured reset, so both are refused in the plan (`⊘ ... NOT reverted`) and
-   nothing is sent to them. AWS still holds their values.
-7. `cdkd drift --accept --yes` records the bucket and topic values; `cdkd drift`
-   is clean.
+6. `cdkd drift --revert --yes` exits 2. It resets the workgroup's `Description`
+   and the topic's `DisplayName`. The plan refuses to reset bucket versioning
+   (`⊘ ... NOT reverted`), which stays enabled.
+7. Set the topic's display name again. `cdkd drift --accept --yes` records
+   both the bucket and topic values. The next `cdkd drift` is clean.
 8. `cdkd destroy`; every resource and `state.json` are gone.
 
 ## Run

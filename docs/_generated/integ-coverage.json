@@ -1403,6 +1403,7 @@
         "codedeploy-lambda-deployment-group",
         "composite-stack",
         "deep-getatt-chains",
+        "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
         "log-pipeline",
@@ -1424,6 +1425,9 @@
           "literal"
         ],
         "deep-getatt-chains": [
+          "l1"
+        ],
+        "drift-sdk-unset-keys": [
           "l1"
         ],
         "ecs-service-update-props": [
@@ -2044,6 +2048,7 @@
         "ec2-instance",
         "ec2-instance-fanout",
         "ec2-instance-volume-attachment-drift",
+        "ec2-route-targets",
         "getatt-cache-kinesis-lambda-ec2",
         "import-migrate-vpc",
         "propagation-races-2",
@@ -2074,6 +2079,9 @@
         ],
         "ec2-instance-volume-attachment-drift": [
           "l2"
+        ],
+        "ec2-route-targets": [
+          "l1"
         ],
         "getatt-cache-kinesis-lambda-ec2": [
           "l1",
@@ -3040,6 +3048,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "ec2-route-targets",
         "ec2-vpc",
         "foreign-holder-creates",
         "held-key-rename",
@@ -3048,6 +3057,10 @@
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-2": [
+          "l1",
+          "literal"
+        ],
+        "ec2-route-targets": [
           "l1",
           "literal"
         ],
@@ -3071,10 +3084,15 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy"
       ],
       "signals": {
+        "ec2-route-targets": [
+          "l1",
+          "literal"
+        ],
         "ec2-vpc": [
           "literal"
         ],
@@ -10353,6 +10371,7 @@
         "apigw-stage-props",
         "apigw-stage-throttling",
         "cache-streaming",
+        "cc-kept-removal-omission",
         "cc-to-sdk-reroute-common-types-12",
         "cloudtrail-trail",
         "cloudwatch",
@@ -10423,6 +10442,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-kept-removal-omission": [
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
@@ -12122,6 +12144,7 @@
         "bench-sdk",
         "budgets",
         "cc-getatt-readback",
+        "cc-kept-removal-omission",
         "cc-late-apply-rollback",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
@@ -12162,6 +12185,7 @@
         "esm-replacement-rollback",
         "event-driven",
         "eventbridge",
+        "eventbridge-archive",
         "eventbridge-input-transformer",
         "eventbridge-pipes",
         "eventsourcemapping-race",
@@ -12286,6 +12310,9 @@
         ],
         "cc-getatt-readback": [
           "l2"
+        ],
+        "cc-kept-removal-omission": [
+          "literal"
         ],
         "cc-late-apply-rollback": [
           "l1",
@@ -12420,6 +12447,10 @@
         ],
         "eventbridge": [
           "l2"
+        ],
+        "eventbridge-archive": [
+          "l1",
+          "literal"
         ],
         "eventbridge-input-transformer": [
           "l2",
@@ -14124,6 +14155,7 @@
     "AWS::Lightsail::Instance",
     "AWS::Location::APIKey",
     "AWS::Logs::Integration",
+    "AWS::Logs::LogAnomalyDetector",
     "AWS::Logs::LogStream",
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
@@ -14142,6 +14174,9 @@
     "AWS::NeptuneGraph::Graph",
     "AWS::NetworkFirewall::Firewall",
     "AWS::NetworkFirewall::FirewallPolicy",
+    "AWS::NetworkManager::Device",
+    "AWS::NetworkManager::GlobalNetwork",
+    "AWS::NetworkManager::Site",
     "AWS::OpenSearchService::Domain",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
@@ -14149,6 +14184,8 @@
     "AWS::Redshift::Cluster",
     "AWS::RedshiftServerless::Namespace",
     "AWS::RedshiftServerless::Workgroup",
+    "AWS::ResilienceHub::App",
+    "AWS::ResilienceHub::ResiliencyPolicy",
     "AWS::ResourceGroups::Group",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",

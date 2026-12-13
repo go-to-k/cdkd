@@ -57,7 +57,6 @@ AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress 
 AWS::RDS::DBInstance.MasterUserSecret SecretArn
 AWS::Redshift::Cluster.Endpoint Address Port
 AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
-AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status
 AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace
 AWS::S3Files::FileSystem.SynchronizationConfiguration LatestVersionNumber
 AWS::SageMaker::Cluster.InstanceGroups *.AutoPatchConfig.PatchSchedule.NextPatchDate *.CurrentCount

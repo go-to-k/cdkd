@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-4 (dated in scripts/cfn-verdicts.ts)
  */
+import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_4 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -38,6 +39,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   [
     'AWS::EC2::InstanceEventWindow',
     {
+      Name: KEPT,
       Tags: RESET,
       CronExpression: {
         ...refused(
@@ -118,6 +120,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   [
     'AWS::IoTSiteWise::Asset',
     {
+      AssetModelId: requiredInBatch8('AssetModelId'),
+      AssetName: requiredInBatch8('AssetName'),
       AssetDescription: RESET,
       AssetExternalId: KEPT,
       AssetHierarchies: RESET,
@@ -128,6 +132,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_4: ReadonlyArray<
   [
     'AWS::IoTSiteWise::AssetModel',
     {
+      AssetModelName: requiredInBatch8('AssetModelName'),
       AssetModelDescription: KEPT,
       AssetModelExternalId: refused(
         'IoT SiteWise cannot set an existing asset model external ID to null',

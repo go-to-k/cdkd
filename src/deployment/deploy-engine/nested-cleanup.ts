@@ -30,6 +30,9 @@ import { carriedNotHeldByConsumers, markHeldForConsumers } from './consumer-held
 import {
   lambdaVpcNames,
   namesVpcTarget,
+  namesRetainedTarget,
+  projectCleanupTarget,
+  retainedReferences,
   typesDeletedBefore,
 } from '../../analyzer/implicit-delete-deps.js';
 import { isConditionFailure } from '../../state/s3-state-backend/shared.js';
@@ -94,6 +97,8 @@ export async function runCleanupPhase(
     dependencies: recordDependencies(entry),
     physicalId: entry.state.physicalId,
     properties: entry.state.properties,
+    ...projectCleanupTarget(entry.state),
+    retainedRefs: retainedReferences(entry.state),
     remove: async () => {
       await retryCarried!(entry);
     },
@@ -124,6 +129,7 @@ function recordDependencies(entry: SupersededResourceRecord): string[] {
  * naming none, a removal of a type that must be deleted after the row's type
  * (`IMPLICIT_DELETE_DEPENDENCIES`), as the delete order reads it; and, for an
  * old VPC Lambda, each removed subnet or security group its `VpcConfig` names.
+ * A retained reference also holds the specific physical copy it names (#8260).
  *
  * @internal exported for tests
  */
@@ -145,8 +151,10 @@ export function holdRemovalsOfKeptRows(
     // An old VPC Lambda's ENI holds the subnets and groups its VpcConfig
     // names, named or not in its dependencies (go-to-k/cdkd#7888).
     const vpcNames = lambdaVpcNames(row.state);
+    const retained = retainedReferences(row.state);
     for (const removal of removals.removals) {
       if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
+      if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
     }
     for (const dep of uses) if (!removals.held.has(dep)) removals.held.set(dep, row.logicalId);
   }
