@@ -399,6 +399,25 @@ describe('skippedResetUnits', () => {
     ]);
   });
 
+  it("flags B's reset whose value a kept sibling happens to hold (Codex review)", () => {
+    // A = Comment, B = Logging, whose reset sets Logging.Enabled false; the
+    // kept DistributionConfig.Enabled is false too.
+    const update = (config: Record<string, unknown>): string =>
+      call('UpdateDistributionCommand', { DistributionConfig: { Enabled: false, ...config } });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [update({ Comment: 'c', Logging: { Enabled: false } })],
+        soloKept: [],
+        soloVaried: [update({ Comment: 'c2', Logging: { Enabled: false } })],
+        combinedRemoved: [update({ Logging: { Enabled: true } })],
+        combinedKept: [update({})],
+        combinedBag: { DistributionConfig: { Enabled: false } },
+        a: [['DistributionConfig', 'Comment']],
+        b: ['DistributionConfig', 'Logging'],
+      })
+    ).toEqual(['UpdateDistributionCommand ["DistributionConfig","Logging","Enabled"] false']);
+  });
+
   const patch = (ops: Record<string, unknown>[]): string =>
     call('UpdateStageCommand', { restApiId: 'a', patchOperations: ops });
   const moved = { op: 'remove', path: '/p/GET' };
@@ -486,8 +505,13 @@ describe('sendsMemberNamed', () => {
     expect(sendsMemberNamed([req({ Environment: { Variables: {} } })], 'variables')).toBe(true);
     // Codex review: the default rides a serialized document.
     expect(sendsMemberNamed([req({ Policy: '{"B":false,"X":1}' })], 'b')).toBe(true);
-    // A list index is not a member name.
+    // A list index is not a member name; a map key spelling a number is
+    // (Codex review).
     expect(sendsMemberNamed([req({ List: ['x'] })], '0')).toBe(false);
+    expect(sendsMemberNamed([req({ ResponseParameters: { '200': {} } })], '200')).toBe(true);
+    expect(sendsMemberNamed([req({ Doc: '{"200":{}}' })], '200')).toBe(true);
+    // A key/value-pair API names the member in a value.
+    expect(sendsMemberNamed([req({ AttributeName: 'FilterPolicyScope' })], 'filterpolicyscope')).toBe(true);
     expect(sendsMemberNamed([req({ Other: 1 })], 'b')).toBe(false);
   });
 });

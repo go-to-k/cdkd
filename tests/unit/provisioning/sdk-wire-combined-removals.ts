@@ -238,10 +238,13 @@ export function sendsMemberNamed(inputs: readonly string[], name: string): boole
     if (typeof v === 'string' && /^\s*[[{]/.test(v) && parsesToContainer(v)) {
       return named(JSON.parse(v) as unknown);
     }
+    // A key/value-pair API names the member in a value (`AttributeName`).
+    if (typeof v === 'string') return memberKey(v) === name;
     if (v === null || typeof v !== 'object') return false;
-    return Object.entries(v).some(
-      ([k, x]) => (!/^\d+$/.test(k) && memberKey(k) === name) || named(x)
-    );
+    // A list's elements are not members; every key of an object is, a map
+    // key spelling a number (`ResponseParameters['200']`) included.
+    if (Array.isArray(v)) return v.some(named);
+    return Object.entries(v).some(([k, x]) => memberKey(k) === name || named(x));
   };
   return inputs.some((line) => named((JSON.parse(line) as [string, unknown])[1]));
 }
@@ -317,8 +320,10 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  *   a bag without A does not send. A list entry inside a serialized
  *   document is never taken for A's entry.
  * - A kept member re-shaped: the value is one a scalar member directly in
- *   B's struct still declares in the combined template, sent under another
- *   location (a lifecycle filter's remaining member moved out of `And`).
+ *   B's struct still declares in the combined template, and the combined
+ *   removal sends that member name and value at another location (a
+ *   lifecycle filter's remaining member moved out of `And`). Never a member
+ *   under one named like B.
  */
 function unexplained(missing: Units, runs: CombinedRuns): Units {
   const split = (unit: string) => unit.split('\t') as [string, string, string];
@@ -393,8 +398,22 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       name !== bName &&
       !location.includes(JSON.stringify(DOCUMENT)) &&
       at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
+    // Moved, not reset: never under B, and the combined removal sends the
+    // same member name and value at another location.
+    const segments = JSON.parse(location) as (string | number)[];
+    const underB = segments.some((seg) => typeof seg === 'string' && memberKey(seg) === bName);
     const reshaped =
-      name !== undefined && kept.has(`${name}\t${String(JSON.parse(value) as unknown)}`);
+      name !== undefined &&
+      !underB &&
+      kept.has(`${name}\t${String(JSON.parse(value) as unknown)}`) &&
+      [...sent.keys()].some((u) => {
+        const [c, l, v] = split(u);
+        if (c !== command || l === location || v !== value) return false;
+        const s2 = (JSON.parse(l) as (string | number)[]).filter(
+          (seg): seg is string => typeof seg === 'string'
+        );
+        return s2.length > 0 && memberKey(s2[s2.length - 1]!) === name;
+      });
     // A's own empty value: an empty container (which no variation can vary)
     // named like A, under no member named like B, that B's removal from a
     // bag without A does not send.
@@ -660,18 +679,23 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       evidence: `${BY_DESIGN}the removed CidrIp changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","FromPort"] 80',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","ToPort"] 80',
       ],
     },
     'SecurityGroupEgress.*.FromPort+SecurityGroupEgress.*.Description': {
       evidence: `${BY_DESIGN}the removed FromPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
       ],
     },
     'SecurityGroupEgress.*.ToPort+SecurityGroupEgress.*.Description': {
       evidence: `${BY_DESIGN}the removed ToPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsEgressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsEgressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
       ],
     },
     'SecurityGroupEgress.*.{others}+SecurityGroupEgress.*.Description': {
@@ -684,18 +708,23 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       evidence: `${BY_DESIGN}the removed CidrIp changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpProtocol"] "tcp"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","FromPort"] 80',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","ToPort"] 80',
       ],
     },
     'SecurityGroupIngress.*.FromPort+SecurityGroupIngress.*.Description': {
       evidence: `${BY_DESIGN}the removed FromPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
       ],
     },
     'SecurityGroupIngress.*.ToPort+SecurityGroupIngress.*.Description': {
       evidence: `${BY_DESIGN}the removed ToPort changes the rule's identity, so the rule is replaced and the new one carries no description to reset`,
       skips: [
         'UpdateSecurityGroupRuleDescriptionsIngressCommand ["GroupId"] "sg-1"',
+        'UpdateSecurityGroupRuleDescriptionsIngressCommand ["IpPermissions","*","IpRanges","*","CidrIp"] "10.0.0.0/8"',
       ],
     },
     'SecurityGroupIngress.*.{others}+SecurityGroupIngress.*.Description': {
