@@ -554,8 +554,120 @@ describe('EC2 EIP <- EIPAssociation (whole key, Cloud Control readback)', () => 
   });
 });
 
+// go-to-k/cdkd#8241: found by the spec-derived population
+// (`sibling-owned-population-8241.test.ts`).
+const ZONE = 'Z0123456789ABC';
+const LOG_GROUP = 'arn:aws:logs:us-east-1:123456789012:log-group:/aws/route53/example.com';
+const queryLogging = (zone: unknown = ZONE) => ({
+  resourceType: 'AWS::Route53::QueryLoggingConfig',
+  physicalId: 'qlc-1',
+  properties: { HostedZoneId: zone, CloudWatchLogsLogGroupArn: LOG_GROUP },
+});
+
+describe('Route 53 hosted zone <- AWS::Route53::QueryLoggingConfig (whole key)', () => {
+  it.each([
+    ['its id', ZONE],
+    ['its /hostedzone/ id', `/hostedzone/${ZONE}`],
+  ])('drops QueryLoggingConfig from both sides when a config names the zone by %s', (_l, zone) => {
+    const out = stripSiblingOwnedParentMembers(
+      'AWS::Route53::HostedZone',
+      ZONE,
+      { Name: 'example.com.', QueryLoggingConfig: {} },
+      { Name: 'example.com.', QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } },
+      { Name: 'example.com' },
+      ctx({ Qlc: queryLogging(zone) })
+    );
+    expect(out).toEqual({ baseline: { Name: 'example.com.' }, aws: { Name: 'example.com.' } });
+  });
+
+  it('keeps QueryLoggingConfig compared for a config naming another zone, or a zone declaring its own', () => {
+    const aws = { QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } };
+    const strip = (props: Record<string, unknown>, zone: string) =>
+      stripSiblingOwnedParentMembers('AWS::Route53::HostedZone', ZONE, aws, aws, props, ctx({ Qlc: queryLogging(zone) })).aws;
+    expect(strip({}, 'ZOTHER')).toBe(aws);
+    expect(strip(aws, ZONE)).toBe(aws);
+  });
+
+  it('--revert sends no QueryLoggingConfig removal for the sibling config', () => {
+    const desired = siblingOwnedRevertDesired(
+      'AWS::Route53::HostedZone',
+      ZONE,
+      { Name: 'example.com.', QueryLoggingConfig: {} },
+      { Name: 'example.com.', QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } },
+      { Name: 'example.com' },
+      ctx({ Qlc: queryLogging() })
+    );
+    expect(desired).toEqual({ Name: 'example.com.' });
+  });
+
+  it("a removed config leaves the zone baseline at the read's `{}`", () => {
+    const zone = { resourceType: 'AWS::Route53::HostedZone', physicalId: ZONE, properties: { Name: 'example.com' }, observedProperties: { Name: 'example.com.', QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } } } as ResourceState;
+    const next: Record<string, ResourceState> = { Zone: zone };
+    expect(pruneMembersSiblingsStoppedWriting({ Zone: zone, Qlc: queryLogging() as ResourceState }, next)).toBe(1);
+    expect(next['Zone']!.observedProperties).toEqual({ Name: 'example.com.', QueryLoggingConfig: {} });
+    const unwritten = { QueryLoggingConfig: {} };
+    const stopped = tableMembersSiblingsStoppedWriting({ Qlc: queryLogging() as ResourceState }, { Zone: zone });
+    expect(withoutStoppedTableMembers(unwritten, stopped.get('Zone')!, {})).toBe(unwritten);
+  });
+});
+
+const ANALYZER = 'arn:aws:access-analyzer:us-east-1:123456789012:analyzer/my-analyzer';
+const RULE = { RuleName: 'archive-sibling', Filter: [{ Property: 'isPublic', Eq: ['false'] }] };
+const OWN_RULE = { RuleName: 'archive-own', Filter: [{ Property: 'resourceType', Eq: ['AWS::S3::Bucket'] }] };
+const STRAY_RULE = { RuleName: 'stray', Filter: [] };
+const archiveRule = (analyzer: unknown = ANALYZER, rule: Record<string, unknown> = RULE) => ({
+  resourceType: 'AWS::AccessAnalyzer::ArchiveRule',
+  physicalId: 'rule-1',
+  properties: { AnalyzerName: analyzer, ...rule },
+});
+
+describe('Access Analyzer analyzer <- AWS::AccessAnalyzer::ArchiveRule (members by RuleName)', () => {
+  it.each([
+    ['its ARN', ANALYZER],
+    ['its name', 'my-analyzer'],
+  ])('drops the sibling rule from both sides when it names the analyzer by %s', (_l, analyzer) => {
+    const out = stripSiblingOwnedParentMembers(
+      'AWS::AccessAnalyzer::Analyzer',
+      ANALYZER,
+      { ArchiveRules: [OWN_RULE] },
+      { ArchiveRules: [OWN_RULE, RULE, STRAY_RULE] },
+      { ArchiveRules: [OWN_RULE] },
+      ctx({ Rule: archiveRule(analyzer) })
+    );
+    expect(out).toEqual({ baseline: { ArchiveRules: [OWN_RULE] }, aws: { ArchiveRules: [OWN_RULE, STRAY_RULE] } });
+  });
+
+  it('keeps the rule compared for another analyzer, a rule with no name, or one the analyzer declares', () => {
+    const aws = { ArchiveRules: [RULE] };
+    const strip = (props: Record<string, unknown>, sibling: ReturnType<typeof archiveRule>) =>
+      stripSiblingOwnedParentMembers('AWS::AccessAnalyzer::Analyzer', ANALYZER, aws, aws, props, ctx({ Rule: sibling })).aws;
+    expect(strip({}, archiveRule('other-analyzer'))).toBe(aws);
+    expect(strip({}, archiveRule(ANALYZER, { Filter: RULE.Filter }))).toBe(aws);
+    expect(strip({ ArchiveRules: [RULE] }, archiveRule())).toBe(aws);
+  });
+
+  it('--revert keeps the live sibling rule and removes only the stray one', () => {
+    const desired = siblingOwnedRevertDesired(
+      'AWS::AccessAnalyzer::Analyzer',
+      ANALYZER,
+      { ArchiveRules: [OWN_RULE] },
+      { ArchiveRules: [OWN_RULE, RULE, STRAY_RULE] },
+      { ArchiveRules: [OWN_RULE] },
+      ctx({ Rule: archiveRule() })
+    );
+    expect(desired).toEqual({ ArchiveRules: [OWN_RULE, RULE] });
+  });
+
+  it('a removed rule leaves the analyzer baseline', () => {
+    const analyzer = { resourceType: 'AWS::AccessAnalyzer::Analyzer', physicalId: ANALYZER, properties: {}, observedProperties: { ArchiveRules: [RULE] } } as ResourceState;
+    const next: Record<string, ResourceState> = { Analyzer: analyzer };
+    expect(pruneMembersSiblingsStoppedWriting({ Analyzer: analyzer, Rule: archiveRule() as ResourceState }, next)).toBe(1);
+    expect(next['Analyzer']!.observedProperties).toEqual({ ArchiveRules: [] });
+  });
+});
+
 describe('tableMembersSiblingsStoppedWriting', () => {
-  const rec = (resourceType: string, physicalId: string, properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState =>
+  const rec =(resourceType: string, physicalId: string, properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState =>
     ({ resourceType, physicalId, properties, ...extra }) as ResourceState;
 
   it('a removed standalone subscription leaves the topic baseline', () => {

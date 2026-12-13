@@ -30,6 +30,11 @@ export interface SiblingOwnedRow {
    */
   emptyMeansAbsent?: boolean;
   /**
+   * For a whole-key row: what the parent's read returns once no sibling writes
+   * the key (a hosted zone's `{}`). Absent: a list reads `[]`, a scalar leaves the bag.
+   */
+  unwrittenValue?: Record<string, never>;
+  /**
    * A list element's NAME, for a row whose identity carries more than it
    * (an inline policy's document). A baseline member whose name a sibling
    * writes leaves the baseline by name alone when the readback holds no member
@@ -254,6 +259,37 @@ function instanceAttachmentIdentity(idField: 'VolumeId' | 'NetworkInterfaceId') 
     isPlainRecord(element) ? plainString(element[idField]) : undefined;
 }
 
+/** A hosted zone id without the `/hostedzone/` prefix a Route 53 response carries. */
+function bareZoneId(id: string): string {
+  return id.replace(/^\/hostedzone\//, '');
+}
+
+/** A standalone query logging config's write onto the zone its `HostedZoneId` names. */
+function queryLoggingConfigWrites(properties: Record<string, unknown>): SiblingWrite[] {
+  const zone = plainString(properties['HostedZoneId']);
+  return zone === undefined ? [] : [{ parent: bareZoneId(zone) }];
+}
+
+/** An analyzer reference, its name or its ARN (`...:analyzer/<name>`, what `Ref` returns), as the name. */
+function analyzerName(ref: string): string {
+  const at = ref.indexOf(':analyzer/');
+  return at < 0 ? ref : ref.slice(at + ':analyzer/'.length);
+}
+
+/** An archive rule's identity in its analyzer's `ArchiveRules`: its `RuleName`. */
+function archiveRuleIdentity(element: unknown): string | undefined {
+  return isPlainRecord(element) ? plainString(element['RuleName']) : undefined;
+}
+
+/** A standalone archive rule's write onto its analyzer; a rule with no `RuleName` owns nothing. */
+function archiveRuleWrites(properties: Record<string, unknown>): SiblingWrite[] {
+  const analyzer = plainString(properties['AnalyzerName']);
+  const member = archiveRuleIdentity(properties);
+  return analyzer === undefined || member === undefined
+    ? []
+    : [{ parent: analyzerName(analyzer), member }];
+}
+
 const PRINCIPALS = [
   ['AWS::IAM::Role', 'Roles', 'AWS::IAM::RolePolicy', 'RoleName'],
   ['AWS::IAM::User', 'Users', 'AWS::IAM::UserPolicy', 'UserName'],
@@ -334,6 +370,25 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
     key: 'InstanceId',
     writes: eipAssociationWrites,
     parentIds: (physicalId) => physicalId.split('|').filter((part) => part !== ''),
+  },
+  // go-to-k/cdkd#8241: the zone's read always emits its one config (`{}` for
+  // none), and an update whose desired side lacks it deletes the live one.
+  {
+    child: 'AWS::Route53::QueryLoggingConfig',
+    parent: 'AWS::Route53::HostedZone',
+    key: 'QueryLoggingConfig',
+    writes: queryLoggingConfigWrites,
+    unwrittenValue: {},
+  },
+  // go-to-k/cdkd#8241: Cloud Control reads every archive rule of the analyzer
+  // (its physical id is the ARN) into `ArchiveRules`.
+  {
+    child: 'AWS::AccessAnalyzer::ArchiveRule',
+    parent: 'AWS::AccessAnalyzer::Analyzer',
+    key: 'ArchiveRules',
+    writes: archiveRuleWrites,
+    identity: archiveRuleIdentity,
+    parentIds: (physicalId) => [analyzerName(physicalId)],
   },
   // The IAM providers' own readback already drops these by name
   // (`collectInlinePolicyNamesManagedBySiblings`, #323 / #4821); the rows add

@@ -329,6 +329,8 @@ property:
 | `AWS::EC2::VolumeAttachment`, `NetworkInterfaceAttachment` | an `AWS::EC2::Instance`'s `Volumes` / `NetworkInterfaces`, where cdkd reads the instance through Cloud Control | that volume or interface (matched by id) |
 | `AWS::AutoScaling::LifecycleHook` | `AWS::AutoScaling::AutoScalingGroup` `LifecycleHookSpecificationList` | that hook (matched by name) |
 | `AWS::EMR::InstanceGroupConfig`, `InstanceFleetConfig` | `AWS::EMR::Cluster` `Instances` task groups and fleets | that group (matched by name and instance type) or fleet (by name) |
+| `AWS::Route53::QueryLoggingConfig` | `AWS::Route53::HostedZone` `QueryLoggingConfig` | the config, unless the zone's template sets it |
+| `AWS::AccessAnalyzer::ArchiveRule` | `AWS::AccessAnalyzer::Analyzer` `ArchiveRules` | that rule (matched by name) |
 
 A member nothing in the stack writes is still reported, and `--revert` removes
 only that member: it sends the members such a resource wrote as they are live,
