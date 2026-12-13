@@ -31,7 +31,7 @@ lane (#4864): before ITS merge, re-read its marker per `verify.md` §8-b and
 re-run when main changed a scoped file it changes or code its fixture
 exercises. A turn blocked on a fixture fix never blocks the other lanes.
 **Every integ in flight across lanes is ONE parallel set under `/run-integ`
-step 4**, whichever lane owns it — its isolation rules are not per-lane:
+step 4** — its isolation rules are not per-lane:
 - a `SAFETY NOTE` fixture gets its OWN region;
 - a `cdkd gc` or `custom-resource-provider` fixture runs ALONE (`/run-integ` step 4);
 - `local-*` fixtures run one per HOST: `/run-integ` step 10 and many `verify.sh`
@@ -45,7 +45,7 @@ step 4**, whichever lane owns it — its isolation rules are not per-lane:
 
 The PARENT checks all six before granting each further lane's integ. For ANY
 wait the user can see (CI, integ, a lane), tell the user its ETA and queue
-unasked, at its start and every ~30 min, not only an HOURS-long turn (#6762).
+unasked, at its start and every ~30 min (#6762).
 A subagent running a turn's
 integs, marker and ledger has no interim report: a handback ENDS it until a `SendMessage` resumes
 it (#5245); the `.live` Monitor below is the only progress signal. Its brief
@@ -180,7 +180,8 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
 ### Merge
 
 ```bash
-# Must print EXACTLY the issues this PR closes; fix the body first (#6766: a rewrite dropped it)
+# Must print EXACTLY the issues this PR closes; fix the body first (#6766: a rewrite
+# dropped one; #8103: "close #8037-shaped" added one, so say "shut")
 gh pr view <n> -R <owner>/<repo> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
 gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 # -R on every gh call below too: "Could not resolve to a PullRequest" is no permissions error
@@ -208,7 +209,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   ```
 
   **A push can get NO `pull_request` CI run at all** — only the content
-  checks (about 7), so the PR sits `BLOCKED`. When
+  checks, so the PR sits `BLOCKED`. When
   `gh api "repos/$R/actions/runs?head_sha=<sha>" -q '[.workflow_runs[].name]'`
   still lacks `CI` a few minutes after the push (`<sha>` = the FULL
   `git rev-parse HEAD`: a short one returns `[]`), push
@@ -233,8 +234,7 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   then `gh api -X POST repos/<R>/actions/runs/<id>/approve` ONLY where `headSha`
   is `gh pr view <N> --json headRefOid`'s (release 0.348.0); until then
   `gh pr checks` says `no checks reported`.
-- **A body edit RE-RUNS four required checks** (`on: edited`), green or
-  not: merge only at `gh pr view <N> --json mergeStateStatus` = `CLEAN` (else
+- **A body edit RE-RUNS four required checks** (`on: edited`): merge only at `gh pr view <N> --json mergeStateStatus` = `CLEAN` (else
   "base branch policy prohibits the merge"); `gh run rerun` what it or a quick
   second push CANCELLED, as it blocks even after re-runs pass (#3664). A run
   with `ci-ok` absent stops short of `CLEAN` too: rerun, else repush.
@@ -248,14 +248,15 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   re-run. A GREEN one may predate a peer's new ratchet or changed behaviour (no
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
   locally, regenerate, require `git status --porcelain` empty, `vp test run` the
-  PR's test files, then reset (#5685; #7755's test broke on #7751's; generated
+  PR's test files (and, over a schema refresh, those reading its snapshots,
+  #8202), then reset (#5685; #7755's test broke on #7751's; generated
   docs conflicted on #8097/#8101/#8128).
 
 - **Merge the release PR from `<MAIN_CHECKOUT>`**, or any tree whose branch
   delta against `origin/main` is empty: `integ-destroy-gate` judges the TREE's
   delta, so a lane tree touching its scope refuses it (#6470). An OUTSIDE
-  reporter's issue is thanked after that RELEASE, not the fix PR's merge:
-  confirm the npm version, then thank them in English with that version (#3624).
+  reporter's issue is thanked after that RELEASE, not the fix PR's merge, in
+  English with the npm version (#3624).
 
 ### Pull, then rebuild the linked binary
 
@@ -282,8 +283,8 @@ git -C "$MAIN" pull origin main
 ( cd "$MAIN" && vp install --frozen-lockfile && vp run build )
 ```
 
-A dirty shared main tree fails that pull (§7); never restore the offending
-path: it is another session's work.
+A dirty shared main tree fails that pull (§7); never restore that path: it
+is another session's work.
 
 ### Cleanup
 
@@ -322,7 +323,7 @@ git -C "<LANE_TREE>" branch --list '<your prefix>*'  # ...and every branch this 
 ```
 
 `--no-guess`: plain `git switch` re-creates a gone branch from `origin`.
-The dirty check is a TEST, since
+The dirty check is a TEST:
 `--porcelain` exits 0 either way and `git switch` carries uncommitted changes
 ACROSS; unchained, a FAILED switch still runs the `-D`. The delete is PLURAL
 (§10-d adds a retro branch, so this runs LAST) and unconditional: confirm each

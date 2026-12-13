@@ -4,8 +4,8 @@
 
 ### 8-a. Fix cascades — a round's fix producing the next round's blocker
 
-- **After round two, name what the rounds have in common**, then take the narrow
-  fix and FILE the structural one — across PRs too (#3979). Ask for it first.
+- **After round two, name what the rounds share**, take the narrow fix,
+  FILE the structural one, across PRs too (#3979); ask for it first.
 - **A cascade stops when the artifact CLAIMS LESS** — tally the blockers by
   PART of the diff and offer that part's DELETION; stop reviewing the patch and
   question its SHAPE. Two rounds running that find NEW failure modes in code
@@ -18,7 +18,7 @@
 throwaway CFn change set itself: never brief it down to read-only probes,
 #5401. Its permissions refuse a create→update→delete STACK, so the PARENT plans
 that one and asks via `AskUserQuestion` before the lane starts, #5830), so only
-the parent finds an integ-time AWS-side rejection:
+the parent finds an integ-time AWS rejection:
 run a NEW or edited arm EARLY, to GREEN, once the lane writes it, from a
 `--detach` sibling at the pushed sha (§8-d's `worktree add`, no revert), so no
 fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
@@ -34,42 +34,35 @@ live fixture's `dist/`), no rebase or install, never the live fixture's
 directory, and stage only its own test files (#4302). A lane REPORTS
 `mise exec -- markgate status integ-destroy --explain`'s line, never "integ not
 needed": comment- and display-only edits count (#3873). The PARENT names the
-fixture at DISPATCH whenever the plan touches a scoped file, not at merge
-(#6762).
+fixture at DISPATCH when the plan touches a scoped file (#6762).
 The gate's `hash: diff` stales on a rebase only when main changed a scoped
 file THIS branch changes too, so a set marker on a MERGEABLE PR needs no
-rebase (`mise exec -- markgate status`; after ANY rebase or main merge, re-read
-`markgate status integ-destroy` before `gh pr merge`) — unless main changed code the fixture
-EXERCISES (a code path its run takes, not merely a file it loads; #4683):
-re-run it on the rebased head (#3726). With the marker still set, a commit
+rebase (after ANY rebase or main merge, re-read `mise exec -- markgate status
+integ-destroy` before `gh pr merge`) — unless main changed a code path the
+fixture's run TAKES, not merely loads (#4683): re-run it rebased (#3726). With the marker still set, a commit
 that only MOVES that code is no such change — proven by
 `git show -M --color=always --color-moved=dimmed-zebra <sha>` showing no
 non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019).
 A split of a file THIS branch changes stales the marker and re-runs (ship.md §9, #5873).
 
-- **DECLARE the tree final to whoever is still editing it.** The one
-  exception to §8-h's "nits
-  included": a COMMENT-ONLY nit found after the integ may ride this run's next
-  lane on that file, whose integ re-runs anyway, named in that lane's PR body
-  (#3977); with no such lane, fix it here and re-run. Scope the reviewers to the
-  delta by `git range-diff` or the PR's file list (a two-dot diff over a
-  rebase shows peers' files, #5651) and paste its COMMIT MESSAGE into the brief:
-  they read `gh pr diff`, not `git log`.
+- **DECLARE the tree final to whoever still edits it.** Exception to §8-h's
+  "nits included": a COMMENT-ONLY nit found after the integ may ride this run's
+  next lane on that file (its integ re-runs), named in its PR body (#3977);
+  else fix it here and re-run. Scope reviewers to the delta by
+  `git range-diff` or the PR's file list (a two-dot diff over a rebase shows
+  peers' files, #5651), pasting its COMMIT MESSAGE: they read `gh pr diff`.
 
 ### 8-c. The live-test tiers
 
-Run `/verify-pr`, which adds a **live-test of the changed behavior** to `/check`.
-Run `/check-docs` ONCE per PR, at the FINAL sha: CI covers only the structural
-checks.
+`/verify-pr` adds a **live-test of the changed behavior** to `/check`; run
+`/check-docs` ONCE per PR, at the FINAL sha.
 
 - **Deletion / DAG-order / state-cleanup change** → unmergeable until an
   integ's **destroy** step completes cleanly (`integ-destroy`); a CROSS-CUTTING
   change takes a BROAD-set fixture (multi-resource VPC / Lambda /
   Custom-Resource paths). A gate-only run's RED is a defect,
-  never flake (#5699). Run one via
-  **`/run-integ <name>`** — never raw `cdkd deploy` / `cdkd destroy`, the
-  bypass being **any real-AWS work outside a fixture**.
-  `/pick-integ` picks the fixture(s).
+  never flake (#5699). Run it via **`/run-integ <name>`** (`/pick-integ`
+  picks) — never raw `cdkd deploy` / `cdkd destroy` or real-AWS work outside a fixture.
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy); a change on EVERY Cloud
   Control type's path adds a multi-type fixture such as
@@ -101,7 +94,7 @@ checks.
   tier: no vitest run executes them, so one stays red on `main` (#5046).
 - **Any diff with no `src/**` change** (docs, toolchain, CI, hooks, skills,
   tests, config) → exempt from the tiers above, never from `/verify-pr` step 9;
-  never conclude a CI job cannot fail on your diff from its NAME. Both arms
+  never judge a CI job safe for your diff by its NAME. Both arms
   apply to a diff doing both:
   - **It changes what a command or gate DOES** → the verification IS that
     command (`.claude/hooks/run-tests.sh` for a hook, the workflow step's
@@ -111,9 +104,8 @@ checks.
     direction too, and guard the fix's SHAPE with a test under
     `tests/unit/scripts/` or a case in the hook's `<name>.test.sh`.
   - **It changes PROSE only** (a skill, a rule, a doc — including this file) →
-    the CLAIMS are the artifact. Resolve every gate, hook, skill, path, task
-    and command the new text names against this repo's files, and RUN each
-    command the text will send the next agent to run.
+    the CLAIMS are the artifact: resolve every gate, hook, skill, path, task
+    and command it names against this repo, and RUN each command it sends.
 
 ### 8-d. Integ arms owe a discrimination proof (mutation-probe on real AWS)
 
@@ -123,7 +115,8 @@ that PASS, else AFTER it, never BESIDE any run of that fixture in any region
 (`ship.md` §9), the merge waiting on the probe's RED (#5827) —
 revert the fix, rebuild, run, confirm the arm goes RED
 **at YOUR assertion — the probe's report QUOTES the line that fired**
-(#6652). A red
+(#6652); a red at ANOTHER of the arm's assertions means the claim was wrong:
+rewrite PR body, changelog and messages to what fired (#8198). A red
 ELSEWHERE proves nothing: at the CREATE, a refusal of the shape under test
 means it is unreachable, so redo `triage.md`'s CFn premise (#5204), while a
 feature hitting an UNRELATED pre-fix limitation is dropped or worked around in
@@ -175,7 +168,7 @@ fix round. For §8-c's hook / CI
 BEFORE tree, replace `src/` with the changed command's own paths. A file NEW in
 the PR stays, unimported by pre-fix code; one the fix DELETED or moved is
 restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
-name: scan the account by stack prefix and resource family too. Probe each HALF
+name: scan the account by stack prefix and type too. Probe each HALF
 of a multi-part fix separately (per-resource checks collect FAILs and exit
 after the last, #6169; a DEPLOY failure stops the run: drop that phase to prove
 the next; where the kept half WAITS for the dropped call's effect, the RED is
@@ -193,7 +186,7 @@ test. More vacuity shapes:
   could only pass AFTER it, guarded against vacuity — a `NOTE` naming your
   issue is that slot: make it a `FAIL` before the run (#4548).
 - **When a fix REMOVES a behaviour, an assertion that it HAPPENS goes
-  over-determined, not red.**
+  over-determined.**
 - **A self-compared baseline, or a 0 count with no prior 1, proves nothing**: change the value out of band first (#5649).
 
 ### 8-e. Watching runs and pollers
@@ -201,8 +194,8 @@ test. More vacuity shapes:
 **Never leave a real-AWS run unwatched**: `/run-integ` step 5's watchdog. **ANCHOR the
 predicate a poller waits on**: a line written only at the END
 (`grep -q "^suite_rc="` — unanchored, `test_rc=` matches `typecheck_test_rc=`)
-plus `kill -0 <YOUR run's PID>`, never `pgrep -f <name>`, which also matches
-any poller or peer run whose command line carries it; over a state prefix, read
+plus `kill -0 <YOUR run's PID>`, never `pgrep -f <name>` (it matches pollers
+and peers too); over a state prefix, read
 only `state.json` / `lock.json` (`deployments/` is always there). "Completed,
 exit 0" is the rc of what you BACKGROUNDED, so run the long job as that call's
 SOLE command.
@@ -216,9 +209,8 @@ aws s3api head-bucket --bucket "cdk-hnb659fds-assets-<acct>-<region>"   # bootst
 aws s3 ls "s3://cdkd-state-<acct>/cdkd-bootstrap/"                      # cdkd regions
 ```
 
-**Docker is an environment blocker: prefer a fixture reaching the same code
-without it.** Where docker is required (any `local-*` fixture),
-verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
+**Docker is an environment blocker: prefer a fixture reaching the code
+without it**; where one needs it (any `local-*`), verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 `[verify] SKIP` exits 0 and is NOT a pass.
 
 ### 8-g. Prose claims are verified to the bar code is
@@ -236,19 +228,18 @@ verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 - **Fix what a reviewer DEMONSTRATES, nits included** — "pre-existing" or "not
   a regression" is no decline in a file the PR holds (#3640;
   `filing.md`'s scope tripwire still applies); WITHDRAW an addition whose part
-  draws new findings, of any severity, three rounds running (#7392). A right
+  draws new findings, of any severity, three rounds running (#7392) or more in
+ONE round than it closed: cut it, record the residue (#8206). A right
   finding can carry a wrong FIX: check the
   PREMISE (the live `gh pr view --json body`, #6198), and record a
   decline in the PR body.
 
 ### 8-i. Fresh deploys, and who verifies what
 
-**A fresh deploy is a fresh FIXTURE**: `/new-integ` scaffolds one, `/run-integ`
-deploys and tears it down. **UNIQUE stack names only**:
-the account may hold the maintainer's production
-stacks. After teardown, sweep for orphans it cannot reach (`/aws/lambda/*` log
-groups, RETAIN resources, Secrets in recovery, KMS keys pending deletion), then
-run AGENTS.md's leftover check, which the `deployments/` store survives. A
+**A fresh deploy is a fresh FIXTURE** (`/new-integ`, then `/run-integ`), its
+stack names UNIQUE: the account may hold production stacks. After teardown, sweep for orphans it cannot reach (`/aws/lambda/*` log
+groups, RETAIN resources, Secrets in recovery, KMS keys pending deletion),
+then AGENTS.md's leftover check, which the `deployments/` store survives. A
 leftover a delete could not remove (a `DELETE_FAILED` stack, an in-use ENI) is
 a cdkd-bug candidate before it is cleanup: A/B it first (#7934).
 
@@ -270,8 +261,12 @@ it fire on the rollback replay, whose diff runs BACKWARD?" —
 (an unfiled deferral, an untested case) goes to the reviewer as a claim to break, #6133; a HAND replacement rule on a newly wired schema-mutable property
 adds "does a record LACKING the key replace?" — #5572's guard covers schema
 create-only drops only, #5730), to read by explicit sha after
-`git fetch origin +refs/pull/<N>/head:refs/review/pr-<N>`: `FETCH_HEAD` is
-shared across worktrees, `fetch.prune` DELETES a ref fetched from the short
-`pull/<N>/head`, and without `+` a force-push is rejected. A later fix round goes with the delta to the reviewer whose finding it fixes —
+`git fetch origin +refs/pull/<N>/head:refs/review/pr-<N>` (`FETCH_HEAD` is
+shared across worktrees; `fetch.prune` deletes a short `pull/<N>/head` ref). A later fix round goes with the delta to the reviewer whose finding it fixes —
 a security finding's fix to the SECURITY reviewer (#5890). **The reviewer set is
 `/review-pr`'s**, which sizes `src/**` only: count the FIXTURE into it too.
+Add ONE cross-provider reviewer, same brief (it caught must-fixes Opus missed,
+#8204, #8206): `perl -e 'alarm 1500; exec @ARGV' codex exec -s
+read-only -m gpt-6.3-astra -c model_reasoning_effort=high -o <existing
+dir>/codex.md "<brief>" </dev/null` — without `</dev/null` it waits on stdin
+forever when backgrounded (6 h, #8204).

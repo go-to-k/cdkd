@@ -7,7 +7,7 @@ stay with the parent, so a lane stops at its push.
 
 ### 5-a. The tree
 
-Never edit in the main checkout (shared by parallel agents). Per lane:
+Never edit in the main checkout. Per lane:
 
 ```bash
 # MAIN-CHECKOUT only; an IN-PLACE lane in the launch tree skips these two lines,
@@ -31,8 +31,7 @@ git log --oneline -3
 cat "$(git rev-parse --git-dir)/session-owner" 2>/dev/null   # owner sentinel
 ```
 
-An issue-thread claim naming this branch marks a live lane's tree: instruct,
-never edit.
+A claim naming this branch marks a live lane's tree: instruct, never edit.
 
 **Take a fresh branch here — ALWAYS, and WITHOUT leaving the tree.** The branch
 this tree arrived on is the OUTER TOOL's: committing onto it would DELETE that
@@ -43,12 +42,11 @@ git status --porcelain   # empty FIRST: `git switch` carries changes over
 git fetch origin && git switch -c <branch> origin/main
 ```
 
-**A STACKED lane** (needing an unmerged lane's branch) branches off that branch;
+**A STACKED lane** (on an unmerged lane's branch) branches off that branch;
 its claim names the base branch and sha. No PR until the base merges, then
 `git rebase --onto origin/main <recorded base sha>`: the squash-merge rewrote
-the base, and a plain rebase replays it. Take that sha from the claim (the
-merged base branch is auto-deleted, so `origin/<base>` is gone) and assert it
-first: `[ -n "$OLD" ] && git merge-base --is-ancestor "$OLD" HEAD` — an empty
+the base, and a plain rebase replays it. Take that sha from the claim (`origin/<base>`
+is auto-deleted) and assert it first: `[ -n "$OLD" ] && git merge-base --is-ancestor "$OLD" HEAD` — an empty
 `$OLD` drops every commit of the branch.
 
 ### 5-b. Sweep the class, not the instance
@@ -99,12 +97,12 @@ done                                                               # RIGHT
 
 ### 5-c. The fix itself
 
-Fix in the lane's tree, matching the existing pattern; AGENTS.md owns the
-mechanics. Make the unit test **fail without the fix and pass with it**. An
+Fix in the lane's tree, matching the existing pattern (mechanics: AGENTS.md). Make the unit test **fail without the fix and pass with it**. An
 integ-found regression is bisected on that test (`git bisect run`), not on
 AWS (#7230). A hook's harness is `.claude/hooks/<name>.test.sh`, run by
 `run-tests.sh` from BESIDE its subject. A src file near `src-file-size-cap.test.ts`'s 1000
-lines gets a sibling module BEFORE you grow it (#6255).
+lines gets a sibling module BEFORE you grow it (#6255); a lane queued behind a
+peer's split builds its module and tests meanwhile (#8175 behind #8204).
 
 **Classify the bug before closing the design.** A value or shape mismatch
 gets the unit test alone. A BEHAVIORAL one — ordering, timing, a crash or
@@ -123,7 +121,7 @@ when the model changed, and the fix's mutation failing both the property test
 and MBT.
 
 **A fix to a value cdkd CAPTURES into state** (a drift baseline, a recorded
-attribute) also heals, or compares around, the records written before it, in
+attribute) also heals, or compares around, records written before it, in
 the SAME issue: old state keeps the bad value, and a no-change deploy re-reads
 nothing (#5737 needed #5749).
 
@@ -178,8 +176,8 @@ the probe lane or the parent breaks them.
 
 ### 5-f'. Scanner/fence calibration (when the fix ships a repo-wide check)
 
-**Calibrate against the PRE-FIX tree, not the issue's wording** — run the
-candidate over the still-broken tree, read every hit, tighten until all are
+**Calibrate against the PRE-FIX tree, not the issue's wording** — run it
+over the still-broken tree, read every hit, tighten until all are
 genuine. Then probe the real tree, spelling the injected defect the way its
 SOURCE would. A fence reading another tool's CONFIG parses it with a real
 parser and fails CLOSED on anything unmodelled.
@@ -200,9 +198,10 @@ parser and fails CLOSED on anything unmodelled.
 
 You may fan out **one subagent per lane** (disjoint files): give each its
 tree, allowed files, "do NOT touch other lanes' files; STOP and report
-if the fix needs a forbidden one or meets a design branch (options plus what
+if the fix needs a forbidden one or hits a design branch (options plus what
 CFn does, never a lenient pick of its own; #5109)", any premise you
-did not measure as a hypothesis for it to measure, never as fact (#5664) — an
+did not measure as a hypothesis for it to measure, never as fact (#5664; one it
+refutes is corrected on the issue before the PR closes it, #8175) — an
 AWS precondition (call ORDER, a value AWS may refuse, which list or key a
 response puts an item under — #7937's arm failed live on one) too: probe it on ONE
 throwaway resource before a mock or fixture arm encodes it, and SHIP the probed
@@ -210,16 +209,15 @@ literals verbatim — a probe proves only the values it SENT (#5830), so a patte
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
-SHAPE — the FINAL report IS the deliverable, sent ONCE** (#7683 batch 8), since a lane's tool output
+SHAPE — the FINAL report IS the deliverable, sent ONCE** (#7683 batch 8), as a lane's tool output
 never reaches you; it names each fix's WRITTEN integ arm (fixture, commit) or
 the empty `verify.md` §8-c grep ruling one out, and its §5-c class, a
 BEHAVIORAL one with its `specs/tla/` config pair (#7624). **Name the parent's `SendMessage` address, `main`**, and say a
 mid-task report ends NOTHING: the lane goes on unless the parent SAYS stop.
-Never wait on quiet lanes: list the agents; send "REPORT ONLY" to any
+Never wait on quiet lanes: send "REPORT ONLY" to any
 `completed`, or running with a frozen tool count and its PR green (#5593); ask
 any lane silent past 30 min what is pending plus an ETA, saying "reply, then
-continue — this is not a handback" (#6282), and relay it to the user
-unasked. Check the PR and tree before believing a completion —
+continue — this is not a handback" (#6282), and relay it to the user. Check the PR and tree before believing a completion;
 a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
 completion still waiting on a reply you already sent crossed it: resend the
@@ -235,7 +233,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   prompt; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
   Remote `rx --vitest` runs the FULL suite (capped) whatever files follow:
-  named files go `rx -- vp test run <files>` (#6928). **ONE rx per lane at a
+  named files go `rx -- vp test run <files>` (#6928), as must any run over 20
+  files (#8176's lane ran 84 locally). **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
@@ -253,29 +252,27 @@ A subagent's Bash bypasses the PreToolUse hooks.
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
-  via `run_in_background` with a log redirect and wake on ITS exit — never a
-  per-line watcher (`tail -F`, a line-emitting `Monitor`).
+  with a log redirect and wake on ITS exit, never a per-line watcher (`tail -F`, a line-emitting `Monitor`).
   A turn ended with nothing in the background is final, so a lane's last
   message is its push or a blocker, never "waiting", and leaves nothing
   there, CI watchers included: the parent's integ takes that tree (#5114).
-- **Every ad hoc `aws` call, a throwaway probe included, carries
+- **Every ad hoc `aws` call, probes included, carries
   `AWS_CLI_AUTO_PROMPT=off AWS_PAGER=`**: the profile's auto-prompt hangs on a
   rejected command, and `/run-integ` sets them on `verify.sh` alone. Make
-  no account-level change, nor an out-of-stack one beyond the lane's own
-  throwaway probe, not even as a CLEANUP workaround: if one seems needed, STOP
-  and report (#6628). Measuring a region-level SETTING: use a region at
+  no account-level or out-of-stack change beyond the lane's own throwaway
+  probe, cleanup included: if one seems needed, STOP and report (#6628). Measuring a region-level SETTING: use a region at
   defaults, save its FULL read to a file, restore from it — a CC delete
   writes the handler's default, not the prior state (#8105).
 - Never force-push over a commit you did not author: `git fetch`, inspect, and
   STOP on work that is not yours. **Never a bare `git stash` / `pop`**: the
-  stack is shared by every worktree and session, so a `pop` applies a PEER's
+  stack is shared across sessions, so a `pop` applies a PEER's
   entry (#7538); restore by a byte-exact `cp` copy (§5-e). gotchas.md's
   labeled, path-scoped push is the one exception.
 - **A reviewer's mutation probe never touches the lane tree**.
   Commit the lane before dispatching any and name the sha in each prompt: it
   probes an extract in its own scratch dir (`.claude/agents/pr-code-reviewer.md`
-  holds the recipe). Leave the tree alone until the round ends: a dirty tree in
-  a reviewer's END `git status --porcelain` line stops it.
+  holds the recipe). Leave the tree alone until the round ends: a dirty END
+  `git status --porcelain` stops a reviewer.
 - Give each agent a unique scratch dir IN ITS PROMPT, one per AGENT, the
   parent's reviewers too (`$SCRATCHPAD/lane<issue><slice>-<role>/`): same-named
   files overwrite (#5268), helper scripts too (#7538).
