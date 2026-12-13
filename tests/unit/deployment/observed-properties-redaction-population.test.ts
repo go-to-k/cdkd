@@ -276,13 +276,15 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       '(go-to-k/cdkd#6958), as the reverse replacement does.',
   },
   'src/deployment/rollback-executor/replay-observed-refresh.ts': {
-    sites: 2,
+    sites: 3,
     why:
       '`withRefreshedObservedBaseline` (go-to-k/cdkd#6526), two `:`-form sites: the ' +
       "rollback revert's readback handed to `scrubResourceRecord` as its input, and " +
       'the record taking the bag that call returned. Nothing reaches the record ' +
       'unscrubbed; the redaction is `tests/unit/deployment/' +
-      "rollback-revert-observed-refresh-6526.test.ts`'s to pin.",
+      "rollback-revert-observed-refresh-6526.test.ts`'s to pin. The third is NOT a " +
+      'write: `withoutReplacedBaseline` (go-to-k/cdkd#8255) STRIPS the old ' +
+      "resource's bag off a record a replacing revert left unread.",
   },
   'src/deployment/rollback-executor/revision-readers.ts': {
     sites: 2,
@@ -414,7 +416,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(30);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(31);
     expect(Object.keys(EXPECTED)).toHaveLength(21);
   });
 

@@ -90,12 +90,12 @@ export interface ObservedBaselineRefresh {
  * `cdkd deploy --no-capture-observed-state` skips it, as it skips the deploy's
  * own capture (`capture: false`).
  *
- * Every case it cannot answer SAFELY keeps the record's existing baseline,
- * which is exactly the pre-#6526 behavior: at worst the drift entry this
- * exists to remove, never a disclosure and never a lost baseline. Dropping the
- * field instead would be wrong, since an absent `observedProperties` is
- * OVERLOADED (also a refused import baseline, which a deploy-start refresh
- * must not refill). Those cases:
+ * Every case it cannot answer SAFELY keeps the record's existing baseline
+ * (pre-#6526), never a disclosure; dropping it would be wrong, as an absent
+ * `observedProperties` is OVERLOADED (also a refused import baseline a
+ * deploy-start refresh must not refill). The exception is a replacing revert
+ * (#8255, `withoutReplacedBaseline`): that baseline is the old resource's,
+ * and the record is not refused, so the refresh reads the new one. Cases:
  *
  * - no baseline to refresh (unless `recreated`), or a refused one
  *   (`observedBaselineRefused`), which a re-create keeps refused too;
@@ -158,7 +158,7 @@ export async function withRefreshedObservedBaseline(
     );
   } catch (err) {
     refresh.logger.debug(
-      safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
+      safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true || isReplacedByRevert(record) ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
     );
     return unread(record, refresh);
   }
@@ -204,9 +204,9 @@ export async function withRefreshedObservedBaseline(
 }
 
 /**
- * go-to-k/cdkd#7602: `record` when no readback is taken. The kept baseline
- * does not show a key the reverted deploy set and AWS kept, so its position
- * is named all the same, for the next writer that reads the resource back.
+ * go-to-k/cdkd#7602: `record` when no readback is taken (a replacing revert's
+ * without the old baseline, #8255). A kept baseline does not show a key the
+ * reverted deploy set and AWS kept, so its position is named all the same.
  */
 function unread(record: ResourceState, refresh: ObservedBaselineRefresh): ResourceState {
   if (refresh.recreated === true) return record;
