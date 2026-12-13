@@ -182,14 +182,15 @@ export function classifyCcRemovals(
   // (the restored record declares it with a value the forward record lacked)
   // is no removal AWS keeps, as the plan check judges it forward; keeping it
   // would send both definitions (`Body` and `BodyS3Location`).
+  const restoredDeclares = (key: string): boolean =>
+    restored?.[key] !== undefined && restored[key] !== null;
   const superseded = (property: string): boolean =>
     supersedingAlternative(
       resourceType,
       property,
       (sibling) =>
-        restored?.[sibling] !== undefined &&
-        restored[sibling] !== null &&
-        !isDeepStrictEqual(restored[sibling], removedFrom[sibling])
+        restoredDeclares(sibling) && !isDeepStrictEqual(restored?.[sibling], removedFrom[sibling]),
+      restoredDeclares
     ) !== undefined;
   // go-to-k/cdkd#8100: a required property the top-level pre-flight decides
   // is no row of the table (its `requiredProperty` rows were folded into the

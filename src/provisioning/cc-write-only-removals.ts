@@ -279,13 +279,36 @@ function siblingDeclared(sibling: string, change: ResourceChange, record: Resour
  * Whether this update sends a new value for the top-level `sibling`: its diff
  * row declares one, and so does the change's resolved desired bag when the
  * diff carries it (go-to-k/cdkd#8196). An unchanged sibling sends nothing a
- * handler can act on, so it supersedes no removal.
+ * handler can act on, so it supersedes no removal; nor does one whose whole
+ * value is an intrinsic that may resolve to `AWS::NoValue` at deploy time
+ * (an `Fn::If`, an `Fn::FindInMap` with a `DefaultValue`, the plan's diff
+ * leaving both unresolved), which may send nothing after all.
  */
 function siblingSent(sibling: string, change: ResourceChange): boolean {
   const pc = change.propertyChanges?.find((row) => row.path === sibling);
-  if (pc === undefined || pc.newValue === undefined || pc.newValue === null) return false;
+  if (pc === undefined || mayVanish(pc.newValue)) return false;
   const desired = change.desiredProperties;
-  return desired === undefined || (desired[sibling] !== undefined && desired[sibling] !== null);
+  return desired === undefined || !mayVanish(desired[sibling]);
+}
+
+/** Absent, null, or an intrinsic that may resolve to `AWS::NoValue`. */
+function mayVanish(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1) return false;
+  const [key] = keys;
+  const inner = (value as Record<string, unknown>)[key!];
+  return key === 'Fn::If' || key === 'Fn::FindInMap' || (key === 'Ref' && inner === 'AWS::NoValue');
+}
+
+/** Whether the change's resolved desired bag (else its diff rows) declares `key`. */
+function keyDeclared(key: string, change: ResourceChange, record: ResourceState): boolean {
+  const desired = change.desiredProperties;
+  if (desired !== undefined) return desired[key] !== undefined && desired[key] !== null;
+  const pc = change.propertyChanges?.find((row) => row.path === key);
+  const value = pc !== undefined ? pc.newValue : record.properties?.[key];
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -381,7 +404,10 @@ export function findCcWriteOnlyRemovalRefusals(input: {
       if (nothingRecorded(record.properties?.[pc.path])) continue;
       // go-to-k/cdkd#8196: a declared alternative carries the new definition.
       const sent = (sibling: string): boolean => siblingSent(sibling, change);
-      if (supersedingAlternative(change.resourceType, pc.path, sent) !== undefined) continue;
+      const declared = (key: string): boolean => keyDeclared(key, change, record);
+      if (supersedingAlternative(change.resourceType, pc.path, sent, declared) !== undefined) {
+        continue;
+      }
       const decision = decideCcWriteOnlyRemoval(
         change.resourceType,
         pc.path,

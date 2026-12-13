@@ -285,13 +285,22 @@ describe('every alternative pair through the finder (#8196)', () => {
     expect(pairs.length).toBeGreaterThanOrEqual(40);
   });
 
+  /**
+   * The pairs a third, read-back member blocks: a Step Functions state
+   * machine's `DefinitionString`, which no patch drops. Written out, not
+   * derived, so the walk does not restate the rule it checks.
+   */
+  const READ_BACK_BLOCKED = new Set([
+    'AWS::StepFunctions::StateMachine -Definition +DefinitionS3Location',
+    'AWS::StepFunctions::StateMachine -DefinitionS3Location +Definition',
+  ]);
+
   it('lets a pair through exactly when the sibling is sent and no other member is read back', () => {
     const wrong: string[] = [];
     let superseded = 0;
     for (const [type, removed, sent, group] of pairs) {
       const bare = refused(type, removed);
-      const others = group.filter((m) => m !== removed && m !== sent);
-      const expected = others.every((m) => writeOnlyTop(type).has(m)) ? false : bare;
+      const expected = READ_BACK_BLOCKED.has(`${type} -${removed} +${sent}`) ? bare : false;
       if (!expected && bare) superseded++;
       if (refused(type, removed, sent) !== expected) wrong.push(`${type} -${removed} +${sent}`);
       // A sibling the resolved desired bag lacks (a condition-collapsed value) supersedes nothing.
@@ -311,6 +320,82 @@ describe('every alternative pair through the finder (#8196)', () => {
     expect(refused(API, 'Body', 'Description')).toBe(true);
     // The removed property never supersedes itself.
     expect(supersedingAlternative(API, 'Body', () => true)).toBe('BodyS3Location');
+  });
+
+  it.each([
+    ['an Fn::If', { 'Fn::If': ['C', LOCATION, { Ref: 'AWS::NoValue' }] }],
+    ['an Fn::FindInMap', { 'Fn::FindInMap': ['M', 'k', 'v', { DefaultValue: { Ref: 'AWS::NoValue' } }] }],
+    ['a Ref to AWS::NoValue', { Ref: 'AWS::NoValue' }],
+  ])('supersedes nothing with %s sibling, which may resolve to no value', (_label, value) => {
+    const change = (desired: unknown): ResourceChange => ({
+      logicalId: 'R',
+      resourceType: API,
+      changeType: 'UPDATE',
+      desiredProperties: { BodyS3Location: desired },
+      propertyChanges: [
+        { path: 'Body', oldValue: BODY, newValue: undefined, requiresReplacement: false },
+        { path: 'BodyS3Location', oldValue: undefined, newValue: desired, requiresReplacement: false },
+      ],
+    });
+    const find = (desired: unknown) =>
+      findCcWriteOnlyRemovalRefusals({
+        changes: new Map([['R', change(desired)]]),
+        stateResources: { R: record({ Body: BODY }) },
+        routesToCloudControl: () => true,
+      }).map((row) => row.property);
+    expect(find(value)).toEqual(['Body']);
+    // A plain intrinsic (a parameter's Ref inside) always resolves: it supersedes.
+    expect(find({ Bucket: { Ref: 'P' }, Key: 'k' })).toEqual([]);
+  });
+
+  it('lets a Bedrock flow switch DefinitionString -> DefinitionS3Location through: the patch drops the read-back Definition', () => {
+    const flow = 'AWS::Bedrock::Flow';
+    expect(refused(flow, 'DefinitionString')).toBe(true);
+    expect(refused(flow, 'DefinitionString', 'DefinitionS3Location')).toBe(false);
+    // Declaring Definition too keeps it in the model beside the sibling: refused.
+    const declared = (k: string) => k === 'DefinitionS3Location' || k === 'Definition';
+    expect(
+      supersedingAlternative(flow, 'DefinitionString', (k) => k === 'DefinitionS3Location', declared)
+    ).toBeUndefined();
+  });
+
+  it('applies to a read-back-omitted removal (#8171) on the plan and on the revert alike', () => {
+    const sfn = 'AWS::StepFunctions::StateMachine';
+    const proven = {
+      resourceType: sfn,
+      physicalId: 'arn',
+      provisionedBy: 'cc-api',
+      properties: { DefinitionString: 'x' },
+      ccReadModelOmittedKeys: ['DefinitionString'],
+    } as unknown as ResourceState;
+    const plan = (sent?: string) =>
+      findCcWriteOnlyRemovalRefusals({
+        changes: new Map([
+          [
+            'R',
+            {
+              logicalId: 'R',
+              resourceType: sfn,
+              changeType: 'UPDATE',
+              propertyChanges: [
+                { path: 'DefinitionString', oldValue: 'x', newValue: undefined, requiresReplacement: false },
+                ...(sent === undefined
+                  ? []
+                  : [{ path: sent, oldValue: undefined, newValue: { s: 1 }, requiresReplacement: false }]),
+              ],
+            } as ResourceChange,
+          ],
+        ]),
+        stateResources: { R: proven },
+        routesToCloudControl: () => true,
+      }).map((row) => row.property);
+    expect(plan()).toEqual(['DefinitionString']);
+    expect(plan('Definition')).toEqual([]);
+    const revert = (restored: Record<string, unknown>) =>
+      classifyCcRemovals(sfn, restored, { DefinitionString: 'x' }, undefined, [], true, proven)
+        .readbackOmitted;
+    expect(revert({})).toEqual(['DefinitionString']);
+    expect(revert({ Definition: { s: 1 } })).toEqual([]);
   });
 
   it('keeps a group with a read-back member superseded only by that member', () => {
