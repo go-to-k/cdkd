@@ -58,7 +58,8 @@ export interface CcUpdateMeasurement {
   /**
    * A `no-mutable-property` row whose schema has no update handler, so a
    * property the schema leaves mutable still replaces (go-to-k/cdkd#8241: the
-   * registry captures hold no handlers, so the check cannot read this).
+   * registry captures hold no handlers, so the check cannot read this; it
+   * silences the schema cross-check, so a reviewer confirms the claim).
    */
   readonly noUpdateHandler?: true;
   /** The issue the measurement or fix belongs to. */
@@ -1838,13 +1839,6 @@ export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
   // #7213: needs a second AWS account.
   'AWS::ServiceCatalog::PortfolioShare',
 ];
-
-/**
- * The most lines `scripts/cc-update-unmeasured-baseline.txt` may hold
- * (go-to-k/cdkd#8241). It only goes down: lower it when lines are dropped,
- * never raise it.
- */
-export const CC_UPDATE_UNMEASURED_BASELINE_CEILING = 1273;
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
 export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 5;

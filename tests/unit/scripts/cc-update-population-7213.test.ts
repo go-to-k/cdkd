@@ -16,6 +16,7 @@ import {
   POPULATION_FLOORS,
   buildReport,
   findPopulationProblems,
+  nextBaselineCeiling,
   reconcileUnmeasuredBaseline,
   type PopulationInput,
 } from '../../../scripts/gen-cc-update-measurements.ts';
@@ -143,10 +144,11 @@ describe('the Cloud Control-routed population (go-to-k/cdkd#8241)', () => {
   });
 
   it('round-trips the baseline file and refuses a line that is not a type', () => {
-    const text = renderUnmeasuredBaseline(['AWS::B::T', 'AWS::A::T', 'AWS::A::T']);
+    const text = renderUnmeasuredBaseline(['AWS::B::T', 'AWS::A::T', 'AWS::A::T'], 2);
     expect(text.startsWith('# GENERATED')).toBe(true);
-    expect(parseUnmeasuredBaseline(text)).toEqual(['AWS::A::T', 'AWS::B::T']);
-    expect(() => parseUnmeasuredBaseline('AWS::A::T\nnot a type\n')).toThrow(/line 2/);
+    expect(parseUnmeasuredBaseline(text)).toEqual({ ceiling: 2, types: ['AWS::A::T', 'AWS::B::T'] });
+    expect(() => parseUnmeasuredBaseline('# Ceiling: 2\nAWS::A::T\nnot a type\n')).toThrow(/line 3/);
+    expect(() => parseUnmeasuredBaseline('AWS::A::T\n')).toThrow(/no `# Ceiling: N` line/);
   });
 });
 
@@ -172,7 +174,6 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
     population,
     noSdkProvider: new Set(population),
     schemaNoMutable: DERIVED,
-    captured: new Set(population),
     rows,
     frozen: [measuredPart[0]!],
     ceiling: 1,
@@ -255,27 +256,34 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
     expect(findPopulationProblems({ ...base, rows: withRow, baseline: [] })).toEqual([
       expect.stringContaining(`${T1}: routed through Cloud Control, but not measured`),
     ]);
-    // ...and it does not make the type's baseline line stale.
+    // ...and it does not make the type's baseline line stale, nor count in the report.
     expect(findPopulationProblems({ ...base, rows: withRow })).toEqual([]);
+    expect(buildReport(withRow, population).population.measured).toBe(rows.length);
   });
 
-  it('fails a no-mutable-property row whose captured schema now has a mutable property', () => {
+  it('fails a no-mutable-property row its schema does not back (a mutable property, or no capture)', () => {
     const T2 = measuredPart[2]!;
     const noMut = (extra: Partial<CcUpdateMeasurement>): CcUpdateMeasurement[] => [
       ...rows.filter((r) => r.type !== T2),
       { ...row(T2), result: 'no-mutable-property', ...extra },
     ];
     expect(findPopulationProblems({ ...base, rows: noMut({}) })).toEqual([
-      expect.stringContaining(`${T2}: recorded 'no-mutable-property', but its schema now has`),
+      expect.stringContaining(`${T2}: recorded 'no-mutable-property', but its schema`),
     ]);
     expect(findPopulationProblems({ ...base, rows: noMut({ noUpdateHandler: true }) })).toEqual([]);
-    const captured = new Set(population.filter((t) => t !== T2));
-    expect(findPopulationProblems({ ...base, rows: noMut({}), captured })).toEqual([]);
+    // A row the schema backs passes.
+    expect(findPopulationProblems({ ...base, schemaNoMutable: [...DERIVED, T2], rows: noMut({}) })).toEqual([]);
+  });
+
+  it('lowers the ceiling with every dropped line and never raises it', () => {
+    expect(nextBaselineCeiling(1273, 1270)).toBe(1270);
+    // A hand-added line: the writer keeps the ceiling, so the check fails.
+    expect(nextBaselineCeiling(1273, 1274)).toBe(1273);
   });
 
   it('fails a baseline above its ceiling, but not one a refresh shrank below it', () => {
     expect(findPopulationProblems({ ...base, baselineCeiling: 0 })).toEqual([
-      expect.stringContaining('above CC_UPDATE_UNMEASURED_BASELINE_CEILING 0'),
+      expect.stringContaining('above its ceiling 0'),
     ]);
     expect(findPopulationProblems({ ...base, baselineCeiling: 2 })).toEqual([]);
   });

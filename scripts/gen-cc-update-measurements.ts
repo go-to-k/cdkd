@@ -44,7 +44,6 @@ import {
   CC_UPDATE_MEASUREMENTS,
   CC_UPDATE_NOT_YET_MEASURED,
   CC_UPDATE_NOT_YET_MEASURED_CEILING,
-  CC_UPDATE_UNMEASURED_BASELINE_CEILING,
   type CcUpdateFix,
   type CcUpdateMeasurement,
 } from './cc-update-measurements.ts';
@@ -97,13 +96,11 @@ export interface PopulationInput {
   readonly noSdkProvider: ReadonlySet<string>;
   /** Population types whose schema leaves nothing but `Tags` to update. */
   readonly schemaNoMutable: readonly string[];
-  /** Population types the registry captures hold (a schema to read at all). */
-  readonly captured: ReadonlySet<string>;
   readonly rows: readonly CcUpdateMeasurement[];
   /** `CC_UPDATE_NOT_YET_MEASURED`: attempted, blocked, each with its reason. */
   readonly frozen: readonly string[];
   readonly ceiling: number;
-  /** `CC_UPDATE_UNMEASURED_BASELINE_CEILING`: the line count the baseline must have. */
+  /** The baseline file's `# Ceiling: N`: the most lines it may hold. */
   readonly baselineCeiling: number;
   /** The committed `scripts/cc-update-unmeasured-baseline.txt` types. */
   readonly baseline: readonly string[];
@@ -131,6 +128,11 @@ export function reconcileUnmeasuredBaseline(
     seen.add(type);
   }
   return { kept: kept.sort(), stale };
+}
+
+/** The ceiling the writer records: only down, a dropped line lowering it with it. */
+export function nextBaselineCeiling(ceiling: number, kept: number): number {
+  return Math.min(ceiling, kept);
 }
 
 /** (h): the population against the table, the schema verdicts, the frozen list and the baseline. */
@@ -176,18 +178,18 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       );
     }
   }
-  // The reverse direction: a `no-mutable-property` row on a type whose schema
-  // now has a mutable property is out of date (a spec bump added one), unless
-  // the row records that the schema has no update handler at all.
+  // The reverse direction: a `no-mutable-property` row the schema does not
+  // back (a spec bump added a mutable property, or the capture lost the type)
+  // is out of date, unless the row records that the schema has no update
+  // handler at all.
   for (const row of rows) {
     if (
       row.result === 'no-mutable-property' &&
       row.noUpdateHandler !== true &&
-      input.captured.has(row.type) &&
       !derived.has(row.type)
     ) {
       problems.push(
-        `${row.type}: recorded 'no-mutable-property', but its schema now has a property other than Tags that is neither create-only nor read-only — measure an update of it, or set noUpdateHandler if the schema has no update handler`
+        `${row.type}: recorded 'no-mutable-property', but its schema (or the capture's lack of one) does not show nothing but Tags to update — measure an update, or set noUpdateHandler if the schema has no update handler`
       );
     }
   }
@@ -214,11 +216,11 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       problems.push(`${type}: its schema leaves nothing to update — remove it from CC_UPDATE_NOT_YET_MEASURED and lower the ceiling`);
     }
   }
-  // `<=`, not `===`: the daily coverage refresh drops a line on its own, and
-  // the bot PR stays green; lowering the ceiling then is the next PR's chore.
+  // The writer lowers the ceiling with every line it drops, so a hand-added
+  // line (or one refilling a dropped one's place) always exceeds it.
   if (baseline.length > input.baselineCeiling) {
     problems.push(
-      `scripts/cc-update-unmeasured-baseline.txt has ${baseline.length} lines, above CC_UPDATE_UNMEASURED_BASELINE_CEILING ${input.baselineCeiling} — the baseline only shrinks: measure the type instead, never raise the ceiling`
+      `scripts/cc-update-unmeasured-baseline.txt has ${baseline.length} lines, above its ceiling ${input.baselineCeiling} — the baseline only shrinks: measure the type instead, never raise the ceiling`
     );
   }
   if (frozenSet.size !== frozen.length) problems.push('CC_UPDATE_NOT_YET_MEASURED: duplicate entry');
@@ -450,7 +452,9 @@ export function buildReport(
   const sorted = [...rows].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
   const summary = { types: sorted.length } as Record<CcUpdateMeasurement['result'] | 'types', number>;
   for (const result of RESULTS) summary[result] = sorted.filter((r) => r.result === result).length;
-  const measuredTypes = new Set(sorted.map((r) => r.type));
+  const measuredTypes = new Set(
+    sorted.filter((r) => r.result !== 'not-measured').map((r) => r.type)
+  );
   return {
     summary,
     rows: sorted,
@@ -552,8 +556,8 @@ interface PopulationRead {
   population: string[];
   noSdkProvider: Set<string>;
   schemaNoMutable: string[];
-  captured: Set<string>;
   baseline: string[];
+  baselineCeiling: number;
   unparsedL1Files: string[];
 }
 
@@ -576,7 +580,6 @@ function readPopulation(): PopulationRead {
     l2Types: l2.types,
     population,
     noSdkProvider: new Set(population.filter((t) => !PROPERTY_COVERAGE_BY_TYPE.has(t))),
-    captured: new Set(population.filter((t) => Object.hasOwn(topLevel, t))),
     schemaNoMutable: schemaNoMutableTypes(
       population,
       topLevel,
@@ -585,7 +588,9 @@ function readPopulation(): PopulationRead {
     ),
     // A missing baseline fails closed (readFileSync throws): rebuilding it
     // from the population would silently re-baseline every unmeasured type.
-    baseline: parseUnmeasuredBaseline(readFileSync(BASELINE_FILE, 'utf-8')),
+    ...(({ types, ceiling }) => ({ baseline: types, baselineCeiling: ceiling }))(
+      parseUnmeasuredBaseline(readFileSync(BASELINE_FILE, 'utf-8'))
+    ),
     unparsedL1Files: l2.unparsedL1Files,
   };
 }
@@ -606,7 +611,7 @@ function main(): void {
   );
   const json = JSON.stringify(report, null, 2) + '\n';
   const md = renderMarkdown(report) + '\n';
-  const baselineText = renderUnmeasuredBaseline(kept);
+  const baselineText = renderUnmeasuredBaseline(kept, nextBaselineCeiling(read.baselineCeiling, kept.length));
   if (process.argv.includes('--check')) {
     const problems = findProblems(
       CC_UPDATE_MEASUREMENTS,
@@ -619,7 +624,6 @@ function main(): void {
         rows: CC_UPDATE_MEASUREMENTS,
         frozen: CC_UPDATE_NOT_YET_MEASURED,
         ceiling: CC_UPDATE_NOT_YET_MEASURED_CEILING,
-        baselineCeiling: CC_UPDATE_UNMEASURED_BASELINE_CEILING,
       })
     );
     for (const [path, want] of [
