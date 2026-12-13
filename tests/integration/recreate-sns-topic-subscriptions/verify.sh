@@ -141,8 +141,9 @@ echo "==> Pre-run cleanup"; cleanup
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
-TOPIC_LOGICAL_ID=$(jq -r '.Resources | to_entries[] | select(.value.Type == "AWS::SNS::Topic") | .key' "${TEMPLATE}" | head -1)
-[ -n "${TOPIC_LOGICAL_ID}" ] || { echo "FAIL: no AWS::SNS::Topic in ${TEMPLATE}" >&2; exit 1; }
+TOPIC_LOGICAL_ID="NamedTopic"
+[ "$(jq -r --arg k "${TOPIC_LOGICAL_ID}" '.Resources[$k].Type // empty' "${TEMPLATE}")" = "AWS::SNS::Topic" ] \
+  || { echo "FAIL: ${TEMPLATE} has no AWS::SNS::Topic named ${TOPIC_LOGICAL_ID}" >&2; exit 1; }
 echo "==> Recreate target: ${TOPIC_LOGICAL_ID}"
 
 echo "==> Phase 1: Deploy (SDK route)"

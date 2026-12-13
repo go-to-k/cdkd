@@ -19,7 +19,10 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { skippedCleanupText, type NameHeldBefore } from '../create-ownership.js';
 import { buildDeliveryStatusAttributeMap, refuseMalformedInlineSubscription } from './shared.js';
-import { unsubscribeTopicSubscriptions } from './unsubscribe-before-delete.js';
+import {
+  declaresArchivePolicy,
+  unsubscribeTopicSubscriptions,
+} from './unsubscribe-before-delete.js';
 
 /**
  * The failure `create()`'s catch throws, shared with `createPreflight` so a
@@ -312,8 +315,11 @@ export async function create(
           )
         );
       } else {
+        // Not swept under an archive policy: DeleteTopic refuses that topic.
         const hasInline =
-          Array.isArray(properties['Subscription']) && properties['Subscription'].length > 0;
+          Array.isArray(properties['Subscription']) &&
+          properties['Subscription'].length > 0 &&
+          !declaresArchivePolicy(properties);
         try {
           // go-to-k/cdkd#8229: an inline subscription this create already made
           // would outlive DeleteTopic, and deliver to the retry's topic.
@@ -344,7 +350,7 @@ export async function create(
             this.logger.debug(maskSecrets(`${cleanupHead}${cleanupFailure.detail}`));
           }
           warn(
-            `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Outside a rollback's re-create, the failed deploy's rollback journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself before the next deploy${hasInline ? `, after unsubscribing each subscription it lists (DeleteTopic leaves them live, go-to-k/cdkd#8229): ${pasteableAwsCommand(maskSecrets)`aws sns list-subscriptions-by-topic --topic-arn ${topicArn}`.render()}, then` : ':'} ${pasteableAwsCommand(maskSecrets)`aws sns delete-topic --topic-arn ${topicArn}`.render()}`
+            `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Outside a rollback's re-create, the failed deploy's rollback journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself before the next deploy${hasInline ? `, after unsubscribing each subscription it lists (DeleteTopic leaves them live, go-to-k/cdkd#8229) with aws sns unsubscribe --subscription-arn <arn>: ${pasteableAwsCommand(maskSecrets)`aws sns list-subscriptions-by-topic --topic-arn ${topicArn}`.render()}, then` : ':'} ${pasteableAwsCommand(maskSecrets)`aws sns delete-topic --topic-arn ${topicArn}`.render()}`
           );
         }
       }

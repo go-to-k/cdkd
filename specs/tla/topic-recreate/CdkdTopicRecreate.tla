@@ -28,9 +28,9 @@
      Sweep        delete.ts:39 (SDK route) and cloud-control/delete.ts:486
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
-                  (unsubscribe-before-delete.ts:130), the listing is read again
-                  (unsubscribe-before-delete.ts:67) and one still listed after
-                  the last pass refuses the delete (unsubscribe-before-delete.ts:71)
+                  (unsubscribe-before-delete.ts:137), the listing is read again
+                  (unsubscribe-before-delete.ts:66) and one still listed after
+                  the last pass refuses the delete (unsubscribe-before-delete.ts:70)
      DeleteTopic  delete.ts:49 / Cloud Control DeleteResource; leaves `live`
      CreateTopic  the re-create under the same name
      ReChild      child-of-recreated-parent.ts:162: a new subscription,

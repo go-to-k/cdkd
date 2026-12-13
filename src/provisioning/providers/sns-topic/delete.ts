@@ -1,7 +1,7 @@
 import type { SNSTopicProvider } from '../sns-topic-provider.js';
 import { DeleteTopicCommand, NotFoundException } from '@aws-sdk/client-sns';
 import { markNotGone } from '../../not-gone.js';
-import { isDeleteStarted, markDeleteStarted } from '../../delete-started.js';
+import { markDeleteStarted } from '../../delete-started.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
@@ -57,7 +57,9 @@ export async function deleteImpl(
     }
     // The topic is no longer as recorded once a subscription went: a
     // replacement must not re-adopt it as intact (go-to-k/cdkd#4946).
-    const started = unsubscribed > 0 || isDeleteStarted(error);
+    // A sweep failing after a removal marked `error` itself, which the
+    // wrap below keeps as its cause (`isDeleteStarted` reads the chain).
+    const started = unsubscribed > 0;
     // The sweep's own refusal is already worded for this topic.
     if (error instanceof ProvisioningError) throw started ? markDeleteStarted(error) : error;
     const cause = error instanceof Error ? error : undefined;

@@ -10,7 +10,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markNotGone } from '../not-gone.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
-import { isDeleteStarted, markDeleteStarted } from '../delete-started.js';
+import { markDeleteStarted } from '../delete-started.js';
 import {
   declaresArchivePolicy,
   sweepIsStrict,
@@ -104,7 +104,8 @@ export async function unsubscribeBeforeCcTopicDelete(
         error instanceof Error ? error : undefined
       )
     );
-    throw isDeleteStarted(error) ? markDeleteStarted(thrown) : thrown;
+    // A sweep that removed a subscription marked `error`: the cause carries it.
+    throw thrown;
   } finally {
     if (client !== ambient) client.destroy();
   }

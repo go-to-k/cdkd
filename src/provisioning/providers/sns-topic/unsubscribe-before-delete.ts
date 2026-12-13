@@ -35,14 +35,13 @@ import type { DeleteContext } from '../../region-check.js';
  * - A pending-confirmation subscription is left: SNS refuses to unsubscribe
  *   it, it delivers nothing, and it expires on its own.
  * - The listing is read again after the unsubscribes, a few times with a short
- *   delay, and anything still listed is unsubscribed again; one still listed
+ *   delay, and anything still listed (one first listed there included: the
+ *   topic's delete would end it too) is unsubscribed again; one still listed
  *   at the end refuses the delete, so a retry sweeps it.
  * - A listing or unsubscribe the caller is not granted (the CloudFormation
  *   handler needs only `sns:DeleteTopic`) warns and lets the delete go ahead
- *   on a destroy or a template removal ({@link sweepIsStrict}), where nothing
- *   re-creates the name; on any other delete (a replacement, a re-create, a
- *   rollback) it refuses, since the old subscription would deliver to the topic
- *   created next.
+ *   on a destroy ({@link sweepIsStrict}); on any other delete it refuses,
+ *   since the old subscription would deliver to the topic created next.
  * - The sweep and the delete are two steps. Any failure after a subscription
  *   was removed is marked `markDeleteStarted`, so a replacement never
  *   re-adopts the stripped topic as intact; every refusal is `markNotGone`.
@@ -77,13 +76,18 @@ export async function unsubscribeTopicSubscriptions(input: {
       }
       if (pass > 0) await sleep(VERIFY_DELAY_MS * pass);
       for (let i = 0; i < todo.length; i += UNSUBSCRIBE_CONCURRENCY) {
-        const outcomes = await Promise.all(
+        // Settled, not `Promise.all`: a failure must not hide a sibling's
+        // removal (the delete-started mark counts it) nor leave it running.
+        const outcomes = await Promise.allSettled(
           todo.slice(i, i + UNSUBSCRIBE_CONCURRENCY).map((arn) => unsubscribeOne(input, arn))
         );
+        let failure: { reason: unknown } | undefined;
         for (const [j, outcome] of outcomes.entries()) {
-          if (outcome === 'removed') removed++;
-          else if (outcome === 'left') leftInPlace.add(todo[i + j]!);
+          if (outcome.status === 'rejected') failure ??= outcome;
+          else if (outcome.value === 'removed') removed++;
+          else if (outcome.value === 'left') leftInPlace.add(todo[i + j]!);
         }
+        if (failure !== undefined) throw failure.reason;
       }
     }
   } catch (error) {
@@ -92,13 +96,16 @@ export async function unsubscribeTopicSubscriptions(input: {
 }
 
 /**
- * A destroy (`stackDestroy`) or a template removal (`deletionPolicy`, set
- * only there and on a destroy) deletes the topic for good, so a sweep the
- * caller is not granted may warn. Every other delete may be followed by a
- * create under the same name.
+ * Only a destroy (`stackDestroy`, set by `cdkd destroy` / `cdkd state
+ * destroy` alone) may let an ungranted sweep warn and go ahead. Every other
+ * delete refuses it: a replacement, a `--recreate-via-*` re-create, the
+ * update-failure fallback and a rollback create the name again at once (and
+ * they carry a `deletionPolicy` too, from `replacementDeleteContext`, so its
+ * presence says nothing), and a template removal can be followed by a deploy
+ * adding the topic back while the old subscriptions are still live.
  */
 export function sweepIsStrict(context: DeleteContext | undefined): boolean {
-  return context?.stackDestroy !== true && context?.deletionPolicy === undefined;
+  return context?.stackDestroy !== true;
 }
 
 /**

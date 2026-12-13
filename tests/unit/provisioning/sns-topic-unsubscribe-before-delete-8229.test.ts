@@ -21,11 +21,12 @@ import {
   UnsubscribeCommand,
 } from '@aws-sdk/client-sns';
 
-const { snsSend, pinnedSend, pinnedRegions, ccSend, ccRegion, ownershipSend, snsRegion, warn } =
+const { snsSend, pinnedSend, pinnedRegions, pinnedDestroyed, ccSend, ccRegion, ownershipSend, snsRegion, warn } =
   vi.hoisted(() => ({
     snsSend: vi.fn(),
     pinnedSend: vi.fn(),
     pinnedRegions: [] as string[],
+    pinnedDestroyed: [] as boolean[],
     ccSend: vi.fn(),
     ccRegion: vi.fn(),
     ownershipSend: vi.fn(),
@@ -45,7 +46,9 @@ vi.mock('@aws-sdk/client-sns', async (importOriginal) => {
     send(command: unknown): Promise<unknown> {
       return pinnedSend(command) as Promise<unknown>;
     }
-    destroy(): void {}
+    destroy(): void {
+      pinnedDestroyed.push(true);
+    }
   }
   return { ...actual, SNSClient: PinnedSNSClient };
 });
@@ -144,6 +147,7 @@ const outcome = (p: Promise<unknown>): Promise<unknown> => p.then(() => 'resolve
 
 beforeEach(() => {
   pinnedRegions.length = 0;
+  pinnedDestroyed.length = 0;
   snsRegion.mockResolvedValue('us-east-1');
   ccRegion.mockResolvedValue('us-east-1');
   ownershipSend.mockImplementation(async (command: { constructor: { name: string } }) => {
@@ -179,7 +183,36 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
 
     await del();
 
+    // The first pass alone reads both pages and removes both.
+    const tokens = snsSend.mock.calls
+      .map((c) => c[0])
+      .filter((c) => c instanceof ListSubscriptionsByTopicCommand)
+      .map((c) => c.input.NextToken);
+    expect(tokens.slice(0, 2)).toEqual([undefined, 'page-2']);
+    expect(sent().slice(0, 4)).toEqual([
+      'ListSubscriptionsByTopicCommand',
+      'ListSubscriptionsByTopicCommand',
+      'UnsubscribeCommand',
+      'UnsubscribeCommand',
+    ]);
     expect(unsubscribed()).toEqual([SUB_A, SUB_B]);
+  });
+
+  it('counts a removal beside a failed unsubscribe in the same batch: delete-started', async () => {
+    const inner = topicSend([SUB_A, SUB_B]);
+    snsSend.mockImplementation(async (command: any) => {
+      if (command instanceof UnsubscribeCommand && command.input.SubscriptionArn === SUB_A) {
+        throw awsError('ThrottledException', 'Rate exceeded', 400);
+      }
+      return inner(command);
+    });
+
+    const error = await outcome(del());
+
+    expect(error).toBeInstanceOf(ProvisioningError);
+    expect(unsubscribed()).toEqual([SUB_A, SUB_B]);
+    expect(isDeleteStarted(error)).toBe(true);
+    expect(sent()).not.toContain('DeleteTopicCommand');
   });
 
   it('sends one listing and the delete when the topic has no subscription', async () => {
@@ -196,6 +229,24 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
     await del(undefined, { ArchivePolicy: { MessageRetentionPeriod: '30' } });
 
     expect(sent()).toEqual(['DeleteTopicCommand']);
+  });
+
+  it.each([['{}'], [{}]])('sweeps a topic whose archive policy is empty (%j)', async (archive) => {
+    wireTopic([SUB_A]);
+
+    await del(undefined, { ArchivePolicy: archive });
+
+    expect(unsubscribed()).toEqual([SUB_A]);
+  });
+
+  it('unsubscribes more subscriptions than one batch holds', async () => {
+    const many = Array.from({ length: 19 }, (_, i) => `${TOPIC}:sub-${i}`);
+    wireTopic(many);
+
+    await del();
+
+    expect([...unsubscribed()].sort()).toEqual([...many].sort());
+    expect(sent().at(-1)).toBe('DeleteTopicCommand');
   });
 
   it('refuses a recorded region the client does not target before any listing', async () => {
@@ -332,7 +383,7 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
       expect(warned()).not.toContain('SecretTopic');
     });
 
-    it('warns with the unsubscribe command and deletes the topic on a template removal', async () => {
+    it('warns with the unsubscribe command and deletes the topic on a destroy', async () => {
       snsSend.mockImplementation(async (command: unknown) => {
         if (command instanceof ListSubscriptionsByTopicCommand) {
           return { Subscriptions: [{ SubscriptionArn: SUB_A }] };
@@ -341,18 +392,22 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
         return {};
       });
 
-      await del({ deletionPolicy: 'Delete' });
+      await del({ ...DESTROY, deletionPolicy: 'Delete' });
 
       expect(sent().at(-1)).toBe('DeleteTopicCommand');
       expect(warned()).toContain(`aws sns unsubscribe --subscription-arn ${SUB_A}`);
     });
 
     it.each([
-      ['listing', 'list'],
-      ['unsubscribe', 'unsubscribe'],
+      ['listing', 'list', {}],
+      ['unsubscribe', 'unsubscribe', {}],
+      // The context every replacement / re-create delete carries
+      // (`replacementDeleteContext`), and a template removal's.
+      ['listing', 'list', { deletionPolicy: 'Delete', maskStackSecretNames: (t: string) => t }],
+      ['unsubscribe', 'unsubscribe', { deletionPolicy: 'Retain' }],
     ])(
-      'refuses a replacement or re-create delete when the %s is denied, before DeleteTopic',
-      async (_label, which) => {
+      'refuses a non-destroy delete when the %s is denied, before DeleteTopic',
+      async (_label, which, context: Record<string, unknown>) => {
         snsSend.mockImplementation(async (command: unknown) => {
           if (command instanceof ListSubscriptionsByTopicCommand) {
             if (which === 'list') throw denied();
@@ -362,7 +417,7 @@ describe('SNSTopicProvider.delete unsubscribes before DeleteTopic (go-to-k/cdkd#
           return {};
         });
 
-        const error = await outcome(del());
+        const error = await outcome(del(context));
 
         expect(error).toBeInstanceOf(ProvisioningError);
         expect(isMarkedNonRetryable(error)).toBe(true);
@@ -440,6 +495,7 @@ describe('the Cloud Control route unsubscribes before DeleteResource (go-to-k/cd
     await ccDelete();
 
     expect(pinnedRegions).toEqual(['us-east-1']);
+    expect(pinnedDestroyed).toEqual([true]);
     expect(unsubscribed(pinnedSend)).toEqual([SUB_A]);
     expect(snsSend).not.toHaveBeenCalled();
     expect(order).toContain('cc:DeleteResourceCommand');
@@ -490,6 +546,42 @@ describe('the Cloud Control route unsubscribes before DeleteResource (go-to-k/cd
     expect(error).toBeInstanceOf(ProvisioningError);
     expect((error as Error).message).toContain('Failed to delete SNS topic Topic');
     expect(isMarkedNotGone(error)).toBe(true);
+    // By its class (go-to-k/cdkd#2319): AWS's text names the caller's role.
+    expect((error as Error).message).not.toContain('role/x');
+    expect(isDeleteStarted(error)).toBe(false);
+  });
+
+  it('marks an unrelated failure beside a removal in the same batch delete-started', async () => {
+    const order = wireCc();
+    const inner = topicSend([SUB_A, SUB_B]);
+    snsSend.mockImplementation(async (command: any) => {
+      if (command instanceof UnsubscribeCommand && command.input.SubscriptionArn === SUB_B) {
+        throw awsError('ThrottledException', 'Rate exceeded', 400);
+      }
+      return inner(command);
+    });
+
+    const error = await outcome(ccDelete());
+
+    expect(error).toBeInstanceOf(ProvisioningError);
+    expect(isDeleteStarted(error)).toBe(true);
+    expect(order).not.toContain('cc:DeleteResourceCommand');
+  });
+
+  it('leaves a topic declaring an archive policy alone on Cloud Control too', async () => {
+    const order = wireCc();
+    wireTopic([SUB_A]);
+
+    await provider().delete(
+      'Topic',
+      TOPIC,
+      'AWS::SNS::Topic',
+      { ArchivePolicy: { MessageRetentionPeriod: '30' } },
+      { expectedRegion: 'us-east-1' }
+    );
+
+    expect(snsSend).not.toHaveBeenCalled();
+    expect(order).toContain('cc:DeleteResourceCommand');
   });
 
   it('marks a DeleteResource failure after an unsubscribe as delete-started', async () => {
@@ -561,6 +653,21 @@ describe('the failed-create cleanup unsubscribes inline subscriptions (go-to-k/c
     expect(sent()).not.toContain('DeleteTopicCommand');
     expect(warned()).toContain('aws sns list-subscriptions-by-topic');
     expect(warned()).toContain('aws sns delete-topic');
+  });
+
+  it('makes no listing call for a topic with an archive policy: DeleteTopic refuses it', async () => {
+    wireCreate();
+
+    await expect(
+      new SNSTopicProvider().create('Topic', 'AWS::SNS::Topic', {
+        TopicName: 'named-topic.fifo',
+        FifoTopic: true,
+        ArchivePolicy: { MessageRetentionPeriod: '30' },
+        Subscription: ENDPOINTS,
+      })
+    ).rejects.toThrow('Endpoint');
+
+    expect(sent()).not.toContain('ListSubscriptionsByTopicCommand');
   });
 
   it('makes no listing call when the template declares no inline subscription', async () => {
