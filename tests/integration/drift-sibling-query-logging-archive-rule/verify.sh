@@ -150,7 +150,7 @@ expect_rules() { # usage: expect_rules <label> <want>
       exit 1
     fi
     [ "${got}" = "$2" ] && break
-    sleep 5
+    [ "${i}" -lt 12 ] && sleep 5
   done
   if [ "${got}" != "$2" ]; then
     echo "FAIL: $1 archive rules: want [$2], got [${got}]" >&2
@@ -172,7 +172,7 @@ expect_configs() { # usage: expect_configs <label> <want count>
       exit 1
     fi
     [ "${got}" = "$2" ] && break
-    sleep 5
+    [ "${i}" -lt 12 ] && sleep 5
   done
   if [ "${got}" != "$2" ]; then
     echo "FAIL: $1 query logging configs: want $2, got ${got}" >&2
