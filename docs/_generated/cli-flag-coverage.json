@@ -696,6 +696,7 @@
         "cc-to-sdk-reroute-common-types-5",
         "cc-to-sdk-reroute-common-types-6",
         "cc-to-sdk-reroute-common-types-8",
+        "cc-write-only-kept-beside",
         "deletion-policy-snapshot",
         "diff-fail-on-destructive",
         "drift-cc-unset-keys",
@@ -1489,7 +1490,8 @@
         "cc-to-sdk-reroute-hosted-zone",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-rest-api",
-        "cc-to-sdk-reroute-vpc-endpoint"
+        "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-write-only-kept-beside"
       ]
     },
     {
@@ -1541,6 +1543,7 @@
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-rest-api",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-write-only-kept-beside",
         "codebuild-project",
         "drift-cc-unset-keys",
         "foreign-holder-creates",
@@ -2966,6 +2969,7 @@
         "cross-backend-same-stack-migration",
         "destroy-interrupt",
         "importvalue-chain",
+        "logs-integration-companions",
         "perf-cross-backend-check",
         "refactor-command",
         "refactor-move",

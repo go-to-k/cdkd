@@ -4,11 +4,17 @@
  * type, each decided.
  *
  * - The population is derived from committed snapshots, never from the
- *   ledger: the tier-2 (Cloud Control) types of
- *   `docs/_generated/provider-coverage.json`, and per type the first segment
- *   of every write-only path of `WRITE_ONLY_PATHS_SNAPSHOT` (the keys
- *   `CloudControlProvider.update` strips, a key holding a nested write-only
- *   member included), minus the top-level create-only and read-only ones.
+ *   ledger: every Cloud Control-routed type (go-to-k/cdkd#8241, the reader
+ *   `scripts/cc-update-population.ts` shares with the measured update table:
+ *   tier 2, region-limited types, and SDK-provider types a record can route
+ *   through Cloud Control, as the finder's route predicate does), and per type
+ *   the first segment of every write-only path of `WRITE_ONLY_PATHS_SNAPSHOT`
+ *   (the keys `CloudControlProvider.update` strips, a key holding a nested
+ *   write-only member included), minus the top-level create-only and
+ *   read-only ones. Nested members are folded into their top-level key, not
+ *   enumerated: the update strips and re-adds the WHOLE key, so a nested
+ *   member dropped from a key still declared reaches the handler inside the
+ *   key's new value; only the key's own removal sends nothing.
  * - Every row is a write-only delete parameter, a measured row of
  *   `CC_WRITE_ONLY_REMOVALS` or of #8040's `CC_TOP_LEVEL_REMOVALS` (which then
  *   decides it), a removal the top-level required pre-flight decides
@@ -38,6 +44,8 @@ import {
   topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -46,9 +54,8 @@ const BASELINE_FILE = 'scripts/cc-write-only-removal-refused-baseline.txt';
 const readJson = (path: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
 type Paths = Record<string, ReadonlyArray<readonly string[]>>;
-const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
-  typeof t === 'string' ? t : (t as { type: string }).type
-);
+/** Every Cloud Control-routed type (go-to-k/cdkd#8241): the reader #8244's update table uses. */
+const ccRouted = readCcRoutedTypes(ROOT, PROPERTY_COVERAGE_BY_TYPE);
 const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
 const createOnly = pathSets('cfn-registry-create-only-paths.json');
 const readOnly = pathSets('cfn-registry-read-only-paths.json');
@@ -57,7 +64,7 @@ const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<
 
 /** `Type.Property` keys of the population. */
 const population: string[] = [];
-for (const type of tier2) {
+for (const type of ccRouted) {
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
   const keys = new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((p) => p[0]!));
   for (const key of [...keys].sort()) if (!fixed.has(key)) population.push(`${type}.${key}`);
@@ -67,9 +74,11 @@ const split = (key: string): [string, string] => {
   return [key.slice(0, dot), key.slice(dot + 1)];
 };
 
-function parseBaseline(text: string): { keys: Set<string>; body: string[] } {
+function parseBaseline(text: string): { keys: Set<string>; body: string[]; ceiling: number } {
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
+  const caps = lines.flatMap((line) => /^# Ceiling: (\d+)$/.exec(line)?.[1] ?? []);
+  if (caps.length !== 1) throw new Error(`${BASELINE_FILE} needs exactly one \`# Ceiling: N\` line`);
   const body = lines.filter((line) => !line.startsWith('#'));
   const keys = new Set<string>();
   for (const line of body) {
@@ -79,7 +88,7 @@ function parseBaseline(text: string): { keys: Set<string>; body: string[] } {
     }
     for (const prop of props) keys.add(`${type}.${prop}`);
   }
-  return { keys, body };
+  return { keys, body, ceiling: Number(caps[0]) };
 }
 const baseline = parseBaseline(readFileSync(join(ROOT, BASELINE_FILE), 'utf8'));
 
@@ -105,11 +114,17 @@ function refusedByFinder(type: string, property: string, viaCloudControl: boolea
 
 describe('Cloud Control write-only removal population (#8081)', () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
-    expect(tier2.length).toBeGreaterThanOrEqual(1500);
-    expect(population.length).toBeGreaterThanOrEqual(550);
+    expect(ccRouted.length).toBeGreaterThanOrEqual(1800);
+    expect(population.length).toBeGreaterThanOrEqual(700);
+    // A type the snapshot does not carry would add no row, silently (#8241).
+    expect(ccRouted.filter((type) => !WRITE_ONLY_PATHS_SNAPSHOT.has(type))).toEqual([]);
     // The measured instance, and a key holding only a nested write-only member.
     expect(population).toContain('AWS::Cassandra::Table.ReplicaSpecifications');
     expect(population).toContain('AWS::Backup::BackupVault.LockConfiguration');
+    // go-to-k/cdkd#8241: an SDK-provider type a record can route through Cloud
+    // Control, and a region-limited type the us-east-1 tiers never list.
+    expect(population).toContain('AWS::S3::Bucket.LifecycleConfiguration');
+    expect(population).toContain('AWS::DeviceFarm::TestGridProject.VpcConfig');
   });
 
   it('decides every row: a delete parameter, a measured row, or a refused baseline name', () => {
@@ -138,9 +153,15 @@ describe('Cloud Control write-only removal population (#8081)', () => {
         `(src/provisioning/cc-write-only-removals.ts), or add it by name to the baseline:`
     ).toEqual([]);
     expect(stale, `${BASELINE_FILE} names rows that are decided otherwise or gone:`).toEqual([]);
+    // go-to-k/cdkd#8241: exact, so a measured row lowers the ceiling and a
+    // hand-added line exceeds it.
+    expect(
+      baseline.keys.size,
+      `${BASELINE_FILE} must hold exactly its \`# Ceiling\`; lower the ceiling when a row leaves`
+    ).toBe(baseline.ceiling);
     // Most rows are refused; a few are delete parameters or measured.
-    // 499 on 2026-12-12, after the top-level required pre-flight took 31 (#8100).
-    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(450);
+    // 627 after #8241 widened the population to every Cloud Control-routed type.
+    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(600);
     expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(15);
   });
 

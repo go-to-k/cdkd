@@ -5,9 +5,15 @@
  * not for the measured types alone.
  *
  * The population is derived from committed snapshots, as #8037's: every
- * Cloud Control-routed type (`docs/_generated/provider-coverage.json` tier 2)
- * × every top-level property its schema declares (`TOP_LEVEL_PROPERTIES`),
- * minus the top-level create-only and read-only ones. Each row is driven
+ * Cloud Control-routed type (go-to-k/cdkd#8241: tier 2, region-limited types,
+ * and SDK-provider types a record can route through Cloud Control, read by
+ * `scripts/cc-update-population.ts`) × every top-level property its schema
+ * declares (`TOP_LEVEL_PROPERTIES`), minus the top-level create-only and
+ * read-only ones. Top level only: the patch writes whole top-level keys
+ * (`JsonPatchGenerator.generatePatch` sends a changed key as an `add` of its
+ * new value), so a member dropped from a key still declared reaches the
+ * handler inside that value; only a top-level `remove` can meet a read model
+ * that lacks the key. Each row is driven
  * through the deploy's finder (`findCcWriteOnlyRemovalRefusals`), which the
  * deploy plan check and `cdkd diff`'s preview both call.
  */
@@ -31,6 +37,8 @@ import {
   CC_READBACK_OMITTED_ACCEPTED,
   decideCcReadbackOmittedRemoval,
 } from '../../../src/provisioning/cc-readback-omitted-removals.js';
+import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -38,9 +46,8 @@ const readJson = (path: string): Record<string, unknown> =>
   JSON.parse(readFileSync(join(ROOT, path), 'utf8')) as Record<string, unknown>;
 type Paths = Record<string, ReadonlyArray<readonly string[]>>;
 
-const tier2 = (readJson('docs/_generated/provider-coverage.json')['tier2'] as unknown[]).map((t) =>
-  typeof t === 'string' ? t : (t as { type: string }).type
-);
+/** Every Cloud Control-routed type (go-to-k/cdkd#8241): the reader #8244's update table uses. */
+const ccRouted = readCcRoutedTypes(ROOT, PROPERTY_COVERAGE_BY_TYPE);
 const pathSets = (file: string): Paths => readJson(`tests/fixtures/${file}`)['types'] as Paths;
 const createOnly = pathSets('cfn-registry-create-only-paths.json');
 const readOnly = pathSets('cfn-registry-read-only-paths.json');
@@ -49,7 +56,7 @@ const topLevelOnly = (paths: ReadonlyArray<readonly string[]> | undefined): Set<
 
 /** Per Cloud Control type, its updatable top-level properties. */
 const population: Array<{ type: string; property: string }> = [];
-for (const type of tier2) {
+for (const type of ccRouted) {
   const fixed = new Set([...topLevelOnly(createOnly[type]), ...topLevelOnly(readOnly[type])]);
   for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
     if (!fixed.has(property)) population.push({ type, property });
@@ -103,12 +110,18 @@ function refusals(
 
 describe('Cloud Control read-back-omitted removal population (#8171)', () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
-    expect(tier2.length).toBeGreaterThanOrEqual(1500);
-    expect(population.length).toBeGreaterThanOrEqual(6500);
+    expect(ccRouted.length).toBeGreaterThanOrEqual(1800);
+    expect(population.length).toBeGreaterThanOrEqual(7800);
+    // A type the snapshot does not carry would add no row, silently (#8241).
+    expect(ccRouted.filter((type) => !TOP_LEVEL_PROPERTIES.has(type))).toEqual([]);
+    // go-to-k/cdkd#8241: an SDK-provider type a record can route through Cloud
+    // Control, and a region-limited type the us-east-1 tiers never list.
+    expect(population).toContainEqual({ type: 'AWS::S3::Bucket', property: 'LifecycleConfiguration' });
+    expect(population).toContainEqual({ type: 'AWS::DeviceFarm::Project', property: 'VpcConfig' });
     const provenance = population.filter(({ type, property }) => owner(type, property) === 'provenance');
     // #8040 transfers rows from provenance to the measured ledger.
     const measured = population.filter(({ type, property }) => owner(type, property) === 'ledger');
-    expect(provenance.length + measured.length).toBeGreaterThanOrEqual(4900);
+    expect(provenance.length + measured.length).toBeGreaterThanOrEqual(5800);
     // The measured MFA site is in it; the provisioned product's Tags removal is
     // applied after the update instead (go-to-k/cdkd#8180).
     expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('accepted');

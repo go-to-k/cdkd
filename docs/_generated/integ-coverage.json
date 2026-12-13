@@ -13589,6 +13589,7 @@
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
+        "cc-write-only-kept-beside",
         "cc-write-only-secret-version",
         "composite-stack",
         "cross-stack-secret-import",
@@ -13639,6 +13640,10 @@
         ],
         "cc-to-sdk-reroute-common-types-2": [
           "l2"
+        ],
+        "cc-write-only-kept-beside": [
+          "l1",
+          "literal"
         ],
         "cc-write-only-secret-version": [
           "l2",
