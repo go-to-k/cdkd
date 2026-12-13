@@ -90,8 +90,8 @@ export function createDriftCommand(): Command {
     )
     .option(
       '--dry-run',
-      'Print the planned mutations without acquiring a lock or hitting AWS / S3. ' +
-        'Honored by --accept and --revert.',
+      'Preview what --accept or --revert would change. Reads state from S3 and checks AWS ' +
+        'resources without taking a lock or writing changes.',
       false
     )
     .option(
