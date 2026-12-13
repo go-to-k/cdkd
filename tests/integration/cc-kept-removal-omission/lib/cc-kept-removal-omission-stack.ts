@@ -46,6 +46,10 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
       maximumMessageLength: phase === 'blocked' ? undefined : phase === 'audit' ? 320 : 321,
       tags: [{ key: 'audit', value: suffix }],
     });
+    // Cloud Control can clear tags even when there are no room settings.
+    new ivschat.CfnRoom(this, 'TagsOnly', {
+      tags: phase === 'audit' || phase === 'blocked' ? [{ key: 'audit', value: suffix }] : undefined,
+    });
     const group = new medialive.CfnCloudWatchAlarmTemplateGroup(this, 'Group', {
       name: `group-${suffix}`,
     });

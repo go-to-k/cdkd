@@ -190,6 +190,21 @@ describe('ccRemovalsAwsKeeps (#8039)', () => {
     expect(ccRemovalsAwsKeeps('AWS::Test::T', {}, undefined, table)).toEqual([]);
   });
 
+  it.each(['revert', 'revert-failed'] as const)('%s clears tags on a room with no settings (#8040)', async (arm) => {
+    const tagged = { Tags: [{ Key: 'k', Value: 'v' }] };
+    const run = await runArm(arm, {
+      type: 'AWS::IVSChat::Room',
+      restored: {},
+      current: arm === 'revert' ? tagged : {},
+      attempted: tagged,
+      live: async () => tagged,
+    });
+    expect(run.update).toHaveBeenCalledTimes(1);
+    expect(run.update.mock.calls[0]![3]).not.toHaveProperty('Tags');
+    expect(run.record?.properties).not.toHaveProperty('Tags');
+    expect(warned(run)).not.toContain('Tags is kept');
+  });
+
   it('judges a sibling-conditioned row against the restored record (#8040)', () => {
     const conditioned: ReadonlyMap<string, Readonly<Record<string, CcRemovalMeasurement>>> = new Map([
       [

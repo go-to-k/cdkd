@@ -398,7 +398,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 3, entries: CC_TOP_LEVEL_REMOVALS_BATCH_3, minTypes: 100, minRefused: 40 },
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
     { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
-    { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 7 },
+    { number: 6, entries: CC_TOP_LEVEL_REMOVALS_BATCH_6, minTypes: 18, minRefused: 6 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 
@@ -494,6 +494,14 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
     expect(refusedRows.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('allows removing the only tag from a room with no settings (#8040)', () => {
+    const type = 'AWS::IVSChat::Room';
+    expect(findCcTopLevelRemovalRefusals({
+      stateResources: record(type, 'Tags', [{ Key: 'k', Value: 'v' }]),
+      changes: change(type, 'Tags', undefined),
+    })).toEqual([]);
+  });
+
   it('requires a room setting after the update, even when tags remain (#8040)', () => {
     const type = 'AWS::IVSChat::Room';
     const settings = { Name: 'room', MaximumMessageLength: 320 };
@@ -506,9 +514,15 @@ describe('every refusal row is refused, and only on a removal (#8037, #8169)', (
       changes: change(type, 'Name', undefined, { propertyChanges }),
     });
     expect(find(removals).map(r => r.property)).toEqual(['Name', 'MaximumMessageLength']);
-    expect(find([...removals, {
-      path: 'MaximumMessageRatePerSecond', oldValue: undefined, newValue: 7, requiresReplacement: false,
-    }])).toEqual([]);
+    for (const [path, newValue] of Object.entries({
+      MaximumMessageRatePerSecond: 7,
+      LoggingConfigurationIdentifiers: [],
+      MessageReviewHandler: { FallbackResult: 'DENY' },
+    })) {
+      expect(find([...removals, {
+        path, oldValue: undefined, newValue, requiresReplacement: false,
+      }])).toEqual([]);
+    }
   });
 
   it('refuses each row on a removal, and not on a change, an empty record, a replacement or a recreate target', () => {

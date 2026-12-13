@@ -56,10 +56,16 @@ ASSOC_NAME="cdkd-krm-assoc-${KRM_SUFFIX}"
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Only this fixture's own associations (`cdkd-krm-assoc-` prefix), an earlier interrupted run's included.
+  if [ -z "${STATE_BUCKET:-}" ] || [ ! -f "${LOCAL_DIST}" ]; then return 1; fi
+  if ! node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
+    if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
+      echo "FAIL: state destroy failed, preserving state for recovery" >&2
+      exit 1
+    fi
+  fi
+  # Recover an unrecorded association from this run only.
   for id in $(aws ssm list-associations --region "${REGION}" \
-    --query "Associations[?starts_with(AssociationName, 'cdkd-krm-assoc-')].AssociationId" --output text 2>/dev/null); do
+    --query "Associations[?AssociationName=='${ASSOC_NAME}'].AssociationId" --output text 2>/dev/null); do
     aws ssm delete-association --region "${REGION}" --association-id "${id}" >/dev/null 2>&1
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -131,14 +137,18 @@ echo "    OK: no drift"
 echo "==> Conditional removals (#8040): create with the properties set"
 KRM_PHASE=audit node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 audit_state() {
-  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '.resources | {Room, Group, Alarm}'
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '.resources | {Room, TagsOnly, Group, Alarm}'
 }
 BEFORE=$(audit_state)
 ROOM=$(jq -er '.Room.physicalId' <<<"${BEFORE}")
+TAG_ROOM=$(jq -er '.TagsOnly.physicalId' <<<"${BEFORE}")
 GROUP=$(jq -er '.Group.physicalId' <<<"${BEFORE}")
 ALARM=$(jq -er '.Alarm.physicalId' <<<"${BEFORE}")
 assert_live() {
-  local room alarm
+  local room tag_room alarm
+  tag_room=$(aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}") || return 1
+  jq -e --arg expected "$3" '(.tags.audit // "") == $expected' <<<"${tag_room}" >/dev/null ||
+    { echo "FAIL: unexpected audit tag on TagsOnly" >&2; exit 1; }
   room=$(aws ivschat get-room --region "${REGION}" --identifier "${ROOM}") || return 1
   alarm=$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate \
     --identifier "${ALARM}" --query ResourceDescription.Properties --output text) || return 1
@@ -148,7 +158,7 @@ assert_live() {
   jq -e --argjson points "$2" '.Description == "audit-six" and .DatapointsToAlarm == $points' <<<"${alarm}" >/dev/null ||
     { echo "FAIL: unexpected alarm description or datapoints" >&2; exit 1; }
 }
-assert_live 320 3
+assert_live 320 3 "${KRM_SUFFIX}"
 
 assert_blocked() {
   local phase=$1 cmd rc out removal
@@ -157,7 +167,7 @@ assert_blocked() {
     rc=0
     out=$(KRM_PHASE="${phase}" node "${LOCAL_DIST}" "${cmd}" "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || rc=$?
     if [ "${rc}" = 0 ] || { [ "${cmd}" = diff ] && [ "${rc}" != 3 ]; }; then
-      echo "${out}"; echo "FAIL: ${cmd} did not block ${phase} removals (#8040)" >&2; exit 1
+      echo "${out}"; echo "FAIL: expected a refusal from ${cmd} in phase ${phase} (#8040)" >&2; exit 1
     fi
     for removal in "$@"; do
       grep -qF "${removal} is removed from the template" <<<"${out}" ||
@@ -170,23 +180,25 @@ assert_blocked() {
 assert_blocked blocked 'Room (AWS::IVSChat::Room): Name' 'Room (AWS::IVSChat::Room): MaximumMessageLength' \
   'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Description'
 [ "$(audit_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the state" >&2; exit 1; }
-assert_live 320 3
+assert_live 320 3 "${KRM_SUFFIX}"
 
 echo "==> Remove Name and Description beside explicit settings, in place"
 KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 AFTER=$(audit_state)
-jq -e --arg room "${ROOM}" --arg alarm "${ALARM}" '
+jq -e --arg room "${ROOM}" --arg alarm "${ALARM}" --arg tags "${TAG_ROOM}" '
+  .TagsOnly.physicalId == $tags and (.TagsOnly.properties | has("Tags") | not) and
   .Room.physicalId == $room and .Alarm.physicalId == $alarm and
   (.Room.properties | has("Name") | not) and (.Alarm.properties | has("Description") | not)
 ' <<<"${AFTER}" >/dev/null || { echo "FAIL: expected in-place removals" >&2; exit 1; }
-assert_live 321 2
+assert_live 321 2 ""
 assert_blocked no-points 'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): DatapointsToAlarm'
 [ "$(audit_state)" = "${AFTER}" ] || { echo "FAIL: alarm refusal changed the state" >&2; exit 1; }
-assert_live 321 2
+assert_live 321 2 ""
 
 echo "==> Destroy"
 KRM_PHASE=allowed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "Room still exists" aws ivschat get-room --region "${REGION}" --identifier "${ROOM}"
+assert_gone "TagsOnly still exists" aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}"
 assert_gone "Alarm still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate --identifier "${ALARM}"
 assert_gone "Group still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplateGroup --identifier "${GROUP}"
 assert_gone "${ASSOC_NAME} still exists after destroy" aws ssm describe-association --region "${REGION}" --association-id "${ID}"

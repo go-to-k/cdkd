@@ -67,7 +67,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
       MaximumMessageLength: roomRemoval('MaximumMessageLength'),
       MaximumMessageRatePerSecond: roomRemoval('MaximumMessageRatePerSecond'),
       Name: roomRemoval('Name'),
-      Tags: roomRemoval('Tags'),
+      // CloudFormation fails on an empty UpdateRoom, but Cloud Control
+      // clears tags directly. A refusal would retain them on rollback (#8039).
+      Tags: RESET,
     },
   ],
   [
