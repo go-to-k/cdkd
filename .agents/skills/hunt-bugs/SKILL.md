@@ -54,24 +54,26 @@ gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 10
 
 Then use the area hint, else 3-5 common-but-untested patterns, from any
 resource type. Without an area hint, each run differs from the previous one in
-resource families AND in the operation it leans on. The common operations are
-deploy (create and update), destroy, `diff` and `drift` (especially
-`drift --revert`), and they come first. They are not the limit: any cdkd
-command or flag counts (list them from `node dist/cli.js --help` and each
-command's `--help`, not from memory), and when recent hunts already leaned on
-the common ones, pick one they have not used. Update and destroy are still
-tested every run (principle 2). Among common patterns (principle 1), prefer
-the fragile paths: replacement, rollback, cross-resource references, custom
-resources, delete ordering.
+resource families AND in the operations its scenarios lean on. The common
+operations are deploy (create and update), destroy, `diff` and `drift`
+(especially `drift --revert`), and they come first. They are not the limit:
+any cdkd command or flag counts (list them from `node dist/cli.js --help` and
+each command's `--help`, not from memory), and when recent hunts already
+leaned on the common ones, pick one they have not used. Update and destroy are
+still tested every run (principle 2). Among common patterns (principle 1),
+prefer the fragile paths: replacement, rollback, cross-resource references,
+custom resources, delete ordering.
 
-**A pattern is a user scenario, not one command over some resources.** It is
-a set of resources plus a sequence of two or more cdkd operations a user
-would run in a row, with the failures and out-of-band changes real use
-brings. Two shapes, as examples only: a deploy under `--no-rollback` that
-fails partway, then `cdkd rollback`; a resource orphaned, then imported back.
-Before scaffolding, write each pattern's plan: the steps, and what AWS and
-the state should hold after each one. A plan that reads as one command over
-several resources is too thin; extend its sequence.
+**A pattern is a user scenario, not one command over some resources.** It is a
+set of resources plus a sequence of two or more cdkd operations a user would
+run in a row, besides the deploy that creates them and the destroy that
+removes them, where each step acts on the state the previous one left, with
+the failures and out-of-band changes real use brings. Two shapes, as examples
+only: a deploy under `--no-rollback` that fails partway, then `cdkd rollback`;
+a resource orphaned, then imported back. Before scaffolding, write each
+pattern's plan: the steps, and what AWS and the state should hold after each
+one. A plan that reads as one command over several resources is too thin;
+extend its sequence.
 
 ### 2. Scaffold a throwaway app
 
@@ -98,6 +100,9 @@ stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
 `node dist/cli.js deploy <Stack> -a <path-to-cdk.out> --state-bucket <bucket>`,
 each to its own log. Where cheap, add a **functional** check (put an S3
 object, confirm the notification fired): a clean summary proves nothing.
+Then run each pattern's planned steps in order, and after each one check AWS
+and the state (`cdkd state show`) against the plan: a difference is a
+finding. §4's update and §5's destroy come on top of these steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
@@ -141,7 +146,8 @@ nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
-# resource-side: sweep by the CdkdBughunt${RUN} naming (Lambdas, tables,
+# resource-side: sweep by the CdkdBughunt${RUN} naming, including anything a
+# scenario orphaned and never imported back (Lambdas, tables,
 # buckets, roles, log groups, SSM params), and by resource family for any
 # create that failed: a handler-named remnant carries no prefix (#8063)
 .claude/skills/hunt-bugs/bughunt-track.sh verify   # asserts each tracked stack's state.json is gone
