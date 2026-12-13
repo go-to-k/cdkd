@@ -48,8 +48,9 @@
  * combined removal re-creates the resource (`wasReplaced`: the new one never
  * held B). A B whose removal sends nothing beyond what two other changes
  * near it send with B absent throughout (`sendsNoResetOfItsOwn`: a
- * whole-resource or whole-field request relying on omission) is paired with
- * its own struct's members only: a default its request re-sends with every
+ * whole-resource or whole-field request relying on omission), and that
+ * never sends its own member while the template omits it (an explicit
+ * default keeps every pair), is paired with its own struct's members only: a default its request re-sends with every
  * change can still be dropped beside a sibling's removal (#7677), but a
  * skip conditioned on an enclosing struct's member is not seen for it.
  * Pairs are formed within one bag: two members no single bag carries
@@ -170,6 +171,9 @@ function unindexed(units: Units): Units {
   }
   return out;
 }
+
+/** How many members a multiset holds. */
+const total = (units: Units): number => [...units.values()].reduce((a, b) => a + b, 0);
 
 /** `a` minus `b`, as multisets. */
 function minus(a: Units, b: Units): Units {
@@ -376,7 +380,18 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
           const sentDoc = [...requestUnits([line]).keys()]
             .filter((u) => split(u)[1] === location)
             .map((u) => documentLeaves(split(u)[2]));
-          return sentDoc.some((d) => d !== undefined && [...d].every((leaf) => soloDoc.has(leaf)));
+          // ...and B's own leaves of the solo document are all still there.
+          const bLeaves = [...soloDoc].filter((leaf) => {
+            const segs = JSON.parse(leaf.split('\t')[0]!) as (string | number)[];
+            const last = segs.filter((seg): seg is string => typeof seg === 'string').pop();
+            return last !== undefined && memberKey(last) === bName;
+          });
+          return sentDoc.some(
+            (d) =>
+              d !== undefined &&
+              [...d].every((leaf) => soloDoc.has(leaf)) &&
+              bLeaves.every((leaf) => d.has(leaf))
+          );
         })
       );
     const reshaped =
@@ -417,6 +432,25 @@ export function skippedResetUnits(runs: CombinedRuns): string[] {
   const shared = minus(own, targeted);
   const missing = minus(targeted, combined);
   for (const [unit, n] of minus(shared, requestUnits(runs.combinedRemoved))) add(missing, unit, n);
+  // Request identity: each request of B's solo removal must have its own
+  // members sent TOGETHER by one combined request. Two resets of one value
+  // (two role ARNs reset to '') are otherwise one unit, and a combined
+  // removal sending the value once passes for both.
+  const combinedLines = runs.combinedRemoved.map((line) => requestUnits([line]));
+  for (const line of runs.soloRemoved) {
+    const lineOwn = new Map<string, number>();
+    for (const [unit, n] of requestUnits([line])) {
+      const k = Math.min(n, own.get(unit) ?? 0);
+      if (k > 0) lineOwn.set(unit, k);
+    }
+    if (lineOwn.size === 0) continue;
+    let best = lineOwn;
+    for (const sent of combinedLines) {
+      const lack = minus(lineOwn, sent);
+      if (total(lack) < total(best)) best = lack;
+    }
+    for (const [unit, n] of best) missing.set(unit, Math.max(n, missing.get(unit) ?? 0));
+  }
   return [...unexplained(missing, runs)].flatMap(([unit, n]) =>
     Array<string>(n).fill(unit.replaceAll('\t', ' '))
   );
@@ -542,27 +576,23 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
       evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
       skips: [
         'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
-        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
       ],
     },
     'DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.{others}+DistributionConfig.CacheBehaviors.*.LambdaFunctionAssociations.*.IncludeBody': {
       evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
       skips: [
         'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
-        'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
       ],
     },
     'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.EventType+DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.IncludeBody': {
       evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
       skips: [
-        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
         'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
       ],
     },
     'DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.{others}+DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations.*.IncludeBody': {
       evidence: `${BY_DESIGN}an omitted IncludeBody keeps the live association's value matched by EventType (#7742); with EventType removed nothing matches, and CloudFront refuses an association without one`,
       skips: [
-        'UpdateDistributionCommand ["DistributionConfig","CacheBehaviors","Items","*","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
         'UpdateDistributionCommand ["DistributionConfig","DefaultCacheBehavior","LambdaFunctionAssociations","Items","*","IncludeBody"] true',
       ],
     },
@@ -673,6 +703,19 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     },
   },
   'AWS::S3::Bucket': {
+    'AnalyticsConfigurations.*.Prefix+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.OutputSchemaVersion': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept TagFilters entry, sent outside And once the removed Prefix leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Key"] "ank"',
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Tags","*","Value"] "anv"',
+      ],
+    },
+    'AnalyticsConfigurations.*.TagFilters+AnalyticsConfigurations.*.StorageClassAnalysis.DataExport.OutputSchemaVersion': {
+      evidence: `${BY_DESIGN}the skipped filter member is the kept Prefix, sent outside And once the removed TagFilters leaves it alone`,
+      skips: [
+        'PutBucketAnalyticsConfigurationCommand ["AnalyticsConfiguration","Filter","And","Prefix"] "ap/"',
+      ],
+    },
     'LoggingConfiguration.TargetObjectKeyFormat+LoggingConfiguration.DestinationBucketName': {
       evidence: `${BY_DESIGN}the skipped SimplePrefix is the removed TargetObjectKeyFormat's own empty value, which no variation can vary`,
       skips: [

@@ -120,7 +120,8 @@ const DISTRIBUTION_FULL: Bag = {
   DistributionConfig: {
     Aliases: ['alias-one.example.com', 'alias-two.example.com'],
     AnycastIpListId: 'aip-1',
-    CacheBehaviors: [{ ...behavior, PathPattern: '/api/*' }],
+    // Own copies: a shared nested object would make one removal remove from both.
+    CacheBehaviors: [{ ...structuredClone(behavior), PathPattern: '/api/*' }],
     CacheTagConfig: { HeaderName: 'x-cache-tag' },
     // Not the '' a missing Comment is sent as (:1215-1218).
     Comment: 'c',
@@ -141,7 +142,7 @@ const DISTRIBUTION_FULL: Bag = {
         ResponsePagePath: '/503.html',
       },
     ],
-    DefaultCacheBehavior: behavior,
+    DefaultCacheBehavior: structuredClone(behavior),
     DefaultRootObject: 'index.html',
     Enabled: true,
     HttpVersion: 'http2and3',

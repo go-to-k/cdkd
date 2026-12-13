@@ -1475,7 +1475,30 @@ async function combinedRemovalsOf(
     // Such a B keeps its own struct's pairs (a default re-sent with every
     // change can still be dropped beside a sibling's removal, #7677); only
     // its enclosing structs' pairs are not run.
+    // Never for an explicit default: B's own member sent while the template
+    // omits it (a retention period's `14`) keeps every pair.
+    // B's member and its struct's name (when it has one), as the wire spells
+    // them: a same-named member of another struct is not B.
+    // List indices count: a same-named member of another element is not B.
+    const tag = (seg: string | number): string =>
+      typeof seg === 'number' || /^\d+$/.test(seg) ? `#${seg}` : memberKey(seg);
+    const named = b.flatMap((seg, i) => (typeof seg === 'string' ? [i] : []));
+    const bTail = b.slice(named.length > 1 ? named[named.length - 2]! : 0).map(tag);
+    const bKey = bTail.join('.');
+    const sendsB = inputsOfOutcome(soloRemoved.outcome).some((line) => {
+      const out: Path[] = [];
+      const walk = (v: unknown, at: Path): void => {
+        if (v !== null && typeof v === 'object') {
+          for (const [k, x] of Object.entries(v)) walk(x, [...at, k]);
+        } else out.push(at);
+      };
+      walk((JSON.parse(line) as [string, unknown])[1], []);
+      return out.some((at) => {
+        return at.map(tag).slice(-bTail.length).join('.') === bKey;
+      });
+    });
     const ownStructOnly =
+      !sendsB &&
       unrelated.length === 2 &&
       sendsNoResetOfItsOwn(inputsOfOutcome(soloRemoved.outcome), unrelated);
     for (const group of combinedPartners(c, b, required, fixture.nestedRequired ?? {})) {

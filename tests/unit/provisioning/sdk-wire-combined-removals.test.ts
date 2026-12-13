@@ -155,6 +155,25 @@ describe('skippedResetUnits', () => {
     ]);
   });
 
+  it('flags one of two equal reset values dropped (request identity, Codex review)', () => {
+    // A and B are two feedback role ARNs, each reset to '' by its own call.
+    const reset = (name: string): string =>
+      call('SetTopicAttributesCommand', { AttributeName: name, AttributeValue: '' });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [reset('SuccessRole')],
+        soloKept: [],
+        soloVaried: [reset('SuccessRole')],
+        combinedRemoved: [
+          reset('FailureRole'),
+          call('SetTopicAttributesCommand', { AttributeName: 'SuccessRole' }),
+        ],
+        combinedKept: [reset('FailureRole')],
+      })
+      // Flagged: no combined request sends SuccessRole's name and '' together.
+    ).toEqual(['SetTopicAttributesCommand ["AttributeName"] "SuccessRole"']);
+  });
+
   // go-to-k/cdkd#8241: what the single-removal verdicts already account for.
   const modify = (fields: Record<string, unknown>): string =>
     call('ModifyInstanceMetadataOptionsCommand', { InstanceId: 'i-1', ...fields });
@@ -271,6 +290,19 @@ describe('skippedResetUnits', () => {
     ).toEqual([
       'SetTopicAttributesCommand ["AttributeValue"] "{\\"Version\\":\\"1\\",\\"Statement\\":[]}"',
     ]);
+  });
+
+  it("flags a re-sent document that drops B's own reset leaf", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [attr('Policy', '{"Kept":1,"B":false}')],
+        soloKept: [],
+        soloVaried: [attr('Policy', '{"Kept":1,"B":false}')],
+        combinedRemoved: [attr('Policy', '{"Kept":1}')],
+        combinedKept: [],
+        b: ['Policy', 'B'],
+      })
+    ).toEqual(['SetTopicAttributesCommand ["AttributeValue"] "{\\"Kept\\":1,\\"B\\":false}"']);
   });
 
   it("flags a document reset when another request sends that member (Codex review)", () => {
