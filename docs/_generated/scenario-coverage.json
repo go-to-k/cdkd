@@ -1299,6 +1299,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-cc-unset-keys",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-ecs-capacity-association",
       "annotated": false,
       "scenarios": []
@@ -4914,6 +4919,7 @@
     "docdb-global-cluster",
     "docdb-restore",
     "drift-cc-read-only-props",
+    "drift-cc-unset-keys",
     "drift-ecs-capacity-association",
     "drift-firewall-rule-group",
     "drift-json-string-content",

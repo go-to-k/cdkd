@@ -16,6 +16,7 @@ import { hasUnverifiableParameterRefusal, type StackState } from '../../../types
 import { secretNamePrintingBags } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { ObservedBaselineRefusals } from './types.js';
+import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
 import {
   reconcileImportedProperties,
   reportImportedPendingChanges,
@@ -434,6 +435,8 @@ export async function captureObservedForImportedResources(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
+            // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it.
+            stampCcUnsetKeysAtCapture(resource);
             if (reconciles(logicalId)) {
               // go-to-k/cdkd#8212: against the REDACTED baseline just written,
               // never the raw readback, so nothing reaches `properties` that

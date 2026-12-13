@@ -69,6 +69,20 @@ it reads the resource back from AWS and stores what AWS returned. Because the
 snapshot holds every property AWS reported, drift catches a console change to
 a property you never set in your CDK code.
 
+A resource cdkd manages through Cloud Control is read back without the
+properties that were never set, so its snapshot has no key for them. For such
+a resource, cdkd also records which properties of the type's schema the read
+left out. When AWS later reports a value for one of them, drift reports it,
+unless the value is empty, the schema's default, or owned by another resource
+([what is not reported](cli-drift-not-compared.md#keys-recorded-empty)). A
+resource recorded by a cdkd version before this list existed gets it on its
+next deploy that changes it, or from `cdkd state refresh-observed`, which also
+takes what AWS holds at that moment as the snapshot: only later changes are
+caught. A resource cdkd manages through its own SDK code is not covered by
+this list: a property its read leaves out while unset is still not compared. How `--revert` handles such a
+property is in
+[cdkd drift: accept and revert in detail](cli-drift-accept-revert.md#a-property-that-was-not-set-at-deploy-time).
+
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the
 properties from your template, so it only catches changes to properties you
