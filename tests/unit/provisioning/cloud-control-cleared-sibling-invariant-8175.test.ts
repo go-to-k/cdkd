@@ -4,6 +4,7 @@ import {
   provenClearedSiblings,
   resendClearedSiblings,
   settleClearedSiblings,
+  clearedSiblingBudgetOf,
 } from '../../../src/provisioning/cloud-control/cleared-sibling-resend.js';
 import { recordObservedContext } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -190,6 +191,9 @@ describe('settleClearedSiblings (#8175)', () => {
     live: { ManagedExecution: { Active: false } },
     sent: ['ManagedExecution'],
     writeOnly: new Set<string>(),
+    get budget() {
+      return { used: false };
+    },
   };
 
   it('sends the measured StackSet case back once, and reports it restored', async () => {
@@ -210,6 +214,33 @@ describe('settleClearedSiblings (#8175)', () => {
     const out = await settleClearedSiblings({ ...base, send, warn, info: vi.fn() });
     expect(out.stillLost).toEqual(['Description']);
     expect(warn.mock.calls[0]?.[0]).toContain('unsettled');
+  });
+
+  it('sends at most once per update() call: a spent budget reports the key still lost', async () => {
+    const owner = {};
+    const first = vi.fn().mockResolvedValue({});
+    await settleClearedSiblings({
+      ...base,
+      budget: clearedSiblingBudgetOf(owner),
+      send: first,
+      warn: vi.fn(),
+      info: vi.fn(),
+    });
+    const second = vi.fn();
+    const warn = vi.fn();
+    const out = await settleClearedSiblings({
+      ...base,
+      budget: clearedSiblingBudgetOf(owner),
+      send: second,
+      warn,
+      info: vi.fn(),
+    });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    expect(out.stillLost).toEqual(['Description']);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // Another update() call has its own budget.
+    expect(clearedSiblingBudgetOf({}).used).toBe(false);
   });
 
   it('never sends on a drift --revert or a rollback replay', async () => {

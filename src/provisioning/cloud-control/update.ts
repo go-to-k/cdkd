@@ -70,6 +70,7 @@ import {
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
+import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
@@ -80,6 +81,11 @@ import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-igno
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
+import {
+  applyClearedSiblings,
+  clearedSiblingBudgetOf,
+  settleClearedSiblings,
+} from './cleared-sibling-resend.js';
 import {
   absentDeclaredKeyResendLine,
   absentDeclaredKeyResender,
@@ -559,6 +565,33 @@ export async function updateInIdLogScope(
       )}`
     );
 
+    // One UpdateResource and its wait: the update's send, and #8175's one extra send.
+    const submit = async (ops: readonly JsonPatchOp[]) => {
+      const updateResponse = await this.cloudControlClient.send(
+        new UpdateResourceCommand({
+          TypeName: resourceType,
+          Identifier: physicalId,
+          PatchDocument: JSON.stringify(ops),
+        })
+      );
+      if (!updateResponse.ProgressEvent?.RequestToken) {
+        throw new ProvisioningError(
+          `Failed to update resource ${logicalId}: No request token received`,
+          resourceType,
+          logicalId,
+          physicalId
+        );
+      }
+      this.logger.debug(
+        `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
+      );
+      return this.waitForOperation(
+        updateResponse.ProgressEvent.RequestToken,
+        logicalId,
+        'UPDATE',
+        resourceType
+      );
+    };
     // Steps around the send (#8080/#8138, #7121, #8180; see the helper; a reimport may skip it).
     const sent: string[] = []; // #8171: the LAST send's written keys (under-counts: safe).
     const stepUnapplied: string[][] = []; // #8180: what a step left as AWS holds it.
@@ -608,34 +641,11 @@ export async function updateInIdLogScope(
             onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
             // One budget per update() call: its id log is created once and shared by a #8098 re-run.
             budget: absentKeyBudgetOf(idLog),
-            send: async (ops) => {
+            send: (ops) => {
               // A retry reads afresh (a write before a failure; a failed pre-read).
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              const updateResponse = await this.cloudControlClient.send(
-                new UpdateResourceCommand({
-                  TypeName: resourceType,
-                  Identifier: physicalId,
-                  PatchDocument: JSON.stringify(ops),
-                })
-              );
-              if (!updateResponse.ProgressEvent?.RequestToken) {
-                throw new ProvisioningError(
-                  `Failed to update resource ${logicalId}: No request token received`,
-                  resourceType,
-                  logicalId,
-                  physicalId
-                );
-              }
-              this.logger.debug(
-                `Update request submitted for ${logicalId}, token: ${updateResponse.ProgressEvent.RequestToken}`
-              );
-              return this.waitForOperation(
-                updateResponse.ProgressEvent.RequestToken,
-                logicalId,
-                'UPDATE',
-                resourceType
-              );
+              return submit(ops);
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
@@ -731,6 +741,30 @@ export async function updateInIdLogScope(
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied);
         result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
+      // go-to-k/cdkd#8175: AFTER the update succeeded and the #7099 check, so
+      // it sees the read model #8181's in-send re-send (refusal-driven) left.
+      // At most one extra send per update() call, on its own budget.
+      const cleared = await settleClearedSiblings({
+        logicalId,
+        resourceType,
+        previous: cleanPreviousProperties,
+        desired: cleanProperties,
+        observedBefore: context?.observedBeforeUpdate,
+        readModelOmitted: context?.readModelOmittedKeys,
+        live: result.attributes,
+        sent,
+        writeOnly: writeOnlyProperties,
+        desiredFromAwsReadback: context?.desiredFromAwsReadback,
+        replayingState: context?.replayingState,
+        budget: clearedSiblingBudgetOf(idLog),
+        send: async (ops) => {
+          await submit(ops);
+          return this.readCcResourceModel(resourceType, physicalId, idLog);
+        },
+        warn: (message) => idLog.warn(message),
+        info: (message) => idLog.info(message),
+      });
+      applyClearedSiblings(result, sent, cleared);
     }
     keepStepUnapplied(result, properties, previousProperties, stepUnapplied);
 

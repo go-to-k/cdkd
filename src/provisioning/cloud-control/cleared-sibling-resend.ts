@@ -1,4 +1,5 @@
 import type { JsonPatchOp } from '../json-patch-generator.js';
+import type { ResourceUpdateResult } from '../../types/resource.js';
 import { sameUncutValue } from './unapplied-update.js';
 
 /**
@@ -124,6 +125,8 @@ export async function settleClearedSiblings(
     send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
     warn: (message: string) => void;
     info: (message: string) => void;
+    /** The `update()` call's budget ({@link clearedSiblingBudgetOf}). */
+    budget: ClearedSiblingBudget;
   }
 ): Promise<{
   resent: string[];
@@ -134,6 +137,13 @@ export async function settleClearedSiblings(
   if (input.desiredFromAwsReadback === true || input.replayingState === true) return none;
   const keys = provenClearedSiblings(input);
   if (keys.length === 0) return none;
+  // The one extra send of this update() call is spent (a #8098 re-run of the
+  // update): report the keys still lost without sending again.
+  if (input.budget.used) {
+    input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, keys));
+    return { resent: [], stillLost: keys, live: undefined };
+  }
+  input.budget.used = true;
   const { stillLost, live } = await resendClearedSiblings(keys, input.desired, input.send);
   const restored = keys.filter((key) => !stillLost.includes(key));
   if (restored.length > 0)
@@ -141,6 +151,58 @@ export async function settleClearedSiblings(
   if (stillLost.length > 0)
     input.warn(clearedSiblingStillLostMessage(input.logicalId, input.resourceType, stillLost));
   return { resent: keys, stillLost, live };
+}
+
+/**
+ * Fold {@link settleClearedSiblings}' outcome into the update's result:
+ *  - a key the extra send RESTORED joins the written-keys list `sent`
+ *    (go-to-k/cdkd#8171's own-write capture); a key still lost does not, or
+ *    the capture, finding it absent after cdkd wrote it, would record the
+ *    read model as omitting it;
+ *  - the read model after the extra send refreshes `attributes`;
+ *  - a key still lost joins `leftUnsettled`, so the next deploy sends it
+ *    again (go-to-k/cdkd#8098's `resender`). The record keeps the template's
+ *    value, which is what the next deploy must send.
+ */
+export function applyClearedSiblings(
+  result: ResourceUpdateResult,
+  sent: string[],
+  outcome: {
+    resent: readonly string[];
+    stillLost: readonly string[];
+    live?: Readonly<Record<string, unknown>> | undefined;
+  }
+): void {
+  for (const key of outcome.resent) {
+    if (!outcome.stillLost.includes(key) && !sent.includes(key)) sent.push(key);
+  }
+  if (outcome.live !== undefined) result.attributes = { ...result.attributes, ...outcome.live };
+  if (outcome.stillLost.length > 0) {
+    result.leftUnsettled = [
+      ...new Set([...(result.leftUnsettled ?? []), ...outcome.stillLost]),
+    ].sort();
+  }
+}
+
+/**
+ * The extra-send budget of ONE `update()` call: at most one cleared-sibling
+ * re-send per call, whatever re-runs the update inside it (a #8098
+ * confirmation). Separate from go-to-k/cdkd#8181's refusal re-send budget
+ * (`absentKeyBudgetOf`), keyed on the same owner, the call's id log.
+ */
+export interface ClearedSiblingBudget {
+  used: boolean;
+}
+
+const budgets = new WeakMap<object, ClearedSiblingBudget>();
+
+export function clearedSiblingBudgetOf(owner: object): ClearedSiblingBudget {
+  let budget = budgets.get(owner);
+  if (budget === undefined) {
+    budget = { used: false };
+    budgets.set(owner, budget);
+  }
+  return budget;
 }
 
 export function clearedSiblingResentMessage(
