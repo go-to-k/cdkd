@@ -288,7 +288,10 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
     declaredFunction('src/cli/commands/import/observed-capture.ts', RECONCILE),
   ]);
   const refersTo = (name: ts.Node, declarations: ReadonlySet<ts.Declaration>): boolean => {
-    let symbol = checker.getSymbolAtLocation(name);
+    // `{ buildStackState }` names the object member; its VALUE is the function.
+    let symbol = ts.isShorthandPropertyAssignment(name.parent)
+      ? checker.getShorthandAssignmentValueSymbol(name.parent)
+      : checker.getSymbolAtLocation(name);
     if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
       symbol = checker.getAliasedSymbol(symbol);
     }
@@ -344,9 +347,8 @@ function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.
               (left.name.text === 'properties' && holdsRecord(left.expression)))) ||
           (ts.isElementAccessExpression(left) &&
             ts.isStringLiteralLike(left.argumentExpression) &&
-            isTarget(
-              checker.getTypeAtLocation(left.expression).getProperty(left.argumentExpression.text)
-            ))
+            left.argumentExpression.text === 'properties' &&
+            holdsRecord(left.expression))
         ) {
           record(node);
         }
@@ -470,6 +472,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `export function probeNamespaced(...a: Parameters<typeof probeStackState.buildStackState>) {\n  return probeStackState.buildStackState(...a);\n}\n` +
         `export function probeHandedOn() {\n  return [probeAssemble];\n}\n` +
         `export function probeElementCall(...a: Parameters<typeof probeAssemble>) {\n  return probeStackState['buildStackState'](...a);\n}\n` +
+        `export function probeShorthand() {\n  return { probeAssemble };\n}\n` +
         `export type ProbeTypeOnly = ReturnType<typeof probeAssemble>;\n`;
       // The real caller with its reconcile call removed.
       const lockedFile = 'src/cli/commands/import/locked-import.ts';
@@ -508,6 +511,7 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         `${callerFile}#probeElementCall`,
         `${callerFile}#probeHandedOn`,
         `${callerFile}#probeNamespaced`,
+        `${callerFile}#probeShorthand`,
         `${lockedFile}#runLockedImport`,
       ]);
     },
