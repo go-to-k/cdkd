@@ -972,7 +972,9 @@ describe('DeployEngine records the outputs it skipped (issue #2740)', () => {
 
   it('go-to-k/cdkd#8256: a nested child that created a resource, then failed its final save, may have applied', async () => {
     const { engine, provider, stateBackend } = buildEngine({ creates: ['BucketB'] });
-    stateBackend.saveState.mockRejectedValue(new Error('S3 down'));
+    // Only the final save fails: the per-resource save succeeds, so no failure
+    // path journals a segment, and only the completed operation's note counts.
+    stateBackend.saveState.mockResolvedValueOnce('etag-1').mockRejectedValue(new Error('S3 down'));
     const outcome = await withChildJournalProbe(stackName, () => engine.deploy(stackName, template()));
     expect(provider['create']).toHaveBeenCalled();
     expect(outcome).toMatchObject({ leftNothing: false });
