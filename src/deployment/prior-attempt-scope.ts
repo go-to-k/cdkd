@@ -233,6 +233,28 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
 }
 
 /**
+ * go-to-k/cdkd#8256: `fn` with every error it throws marked
+ * {@link markRefusedBeforeApplying}. Only for a step that changes nothing in
+ * AWS before it can throw: a deploy's plan refusals and its approval
+ * question. A nested child runs them inside its parent row's provider call,
+ * and an unmarked refusal journaled that row as a failed op whose revert
+ * needs a child segment the refusal never wrote. A grandchild's refusal
+ * reaches the row through the child's own row error, whose logical id stops
+ * {@link isRefusedBeforeApplying}'s walk, so it never marks the row above.
+ */
+export function refusingBeforeApplying<A extends unknown[], R>(
+  fn: (...args: A) => Promise<R>
+): (...args: A) => Promise<R> {
+  return async (...args) => {
+    try {
+      return await fn(...args);
+    } catch (error) {
+      throw error instanceof Error ? markRefusedBeforeApplying(error) : error;
+    }
+  };
+}
+
+/**
  * True when the error, or a link of its bounded `.cause` chain, is marked —
  * walking only links that belong to `logicalId`. The walk stops at the first
  * link naming ANOTHER logical id (a nested stack's child resource, wrapped by

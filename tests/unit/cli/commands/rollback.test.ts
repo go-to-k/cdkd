@@ -3633,7 +3633,9 @@ describe('rollbackCommand — nested-stack rows (issue #3754)', () => {
     reason: 'no-rollback-failure',
     initialDeploy: false,
     operations: [],
-    failedOperations: [updateOp('old')],
+    // A child deploy that ran journals the attempted bag; one refused before
+    // changing anything does not (go-to-k/cdkd#8256).
+    failedOperations: [{ ...updateOp('old'), attemptedProperties: { TemplateURL: 'new' } }],
   });
   const childFailureJournal = {
     ...childJournal,
@@ -4083,6 +4085,32 @@ describe('rollbackCommand — nested-stack rows (issue #3754)', () => {
     const lines = info.mock.calls.map((c) => String(c[0]));
     expect(lines.some((l) => l.includes('nested stack S~Child replays its own journal'))).toBe(true);
     expect(lines.some((l) => l.includes('(nothing to undo)'))).toBe(true);
+  });
+
+  it('go-to-k/cdkd#8256: a nested row its child refused before changing anything plans a skip and no child replay', async () => {
+    const { getLogger } = await import('../../../../src/utils/logger.js');
+    const info = getLogger().info as ReturnType<typeof vi.fn>;
+    info.mockClear();
+    replayProvider.update.mockReset();
+    installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockImplementation(async (name: string) => (name === 'S' ? parentState : null)),
+      loadRollbackJournal: vi.fn().mockImplementation(async (name: string) =>
+        name === 'S'
+          ? parentJournalWith([
+              { ...failedChildSegment(), runId: 'r1', reason: 'auto-rollback-clean', failedOperations: [updateOp('old')] },
+            ])
+          : null
+      ),
+      ...({ dropRollbackJournalSegments: vi.fn().mockResolvedValue(0) } as object),
+    });
+
+    await expect(rollbackCommand('S', { ...baseOpts, revertFailed: true })).resolves.toBeUndefined();
+
+    const lines = info.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('Child') && l.includes('left nothing to revert'))).toBe(true);
+    expect(lines.some((l) => l.includes('no journal record for this run'))).toBe(false);
+    expect(replayProvider.update).not.toHaveBeenCalled();
   });
 
   it('a child preview that cannot be read says so instead of failing the command', async () => {

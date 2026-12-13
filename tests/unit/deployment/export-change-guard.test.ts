@@ -15,7 +15,8 @@ import {
   refuseDeferredExportChanges,
   refuseUnsafePlan,
 } from '../../../src/deployment/deploy-engine/deploy-flow/plan-checks.js';
-import { ExportInUseError } from '../../../src/utils/error-handler.js';
+import { ExportInUseError, ProvisioningError } from '../../../src/utils/error-handler.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -273,6 +274,14 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
       { consumerStack: 'Consumer', consumerRegion: 'us-east-1', exportName: EXPORT, reason: 'changed' },
     ]);
     expect((error as Error).message).toContain('which this deploy would change');
+    // go-to-k/cdkd#8256: a plan refusal applied nothing, so a nested child's
+    // refusal never journals its parent row as a revertable failed op.
+    expect(
+      isRefusedBeforeApplying(
+        new ProvisioningError('Failed to update resource Row', 'AWS::CloudFormation::Stack', 'Row', undefined, error as Error),
+        'Row'
+      )
+    ).toBe(true);
   });
 
   it('lets a consumer deployed in the same run through', async () => {

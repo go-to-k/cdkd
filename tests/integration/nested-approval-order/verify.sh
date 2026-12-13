@@ -12,7 +12,10 @@
 #      refuses, `Marker` is untouched (before the fix it was updated while the
 #      nested stack asked, and kept), `Input` ran first (the nested stack's
 #      plan reads it) and the role policy is unchanged;
-#   3. the same with the automatic rollback: `Marker` is still untouched;
+#      2b. `cdkd rollback --revert-failed` reverts `Input` and skips the
+#      nested row, which changed nothing (#8256);
+#   3. the same with the automatic rollback: `Marker` is still untouched, no
+#      revert is advised, and `--revert-failed` has nothing to fail on;
 #   4. `--yes` deploys v2: `Marker`, `Input` and the policy all move;
 #   5. destroy.
 set -euo pipefail
@@ -179,12 +182,33 @@ expect_param "${MARKER}" marker-v1
 expect_param "${INPUT}" input-v2
 expect_policy absent s3:GetObject
 
+echo "==> Phase 2b: cdkd rollback --revert-failed reverts Input and skips the refused nested row (#8256)"
+run_cdkd rollback "${STACK}" --revert-failed --yes
+expect_rc 0 "rollback --revert-failed after the nested refusal"
+expect_log "left nothing to revert"
+if grep -qF -- "its revert will FAIL" "${LOG}"; then
+  echo "FAIL: the plan still previews a child replay for the refused nested row (#8256)" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+expect_param "${INPUT}" input-v1
+expect_param "${MARKER}" marker-v1
+
 echo "==> Phase 3: the same with the automatic rollback"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening
 expect_rc 1 "v2 deploy refused by the nested stack, rolled back"
 expect_log "${REFUSAL}"
+# The refusal changed nothing, so no revert is advised (#8256); the refusal
+# line asserted above shows this run reached the nested stack's question.
+if grep -qF -- "--revert-failed" "${LOG}" || grep -qF -- "delete it manually" "${LOG}"; then
+  echo "FAIL: a refused nested stack is pointed at a revert (#8256)" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
 expect_param "${MARKER}" marker-v1
 expect_policy absent s3:GetObject
+run_cdkd rollback "${STACK}" --revert-failed --yes
+expect_rc 0 "rollback --revert-failed after the rolled-back nested refusal"
 
 echo "==> Phase 4: --yes deploys v2"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --yes

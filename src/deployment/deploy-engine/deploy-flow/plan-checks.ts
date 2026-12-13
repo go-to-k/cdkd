@@ -21,6 +21,7 @@ import {
   renderUnreplacedTarget,
   replaceResourceIdsFor,
 } from '../../replace-resource-targets.js';
+import { refusingBeforeApplying } from '../../prior-attempt-scope.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   CC_TOP_LEVEL_REMOVAL_REFUSED,
@@ -71,7 +72,7 @@ import type { ResolverContext } from '../../intrinsic-resolver/context.js';
  * The refusals a deploy's plan must pass before any branch acts on it
  * (moved from `deploy-flow.ts`).
  */
-export async function refuseUnsafePlan(
+async function refuseUnsafePlanChecks(
   engine: DeployEngine,
   {
     stackName,
@@ -376,6 +377,12 @@ export async function refuseUnsafePlan(
   }
   return { deferredExports };
 }
+
+/**
+ * {@link refuseUnsafePlanChecks}. It reads state and AWS and writes nothing, so
+ * its refusals change nothing (go-to-k/cdkd#8256).
+ */
+export const refuseUnsafePlan = refusingBeforeApplying(refuseUnsafePlanChecks);
 
 /**
  * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
