@@ -4,8 +4,7 @@ name: PR Title Check
 # uses the TITLE as the squashed commit subject and release-please parses that
 # subject on `main` to decide the version bump and the CHANGELOG entry.
 #
-#   1. `shape`  — the title is a conventional commit of a known type.
-#                 (pre-existing job, unchanged)
+#   1. `check`  — the title is a conventional commit of a known type.
 #   2. `prefix-scope` — a release-triggering type (`feat:` / `fix:`) is backed by
 #                 at least one changed file under `src/**`. This is the CI port of
 #                 the deleted `.claude/hooks/pr-title-prefix-scope-gate.sh` and
@@ -70,22 +69,21 @@ jobs:
     # observed at least 82 s -- checks out the base and runs one
     # TypeScript checker.
     timeout-minutes: 20
-    # This job only READS. Nothing from
-    # the head is executed: the checkout is pinned to the BASE commit (see the
-    # step below), and the two PR-controlled inputs (title, file list) are
-    # fetched server-side with `gh` and passed as data, never interpolated into
-    # a shell.
+    # This job only READS. A fork PR's head is never executed: for a fork the
+    # checkout is pinned to the BASE commit (see the step below), and the two
+    # PR-controlled inputs (title, file list) are fetched server-side with `gh`
+    # and passed as data, never interpolated into a shell.
     permissions:
       contents: read
       pull-requests: read
     steps:
-      # BASE, not the merge ref. The default checkout resolves to
+      # Not the merge ref. The default checkout resolves to
       # `refs/pull/N/merge`, which CONTAINS the head's copy of this job's own
       # checker -- so a fork PR could replace `scripts/check-pr-title-prefix-scope.ts`
-      # with `process.exit(0)` and pass its own check. The comment above used to
-      # claim nothing from the head is executed; that was factually wrong, and
-      # the security review of go-to-k/cdkd#2717 caught it. This job needs no
-      # head content at all: the file list comes from the API below.
+      # with `process.exit(0)` and pass its own check (security review of
+      # go-to-k/cdkd#2717). A fork gets the BASE checker; a same-repo PR gets
+      # the head, for the reason in the `ref:` comment. The file list comes
+      # from the API below either way.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           # SAME-REPO PR -> the head; FORK PR -> the base.
