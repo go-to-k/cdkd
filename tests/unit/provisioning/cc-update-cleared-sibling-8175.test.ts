@@ -284,6 +284,19 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(sentPatches()).toHaveLength(1);
   });
 
+  it('a NESTED create-only path never makes its top-level key create-only (path.length === 1)', async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        ...SCHEMA,
+        createOnlyProperties: [...SCHEMA.createOnlyProperties, '/properties/Description/Nested'],
+      }),
+    });
+    await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
+      observedBeforeUpdate: observedV0,
+    });
+    expect(sentPatches()).toHaveLength(2);
+  });
+
   it('a throttled confirming read is retried, not read as "nothing to send" (K1)', async () => {
     ccModelReadRetryDelays.sleep = () => Promise.resolve();
     try {
