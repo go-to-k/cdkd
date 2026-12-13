@@ -185,7 +185,7 @@ wait_active() {
   local st=""
   for _ in $(seq 1 60); do
     st="$(aws logs list-integrations --region "${REGION}" \
-      --query "integrationSummaries[?integrationName=='${INTEGRATION}'].integrationStatus" --output text)"
+      --query "integrationSummaries[?integrationName=='${INTEGRATION}'].integrationStatus" --output text)" || return 1
     [ "${st}" = "ACTIVE" ] && return 0
     [ "${st}" = "FAILED" ] && break
     sleep 15
@@ -199,7 +199,7 @@ assert_survivors_exist() { # usage: assert_survivors_exist <details file> <label
   local f="$1" cid n
   cid="$(collection_id "${f}")"
   n="$(aws opensearchserverless batch-get-collection --ids "${cid}" --region "${REGION}" \
-    --query 'length(collectionDetails)' --output text)"
+    --query 'length(collectionDetails)' --output text)" || return 1
   [ "${n}" = "1" ] || { echo "FAIL: $2: collection ${cid} is gone (cdkd must leave it, as CloudFormation does)" >&2; exit 1; }
   aws opensearchserverless get-security-policy --type encryption --name "$(field "${f}" 'encryptionPolicy.policyName')" \
     --region "${REGION}" >/dev/null || { echo "FAIL: $2: the encryption policy is gone" >&2; exit 1; }

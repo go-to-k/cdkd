@@ -222,6 +222,24 @@ matches physical names only. The error for a Stage that failed to load names
 that command; see
 [the failed-Stage note](cli-deploy-safety-assembly-checks.md#a-pre-synthesized-assembly-is-trusted-input).
 
+## Resources the service created that a delete leaves
+
+Some services create resources of their own when you create one, and their
+delete does not remove them. CloudFormation leaves them too, so cdkd does not
+delete them either, but it names each one after the delete succeeds, on every
+path that deletes the resource (destroy, a removal from the template, a
+replacement, a rollback), with the AWS CLI command that deletes it:
+
+| Resource | What stays after its delete |
+| --- | --- |
+| `AWS::Logs::Integration` (OpenSearch) | The OpenSearch Serverless collection CloudWatch Logs created (it bills OCU hours), its encryption, network, data-access and lifecycle policies, and the direct-query data source. The OpenSearch application is named too, without a claim that it was made for this integration: CloudWatch Logs reuses an existing one. |
+| `AWS::SageMaker::Domain` | The home EFS file system with its mount targets, and the two NFS security groups SageMaker made for the domain. |
+| `AWS::Synthetics::Canary` | Every code layer version but the current one (runtimes that publish the code as a layer). |
+
+cdkd reads what identifies them just before the delete, because the delete
+erases that link. If that read fails, the delete goes ahead and cdkd warns how
+to find them instead.
+
 ## Related
 
 - [cdkd destroy](cli-destroy.md) — the command, its options and what can stop it

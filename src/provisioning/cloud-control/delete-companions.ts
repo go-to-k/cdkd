@@ -1,14 +1,17 @@
 import { GetResourceCommand } from '@aws-sdk/client-cloudcontrol';
-import { GetIntegrationCommand } from '@aws-sdk/client-cloudwatch-logs';
+import { CloudWatchLogsClient, GetIntegrationCommand } from '@aws-sdk/client-cloudwatch-logs';
 import {
   DescribeSecurityGroupRulesCommand,
   DescribeSecurityGroupsCommand,
+  EC2Client,
 } from '@aws-sdk/client-ec2';
-import { DescribeMountTargetsCommand } from '@aws-sdk/client-efs';
-import { ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
+import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
+import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
+import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
-import { safeMsg } from '../../utils/display-safe.js';
+import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
+import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 
 /**
@@ -83,8 +86,11 @@ export interface DeleteCompanionRow {
 }
 
 function isNotFound(error: unknown): boolean {
-  const name = (error as { name?: unknown } | null | undefined)?.name;
-  return name === 'ResourceNotFoundException' || name === 'NotFound';
+  const errorName = (error as { name?: unknown } | null | undefined)?.name;
+  return (
+    !isWaitAbandonedError(error) &&
+    (errorName === 'ResourceNotFoundException' || errorName === 'NotFound')
+  );
 }
 
 async function ccModel(
@@ -498,7 +504,8 @@ export async function reportDeleteCompanions(
     safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
       safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
       safeMsg`and ${captured.billing}. Delete them yourself if nothing else uses them:\n` +
-      lines.join('\n') +
+      // Each line is built by `safeMsg` above; only cdkd's own breaks join them.
+      safeMsg`${asIsMessage(lines.join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
   );
 }
@@ -511,27 +518,18 @@ export async function defaultDeleteCompanionDeps(
   if (region === undefined || region === '') {
     throw new Error("could not resolve the Cloud Control client's region");
   }
-  const { ambientClientDefaults } = await import('../../utils/ambient-client-defaults.js');
-  const [{ CloudWatchLogsClient }, { LambdaClient }, { EC2Client }, { EFSClient }] =
-    await Promise.all([
-      import('@aws-sdk/client-cloudwatch-logs'),
-      import('@aws-sdk/client-lambda'),
-      import('@aws-sdk/client-ec2'),
-      import('@aws-sdk/client-efs'),
-    ]);
   const lazy = <T>(make: () => T): (() => T) => {
     let client: T | undefined;
     return () => (client ??= make());
   };
-  const config = () => ({ ...ambientClientDefaults(), region });
   return {
     region,
     clients: {
       cloudControl,
-      logs: lazy(() => new CloudWatchLogsClient(config())),
-      lambda: lazy(() => new LambdaClient(config())),
-      ec2: lazy(() => new EC2Client(config())),
-      efs: lazy(() => new EFSClient(config())),
+      logs: lazy(() => new CloudWatchLogsClient({ ...ambientClientDefaults(), region })),
+      lambda: lazy(() => new LambdaClient({ ...ambientClientDefaults(), region })),
+      ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), region })),
+      efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), region })),
     },
   };
 }
