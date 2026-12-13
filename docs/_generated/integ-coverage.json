@@ -8109,6 +8109,7 @@
         "bedrock-agentcore",
         "budgets-action",
         "cc-api-fallback",
+        "cc-cleared-sibling-resend",
         "cc-getatt-readback",
         "cc-protection-flip-eks",
         "cc-read-back-empty-lists",
@@ -8304,6 +8305,9 @@
         ],
         "cc-api-fallback": [
           "l2"
+        ],
+        "cc-cleared-sibling-resend": [
+          "l1"
         ],
         "cc-getatt-readback": [
           "l2"
@@ -11634,6 +11638,7 @@
       "integs": [
         "bench-sdk",
         "cache-streaming",
+        "cc-cleared-sibling-resend",
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-to-sdk-reroute",
@@ -11717,6 +11722,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-cleared-sibling-resend": [
+          "literal"
         ],
         "cc-handler-default-name": [
           "l2"
@@ -13926,6 +13934,7 @@
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::Init",
+    "AWS::CloudFormation::StackSet",
     "AWS::CloudFront::Function",
     "AWS::CloudFront::KeyValueStore",
     "AWS::CloudWatch::CompositeAlarm",
