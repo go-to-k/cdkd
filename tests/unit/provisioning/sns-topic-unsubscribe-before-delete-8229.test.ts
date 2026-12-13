@@ -656,7 +656,14 @@ describe('the failed-create cleanup unsubscribes inline subscriptions (go-to-k/c
   });
 
   it('makes no listing call for a topic with an archive policy: DeleteTopic refuses it', async () => {
-    wireCreate();
+    const live = wireCreate();
+    const inner = snsSend.getMockImplementation()!;
+    snsSend.mockImplementation(async (command: any) => {
+      if (command instanceof DeleteTopicCommand) {
+        throw awsError('InvalidStateException', 'Invalid state: Cannot delete a topic with an ArchivePolicy');
+      }
+      return inner(command);
+    });
 
     await expect(
       new SNSTopicProvider().create('Topic', 'AWS::SNS::Topic', {
@@ -668,6 +675,10 @@ describe('the failed-create cleanup unsubscribes inline subscriptions (go-to-k/c
     ).rejects.toThrow('Endpoint');
 
     expect(sent()).not.toContain('ListSubscriptionsByTopicCommand');
+    expect(live.size).toBe(1);
+    // The remedy removes the archive policy before the delete it names.
+    expect(warned()).toContain(`aws sns set-topic-attributes --topic-arn ${TOPIC} --attribute-name ArchivePolicy`);
+    expect(warned()).toContain('aws sns delete-topic');
   });
 
   it('makes no listing call when the template declares no inline subscription', async () => {
