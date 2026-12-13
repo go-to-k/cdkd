@@ -127,15 +127,14 @@ export async function update(
         `'cdkd drift --accept' records the live one; only a deploy renames the role.`
     );
   }
-  // go-to-k/cdkd#5064: an un-named role whose recorded name differs from the
-  // derivation only by the naming scheme keeps it, never a replacement.
+  // go-to-k/cdkd#5064, #8263: a role no template ever named keeps its recorded
+  // name, whatever produced it (a CloudFormation migration included), never a
+  // replacement.
   const generatedNameKept = recordedGeneratedNameKept({
     recorded: physicalId,
     derived: derivedRoleName,
     declaredName: properties['RoleName'],
     previousDeclaredName: previousProperties['RoleName'],
-    logicalId,
-    options: { maxLength: 64 },
   });
   if (generatedNameKept) {
     log.debug(

@@ -7921,6 +7921,7 @@
         "iam-sibling-managed-policy-drift",
         "import-attributes",
         "import-auto-mode",
+        "import-migrate-pending-change",
         "replaced-delete-failed-rollback",
         "secret-derived-immutable-names",
         "unrecognized-key-autoroute"
@@ -7976,6 +7977,9 @@
           "literal"
         ],
         "import-auto-mode": [
+          "literal"
+        ],
+        "import-migrate-pending-change": [
           "literal"
         ],
         "replaced-delete-failed-rollback": [
