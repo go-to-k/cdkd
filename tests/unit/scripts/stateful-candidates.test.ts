@@ -1182,6 +1182,11 @@ describe('every registry type with a create-only property has a verdict (#8241)'
     expect(() =>
       registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', '{"types":{"AWS::X::Z":[["Name"]]}}')
     ).toThrow(/AWS::X::Y has create-only properties but no top-level capture/);
+    for (const bad of ['[]', '[["Name","SnapshotWindow"]]']) {
+      expect(() =>
+        registryPopulation('{"types":{"AWS::X::Y":[["Name"]]}}', `{"types":{"AWS::X::Y":${bad}}}`)
+      ).toThrow(/AWS::X::Y: the top-level capture must list one-segment property paths/);
+    }
     expect(populationViolations(new Map(), [])[0]).toMatch(/below the floor/);
   });
 

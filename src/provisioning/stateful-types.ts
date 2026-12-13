@@ -596,8 +596,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::Connect::PhoneNumber',
 
   // Found when the population widened to every registry type with a
-  // create-only property (go-to-k/cdkd#8241); no data-bearing signal fired on
-  // them. Each holds what users write through the service's own API, which
+  // create-only property (go-to-k/cdkd#8241); outside tier 2 or missed by the
+  // data-bearing signals (only QLDB fired one). Each holds what users write through the service's own API, which
   // DELETE + CREATE does not restore.
   // HealthOmics analytics stores: the variants and annotations imported into
   // them. (The sequence and reference stores are written off in `NOT_GUARDED`.)

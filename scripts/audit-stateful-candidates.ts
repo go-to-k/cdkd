@@ -1126,9 +1126,10 @@ export function undispositioned(
 }
 
 /**
- * {@link NOT_GUARDED} entries the current derivation no longer proposes. An
- * entry that stopped being a candidate is inert: it disposes of nothing, and
- * it would silently absorb a future type of the same name.
+ * {@link NOT_GUARDED} entries the current derivation no longer proposes and
+ * the whole-registry population (#8241) does not hold. Such an entry is
+ * inert: it disposes of nothing, and it would silently absorb a future type of
+ * the same name.
  */
 export function staleNotGuardedEntries(
   report: StatefulCandidateReport,
@@ -1198,6 +1199,9 @@ export function registryPopulation(
   for (const typeName of Object.keys(createOnly).sort()) {
     if ((createOnly[typeName] ?? []).length === 0) continue;
     const names = topLevel[typeName];
+    if (names !== undefined && (names.length === 0 || names.some((p) => p.length !== 1))) {
+      throw new Error(`${typeName}: the top-level capture must list one-segment property paths`);
+    }
     if (names === undefined) {
       throw new Error(
         `${typeName} has create-only properties but no top-level capture; refresh both captures`
