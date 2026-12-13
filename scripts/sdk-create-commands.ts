@@ -116,9 +116,11 @@ export class CreateCommandReader {
         if (st.name !== undefined) idx.classes.set(st.name.text, st);
         if (isDefault(st)) idx.classes.set('default', st);
         this.classModules.set(st, idx);
-      } else if (ts.isExportAssignment(st) && !st.isExportEquals && ts.isIdentifier(st.expression)) {
-        // `export default name;`
-        idx.reexports.set('default', { file, name: st.expression.text });
+      } else if (ts.isExportAssignment(st) && !st.isExportEquals) {
+        const e = st.expression;
+        // `export default name;` / `export default () => ...;`
+        if (ts.isIdentifier(e)) idx.reexports.set('default', { file, name: e.text });
+        else if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) idx.functions.set('default', e);
       }
       else if (ts.isVariableStatement(st)) {
         for (const d of st.declarationList.declarations) {

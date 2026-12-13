@@ -432,6 +432,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       'AWS::X::Undone': ['Id'],
       'AWS::X::NotUndone': ['Id'],
       'AWS::X::NoDelete': ['Id'],
+      'AWS::X::WildDelete': ['Id'],
       'AWS::B::Upsert': ['Id'],
     },
   });
@@ -448,6 +449,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       'AWS::X::Undone': ['s3:Put', 'x:Create'],
       'AWS::X::NotUndone': ['s3:Put', 'x:Create'],
       'AWS::X::NoDelete': ['s3:Put', 'x:Create'],
+      'AWS::X::WildDelete': ['s3:Put', 'x:Create'],
       'AWS::B::Upsert': ['x:Create', 'x:Put'],
     },
   });
@@ -464,11 +466,13 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       'AWS::X::Undone': ['s3:PutBucketPolicy', 'x:CreateUndone'],
       'AWS::X::NotUndone': ['s3:PutBucketPolicy', 'x:CreateNotUndone'],
       'AWS::X::NoDelete': ['s3:PutBucketPolicy', 'x:CreateNoDelete'],
+      'AWS::X::WildDelete': ['s3:PutBucketPolicy', 'x:CreateWildDelete'],
       'AWS::B::Upsert': ['x:CreateUpsert', 'x:PutUpsert'],
     },
   });
   const DELETES = JSON.stringify({
     deleteActions: {
+      'AWS::X::WildDelete': ['*'],
       'AWS::X::Undone': ['s3:DeleteBucketPolicy', 'x:DeleteUndone'],
       'AWS::X::NotUndone': ['s3:GetBucketPolicy', 'x:DeleteNotUndone'],
       'AWS::X::Helper': ['iam:GetRolePolicy', 'x:DeleteHelper'],
@@ -481,6 +485,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     'AWS::X::Policied': ['own-object', 'inferred', ['x:PutPolicy']],
     'AWS::X::Wild': ['own-object', 'inferred', ['x:*']],
     'AWS::X::Undone': ['member', 'inferred', ['s3:PutBucketPolicy']],
+    'AWS::X::WildDelete': ['member', 'inferred', ['s3:PutBucketPolicy']],
   };
   const fixture = (baseline = 'AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Regional\n', over: Record<string, string> = {}): SourceHost =>
     host({
@@ -502,7 +507,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
     // no record routes through Cloud Control. Regional: routed, but the capture lacks it, so it is taken.
     // Odd: a verb CREATE_ACTION_ROLES lacks counts as a write. Wild: `x:*` may send anything, `x:List*` reads.
     // Another service's write counts where the delete also writes through it (Undone), or the delete capture
-    // lacks the type (NoDelete); not where the delete only reads it (NotUndone, Helper).
+    // lacks the type (NoDelete) or may send anything (WildDelete); not where the delete only reads it (NotUndone, Helper).
     const population = createWritePopulation(ACTIONS, DELETES, ['AWS::X::Slot'], CC_ROUTED);
     expect(Object.fromEntries(population)).toEqual({
       'AWS::X::Configured': ['x:RegisterDefaultConfigured'],
@@ -512,6 +517,7 @@ describe('Cloud Control creates that also write something existing (#8241)', () 
       'AWS::X::Regional': [UNCAPTURED],
       'AWS::X::Undone': ['s3:PutBucketPolicy'],
       'AWS::X::Wild': ['x:*'],
+      'AWS::X::WildDelete': ['s3:PutBucketPolicy'],
     });
     // An SDK type a record can route through Cloud Control is taken like any other.
     expect(createWritePopulation(ACTIONS, DELETES, [], ['AWS::B::Upsert']).get('AWS::B::Upsert')).toEqual(['x:PutUpsert']);
@@ -666,8 +672,9 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
     );
     write(
       'src/provisioning/providers/helper-default.ts',
-      `import { SetZCommand } from '@aws-sdk/client-z';\nexport default class Helper { go() { return new SetZCommand({}); } }`
+      `import { SetZCommand } from '@aws-sdk/client-z';\nimport arrow from './arrow-default.js';\nexport default class Helper { go() { return [new SetZCommand({}), arrow()]; } }`
     );
+    write('src/provisioning/providers/arrow-default.ts', `import { PutArrowCommand } from '@aws-sdk/client-z';\nexport default () => new PutArrowCommand({});`);
     write(
       'src/provisioning/providers/p.ts',
       [
@@ -724,7 +731,7 @@ describe('SDK create commands pinned to each verdict (#8241)', () => {
     // F falls through into G's clause, which ends in a return; an aliased import records the exported name,
     // a namespace import its member, and `this.field.run()` / `this.other.go()` follow the class each field
     // holds (a default import included).
-    const gCommands = ['AttachYCommand', 'GCommand', 'PutRolePolicyCommand', 'SetZCommand'];
+    const gCommands = ['AttachYCommand', 'GCommand', 'PutArrowCommand', 'PutRolePolicyCommand', 'SetZCommand'];
     expect(reader.createCommands('R', 'AWS::R::F')).toEqual(['FCommand', ...gCommands].sort());
     expect(reader.createCommands('R', 'AWS::R::G')).toEqual(gCommands);
     // No clause and no default takes the type: every clause counts.

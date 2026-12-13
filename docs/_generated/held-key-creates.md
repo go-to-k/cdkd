@@ -738,7 +738,8 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 
 ## Cloud Control creates that also write something existing
 
-Every other Cloud Control type with no SDK provider whose create handler, beside its create
+Every other Cloud Control-routed type (no SDK provider, region-limited, or an SDK type a record
+can still route through Cloud Control) whose create handler, beside its create
 verb, sends an action that may write something that exists already (`CREATE_ACTION_ROLES` in
 `scripts/parent-slot-classification.ts`: a Put, Set, Associate, Attach, Register, Update, ...),
 of its own service or of one its delete handler also writes through (go-to-k/cdkd#8241), so the

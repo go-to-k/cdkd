@@ -244,7 +244,9 @@ export function createWritePopulation(
       continue;
     }
     const del = deletes[type];
-    const undoes = Array.isArray(del) ? new Set(del.filter(isAction).filter(writesExisting).map(namespace)) : undefined;
+    const delWrites = Array.isArray(del) ? del.filter(isAction).filter(writesExisting) : undefined;
+    // A delete that may send anything (`*`) undoes through every service, as a missing capture does.
+    const undoes = delWrites === undefined || delWrites.includes('*') ? undefined : new Set(delWrites.map(namespace));
     const writes = list
       .filter(isAction)
       .filter(writesExisting)
@@ -633,7 +635,8 @@ export function renderMarkdown(report: Report): string {
     '',
     '## Cloud Control creates that also write something existing',
     '',
-    'Every other Cloud Control type with no SDK provider whose create handler, beside its create',
+    'Every other Cloud Control-routed type (no SDK provider, region-limited, or an SDK type a record',
+    'can still route through Cloud Control) whose create handler, beside its create',
     'verb, sends an action that may write something that exists already (`CREATE_ACTION_ROLES` in',
     '`scripts/parent-slot-classification.ts`: a Put, Set, Associate, Attach, Register, Update, ...),',
     "of its own service or of one its delete handler also writes through (go-to-k/cdkd#8241), so the",
