@@ -78,8 +78,6 @@ interface ResourceState {
 }
 ```
 
-**A writer of `properties` outside the provider write path** (`src/deployment/deploy-engine/`, `src/provisioning/`) records no value AWS does not hold: `tests/unit/state/resource-properties-writer-population.test.ts` lists each with its reason, and an import writer's caller must reconcile through `captureObservedForImportedResources`.
-
 `acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an imported or pre-v7 record holds create-only keys AWS holds). A create, replacement or rollback re-create rebuilds it, an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`), CC clears it, other spreading writers keep it.
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent keeps the pre-#4451 comparison.

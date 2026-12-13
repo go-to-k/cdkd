@@ -21,9 +21,12 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
  *   count, and says why it introduces no value AWS does not hold: a copy, a
  *   reference rename, a mask, a readback, or a transient record never saved;
  * - an `import` writer records the TEMPLATE's properties, which adopting a
- *   resource never sent: each function that calls one must also call
- *   `captureObservedForImportedResources`, whose required mode reconciles the
- *   record with AWS (`src/cli/commands/import/pending-changes.ts`).
+ *   resource never sent: each function that calls one (resolved by SYMBOL, so
+ *   an aliased or namespaced call counts) must also call
+ *   `captureObservedForImportedResources`, whose required mode decides which
+ *   records it reconciles with AWS (`src/cli/commands/import/pending-changes.ts`).
+ *   This fences the ROUTE; what the mode does to a persisted record is
+ *   `tests/unit/cli/import.test.ts`'s #8212 block.
  *
  * WHAT IS A WRITE, read type-aware through the compiler, not by spelling: an
  * assignment to a `properties` member that IS `ResourceState.properties` (the
@@ -31,13 +34,16 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
  * `properties` field does not), an object-literal `properties` member whose
  * contextual type's member is that one, and a `properties` member of a literal
  * spreading a value whose `properties` is that one (`{ ...record, properties }`).
+ * A cast around the record (`(r as { properties: X }).properties = ...`) and a
+ * possibly-`undefined` record are read through to the record.
  *
  * NOT CAUGHT: a generic helper whose parameter is a structural
  * `{ properties: ... }` rather than `ResourceState` (the redaction walks'
  * `scrubResourceRecord`, `stored-record-finish.ts`): its member is a different
- * symbol. Those helpers rewrite a bag they are handed (mask, reposition), and
- * their callers are the writers this file sees. Nor a literal with no
- * contextual type and no record spread, or `Object.assign`.
+ * symbol, and its result can be persisted by a caller this file does not
+ * list. Accepted because those helpers only mask or reposition the bag they
+ * are handed. Nor a literal with no contextual type and no record spread, or
+ * `Object.assign`.
  */
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
@@ -76,7 +82,7 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
   'src/cli/commands/import/observed-capture.ts#captureObservedForImportedResources': {
     sites: 1,
     kind: 'readback',
-    why: "THE reconcile: AWS's redacted value at each key that differs (#8212).",
+    why: "THE reconcile: AWS's redacted value at a differing key it may record (#8212).",
   },
   'src/cli/commands/import/resolve-properties.ts#resolveImportedProperties': {
     sites: 1,
@@ -163,6 +169,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'readback',
     why: 'Records the live zone only where it equals the declared one.',
   },
+  'src/state/malformed-resources-bag/properties.ts#repairMalformedResourcePropertiesForReadOnly': {
+    sites: 1,
+    kind: 'transient',
+    why: 'A read-only repair of an unreadable bag to `{}` for one diff; never saved.',
+  },
   'src/state/logical-id-rename.ts#rewriteRecordReferences': {
     sites: 1,
     kind: 'rename',
@@ -180,6 +191,7 @@ const walk = (dir: string): string[] =>
   });
 
 interface Scan {
+  program: ts.Program;
   /** `file#function` -> site count, every writer outside {@link PROVIDER_WRITE_PATH}. */
   writers: Map<string, number>;
   /** Writers under {@link PROVIDER_WRITE_PATH}. */
@@ -216,7 +228,7 @@ function outermost(node: ts.Node): ts.Node | undefined {
   return found;
 }
 
-function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
+function scan(sources: ReadonlyMap<string, string> = new Map(), oldProgram?: ts.Program): Scan {
   const roots = walk(join(REPO_ROOT, 'src'));
   const config = ts.parseJsonConfigFileContent(
     ts.readConfigFile(join(REPO_ROOT, 'tsconfig.json'), (p) => ts.sys.readFile(p)).config,
@@ -228,7 +240,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
   // A probe substitutes a file's text without touching the tree.
   const readFile = host.readFile.bind(host);
   host.readFile = (file) => sources.get(relative(REPO_ROOT, file).split('\\').join('/')) ?? readFile(file);
-  const program = ts.createProgram(roots, options, host);
+  const program = ts.createProgram(roots, options, host, oldProgram);
   const checker = program.getTypeChecker();
 
   const stateFile = program.getSourceFile(join(REPO_ROOT, 'src/types/state/resource-state.ts'));
@@ -247,11 +259,51 @@ function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
 
   const writers = new Map<string, number>();
   let providerPathSites = 0;
-  const importWriterNames = new Set(
+  // The import writers' and the reconcile's DECLARATIONS, so a call is matched
+  // by the symbol it resolves to, never by the name it is spelled with.
+  const declaredFunction = (file: string, name: string): ts.Declaration => {
+    const sf = program.getSourceFile(join(REPO_ROOT, file));
+    let found: ts.Declaration | undefined;
+    sf?.forEachChild((n) => {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === name) found = n;
+    });
+    if (found === undefined) throw new Error(`${file}#${name} not found: the fence reads nothing`);
+    return found;
+  };
+  const importWriters = new Set(
     Object.entries(WRITERS)
       .filter(([, w]) => w.kind === 'import')
-      .map(([key]) => key.split('#')[1]!)
+      .map(([key]) => declaredFunction(key.split('#')[0]!, key.split('#')[1]!))
   );
+  const reconcilers = new Set([
+    declaredFunction('src/cli/commands/import/observed-capture.ts', RECONCILE),
+  ]);
+  const refersTo = (name: ts.Node, declarations: ReadonlySet<ts.Declaration>): boolean => {
+    let symbol = checker.getSymbolAtLocation(name);
+    if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) {
+      symbol = checker.getAliasedSymbol(symbol);
+    }
+    return (symbol?.declarations ?? []).some((d) => declarations.has(d));
+  };
+  const isCallTo = (call: ts.CallExpression, declarations: ReadonlySet<ts.Declaration>): boolean =>
+    refersTo(
+      ts.isPropertyAccessExpression(call.expression) ? call.expression.name : call.expression,
+      declarations
+    );
+  /** The `properties` member of the record `expr` holds, under any casts and `undefined`. */
+  const recordMember = (expr: ts.Expression): ts.Symbol | undefined => {
+    let inner: ts.Expression = expr;
+    while (
+      ts.isParenthesizedExpression(inner) ||
+      ts.isAsExpression(inner) ||
+      ts.isNonNullExpression(inner) ||
+      ts.isSatisfiesExpression(inner) ||
+      ts.isTypeAssertionExpression(inner)
+    ) {
+      inner = inner.expression;
+    }
+    return checker.getNonNullableType(checker.getTypeAtLocation(inner)).getProperty('properties');
+  };
   const importCallers = new Map<string, boolean>();
 
   for (const abs of roots) {
@@ -269,9 +321,16 @@ function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
       if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const left = node.left;
         if (
-          (ts.isPropertyAccessExpression(left) && isTarget(checker.getSymbolAtLocation(left.name))) ||
+          (ts.isPropertyAccessExpression(left) &&
+            (isTarget(checker.getSymbolAtLocation(left.name)) ||
+              // Through a cast (`(r as { properties: X }).properties = ...`):
+              // the record the cast wraps.
+              (left.name.text === 'properties' && isTarget(recordMember(left.expression))))) ||
           (ts.isElementAccessExpression(left) &&
-            isTarget(checker.getSymbolAtLocation(left.argumentExpression)))
+            ts.isStringLiteralLike(left.argumentExpression) &&
+            isTarget(
+              checker.getTypeAtLocation(left.expression).getProperty(left.argumentExpression.text)
+            ))
         ) {
           record(node);
         }
@@ -279,7 +338,7 @@ function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
       if (
         (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
         ts.isObjectLiteralExpression(node.parent) &&
-        node.name.getText() === 'properties'
+        memberName(node.name) === 'properties'
       ) {
         const literal = node.parent;
         const contextual = checker.getContextualType(literal);
@@ -288,31 +347,44 @@ function scan(sources: ReadonlyMap<string, string> = new Map()): Scan {
         const spread = literal.properties.some(
           (p) =>
             ts.isSpreadAssignment(p) &&
-            isTarget(checker.getTypeAtLocation(p.expression).getProperty('properties'))
+            isTarget(recordMember(p.expression))
         );
         if (typed || spread) record(node);
       }
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const called = node.expression.text;
-        if (importWriterNames.has(called)) {
-          const fn = outermost(node);
-          const key = `${rel}#${fn ? nameOf(fn) : '<module>'}`;
-          const reconciles =
-            fn !== undefined &&
-            (function calls(n: ts.Node): boolean {
-              if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === RECONCILE) {
-                return true;
-              }
-              return ts.forEachChild(n, calls) ?? false;
-            })(fn);
-          importCallers.set(key, (importCallers.get(key) ?? true) && reconciles);
-        }
+      // Any reference to an import writer outside an import or export clause: a
+      // call, or the function handed on as a value (`.map(buildStackState)`).
+      if (
+        ts.isIdentifier(node) &&
+        !ts.isImportSpecifier(node.parent) &&
+        !ts.isExportSpecifier(node.parent) &&
+        !ts.isImportClause(node.parent) &&
+        !ts.isFunctionDeclaration(node.parent) &&
+        refersTo(node, importWriters)
+      ) {
+        const fn = outermost(node);
+        const key = `${rel}#${fn ? nameOf(fn) : '<module>'}`;
+        const reconciles =
+          fn !== undefined &&
+          (function calls(n: ts.Node): boolean {
+            if (ts.isCallExpression(n) && isCallTo(n, reconcilers)) return true;
+            return ts.forEachChild(n, calls) ?? false;
+          })(fn);
+        importCallers.set(key, (importCallers.get(key) ?? true) && reconciles);
       }
       ts.forEachChild(node, visit);
     };
     visit(sf);
   }
-  return { writers, providerPathSites, importCallers };
+  return { program, writers, providerPathSites, importCallers };
+}
+
+/** A member name however it is spelled: `properties`, `'properties'`, `['properties']`. */
+function memberName(name: ts.PropertyName): string | undefined {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name) && ts.isStringLiteralLike(name.expression)) {
+    return name.expression.text;
+  }
+  return undefined;
 }
 
 const sorted = (m: ReadonlyMap<string, number>): Record<string, number> =>
@@ -325,11 +397,15 @@ const expected = (): Record<string, number> =>
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   );
 
+/** The real tree's scan, built once: each scan is a full type-checked program. */
+let base: Scan | undefined;
+const realTree = (): Scan => (base ??= scan());
+
 describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () => {
   it(
     'lists every writer outside the provider write path, and every import writer reconciles',
     () => {
-      const { writers, providerPathSites, importCallers } = scan();
+      const { writers, providerPathSites, importCallers } = realTree();
       // Literal floors, so a scan that reads nothing cannot pass.
       expect(providerPathSites).toBeGreaterThanOrEqual(10);
       expect(writers.size).toBeGreaterThanOrEqual(20);
@@ -337,7 +413,10 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
         expected()
       );
       // Every function that calls an import writer reconciles the record with AWS.
-      expect(importCallers.size).toBeGreaterThanOrEqual(2);
+      expect([...importCallers.keys()].sort()).toEqual([
+        'src/cli/commands/import/locked-import.ts#runLockedImport',
+        'src/cli/commands/import/nested.ts#importNestedStackChildrenRecursive',
+      ]);
       expect(
         [...importCallers].filter(([, reconciles]) => !reconciles).map(([key]) => key),
         `a caller of an import writer must call ${RECONCILE}`
@@ -347,22 +426,64 @@ describe('ResourceState.properties writer population (go-to-k/cdkd#8212)', () =>
   );
 
   it(
-    'probe: a new writer in a listed file, and an import caller without the reconcile, both fail',
+    'probe: new writers in every spelling, and import callers that skip the reconcile, all fail',
     () => {
-      const file = 'src/cli/commands/import/noecho-position.ts';
-      const original = ts.sys.readFile(join(REPO_ROOT, file))!;
-      const added = `${original}\nexport function probeWriter(r: import('../../../types/state.js').ResourceState): void {\n  r.properties = { Injected: true };\n}\n`;
-      const probed = scan(new Map([[file, added]]));
-      expect(sorted(probed.writers)).not.toEqual(expected());
-      expect(probed.writers.get(`${file}#probeWriter`)).toBe(1);
-
-      const caller = 'src/cli/commands/import/locked-import.ts';
-      const text = ts.sys.readFile(join(REPO_ROOT, caller))!;
-      const withoutReconcile = text.replace(/await captureObservedForImportedResources\(/, 'await Promise.resolve(');
-      expect(withoutReconcile).not.toBe(text);
-      const unreconciled = scan(new Map([[caller, withoutReconcile]]));
-      expect([...unreconciled.importCallers].filter(([, ok]) => !ok).map(([k]) => k)).toEqual([
-        `${caller}#runLockedImport`,
+      const read = (file: string): string => ts.sys.readFile(join(REPO_ROOT, file))!;
+      const writerFile = 'src/cli/commands/import/noecho-position.ts';
+      const stateType = "import('../../../types/state.js').ResourceState";
+      const writersAdded =
+        `${read(writerFile)}\n` +
+        `export function probeAssign(r: ${stateType}): void {\n  r.properties = { A: 1 };\n}\n` +
+        `export function probeElement(r: ${stateType}): void {\n  r['properties'] = { A: 1 };\n}\n` +
+        `export function probeQuoted(): ${stateType} {\n  return { physicalId: 'p', resourceType: 't', 'properties': {} };\n}\n` +
+        `export function probeComputed(): ${stateType} {\n  return { physicalId: 'p', resourceType: 't', ['properties']: {} };\n}\n` +
+        `export function probeSpread(r: ${stateType} | undefined) {\n  const out = { ...r, properties: {} };\n  return out;\n}\n` +
+        `export function probeCast(r: ${stateType}): void {\n  (r as { properties: unknown }).properties = {};\n}\n`;
+      // An aliased and a namespaced import-writer call, neither reconciling.
+      const callerFile = 'src/cli/commands/import/import-one.ts';
+      const callersAdded =
+        `import { buildStackState as probeAssemble } from './stack-state.js';\n` +
+        `import * as probeStackState from './stack-state.js';\n` +
+        `${read(callerFile)}\n` +
+        `export function probeAliased(...a: Parameters<typeof probeAssemble>) {\n  return probeAssemble(...a);\n}\n` +
+        `export function probeNamespaced(...a: Parameters<typeof probeStackState.buildStackState>) {\n  return probeStackState.buildStackState(...a);\n}\n` +
+        `export function probeHandedOn() {\n  return [probeAssemble];\n}\n`;
+      // The real caller with its reconcile call removed.
+      const lockedFile = 'src/cli/commands/import/locked-import.ts';
+      const locked = read(lockedFile);
+      const withoutReconcile = locked.replace(
+        /await captureObservedForImportedResources\(/,
+        'await Promise.resolve('
+      );
+      expect(withoutReconcile).not.toBe(locked);
+      const probed = scan(
+        new Map([
+          [writerFile, writersAdded],
+          [callerFile, callersAdded],
+          [lockedFile, withoutReconcile],
+        ]),
+        realTree().program
+      );
+      for (const fn of [
+        'probeAssign',
+        'probeElement',
+        'probeQuoted',
+        'probeComputed',
+        'probeSpread',
+        'probeCast',
+      ]) {
+        expect(probed.writers.get(`${writerFile}#${fn}`), fn).toBe(1);
+      }
+      expect(
+        [...probed.importCallers]
+          .filter(([, ok]) => !ok)
+          .map(([k]) => k)
+          .sort()
+      ).toEqual([
+        `${callerFile}#probeAliased`,
+        `${callerFile}#probeHandedOn`,
+        `${callerFile}#probeNamespaced`,
+        `${lockedFile}#runLockedImport`,
       ]);
     },
     CONTENDED_CASE_TIMEOUT_MS
