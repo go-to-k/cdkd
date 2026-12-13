@@ -93,16 +93,23 @@ object, confirm the notification fired): a clean summary proves nothing.
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
 credentials, a container's environment), pass it the way users do: a
-`{{resolve:secretsmanager:...}}` / `{{resolve:ssm-secure:...}}` reference or a
-`NoEcho` parameter, with a distinctive plaintext. Then grep for that plaintext
-in every output this run produces (deploy, diff, drift, events, `--verbose`,
-error messages) and in each stack's `state.json`, older versions included.
-Past leaks came through `--verbose` logs, nested stacks, a secret-derived name
-inside an ARN or physical id, rollback, and diff / drift output;
+`NoEcho` parameter, or a `{{resolve:secretsmanager:...}}` /
+`{{resolve:ssm-secure:...}}` reference to a secret this run creates under the
+`CdkdBughunt${RUN}` name with a made-up value (never an existing secret; delete
+it in §5). Use the value whole and, where the pattern does, in pieces
+(`Fn::Split` / `Fn::Select`, `Fn::Base64`, a short value), and search for
+every form. Search every output the run produces (deploy, diff, drift, events,
+`state show`, `export`, `local`, `--verbose`, error and refusal messages) and
+every state-bucket object the run wrote, in all versions: state, rollback
+journal, exports index, orphans, `deployments/*.jsonl`. A hit is a finding
+unless `SECURITY.md` or the secrets docs (`docs/state-management-secrets.md`,
+`docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) name that exact place
+as storing or showing it in the clear; logs and error messages are never
+covered. Past leaks came through `--verbose` logs, nested stacks, rollback,
+refusal messages and diff / drift output;
 `gh issue list --state closed --search "secret in:title"` shows their shapes.
-A hit is a finding unless the secrets docs (`docs/state-management-secrets.md`,
-`docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) say that value is
-stored or shown in the clear.
+An issue or PR for a hit names where it appeared (file or key, JSON path, log
+line), never the value.
 
 ### 4. Test an UPDATE
 
