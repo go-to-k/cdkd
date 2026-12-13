@@ -727,8 +727,10 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   # delete the file system because the file system root volume has child
   # volumes ... DELETE_CHILD_VOLUMES_AND_SNAPSHOTS option has been provided.")
   # shows only under --verbose; cdkd prints the error class.
-  if sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -q "Vol.*AWS::FSx::Volume\|AWS::FSx::Volume.*Vol"; then
-    echo "FAIL [phase 3]: the stack volume ${STACK_VOLUME_ID} with snapshot ${VOLUME_SNAPSHOT_ID} failed to delete (go-to-k/cdkd#8241: DeleteVolume must carry the recorded OpenZFSConfiguration.Options)" >&2
+  # The volume goes first (it reads the file system's RootVolumeId), so one
+  # still present after a failed destroy is the volume delete that failed.
+  if [ -n "${STACK_VOLUME_ID}" ] && ! gone_probe aws fsx describe-volumes --volume-ids "${STACK_VOLUME_ID}" --region "${REGION}"; then
+    echo "FAIL [phase 3]: the stack volume ${STACK_VOLUME_ID} with snapshot ${VOLUME_SNAPSHOT_ID} is still present (go-to-k/cdkd#8241: DeleteVolume must carry the recorded OpenZFSConfiguration.Options)" >&2
   elif sed 's/\x1b\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -qF "Failed to delete FSx FileSystem Fs: BadRequest"; then
     echo "FAIL [phase 3]: FSx refused to delete the file system with child volume ${CHILD_VOLUME_ID} present (issue #5431: DeleteFileSystem must carry the recorded OpenZFSConfiguration.Options)" >&2
   else

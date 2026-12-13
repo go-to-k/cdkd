@@ -77,7 +77,7 @@ function referencedTypes(prop: SpecProperty): Set<string> {
     const leaf = (t: SpecType): void => {
       if ('element' in t) leaf(t.element);
       else if ('types' in t) t.types.forEach(leaf);
-      else if ('reference' in t && !seen.has(t.reference.$ref) && seen.size < 6) {
+      else if ('reference' in t && !seen.has(t.reference.$ref)) {
         const next = new Set([...seen, t.reference.$ref]);
         for (const member of Object.values(SPEC.get('typeDefinition', t.reference.$ref).properties)) {
           visit(member, next);
