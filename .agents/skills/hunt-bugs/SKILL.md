@@ -34,9 +34,35 @@ verified gone ("Cleanup is non-negotiable" below).
 
 ### 1. Pick targets
 
-Use the area hint, else 3-5 common-but-untested patterns. Favor cheap, fast
-resources (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events /
-API GW); run slow ones (RDS / ElastiCache / CloudFront) sparingly.
+**First list what recent hunts already tried**, and (without an area hint)
+avoid repeating a resource family with the operation path it was tried with. Every deployed
+hunt stack, manual runs included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
+in the versioned state bucket, and the stack name says what it tried:
+```bash
+SINCE=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F)
+aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identity --query Account --output text)" \
+  --prefix cdkd/CdkdBughunt --output text \
+  --query "Versions[?LastModified>='${SINCE}' && ends_with(Key,'/state.json')].[LastModified,Key]" \
+  | grep -v '^None' | awk '{split($2,k,"/"); print substr($1,1,10), k[2]}' | sort -u -k2,2 | sort \
+  | awk '{n=$2; sub(/^CdkdBughunt/,"",n); if (!match(n,/^r[0-9]+/)) next
+          r=substr(n,1,RLENGTH); if (!(r in g)) {o[++c]=r; d[r]=$1}
+          g[r]=g[r]" "substr(n,RLENGTH+1)}
+         END {for (i=1; i<=c; i++) print d[o[i]], o[i]":"g[o[i]]}'   # one line per run
+gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SINCE}" --limit 100
+gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
+```
+
+Then use the area hint, else 3-5 common-but-untested patterns, from any
+resource type. Without an area hint, each run differs from the previous one in
+resource families AND in the operation it leans on. The common operations are
+deploy (create and update), destroy, `diff` and `drift` (especially
+`drift --revert`), and they come first. They are not the limit: any cdkd
+command or flag counts (list them from `node dist/cli.js --help` and each
+command's `--help`, not from memory), and when recent hunts already leaned on
+the common ones, pick one they have not used. Update and destroy are still
+tested every run (principle 2). Among common patterns (principle 1), prefer
+the fragile paths: replacement, rollback, cross-resource references, custom
+resources, delete ordering.
 
 ### 2. Scaffold a throwaway app
 
@@ -48,13 +74,14 @@ RUN="r$(date +%H%M)${RANDOM}"; HUNT_DIR="/tmp/cdkd-bughunt-${RUN}"; echo "$RUN"
 ```
 Shell variables may not survive between commands: write the printed id
 literally wherever `${RUN}` appears below. One CDK app under `$HUNT_DIR`, one
-stack per pattern, named `CdkdBughunt${RUN}<Pattern>`.
+stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
+(`SqsDlqReplace`, not `Body`) so step 1 of a later hunt can read it back.
 `pnpm install --ignore-workspace`, then `npx cdk synth -q`. State bucket:
 `cdkd-state-$(aws sts get-caller-identity --query Account --output text)`.
 **Record every stack you are about to deploy into the bug-hunt sentinel**
 (this arms the cleanup gate):
 ```bash
-.claude/skills/hunt-bugs/bughunt-track.sh add "CdkdBughunt${RUN}S3Notify" "CdkdBughunt${RUN}BucketDeploy" ...
+.claude/skills/hunt-bugs/bughunt-track.sh add "CdkdBughunt${RUN}S3NotifyRollback" "CdkdBughunt${RUN}BucketDeployDelete" ...
 ```
 
 ### 3. Deploy (parallel, capped)
