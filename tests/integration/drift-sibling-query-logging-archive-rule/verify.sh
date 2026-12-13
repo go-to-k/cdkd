@@ -201,7 +201,28 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
   fi
 }
 
+echo "==> Phase 1: deploy (no sibling rule yet)"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+ZONE_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.ZoneId // empty')"
+case "${ZONE_ID}" in Z?*) ;; *) echo "FAIL: ZoneId output is not a hosted zone id: '${ZONE_ID}'" >&2; exit 1 ;; esac
+expect_rules "Phase 1" "cdkd-own"
+expect_configs "Phase 1" 1
+run_drift
+expect_drift_rc 0 "Phase 1"
 
+echo "==> Phase 1b: add the sibling archive rule (analyzer unchanged)"
+CDKD_TEST_UPDATE=rule node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes
+expect_rules "Phase 1b" "cdkd-own cdkd-sibling"
+ANALYZER_BASELINE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '[.resources.Analyzer.observedProperties.ArchiveRules[]?.RuleName] | sort | join(" ")')"
+if [ "${ANALYZER_BASELINE}" != "cdkd-own" ]; then
+  echo "FAIL: premise: Phase 1b: the analyzer's baseline holds [${ANALYZER_BASELINE}], want [cdkd-own], so the phase cannot discriminate" >&2
+  exit 1
+fi
+echo "    ok: Phase 1b analyzer baseline [${ANALYZER_BASELINE}]"
+run_drift
+expect_drift_rc 0 "Phase 1b"
 
 echo "==> Phase 2: an out-of-band archive rule is drift; --revert deletes it alone"
 STRANGER="cdkd-stranger"
