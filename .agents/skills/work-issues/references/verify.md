@@ -237,10 +237,10 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
 ### 8-i. Fresh deploys, and who verifies what
 
 **A fresh deploy is a fresh FIXTURE** (`/new-integ`, then `/run-integ`), its
-stack names UNIQUE: the account may hold production stacks. After teardown, sweep for orphans it cannot reach (`/aws/lambda/*` log
-groups, RETAIN resources, Secrets in recovery, KMS keys pending deletion, and
-by family what a service made on the stack's behalf, which a clean delete
-leaves, #8232), A/B stacks included, then AGENTS.md's leftover check, which the `deployments/` store survives. A
+stack names UNIQUE: the account may hold production stacks. After teardown
+(A/B stacks too), sweep orphans it cannot reach (`/aws/lambda/*` log groups,
+RETAIN resources, Secrets in recovery, KMS keys pending deletion, what ANOTHER
+service made for it: a Logs integration's OpenSearch, #8232), then AGENTS.md's leftover check, which the `deployments/` store survives. A
 leftover a delete could not remove (a `DELETE_FAILED` stack, an in-use ENI) is
 a cdkd-bug candidate before it is cleanup: A/B it first (#7934).
 
@@ -262,8 +262,7 @@ it fire on the rollback replay, whose diff runs BACKWARD?" —
 (an unfiled deferral, an untested case) goes to the reviewer as a claim to break, #6133; a HAND replacement rule on a newly wired schema-mutable property
 adds "does a record LACKING the key replace?" — #5572's guard covers schema
 create-only drops only, #5730), to read by explicit sha after
-`git fetch origin +refs/pull/<N>/head:refs/review/pr-<N>` (`FETCH_HEAD` is
-shared across worktrees; `fetch.prune` deletes a short `pull/<N>/head` ref). A later fix round goes with the delta to the reviewer whose finding it fixes —
+`git fetch origin +refs/pull/<N>/head:refs/review/pr-<N>`. A later fix round goes with the delta to the reviewer whose finding it fixes —
 a security finding's fix to the SECURITY reviewer (#5890). **The reviewer set is
 `/review-pr`'s**, which sizes `src/**` only: count the FIXTURE into it too.
 Add ONE reviewer from the provider that did NOT implement, same brief: it
