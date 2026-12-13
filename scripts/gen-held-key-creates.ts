@@ -36,11 +36,21 @@
  *                  `CLOUD_CONTROL_SLOTS` row, a row naming no such type, or an
  *                  `overwrites-slot` row whose type `PARENT_SLOT_TYPES` lacks
  *                  (and the reverse) (go-to-k/cdkd#8076, #8105);
+ *   - write      — a Cloud Control type outside the slot population whose create
+ *                  ALSO sends an action that may write something existing
+ *                  (`CREATE_ACTION_ROLES`), with no `CREATE_WRITE_SLOTS`
+ *                  row and no line in `scripts/held-key-creates-unreviewed-baseline.txt`,
+ *                  or a row read against other actions than the capture now
+ *                  holds (go-to-k/cdkd#8241);
+ *   - sends      — an SDK type whose create can send other commands than
+ *                  `CREATE_SENDS` pins its verdict to (`scripts/sdk-create-commands.ts`
+ *                  reads them from the provider's source, go-to-k/cdkd#8241);
  *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
  *                  this script writes.
  *
  * BOUND: a verdict is a hand classification. A new provider is caught as a
- * gap; a changed create in an existing provider is not.
+ * gap, and a create that starts sending another command as `sends`; a create
+ * that sends the same commands with other arguments is not.
  *
  *   node --experimental-strip-types scripts/gen-held-key-creates.ts          # regenerate
  *   node --experimental-strip-types scripts/gen-held-key-creates.ts --check  # critic
@@ -51,8 +61,15 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { escapeCell } from './markdown-table.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
+import { readCcRoutedTypes } from './cc-update-population.ts';
+import { CREATE_SENDS } from './held-key-create-sends.ts';
+import { sdkCreateCommands } from './sdk-create-commands.ts';
 import {
   CLOUD_CONTROL_MEASURED,
+  CREATE_ACTION_ROLES,
+  CREATE_WRITE_SLOTS,
+  type CreateWriteRow,
   CLOUD_CONTROL_SLOTS,
   CREATE_FAMILY_VERBS,
   SERVICE_NAMESPACES,
@@ -74,6 +91,9 @@ export const REGISTER_FILE = 'src/provisioning/register-providers.ts';
 export const NAME_ADOPTING_FILE = 'src/deployment/replacement-name-holder/deploy-name.ts';
 export const PRIMARY_IDENTIFIERS_FILE = 'tests/fixtures/cfn-primary-identifiers.json';
 export const CREATE_VERBS_FILE = 'tests/fixtures/cfn-create-handler-verbs.json';
+export const CREATE_ACTIONS_FILE = 'tests/fixtures/cfn-create-handler-actions.json';
+export const DELETE_ACTIONS_FILE = 'tests/fixtures/cfn-delete-handler-actions.json';
+export const UNREVIEWED_BASELINE_FILE = 'scripts/held-key-creates-unreviewed-baseline.txt';
 export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
 /** What a `holder-check` file must call. */
 export const HOLDER_HELPERS = [
@@ -165,10 +185,151 @@ export function parentSlotPopulation(
     .sort();
 }
 
+/** The role key of a create-handler action (`RegisterDefaultPatchBaseline` → `register`); `undefined` for a wildcard. */
+export function createActionVerb(action: string): string | undefined {
+  return /^(?:Batch|Admin)?([A-Z]+(?![a-z])|[A-Za-z][a-z]+)/.exec(action)?.[1]?.toLowerCase();
+}
+
+/** Whether a create-handler action (`namespace:Action`) may write something that exists already. */
+export function writesExisting(action: string): boolean {
+  const name = action.slice(action.indexOf(':') + 1);
+  // A tagging call writes the type's own tags (`ssm:AddTagsToResource`, `s3:PutBucketTagging`).
+  if (/Tags(?:$|To|From|For|On)|Tagging$/.test(name)) return false;
+  const verb = createActionVerb(name);
+  // A bare wildcard (`ssm:*`) may send anything: fail closed.
+  if (verb === undefined) return true;
+  return (CREATE_ACTION_ROLES[verb] ?? 'write') === 'write';
+}
+
+/** What a type with no create-handler capture (a region-limited type) is pinned to: fail closed. */
+export const UNCAPTURED = '(no create-handler capture)';
+
+/**
+ * go-to-k/cdkd#8241: the Cloud Control-routed types (`ccRouted`: every type with no SDK provider,
+ * region-limited ones included, plus the SDK types a record can still route through Cloud
+ * Control, `readCcRoutedTypes`) that {@link parentSlotPopulation} leaves out, whose create
+ * handler ALSO sends an action that writes something that may exist already
+ * ({@link writesExisting}: a Put, Set, Associate, Attach, Update, Register, ...). The create
+ * verb no longer clears the type: a Create beside an `AssociateX` may land on a slot another
+ * record holds. An action of another service counts where the type's delete handler also writes
+ * through that service (`s3:PutBucketPolicy` beside a delete's `s3:DeleteBucketPolicy`): only
+ * then can the old record's delete undo what the new record wrote; a type the delete capture
+ * lacks counts every such action, and a type the create capture lacks is taken as
+ * {@link UNCAPTURED}. Maps each type to its actions, sorted: `CREATE_WRITE_SLOTS` pins its verdict
+ * to them.
+ */
+export function createWritePopulation(
+  createActionsJson: string,
+  deleteActionsJson: string,
+  slotPopulation: readonly string[],
+  ccRouted: readonly string[]
+): Map<string, string[]> {
+  const actions = (JSON.parse(createActionsJson) as { createActions?: Record<string, unknown> }).createActions;
+  if (actions === undefined || Object.keys(actions).length === 0) {
+    throw new Error(`${CREATE_ACTIONS_FILE} lists no createActions`);
+  }
+  const deletes = (JSON.parse(deleteActionsJson) as { deleteActions?: Record<string, unknown> }).deleteActions;
+  if (deletes === undefined || Object.keys(deletes).length === 0) {
+    throw new Error(`${DELETE_ACTIONS_FILE} lists no deleteActions`);
+  }
+  const namespace = (e: string): string => e.slice(0, e.indexOf(':'));
+  const isAction = (e: unknown): e is string => typeof e === 'string' && (e === '*' || e.includes(':'));
+  const skip = new Set(slotPopulation);
+  const out = new Map<string, string[]>();
+  for (const type of [...new Set(ccRouted)].sort()) {
+    if (skip.has(type)) continue;
+    const list = actions[type];
+    if (!Array.isArray(list)) {
+      out.set(type, [UNCAPTURED]);
+      continue;
+    }
+    const del = deletes[type];
+    const delWrites = Array.isArray(del) ? del.filter(isAction).filter(writesExisting) : undefined;
+    // A delete that may send anything (`*`) undoes through every service, as a missing capture does.
+    const undoes = delWrites === undefined || delWrites.includes('*') ? undefined : new Set(delWrites.map(namespace));
+    const writes = list
+      .filter(isAction)
+      .filter(writesExisting)
+      .filter((e) => e === '*' || isOwnNamespace(type, namespace(e)) || undoes === undefined || undoes.has(namespace(e)))
+      .sort();
+    if (writes.length > 0) out.set(type, writes);
+  }
+  return out;
+}
+
+/** The types of a shrink-only baseline file: one per line, `#` comments and blanks skipped. */
+export function baselineTypes(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'));
+}
+
+function writeProblems(
+  population: ReadonlyMap<string, readonly string[]>,
+  rows: Readonly<Record<string, CreateWriteRow>>,
+  baseline: readonly string[]
+): string[] {
+  const out: string[] = [];
+  const unreviewed = new Set(baseline);
+  for (const [type, writes] of population) {
+    const row = rows[type];
+    if (row === undefined) {
+      if (!unreviewed.has(type)) {
+        out.push(`${type}: no CREATE_WRITE_SLOTS row (its create also sends ${writes.join(', ')}: what does that do on a parent another record holds?)`);
+      }
+      continue;
+    }
+    if (unreviewed.has(type)) out.push(`${type}: classified in CREATE_WRITE_SLOTS, so delete its line from ${UNREVIEWED_BASELINE_FILE}`);
+    const [verdict, evidence, reviewed] = row;
+    if (reviewed.join(',') !== writes.join(',')) {
+      out.push(`${type}: its create now sends ${writes.join(', ')}; the verdict was read against ${reviewed.join(', ')} — re-read it, then update the row`);
+    }
+    if (verdict === 'displaces' && !evidence.includes('(measured')) {
+      out.push(`${type}: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none`);
+    }
+  }
+  for (const type of Object.keys(rows).sort()) {
+    if (!population.has(type)) out.push(`${type}: a CREATE_WRITE_SLOTS row naming no type of the population (its create no longer writes anything existing, or it left the registry)`);
+  }
+  const seen = new Set<string>();
+  for (const type of baseline) {
+    if (seen.has(type)) out.push(`${type}: listed twice in ${UNREVIEWED_BASELINE_FILE}`);
+    seen.add(type);
+    if (!population.has(type)) out.push(`${type}: in ${UNREVIEWED_BASELINE_FILE} but not in the population — delete the line`);
+  }
+  return out;
+}
+
+/** go-to-k/cdkd#8241: each `HELD_KEY_CREATES` row's pinned commands against what its create can send now. */
+function sendsProblems(
+  current: Readonly<Record<string, readonly string[]>>,
+  pinned: Readonly<Record<string, readonly string[]>>
+): string[] {
+  const out: string[] = [];
+  for (const [type, commands] of Object.entries(current).sort(([a], [b]) => a.localeCompare(b))) {
+    const was = pinned[type];
+    if (was === undefined) {
+      out.push(`${type}: no CREATE_SENDS entry; its create can send ${commands.join(', ') || 'nothing'} — classify the row against that, then pin it`);
+    } else if (was.join(',') !== commands.join(',')) {
+      const added = commands.filter((c) => !was.includes(c));
+      const dropped = was.filter((c) => !commands.includes(c));
+      out.push(
+        `${type}: its create changed (${[...added.map((c) => `+${c}`), ...dropped.map((c) => `-${c}`)].join(', ')}) — re-read its HELD_KEY_CREATES verdict against the new create, then update CREATE_SENDS`
+      );
+    }
+  }
+  for (const type of Object.keys(pinned).sort()) {
+    if (current[type] === undefined) out.push(`${type}: a CREATE_SENDS entry naming no registered type`);
+  }
+  return out;
+}
+
 function slotProblems(
   population: readonly string[],
   slots: Readonly<Record<string, readonly [ParentSlotVerdict, string]>>,
-  guarded: Set<string>
+  guarded: Set<string>,
+  writeRows: Readonly<Record<string, CreateWriteRow>> = {}
 ): string[] {
   const out: string[] = [];
   for (const type of population) {
@@ -179,12 +340,20 @@ function slotProblems(
       out.push(`${type}: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none`);
     }
     if (!population.includes(type)) out.push(`${type}: a CLOUD_CONTROL_SLOTS row naming no type of the population`);
+    if (verdict === 'own-object') out.push(`${type}: own-object is a CREATE_WRITE_SLOTS verdict; say what the create does on the parent`);
+    if (verdict === 'overwrites-slot' && !guarded.has(type)) {
+      out.push(`${type}: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`);
+    }
+  }
+  for (const [type, [verdict]] of Object.entries(writeRows).sort(([a], [b]) => a.localeCompare(b))) {
     if (verdict === 'overwrites-slot' && !guarded.has(type)) {
       out.push(`${type}: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`);
     }
   }
   for (const type of [...guarded].sort()) {
-    if (slots[type]?.[0] !== 'overwrites-slot') out.push(`${type}: in PARENT_SLOT_TYPES without an overwrites-slot row`);
+    if (slots[type]?.[0] !== 'overwrites-slot' && writeRows[type]?.[0] !== 'overwrites-slot') {
+      out.push(`${type}: in PARENT_SLOT_TYPES without an overwrites-slot row`);
+    }
   }
   return out;
 }
@@ -196,6 +365,20 @@ export interface Findings {
   brokenGuards: string[];
   outside: string[];
   slots: string[];
+  /** go-to-k/cdkd#8241: Cloud Control creates that also write something existing. */
+  writes: string[];
+  /** go-to-k/cdkd#8241: SDK creates whose commands moved off their verdict's pin. */
+  sends: string[];
+}
+
+/** What `analyze` reads besides files; injectable so the unit test runs on fixtures. */
+export interface AnalyzeInputs {
+  readonly writeRows?: Readonly<Record<string, CreateWriteRow>>;
+  readonly sends?: Readonly<Record<string, readonly string[]>>;
+  /** The Cloud Control-routed types; the default reads them as `readCcRoutedTypes` does. */
+  readonly ccRouted?: readonly string[];
+  /** `type -> commands its create can send`; the default reads the providers' source. */
+  readonly commands?: () => Readonly<Record<string, readonly string[]>>;
 }
 
 const NEEDS_GUARD: ReadonlySet<HeldKeyVerdict> = new Set(['adopts-same-id', 'upserts-other-id']);
@@ -269,21 +452,31 @@ export function analyze(
   host: SourceHost = diskHost,
   rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES,
   foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER,
-  slots: Readonly<Record<string, readonly [ParentSlotVerdict, string]>> = CLOUD_CONTROL_SLOTS
+  slots: Readonly<Record<string, readonly [ParentSlotVerdict, string]>> = CLOUD_CONTROL_SLOTS,
+  inputs: AnalyzeInputs = {}
 ): Findings {
   const registered = registeredTypes(host(REGISTER_FILE));
   const adopting = nameAdoptingTypes(host(NAME_ADOPTING_FILE));
+  const slotPopulation = parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), host(CREATE_VERBS_FILE), registered);
+  const writeRows = inputs.writeRows ?? CREATE_WRITE_SLOTS;
   const findings: Findings = {
     gaps: [],
     stale: [],
     unguarded: [],
     brokenGuards: [],
     outside: outsideProblems(rows, foreign, host),
-    slots: slotProblems(
-      parentSlotPopulation(host(PRIMARY_IDENTIFIERS_FILE), host(CREATE_VERBS_FILE), registered),
-      slots,
-      parentSlotTypes(host(PARENT_SLOT_FILE))
+    slots: slotProblems(slotPopulation, slots, parentSlotTypes(host(PARENT_SLOT_FILE)), writeRows),
+    writes: writeProblems(
+      createWritePopulation(
+        host(CREATE_ACTIONS_FILE),
+        host(DELETE_ACTIONS_FILE),
+        slotPopulation,
+        inputs.ccRouted ?? readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE)
+      ),
+      writeRows,
+      baselineTypes(host(UNREVIEWED_BASELINE_FILE))
     ),
+    sends: sendsProblems((inputs.commands ?? (() => sdkCreateCommands(repoRoot)))(), inputs.sends ?? CREATE_SENDS),
   };
   for (const type of registered) if (rows[type] === undefined) findings.gaps.push(type);
   for (const [type, row] of Object.entries(rows).sort(([a], [b]) => a.localeCompare(b))) {
@@ -306,9 +499,13 @@ export interface Report {
     create: string;
     guard: string;
     outside: string;
+    sends: readonly string[];
   }>;
   cloudControl: Array<{ type: string; verdict: HeldKeyVerdict; create: string }>;
   slots: Array<{ type: string; verdict: ParentSlotVerdict; evidence: string }>;
+  createWrites: Array<{ type: string; verdict: ParentSlotVerdict; evidence: string; writes: readonly string[] }>;
+  /** Cloud Control creates that also write something existing, not yet classified (shrink-only). */
+  unreviewed: string[];
 }
 
 function guardText(guard: HeldKeyGuard | undefined): string {
@@ -329,7 +526,10 @@ function outsideText(entry: ForeignHolderRow | undefined): string {
 
 export function buildReport(
   rows: Readonly<Record<string, HeldKeyRow>> = HELD_KEY_CREATES,
-  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER
+  foreign: Readonly<Record<string, ForeignHolderRow>> = FOREIGN_HOLDER,
+  writeRows: Readonly<Record<string, CreateWriteRow>> = CREATE_WRITE_SLOTS,
+  sends: Readonly<Record<string, readonly string[]>> = CREATE_SENDS,
+  unreviewed: readonly string[] = baselineTypes(diskHost(UNREVIEWED_BASELINE_FILE))
 ): Report {
   const counts: Record<HeldKeyVerdict, number> = {
     refuses: 0,
@@ -346,6 +546,7 @@ export function buildReport(
       create: row.create,
       guard: guardText(row.guard),
       outside: outsideText(foreign[type]),
+      sends: sends[type] ?? [],
     });
   }
   return {
@@ -355,6 +556,10 @@ export function buildReport(
     slots: Object.entries(CLOUD_CONTROL_SLOTS)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([type, [verdict, evidence]]) => ({ type, verdict, evidence })),
+    createWrites: Object.entries(writeRows)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([type, [verdict, evidence, writes]]) => ({ type, verdict, evidence, writes })),
+    unreviewed: [...unreviewed].sort(),
   };
 }
 
@@ -380,12 +585,16 @@ export function renderMarkdown(report: Report): string {
       .map(([verdict, n]) => `${n} ${verdict}`)
       .join(', ')}.`,
     '',
-    '| Type | On a held key | What the create does | Guard | Held outside the stack |',
-    '| --- | --- | --- | --- | --- |',
+    'The `Sends` column is the SDK commands the create can send (reads and tagging left out),',
+    'read from the provider\'s source: a create that sends another one fails CI until its verdict',
+    'is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).',
+    '',
+    '| Type | On a held key | What the create does | Guard | Held outside the stack | Sends |',
+    '| --- | --- | --- | --- | --- | --- |',
   ];
   for (const r of report.rows) {
     lines.push(
-      `| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} | ${escapeCell(r.guard)} | ${escapeCell(r.outside)} |`
+      `| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.create)} | ${escapeCell(r.guard)} | ${escapeCell(r.outside)} | ${escapeCell(r.sends.join(', '))} |`
     );
   }
   lines.push(
@@ -422,7 +631,33 @@ export function renderMarkdown(report: Report): string {
   for (const r of report.slots) {
     lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.evidence)} |`);
   }
-  lines.push('');
+  lines.push(
+    '',
+    '## Cloud Control creates that also write something existing',
+    '',
+    'Every other Cloud Control-routed type (no SDK provider, region-limited, or an SDK type a record',
+    'can still route through Cloud Control) whose create handler, beside its create',
+    'verb, sends an action that may write something that exists already (`CREATE_ACTION_ROLES` in',
+    '`scripts/parent-slot-classification.ts`: a Put, Set, Associate, Attach, Register, Update, ...),',
+    "of its own service or of one its delete handler also writes through (go-to-k/cdkd#8241), so the",
+    "old record's delete can undo what the new one wrote. Each verdict is pinned to the actions it",
+    'was read against (`tests/fixtures/cfn-create-handler-actions.json`): a schema refresh that',
+    'changes them fails CI until the row is re-read. `own-object`: the actions configure the object',
+    'the create itself makes.',
+    '',
+    '| Type | On an occupied parent | Evidence | Actions read |',
+    '| --- | --- | --- | --- |'
+  );
+  for (const r of report.createWrites) {
+    lines.push(`| \`${r.type}\` | ${r.verdict} | ${escapeCell(r.evidence)} | ${escapeCell(r.writes.join(', '))} |`);
+  }
+  lines.push(
+    '',
+    `Not yet classified (\`${UNREVIEWED_BASELINE_FILE}\`, which only shrinks): ${report.unreviewed.length} types.`,
+    '',
+    ...report.unreviewed.map((t) => `- \`${t}\``),
+    ''
+  );
   return lines.join('\n');
 }
 
@@ -470,6 +705,16 @@ function main(): void {
         'A Cloud Control parent-slot type needs a classification, and an overwrites-slot one a slot check (#8076):\n',
         f.slots,
         'slot'
+      ) +
+      section(
+        'A Cloud Control create that also writes something existing needs a verdict read against those actions (#8241):\n',
+        f.writes,
+        'write'
+      ) +
+      section(
+        'An SDK provider\'s create sends other commands than its held-key verdict was read against (#8241):\n',
+        f.sends,
+        'sends'
       ) +
       section('Generated files are stale — run `vp run gen:held-key-creates`:\n', staleFiles, 'stale file');
     if (text !== '') {

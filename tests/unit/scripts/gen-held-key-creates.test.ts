@@ -6,20 +6,31 @@
  * nothing" cannot pass as clean.
  */
 
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   NAME_ADOPTING_FILE,
   OUT_JSON,
   PARENT_SLOT_FILE,
   PRIMARY_IDENTIFIERS_FILE,
   CREATE_VERBS_FILE,
+  CREATE_ACTIONS_FILE,
+  DELETE_ACTIONS_FILE,
+  UNREVIEWED_BASELINE_FILE,
   OUT_MD,
   REGISTER_FILE,
   analyze,
+  baselineTypes,
   buildReport,
+  createActionVerb,
+  UNCAPTURED,
+  createWritePopulation,
+  writesExisting,
+  type AnalyzeInputs,
+  type Findings,
   nameAdoptingTypes,
   isOwnNamespace,
   parentSlotPopulation,
@@ -31,12 +42,21 @@ import {
 } from '../../../scripts/gen-held-key-creates.ts';
 import {
   CLOUD_CONTROL_SLOTS,
+  CREATE_ACTION_ROLES,
+  CREATE_FAMILY_VERBS,
+  CREATE_WRITE_SLOTS,
+  type CreateWriteRow,
   SERVICE_NAMESPACES,
   FOREIGN_HOLDER,
   HELD_KEY_CREATES,
   type ForeignHolderRow,
   type HeldKeyRow,
 } from '../../../scripts/held-key-creates.ts';
+import { CREATE_SENDS } from '../../../scripts/held-key-create-sends.ts';
+import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
+import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
+import { CreateCommandReader, READ_ONLY_COMMAND, registeredClasses, sdkCreateCommands } from '../../../scripts/sdk-create-commands.ts';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import {
   loadProviderClasses,
@@ -44,6 +64,9 @@ import {
 } from '../../../src/provisioning/register-providers.js';
 
 await loadProviderClasses();
+
+// The real-tree cases walk every provider's source.
+vi.setConfig({ testTimeout: CONTENDED_CASE_TIMEOUT_MS });
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const disk: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
@@ -68,6 +91,13 @@ const REAL_CC_IDS = (() => {
   return JSON.stringify({ primaryIdentifiers: Object.fromEntries(Object.entries(ids).filter(([t]) => !sdk.has(t))) });
 })();
 
+/** The real create actions minus the real SDK types, likewise. */
+const REAL_CC_ACTIONS = (() => {
+  const sdk = new Set(registeredTypes(disk(REGISTER_FILE)));
+  const actions = (JSON.parse(disk(CREATE_ACTIONS_FILE)) as { createActions: Record<string, unknown> }).createActions;
+  return JSON.stringify({ createActions: Object.fromEntries(Object.entries(actions).filter(([t]) => !sdk.has(t))) });
+})();
+
 function host(over: Record<string, string> = {}): SourceHost {
   const files: Record<string, string> = {
     [REGISTER_FILE]: REGISTER,
@@ -77,6 +107,10 @@ function host(over: Record<string, string> = {}): SourceHost {
     [PRIMARY_IDENTIFIERS_FILE]: REAL_CC_IDS,
     [CREATE_VERBS_FILE]: disk(CREATE_VERBS_FILE),
     [PARENT_SLOT_FILE]: disk(PARENT_SLOT_FILE),
+    [CREATE_ACTIONS_FILE]: REAL_CC_ACTIONS,
+    [DELETE_ACTIONS_FILE]: disk(DELETE_ACTIONS_FILE),
+    // No create-write population unless a test names one (`ccRouted`), so no baseline either.
+    [UNREVIEWED_BASELINE_FILE]: '',
     ...over,
   };
   return (p) => {
@@ -97,22 +131,33 @@ const FOREIGN: Record<string, ForeignHolderRow> = {
   'AWS::B::Upsert': { verdict: 'cfn-adopts', evidence: 'measured' },
   'AWS::C::Named': { verdict: 'cfn-refuses', evidence: 'measured' },
 };
-const CLEAN = { gaps: [], stale: [], unguarded: [], brokenGuards: [], outside: [], slots: [] };
+const CLEAN: Findings = { gaps: [], stale: [], unguarded: [], brokenGuards: [], outside: [], slots: [], writes: [], sends: [] };
+
+/** `analyze` on fixtures: the SDK command pins are their own fixtures (empty unless given). */
+function analyzeFx(
+  h: SourceHost,
+  rows: Readonly<Record<string, HeldKeyRow>>,
+  foreign: Readonly<Record<string, ForeignHolderRow>>,
+  slots?: Parameters<typeof analyze>[3],
+  inputs: AnalyzeInputs = {}
+): Findings {
+  return analyze(h, rows, foreign, slots, { commands: () => ({}), sends: {}, ccRouted: [], writeRows: {}, ...inputs });
+}
 
 describe('gen-held-key-creates (#7372)', () => {
   it('is clean on a fully classified, guarded fixture', () => {
-    expect(analyze(host(), ROWS, FOREIGN)).toEqual(CLEAN);
+    expect(analyzeFx(host(), ROWS, FOREIGN)).toEqual(CLEAN);
   });
 
   it('fails on an adopting row with no FOREIGN_HOLDER entry, and on an entry for no adopting row (#7433)', () => {
     const { 'AWS::B::Upsert': _dropped, ...rest } = FOREIGN;
     expect(
-      analyze(host(), ROWS, { ...rest, 'AWS::A::Minted': { verdict: 'cfn-adopts', evidence: 'x' } }).outside
+      analyzeFx(host(), ROWS, { ...rest, 'AWS::A::Minted': { verdict: 'cfn-adopts', evidence: 'x' } }).outside
     ).toEqual([
       'AWS::A::Minted: a FOREIGN_HOLDER entry for a unique row',
       'AWS::B::Upsert: no FOREIGN_HOLDER entry (what CloudFormation does on a holder outside the stack)',
     ]);
-    expect(analyze(host(), ROWS, { ...FOREIGN, 'AWS::Z::Gone': { verdict: 'cfn-adopts', evidence: 'x' } }).outside).toEqual([
+    expect(analyzeFx(host(), ROWS, { ...FOREIGN, 'AWS::Z::Gone': { verdict: 'cfn-adopts', evidence: 'x' } }).outside).toEqual([
       'AWS::Z::Gone: a FOREIGN_HOLDER entry naming no row',
     ]);
   });
@@ -122,7 +167,7 @@ describe('gen-held-key-creates (#7372)', () => {
       ...FOREIGN,
       'AWS::B::Upsert': { verdict: 'cfn-refuses', evidence: 'measured' },
     };
-    expect(analyze(host(), ROWS, refusing).outside).toEqual([
+    expect(analyzeFx(host(), ROWS, refusing).outside).toEqual([
       'AWS::B::Upsert: CloudFormation refuses a holder outside the stack, and cdkd names no create-side refusal',
     ]);
     const guarded = (marker: string, file = GUARD_FILE): Record<string, ForeignHolderRow> => ({
@@ -130,13 +175,13 @@ describe('gen-held-key-creates (#7372)', () => {
       'AWS::B::Upsert': { verdict: 'cfn-refuses', evidence: 'measured', guard: { file, marker } },
     });
     const withGuard = host({ [GUARD_FILE]: '// go-to-k/cdkd#7433: refuse' });
-    expect(analyze(withGuard, ROWS, guarded('go-to-k/cdkd#7433')).outside).toEqual([]);
-    expect(analyze(withGuard, ROWS, guarded('go-to-k/cdkd#9999')).outside).toEqual([
+    expect(analyzeFx(withGuard, ROWS, guarded('go-to-k/cdkd#7433')).outside).toEqual([]);
+    expect(analyzeFx(withGuard, ROWS, guarded('go-to-k/cdkd#9999')).outside).toEqual([
       `AWS::B::Upsert: ${GUARD_FILE} no longer contains "go-to-k/cdkd#9999"`,
     ]);
-    expect(analyze(withGuard, ROWS, guarded('x', 'gone.ts')).outside).toEqual(['AWS::B::Upsert: gone.ts does not exist']);
+    expect(analyzeFx(withGuard, ROWS, guarded('x', 'gone.ts')).outside).toEqual(['AWS::B::Upsert: gone.ts does not exist']);
     // A name-refusal row needs no further guard.
-    expect(analyze(host(), ROWS, FOREIGN).outside).toEqual([]);
+    expect(analyzeFx(host(), ROWS, FOREIGN).outside).toEqual([]);
   });
 
   it('reads a registration split over lines', () => {
@@ -145,13 +190,13 @@ describe('gen-held-key-creates (#7372)', () => {
 
   it('fails on a registered type with no row, and on a row naming no type', () => {
     const { 'AWS::A::Minted': _dropped, ...rest } = ROWS;
-    const f = analyze(host(), { ...rest, 'AWS::Z::Gone': { verdict: 'unique', create: 'x' } }, FOREIGN);
+    const f = analyzeFx(host(), { ...rest, 'AWS::Z::Gone': { verdict: 'unique', create: 'x' } }, FOREIGN);
     expect(f.gaps).toEqual(['AWS::A::Minted']);
     expect(f.stale).toEqual(['AWS::Z::Gone']);
   });
 
   it('fails on an adopting or upserting row with no guard', () => {
-    const f = analyze(host(), {
+    const f = analyzeFx(host(), {
       ...ROWS,
       'AWS::B::Upsert': { verdict: 'upserts-other-id', create: 'put' },
       'AWS::C::Named': { verdict: 'adopts-same-id', create: 'named' },
@@ -160,7 +205,7 @@ describe('gen-held-key-creates (#7372)', () => {
   });
 
   it('fails on a holder-check file that calls no surviving-holders helper', () => {
-    const f = analyze(host({ [HOLDER_FILE]: `// membersHeldBySurvivors is not called here` }), ROWS, FOREIGN);
+    const f = analyzeFx(host({ [HOLDER_FILE]: `// membersHeldBySurvivors is not called here` }), ROWS, FOREIGN);
     expect(f.brokenGuards).toEqual([
       `AWS::B::Upsert: ${HOLDER_FILE} calls no helper of src/provisioning/surviving-holders.ts`,
     ]);
@@ -168,20 +213,20 @@ describe('gen-held-key-creates (#7372)', () => {
 
   it('fails on a holder-check file that imports a helper but never calls it, or does not exist', () => {
     const importOnly = `import { membersHeldBySurvivors } from '../surviving-holders.js';`;
-    expect(analyze(host({ [HOLDER_FILE]: importOnly }), ROWS, FOREIGN).brokenGuards).toEqual([
+    expect(analyzeFx(host({ [HOLDER_FILE]: importOnly }), ROWS, FOREIGN).brokenGuards).toEqual([
       `AWS::B::Upsert: ${HOLDER_FILE} calls no helper of src/provisioning/surviving-holders.ts`,
     ]);
     const moved = { ...ROWS, 'AWS::B::Upsert': { ...ROWS['AWS::B::Upsert']!, guard: { kind: 'holder-check' as const, file: 'gone.ts' } } };
-    expect(analyze(host(), moved, FOREIGN).brokenGuards).toEqual(['AWS::B::Upsert: gone.ts does not exist']);
+    expect(analyzeFx(host(), moved, FOREIGN).brokenGuards).toEqual(['AWS::B::Upsert: gone.ts does not exist']);
   });
 
   it('fails on a name-refusal type missing from NAME_ADOPTING_SDK_CREATE_TYPES', () => {
-    const f = analyze(host({ [NAME_ADOPTING_FILE]: `const NAME_ADOPTING_SDK_CREATE_TYPES = new Set([]);` }), ROWS, FOREIGN);
+    const f = analyzeFx(host({ [NAME_ADOPTING_FILE]: `const NAME_ADOPTING_SDK_CREATE_TYPES = new Set([]);` }), ROWS, FOREIGN);
     expect(f.brokenGuards).toEqual([`AWS::C::Named: not in NAME_ADOPTING_SDK_CREATE_TYPES (${NAME_ADOPTING_FILE})`]);
   });
 
   it('fails on a recorded marker its file no longer contains', () => {
-    const f = analyze(host(), {
+    const f = analyzeFx(host(), {
       ...ROWS,
       'AWS::A::Minted': {
         verdict: 'adopts-same-id',
@@ -256,18 +301,18 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
       'AWS::X::Widget',
       'AWS::Xy::Sibling',
     ]);
-    expect(analyze(fixture, ROWS, FOREIGN, SLOTS).slots).toEqual([]);
+    expect(analyzeFx(fixture, ROWS, FOREIGN, SLOTS).slots).toEqual([]);
   });
 
   it('fails on an unclassified type, and on a row naming no type of the population', () => {
     const { 'AWS::X::RoleSetting': _role, ...rest } = SLOTS;
-    expect(analyze(fixture, ROWS, FOREIGN, rest).slots).toEqual([
+    expect(analyzeFx(fixture, ROWS, FOREIGN, rest).slots).toEqual([
       'AWS::X::RoleSetting: no CLOUD_CONTROL_SLOTS row (what its create does on a parent another record holds a value in)',
     ]);
-    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Thing': ['minted-id', 'x'] }).slots).toEqual([
+    expect(analyzeFx(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Thing': ['minted-id', 'x'] }).slots).toEqual([
       'AWS::X::Thing: a CLOUD_CONTROL_SLOTS row naming no type of the population',
     ]);
-    expect(analyze(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Started': ['displaces', 'x (inferred)'] }).slots).toEqual([
+    expect(analyzeFx(fixture, ROWS, FOREIGN, { ...SLOTS, 'AWS::X::Started': ['displaces', 'x (inferred)'] }).slots).toEqual([
       'AWS::X::Started: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none',
     ]);
   });
@@ -278,7 +323,7 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
       [CREATE_VERBS_FILE]: VERBS,
       [PARENT_SLOT_FILE]: SLOT_SRC.replace('SlotAssociation', 'Widget'),
     });
-    expect(analyze(unchecked, ROWS, FOREIGN, SLOTS).slots).toEqual([
+    expect(analyzeFx(unchecked, ROWS, FOREIGN, SLOTS).slots).toEqual([
       `AWS::X::SlotAssociation: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`,
       'AWS::X::Widget: in PARENT_SLOT_TYPES without an overwrites-slot row',
     ]);
@@ -370,5 +415,355 @@ describe('the real tree (#7372)', () => {
     const report = buildReport();
     expect(readFileSync(OUT_JSON, 'utf8')).toBe(serializeReport(report));
     expect(readFileSync(OUT_MD, 'utf8')).toBe(renderMarkdown(report));
+  });
+});
+
+describe('Cloud Control creates that also write something existing (#8241)', () => {
+  const IDS = JSON.stringify({
+    primaryIdentifiers: {
+      'AWS::X::Slot': ['ParentId', 'ValueId'],
+      'AWS::X::Configured': ['Id'],
+      'AWS::X::Policied': ['Id'],
+      'AWS::X::Plain': ['Id'],
+      'AWS::X::Tagged': ['Id'],
+      'AWS::X::Helper': ['Id'],
+      'AWS::X::Wild': ['Id'],
+      'AWS::X::Odd': ['Id'],
+      'AWS::X::Undone': ['Id'],
+      'AWS::X::NotUndone': ['Id'],
+      'AWS::X::NoDelete': ['Id'],
+      'AWS::X::WildDelete': ['Id'],
+      'AWS::B::Upsert': ['Id'],
+    },
+  });
+  const VERBS = JSON.stringify({
+    createVerbs: {
+      'AWS::X::Slot': ['x:Associate'],
+      'AWS::X::Configured': ['x:Create', 'x:Register'],
+      'AWS::X::Policied': ['x:Create', 'x:Put'],
+      'AWS::X::Plain': ['x:Create', 'x:Describe'],
+      'AWS::X::Tagged': ['x:Create', 'x:Put'],
+      'AWS::X::Helper': ['iam:Put', 'x:Create'],
+      'AWS::X::Wild': ['x:Create'],
+      'AWS::X::Odd': ['x:Create', 'x:Frobnicate'],
+      'AWS::X::Undone': ['s3:Put', 'x:Create'],
+      'AWS::X::NotUndone': ['s3:Put', 'x:Create'],
+      'AWS::X::NoDelete': ['s3:Put', 'x:Create'],
+      'AWS::X::WildDelete': ['s3:Put', 'x:Create'],
+      'AWS::B::Upsert': ['x:Create', 'x:Put'],
+    },
+  });
+  const ACTIONS = JSON.stringify({
+    createActions: {
+      'AWS::X::Slot': ['x:AssociateValue'],
+      'AWS::X::Configured': ['x:CreateConfigured', 'x:RegisterDefaultConfigured'],
+      'AWS::X::Policied': ['iam:PassRole', 'x:CreatePolicied', 'x:PutPolicy'],
+      'AWS::X::Plain': ['kms:Decrypt', 'x:CreatePlain', 'x:DescribePlain'],
+      'AWS::X::Tagged': ['x:CreateTagged', 'x:PutTaggedTagging', 'x:TagResource'],
+      'AWS::X::Helper': ['iam:PutRolePolicy', 'x:CreateHelper'],
+      'AWS::X::Wild': ['x:*', 'x:CreateWild', 'x:List*'],
+      'AWS::X::Odd': ['x:CreateOdd', 'x:FrobnicateParent'],
+      'AWS::X::Undone': ['s3:PutBucketPolicy', 'x:CreateUndone'],
+      'AWS::X::NotUndone': ['s3:PutBucketPolicy', 'x:CreateNotUndone'],
+      'AWS::X::NoDelete': ['s3:PutBucketPolicy', 'x:CreateNoDelete'],
+      'AWS::X::WildDelete': ['s3:PutBucketPolicy', 'x:CreateWildDelete'],
+      'AWS::B::Upsert': ['x:CreateUpsert', 'x:PutUpsert'],
+    },
+  });
+  const DELETES = JSON.stringify({
+    deleteActions: {
+      'AWS::X::WildDelete': ['*'],
+      'AWS::X::Undone': ['s3:DeleteBucketPolicy', 'x:DeleteUndone'],
+      'AWS::X::NotUndone': ['s3:GetBucketPolicy', 'x:DeleteNotUndone'],
+      'AWS::X::Helper': ['iam:GetRolePolicy', 'x:DeleteHelper'],
+    },
+  });
+  const SLOT_SRC = `export const PARENT_SLOT_TYPES: Readonly<Record<string, ParentSlotType>> = {\n  'AWS::X::Slot': x,\n};`;
+  const SLOTS = { 'AWS::X::Slot': ['overwrites-slot', 'measured'] } as const;
+  const WRITE_ROWS: Record<string, CreateWriteRow> = {
+    'AWS::X::Configured': ['own-object', 'inferred', ['x:RegisterDefaultConfigured']],
+    'AWS::X::Policied': ['own-object', 'inferred', ['x:PutPolicy']],
+    'AWS::X::Wild': ['own-object', 'inferred', ['x:*']],
+    'AWS::X::Undone': ['member', 'inferred', ['s3:PutBucketPolicy']],
+    'AWS::X::WildDelete': ['member', 'inferred', ['s3:PutBucketPolicy']],
+  };
+  const fixture = (baseline = 'AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Regional\n', over: Record<string, string> = {}): SourceHost =>
+    host({
+      [PRIMARY_IDENTIFIERS_FILE]: IDS,
+      [CREATE_VERBS_FILE]: VERBS,
+      [CREATE_ACTIONS_FILE]: ACTIONS,
+      [DELETE_ACTIONS_FILE]: DELETES,
+      [PARENT_SLOT_FILE]: SLOT_SRC,
+      [UNREVIEWED_BASELINE_FILE]: `# comment\n\n${baseline}`,
+      ...over,
+    });
+  // Every fixture type is Cloud Control-routed but the SDK one; Regional has no capture.
+  const CC_ROUTED = [...Object.keys(JSON.parse(IDS).primaryIdentifiers).filter((t) => t !== 'AWS::B::Upsert'), 'AWS::X::Regional'];
+  const run = (h: SourceHost, rows: Record<string, CreateWriteRow> = WRITE_ROWS): Findings =>
+    analyzeFx(h, ROWS, FOREIGN, SLOTS, { writeRows: rows, ccRouted: CC_ROUTED });
+
+  it('takes a type whose create, beside its create verb, sends a write its delete can undo, an unknown verb, or a wildcard', () => {
+    // Slot: already in the slot population. Plain: reads only. Tagged: tagging only. Upsert: an SDK provider
+    // no record routes through Cloud Control. Regional: routed, but the capture lacks it, so it is taken.
+    // Odd: a verb CREATE_ACTION_ROLES lacks counts as a write. Wild: `x:*` may send anything, `x:List*` reads.
+    // Another service's write counts where the delete also writes through it (Undone), or the delete capture
+    // lacks the type (NoDelete) or may send anything (WildDelete); not where the delete only reads it (NotUndone, Helper).
+    const population = createWritePopulation(ACTIONS, DELETES, ['AWS::X::Slot'], CC_ROUTED);
+    expect(Object.fromEntries(population)).toEqual({
+      'AWS::X::Configured': ['x:RegisterDefaultConfigured'],
+      'AWS::X::NoDelete': ['s3:PutBucketPolicy'],
+      'AWS::X::Odd': ['x:FrobnicateParent'],
+      'AWS::X::Policied': ['x:PutPolicy'],
+      'AWS::X::Regional': [UNCAPTURED],
+      'AWS::X::Undone': ['s3:PutBucketPolicy'],
+      'AWS::X::Wild': ['x:*'],
+      'AWS::X::WildDelete': ['s3:PutBucketPolicy'],
+    });
+    // An SDK type a record can route through Cloud Control is taken like any other.
+    expect(createWritePopulation(ACTIONS, DELETES, [], ['AWS::B::Upsert']).get('AWS::B::Upsert')).toEqual(['x:PutUpsert']);
+    expect(run(fixture())).toMatchObject({ slots: [], writes: [] });
+  });
+
+  it('fails on an unclassified type, a row and a baseline line for one type, a stale row or line, a duplicate line', () => {
+    const { 'AWS::X::Policied': _p, ...rest } = WRITE_ROWS;
+    expect(run(fixture(), rest).writes).toEqual([
+      'AWS::X::Policied: no CREATE_WRITE_SLOTS row (its create also sends x:PutPolicy: what does that do on a parent another record holds?)',
+    ]);
+    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Policied\nAWS::X::Regional\n')).writes).toEqual([
+      `AWS::X::Policied: classified in CREATE_WRITE_SLOTS, so delete its line from ${UNREVIEWED_BASELINE_FILE}`,
+    ]);
+    expect(run(fixture(), { ...WRITE_ROWS, 'AWS::X::Plain': ['own-object', 'x', ['x:DescribePlain']] }).writes).toEqual([
+      'AWS::X::Plain: a CREATE_WRITE_SLOTS row naming no type of the population (its create no longer writes anything existing, or it left the registry)',
+    ]);
+    expect(run(fixture('AWS::X::NoDelete\nAWS::X::Odd\nAWS::X::Plain\nAWS::X::Odd\nAWS::X::Regional\n')).writes).toEqual([
+      'AWS::X::Plain: in scripts/held-key-creates-unreviewed-baseline.txt but not in the population — delete the line',
+      'AWS::X::Odd: listed twice in scripts/held-key-creates-unreviewed-baseline.txt',
+    ]);
+  });
+
+  it('fails on a verdict read against other actions than the capture holds now', () => {
+    const changed = JSON.stringify({
+      createActions: { ...JSON.parse(ACTIONS).createActions, 'AWS::X::Policied': ['x:CreatePolicied', 'x:AssociateParent', 'x:PutPolicy'] },
+    });
+    expect(run(fixture(undefined, { [CREATE_ACTIONS_FILE]: changed })).writes).toEqual([
+      'AWS::X::Policied: its create now sends x:AssociateParent, x:PutPolicy; the verdict was read against x:PutPolicy — re-read it, then update the row',
+    ]);
+    expect(run(fixture(), { ...WRITE_ROWS, 'AWS::X::Wild': ['displaces', 'x (inferred)', ['x:*']] }).writes).toEqual([
+      'AWS::X::Wild: a displaces row rests on a measurement (that the old identifier reads as NotFound), and names none',
+    ]);
+  });
+
+  it('holds an overwrites-slot row of either table to PARENT_SLOT_TYPES', () => {
+    const rows: Record<string, CreateWriteRow> = { ...WRITE_ROWS, 'AWS::X::Policied': ['overwrites-slot', 'm', ['x:PutPolicy']] };
+    expect(run(fixture(), rows).slots).toEqual([
+      `AWS::X::Policied: overwrites a parent slot, and PARENT_SLOT_TYPES (${PARENT_SLOT_FILE}) has no entry checking it`,
+    ]);
+    const both = fixture(undefined, { [PARENT_SLOT_FILE]: SLOT_SRC.replace("  'AWS::X::Slot': x,", "  'AWS::X::Slot': x,\n  'AWS::X::Policied': x,") });
+    expect(run(both, rows).slots).toEqual([]);
+    expect(run(both).slots).toEqual(['AWS::X::Policied: in PARENT_SLOT_TYPES without an overwrites-slot row']);
+    // `own-object` belongs to CREATE_WRITE_SLOTS: a slot-population row says what happens on the parent.
+    expect(analyzeFx(fixture(), ROWS, FOREIGN, { 'AWS::X::Slot': ['own-object', 'x'] }, { writeRows: WRITE_ROWS, ccRouted: CC_ROUTED }).slots).toEqual([
+      'AWS::X::Slot: own-object is a CREATE_WRITE_SLOTS verdict; say what the create does on the parent',
+      'AWS::X::Slot: in PARENT_SLOT_TYPES without an overwrites-slot row',
+    ]);
+  });
+
+  it('reads the role verb after Batch / Admin, and leaves tagging out', () => {
+    expect(createActionVerb('BatchAssociateProjectAssets')).toBe('associate');
+    expect(createActionVerb('AdminSetUserPassword')).toBe('set');
+    expect(createActionVerb('PUT')).toBe('put');
+    expect(createActionVerb('*')).toBeUndefined();
+    expect(writesExisting('s3:PutBucketTagging')).toBe(false);
+    expect(writesExisting('ssm:AddTagsToResource')).toBe(false);
+    expect(writesExisting('ssm:RegisterDefaultPatchBaseline')).toBe(true);
+    expect(writesExisting('geo:CalculateRoute')).toBe(false);
+  });
+
+  it('refuses an unreadable action capture rather than reading it as empty', () => {
+    expect(() => createWritePopulation('{}', DELETES, [], [])).toThrow(/lists no createActions/);
+    expect(() => createWritePopulation(ACTIONS, '{}', [], [])).toThrow(/lists no deleteActions/);
+    expect(baselineTypes('# c\n\n AWS::A::B \n')).toEqual(['AWS::A::B']);
+  });
+
+  it('classifies the real population, with an exact baseline and floors', () => {
+    const registered = registeredTypes(disk(REGISTER_FILE));
+    const slotPopulation = parentSlotPopulation(disk(PRIMARY_IDENTIFIERS_FILE), disk(CREATE_VERBS_FILE), registered);
+    const ccRouted = readCcRoutedTypes(repoRoot, PROPERTY_COVERAGE_BY_TYPE);
+    const population = createWritePopulation(disk(CREATE_ACTIONS_FILE), disk(DELETE_ACTIONS_FILE), slotPopulation, ccRouted);
+    const baseline = baselineTypes(disk(UNREVIEWED_BASELINE_FILE));
+    // The ceiling only goes down: classify a type, delete its line, lower this number.
+    expect(baseline.length).toBe(222);
+    expect([...Object.keys(CREATE_WRITE_SLOTS), ...baseline].sort()).toEqual([...population.keys()].sort());
+    expect(population.size).toBeGreaterThanOrEqual(400);
+    // A region-limited type has no capture and is taken; an SDK type that can route through Cloud Control is in.
+    expect([...population].filter(([, w]) => w.includes(UNCAPTURED)).length).toBeGreaterThanOrEqual(15);
+    expect(population.get('AWS::Logs::LogGroup')).toContain('logs:PutResourcePolicy');
+    // Another service's write its delete undoes: the bucket policy a storage configuration sets.
+    expect(population.get('AWS::IVS::StorageConfiguration')).toEqual(['s3:PutBucketPolicy']);
+    expect(population.get('AWS::SSM::PatchBaseline')).toEqual(['ssm:RegisterDefaultPatchBaseline', 'ssm:RegisterPatchBaselineForPatchGroup']);
+    expect(population.get('AWS::ECS::CapacityProvider')).toEqual(['ecs:PutClusterCapacityProviders']);
+  });
+
+  it('gives every verb of the real capture a role, the create role being CREATE_FAMILY_VERBS', () => {
+    const actions = (JSON.parse(disk(CREATE_ACTIONS_FILE)) as { createActions: Record<string, string[]> }).createActions;
+    const missing = new Set<string>();
+    for (const list of Object.values(actions)) {
+      for (const a of list) {
+        const verb = createActionVerb(a.slice(a.indexOf(':') + 1));
+        if (verb !== undefined && CREATE_ACTION_ROLES[verb] === undefined) missing.add(`${verb} (${a})`);
+      }
+    }
+    expect([...missing]).toEqual([]);
+    const create = Object.entries(CREATE_ACTION_ROLES).filter(([, r]) => r === 'create').map(([v]) => v).sort();
+    expect(create).toEqual([...CREATE_FAMILY_VERBS].map((v) => v.toLowerCase()).sort());
+  });
+});
+
+describe('SDK create commands pinned to each verdict (#8241)', () => {
+  it('fails on a create that sends another command, stops sending one, is unpinned, or a pin naming no type', () => {
+    const commands = (): Record<string, string[]> => ({
+      'AWS::A::Minted': ['CreateACommand'],
+      'AWS::B::Upsert': ['PutBCommand', 'AssociateBCommand'].sort(),
+      'AWS::C::Named': [],
+    });
+    const sends = { 'AWS::A::Minted': ['CreateACommand'], 'AWS::B::Upsert': ['DeleteBCommand', 'PutBCommand'], 'AWS::Z::Gone': [] };
+    expect(analyzeFx(host(), ROWS, FOREIGN, undefined, { commands, sends }).sends).toEqual([
+      'AWS::B::Upsert: its create changed (+AssociateBCommand, -DeleteBCommand) — re-read its HELD_KEY_CREATES verdict against the new create, then update CREATE_SENDS',
+      'AWS::C::Named: no CREATE_SENDS entry; its create can send nothing — classify the row against that, then pin it',
+      'AWS::Z::Gone: a CREATE_SENDS entry naming no registered type',
+    ]);
+    expect(analyzeFx(host(), ROWS, FOREIGN, undefined, { commands, sends: commands() }).sends).toEqual([]);
+  });
+
+  it('reads the create path: switch and if narrowing, this-methods, imported and mixin functions, a new class', () => {
+    const root = mkdtempSync(join(tmpdir(), 'held-key-sends-'));
+    const write = (rel: string, text: string): void => {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), text);
+    };
+    write(
+      'src/provisioning/provider-classes.ts',
+      `export { P } from './providers/p.js';\nexport * from './providers/q.js';\nexport { R } from './providers/r.js';`
+    );
+    write(
+      'src/provisioning/providers/r.ts',
+      [
+        `import { FCommand, GCommand, HCommand, PutRolePolicyCommand as PutPolicy } from '@aws-sdk/client-x';`,
+        `import * as sdk from '@aws-sdk/client-y';`,
+        `import Helper from './helper-default.js';`,
+        `class Field { run() { return new sdk.AttachYCommand({}); } }`,
+        `export class R {`,
+        `  private readonly field = new Field();`,
+        `  private readonly other: Helper;`,
+        `  constructor() { this.other = new Helper(); }`,
+        `  create(l: string, resourceType: string): unknown {`,
+        `    switch (resourceType) {`,
+        `      case 'AWS::R::F':`,
+        `        new FCommand({});`,
+        `      case 'AWS::R::G':`,
+        `        return [new GCommand({}), new PutPolicy({}), this.field.run(), this.other.go()];`,
+        `      case 'AWS::R::H':`,
+        `        return new HCommand({});`,
+        `    }`,
+        `    return undefined;`,
+        `  }`,
+        `}`,
+      ].join('\n')
+    );
+    write(
+      'src/provisioning/providers/helper-default.ts',
+      `import { SetZCommand } from '@aws-sdk/client-z';\nimport arrow from './arrow-default.js';\nexport default class Helper { go() { return [new SetZCommand({}), arrow()]; } }`
+    );
+    write('src/provisioning/providers/arrow-default.ts', `import { PutArrowCommand } from '@aws-sdk/client-z';\nexport default (() => new PutArrowCommand({}));`);
+    write(
+      'src/provisioning/providers/p.ts',
+      [
+        `import { CreateACommand, CreateBCommand, DeleteBCommand, GetACommand, TagResourceCommand, type SetCommand } from '@aws-sdk/client-x';`,
+        `import { helper } from './helpers.js';`,
+        `import * as ns from './ns.js';`,
+        `import { mixin } from './mixin.js';`,
+        `export class P {`,
+        `  create(logicalId: string, resourceType: string): unknown {`,
+        `    switch (resourceType) {`,
+        `      case 'AWS::P::A':`,
+        `        return this.createA();`,
+        `      case 'AWS::P::B':`,
+        `      case 'AWS::P::B2':`,
+        `        return this.createB();`,
+        `      default:`,
+        `        return this.fromMixin();`,
+        `    }`,
+        `  }`,
+        `  createA(): unknown { const s: SetCommand | undefined = undefined; return [new CreateACommand({}), new GetACommand({}), new TagResourceCommand({}), s]; }`,
+        `  createB(): unknown { if (this.kind === 'AWS::P::A') return new DeleteBCommand({}); return [new CreateBCommand({}), helper(), ns.viaNamespace()]; }`,
+        `  kind = 'x';`,
+        `}`,
+        `for (const methods of [mixin]) Object.assign(P.prototype, methods);`,
+      ].join('\n')
+    );
+    write(
+      'src/provisioning/providers/helpers.ts',
+      `import { PutHCommand } from '@aws-sdk/client-x';\nimport { Builder } from './builder.js';\nexport function helper(this: unknown) { return [new PutHCommand({}), new Builder()]; }`
+    );
+    write('src/provisioning/providers/builder.ts', `import { AttachCommand } from '@aws-sdk/client-x';\nexport class Builder { build() { return new AttachCommand({}); } }`);
+    write('src/provisioning/providers/ns.ts', `import { SetNsCommand } from '@aws-sdk/client-x';\nexport const viaNamespace = () => new SetNsCommand({});`);
+    write(
+      'src/provisioning/providers/mixin.ts',
+      `import { RegisterMCommand } from '@aws-sdk/client-x';\nfunction fromMixin() { return new RegisterMCommand({}); }\nexport const mixin = { fromMixin };`
+    );
+    write(
+      'src/provisioning/providers/q.ts',
+      `import { CreateQCommand } from '@aws-sdk/client-x';\nimport { go } from './go.js';\nexport class Q { create(l: string, t: string) { return go.call(this, l, t); } }`
+    );
+    write(
+      'src/provisioning/providers/go.ts',
+      `import { CreateGoCommand } from '@aws-sdk/client-x';\nexport function go(this: { make(): unknown }, l: string, resourceType: string) { if (resourceType !== 'AWS::Q::Q') return undefined; return [new CreateGoCommand({}), this.make()]; }`
+    );
+    write('src/provisioning/register-providers.ts', `const p = new P();\nregistry.register('AWS::P::A', p);\nregistry.register('AWS::P::B2', p);\nregistry.register('AWS::Q::Q', new Q());`);
+    const reader = new CreateCommandReader(root);
+    // A: its own clause; the read and the tagging call left out; a type annotation sends nothing.
+    expect(reader.createCommands('P', 'AWS::P::A')).toEqual(['CreateACommand']);
+    // B2: falls through to B's clause, which reaches an imported function, the class it constructs, a
+    // namespace import; `this.kind` is not the type parameter, so both branches of its `if` count.
+    expect(reader.createCommands('P', 'AWS::P::B2')).toEqual(['AttachCommand', 'CreateBCommand', 'DeleteBCommand', 'PutHCommand', 'SetNsCommand']);
+    // Any other type: the default clause, through a method table installed on the prototype.
+    expect(reader.createCommands('P', 'AWS::P::C')).toEqual(['RegisterMCommand']);
+    // F falls through into G's clause, which ends in a return; an aliased import records the exported name,
+    // a namespace import its member, and `this.field.run()` / `this.other.go()` follow the class each field
+    // holds (a default import included).
+    const gCommands = ['AttachYCommand', 'GCommand', 'PutArrowCommand', 'PutRolePolicyCommand', 'SetZCommand'];
+    expect(reader.createCommands('R', 'AWS::R::F')).toEqual(['FCommand', ...gCommands].sort());
+    expect(reader.createCommands('R', 'AWS::R::G')).toEqual(gCommands);
+    // No clause and no default takes the type: every clause counts.
+    expect(reader.createCommands('R', 'AWS::R::Other')).toEqual(['FCommand', 'HCommand', ...gCommands].sort());
+    // `go.call(this, ...)` delegates with the provider as `this`; `!==` keeps the branch the type takes.
+    expect(reader.createCommands('Q', 'AWS::Q::Q')).toEqual(['CreateGoCommand']);
+    expect(registeredClasses(`const p = new P();\nregistry.register('AWS::P::A', p);\nregistry.register('AWS::Q::Q', new Q());`)).toEqual(
+      new Map([
+        ['AWS::P::A', 'P'],
+        ['AWS::Q::Q', 'Q'],
+      ])
+    );
+    expect(() => registeredClasses(`registry.register('AWS::P::A', unknownVar);`)).toThrow(/cannot tell which provider class/);
+    expect(() => reader.createCommands('Missing', 'AWS::P::A')).toThrow(/not exported by/);
+    expect(READ_ONLY_COMMAND.test('ListTagsForResourceCommand')).toBe(true);
+    expect(READ_ONLY_COMMAND.test('CreateTagsCommand')).toBe(true);
+    expect(READ_ONLY_COMMAND.test('PutBucketTaggingCommand')).toBe(true);
+    expect(READ_ONLY_COMMAND.test('PutRolePolicyCommand')).toBe(false);
+    expect(READ_ONLY_COMMAND.test('CreateDistributionWithTagsCommand')).toBe(false);
+  });
+
+  it('pins every registered type of the real tree to what its create sends, with floors', () => {
+    const current = sdkCreateCommands(repoRoot);
+    expect(current).toEqual(CREATE_SENDS);
+    expect(Object.keys(current).length).toBeGreaterThanOrEqual(151);
+    // Literals: each is reached through a different route (direct method, `create.call` delegation,
+    // a prototype method table, a cross-module helper), so a walk that lost one cannot pass.
+    expect(current['AWS::IAM::Policy']).toContain('PutRolePolicyCommand');
+    expect(current['AWS::ApiGateway::Account']).toEqual(['UpdateAccountCommand']);
+    expect(current['AWS::EC2::VPC']).toContain('CreateVpcCommand');
+    expect(current['AWS::EC2::SubnetRouteTableAssociation']).toEqual(['AssociateRouteTableCommand']);
+    expect(current['AWS::SNS::TopicPolicy']).toEqual(['SetTopicAttributesCommand']);
+    expect(Object.values(current).reduce((n, c) => n + c.length, 0)).toBeGreaterThanOrEqual(400);
   });
 });
