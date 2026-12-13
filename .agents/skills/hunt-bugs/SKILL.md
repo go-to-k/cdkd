@@ -75,6 +75,14 @@ pattern's plan: the steps, and what AWS and the state should hold after each
 one. A plan that reads as one command over several resources is too thin;
 extend its sequence.
 
+**Start each pattern from a hypothesis of where a bug may be**, not from a
+resource. Two sources that have paid off, among others:
+- A recent fix that covered one path, type or flag: try the other paths that
+  reach the same mechanism
+  (`gh pr list --state merged --search "fix in:title" --limit 50`).
+- A promise a `docs/` page makes about a command's behavior: design a scenario
+  that would break it, and check the promise at each step.
+
 ### 2. Scaffold a throwaway app
 
 `vp run build` first (the CLI runs from `dist/`). **Pick a run id before
