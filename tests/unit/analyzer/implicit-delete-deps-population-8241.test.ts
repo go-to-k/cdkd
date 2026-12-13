@@ -47,7 +47,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/implicit-delete-deps-unreviewed-baseline.txt';
-const BASELINE_CEILING = 2367;
+const BASELINE_CEILING = 2368;
 
 interface SpecProperty {
   readonly relationshipRefs?: ReadonlyArray<{ readonly cloudFormationType: string }>;
@@ -106,7 +106,6 @@ function referencedTypes(prop: SpecProperty): Set<string> {
   return out;
 }
 
-/** Whether a top-level property of `dependent` names `held`. */
 /** A top-level property's name and every member name at any depth of its value. */
 function memberNames(key: string, prop: SpecProperty): Set<string> {
   const out = new Set<string>([key]);
@@ -127,6 +126,7 @@ function memberNames(key: string, prop: SpecProperty): Set<string> {
   return out;
 }
 
+/** Whether a top-level property of `dependent`, or a member nested in one, names `held`. */
 function names(dependent: SpecResource, held: SpecResource): boolean {
   const y = held.cloudFormationType;
   const s = shortName(y);
@@ -187,14 +187,16 @@ const HIDDEN_ASSOCIATIONS: Readonly<Record<string, string>> = {
 
 /**
  * Candidates a per-resource edge kind already orders, by the kind's name in
- * `IMPLICIT_DELETE_EDGE_KINDS`. Only the pairs the kind reads: a composite
- * alarm's `AlarmRule` names metric and composite alarms, not a log alarm.
+ * `IMPLICIT_DELETE_EDGE_KINDS`: only a kind that orders EVERY way X can name Y.
+ * `composite-alarm-rule` reads `AlarmRule` only (a composite's
+ * `ActionsSuppressor` names an alarm too) and `stage-canary` a stage holding a
+ * canary only (a stage's own `DeploymentId` is not read), so neither pair is
+ * here.
  */
 const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
-  'AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::Alarm': 'composite-alarm-rule',
   'AWS::Lambda::Function AWS::EC2::SecurityGroup': 'lambda-vpc-eni',
+  'AWS::Lambda::Function AWS::EC2::Subnet': 'lambda-vpc-eni',
   'AWS::EC2::NatGateway AWS::EC2::EIP': 'nat-held-address',
-  'AWS::ApiGateway::Stage AWS::ApiGateway::Deployment': 'stage-canary',
 };
 
 /**

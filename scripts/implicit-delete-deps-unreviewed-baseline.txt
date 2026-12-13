@@ -74,6 +74,7 @@ AWS::ApiGateway::Resource AWS::ApiGateway::RestApi
 AWS::ApiGateway::RestApi AWS::EC2::VPCEndpoint
 AWS::ApiGateway::RestApi AWS::S3::Bucket
 AWS::ApiGateway::Stage AWS::ApiGateway::ClientCertificate
+AWS::ApiGateway::Stage AWS::ApiGateway::Deployment
 AWS::ApiGateway::Stage AWS::ApiGateway::DocumentationVersion
 AWS::ApiGateway::Stage AWS::ApiGateway::RestApi
 AWS::ApiGateway::Stage AWS::Logs::LogGroup
@@ -445,6 +446,7 @@ AWS::CloudWatch::Alarm AWS::SNS::Topic
 AWS::CloudWatch::AlarmMuteRule AWS::CloudWatch::Alarm
 AWS::CloudWatch::Alert AWS::CloudWatch::Space
 AWS::CloudWatch::AnomalyDetector AWS::CloudWatch::OTelEnrichment
+AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::Alarm
 AWS::CloudWatch::CompositeAlarm AWS::CloudWatch::LogAlarm
 AWS::CloudWatch::CompositeAlarm AWS::SNS::Topic
 AWS::CloudWatch::DomainAccessGrantForOrganization AWS::CloudWatch::Domain
@@ -1506,7 +1508,6 @@ AWS::Lambda::EventSourceMapping AWS::Lambda::Version
 AWS::Lambda::EventSourceMapping AWS::MSK::Cluster
 AWS::Lambda::EventSourceMapping AWS::SNS::Topic
 AWS::Lambda::EventSourceMapping AWS::SQS::Queue
-AWS::Lambda::Function AWS::EC2::Subnet
 AWS::Lambda::Function AWS::EFS::AccessPoint
 AWS::Lambda::Function AWS::IAM::Role
 AWS::Lambda::Function AWS::KMS::Key
