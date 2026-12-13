@@ -41,7 +41,10 @@ SINCE=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F)
 aws s3api list-object-versions --bucket "cdkd-state-$(aws sts get-caller-identity --query Account --output text)" \
   --prefix cdkd/CdkdBughunt --output text \
   --query "Versions[?LastModified>='${SINCE}' && ends_with(Key,'/state.json')].[LastModified,Key]" \
-  | grep -v '^None' | awk '{split($2,k,"/"); print substr($1,1,10), k[2]}' | sort -u -k2,2 | sort
+  | grep -v '^None' | awk '{split($2,k,"/"); print substr($1,1,10), k[2]}' | sort -u -k2,2 | sort \
+  | awk '{n=$2; sub(/^CdkdBughunt/,"",n); r=n; sub(/[A-Z].*/,"",r); k=$1" "r
+          if (!(k in g)) o[++c]=k; g[k]=g[k]" "substr(n,length(r)+1)}
+         END {for (i=1; i<=c; i++) print o[i]":"g[o[i]]}'   # one line per run
 gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 ```
