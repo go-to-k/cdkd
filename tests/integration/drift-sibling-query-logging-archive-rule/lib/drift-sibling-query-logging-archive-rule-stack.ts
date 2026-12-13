@@ -56,7 +56,8 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
     });
 
     const zone = new route53.CfnHostedZone(this, 'Zone', {
-      name: 'cdkd-drift-sibling-qlc.example.com',
+      // `.internal`: Route 53 refuses `example.com` (reserved by AWS).
+      name: `cdkd-drift-sibling-qlc-${this.account}.internal`,
       hostedZoneConfig: { comment: modes.includes('comment') ? 'cdkd-8241-v2' : 'cdkd-8241-v1' },
     });
 
