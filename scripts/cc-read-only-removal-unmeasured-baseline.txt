@@ -1,0 +1,71 @@
+# Subset of the #8040 unmeasured removals with read-only descendants (#8240).
+# One Type.Property per line followed by the relative read-only paths.
+# A new path needs review even if its property is already in the population.
+# Drop the row after measurement. The top-level ledger owns the verdict.
+AWS::AmplifyGen3::Environment.Backend DatabaseLogConfig.CloudWatchLogsConfig.LogGroupArn
+AWS::AmplifyGen3::Environment.WafLogConfigs *.CloudWatchLogsConfig.LogGroupArn
+AWS::AmplifyGen3::Environment.Web AccessLogConfig.CloudWatchLogsConfig.LogGroupArn
+AWS::AppStream::Stack.StorageConnectors *.ResourceIdentifier
+AWS::Assurance::Environment.IdentityStore ApplicationArn Region
+AWS::Batch::ComputeEnvironment.EksConfiguration AccessEntry.Status
+AWS::BedrockAgentCore::Harness.Environment AgentCoreRuntimeEnvironment.AgentRuntimeArn AgentCoreRuntimeEnvironment.AgentRuntimeId AgentCoreRuntimeEnvironment.AgentRuntimeName
+AWS::BedrockAgentCore::Harness.Memory ManagedMemoryConfiguration.Arn
+AWS::Config::ConfigRule.Compliance Type
+AWS::CustomerProfiles::Domain.DataStore Readiness
+AWS::CustomerProfiles::Domain.RuleBasedMatching Status
+AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn
+AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
+AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn
+AWS::DataSync::LocationObjectStorage.CmkSecretConfig SecretArn
+AWS::DataSync::LocationSMB.CmkSecretConfig SecretArn
+AWS::DataZone::ProjectProfile.EnvironmentConfigurations *.ConfigurationParameters.ResolvedParameters *.EnvironmentConfigurationId
+AWS::EC2::VPCEndpointService.PrivateDnsNameConfiguration Name State Type Value
+AWS::EKS::Cluster.CertificateAuthority Active.ActivatedBy Active.Id Data
+AWS::ElastiCache::ServerlessCache.Endpoint Address Port
+AWS::ElastiCache::ServerlessCache.ReaderEndpoint Address Port
+AWS::Events::Connection.InvocationConnectivityParameters ResourceParameters.ResourceAssociationArn
+AWS::EventsV2::EventSource.Details WebhookDetails.SecretArn WebhookDetails.WebhookUrl
+AWS::FSx::FileCache.LustreConfiguration LogConfiguration MountName
+AWS::FraudDetector::Detector.AssociatedModels *.Arn
+AWS::GameLift::ContainerFleet.Locations *.PlayerGatewayStatus
+AWS::GameLift::Fleet.Locations *.PlayerGatewayStatus
+AWS::Glue::Catalog.CreateDatabaseDefaultPermissions *.Permissions *.Principal *.Principal.DataLakePrincipalIdentifier
+AWS::Glue::Catalog.CreateTableDefaultPermissions *.Permissions *.Principal *.Principal.DataLakePrincipalIdentifier
+AWS::Glue::Catalog.FederatedCatalog SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Status SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Status
+AWS::IoTFleetWise::SignalCatalog.NodeCounts TotalActuators TotalAttributes TotalBranches TotalNodes TotalSensors
+AWS::Lightsail::Container.PrivateRegistryAccess EcrImagePullerRole.PrincipalArn
+AWS::Lightsail::Disk.Location AvailabilityZone RegionName
+AWS::Lightsail::Domain.DomainEntries *.Id
+AWS::Lightsail::Instance.Hardware CpuCount RamSizeInGb
+AWS::Lightsail::Instance.Location AvailabilityZone RegionName
+AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated
+AWS::Lightsail::Instance.State Code Name
+AWS::MSK::Configuration.LatestRevision CreationTime Description Revision
+AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn
+AWS::MediaPackage::Asset.EgressEndpoints *.PackagingConfigurationId *.Url
+AWS::MediaPackage::Channel.HlsIngest ingestEndpoints.*.Id ingestEndpoints.*.Password ingestEndpoints.*.Url ingestEndpoints.*.Username
+AWS::MemoryDB::Cluster.ClusterEndpoint Address Port
+AWS::ODB::CloudAutonomousVmCluster.IamRoles *.Status
+AWS::ODB::CloudVmCluster.DbNodes *.BackupIpId *.BackupVnic2Id *.CpuCoreCount *.DbNodeArn *.DbNodeId *.DbNodeStorageSizeInGBs *.DbSystemId *.HostIpId *.Hostname *.MemorySizeInGBs *.Ocid *.Status *.Vnic2Id *.VnicId
+AWS::ODB::CloudVmCluster.IamRoles *.Status
+AWS::ObservabilityAdmin::S3TableIntegration.LogSources *.Identifier
+AWS::OpenSearchServerless::SecurityConfig.IamIdentityCenterOptions ApplicationArn ApplicationDescription ApplicationName
+AWS::OpenSearchService::Domain.IdentityCenterOptions IdentityCenterApplicationARN IdentityStoreId
+AWS::Panorama::Package.StorageLocation BinaryPrefixLocation Bucket GeneratedPrefixLocation ManifestPrefixLocation RepoPrefixLocation
+AWS::RDS::DBCluster.MasterUserSecret SecretArn
+AWS::RDS::DBInstance.AdditionalStorageVolumes *.StorageOperationPercentProgress *.StorageOperationStatus
+AWS::RDS::DBInstance.MasterUserSecret SecretArn
+AWS::Redshift::Cluster.Endpoint Address Port
+AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
+AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status
+AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace
+AWS::S3Files::FileSystem.SynchronizationConfiguration LatestVersionNumber
+AWS::SageMaker::Cluster.InstanceGroups *.AutoPatchConfig.PatchSchedule.NextPatchDate *.CurrentCount
+AWS::SageMaker::Cluster.RestrictedInstanceGroups *.CurrentCount
+AWS::SageMaker::ModelCard.CreatedBy DomainId UserProfileArn UserProfileName
+AWS::SageMaker::ModelCard.LastModifiedBy DomainId UserProfileArn UserProfileName
+AWS::SecurityAgent::AgentSpace.IntegratedResources *.ProviderResources.*.AzureDevOpsRepository.Organization *.ProviderResources.*.ConfluenceDocument.SpaceTitle *.ProviderResources.*.ConfluenceDocument.Title
+AWS::VpcLattice::Service.DnsEntry DomainName HostedZoneId
+AWS::VpcLattice::ServiceNetworkServiceAssociation.DnsEntry DomainName HostedZoneId
+AWS::WAFv2::RuleGroup.AvailableLabels *.Name
+AWS::WAFv2::RuleGroup.ConsumedLabels *.Name
