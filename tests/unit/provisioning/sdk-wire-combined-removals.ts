@@ -46,7 +46,12 @@
  * dropped, so a reset moved to another position (a patch operation after
  * A's) counts. A pair is not probed where a removal run throws, or where the
  * combined removal re-creates the resource (`wasReplaced`: the new one never
- * held B). A reset that A's removal sends ANYWAY (the same members and
+ * held B). A B whose removal sends nothing beyond what two other changes
+ * near it send with B absent throughout (`sendsNoResetOfItsOwn`: a
+ * whole-resource or whole-field request relying on omission) is not paired:
+ * its omission rides every send of that request, so only a pair whose A
+ * stops the request being sent at all could skip it, and A's own removal
+ * verdict covers that. A reset that A's removal sends ANYWAY (the same members and
  * values) is owed once, not twice: the combined removal must still send it.
  * One whose members change with A's values is taken for A's own, as is one
  * whose list position moves when A's values change (a reset after an entry
@@ -171,6 +176,25 @@ function minus(a: Units, b: Units): Units {
     if (left > 0) out.set(unit, left);
   }
   return out;
+}
+
+/**
+ * Whether B's solo removal (`soloRemoved`) sends nothing beyond what an
+ * update with B absent on both sides sends anyway (`unrelated`: two such
+ * updates, each varying another leaf, so each sends every member except the
+ * one it varies). Then the removal carries no reset of its own (a
+ * whole-resource request relying on omission), so no combined removal can
+ * skip one, and B's pairs compose without being run (go-to-k/cdkd#8241).
+ */
+export function sendsNoResetOfItsOwn(
+  soloRemoved: readonly string[],
+  unrelated: readonly (readonly string[])[]
+): boolean {
+  const any: Units = new Map();
+  for (const run of unrelated) {
+    for (const [unit, n] of requestUnits(run)) any.set(unit, Math.max(n, any.get(unit) ?? 0));
+  }
+  return minus(requestUnits(soloRemoved), any).size === 0;
 }
 
 /** The command inputs of the five `update(next, prev)` runs a pair compares. */
@@ -416,47 +440,6 @@ export function unrecordedCombinedRemovalMessage(
 
 /** Resource type -> `<A>+<B>` -> why B's reset is skipped beside A's removal, and what is. */
 export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
-  'AWS::ApiGateway::RestApi': {
-    // B is an option of the OpenAPI import (`PutRestApi`, skipped as A's
-    // call): with the Body gone there is no import, and so no `/name` patch
-    // re-asserting the declared Name after it.
-    'Body+FailOnWarnings': {
-      evidence: `${BY_DESIGN}FailOnWarnings is an option of the Body import, and no Body is left to import`,
-      skips: [
-        'UpdateRestApiCommand ["restApiId"] "api-1"',
-        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
-        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
-        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
-      ],
-    },
-    'Body+Mode': {
-      evidence: `${BY_DESIGN}Mode is an option of the Body import, and no Body is left to import`,
-      skips: [
-        'UpdateRestApiCommand ["restApiId"] "api-1"',
-        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
-        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
-        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
-      ],
-    },
-    'Body+Parameters': {
-      evidence: `${BY_DESIGN}Parameters is an option of the Body import, and no Body is left to import`,
-      skips: [
-        'UpdateRestApiCommand ["restApiId"] "api-1"',
-        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
-        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
-        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
-      ],
-    },
-    'Body+Parameters.ignore': {
-      evidence: `${BY_DESIGN}Parameters.ignore is an option of the Body import, and no Body is left to import`,
-      skips: [
-        'UpdateRestApiCommand ["restApiId"] "api-1"',
-        'UpdateRestApiCommand ["patchOperations","*","op"] "replace"',
-        'UpdateRestApiCommand ["patchOperations","*","path"] "/name"',
-        'UpdateRestApiCommand ["patchOperations","*","value"] "api"',
-      ],
-    },
-  },
   'AWS::CodeBuild::Project': {
     // Visibility and ResourceAccessRole ride one UpdateProjectVisibility; the
     // skipped member is the partner's own value, which the struct-wide

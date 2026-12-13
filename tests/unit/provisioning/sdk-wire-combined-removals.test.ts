@@ -9,6 +9,7 @@ import {
   MAX_COMBINED_UNMEASURED,
   UNMEASURED_COMBINED,
   combinedRemovalKey,
+  sendsNoResetOfItsOwn,
   skippedResetUnits,
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
@@ -271,6 +272,38 @@ describe('skippedResetUnits', () => {
   });
 });
 
+describe('sendsNoResetOfItsOwn', () => {
+  const whole = (fields: Record<string, unknown>): string =>
+    call('UpdateFunctionConfigurationCommand', { FunctionName: 'f', ...fields });
+
+  it('holds for a whole-resource request that sends what any change sends', () => {
+    // B removed: the request without B. Two unrelated changes: the same
+    // request, each with one other value changed.
+    expect(
+      sendsNoResetOfItsOwn(
+        [whole({ MemorySize: 256 })],
+        [[whole({ MemorySize: 256, Description: 'x' })], [whole({ MemorySize: 257 })]]
+      )
+    ).toBe(true);
+  });
+
+  it("fails for an explicit reset value or a reset call of B's own", () => {
+    expect(
+      sendsNoResetOfItsOwn(
+        [whole({ MemorySize: 256, Environment: { Variables: {} } })],
+        [[whole({ MemorySize: 256 })], [whole({ MemorySize: 257 })]]
+      )
+    ).toBe(false);
+    // #7677's shape: the scope reset is a call no unrelated change makes.
+    expect(
+      sendsNoResetOfItsOwn(
+        [setAttr('FilterPolicyScope', 'MessageAttributes')],
+        [[setAttr('RawMessageDelivery', 'true')], [setAttr('RedrivePolicy', '{}')]]
+      )
+    ).toBe(false);
+  });
+});
+
 describe('combinedPartners', () => {
   const bag = {
     Enabled: true,
@@ -378,8 +411,8 @@ describe('the combined-removal ledger', () => {
   });
 
   it("accepts a row's pinned members only: another member skipped beside them fails", () => {
-    const type = 'AWS::ApiGateway::RestApi';
-    const key = 'Body+FailOnWarnings';
+    const type = 'AWS::CodeBuild::Project';
+    const key = '{others}+Visibility';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
     expect(unpinnedCombinedRemovals(type, { [key]: [...pinned] })).toEqual({});
     const extra = 'PutRestApiCommand ["failOnWarnings"] false';

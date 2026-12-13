@@ -25,6 +25,7 @@ import {
   COMBINED_REMOVAL_LEDGER_FILE,
   combinedRemovalKey,
   noteCombinedRemovals,
+  sendsNoResetOfItsOwn,
   skippedResetUnits,
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
@@ -1452,6 +1453,27 @@ async function combinedRemovalsOf(
     const soloRemoved = await run(withoutB, c.bag);
     const soloKept = await run(withoutB, withoutB);
     if (soloRemoved.outcome.threw || soloKept.outcome.threw) continue;
+    // Two updates with B absent on both sides, each changing another leaf,
+    // the nearest to B first (so they send B's request field whenever it is
+    // sent per field): where B's removal sends nothing beyond them, it resets
+    // nothing itself.
+    const shared = (p: Path): number => {
+      let n = 0;
+      while (n < p.length && n < b.length && p[n] === b[n]) n++;
+      return n;
+    };
+    const unrelated: string[][] = [];
+    for (const p of paths(withoutB).sort((x, y) => shared(y) - shared(x))) {
+      if (unrelated.length === 2) break;
+      if (touchesCreateOnly(c.createOnly, p, withoutB)) continue;
+      const alt = varied(withoutB, p, undefined, enums[schemaKey(p)]);
+      if (alt === undefined) continue;
+      const other = await run(withoutB, alt);
+      if (!other.outcome.threw) unrelated.push([...inputsOfOutcome(other.outcome)]);
+    }
+    if (unrelated.length === 2 && sendsNoResetOfItsOwn(inputsOfOutcome(soloRemoved.outcome), unrelated)) {
+      continue;
+    }
     for (const group of combinedPartners(c, b, required, fixture.nestedRequired ?? {})) {
       const neither = group.reduce((bag, a) => without(bag, a), withoutB);
       const aVaried = group.reduce((bag, a) => variedAt(bag, a), c.bag);
