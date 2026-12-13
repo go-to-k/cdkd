@@ -80,19 +80,19 @@ done                                                               # RIGHT
   one, `filing.md`) or a sibling the fix or review turns up proves one. A fix
   keyed on this instance's shape leaves the third open; a name or doc wording
   that decides coverage is a hand list, so its check fails on every NEW
-  input until reviewed. The PR owes three things, named in its body:
+  input until reviewed. The PR owes three things, named in its body; only
+  item 3 may move, to a same-run PR, never `next` reason (b) (#8215):
   1. **The mechanism changed**, so the class cannot occur: decide on the
      property that separates the cases (provenance, not value), not on a
      list of known bad inputs.
   2. **Both comparison sides normalized** wherever an artifact of the
      mechanism could still surface, through ONE shared helper.
-  3. **A generated invariant test over the class's input space**, in its own
-     file, never the two known instances alone: e.g. short secret values ×
-     literal positions → scrub, then diff, assert `NO_CHANGE` and no
-     plaintext. Break the mechanism and it must fail on cases neither
-     instance covered. A mechanism several entry points reach is driven
-     through EACH one's own input selection, not the shared core (#7339).
-- A defect this lane is NOT fixing gets FILED (`filing.md`, §5-f): a PR-body
+  3. **A generated invariant test over the class's input space** (write
+     sites: a fence over all), in its own file, never the known instances
+     alone (secret values × literal positions → `NO_CHANGE`, no plaintext);
+     a broken mechanism must fail cases neither instance covered. Several
+     entry points: drive EACH one's input selection, not the core (#7339).
+- A defect this lane is NOT fixing gets FILED (§5-f): a PR-body
   note is never read again once merged (#6871).
 
 ### 5-c. The fix itself
