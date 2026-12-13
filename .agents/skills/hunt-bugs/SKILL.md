@@ -35,8 +35,8 @@ verified gone ("Cleanup is non-negotiable" below).
 ### 1. Pick targets
 
 **First list what recent hunts already tried**, and avoid repeating a
-resource family with the operation path it was tried with. Every deployed hunt stack, manual runs
-included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
+resource family with the operation path it was tried with. Every deployed
+hunt stack, manual runs included, leaves versions of `cdkd/CdkdBughunt<run id><StackName>/.../state.json`
 in the versioned state bucket, and the stack name says what it tried:
 ```bash
 SINCE=$(date -u -v-14d +%F 2>/dev/null || date -u -d '14 days ago' +%F)
@@ -55,8 +55,8 @@ Then use the area hint, else 3-5 common-but-untested patterns. The cheap
 list (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events / API
 GW) is a cost preference, not a menu; run slow ones (RDS / ElastiCache /
 CloudFront) sparingly. Without an area hint, each run differs from the
-previous one in resource families AND in the operation it leans on: update, delete, rollback,
-`drift` / `drift --revert`, or `diff` / `--require-approval`. Among common
+previous one in resource families AND in the operation it leans on: update,
+delete, rollback, `drift` / `drift --revert`, or `diff` / `--require-approval`. Among common
 patterns (principle 1), prefer the fragile paths: replacement, rollback,
 cross-resource references, custom resources, delete ordering.
 
