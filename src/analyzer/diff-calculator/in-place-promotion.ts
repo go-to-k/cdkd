@@ -1,3 +1,4 @@
+import { subTarget } from '../../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
@@ -358,16 +359,8 @@ export function extractGetAttRefs(value: unknown): Map<string, Set<string>> {
           if (m[1] === '!') continue; // literal escape
           const placeholder = m[2];
           if (!placeholder) continue;
-          const dot = placeholder.indexOf('.');
-          if (dot < 0) {
-            // `${X}` is a Ref.
-            if (!mapKeys?.has(placeholder)) add(placeholder, REF_READ);
-            continue;
-          }
-          const id = placeholder.slice(0, dot);
-          const attr = placeholder.slice(dot + 1);
-          if (!id || mapKeys?.has(id)) continue;
-          add(id, attr);
+          const id = subTarget(placeholder, mapKeys);
+          if (id) add(id, id === placeholder ? REF_READ : placeholder.slice(id.length + 1));
         }
       }
       return;

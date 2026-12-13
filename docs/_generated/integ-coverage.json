@@ -7921,6 +7921,7 @@
         "iam-sibling-managed-policy-drift",
         "import-attributes",
         "import-auto-mode",
+        "import-migrate-pending-change",
         "replaced-delete-failed-rollback",
         "secret-derived-immutable-names",
         "unrecognized-key-autoroute"
@@ -7976,6 +7977,9 @@
           "literal"
         ],
         "import-auto-mode": [
+          "literal"
+        ],
+        "import-migrate-pending-change": [
           "literal"
         ],
         "replaced-delete-failed-rollback": [
@@ -10358,6 +10362,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-rotation-schedule-revert",
+        "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "ecs-fargate",
         "ecs-service-update-props",
@@ -10458,6 +10463,10 @@
         ],
         "drift-rotation-schedule-revert": [
           "l2"
+        ],
+        "drift-sibling-query-logging-archive-rule": [
+          "l1",
+          "literal"
         ],
         "ec2-vpc": [
           "l2"
@@ -10954,6 +10963,7 @@
       "resourceType": "AWS::Route53::HostedZone",
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
+        "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "rollback-observed-baseline-refresh",
         "route53",
@@ -10963,6 +10973,10 @@
       ],
       "signals": {
         "cc-to-sdk-reroute-hosted-zone": [
+          "l1",
+          "literal"
+        ],
+        "drift-sibling-query-logging-archive-rule": [
           "l1",
           "literal"
         ],
@@ -11062,6 +11076,7 @@
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
         "drift-revert-storage-lens",
+        "drift-sibling-query-logging-archive-rule",
         "drift-verbatim-readback",
         "event-driven",
         "export",
@@ -11227,6 +11242,9 @@
         ],
         "drift-revert-storage-lens": [
           "l2"
+        ],
+        "drift-sibling-query-logging-archive-rule": [
+          "literal"
         ],
         "drift-verbatim-readback": [
           "l1"
@@ -13957,6 +13975,8 @@
     }
   ],
   "unknownTypesInIntegs": [
+    "AWS::AccessAnalyzer::Analyzer",
+    "AWS::AccessAnalyzer::ArchiveRule",
     "AWS::Amplify::App",
     "AWS::ApiGateway::ApiKey",
     "AWS::ApiGateway::ClientCertificate",
@@ -14127,6 +14147,7 @@
     "AWS::ResourceGroups::Group",
     "AWS::Route53::CidrCollection",
     "AWS::Route53::HealthCheck",
+    "AWS::Route53::QueryLoggingConfig",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",
     "AWS::Route53Resolver::ResolverRule",

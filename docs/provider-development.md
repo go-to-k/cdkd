@@ -259,6 +259,11 @@ Five things in this method apply to every provider:
   A unit test that derives a generated name opens
   `withStackScope({ stackName, stackInstanceId: undefined, nameGenerations: undefined }, ...)`
   for a legacy name, or passes a map such as `new Map()` beside an id.
+  An `update()` that derives the name again and renames or replaces on a
+  mismatch asks `recordedGeneratedNameKept` first. A resource whose template
+  never declared a name keeps the name it was recorded under, such as a name
+  CloudFormation gave it before a migration (`generated-name-guard-population-8263`
+  holds every such `update()` to this).
 - **The physical id.** Return what CloudFormation's `Ref` returns for the
   type. For a subnet group that is its name.
 - **The attributes.** Return each attribute a template can read with

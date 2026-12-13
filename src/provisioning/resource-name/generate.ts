@@ -405,63 +405,32 @@ function isDeclaredName(value: unknown): boolean {
 }
 
 /**
- * Is `recorded` a name cdkd generates for `logicalId` in the current scope's
- * stack under EITHER naming scheme (go-to-k/cdkd#5064): the legacy
- * `{stackName}-{logicalId}`, or the suffixed one under ANY stack instance id
- * -- this lifetime's, or an earlier lifetime's that `cdkd import` brought in
- * (the suffix's exact base, then 12 hex)?
- *
- * Only for {@link recordedGeneratedNameKept}, whose answer KEEPS a name: the
- * shape arm is acceptable there, and nowhere a `true` would claim a name.
- */
-function isGeneratedNameOfEitherScheme(
-  recorded: string,
-  logicalId: string,
-  options: Omit<ResourceNameOptions, 'userSupplied'>
-): boolean {
-  const scope = stackScopeStore.getStore();
-  if (!scope?.stackName || recorded === '') return false;
-  const opts: ResourceNameOptions = { ...options, userSupplied: false };
-  if (recorded === deriveResourceName(logicalId, opts, scope.stackName, undefined)) return true;
-  // Any well-formed id yields the same base: only the suffix differs.
-  const probe = deriveResourceName(
-    logicalId,
-    opts,
-    scope.stackName,
-    '00000000-0000-4000-8000-000000000000'
-  );
-  const base = probe.slice(0, probe.length - STACK_INSTANCE_SUFFIX_LENGTH);
-  return recorded.startsWith(base) && /^[0-9a-f]{12}$/.test(recorded.slice(base.length));
-}
-
-/**
  * Should an `update()` that re-derives a resource's name KEEP the recorded
- * one rather than replace the resource (go-to-k/cdkd#5064)?
+ * one rather than replace the resource (go-to-k/cdkd#5064, #8263)?
  *
  * The IAM providers derive the name inside `update()` and replace the
  * resource when it differs from the recorded physical id. For a resource no
  * template ever named (neither the desired nor the previous bag declares a
- * name), that difference can only come from the naming SCHEME: a v13 stack
- * holding a resource named under another scheme or lifetime (`cdkd import` of
- * a legacy name, or of what an earlier lifetime kept), or a scope that lacks
- * the stack's id. Neither is a rename anyone
- * asked for -- CloudFormation never renames an un-named resource -- and
- * replacing would create a new resource and delete the live one. So the
- * recorded name is kept whenever it is this logical id's generated name under
- * either scheme. A name that was declared (now or before) is never kept here:
- * a declared rename still replaces.
+ * name), the template did not ask for a rename: CloudFormation never renames
+ * an un-named resource, and replacing would create a new resource under a new
+ * ARN and delete the live one. So the decision rests on PROVENANCE -- was a
+ * name declared, now or before -- never on what the recorded name looks like.
+ * The recorded name can come from cdkd's legacy or suffixed scheme, an earlier
+ * lifetime, a scope without the stack's id, CloudFormation's own
+ * `{stack}-{logicalId}-{random}` (with its own truncation, alphabet and nested
+ * stack names) after `cdkd import --migrate-from-cloudformation`, or any name
+ * a plain `cdkd import` mapped onto an un-named logical id; each is kept.
+ * A name that was declared (now or before) is never kept here: a declared
+ * rename, and removing a declared name, still replace, as in CloudFormation.
+ *
+ * The answer only KEEPS a name: it never lets cdkd claim, adopt or delete one.
  */
 export function recordedGeneratedNameKept(input: {
   recorded: string;
   derived: string;
   declaredName: unknown;
   previousDeclaredName: unknown;
-  logicalId: string;
-  options: Omit<ResourceNameOptions, 'userSupplied'>;
 }): boolean {
-  if (input.derived === input.recorded) return false;
-  if (isDeclaredName(input.declaredName) || isDeclaredName(input.previousDeclaredName)) {
-    return false;
-  }
-  return isGeneratedNameOfEitherScheme(input.recorded, input.logicalId, input.options);
+  if (input.recorded === '' || input.derived === input.recorded) return false;
+  return !isDeclaredName(input.declaredName) && !isDeclaredName(input.previousDeclaredName);
 }

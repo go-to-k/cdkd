@@ -235,11 +235,10 @@ export const CASES_3: TypeCase[] = [
           Users: ['u1', 'u2'],
         },
         expectedSilent: {
-          // Not a gap: the name the principals hold the policy under is read
-          // from the physical id (here the recorded PolicyName itself), so
-          // dropping the recorded copy renames from the same name.
-          'update-remove:PolicyName':
-            'the old name is read from the physical id, which is the recorded PolicyName',
+          // Not a gap: a policy no template names keeps its recorded name
+          // (#8263), so declaring the name it already holds changes nothing.
+          'update-add:PolicyName':
+            'an un-named policy keeps its recorded name, which is the PolicyName now declared',
         },
         expectedRemovalThrows: Object.fromEntries(
           ['create', 'update-add', 'update-remove'].map((d) => [

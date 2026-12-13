@@ -12,8 +12,11 @@ name: Provider coverage refresh
 #   - `publish` holds the write token and no AWS credentials, and runs no
 #     dependency code (no install, no generator).
 #
-# Off until the maintainer sets the repository SECRET COVERAGE_AUDIT_ROLE_ARN
-# to a role this repository's OIDC subject may assume, allowing only
+# Off until the maintainer sets the SECRET COVERAGE_AUDIT_ROLE_ARN in the
+# `coverage-audit` environment, whose deployment branch policy admits only
+# `main` (so a branch workflow cannot read it), to a role that trusts that
+# environment's OIDC subject (`repo:go-to-k/cdkd:environment:coverage-audit`),
+# allowing only
 # `cloudformation:ListTypes` and `cloudformation:DescribeType`. A secret, not
 # a variable, though an ARN is no credential: the run logs of this public
 # repository print a step's inputs, and a variable's value -- the account id
@@ -37,6 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     # The stateful derivation reads one DescribeType per Tier-2 type (~1600).
     timeout-minutes: 45
+    environment: coverage-audit
     permissions:
       contents: read
       id-token: write
@@ -71,8 +75,9 @@ jobs:
       # not the bound: with `id-token: write` every step of this job can mint
       # the OIDC token, and dependency code runs in the regenerate step too.
       # The bound is the role's policy (two read calls) and its trust
-      # condition (`sub` = this repository on `main`; AWS conditions on no
-      # other GitHub claim, so any workflow on `main` could assume it).
+      # condition (`sub` = this repository's `coverage-audit` environment,
+      # which admits only `main`, or `main` itself; AWS conditions on no other
+      # GitHub claim, so any workflow on `main` could assume it).
       - if: steps.role.outputs.configured == 'true'
         run: vp install --frozen-lockfile
 

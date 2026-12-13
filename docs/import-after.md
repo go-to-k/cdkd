@@ -51,6 +51,11 @@ CloudFormation last deployed instead, so the diff shows the changes you made to
 your code since then. A resource CloudFormation never deployed, or whose
 deployed properties cdkd cannot use, is compared with AWS as above.
 
+A resource your template does not name keeps the name it has in AWS, such as
+the `<stack>-<logicalId>-<random>` name CloudFormation gave it. A deploy that
+updates it keeps that name, as CloudFormation does. Adding a name to the
+template later replaces the resource under that name.
+
 Read the diff before you deploy. An import changes nothing in AWS, but the
 first deploy after it does.
 
