@@ -127,6 +127,58 @@ import { readAppSyncAbsence } from './appsync/absence.js';
 import { waitForSchemaCreation } from './appsync/schema-wait.js';
 import { readDataSource, readResolver, readApiKey, importImpl } from './appsync/read-children.js';
 
+const GRAPHQL_API_READBACK_KEYS = [
+  'AdditionalAuthenticationProviders',
+  'ApiType',
+  'AuthenticationType',
+  'EnhancedMetricsConfig',
+  'EnvironmentVariables',
+  'IntrospectionConfig',
+  'LambdaAuthorizerConfig',
+  'LogConfig',
+  'MergedApiExecutionRoleArn',
+  'Name',
+  'OpenIDConnectConfig',
+  'OwnerContact',
+  'QueryDepthLimit',
+  'ResolverCountLimit',
+  'Tags',
+  'UserPoolConfig',
+  'Visibility',
+  'XrayEnabled',
+] as const;
+const DATA_SOURCE_READBACK_KEYS = [
+  'Description',
+  'DynamoDBConfig',
+  'ElasticsearchConfig',
+  'EventBridgeConfig',
+  'HttpConfig',
+  'LambdaConfig',
+  'MetricsConfig',
+  'Name',
+  'OpenSearchServiceConfig',
+  'RelationalDatabaseConfig',
+  'ServiceRoleArn',
+  'Type',
+] as const;
+const RESOLVER_READBACK_KEYS = [
+  'CachingConfig',
+  'Code',
+  'DataSourceName',
+  'FieldName',
+  'Kind',
+  'MaxBatchSize',
+  'MetricsConfig',
+  'PipelineConfig',
+  'RequestMappingTemplate',
+  'ResponseMappingTemplate',
+  'Runtime',
+  'SyncConfig',
+  'TypeName',
+] as const;
+const API_KEY_READBACK_KEYS = ['Description', 'Expires'] as const;
+const GRAPHQL_SCHEMA_READBACK_KEYS = ['Definition'] as const;
+
 export {
   resetGraphqlApiCreateRetryStateForTests,
   appSyncPhysicalIdFromCfn,
@@ -815,6 +867,23 @@ export class AppSyncProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+  }
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    switch (resourceType) {
+      case 'AWS::AppSync::GraphQLApi':
+        return GRAPHQL_API_READBACK_KEYS;
+      case 'AWS::AppSync::DataSource':
+        return DATA_SOURCE_READBACK_KEYS;
+      case 'AWS::AppSync::Resolver':
+        return RESOLVER_READBACK_KEYS;
+      case 'AWS::AppSync::ApiKey':
+        return API_KEY_READBACK_KEYS;
+      case 'AWS::AppSync::GraphQLSchema':
+        return GRAPHQL_SCHEMA_READBACK_KEYS;
+      default:
+        return [];
+    }
   }
   canonicalizeSdl(sdl: string, source: 'state' | 'aws'): Promise<string> {
     return canonicalizeSdl.call(this, sdl, source);

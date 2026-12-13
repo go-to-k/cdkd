@@ -17,6 +17,8 @@ import {
 /** What {@link withRefreshedObservedBaseline} reads from the revert it follows. */
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
+  /** The route `provider` serves (go-to-k/cdkd#8234), for the unset-key stamp. */
+  routedTo?: ResourceState['provisionedBy'];
   op: {
     readonly logicalId: string;
     readonly resourceType: string;
@@ -180,7 +182,7 @@ export async function withRefreshedObservedBaseline(
   // go-to-k/cdkd#8224: a full read, so the unset-key proof follows it (a
   // re-created record's list was dropped with its stale baseline).
   const stamped = { ...refreshed };
-  stampCcUnsetKeysAtCapture(stamped);
+  stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   return stamped;
 }
 

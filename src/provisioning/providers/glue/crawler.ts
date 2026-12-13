@@ -57,6 +57,7 @@ import {
   toCfnCrawlerTargets,
 } from './crawler-targets.js';
 import { crawlerReadResourceAbsence } from './absence.js';
+import { CRAWLER_KEYS } from './readback-keys.js';
 
 /**
  * Crawler properties whose REMOVAL from the template cdkd leaves in place
@@ -590,6 +591,8 @@ export async function crawlerImport(
 }
 
 export const crawlerMethods = {
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys: (): readonly string[] => CRAWLER_KEYS,
   stopCrawlerAndWait,
   refuseCreate: crawlerCreatePreflight,
   readResourceAbsence: crawlerReadResourceAbsence,

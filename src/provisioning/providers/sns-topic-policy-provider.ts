@@ -790,6 +790,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
     }
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (`Topics` is the physical id's). */
+  readonly getDriftReadbackKeys = (): readonly string[] => ['PolicyDocument'];
   /**
    * Read the AWS-current SNS topic policy in CFn-property shape.
    *
@@ -803,10 +805,8 @@ export class SNSTopicPolicyProvider implements ResourceProvider {
    *
    * Single-topic fetch is intentional: cdkd applies the same policy to
    * every topic in `Topics`, so the body is the same on each. A future
-   * enhancement could verify per-topic that the policy actually matches
-   * (catches manual divergence between multiple targets), but the bulk of
-   * drift cases involve a single topic and the body content is what users
-   * actually care about.
+   * enhancement could verify per-topic that the policy matches; most drift
+   * involves one topic, and the body is what users care about.
    *
    * Returns `undefined` when no topics are listed in the physical id, and
    * `RESOURCE_NOT_FOUND` when the first listed topic is gone

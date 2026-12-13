@@ -71,6 +71,21 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 
+// PolicyDocument, DnsOptions and ServiceRegion are template-gated, so left out.
+const READBACK_KEYS: readonly string[] = [
+  'IpAddressType',
+  'PrivateDnsEnabled',
+  'ResourceConfigurationArn',
+  'RouteTableIds',
+  'SecurityGroupIds',
+  'ServiceName',
+  'ServiceNetworkArn',
+  'SubnetIds',
+  'Tags',
+  'VpcEndpointType',
+  'VpcId',
+];
+
 /** The three id lists and the `ModifyVpcEndpoint` members that add and remove each. */
 const ID_LISTS = [
   ['SubnetIds', 'AddSubnetIds', 'RemoveSubnetIds'],
@@ -800,6 +815,11 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
     const endpoint = await this.describe(physicalId);
     if (endpoint === undefined) return undefined;
     return vpcEndpointAttributes(endpoint, physicalId, true)[attributeName];
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   async readCurrentState(

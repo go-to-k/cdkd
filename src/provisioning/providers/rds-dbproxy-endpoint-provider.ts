@@ -66,6 +66,16 @@ import {
 } from './rds-dbproxy/shared.js';
 import { endpointSecurityGroupsToSend } from './rds-dbproxy/endpoint-security-groups.js';
 
+const READBACK_KEYS: readonly string[] = [
+  'DBProxyEndpointName',
+  'DBProxyName',
+  'EndpointNetworkType',
+  'Tags',
+  'TargetRole',
+  'VpcSecurityGroupIds',
+  'VpcSubnetIds',
+];
+
 /**
  * AWS RDS DBProxyEndpoint Provider
  *
@@ -670,6 +680,11 @@ export class RDSDBProxyEndpointProvider implements ResourceProvider {
     // `DescribeStackResources` or the template's physical-name property; a
     // DB proxy endpoint reaching here needs an explicit `--resource` override.
     return null;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   async readCurrentState(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound> {

@@ -154,7 +154,16 @@ describe('DeployEngine - the unset-key list a Cloud Control capture records (#82
     expect(p['readCurrentState']).toHaveBeenCalledTimes(1);
   });
 
-  it('records none on an SDK routed record', async () => {
+  it('on an SDK routed record lists the keys its provider declares reading, the read lacked (#8234)', async () => {
+    const p = provider();
+    p['getDriftReadbackKeys'] = vi.fn(() => ['DisplayName', 'KmsMasterKeyId', 'TopicName']);
+    const b = backend({});
+    await makeEngine(p, b, 'sdk').deploy(STACK, template({ TopicName: 't' }));
+    expect(savedRecord(b).ccUnsetKeysAtCapture).toEqual(['DisplayName', 'KmsMasterKeyId']);
+    expect(p['readCurrentState']).toHaveBeenCalledTimes(1);
+  });
+
+  it('records none on an SDK routed record whose provider declares nothing', async () => {
     const p = provider();
     const b = backend({});
     await makeEngine(p, b, 'sdk').deploy(STACK, template({ TopicName: 't' }));

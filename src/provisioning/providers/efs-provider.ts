@@ -78,6 +78,31 @@ import {
   importAccessPoint,
 } from './efs/read-state.js';
 
+/** go-to-k/cdkd#8234: per type, the keys readCurrentState reports whenever set. */
+const EFS_READBACK_KEYS: Record<string, readonly string[]> = {
+  'AWS::EFS::AccessPoint': ['AccessPointTags', 'FileSystemId', 'PosixUser', 'RootDirectory'],
+  'AWS::EFS::FileSystem': [
+    'AvailabilityZoneName',
+    'BackupPolicy',
+    'Encrypted',
+    'FileSystemPolicy',
+    'FileSystemProtection',
+    'FileSystemTags',
+    'KmsKeyId',
+    'LifecyclePolicies',
+    'PerformanceMode',
+    'ProvisionedThroughputInMibps',
+    'ThroughputMode',
+  ],
+  'AWS::EFS::MountTarget': [
+    'FileSystemId',
+    'IpAddress',
+    'Ipv6Address',
+    'SecurityGroups',
+    'SubnetId',
+  ],
+};
+
 /**
  * SDK Provider for AWS EFS resources
  *
@@ -481,6 +506,11 @@ export class EFSProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     return deleteAccessPoint.call(this, logicalId, physicalId, resourceType, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return EFS_READBACK_KEYS[resourceType] ?? [];
   }
 
   readCurrentState(

@@ -254,6 +254,10 @@ export class CloudTrailProvider implements ResourceProvider {
     return applyTagDiff.call(this, trailArn, resourceType, logicalId, oldTagsRaw, newTagsRaw);
   }
 
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return TRAIL_READBACK_KEYS;
+  }
   readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -275,3 +279,25 @@ export class CloudTrailProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 }
+
+/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
+const TRAIL_READBACK_KEYS = [
+  'AdvancedEventSelectors',
+  'AggregationConfigurations',
+  'CloudWatchLogsLogGroupArn',
+  'CloudWatchLogsRoleArn',
+  'EnableLogFileValidation',
+  'EventSelectors',
+  'IncludeGlobalServiceEvents',
+  'InsightSelectors',
+  'IsLogging',
+  'IsMultiRegionTrail',
+  'IsOrganizationTrail',
+  'KMSKeyId',
+  'RecursiveLogging',
+  'S3BucketName',
+  'S3KeyPrefix',
+  'SnsTopicName',
+  'Tags',
+  'TrailName',
+] as const;

@@ -123,6 +123,8 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
 
 /** Methods whose bodies stay on the class. */
 const KEPT_ON_CLASS = new Set([
+  // go-to-k/cdkd#8234: a pure declaration, kept on the class.
+  'getDriftReadbackKeys',
   'constructor',
   // go-to-k/cdkd#7977: the orphan settle's absence read.
   'readResourceAbsence',

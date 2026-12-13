@@ -45,6 +45,20 @@ import {
 } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
+const READBACK_KEYS: readonly string[] = [
+  'AlarmName',
+  'ComparisonOperator',
+  'ContactProtocols',
+  'DatapointsToAlarm',
+  'EvaluationPeriods',
+  'MetricName',
+  'MonitoredResourceName',
+  'NotificationEnabled',
+  'NotificationTriggers',
+  'Threshold',
+  'TreatMissingData',
+];
+
 /**
  * The Lightsail APIs this provider calls, each with its own token bucket on
  * AWS's side, per account and region (go-to-k/cdkd#6830). Bucket size and
@@ -504,6 +518,11 @@ export class LightsailAlarmProvider implements ResourceProvider {
       input.notificationEnabled = enabled;
     }
     return input;
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   /** The alarm as CloudFormation properties, for `cdkd drift`. */

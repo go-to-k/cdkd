@@ -565,6 +565,26 @@ async function readUndeclaredLoginProfile(
   }
 }
 
+const USER_READBACK_KEYS = [
+  'Groups',
+  'LoginProfile',
+  'ManagedPolicyArns',
+  'Path',
+  'PermissionsBoundary',
+  'Policies',
+  'Tags',
+  'UserName',
+] as const;
+const GROUP_READBACK_KEYS = ['GroupName', 'ManagedPolicyArns', 'Path', 'Policies'] as const;
+
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+export function getDriftReadbackKeys(this: IAMUserGroupProvider, resourceType: string): string[] {
+  if (resourceType === 'AWS::IAM::User') return [...USER_READBACK_KEYS];
+  if (resourceType === 'AWS::IAM::Group') return [...GROUP_READBACK_KEYS];
+  // UserToGroupAddition: GroupName and Users are the record's own addressing.
+  return [];
+}
+
 /**
  * Drift paths no read answers: a user's `LoginProfile.Password`, write-only in
  * IAM (go-to-k/cdkd#6755). Also `LoginProfile.PasswordResetRequired` when the

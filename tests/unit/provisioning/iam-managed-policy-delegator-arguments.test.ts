@@ -86,7 +86,8 @@ describe('IAMManagedPolicyProvider delegators hand every argument to the moved b
       // attachToPrincipals, updatePrincipals, readLivePrincipals,
       // detachAllPrincipals, deleteAllNonDefaultVersions, ensureVersionCapacity,
       // updateTags, findPolicyByName, getDriftUnorderedPaths
-      own.length + 18
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 19
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

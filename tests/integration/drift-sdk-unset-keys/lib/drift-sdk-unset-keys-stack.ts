@@ -1,0 +1,42 @@
+import * as cdk from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import type { Construct } from 'constructs';
+
+/**
+ * go-to-k/cdkd#8234: three SDK provider families, none declaring the property
+ * `verify.sh` sets out of band (each measured omitted by its read while unset
+ * and returned once set):
+ *
+ * - `Queue` (`AWS::SQS::Queue`): `RedriveAllowPolicy`.
+ * - `Sub` (`AWS::SNS::Subscription`, SQS protocol): `FilterPolicy`.
+ * - `Fn` (`AWS::Lambda::Function`): `ReservedConcurrentExecutions`.
+ */
+export class DriftSdkUnsetKeysStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const queue = new sqs.CfnQueue(this, 'Queue', {});
+    const topic = new sns.CfnTopic(this, 'Topic', {});
+    new sns.CfnSubscription(this, 'Sub', {
+      topicArn: topic.ref,
+      protocol: 'sqs',
+      endpoint: queue.attrArn,
+    });
+    const role = new iam.CfnRole(this, 'FnRole', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
+    });
+    new lambda.CfnFunction(this, 'Fn', {
+      runtime: 'nodejs20.x',
+      handler: 'index.handler',
+      role: role.attrArn,
+      code: { zipFile: 'exports.handler = async () => {};' },
+    });
+  }
+}

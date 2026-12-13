@@ -90,7 +90,8 @@ describe('ACMCertificateProvider delegators hand every argument to the moved bod
     expect(Object.getOwnPropertyNames(ACMCertificateProvider.prototype).length).toBe(
       // constructor, wrapCaughtError, regionOfArn, getAttribute,
       // getDriftUnknownPaths
-      own.length + 5
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      own.length + 6
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

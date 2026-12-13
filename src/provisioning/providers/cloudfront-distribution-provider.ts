@@ -56,6 +56,9 @@ import { toSdkTags, computeTagDiff, applyTagDiff } from './cloudfront-distributi
 /** The AWS-minted id `create()` records (`E…`); anything else is not read (#7977). */
 const CLOUDFRONT_ID = /^[A-Z0-9]+$/;
 
+/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+const CLOUDFRONT_DISTRIBUTION_READBACK_KEYS: readonly string[] = ['DistributionConfig', 'Tags'];
+
 /**
  * SDK Provider for AWS::CloudFront::Distribution
  *
@@ -134,6 +137,11 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return CLOUDFRONT_DISTRIBUTION_READBACK_KEYS;
   }
 
   readCurrentState(

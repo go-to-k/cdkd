@@ -46,6 +46,23 @@ export {
   normalizeDeliveryStatusProtocol,
 } from './sns-topic/shared.js';
 
+/** go-to-k/cdkd#8234: the AWS::SNS::Topic keys readCurrentState reports whenever set. */
+const TOPIC_KEYS: readonly string[] = [
+  'ArchivePolicy',
+  'ContentBasedDeduplication',
+  'DataProtectionPolicy',
+  'DeliveryStatusLogging',
+  'DisplayName',
+  'FifoThroughputScope',
+  'FifoTopic',
+  'KmsMasterKeyId',
+  'MaximumMessageSize',
+  'SignatureVersion',
+  'Tags',
+  'TopicName',
+  'TracingConfig',
+];
+
 /**
  * AWS SNS Topic Provider
  *
@@ -281,6 +298,11 @@ export class SNSTopicProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(resourceType: string): readonly string[] {
+    return resourceType === 'AWS::SNS::Topic' ? TOPIC_KEYS : [];
   }
 
   /**

@@ -94,6 +94,39 @@ export {
   createTimeOnlyChanges,
 } from './cognito/shared.js';
 
+// The GetUserPoolMfaConfig keys (EnabledMfas, Email*/WebAuthn*) are left out: that
+// sub-read's not-found is swallowed, so the keys can silently drop.
+const READBACK_KEYS: readonly string[] = [
+  'AccountRecoverySetting',
+  'AcrConfiguration',
+  'AdminCreateUserConfig',
+  'AliasAttributes',
+  'AutoVerifiedAttributes',
+  'DcrConfiguration',
+  'DeletionProtection',
+  'DeviceConfiguration',
+  'EmailConfiguration',
+  'EmailVerificationMessage',
+  'EmailVerificationSubject',
+  'IssuerConfiguration',
+  'KeyConfiguration',
+  'LambdaConfig',
+  'MfaConfiguration',
+  'Policies',
+  'Schema',
+  'SmsAuthenticationMessage',
+  'SmsConfiguration',
+  'SmsVerificationMessage',
+  'UserAttributeUpdateSettings',
+  'UserPoolAddOns',
+  'UserPoolName',
+  'UserPoolTags',
+  'UserPoolTier',
+  'UsernameAttributes',
+  'UsernameConfiguration',
+  'VerificationMessageTemplate',
+];
+
 /**
  * AWS Cognito User Pool Provider
  *
@@ -539,6 +572,11 @@ export class CognitoUserPoolProvider implements ResourceProvider {
     resourceType: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+  }
+
+  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(_resourceType: string): readonly string[] {
+    return READBACK_KEYS;
   }
 
   userPoolAttributes(
