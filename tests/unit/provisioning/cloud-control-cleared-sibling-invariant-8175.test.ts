@@ -276,14 +276,16 @@ describe('settleClearedSiblings (#8175)', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('a refused extra send never fails the update: the key is left still lost', async () => {
+  it('a refused extra send never fails the update and never leaves the key unsettled', async () => {
     const warn = vi.fn();
     const out = await run({
       warn,
       send: vi.fn().mockRejectedValue(Object.assign(new Error('refused'), { name: 'ValidationException' })),
     });
-    expect(out.stillLost).toEqual(['Description']);
-    expect(warn.mock.calls[0]?.[0]).toContain('unsettled');
+    // Reported with the cause, never left unsettled (the next deploy would fail on it).
+    expect(out.stillLost).toEqual([]);
+    expect(out.resent).toEqual([]);
+    expect(warn.mock.calls[0]?.[0]).toContain('ValidationException');
   });
 
   it('warns and returns a key still lost, for leftUnsettled', async () => {

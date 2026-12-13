@@ -245,14 +245,15 @@ describe('CloudControlProvider.update sends back a declared key the update clear
     expect(sentPatches()).toHaveLength(1);
   });
 
-  it('a refused extra send leaves the successful update standing, the key unsettled (#8175 review)', async () => {
+  it('a refused extra send leaves the successful update standing, reported with its cause, never unsettled (#8175 review)', async () => {
     refuseDescriptionAdd = true;
     const result = await new CloudControlProvider().update('SS', ID, SS, v1, v0, {
       observedBeforeUpdate: observedV0,
     });
     expect(sentPatches()).toHaveLength(2);
-    expect(result.leftUnsettled).toContain('Description');
+    expect(result.leftUnsettled ?? []).not.toContain('Description');
     expect(result.sentTopLevelKeys ?? []).not.toContain('Description');
+    expect(logged.warn.some((m) => m.includes('ValidationException'))).toBe(true);
   });
 
   it('composes with #8181: its in-send re-send first, then ours once; three sends at most', async () => {

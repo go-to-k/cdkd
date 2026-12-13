@@ -191,12 +191,18 @@ export async function settleClearedSiblings(
   try {
     outcome = await resendClearedSiblings(keys, input.desired, input.send, input.carried);
   } catch (error) {
-    // The update itself succeeded: a refused extra send never fails it. The
-    // keys stay unsettled, so the next deploy sends them in its full patch.
-    input.debug(
-      `${CC_CLEARED_SIBLING_TAG} ${input.logicalId}: the extra send failed (${error instanceof Error ? error.name : 'unknown error'})`
+    // The update itself succeeded: a refused extra send never fails it. A
+    // REFUSED key is reported but not left unsettled: the next deploy would put
+    // it in its whole patch and fail there instead (#8175 review).
+    input.warn(
+      clearedSiblingRefusedMessage(
+        input.logicalId,
+        input.resourceType,
+        keys,
+        error instanceof Error ? error.name : 'unknown error'
+      )
     );
-    outcome = { stillLost: [...keys], live: undefined };
+    return { resent: [], stillLost: [], live: fresh };
   }
   const { stillLost, live } = outcome;
   const restored = keys.filter((key) => !stillLost.includes(key));
@@ -265,6 +271,15 @@ export function clearedSiblingResentMessage(
   keys: readonly string[]
 ): string {
   return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): AWS no longer holds ${keys.join(', ')} after this update, though the template did not change ${keys.length === 1 ? 'it' : 'them'} and the last deploy left ${keys.length === 1 ? 'it' : 'them'} in place; sent the template's value again (go-to-k/cdkd#8175).`;
+}
+
+export function clearedSiblingRefusedMessage(
+  logicalId: string,
+  resourceType: string,
+  keys: readonly string[],
+  errorName: string
+): string {
+  return `${CC_CLEARED_SIBLING_TAG} ${logicalId} (${resourceType}): AWS no longer holds ${keys.join(', ')} after this update, though the template did not change ${keys.length === 1 ? 'it' : 'them'}, and sending the template's value again failed (${errorName}); the record keeps the template's value, so set ${keys.length === 1 ? 'it' : 'them'} by hand or change ${keys.length === 1 ? 'it' : 'them'} in the template (go-to-k/cdkd#8175).`;
 }
 
 export function clearedSiblingStillLostMessage(
