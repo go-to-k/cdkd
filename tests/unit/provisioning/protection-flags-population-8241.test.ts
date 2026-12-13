@@ -14,8 +14,9 @@
  *   resource is protected from, prevented from, or cannot be deleted,
  *   terminated or removed ({@link DOC});
  * - in the registry capture `tests/fixtures/cfn-registry-top-level-properties.json`,
- *   a top-level property matching {@link NAME}: the capture carries types and
- *   properties the spec does not have yet.
+ *   a top-level property matching {@link NAME}, and in
+ *   `cfn-registry-closed-objects.json` a nested member matching it: the
+ *   captures carry types and members the spec does not have yet.
  *
  * Every candidate carries a verdict: a table row (the type's locator reads the
  * path, and `--remove-protection` covers the type), a {@link REVIEWED} reason,
@@ -30,17 +31,25 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
-import { PROTECTION_PROPERTY_BY_TYPE } from '../../../src/provisioning/protection-flags.js';
+import {
+  PROTECTION_ACTIVE_PREDICATE_BY_TYPE,
+  PROTECTION_PROPERTY_BY_TYPE,
+} from '../../../src/provisioning/protection-flags.js';
 import { removeProtectionTypes } from '../../../src/provisioning/remove-protection-types.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/protection-flag-unmeasured-baseline.txt';
-const BASELINE_CEILING = 19;
+const BASELINE_CEILING = 24;
 
-/** A member name that says deletion or termination protection. */
-const NAME = /(delet\w*|terminat\w*)protect|protect\w*(delet|terminat)|disableapitermination/i;
+/**
+ * A member name that says deletion or termination protection, a protection
+ * switch (`...ProtectionEnabled`, `...ProtectionStatus`), or a lock
+ * (`LockConfiguration`, not `...BlockConfiguration`).
+ */
+const NAME =
+  /(delet\w*|terminat\w*)protect|protect\w*(delet|terminat)|disableapitermination|protect\w*(enabled|status)$|(?<![Bb])lockconfiguration$/i;
 /** Documentation saying the resource cannot be deleted while the member says so. */
 const DOC =
   /\b(deletion|delete|termination|terminate|removal) protection\b|\bprotect\w*\s+(\w+\s+){0,4}(from|against)\s+(\w+\s+){0,3}(delet|terminat|remov)|\b(prevent|disallow|block|forbid)\w*\s+(\w+\s+){0,6}(from\s+)?(being\s+)?(delet|terminat|remov)|\b(cannot|can.t|can not)\s+(\w+\s+){0,4}(be\s+)?(delet|terminat|remov)/i;
@@ -100,11 +109,25 @@ function specCandidates(out: Set<string>): void {
 }
 
 function registryCandidates(out: Set<string>): void {
-  const capture = JSON.parse(
-    readFileSync(resolve(REPO, 'tests/fixtures/cfn-registry-top-level-properties.json'), 'utf8')
-  ) as { types: Record<string, readonly string[]> };
-  for (const [type, props] of Object.entries(capture.types)) {
-    for (const prop of props) if (NAME.test(prop)) out.add(`${type} ${prop}`);
+  const read = <T>(file: string): T =>
+    JSON.parse(readFileSync(resolve(REPO, 'tests/fixtures', file), 'utf8')) as T;
+  // Each top-level property is a one-segment path.
+  const topLevel = read<{ types: Record<string, ReadonlyArray<readonly string[]>> }>(
+    'cfn-registry-top-level-properties.json'
+  ).types;
+  for (const [type, paths] of Object.entries(topLevel)) {
+    for (const path of paths) {
+      if (NAME.test(path[path.length - 1] ?? '')) out.add(`${type} ${path.join('.')}`);
+    }
+  }
+  // Each closed object's dotted path, with its member names.
+  const closed = read<{ types: Record<string, Record<string, readonly string[]>> }>(
+    'cfn-registry-closed-objects.json'
+  ).types;
+  for (const [type, objects] of Object.entries(closed)) {
+    for (const [path, members] of Object.entries(objects)) {
+      for (const member of members) if (NAME.test(member)) out.add(`${type} ${path}.${member}`);
+    }
   }
 }
 
@@ -142,30 +165,37 @@ const ROWS: ReadonlyMap<string, string> = new Map(
   Object.keys(PROTECTION_PROPERTY_BY_TYPE).map((type) => [type, rowPath(type)])
 );
 
-/** A candidate a table row reads: the row's path, or a member of it (`DeletionProtection.Mode`). */
+/** Members of a row's object value that its predicate reads (`protection-flags.ts`). */
+const ROW_MEMBER_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::VerifiedPermissions::PolicyStore': ['DeletionProtection.Mode'],
+};
+
+/** A candidate a table row reads: the row's path, or a member its predicate reads. */
 function isRow(candidate: string): boolean {
   const [type, path] = candidate.split(' ') as [string, string];
   const row = ROWS.get(type);
-  return row !== undefined && covered.has(type) && (path === row || path.startsWith(`${row}.`));
+  return (
+    row !== undefined &&
+    covered.has(type) &&
+    (path === row || (ROW_MEMBER_PATHS[type] ?? []).includes(path))
+  );
 }
 
 const NOT_THIS_RESOURCE =
   'the documentation is about deleting something else, not this resource';
 const RESERVED_TAGS = 'tags with the reserved aws: prefix cannot be deleted; not the resource';
 const SCALE_IN = 'protects instances from scale-in, not the resource itself';
-const IRREVERSIBLE =
-  'an AWS retention lock that no flag lifts once it applies; a destroy fails as CloudFormation\'s does';
+const MESSAGE_FILTER = "a country's message filtering, not the configuration's delete";
 
 /** Candidates decided by reading the spec or a decision record, and NOT in the table. */
 const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::AgentRegistry::Registry CustomMetadataSchemaConfiguration': NOT_THIS_RESOURCE,
   'AWS::AppConfig::ConfigurationProfile DeletionProtectionCheck':
-    'a write-only per-call override of the ACCOUNT-level protection, never a recorded ON value; left unsupported (#1320)',
+    'a write-only per-call override of the ACCOUNT-level protection, never a recorded ON value; forwarded on delete by write-only-delete-parameters/force-deletes.ts (#5875)',
   'AWS::AppConfig::Environment DeletionProtectionCheck':
     'a write-only per-call override of the ACCOUNT-level protection; AppConfigEnvironmentProvider forwards it on DeleteEnvironment (#5875)',
   'AWS::Athena::SystemTables KmsKeyArn': NOT_THIS_RESOURCE,
   'AWS::AutoScaling::AutoScalingGroup NewInstancesProtectedFromScaleIn': SCALE_IN,
-  'AWS::Backup::BackupVault LockConfiguration.ChangeableForDays': IRREVERSIBLE,
   'AWS::CleanRoomsML::TrainingDataset Tags': RESERVED_TAGS,
   'AWS::CloudFormation::GuardHook Options.InputParams.VersionId': NOT_THIS_RESOURCE,
   'AWS::CloudFormation::GuardHook RuleLocation.VersionId': NOT_THIS_RESOURCE,
@@ -188,7 +218,6 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::ECS::TaskSet Tags': RESERVED_TAGS,
   'AWS::EKS::PodIdentityAssociation Tags': RESERVED_TAGS,
   'AWS::EMR::Cluster ScaleDownBehavior': SCALE_IN,
-  'AWS::FSx::Volume OntapConfiguration.SnaplockConfiguration.SnaplockType': IRREVERSIBLE,
   'AWS::FSx::Volume OpenZFSConfiguration.OriginSnapshot.CopyStrategy': NOT_THIS_RESOURCE,
   'AWS::GameLift::Fleet NewGameSessionProtectionPolicy':
     'protects active game sessions from scale-down, not the fleet',
@@ -199,11 +228,16 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::KMS::Key KeyUsage': 'the text advises an UpdateReplacePolicy; nothing blocks the delete',
   'AWS::KMS::Key MultiRegion': 'the text advises an UpdateReplacePolicy; nothing blocks the delete',
   'AWS::OpsWorks::Stack UseOpsworksSecurityGroups': NOT_THIS_RESOURCE,
+  'AWS::ObservabilityAdmin::OrganizationCentralizationRule Rule.Destination.DestinationLogsConfiguration.LogGroupDeletionProtection':
+    'applies to the log groups the rule creates in the destination, not to the rule',
+  'AWS::Rbin::Rule LockConfiguration':
+    'lifting a rule lock takes an unlock and a delay of days, which no delete-time flip can do',
   'AWS::RDS::DBClusterEndpoint ExcludedMembers': NOT_THIS_RESOURCE,
   'AWS::RDS::DBClusterEndpoint StaticMembers': NOT_THIS_RESOURCE,
   'AWS::RDS::DBInstance OptionGroupName': NOT_THIS_RESOURCE,
   'AWS::Route53Resolver::FirewallRuleGroup FirewallRules.FirewallRuleType.AutoAllowlist':
     NOT_THIS_RESOURCE,
+  'AWS::S3::Bucket ObjectLockConfiguration': 'protects objects, not the bucket',
   'AWS::S3::Bucket VersioningConfiguration': 'protects objects, not the bucket',
   'AWS::SecretsManager::Secret Tags': RESERVED_TAGS,
   'AWS::SMSVOICE::PhoneNumber DeletionProtectionEnabled':
@@ -212,6 +246,9 @@ const REVIEWED: Readonly<Record<string, string>> = {
     'left unsupported by the maintainer: too niche a target (#1320)',
   'AWS::SMSVOICE::SenderId DeletionProtectionEnabled':
     'needs per-country sender-ID registration, no verification path (#1320)',
+  'AWS::SMSVOICE::ProtectConfiguration CountryRuleSet.MMS.ProtectStatus': MESSAGE_FILTER,
+  'AWS::SMSVOICE::ProtectConfiguration CountryRuleSet.SMS.ProtectStatus': MESSAGE_FILTER,
+  'AWS::SMSVOICE::ProtectConfiguration CountryRuleSet.VOICE.ProtectStatus': MESSAGE_FILTER,
   'AWS::StorageGateway::TapePool RetentionLockType': NOT_THIS_RESOURCE,
 };
 
@@ -242,6 +279,12 @@ describe('deletion-protection tables: one verdict per spec-derived candidate (#8
       (type) => typeof PROTECTION_PROPERTY_BY_TYPE[type] === 'function'
     );
     expect(functional.sort()).toEqual(Object.keys(FUNCTION_LOCATOR_PATHS).sort());
+  });
+
+  it('a row reads members only where its type has a predicate over an object value', () => {
+    expect(Object.keys(ROW_MEMBER_PATHS).sort()).toEqual(
+      Object.keys(PROTECTION_ACTIVE_PREDICATE_BY_TYPE).sort()
+    );
   });
 
   it('the prompt table and --remove-protection cover the same types', () => {

@@ -9,9 +9,15 @@
  * and delete handler permissions, and every type of it has a
  * `DELETE_COMPANION_ROWS` row, a `DELETE_LEAVES_NOTHING` verdict, or a line of
  * its shrink-only baseline (`cc-delete-companion-population-8232.test.ts`). So
- * a `STATEFUL_TYPES` type has a leftover sentence exactly when it has a
- * companion row: a stateful type the companion baseline still holds gets its
- * sentence when its measurement lands a row, and this test fails until then.
+ * a `STATEFUL_TYPES` type with a companion row needs a leftover sentence: a
+ * stateful type the companion baseline still holds gets its sentence when its
+ * measurement lands a row, and this test fails until then.
+ *
+ * The companion rows are Cloud Control types only (an SDK provider's delete is
+ * its own code), so a sentence without a row is allowed only for a type with
+ * an SDK provider, whose measurement the sentence's doc comment cites.
+ * Which SDK stateful types leave something stays the companion baseline's
+ * backlog: this test cannot derive it.
  *
  * A final snapshot is not a leftover: cdkd takes one only for a declared
  * `DeletionPolicy` / `UpdateReplacePolicy` of `Snapshot` (`final-snapshot.ts`),
@@ -22,7 +28,16 @@ import {
   STATEFUL_REPLACE_LEFTOVERS,
   STATEFUL_TYPES,
 } from '../../../src/provisioning/stateful-types.js';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DELETE_COMPANION_ROWS } from '../../../src/provisioning/cloud-control/delete-companions.js';
+
+const coverage = JSON.parse(
+  readFileSync(resolve(__dirname, '../../../docs/_generated/provider-coverage.json'), 'utf8')
+) as { tier1: unknown[] };
+const SDK_TYPES = new Set(
+  coverage.tier1.map((t) => (typeof t === 'string' ? t : (t as { type: string }).type))
+);
 
 describe('stateful replacement leftovers: bound to the delete companion rows (#8241)', () => {
   it('reads non-trivial tables', () => {
@@ -31,7 +46,7 @@ describe('stateful replacement leftovers: bound to the delete companion rows (#8
     expect(Object.keys(DELETE_COMPANION_ROWS).length).toBeGreaterThanOrEqual(3);
   });
 
-  it('a stateful type has a leftover sentence exactly when its delete has a companion row', () => {
+  it('a stateful type with a companion row has a leftover sentence, and a sentence has a row or an SDK provider', () => {
     const rowWithoutSentence = [...STATEFUL_TYPES].filter(
       (t) => Object.hasOwn(DELETE_COMPANION_ROWS, t) && !STATEFUL_REPLACE_LEFTOVERS.has(t)
     );
@@ -39,8 +54,9 @@ describe('stateful replacement leftovers: bound to the delete companion rows (#8
       rowWithoutSentence,
       "its delete was measured to leave something: say what in STATEFUL_REPLACE_LEFTOVERS, so the replacement refusal names it"
     ).toEqual([]);
+    expect(SDK_TYPES.size).toBeGreaterThanOrEqual(100);
     const sentenceWithoutRow = [...STATEFUL_REPLACE_LEFTOVERS.keys()].filter(
-      (t) => !Object.hasOwn(DELETE_COMPANION_ROWS, t)
+      (t) => !Object.hasOwn(DELETE_COMPANION_ROWS, t) && !SDK_TYPES.has(t)
     );
     expect(sentenceWithoutRow, 'a leftover with no measured companion row').toEqual([]);
   });

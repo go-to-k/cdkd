@@ -17,7 +17,9 @@ import { derivedAttrRows } from '../../../src/analyzer/diff-calculator/moved-att
 /** `<type> <prefix>` -> why it needs no lifetime of its own. */
 const REVIEWED_PREFIXES: Readonly<Record<string, string>> = {
   'AWS::CloudFormation::Stack Outputs.':
-    "a nested stack's output re-exports a value of a resource in the child stack, whose own row carries the lifetime",
+    "an open family: which outputs move, and what an output holds (a literal, a Ref, a child resource's attribute), " +
+    "is decided by the child's own deploy, so every reader is promoted and re-resolved after it (#3631); " +
+    'none is in TAKEN_AWAY_MOVED_ATTRS, so the rollback replay and drift --revert name no reader of one',
 };
 
 describe('moved-attribute lifetimes: the prefix table (#8241)', () => {

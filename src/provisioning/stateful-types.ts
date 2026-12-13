@@ -641,8 +641,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
  * the home EFS and the two NFS security groups SageMaker made for it remain
  * (`DeleteDomain`'s `RetentionPolicy` defaults to `Retain`).
  *
- * A stateful type has an entry exactly when its delete has a
- * `DELETE_COMPANION_ROWS` row (`stateful-replace-leftovers-population-8241.test.ts`).
+ * A stateful type whose delete has a `DELETE_COMPANION_ROWS` row has an entry
+ * (`stateful-replace-leftovers-population-8241.test.ts`).
  */
 export const STATEFUL_REPLACE_LEFTOVERS: ReadonlyMap<string, string> = new Map([
   [

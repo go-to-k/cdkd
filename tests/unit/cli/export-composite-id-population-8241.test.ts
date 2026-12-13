@@ -4,14 +4,18 @@
  * someone happened to export.
  *
  * - `COMPOSITE_ID_SPLITTERS`: the population is every type whose
- *   `primaryIdentifier` has more than one member, in the registry capture
+ *   `primaryIdentifier` has more than one member in the registry capture
  *   `tests/fixtures/cfn-primary-identifiers.json` (the daily coverage refresh
- *   re-captures it) or in `@aws-cdk/aws-service-spec`. Each has a splitter, a
+ *   re-captures it; it is what `DescribeType` answers at export time).
+ *   `@aws-cdk/aws-service-spec` is read as an independent check: a type it
+ *   calls composite must be composite in the capture too. Each has a splitter, a
  *   mechanical verdict (cdkd never deploys it, or export never imports it), or
  *   a line of {@link BASELINE_FILE}, which only shrinks. Without a splitter,
  *   export refuses the type with the "composite primary identifier" error; a
  *   splitter whose type turned single-member would be skipped, and the single-key
- *   path would send the whole joined physical id as the identifier.
+ *   path would send the whole joined physical id as the identifier. Each
+ *   splitter's output, on a sample physical id, must be the registry's members
+ *   in the registry's order with the values the sample carries.
  * - `PRIMARY_IDENTIFIER_FALLBACK` (used when `DescribeType` fails): each row is
  *   the registry's one identifier member, and the committed snapshot's where it
  *   has the type, so the fallback builds the identifier the success path builds.
@@ -25,7 +29,10 @@ import {
   COMPOSITE_ID_SPLITTERS,
   PRIMARY_IDENTIFIER_FALLBACK,
 } from '../../../src/cli/commands/export/composite-id-splitters.js';
-import { cfnRefusesImportDespiteRegistry } from '../../../src/cli/commands/export/type-schema.js';
+import {
+  cfnRefusesImportDespiteRegistry,
+  MEASURED_WITHOUT_READ_HANDLER,
+} from '../../../src/cli/commands/export/type-schema.js';
 import { IMPORT_UNSUPPORTED_RECREATABLE_TYPES } from '../../../src/cli/commands/export/plan-types.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
@@ -33,7 +40,7 @@ import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-co
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/composite-id-splitter-unreviewed-baseline.txt';
-const BASELINE_CEILING = 318;
+const BASELINE_CEILING = 316;
 
 const REGISTRY = (
   JSON.parse(
@@ -52,16 +59,17 @@ const SPEC = (
   }
 ).loadAwsServiceSpecSync();
 
-const CANDIDATES: ReadonlySet<string> = new Set([
-  ...Object.entries(REGISTRY)
+const CANDIDATES: ReadonlySet<string> = new Set(
+  Object.entries(REGISTRY)
     .filter(([, ids]) => ids.length > 1)
-    .map(([type]) => type),
-  ...SPEC.all('resource')
-    .filter(
-      (r) => !r.cloudFormationType.startsWith('AWS::Serverless::') && (r.primaryIdentifier ?? []).length > 1
-    )
-    .map((r) => r.cloudFormationType),
-]);
+    .map(([type]) => type)
+);
+const SPEC_COMPOSITES: readonly string[] = SPEC.all('resource')
+  .filter(
+    (r) =>
+      !r.cloudFormationType.startsWith('AWS::Serverless::') && (r.primaryIdentifier ?? []).length > 1
+  )
+  .map((r) => r.cloudFormationType);
 
 const hasSplitter = (type: string): boolean => Object.hasOwn(COMPOSITE_ID_SPLITTERS, type);
 
@@ -70,6 +78,7 @@ function mechanicalVerdict(type: string): string | undefined {
   if (isNonProvisionable(type)) return 'not provisionable';
   if (cfnRefusesImportDespiteRegistry(type) !== undefined) return 'CloudFormation refuses its IMPORT';
   if (IMPORT_UNSUPPORTED_RECREATABLE_TYPES.has(type)) return 'export re-creates it, never imports';
+  if (MEASURED_WITHOUT_READ_HANDLER.has(type)) return 'no read handler, so CloudFormation refuses its IMPORT';
   return undefined;
 }
 
@@ -85,6 +94,15 @@ describe('export composite-id splitters: one verdict per registry composite (#82
     // Literal floors, not read from the pool they guard.
     expect(Object.keys(REGISTRY).length).toBeGreaterThanOrEqual(1800);
     expect(CANDIDATES.size).toBeGreaterThanOrEqual(300);
+    expect(SPEC_COMPOSITES.length).toBeGreaterThanOrEqual(300);
+  });
+
+  it('every type the spec calls composite is composite in the registry capture', () => {
+    expect(
+      SPEC_COMPOSITES.filter((t) => !CANDIDATES.has(t)),
+      'the spec and the capture disagree: re-read the type (DescribeType answers export from the registry), ' +
+        'then refresh the capture or record the type here'
+    ).toEqual([]);
   });
 
   it('every splitter is for a type the registry identifies by several members', () => {
@@ -127,7 +145,140 @@ describe('export composite-id splitters: one verdict per registry composite (#82
   });
 });
 
+/**
+ * One physical id (and the recorded properties a splitter reads) per splitter,
+ * in a shape cdkd records, with the identifier it must build, keyed in the
+ * registry's member order. A new splitter needs a sample here.
+ */
+const SPLITTER_SAMPLES: Readonly<
+  Record<string, [string, Record<string, unknown>, Record<string, string>]>
+> = {
+  'AWS::ApiGateway::Method': [
+    'api123|res456|GET',
+    {},
+    { RestApiId: 'api123', ResourceId: 'res456', HttpMethod: 'GET' },
+  ],
+  'AWS::ApiGateway::Resource': [
+    'api123|res456',
+    { RestApiId: 'api123' },
+    { RestApiId: 'api123', ResourceId: 'res456' },
+  ],
+  'AWS::EC2::VPCGatewayAttachment': [
+    'igw-0abc|vpc-0abc',
+    { InternetGatewayId: 'igw-0abc' },
+    { AttachmentType: 'IGW', VpcId: 'vpc-0abc' },
+  ],
+  'AWS::EC2::VPCCidrBlock': [
+    'vpc-cidr-assoc-0abc|vpc-0abc',
+    {},
+    { Id: 'vpc-cidr-assoc-0abc', VpcId: 'vpc-0abc' },
+  ],
+  'AWS::EC2::Route': [
+    'rtb-abc123|0.0.0.0/0',
+    { DestinationCidrBlock: '0.0.0.0/0' },
+    { RouteTableId: 'rtb-abc123', CidrBlock: '0.0.0.0/0' },
+  ],
+  'AWS::EC2::EIP': [
+    '52.1.2.3|eipalloc-0abc123def456789a',
+    {},
+    { PublicIp: '52.1.2.3', AllocationId: 'eipalloc-0abc123def456789a' },
+  ],
+  'AWS::ApiGateway::Deployment': [
+    'dep123|api-xyz',
+    {},
+    { DeploymentId: 'dep123', RestApiId: 'api-xyz' },
+  ],
+  'AWS::ApiGateway::Stage': ['api-xyz|prod', {}, { RestApiId: 'api-xyz', StageName: 'prod' }],
+  'AWS::ApiGateway::Authorizer': [
+    'auth123',
+    { RestApiId: 'api-xyz' },
+    { RestApiId: 'api-xyz', AuthorizerId: 'auth123' },
+  ],
+  'AWS::ApiGateway::Model': ['api-xyz|MyModel', {}, { RestApiId: 'api-xyz', Name: 'MyModel' }],
+  'AWS::ApiGateway::RequestValidator': [
+    'api-xyz|rv123',
+    {},
+    { RestApiId: 'api-xyz', RequestValidatorId: 'rv123' },
+  ],
+  'AWS::ApiGatewayV2::Integration': [
+    'integabc123',
+    { ApiId: 'api123' },
+    { ApiId: 'api123', IntegrationId: 'integabc123' },
+  ],
+  'AWS::ApiGatewayV2::Route': [
+    'routedef456',
+    { ApiId: 'api123' },
+    { ApiId: 'api123', RouteId: 'routedef456' },
+  ],
+  'AWS::S3Tables::Namespace': [
+    'arn:aws:s3tables:us-east-1:123456789012:bucket/my-bucket|analytics',
+    {},
+    {
+      TableBucketARN: 'arn:aws:s3tables:us-east-1:123456789012:bucket/my-bucket',
+      Namespace: 'analytics',
+    },
+  ],
+  'AWS::ApiGatewayV2::Stage': ['apicc|prod', {}, { ApiId: 'apicc', StageName: 'prod' }],
+  'AWS::Lambda::EventInvokeConfig': [
+    'my-fn|$LATEST',
+    {},
+    { FunctionName: 'my-fn', Qualifier: '$LATEST' },
+  ],
+  'AWS::Lambda::Permission': [
+    'MyStatement',
+    { FunctionName: 'my-fn' },
+    { FunctionName: 'my-fn', Id: 'MyStatement' },
+  ],
+  'AWS::AppSync::ApiKey': ['abc123|da2-key456', {}, { ApiId: 'abc123', ApiKeyId: 'da2-key456' }],
+  'AWS::Cognito::UserPoolClient': [
+    'us-east-1_Abc123|1example23456789',
+    {},
+    { UserPoolId: 'us-east-1_Abc123', ClientId: '1example23456789' },
+  ],
+  'AWS::Cognito::UserPoolDomain': [
+    'us-east-1_Abc123|my-app-x1',
+    {},
+    { UserPoolId: 'us-east-1_Abc123', Domain: 'my-app-x1' },
+  ],
+  'AWS::ApiGatewayV2::Authorizer': [
+    'auth123|api123',
+    { ApiId: 'api123' },
+    { AuthorizerId: 'auth123', ApiId: 'api123' },
+  ],
+};
+
+describe('export composite-id splitters build the registry identifier (#8241)', () => {
+  it('every splitter has a sample, keyed by the registry members in the registry order', () => {
+    expect(Object.keys(SPLITTER_SAMPLES).sort()).toEqual(Object.keys(COMPOSITE_ID_SPLITTERS).sort());
+    const wrong = Object.entries(SPLITTER_SAMPLES)
+      .filter(([type, [, , expected]]) => JSON.stringify(Object.keys(expected)) !== JSON.stringify(REGISTRY[type]))
+      .map(([type, [, , expected]]) => `${type}: ${Object.keys(expected).join(',')} vs ${JSON.stringify(REGISTRY[type])}`);
+    expect(
+      wrong,
+      'the registry changed the members or their order: Cloud Control joins a composite id in that order, ' +
+        'so re-read the splitter, then update its sample'
+    ).toEqual([]);
+  });
+
+  it('every splitter splits its sample into those members and values', () => {
+    for (const [type, [physicalId, properties, expected]] of Object.entries(SPLITTER_SAMPLES)) {
+      expect(COMPOSITE_ID_SPLITTERS[type]!(physicalId, properties).resourceIdentifier, type).toEqual(
+        expected
+      );
+    }
+  });
+});
+
 describe('export PRIMARY_IDENTIFIER_FALLBACK agrees with the registry (#8241)', () => {
+  it('holds the table it reads, and no row for a type export cannot import', () => {
+    // A literal floor, not read from the table it guards.
+    expect(Object.keys(PRIMARY_IDENTIFIER_FALLBACK).length).toBeGreaterThanOrEqual(30);
+    expect(
+      Object.keys(PRIMARY_IDENTIFIER_FALLBACK).filter((t) => mechanicalVerdict(t) !== undefined),
+      'a fallback row would answer before the refusal of a type CloudFormation cannot import'
+    ).toEqual([]);
+  });
+
   it('every row is the registry identifier', () => {
     const wrong = Object.entries(PRIMARY_IDENTIFIER_FALLBACK)
       .filter(([type, field]) => {

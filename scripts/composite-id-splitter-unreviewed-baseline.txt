@@ -169,7 +169,6 @@ AWS::Glue::Integration
 AWS::Glue::IntegrationResourceProperty
 AWS::Glue::Partition
 AWS::Glue::SchemaVersionMetadata
-AWS::Glue::Table
 AWS::Glue::TableOptimizer
 AWS::GroundStation::MissionProfile
 AWS::GuardDuty::CustomDetectionRuleAssociation
@@ -277,7 +276,6 @@ AWS::RefactorSpaces::Service
 AWS::ResilienceHubV2::ServiceFunction
 AWS::ResilienceHubV2::UserJourney
 AWS::Route53::KeySigningKey
-AWS::Route53::RecordSet
 AWS::Route53::RecordSetProtection
 AWS::SES::ConfigurationSetEventDestination
 AWS::SES::EmailIdentityCertificate
