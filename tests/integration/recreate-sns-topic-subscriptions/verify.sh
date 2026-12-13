@@ -59,16 +59,15 @@ TOPIC_NAME="${STACK}-topic"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 TOPIC_ARN=""
 
-# The state record of one resource, matched by logical-id PREFIX. Hard-fails
-# on no match: a guessed key would make every assertion read `null`.
-record() { # usage: record <logical-id-prefix> <jq-expression-over-the-resource-object>
-  local json key
+# The state record of one resource, by its exact synthesized logical id.
+# Hard-fails on no match: a guessed key would make every assertion read `null`.
+record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
+  local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
   [ -n "${json}" ] || { echo "FAIL: state.json unreadable at ${STATE_KEY}" >&2; exit 1; }
-  key=$(printf '%s' "${json}" | jq -r --arg p "$1" \
-    '.resources | keys[] | select(startswith($p))' | head -1)
-  [ -n "${key}" ] || { echo "FAIL: no state resource whose logical id starts with $1" >&2; exit 1; }
-  printf '%s' "${json}" | jq -r --arg k "${key}" ".resources[\$k] | $2"
+  printf '%s' "${json}" | jq -e --arg k "$1" '.resources | has($k)' >/dev/null \
+    || { echo "FAIL: no state resource with logical id $1" >&2; exit 1; }
+  printf '%s' "${json}" | jq -r --arg k "$1" ".resources[\$k] | $2"
 }
 
 # Every subscription ARN the ACCOUNT-WIDE listing holds for the topic, one per
@@ -157,16 +156,21 @@ assert_only_recorded "phase 1"
 # carried over by a same-name CreateTopic: measured, go-to-k/cdkd#8229).
 mark_topic() {
   aws sns set-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
-    --attribute-name DisplayName --attribute-value cdkd-integ-8229-marker
+    --attribute-name DisplayName --attribute-value "${MARKER}"
 }
-topic_marked() {
-  [ "$(aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
-    --query Attributes.DisplayName --output text)" = "cdkd-integ-8229-marker" ]
+# The topic's DisplayName; a failed read returns 1, never an empty value
+# that would read as "re-created".
+topic_display_name() {
+  aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
+    --query Attributes.DisplayName --output text || return 1
 }
+MARKER="cdkd-integ-8229-marker"
 
 recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous subscription>
   mark_topic
-  topic_marked || { echo "FAIL: $1 premise: the marker did not land on the topic" >&2; exit 1; }
+  local shown
+  shown=$(topic_display_name) || { echo "FAIL: $1: get-topic-attributes failed" >&2; exit 1; }
+  [ "${shown}" = "${MARKER}" ] || { echo "FAIL: $1 premise: the marker did not land on the topic" >&2; exit 1; }
   local out
   out=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     "$2" "${TOPIC_LOGICAL_ID}" --yes 2>&1) || {
@@ -178,7 +182,8 @@ recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous
   [ "$(record "${TOPIC_LOGICAL_ID}" '.provisionedBy')" = "$3" ] || { echo "FAIL: $1: the topic record is not provisionedBy=$3" >&2; exit 1; }
   [ "$(record "${TOPIC_LOGICAL_ID}" '.physicalId')" = "${TOPIC_ARN}" ] || { echo "FAIL: $1 premise: the recreate changed the topic's ARN; a fixed name must keep it" >&2; exit 1; }
   # PREMISE: the topic really was deleted and created again.
-  if topic_marked; then echo "FAIL: $1 premise: the topic still carries the marker; it was not re-created" >&2; exit 1; fi
+  shown=$(topic_display_name) || { echo "FAIL: $1: get-topic-attributes failed after the recreate" >&2; exit 1; }
+  [ "${shown}" != "${MARKER}" ] || { echo "FAIL: $1 premise: the topic still carries the marker; it was not re-created" >&2; exit 1; }
   local now
   now=$(record "QueueSubscription" '.physicalId')
   [ "${now}" != "$4" ] || { echo "FAIL: $1 premise: the subscription was not re-created (still $4)" >&2; exit 1; }

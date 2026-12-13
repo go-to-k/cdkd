@@ -43,6 +43,36 @@ const PARENT_DELETE_SITES: Readonly<Record<string, ReadonlyArray<[string, string
   ],
 };
 
+/**
+ * The verdict each entry's live probe returned (go-to-k/cdkd#8229, the
+ * table on the issue). Pinned here, apart from the table, so a verdict
+ * edited back to a documentation reading (the SNS subscription as
+ * `deleted-by-aws`) fails.
+ */
+const MEASURED_VERDICTS: Readonly<Record<string, string>> = {
+  'AWS::ApplicationAutoScaling::ScalingPolicy': 'deleted-by-aws',
+  'AWS::IAM::GroupPolicy': 'removed-by-cdkd-delete',
+  'AWS::IAM::InstanceProfile': 'survives-detached',
+  'AWS::IAM::ManagedPolicy': 'survives-detached',
+  'AWS::IAM::Policy': 'removed-by-cdkd-delete',
+  'AWS::IAM::RolePolicy': 'removed-by-cdkd-delete',
+  'AWS::IAM::User': 'survives-detached',
+  'AWS::IAM::UserPolicy': 'removed-by-cdkd-delete',
+  'AWS::IAM::UserToGroupAddition': 'survives-detached',
+  'AWS::Lambda::Alias': 'deleted-by-aws',
+  'AWS::Lambda::Permission': 'deleted-by-aws',
+  'AWS::Lambda::Version': 'deleted-by-aws',
+  'AWS::Logs::LogStream': 'deleted-by-aws',
+  'AWS::Logs::MetricFilter': 'deleted-by-aws',
+  'AWS::Logs::SubscriptionFilter': 'deleted-by-aws',
+  'AWS::S3::BucketPolicy': 'deleted-by-aws',
+  'AWS::SNS::Subscription': 'removed-by-cdkd-delete',
+  'AWS::SNS::TopicInlinePolicy': 'deleted-by-aws',
+  'AWS::SNS::TopicPolicy': 'deleted-by-aws',
+  'AWS::SQS::QueueInlinePolicy': 'deleted-by-aws',
+  'AWS::SQS::QueuePolicy': 'deleted-by-aws',
+};
+
 /** Measured to SURVIVE the parent's delete (go-to-k/cdkd#8229 and the Lambda guide). */
 const MEASURED_SURVIVORS = [
   'AWS::Lambda::EventInvokeConfig',
@@ -67,6 +97,12 @@ describe('child-of-recreated-parent table provenance (go-to-k/cdkd#8229)', () =>
       );
     }
   );
+
+  it('every entry carries the verdict its probe measured', () => {
+    expect(Object.fromEntries(entries.map((e) => [e.childType, e.verdict]))).toEqual(
+      MEASURED_VERDICTS
+    );
+  });
 
   it.each(entries.map((e) => [e.childType, e] as const))(
     '%s: its verdict agrees with its mode',

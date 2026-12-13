@@ -25,13 +25,13 @@
      src/deployment/child-of-recreated-parent.ts
 
    Code map:
-     Sweep        delete.ts:25 (SDK route) and cloud-control/delete.ts:486
+     Sweep        delete.ts:39 (SDK route) and cloud-control/delete.ts:486
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
-                  (unsubscribe-before-delete.ts:57), the listing is read again
-                  and a subscription still listed refuses the delete
-                  (unsubscribe-before-delete.ts:81, :86)
-     DeleteTopic  delete.ts:33 / Cloud Control DeleteResource; leaves `live`
+                  (unsubscribe-before-delete.ts:130), the listing is read again
+                  (unsubscribe-before-delete.ts:67) and one still listed after
+                  the last pass refuses the delete (unsubscribe-before-delete.ts:71)
+     DeleteTopic  delete.ts:49 / Cloud Control DeleteResource; leaves `live`
      CreateTopic  the re-create under the same name
      ReChild      child-of-recreated-parent.ts:162: a new subscription,
                   recorded in place of the old record, the old one never
@@ -42,7 +42,10 @@
    ASSUMPTIONS: AWS never removes an outliving subscription on its own within
    the model (none was gone after five minutes, nor after a destroy); an
    `Unsubscribe` that answers success removes the subscription (the re-read
-   refuses otherwise, which the model does not need).  A subscription made
+   refuses otherwise, which the model does not need); the sweep is granted (a
+   re-create's delete refuses an ungranted one before DeleteTopic, a destroy
+   warns, neither modelled); the topic declares no archive policy (DeleteTopic
+   refuses it, and nothing is swept).  A subscription made
    outside the stack is not modelled: the sweep removes it like any other, as
    `DeleteTopic` was documented to. *)
 EXTENDS Naturals, FiniteSets

@@ -312,10 +312,12 @@ export async function create(
           )
         );
       } else {
+        const hasInline =
+          Array.isArray(properties['Subscription']) && properties['Subscription'].length > 0;
         try {
           // go-to-k/cdkd#8229: an inline subscription this create already made
           // would outlive DeleteTopic, and deliver to the retry's topic.
-          if (Array.isArray(properties['Subscription']) && properties['Subscription'].length > 0) {
+          if (hasInline) {
             await unsubscribeTopicSubscriptions({
               client: this.snsClient,
               topicArn,
@@ -323,6 +325,8 @@ export async function create(
               resourceType,
               warn,
               mask: maskSecrets,
+              // The retry creates the name again: never leave one behind.
+              strict: true,
             });
           }
           await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
@@ -340,7 +344,7 @@ export async function create(
             this.logger.debug(maskSecrets(`${cleanupHead}${cleanupFailure.detail}`));
           }
           warn(
-            `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Outside a rollback's re-create, the failed deploy's rollback journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself before the next deploy: ${pasteableAwsCommand(maskSecrets)`aws sns delete-topic --topic-arn ${topicArn}`.render()}`
+            `${cleanupHead}${cleanupFailure.redacted ? `${cleanupFailure.summary} ` : `${cleanupFailure.detail}. `}Outside a rollback's re-create, the failed deploy's rollback journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself before the next deploy${hasInline ? `, after unsubscribing each subscription it lists (DeleteTopic leaves them live, go-to-k/cdkd#8229): ${pasteableAwsCommand(maskSecrets)`aws sns list-subscriptions-by-topic --topic-arn ${topicArn}`.render()}, then` : ':'} ${pasteableAwsCommand(maskSecrets)`aws sns delete-topic --topic-arn ${topicArn}`.render()}`
           );
         }
       }

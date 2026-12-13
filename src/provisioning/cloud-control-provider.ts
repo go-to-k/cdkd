@@ -438,9 +438,17 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     logicalId: string,
     physicalId: string,
+    properties: Record<string, unknown> | undefined,
     context: DeleteContext | undefined
-  ): Promise<void> {
-    return unsubscribeBeforeCcTopicDelete.call(this, resourceType, logicalId, physicalId, context);
+  ): Promise<<T>(deleted: Promise<T>) => Promise<T>> {
+    return unsubscribeBeforeCcTopicDelete.call(
+      this,
+      resourceType,
+      logicalId,
+      physicalId,
+      properties,
+      context
+    );
   }
 
   ec2ClientInCcRegion(

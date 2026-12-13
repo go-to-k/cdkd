@@ -7,6 +7,9 @@
   first and checks none is left, on the SDK route
   (`sns-topic/unsubscribe-before-delete.ts`), the Cloud Control route
   (`cloud-control/sns-topic-subscriptions.ts`) and the failed-create cleanup.
+  A sweep the caller is not granted warns on a destroy and refuses any other
+  delete; a topic with an archive policy, which `DeleteTopic` refuses, is left
+  alone.
   Every entry of `child-of-recreated-parent.ts` now carries a live same-name
   re-create measurement; `AWS::Lambda::EventInvokeConfig` survives
   `DeleteFunction`, so a recreated function's config is left in place instead

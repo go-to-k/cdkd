@@ -94,7 +94,7 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
     // provider.
     const recovery = recoveryFlagFor(lost.logicalId, record);
     // Kept only while that way back exists. Without one (an SDK-recorded
-    // IAM `Policy`, topic or queue policy, or `EventInvokeConfig`), keeping
+    // IAM `Policy`, or a topic or queue policy), keeping
     // the record would leave a possibly-missing Deny with no recovery, so
     // the ordinary forget / trim applies: those types' creates are
     // overwrite-style puts, which the next deploy re-writes whatever landed,
