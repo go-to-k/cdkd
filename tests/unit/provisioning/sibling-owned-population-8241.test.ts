@@ -43,7 +43,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
-const BASELINE_CEILING = 365;
+const BASELINE_CEILING = 363;
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
 /** Member names too common to say one type sets another's property. */
@@ -336,6 +336,8 @@ const REVIEWED_PATHS: Readonly<Record<string, string>> = {
     "the mapping's own filter-criteria key; it never writes the function's",
   'AWS::Lambda::EventSourceMapping AWS::Lambda::Function LoggingConfig':
     "the mapping's own logging; it never writes the function's",
+  'AWS::EC2::SubnetCidrBlock AWS::EC2::Subnet CidrBlock':
+    "name match; a SubnetCidrBlock adds an IPv6 block only, and the subnet's IPv4 CidrBlock is its own (create-only)",
   'AWS::IAM::ManagedPolicy AWS::IAM::Group Path': "each resource's own IAM path",
   'AWS::IAM::ManagedPolicy AWS::IAM::User Path': "each resource's own IAM path",
   'AWS::IAM::ManagedPolicy AWS::IAM::User Groups':
