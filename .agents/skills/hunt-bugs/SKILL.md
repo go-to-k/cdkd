@@ -60,9 +60,18 @@ operations are deploy (create and update), destroy, `diff` and `drift`
 any cdkd command or flag counts (list them from `node dist/cli.js --help` and
 each command's `--help`, not from memory), and when recent hunts already
 leaned on the common ones, pick one they have not used. Update and destroy are
-still tested every run (principle 2). Among common patterns (principle 1),
-prefer the fragile paths: replacement, rollback, cross-resource references,
-custom resources, delete ordering.
+still tested every run (principle 2). Without an area hint, the patterns
+within one run also differ from each other in the operations they lean on and
+in resource family: one operation applied across several resources is one
+pattern's worth of coverage, not a run's. Among common patterns (principle 1),
+prefer the fragile paths, picked by each pattern's hypothesis (below) rather
+than in turn: replacement, rollback, import, cross-resource references, custom
+resources, delete ordering, switching between mutually exclusive properties.
+A pattern that only updates scalar properties of resources the integ tests
+already cover rarely finds anything. Resources with an SDK provider stay in
+scope through the fragile paths above; common resources with no SDK provider
+(they go through Cloud Control) get a share of the run too. In both, favor
+steps where CloudFormation would behave differently.
 
 **A pattern is a user scenario, not one command over some resources.** It is a
 set of resources plus a sequence of two or more cdkd operations a user would
@@ -114,10 +123,10 @@ the state (`cdkd state show`) and the command's own output and exit code
 against the plan. A step that changes the template uses an app variant
 synthesized up front to its own directory
 (`npx cdk synth -q -o cdk.out.<step>`, then `-a` that directory): never
-re-synth while deploys run (principle 4). Judge each difference against the
-docs' promises and CloudFormation's behavior before calling it a finding: what
-CloudFormation does the same way is not one; what breaks a documented promise
-is. §4's update and §5's destroy come on top of these steps.
+re-synth while deploys run (principle 4). Judge each difference by each
+command's `docs/` page first: a broken promise is a finding even where
+CloudFormation behaves the same; parity clears only what no page promises.
+§4's update and §5's destroy come on top of these steps.
 
 **Secrets, where the pattern takes one.** When a resource takes a secret in
 real use (a database or user password, an API key or token, a connection's
@@ -161,10 +170,10 @@ nothing leaked, then clear the sentinel:
 ```bash
 # state-side: no state.json for this run (deployments/*.jsonl legitimately survives)
 aws s3 ls s3://<bucket>/cdkd/ | grep "CdkdBughunt${RUN}"
-# resource-side: sweep by the CdkdBughunt${RUN} naming, including anything a
-# scenario orphaned and never imported back (Lambdas, tables,
-# buckets, roles, log groups, SSM params), and by resource family for any
-# create that failed: a handler-named remnant carries no prefix (#8063)
+# resource-side: sweep the CdkdBughunt${RUN} naming + scenario orphans
+# (Lambdas, tables, buckets, roles, logs, SSM), and (A/B too) by
+# family for a failed create's handler-named remnant (#8063) and what ANOTHER
+# service made for the stack (Logs integration OpenSearch, #8232)
 .claude/skills/hunt-bugs/bughunt-track.sh verify   # asserts each tracked stack's state.json is gone
 .claude/skills/hunt-bugs/bughunt-track.sh clear    # only after orphan-zero
 ```

@@ -37,6 +37,7 @@ import {
 } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
+import { unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
@@ -172,6 +173,14 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     );
     logger.warn(
       safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${refusal.message}`
+    );
+    return;
+  }
+  // go-to-k/cdkd#8224: the plan printed the same refusal. Nothing was sent.
+  if (args.unsetKeys !== undefined && args.unsetKeys.refused.length > 0) {
+    tally.totalUnsupported++;
+    logger.warn(
+      safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${unsetKeyRevertRefusal(args.unsetKeys.refused)}`
     );
     return;
   }
@@ -524,6 +533,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
                   stateResource.properties
                 ),
                 ...noBoundary.absent,
+                // go-to-k/cdkd#8224: unset at capture, measured to reset on removal.
+                ...(args.unsetKeys?.reset ?? []),
               ],
             }
       ),

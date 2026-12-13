@@ -236,6 +236,17 @@ STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION
   { echo "FAIL: a state physical id changed across the update" >&2; exit 1; }
 echo "    both updated in place"
 
+echo "==> Removing the TTL must stop at plan time (#8040)"
+rc=0
+out=$(CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1) || rc=$?
+if [ "${rc}" = 0 ] || ! grep -qF 'MessageTtlSeconds is removed from the template' <<<"${out}" ||
+  ! grep -qF 'No resource was changed' <<<"${out}"; then
+  echo "${out}"; echo "FAIL: expected a plan-time MessageTtlSeconds refusal (#8040)" >&2; exit 1
+fi
+[ "$(channel_field SingleMasterConfiguration.MessageTtlSeconds)" = "120" ] ||
+  { echo "FAIL: channel TTL changed after refusal" >&2; exit 1; }
+
 # --- Phase 3: out-of-band change, drift, revert -----------------------------
 echo "==> Phase 3: change both out of band (retention 36 h, TTL 90 s), then drift --revert"
 aws kinesisvideo update-data-retention --region "${REGION}" --stream-name "${STREAM_NAME}" \

@@ -2,6 +2,7 @@ import type { DeployEngineOptions } from './options.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
+import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
 export { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { Logger } from '../../types/config.js';
@@ -313,6 +314,9 @@ export class ObservedCapture {
         ) {
           target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
         }
+        // go-to-k/cdkd#8224: the snapshot keys a fresh read lacked (drift's
+        // proof); a masked re-capture is the previous bag, keys unchanged.
+        if (recapturedFrom === undefined) stampCcUnsetKeysAtCapture(target);
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was
         // written at this line first and is UNREACHABLE: the only two ways a
