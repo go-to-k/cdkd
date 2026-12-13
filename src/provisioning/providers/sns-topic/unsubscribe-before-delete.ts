@@ -141,9 +141,9 @@ async function listConfirmed(input: {
   return arns;
 }
 
+/** SNS's typed not-found (the SDK names its `NotFound` code `NotFoundException`). */
 function isNotFound(error: unknown): boolean {
-  const name = (error as { name?: unknown } | null)?.name;
-  return name === 'NotFoundException' || name === 'NotFound';
+  return (error as { name?: unknown } | null)?.name === 'NotFoundException';
 }
 
 /** SNS refuses `Unsubscribe` on a subscription still pending confirmation. */
