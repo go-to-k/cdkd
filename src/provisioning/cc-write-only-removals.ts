@@ -28,6 +28,12 @@
  *
  * A measured row may also be a refusal with its own cause and next step.
  *
+ * Nor is a SUPERSEDED removal refused (go-to-k/cdkd#8196): one whose
+ * alternative sibling (`Body` / `BodyS3Location`, see
+ * `cc-write-only-alternatives.ts`) the same update declares with a new value,
+ * which carries the whole new definition to the handler. A bare removal
+ * still is.
+ *
  * Which properties are write-only comes from cdkd's committed registry
  * snapshot (`write-only-snapshot.generated.ts`), the plan having no
  * DescribeType answer; whether the update goes through Cloud Control comes
@@ -49,6 +55,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
   ccReadbackOmittedRemovalText,
   decideCcReadbackOmittedRemoval,
@@ -269,6 +276,82 @@ function siblingDeclared(sibling: string, change: ResourceChange, record: Resour
 }
 
 /**
+ * Whether this update sends a new value for the top-level `sibling`: its diff
+ * row declares one, and so does the change's resolved desired bag when the
+ * diff carries it (go-to-k/cdkd#8196). An unchanged sibling sends nothing a
+ * handler can act on, so it supersedes no removal; nor does one whose whole
+ * value is an intrinsic that may resolve to `AWS::NoValue` at deploy time
+ * (an `Fn::If`, an `Fn::FindInMap` with a `DefaultValue`, the plan's diff
+ * leaving both unresolved), which may send nothing after all.
+ */
+function siblingSent(sibling: string, change: ResourceChange): boolean {
+  const pc = change.propertyChanges?.find((row) => row.path === sibling);
+  if (pc === undefined || mayVanish(pc.newValue)) return false;
+  const desired = change.desiredProperties;
+  return desired === undefined || !mayVanish(desired[sibling]);
+}
+
+/**
+ * Absent, null, or an intrinsic that may resolve to `AWS::NoValue`: a
+ * `Ref: AWS::NoValue`, an `Fn::If` either branch of which may, or an
+ * `Fn::FindInMap` whose `DefaultValue` may. Two concrete branches, or a
+ * lookup with no such default, always resolve to a value.
+ */
+function mayVanish(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1) return false;
+  const key = keys[0]!;
+  const inner = (value as Record<string, unknown>)[key];
+  if (key === 'Ref') return inner === 'AWS::NoValue';
+  if (key === 'Fn::If') {
+    // An unexpected shape is treated as one that may vanish.
+    return !Array.isArray(inner) || inner.length !== 3 || inner.slice(1).some(mayVanish);
+  }
+  if (key === 'Fn::FindInMap') {
+    if (!Array.isArray(inner)) return true;
+    const options = inner[3];
+    if (options === undefined) return false;
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) return true;
+    return (
+      Object.hasOwn(options, 'DefaultValue') &&
+      mayVanish((options as Record<string, unknown>)['DefaultValue'])
+    );
+  }
+  return false;
+}
+
+/**
+ * Whether the change's resolved desired bag (else its diff rows) declares
+ * `key`: a `Ref: AWS::NoValue` declares nothing, while any other intrinsic
+ * counts as declared, so a key that may hold a value blocks.
+ */
+function keyDeclared(key: string, change: ResourceChange, record: ResourceState): boolean {
+  const desired = change.desiredProperties;
+  const pc = change.propertyChanges?.find((row) => row.path === key);
+  const value =
+    desired !== undefined
+      ? desired[key]
+      : pc !== undefined
+        ? pc.newValue
+        : record.properties?.[key];
+  return !isNoValue(value);
+}
+
+/** Absent, null, or a literal `Ref: AWS::NoValue`. */
+function isNoValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length === 1 &&
+    keys[0] === 'Ref' &&
+    (value as Record<string, unknown>)['Ref'] === 'AWS::NoValue'
+  );
+}
+
+/**
  * Whether `bag` declares the swap key at `path` (dot-separated, a nested
  * member such as `PostgreSqlSettings.SecretsManagerSecretId`): a value other
  * than absent, null or `false` (a managed-password flag set to false is no
@@ -359,6 +442,12 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     for (const pc of propertyChanges) {
       if (pc.newValue !== undefined) continue;
       if (nothingRecorded(record.properties?.[pc.path])) continue;
+      // go-to-k/cdkd#8196: a declared alternative carries the new definition.
+      const sent = (sibling: string): boolean => siblingSent(sibling, change);
+      const declared = (key: string): boolean => keyDeclared(key, change, record);
+      if (supersedingAlternative(change.resourceType, pc.path, sent, declared) !== undefined) {
+        continue;
+      }
       const decision = decideCcWriteOnlyRemoval(
         change.resourceType,
         pc.path,

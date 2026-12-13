@@ -180,24 +180,17 @@ async function deployError(
 beforeEach(() => vi.clearAllMocks());
 
 describe('DeployEngine - removing a property the Cloud Control read model omits (#8171)', () => {
-  it('refuses a provisioned product Tags removal before any provider call, with the measured cause', async () => {
+  it('deploys a provisioned product Tags removal without a refusal or warning: cdkd applies it after the update (go-to-k/cdkd#8180)', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = getLogger().warn as ReturnType<typeof vi.fn>;
     const p = provider();
     const stateBackend = backend({
       R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
     });
-    const error = await deployError(makeEngine(p, stateBackend), template(PP, PP_BASE));
-    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
-    expect(isMarkedNonRetryable(error)).toBe(true);
-    expect(error.message).toContain(
-      `Refusing to deploy ${STACK}: a Cloud Control property removal cannot be applied.`
-    );
-    expect(error.message).toContain(`R (${PP}): Tags is removed from the template`);
-    expect(error.message).toContain('CloudFormation removes the tags');
-    expect(error.message).toContain('keep Tags declared');
-    expect(error.message).toContain('--replace-resource R');
-    expect(error.message).not.toContain('secret-team-name');
-    expect(p['update']).not.toHaveBeenCalled();
-    expect(stateBackend.saveState).not.toHaveBeenCalled();
+    await makeEngine(p, stateBackend).deploy(STACK, template(PP, PP_BASE));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((l) => l.includes('Tags is removed from the template'))).toBe(false);
   });
 
   it('refuses a virtual MFA device Tags removal, naming that CloudFormation fails it too', async () => {
@@ -207,8 +200,17 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     });
     const error = await deployError(makeEngine(p, stateBackend), template(MFA, MFA_BASE));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(error.message).toContain(
+      `Refusing to deploy ${STACK}: a Cloud Control property removal cannot be applied.`
+    );
+    expect(error.message).toContain(`R (${MFA}): Tags is removed from the template`);
     expect(error.message).toContain('CloudFormation fails every Tags change of a virtual MFA device');
+    expect(error.message).toContain('keep Tags declared');
+    expect(error.message).toContain('--replace-resource R');
+    expect(error.message).not.toContain('secret-team-name');
     expect(p['update']).not.toHaveBeenCalled();
+    expect(stateBackend.saveState).not.toHaveBeenCalled();
   });
 
   it('refuses an unmeasured type by the class cause', async () => {
@@ -224,13 +226,13 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
   });
 
   it.each([
-    ['the own-write read-back holds Tags', { ccReadModelOmittedKeys: [], observedProperties: { ...PP_READBACK, Tags: TAGS } }],
+    ['the own-write read-back holds Tags', { ccReadModelOmittedKeys: [], observedProperties: { ...MFA_READBACK, Tags: TAGS } }],
     ['the record has no read-back', {}],
     ['the record is an SDK provider', { provisionedBy: 'sdk' as const, ccReadModelOmittedKeys: ['Tags'] }],
   ])('deploys the removal when %s', async (_name, extra) => {
     const p = provider();
-    const engine = makeEngine(p, backend({ R: record(PP, { ...PP_BASE, Tags: TAGS }, extra) }));
-    await engine.deploy(STACK, template(PP, PP_BASE));
+    const engine = makeEngine(p, backend({ R: record(MFA, { ...MFA_BASE, Tags: TAGS }, extra) }));
+    await engine.deploy(STACK, template(MFA, MFA_BASE));
     expect(p['update']).toHaveBeenCalledTimes(1);
   });
 
@@ -241,12 +243,12 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
     // A refreshed / drift-accepted / imported read-back: no own-write key list.
     const engine = makeEngine(
       p,
-      backend({ R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }) })
+      backend({ R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) })
     );
-    await engine.deploy(STACK, template(PP, PP_BASE));
+    await engine.deploy(STACK, template(MFA, MFA_BASE));
     expect(p['update']).toHaveBeenCalledTimes(1);
     const lines = warn.mock.calls.map((call) => String(call[0]));
-    expect(lines.some((l) => l.includes(`R (${PP}): Tags is removed from the template`) && l.includes('go-to-k/cdkd#8171'))).toBe(true);
+    expect(lines.some((l) => l.includes(`R (${MFA}): Tags is removed from the template`) && l.includes('go-to-k/cdkd#8171'))).toBe(true);
     expect(lines.join('\n')).not.toContain('secret-team-name');
   });
 
@@ -275,13 +277,13 @@ describe('DeployEngine - removing a property the Cloud Control read model omits 
 
 describe("cdkd diff blocks on the same rows (#8171)", () => {
   const records = {
-    R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
+    R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
   };
   const change: ResourceChange = {
     logicalId: 'R',
     changeType: 'UPDATE',
-    resourceType: PP,
-    desiredProperties: PP_BASE,
+    resourceType: MFA,
+    desiredProperties: MFA_BASE,
     propertyChanges: [{ path: 'Tags', oldValue: TAGS, newValue: undefined, requiresReplacement: false }],
   };
 
@@ -294,7 +296,7 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
       route
     );
     expect(blocking).toHaveLength(1);
-    expect(blocking[0]).toContain(`R (${PP}): Tags is removed from the template`);
+    expect(blocking[0]).toContain(`R (${MFA}): Tags is removed from the template`);
     expect(blocking[0]).toContain('cdkd deploy refuses this removal before any AWS call.');
   });
 
@@ -302,12 +304,12 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
     const route = vi.fn().mockReturnValue({ provisionedBy: 'cc-api' });
     const { blocking, warnings } = previewTypeAndServiceTokenRefusals(
       new Map([['R', change]]),
-      { R: record(PP, { ...PP_BASE, Tags: TAGS }, { observedProperties: PP_READBACK }) },
+      { R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK }) },
       (t) => t,
       route
     );
     expect(blocking).toEqual([]);
-    expect(warnings.join('\n')).toContain(`R (${PP}): Tags is removed from the template`);
+    expect(warnings.join('\n')).toContain(`R (${MFA}): Tags is removed from the template`);
   });
 
   it('blocks through computeStackDiff and the real registry route', async () => {
@@ -324,14 +326,14 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
     const backendStub = { getState: async () => ({ state, etag: 'e' }) } as never;
     const result = await computeStackDiff(
       state,
-      template(PP, PP_BASE),
+      template(MFA, MFA_BASE),
       REGION,
       STACK,
       backendStub,
       new DiffCalculator(),
       { createRouteOf: (input: never) => registry.getProviderFor(input) } as never
     );
-    expect(result.blocking.join('\n')).toContain(`R (${PP}): Tags is removed from the template`);
+    expect(result.blocking.join('\n')).toContain(`R (${MFA}): Tags is removed from the template`);
   });
 });
 

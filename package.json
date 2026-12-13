@@ -1,6 +1,6 @@
 {
   "name": "@cdkd/cli",
-  "version": "0.379.16",
+  "version": "0.379.17",
   "description": "Drop-in CDK CLI for existing CDK apps - up to 15x faster deploys via direct AWS SDK calls instead of CloudFormation",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -110,6 +110,7 @@
     "@aws-sdk/client-s3vectors": "^3.1178.0",
     "@aws-sdk/client-scheduler": "^3.1178.0",
     "@aws-sdk/client-secrets-manager": "^3.1178.0",
+    "@aws-sdk/client-service-catalog": "^3.1178.0",
     "@aws-sdk/client-servicediscovery": "^3.1178.0",
     "@aws-sdk/client-sfn": "^3.1178.0",
     "@aws-sdk/client-sns": "^3.1178.0",

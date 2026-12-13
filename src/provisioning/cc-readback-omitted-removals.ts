@@ -9,8 +9,8 @@
  * drops the property. #8081's ledger (`cc-write-only-removals.ts`) catches
  * this for the schema's `writeOnlyProperties` only. Measured on an
  * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` (`Tags`, whose
- * handler sent `tags: null`) and an `AWS::IAM::VirtualMFADevice` (`Tags`),
- * whose read models never hold `Tags`.
+ * handler sends no tag removal; cdkd now applies it after the update, #8180) and
+ * an `AWS::IAM::VirtualMFADevice` (`Tags`), whose read models never hold `Tags`.
  *
  * So the removal is decided by PROVENANCE, not by a list of types: the record
  * (provisioned through Cloud Control) holds the property, and
@@ -75,26 +75,6 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
   Readonly<Record<string, CcReadbackOmittedMeasurement>>
 > = new Map<string, Readonly<Record<string, CcReadbackOmittedMeasurement>>>([
   [
-    'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
-    {
-      // CloudTrail: CloudFormation's UpdateProvisionedProduct carried `tags: []`
-      // and the product's stack lost the tag; Cloud Control's carried
-      // `tags: null` on `remove /Tags`, `add /Tags []` and `add /Tags [k2]`
-      // alike, and the stack kept `k1`.
-      Tags: {
-        cfn: 'removes',
-        measuredOn: '2026-12-12',
-        evidence: '#8171',
-        cause:
-          'CloudFormation removes the tags (it updates the provisioned product with an empty ' +
-          'tag list), while Cloud Control never reads Tags back and its handler sends no tags on ' +
-          'an update, so AWS would keep them while the record drops them',
-        nextStep:
-          'keep Tags declared, or replace the provisioned product to create it without them',
-      },
-    },
-  ],
-  [
     'AWS::IAM::VirtualMFADevice',
     {
       // Cloud Control's model holds only Path, SerialNumber and
@@ -119,8 +99,9 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
 /**
  * Removals of a property the read model omits that CloudFormation accepts with
  * the SAME end state: a request-only argument of the update call, with no value
- * AWS keeps (go-to-k/cdkd#8171, reviewed). Neither refused nor warned. Each
- * row says why.
+ * AWS keeps (go-to-k/cdkd#8171, reviewed), or a property cdkd applies itself
+ * after the Cloud Control update (go-to-k/cdkd#8180). Neither refused nor
+ * warned. Each row says why.
  */
 export const CC_READBACK_OMITTED_ACCEPTED: ReadonlyMap<
   string,
@@ -133,6 +114,10 @@ export const CC_READBACK_OMITTED_ACCEPTED: ReadonlyMap<
       // product's stack, parameters and tags stayed the same (#8040 batch 3,
       // lane L04 `sc-loop.out`). `PathId` / `PathName` are in the read model.
       AcceptLanguage: 'request-only response-language argument; no AWS value (A/B, #8040 batch 3)',
+      // Measured removed under CloudFormation (`tags: []`, the stack lost its
+      // tags); cdkd sends the same call after the update
+      // (`cloud-control/sc-provisioned-product-tags.ts`).
+      Tags: 'applied after the update by UpdateProvisionedProduct with an empty tag list, as CloudFormation sends it (#8180)',
       ProvisioningPreferences:
         'request-only StackSet preferences of the provisioning call; no AWS value (A/B, #8040 batch 3)',
     },

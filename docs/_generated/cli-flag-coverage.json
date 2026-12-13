@@ -614,6 +614,7 @@
         "secretsmanager-update-value-source",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-namespaces",
         "ses-identity",
@@ -741,6 +742,12 @@
       ]
     },
     {
+      "flag": "--ignore-errors",
+      "integs": [
+        "servicecatalog-provisioned-product-tags"
+      ]
+    },
+    {
       "flag": "--no-auto-asset-storage",
       "integs": [
         "asset-auto-create",
@@ -777,6 +784,7 @@
         "alb",
         "appsync",
         "cc-late-apply-rollback",
+        "cc-readback-omitted-removal",
         "codedeploy-lambda-deployment-group",
         "created-before-failure-revert",
         "cross-backend-same-stack-migration",
@@ -1385,6 +1393,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -2079,6 +2088,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -2857,6 +2867,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -3595,6 +3606,7 @@
         "select-out-of-bounds",
         "serverless-api",
         "servicecatalog-product-stack",
+        "servicecatalog-provisioned-product-tags",
         "servicediscovery",
         "servicediscovery-http-namespace-update",
         "servicediscovery-namespaces",
@@ -3656,7 +3668,6 @@
     "--asset-publish-concurrency",
     "--context",
     "--emulate-role-via",
-    "--ignore-errors",
     "--image-build-concurrency",
     "--lookups",
     "--no-aggressive-vpc-parallel",
@@ -4194,6 +4205,7 @@
     "--prefix-list-ids",
     "--prefixes",
     "--principal",
+    "--principal-arn",
     "--priority",
     "--private-key",
     "--product-id",
@@ -4202,6 +4214,7 @@
     "--protocol",
     "--provenance",
     "--provider",
+    "--provisioned-product-name",
     "--provisioned-throughput",
     "--provisioning-artifact-id",
     "--proxy-port",

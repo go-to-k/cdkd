@@ -107,8 +107,9 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(population.length).toBeGreaterThanOrEqual(6500);
     const provenance = population.filter(({ type, property }) => owner(type, property) === 'provenance');
     expect(provenance.length).toBeGreaterThanOrEqual(4000);
-    // Both measured sites are in it.
-    expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('provenance');
+    // The measured MFA site is in it; the provisioned product's Tags removal is
+    // applied after the update instead (go-to-k/cdkd#8180).
+    expect(owner('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Tags')).toBe('accepted');
     expect(owner('AWS::IAM::VirtualMFADevice', 'Tags')).toBe('provenance');
   });
 
@@ -223,7 +224,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts['write-only']).toBeGreaterThanOrEqual(100);
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
-    expect(counts.accepted).toBe(2);
+    expect(counts.accepted).toBe(3); // two request-only arguments, the #8180-applied SC Tags
   });
 
   it('never claims a schema write-only key, asked directly (the finder pre-filters them)', () => {
