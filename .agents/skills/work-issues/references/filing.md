@@ -5,8 +5,7 @@
 **A finding about the TOOLING is a ROW in `docs/tooling-backlog.md`, not an
 issue** (AGENTS.md's Tooling Policy).
 
-**N sites of one root cause is ONE issue and ONE PR, never N issues** — each
-split re-pays claim through merge for the same edit. Sweep
+**N sites of one root cause is ONE issue and ONE PR, never N issues**. Sweep
 the same ROOT CAUSE, not the same AREA: does one sentence describe the fix at
 every site? A residue is `next` only on external input
 (`.claude/rules/session-report.md`'s reason (a); never (b), its files being
@@ -91,7 +90,7 @@ ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:
 cat > /tmp/wi-issue-body-<issue-slug>.md <<'BODY' &&
 <one paragraph: the root cause, and where the evidence for it is>
 
-Session-fit: now (do it in this session) | next (not this session) -- <the context test, then a reason the WORK owns: .claude/rules/session-report.md>
+Session-fit: now (do it in this session) | next (not this session) -- <the context test, then a reason the WORK owns: .claude/rules/session-report.md; own-class residue: never (b), #8234>
 Severity: high -- <what stays broken while it is undone>
 Effort: large (L) -- <which verification cycle it drags>
 Estimate: ~3 h+ -- <what eats the time>
