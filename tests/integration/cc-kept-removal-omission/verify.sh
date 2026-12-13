@@ -55,8 +55,8 @@ ASSOC_NAME="cdkd-krm-assoc-${KRM_SUFFIX}"
 
 cleanup() {
   echo "==> Cleanup"
-  set +eu
   if [ -z "${STATE_BUCKET:-}" ] || [ ! -f "${LOCAL_DIST}" ]; then return 1; fi
+  set +eu
   if ! node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
       echo "FAIL: state destroy failed, preserving state for recovery" >&2
@@ -147,7 +147,10 @@ ALARM=$(jq -er '.Alarm.physicalId' <<<"${BEFORE}")
 assert_live() {
   local room tag_room alarm
   tag_room=$(aws ivschat get-room --region "${REGION}" --identifier "${TAG_ROOM}") || return 1
-  jq -e --arg expected "$3" '(.tags.audit // "") == $expected' <<<"${tag_room}" >/dev/null ||
+  jq -e --arg expected "$3" '
+    if $expected == "" then (.tags // {} | has("audit") | not)
+    else .tags.audit == $expected end
+  ' <<<"${tag_room}" >/dev/null ||
     { echo "FAIL: unexpected audit tag on TagsOnly" >&2; exit 1; }
   room=$(aws ivschat get-room --region "${REGION}" --identifier "${ROOM}") || return 1
   alarm=$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate \
