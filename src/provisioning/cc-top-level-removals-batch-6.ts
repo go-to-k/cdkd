@@ -1,0 +1,111 @@
+/**
+ * #8040 batch 6, us-east-1. Each removal was tested with a cdkd Cloud
+ * Control deployment and a CloudFormation change set, with service reads.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
+ */
+import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
+
+const BATCH_6 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
+const RESET: CcRemovalMeasurement = { ...BATCH_6, verdict: 'reset' };
+const KEPT: CcRemovalMeasurement = { ...BATCH_6, verdict: 'kept-cfn-parity' };
+
+// Tags use a separate API. Even unchanged tags cannot supply the field
+// UpdateRoom requires. An explicit empty logging list does supply one.
+const ROOM_SETTINGS = [
+  'LoggingConfigurationIdentifiers',
+  'MaximumMessageLength',
+  'MaximumMessageRatePerSecond',
+  'MessageReviewHandler',
+  'Name',
+];
+
+function roomRemoval(property: string): CcRemovalMeasurement {
+  return {
+    ...BATCH_6,
+    verdict: 'refuse-cfn-fails',
+    onlyWhileUndeclared: ROOM_SETTINGS.filter((key) => key !== property),
+    cause:
+      'CloudFormation calls UpdateRoom without a room setting, which IVS Chat rejects even when tags remain',
+    nextStep: 'declare at least one room setting such as MaximumMessageLength or Name',
+  };
+}
+
+const NEEDS_DATAPOINTS: CcRemovalMeasurement = {
+  ...BATCH_6,
+  verdict: 'refuse-cfn-fails',
+  cause: 'the CloudFormation MediaLive update handler fails when DatapointsToAlarm is absent',
+  nextStep: 'specify DatapointsToAlarm explicitly in the alarm template',
+};
+
+export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
+  readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
+> = [
+  ['AWS::GameLift::Alias', { Description: KEPT, Tags: RESET }],
+  [
+    'AWS::GameLift::GameSessionQueue',
+    { CustomEventData: KEPT, PlayerLatencyPolicies: KEPT, Tags: RESET, TimeoutInSeconds: KEPT },
+  ],
+  ['AWS::GameLift::Location', { Tags: RESET }],
+  ['AWS::GameLift::MatchmakingRuleSet', { Tags: RESET }],
+  [
+    'AWS::IVS::Channel',
+    {
+      Authorized: KEPT,
+      ContainerFormat: KEPT,
+      LatencyMode: KEPT,
+      Name: KEPT,
+      Preset: KEPT,
+      Tags: RESET,
+      Type: KEPT,
+    },
+  ],
+  ['AWS::IVS::EncoderConfiguration', { Tags: RESET }],
+  [
+    'AWS::IVSChat::Room',
+    {
+      MaximumMessageLength: roomRemoval('MaximumMessageLength'),
+      MaximumMessageRatePerSecond: roomRemoval('MaximumMessageRatePerSecond'),
+      Name: roomRemoval('Name'),
+      Tags: roomRemoval('Tags'),
+    },
+  ],
+  [
+    'AWS::KinesisVideo::SignalingChannel',
+    {
+      MessageTtlSeconds: {
+        ...BATCH_6,
+        verdict: 'refuse-cfn-fails',
+        cause:
+          'Kinesis Video rejects UpdateSignalingChannel without a message TTL ("No input specified")',
+        nextStep: 'set MessageTtlSeconds to the desired lifetime in seconds',
+      },
+      Tags: RESET,
+    },
+  ],
+  [
+    'AWS::MediaConvert::JobTemplate',
+    {
+      Category: RESET,
+      Description: RESET,
+      Priority: RESET,
+      StatusUpdateInterval: RESET,
+      Tags: RESET,
+    },
+  ],
+  ['AWS::MediaConvert::Preset', { Category: RESET, Description: RESET, Tags: RESET }],
+  [
+    'AWS::MediaLive::CloudWatchAlarmTemplate',
+    {
+      DatapointsToAlarm: NEEDS_DATAPOINTS,
+      Description: { ...NEEDS_DATAPOINTS, onlyWhileUndeclared: ['DatapointsToAlarm'] },
+    },
+  ],
+  ['AWS::MediaLive::CloudWatchAlarmTemplateGroup', { Description: KEPT }],
+  ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT }],
+  ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT }],
+  ['AWS::MediaLive::InputSecurityGroup', { Tags: RESET }],
+  ['AWS::MediaPackageV2::Channel', { Description: RESET, Tags: RESET }],
+  ['AWS::MediaPackageV2::ChannelGroup', { Description: RESET, Tags: RESET }],
+  ['AWS::MediaTailor::SourceLocation', { SegmentDeliveryConfigurations: RESET, Tags: RESET }],
+];

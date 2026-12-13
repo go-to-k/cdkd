@@ -579,16 +579,14 @@ AWS::FraudDetector::Label Description Tags
 AWS::FraudDetector::List Description Elements Tags VariableType
 AWS::FraudDetector::Outcome Description Tags
 AWS::FraudDetector::Variable Description Tags VariableType
-AWS::GameLift::Alias Description Name RoutingStrategy Tags
+AWS::GameLift::Alias Name RoutingStrategy
 AWS::GameLift::Build Name Tags Version
 AWS::GameLift::ContainerFleet Description GameServerContainerGroupsPerInstance GameSessionCreationLimitPolicy InstanceConnectionPortRange InstanceInboundPermissions Locations LogConfiguration MetricGroups NewGameSessionProtectionPolicy ScalingPolicies Tags
 AWS::GameLift::ContainerGroupDefinition GameServerContainerDefinition SupportContainerDefinitions Tags TotalVcpuLimit VersionDescription
 AWS::GameLift::Fleet AnywhereConfiguration Description DesiredEC2Instances EC2InboundPermissions Locations MaxSize MetricGroups MinSize NewGameSessionProtectionPolicy ResourceCreationLimitPolicy RuntimeConfiguration ScalingPolicies Tags
 AWS::GameLift::GameServerGroup BalancingStrategy GameServerGroupName GameServerProtectionPolicy InstanceDefinitions RoleArn Tags
-AWS::GameLift::GameSessionQueue CustomEventData Destinations FilterConfiguration LogConfiguration NotificationTarget PlayerLatencyPolicies PriorityConfiguration Tags TimeoutInSeconds
-AWS::GameLift::Location Tags
+AWS::GameLift::GameSessionQueue Destinations FilterConfiguration LogConfiguration NotificationTarget PriorityConfiguration
 AWS::GameLift::MatchmakingConfiguration AcceptanceTimeoutSeconds AdditionalPlayerCount BackfillMode CreationTime CustomEventData Description FlexMatchMode GameProperties GameSessionData GameSessionQueueArns NotificationTarget RuleSetArn Tags
-AWS::GameLift::MatchmakingRuleSet Tags
 AWS::GameLift::Script Name Tags Version
 AWS::GlobalAccelerator::Accelerator FlowLogsS3Bucket FlowLogsS3Prefix IpAddresses
 AWS::GlobalAccelerator::CrossAccountAttachment Name Principals Tags
@@ -636,15 +634,14 @@ AWS::IAM::User Groups ManagedPolicyArns Path PermissionsBoundary Policies Tags
 AWS::IAM::UserPolicy PolicyDocument
 AWS::IAM::VirtualMFADevice Tags
 AWS::IVS::AdConfiguration Name PostRollConfiguration Tags
-AWS::IVS::Channel Authorized ContainerFormat InsecureIngest LatencyMode MultitrackInputConfiguration Name Preset RecordingConfigurationArn Tags Type
-AWS::IVS::EncoderConfiguration Tags
+AWS::IVS::Channel InsecureIngest MultitrackInputConfiguration RecordingConfigurationArn
 AWS::IVS::IngestConfiguration StageArn Tags
 AWS::IVS::PlaybackKeyPair Tags
 AWS::IVS::RecordingConfiguration Tags
 AWS::IVS::StorageConfiguration Tags
 AWS::IVS::StreamKey Tags
 AWS::IVSChat::LoggingConfiguration Name Tags
-AWS::IVSChat::Room LoggingConfigurationIdentifiers MaximumMessageLength MaximumMessageRatePerSecond MessageReviewHandler Name Tags
+AWS::IVSChat::Room LoggingConfigurationIdentifiers MessageReviewHandler
 AWS::IdentityStore::Group Description
 AWS::IdentityStore::User Birthdate DisplayName Locale Name NickName PreferredLanguage ProfileUrl Timezone Title UserType Website
 AWS::ImageBuilder::ContainerRecipe Tags
@@ -744,7 +741,7 @@ AWS::Kinesis::Channel S3DestinationConfiguration S3TablesDestinationConfiguratio
 AWS::Kinesis::Stream DesiredShardLevelMetrics MaxRecordSizeInKiB RecordDistributionStrategy RetentionPeriodHours ShardCount StreamEncryption StreamModeDetails Tags
 AWS::KinesisAnalyticsV2::Snapshot Tags
 AWS::KinesisFirehose::DeliveryStream DeliveryStreamEncryptionConfigurationInput Tags
-AWS::KinesisVideo::SignalingChannel MessageTtlSeconds Tags Type
+AWS::KinesisVideo::SignalingChannel Type
 AWS::LakeFormation::DataLakeSettings Admins AllowExternalDataFiltering AllowFullTableExternalDataAccess AuthorizedSessionTagValueList CreateDatabaseDefaultPermissions CreateTableDefaultPermissions ExternalDataFilteringAllowList Parameters ReadOnlyAdmins TrustedResourceOwners
 AWS::LakeFormation::Resource HybridAccessEnabled RoleArn WithFederation
 AWS::Lambda::EventInvokeConfig DestinationConfig MaximumEventAgeInSeconds MaximumRetryAttempts
@@ -833,17 +830,13 @@ AWS::MediaConnect::RouterInput ContentQualityAnalysisConfiguration MaintenanceCo
 AWS::MediaConnect::RouterNetworkInterface Tags
 AWS::MediaConnect::RouterOutput FabricConfiguration MaintenanceConfiguration Tags
 AWS::MediaConnect::SourceEndpoint Description Tags
-AWS::MediaConvert::JobTemplate AccelerationSettings Category Description HopDestinations Priority Queue StatusUpdateInterval Tags
-AWS::MediaConvert::Preset Category Description Tags
+AWS::MediaConvert::JobTemplate AccelerationSettings HopDestinations Queue
 AWS::MediaConvert::Queue PricingPlan Tags
 AWS::MediaLive::ChannelPlacementGroup Name Nodes Tags
-AWS::MediaLive::CloudWatchAlarmTemplate DatapointsToAlarm Description
-AWS::MediaLive::CloudWatchAlarmTemplateGroup Description
 AWS::MediaLive::Cluster Name NetworkSettings Tags
-AWS::MediaLive::EventBridgeRuleTemplate Description EventTargets
-AWS::MediaLive::EventBridgeRuleTemplateGroup Description
+AWS::MediaLive::EventBridgeRuleTemplate EventTargets
 AWS::MediaLive::Input InputDevices MediaConnectFlows MulticastSettings Name RoleArn SdiSources Smpte2110ReceiverGroupSettings Sources SrtSettings Tags
-AWS::MediaLive::InputSecurityGroup Tags WhitelistRules
+AWS::MediaLive::InputSecurityGroup WhitelistRules
 AWS::MediaLive::Multiplex Destinations Tags
 AWS::MediaLive::Multiplexprogram MultiplexProgramSettings PacketIdentifiersMap PipelineDetails
 AWS::MediaLive::Network Routes Tags
@@ -855,8 +848,7 @@ AWS::MediaPackage::Channel Description EgressAccessLogs HlsIngest IngressAccessL
 AWS::MediaPackage::OriginEndpoint Authorization ChannelId CmafPackage DashPackage Description HlsPackage ManifestName MssPackage Origination StartoverWindowSeconds Tags TimeDelaySeconds Whitelist
 AWS::MediaPackage::PackagingConfiguration CmafPackage DashPackage HlsPackage MssPackage PackagingGroupId Tags
 AWS::MediaPackage::PackagingGroup Authorization EgressAccessLogs
-AWS::MediaPackageV2::Channel Description InputSwitchConfiguration MultiviewConfiguration OutputHeaderConfiguration Tags
-AWS::MediaPackageV2::ChannelGroup Description Tags
+AWS::MediaPackageV2::Channel InputSwitchConfiguration MultiviewConfiguration OutputHeaderConfiguration
 AWS::MediaPackageV2::OriginEndpoint DashManifests Description ForceEndpointErrorConfiguration HlsManifests LowLatencyHlsManifests MssManifests Segment StartoverWindowSeconds StreamNameOutputMode Tags UriSeparator
 AWS::MediaPackageV2::OriginEndpointPolicy CdnAuthConfiguration
 AWS::MediaTailor::Channel Audiences FillerSlate LogConfiguration Tags TimeShiftConfiguration
@@ -865,7 +857,7 @@ AWS::MediaTailor::LiveSource Tags
 AWS::MediaTailor::PlaybackConfiguration AdConditioningConfiguration AdDecisionServerConfiguration AdsPersonalizationConcurrency AdsPersonalizationTimeouts AvailSuppression BeaconingConfiguration Bumper CdnConfiguration ConfigurationAliases DashConfiguration FunctionMapping HlsConfiguration InsertionMode LivePreRollConfiguration LogConfiguration ManifestProcessingRules PersonalizationThresholdSeconds SlateAdUrl Tags TranscodeProfileName
 AWS::MediaTailor::PrefetchSchedule Tags
 AWS::MediaTailor::Program AdBreaks AudienceMedia
-AWS::MediaTailor::SourceLocation AccessConfiguration DefaultSegmentDeliveryConfiguration SegmentDeliveryConfigurations Tags
+AWS::MediaTailor::SourceLocation AccessConfiguration DefaultSegmentDeliveryConfiguration
 AWS::MediaTailor::VodSource Tags
 AWS::MemoryDB::ACL Tags UserNames
 AWS::MemoryDB::Cluster AutoMinorVersionUpgrade ClusterEndpoint Description Engine EngineVersion IpDiscovery MaintenanceWindow NumReplicasPerShard NumShards ParameterGroupName SecurityGroupIds SnapshotRetentionLimit SnapshotWindow SnsTopicArn SnsTopicStatus Tags

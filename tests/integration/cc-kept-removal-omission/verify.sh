@@ -128,8 +128,67 @@ if [ "${RC}" != "0" ] || ! grep -qF 'no drift detected (1 resource checked' <<<"
 fi
 echo "    OK: no drift"
 
+echo "==> Conditional removals (#8040): create with the properties set"
+KRM_PHASE=audit node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+audit_state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '.resources | {Room, Group, Alarm}'
+}
+BEFORE=$(audit_state)
+ROOM=$(jq -er '.Room.physicalId' <<<"${BEFORE}")
+GROUP=$(jq -er '.Group.physicalId' <<<"${BEFORE}")
+ALARM=$(jq -er '.Alarm.physicalId' <<<"${BEFORE}")
+assert_live() {
+  local room alarm
+  room=$(aws ivschat get-room --region "${REGION}" --identifier "${ROOM}") || return 1
+  alarm=$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate \
+    --identifier "${ALARM}" --query ResourceDescription.Properties --output text) || return 1
+  jq -e --arg name "room-${KRM_SUFFIX}" --argjson length "$1" \
+    '.name == $name and .maximumMessageLength == $length' <<<"${room}" >/dev/null ||
+    { echo "FAIL: unexpected room name or message length" >&2; exit 1; }
+  jq -e --argjson points "$2" '.Description == "audit-six" and .DatapointsToAlarm == $points' <<<"${alarm}" >/dev/null ||
+    { echo "FAIL: unexpected alarm description or datapoints" >&2; exit 1; }
+}
+assert_live 320 3
+
+assert_blocked() {
+  local phase=$1 cmd rc out removal
+  shift
+  for cmd in diff deploy; do
+    rc=0
+    out=$(KRM_PHASE="${phase}" node "${LOCAL_DIST}" "${cmd}" "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || rc=$?
+    if [ "${rc}" = 0 ] || { [ "${cmd}" = diff ] && [ "${rc}" != 3 ]; }; then
+      echo "${out}"; echo "FAIL: ${cmd} did not block ${phase} removals (#8040)" >&2; exit 1
+    fi
+    for removal in "$@"; do
+      grep -qF "${removal} is removed from the template" <<<"${out}" ||
+        { echo "${out}"; echo "FAIL: ${cmd} missed ${removal} (#8040)" >&2; exit 1; }
+    done
+  done
+}
+# The alarm reads back a default even when the template supplied none.
+# The room loses both settings together, leaving only tags.
+assert_blocked blocked 'Room (AWS::IVSChat::Room): Name' 'Room (AWS::IVSChat::Room): MaximumMessageLength' \
+  'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): Description'
+[ "$(audit_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the state" >&2; exit 1; }
+assert_live 320 3
+
+echo "==> Remove Name and Description beside explicit settings, in place"
+KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+AFTER=$(audit_state)
+jq -e --arg room "${ROOM}" --arg alarm "${ALARM}" '
+  .Room.physicalId == $room and .Alarm.physicalId == $alarm and
+  (.Room.properties | has("Name") | not) and (.Alarm.properties | has("Description") | not)
+' <<<"${AFTER}" >/dev/null || { echo "FAIL: expected in-place removals" >&2; exit 1; }
+assert_live 321 2
+assert_blocked no-points 'Alarm (AWS::MediaLive::CloudWatchAlarmTemplate): DatapointsToAlarm'
+[ "$(audit_state)" = "${AFTER}" ] || { echo "FAIL: alarm refusal changed the state" >&2; exit 1; }
+assert_live 321 2
+
 echo "==> Destroy"
-KRM_PHASE=2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+KRM_PHASE=allowed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "Room still exists" aws ivschat get-room --region "${REGION}" --identifier "${ROOM}"
+assert_gone "Alarm still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplate --identifier "${ALARM}"
+assert_gone "Group still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::MediaLive::CloudWatchAlarmTemplateGroup --identifier "${GROUP}"
 assert_gone "${ASSOC_NAME} still exists after destroy" aws ssm describe-association --region "${REGION}" --association-id "${ID}"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "FAIL: state remains after destroy" >&2
