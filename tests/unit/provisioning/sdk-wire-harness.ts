@@ -1886,7 +1886,10 @@ export function describeWireCases(cases: TypeCase[]): void {
       for (const [label, expected] of Object.entries(b.expectedRemovalThrows ?? {})) {
         expect(messages[label], `${label}: ${expected.why}`).toMatch(expected.says);
       }
-    });
+      // Deterministic CPU work, no I/O: the combined removals (#8241) run
+      // three updates per member pair, about 5 s for the largest bag on a
+      // loaded runner, past the default timeout.
+    }, 30_000);
 
     it.each(t.targets)('removing $path sends $command naming only $names', async (target) => {
       const full = t.bags[0]!.bag;
