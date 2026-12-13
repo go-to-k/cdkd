@@ -186,8 +186,9 @@ Filing shapes and the mint-vs-fold decision are in
 [../work-issues/references/filing.md](../work-issues/references/filing.md).
 
 When you then WORK an issue — this hunt's own or one already filed — **run
-`/work-issues` and follow it** (its §0 screens untrusted comments; its §4
-claims the issue BEFORE the first edit). Then fix:
+the work-issues skill and follow it** (`/work-issues` or `$work-issues`; its
+§0 screens untrusted comments, its §4 claims the issue BEFORE the first edit,
+and its `implement.md` §5-b closes the class, not the instance). Then fix:
 
 1. **Root-cause it** in `src/` (replacement-rules, the provider's
    create/update/delete, the diff calculator, the DAG, the intrinsic resolver).
