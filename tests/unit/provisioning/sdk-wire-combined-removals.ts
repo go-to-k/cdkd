@@ -226,6 +226,26 @@ export function sendsNoResetOfItsOwn(
   return minus(requestUnits(soloRemoved), any).size === 0;
 }
 
+/**
+ * Whether any request sends a member named `name` (`memberKey` form) at any
+ * location, containers and serialized JSON documents included. The cost cut
+ * never applies to a B whose removal does (an explicit default): matched by
+ * name alone, since the wire may wrap or rename B's struct, and a false
+ * match only costs runtime, never a pair.
+ */
+export function sendsMemberNamed(inputs: readonly string[], name: string): boolean {
+  const named = (v: unknown): boolean => {
+    if (typeof v === 'string' && /^\s*[[{]/.test(v) && parsesToContainer(v)) {
+      return named(JSON.parse(v) as unknown);
+    }
+    if (v === null || typeof v !== 'object') return false;
+    return Object.entries(v).some(
+      ([k, x]) => (!/^\d+$/.test(k) && memberKey(k) === name) || named(x)
+    );
+  };
+  return inputs.some((line) => named((JSON.parse(line) as [string, unknown])[1]));
+}
+
 /** The command inputs of the five `update(next, prev)` runs a pair compares. */
 export interface CombinedRuns {
   /** `update(full - B, full)`: B removed alone. */
@@ -292,8 +312,10 @@ const memberKey = (name: string): string => name.toLowerCase().replace(/[^a-z0-9
  *   values, and is not named like B: A's entry re-asserted (a method
  *   setting's patch re-sent under its new key once B, part of the key, is
  *   removed). A member nested deeper in the entry is not covered.
- * - A's own value: the member is named like A (never like B): an empty
- *   container no variation can vary, removed with A.
+ * - A's own value: an empty container (`{}` / `[]`, which no variation can
+ *   vary) named like A, under no member named like B, that B's removal from
+ *   a bag without A does not send. A list entry inside a serialized
+ *   document is never taken for A's entry.
  * - A kept member re-shaped: the value is one a scalar member directly in
  *   B's struct still declares in the combined template, sent under another
  *   location (a lifecycle filter's remaining member moved out of `And`).
@@ -369,12 +391,22 @@ function unexplained(missing: Units, runs: CombinedRuns): Units {
       at.some((l) => aRequests.has(l.i));
     const ofAEntry =
       name !== bName &&
+      !location.includes(JSON.stringify(DOCUMENT)) &&
       at.some((l) => l.direct && l.entry !== undefined && aEntries.has(l.entry));
     const reshaped =
       name !== undefined && kept.has(`${name}\t${String(JSON.parse(value) as unknown)}`);
-    // A member named like A (and not like B) is A's own value: an empty
-    // container no variation can vary, or one A's variation could not reach.
-    const ofAName = name !== undefined && name !== bName && aNames.has(name);
+    // A's own empty value: an empty container (which no variation can vary)
+    // named like A, under no member named like B, that B's removal from a
+    // bag without A does not send.
+    const ofAName =
+      name !== undefined &&
+      aNames.has(name) &&
+      (value === '{}' || value === '[]') &&
+      !(JSON.parse(location) as (string | number)[]).some(
+        (seg) => typeof seg === 'string' && memberKey(seg) === bName
+      ) &&
+      runs.soloWithoutA !== undefined &&
+      !requestUnits(runs.soloWithoutA).has(unit);
     if (!ofACall && !ofAEntry && !reshaped && !ofAName) out.set(unit, n);
   }
   return out;
@@ -580,6 +612,10 @@ export const COMBINED_REMOVALS: Record<string, Record<string, CombinedRow>> = {
     // Visibility and ResourceAccessRole ride one UpdateProjectVisibility; the
     // skipped member is the partner's own value, which the struct-wide
     // variation cannot strip (a refused variation strips nothing).
+    '{others}+Visibility': {
+      evidence: `${BY_DESIGN}the skipped resourceAccessRole is the removed ResourceAccessRole's own value, sent beside the visibility reset`,
+      skips: ['UpdateProjectVisibilityCommand ["resourceAccessRole"] "arn:aws:iam::123456789012:role/cb"'],
+    },
     '{others}+ResourceAccessRole': {
       evidence: `${BY_DESIGN}the skipped projectVisibility is the removed Visibility's own value, sent beside the role reset`,
       skips: ['UpdateProjectVisibilityCommand ["projectVisibility"] "PUBLIC_READ"'],

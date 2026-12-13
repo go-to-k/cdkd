@@ -25,6 +25,7 @@ import {
   COMBINED_REMOVAL_LEDGER_FILE,
   combinedRemovalKey,
   noteCombinedRemovals,
+  sendsMemberNamed,
   sendsNoResetOfItsOwn,
   type CombinedRuns,
   skippedResetUnits,
@@ -1477,23 +1478,10 @@ async function combinedRemovalsOf(
     // its enclosing structs' pairs are not run.
     // Never for an explicit default: B's own member sent while the template
     // omits it (a retention period's `14`) keeps every pair.
-    const tag = (seg: string | number): string =>
-      typeof seg === 'number' || /^\d+$/.test(seg) ? `#${seg}` : memberKey(seg);
-    const bName = tag(b[b.length - 1]!);
-    const sendsB = inputsOfOutcome(soloRemoved.outcome).some((line) => {
-      const out: Path[] = [];
-      // Every location, containers included (an explicit `{}` reset), by
-      // B's member name alone: the wire may wrap or rename B's struct, and a
-      // false match only costs runtime, never a pair.
-      const walk = (v: unknown, at: Path): void => {
-        out.push(at);
-        if (v !== null && typeof v === 'object') {
-          for (const [k, x] of Object.entries(v)) walk(x, [...at, k]);
-        }
-      };
-      walk((JSON.parse(line) as [string, unknown])[1], []);
-      return out.some((at) => at.length > 0 && tag(at[at.length - 1]!) === bName);
-    });
+    const sendsB = sendsMemberNamed(
+      inputsOfOutcome(soloRemoved.outcome),
+      memberKey(String(b[b.length - 1]))
+    );
     const ownStructOnly =
       !sendsB &&
       unrelated.length === 2 &&

@@ -9,6 +9,7 @@ import {
   MAX_COMBINED_UNMEASURED,
   UNMEASURED_COMBINED,
   combinedRemovalKey,
+  sendsMemberNamed,
   sendsNoResetOfItsOwn,
   skippedResetUnits,
   staleCombinedRemovals,
@@ -105,6 +106,10 @@ describe('skippedResetUnits', () => {
         soloVaried: [whole({ MemorySize: 256 })],
         combinedRemoved: [whole({})],
         combinedKept: [whole({})],
+        // What the harness passes: A's own (non-empty) value is still flagged.
+        a: [['MemorySize']],
+        b: ['Environment'],
+        soloWithoutA: [whole({})],
       })
     ).toEqual(['UpdateFunctionConfigurationCommand ["MemorySize"] 256']);
   });
@@ -308,8 +313,44 @@ describe('skippedResetUnits', () => {
         combinedKept: [attr('Policy', '{}')],
         a: [['Policy', 'Statement']],
         b: ['Policy', 'Version'],
+        soloWithoutA: [attr('Policy', '{}')],
       })
     ).toEqual([]);
+  });
+
+  it('flags a reset of a child of B named like A (Codex review)', () => {
+    // A = Policy.Enabled, B = Policy.RetryPolicy, whose reset sets its own
+    // `Enabled` to false.
+    const policy = (fields: Record<string, unknown>): string =>
+      call('PutPolicyCommand', { Policy: fields });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [policy({ Enabled: true, RetryPolicy: { Enabled: false } })],
+        soloKept: [],
+        soloVaried: [policy({ Enabled: false, RetryPolicy: { Enabled: false } })],
+        combinedRemoved: [policy({})],
+        combinedKept: [policy({})],
+        a: [['Policy', 'Enabled']],
+        b: ['Policy', 'RetryPolicy'],
+        soloWithoutA: [policy({ RetryPolicy: { Enabled: false } })],
+      })
+    ).toEqual(['PutPolicyCommand ["Policy","RetryPolicy","Enabled"] false']);
+  });
+
+  it("flags A's-named empty value under B, or one B's removal needs without A", () => {
+    const runs = {
+      soloRemoved: [attr('Policy', '{"B":{"Statement":[]}}')],
+      soloKept: [],
+      soloVaried: [attr('Policy', '{"B":{"Statement":[]}}')],
+      combinedRemoved: [attr('Policy', '{}')],
+      combinedKept: [attr('Policy', '{}')],
+      a: [['Policy', 'Statement']],
+      b: ['Policy', 'B'],
+    };
+    const flagged = ['SetTopicAttributesCommand ["AttributeValue","{json}","B","Statement"] []'];
+    expect(skippedResetUnits({ ...runs, soloWithoutA: [attr('Policy', '{}')] })).toEqual(flagged);
+    // Without the run that proves B does not need it: fail closed.
+    expect(skippedResetUnits(runs)).toEqual(flagged);
   });
 
   it('flags a document reset when another request sends that member (Codex review)', () => {
@@ -433,6 +474,21 @@ describe('sendsNoResetOfItsOwn', () => {
         [[setAttr('RawMessageDelivery', 'true')], [setAttr('RedrivePolicy', '{}')]]
       )
     ).toBe(false);
+  });
+});
+
+describe('sendsMemberNamed', () => {
+  it('finds a member by name at any depth, inside a serialized document, or as a container', () => {
+    const req = (input: Record<string, unknown>): string => JSON.stringify(['C', input]);
+    // Wrapped by the SDK (`Items`), renamed struct: still found by name.
+    expect(sendsMemberNamed([req({ Assoc: { Items: [{ includeBody: true }] } })], 'includebody')).toBe(true);
+    // An explicit `{}` reset is a container.
+    expect(sendsMemberNamed([req({ Environment: { Variables: {} } })], 'variables')).toBe(true);
+    // Codex review: the default rides a serialized document.
+    expect(sendsMemberNamed([req({ Policy: '{"B":false,"X":1}' })], 'b')).toBe(true);
+    // A list index is not a member name.
+    expect(sendsMemberNamed([req({ List: ['x'] })], '0')).toBe(false);
+    expect(sendsMemberNamed([req({ Other: 1 })], 'b')).toBe(false);
   });
 });
 
