@@ -49,6 +49,8 @@ AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<accountId> bash verify.sh
 - `AWS::SQS::Queue` (`cdkd-raw-cfn-cond-dev-q`) — name via `Fn::Join` +
   `Fn::FindInMap`, retention via `Ref` to a Number parameter, tags via
   parameter `Ref` + `Fn::Select`/`Fn::Split` over `AWS::Region`
-- `AWS::SSM::Parameter` (`/cdkd-raw-cfn-cond/env`, condition `IsDev` = true)
+- `AWS::SSM::Parameter` (`/cdkd-raw-cfn-cond/env`, condition `WriteEnv` = true).
+  This condition is independent of `IsProd` so both branches of the value's
+  `Fn::If` are reachable.
 - `AWS::SSM::Parameter` (`/cdkd-raw-cfn-cond/prod-only`, condition `IsProd` =
   false — must never be created)

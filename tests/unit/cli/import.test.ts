@@ -6228,6 +6228,7 @@ describe('cdkd import', () => {
         await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
         const saved = mockSaveState.mock.calls.find((c) => c[0] === 'P~Child')![2] as StackState;
         expect(Object.keys(saved.resources)).toEqual(['Reader']);
+        // Child import cannot rely on a default matching what the parent passes.
         expect(saved.resources.Reader?.dependencies).toEqual(['Uncertain']);
       } finally {
         rmSync(dir, { recursive: true, force: true });
