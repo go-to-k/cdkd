@@ -156,15 +156,60 @@ describe('CC_READ_BACK_DEFAULT_PATHS generated invariants (go-to-k/cdkd#8055)', 
     const wildcards = TYPES.flatMap((t) =>
       CC_READ_BACK_DEFAULT_PATHS[t]!.filter((e) => e.path.includes('*'))
     );
-    expect(wildcards.length).toBeGreaterThanOrEqual(1);
-    // The one shape a `*` row may take: the helper never prunes from inside
-    // an array, so an ancestor op must decide it (anyValueWhenUndeclared) and
-    // no revert rule may need the pruning.
+    expect(wildcards.length).toBeGreaterThanOrEqual(2);
+    // Never compare old and new arrays by position. Either the ancestor
+    // decides the value or the placeholder is invalid at every index.
     for (const e of wildcards) {
-      expect(e.anyValueWhenUndeclared, e.path.join('.')).toBe(true);
+      expect(e.anyValueWhenUndeclared || e.pruneWhateverLive, e.path.join('.')).toBe(true);
       expect(e.revertRefusedUnless, e.path.join('.')).toBeUndefined();
       expect(e.path[e.path.length - 1], e.path.join('.')).not.toBe('*');
     }
+  });
+
+  describe('Image Builder distribution AMI tags (#8219)', () => {
+    const type = 'AWS::ImageBuilder::DistributionConfiguration';
+    const distribution = (Region: string, AmiTags?: Record<string, string>) => ({
+      Region,
+      AmiDistributionConfiguration: { Name: 'build', ...(AmiTags && { AmiTags }) },
+    });
+    const populated = distribution('us-west-2', { Project: 'keep' });
+    const empty = distribution('us-east-1', {});
+    const omitted = distribution('us-east-1');
+
+    it('matches the live indices when the template lists regions in a different order', () => {
+      const live = { Description: 'old', Distributions: [empty, populated] };
+      const desired = { Distributions: [populated, omitted] };
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Description' }];
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live);
+      expect(applyPatch(live, out)).toEqual({ Distributions: [omitted, populated] });
+    });
+
+    it('leaves explicit template writes for the service to validate', () => {
+      const live = { Distributions: [populated] };
+      const desired = { Distributions: [empty] };
+      const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Distributions', value: desired.Distributions }];
+      expect(withCcReadBackDefaultRemovals(type, patch, desired, live)).toBe(patch);
+    });
+
+    it.each([false, true])('drops only the empty map on a sibling update (revert=%s)', (revert) => {
+      const live = { Description: 'old', Distributions: [populated, empty] };
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Description' }];
+      const desired = { Distributions: [populated, revert ? empty : omitted] };
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live, revert);
+      expect(applyPatch(live, out)).toEqual({ Distributions: [populated, omitted] });
+    });
+
+    it('prunes a longer replacement without modifying its snapshot or populated maps', () => {
+      const live = { Distributions: [populated] };
+      const desired = { Distributions: [empty, populated, distribution('us-east-2', {})] };
+      const before = clone(desired);
+      const patch: JsonPatchOp[] = [{ op: 'replace', path: '/Distributions', value: desired.Distributions }];
+      const out = withCcReadBackDefaultRemovals(type, patch, desired, live, true);
+      expect(applyPatch(live, out)).toEqual({
+        Distributions: [omitted, populated, distribution('us-east-2')],
+      });
+      expect(desired).toEqual(before);
+    });
   });
 
   for (const type of TYPES) {

@@ -34,6 +34,7 @@ import {
 import { CC_TOP_LEVEL_REMOVALS_BATCH_2 } from '../../../src/provisioning/cc-top-level-removals-batch-2.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_3 } from '../../../src/provisioning/cc-top-level-removals-batch-3.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_4 } from '../../../src/provisioning/cc-top-level-removals-batch-4.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_5 } from '../../../src/provisioning/cc-top-level-removals-batch-5.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
@@ -373,8 +374,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     const text = readFileSync(join(ROOT, BASELINE_FILE), 'utf8');
     const { keys, header, body } = parseBaseline(text);
     expect(header).toEqual(BASELINE_HEADER);
-    // Includes unmeasured free-form properties and SDK types with a CC route (#8040).
-    expect(keys.size).toBeGreaterThanOrEqual(4900);
+    // Each measurement moves one key out of the baseline and into the ledger.
+    expect(keys.size + rows.length).toBeGreaterThanOrEqual(5900);
     expect(body).toEqual(renderBaselineBody(keys));
     expect(text.endsWith('\n')).toBe(true);
   });
@@ -395,6 +396,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 2, entries: CC_TOP_LEVEL_REMOVALS_BATCH_2, minTypes: 70, minRefused: 20 },
     { number: 3, entries: CC_TOP_LEVEL_REMOVALS_BATCH_3, minTypes: 100, minRefused: 40 },
     { number: 4, entries: CC_TOP_LEVEL_REMOVALS_BATCH_4, minTypes: 10, minRefused: 4 },
+    { number: 5, entries: CC_TOP_LEVEL_REMOVALS_BATCH_5, minTypes: 23, minRefused: 0 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 
@@ -417,6 +419,11 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(refused.length).toBeGreaterThanOrEqual(minRefused);
     const oldest = refused.map((m) => m.measuredOn).sort()[0];
     const row = CFN_VERDICTS.find((v) => v.id === `cc-top-level-removal-refusals-batch-${number}`);
+    if (minRefused === 0) {
+      expect(refused).toHaveLength(0);
+      expect(row).toBeUndefined();
+      return;
+    }
     expect(row?.file).toBe(`src/provisioning/cc-top-level-removals-batch-${number}.ts`);
     expect(row?.measuredOn).toBe(oldest);
   });

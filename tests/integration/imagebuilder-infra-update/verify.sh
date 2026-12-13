@@ -113,6 +113,20 @@ cleanup() {
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdImageBuilder?*)
+      if SWEPT_DIST="$(aws imagebuilder list-distribution-configurations --region "${REGION}" \
+        --query "distributionConfigurationSummaryList[?name=='${STACK}-distribution'].arn" --output text 2>&1)"; then
+        for arn in ${SWEPT_DIST}; do
+          [ "${arn}" = "None" ] && continue
+          if [ "${PRE_RUN}" = "1" ]; then
+            LEFT_BY_PREFIX="${LEFT_BY_PREFIX} distribution-configuration:${arn}"
+          else
+            aws imagebuilder delete-distribution-configuration --distribution-configuration-arn "${arn}" \
+              --region "${REGION}" >/dev/null 2>&1 || echo "WARN: could not delete ${arn}" >&2
+          fi
+        done
+      else
+        echo "WARN: could not list distribution configurations of ${STACK}: ${SWEPT_DIST}" >&2
+      fi
       if SWEPT_INFRA="$(aws imagebuilder list-infrastructure-configurations --region "${REGION}" \
         --query "infrastructureConfigurationSummaryList[?starts_with(name, '${STACK}-')].arn" --output text 2>&1)"; then
         for arn in ${SWEPT_INFRA}; do
@@ -255,11 +269,32 @@ assert_empty_resource_tags_premise() { # $1 = phase label
 }
 assert_empty_resource_tags_premise "after the create"
 
+# Check the service independently of the Cloud Control model. Region, not
+# the ordering of the response, identifies each distribution.
+DIST_ARN="$(read_state "s['resources']['Distribution']['physicalId']")"
+[ "$(read_state "s['resources']['Distribution']['provisionedBy']")" = cc-api ]
+assert_distribution() {
+  aws imagebuilder get-distribution-configuration --distribution-configuration-arn "${DIST_ARN}" \
+    --region "${REGION}" --output json | jq -e --arg description "$1" '
+    .distributionConfiguration |
+    (.description // "") == $description and
+    (.distributions | length) == 2 and
+    ([.distributions[] | select(.region == "us-west-2") | .amiDistributionConfiguration.amiTags.Project] == ["keep"]) and
+    ([.distributions[] | select(.region == "us-east-1") | (.amiDistributionConfiguration.amiTags // {})] == [{}])
+  ' >/dev/null || { echo "FAIL: unexpected distribution description or AMI tags (#8219)" >&2; exit 1; }
+}
+assert_distribution "cdkd distribution update"
+aws cloudcontrol get-resource --type-name AWS::ImageBuilder::DistributionConfiguration \
+  --identifier "${DIST_ARN}" --region "${REGION}" --query 'ResourceDescription.Properties' --output text |
+  jq -e 'any(.Distributions[]; .Region == "us-east-1" and .AmiDistributionConfiguration.AmiTags == {})' >/dev/null ||
+  { echo "FAIL: expected an empty read-back AmiTags before update (#8219)" >&2; exit 1; }
+
 # --- Phase 2: in-place UPDATE through Cloud Control -------------------------
 echo "==> Phase 2: update (t3.small + t3.medium, terminate false, description removed)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 TYPES_AFTER="$(infra_types)"
+assert_distribution ""
 TERMINATE_AFTER="$(infra_field terminateInstanceOnFailure)"
 DESCRIPTION_AFTER="$(infra_field description)"
 CREATED_AFTER="$(infra_field dateCreated)"
@@ -335,6 +370,8 @@ echo "    drift --revert restored t3.small + t3.medium; drift no longer reports 
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
+assert_gone "distribution configuration ${DIST_ARN} still exists after destroy" \
+  aws imagebuilder get-distribution-configuration --distribution-configuration-arn "${DIST_ARN}" --region "${REGION}"
 assert_gone "infrastructure configuration ${INFRA_ARN} still exists after destroy" \
   aws imagebuilder get-infrastructure-configuration --infrastructure-configuration-arn "${INFRA_ARN}" --region "${REGION}"
 assert_gone "instance profile ${PROFILE_NAME} still exists after destroy" \

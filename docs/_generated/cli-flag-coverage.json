@@ -3892,6 +3892,7 @@
     "--disk-name",
     "--distance-metric",
     "--distribution-config",
+    "--distribution-configuration-arn",
     "--dns-name",
     "--domain",
     "--domain-id",
