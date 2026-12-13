@@ -580,6 +580,18 @@ describe('Route 53 hosted zone <- AWS::Route53::QueryLoggingConfig (whole key)',
     expect(out).toEqual({ baseline: { Name: 'example.com.' }, aws: { Name: 'example.com.' } });
   });
 
+  it('matches a zone recorded under its /hostedzone/ id (an import)', () => {
+    const out = stripSiblingOwnedParentMembers(
+      'AWS::Route53::HostedZone',
+      `/hostedzone/${ZONE}`,
+      { QueryLoggingConfig: {} },
+      { QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } },
+      {},
+      ctx({ Qlc: queryLogging() })
+    );
+    expect(out).toEqual({ baseline: {}, aws: {} });
+  });
+
   it('keeps QueryLoggingConfig compared for a config naming another zone, or a zone declaring its own', () => {
     const aws = { QueryLoggingConfig: { CloudWatchLogsLogGroupArn: LOG_GROUP } };
     const strip = (props: Record<string, unknown>, zone: string) =>
@@ -615,10 +627,15 @@ const ANALYZER = 'arn:aws:access-analyzer:us-east-1:123456789012:analyzer/my-ana
 const RULE = { RuleName: 'archive-sibling', Filter: [{ Property: 'isPublic', Eq: ['false'] }] };
 const OWN_RULE = { RuleName: 'archive-own', Filter: [{ Property: 'resourceType', Eq: ['AWS::S3::Bucket'] }] };
 const STRAY_RULE = { RuleName: 'stray', Filter: [] };
-const archiveRule = (analyzer: unknown = ANALYZER, rule: Record<string, unknown> = RULE) => ({
+// A standalone rule's Filter is a map (the analyzer's inline rules hold a list).
+const archiveRule = (analyzer: unknown = ANALYZER, ruleName: string | null = RULE.RuleName) => ({
   resourceType: 'AWS::AccessAnalyzer::ArchiveRule',
   physicalId: 'rule-1',
-  properties: { AnalyzerName: analyzer, ...rule },
+  properties: {
+    AnalyzerName: analyzer,
+    ...(ruleName === null ? {} : { RuleName: ruleName }),
+    Filter: { isPublic: { Eq: ['false'] } },
+  },
 });
 
 describe('Access Analyzer analyzer <- AWS::AccessAnalyzer::ArchiveRule (members by RuleName)', () => {
@@ -642,7 +659,7 @@ describe('Access Analyzer analyzer <- AWS::AccessAnalyzer::ArchiveRule (members 
     const strip = (props: Record<string, unknown>, sibling: ReturnType<typeof archiveRule>) =>
       stripSiblingOwnedParentMembers('AWS::AccessAnalyzer::Analyzer', ANALYZER, aws, aws, props, ctx({ Rule: sibling })).aws;
     expect(strip({}, archiveRule('other-analyzer'))).toBe(aws);
-    expect(strip({}, archiveRule(ANALYZER, { Filter: RULE.Filter }))).toBe(aws);
+    expect(strip({}, archiveRule(ANALYZER, null))).toBe(aws);
     expect(strip({ ArchiveRules: [RULE] }, archiveRule())).toBe(aws);
   });
 
@@ -667,7 +684,7 @@ describe('Access Analyzer analyzer <- AWS::AccessAnalyzer::ArchiveRule (members 
 });
 
 describe('tableMembersSiblingsStoppedWriting', () => {
-  const rec =(resourceType: string, physicalId: string, properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState =>
+  const rec = (resourceType: string, physicalId: string, properties: Record<string, unknown>, extra: Partial<ResourceState> = {}): ResourceState =>
     ({ resourceType, physicalId, properties, ...extra }) as ResourceState;
 
   it('a removed standalone subscription leaves the topic baseline', () => {

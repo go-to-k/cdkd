@@ -379,6 +379,7 @@ export const SIBLING_OWNED_ROWS: readonly SiblingOwnedRow[] = [
     parent: 'AWS::Route53::HostedZone',
     key: 'QueryLoggingConfig',
     writes: queryLoggingConfigWrites,
+    parentIds: (physicalId) => [bareZoneId(physicalId)],
     unwrittenIsEmptyObject: true,
   },
   // go-to-k/cdkd#8241: Cloud Control reads every archive rule of the analyzer

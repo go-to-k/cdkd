@@ -1,4 +1,5 @@
-# Sibling-write candidates no one has classified (go-to-k/cdkd#8241), one per line: `<child type> <parent type>`.
+# Sibling-write candidates no one has classified (go-to-k/cdkd#8241), one per line: `<child type> <parent type>`,
+# or `<child type> <parent type> <parent path>` for a path a recorded pair's keys do not cover.
 # Checked by tests/unit/provisioning/sibling-owned-population-8241.test.ts, which derives the population from
 # @aws-cdk/aws-service-spec: a child naming a parent (or sharing its service) and setting a member the parent
 # models; and every type naming an Auto Scaling group. Each such entry is a SIBLING_WRITE_PAIRS entry, a
@@ -8,6 +9,7 @@
 AWS::ACMPCA::Certificate AWS::ACMPCA::CertificateAuthorityActivation
 AWS::APIPortal::ProductPage AWS::APIPortal::ProductDisplayOrder
 AWS::APS::AnomalyDetector AWS::APS::Workspace
+AWS::ARCRegionSwitch::Plan AWS::AutoScaling::AutoScalingGroup
 AWS::Amplify::Branch AWS::Amplify::App
 AWS::AmplifyGen3::Environment AWS::AmplifyGen3::App
 AWS::ApiGateway::Deployment AWS::ApiGateway::ApiKey
@@ -304,6 +306,7 @@ AWS::RDS::DBProxyEndpoint AWS::RDS::DBProxy
 AWS::RDS::DBSnapshot AWS::RDS::DBInstance
 AWS::RDS::GlobalCluster AWS::RDS::DBCluster
 AWS::RTBFabric::LinkRoutingRule AWS::RTBFabric::Link
+AWS::RTBFabric::ResponderGateway AWS::AutoScaling::AutoScalingGroup
 AWS::Redshift::Cluster AWS::Redshift::ScheduledAction
 AWS::Redshift::Cluster AWS::Redshift::Snapshot
 AWS::Redshift::EndpointAccess AWS::Redshift::Cluster

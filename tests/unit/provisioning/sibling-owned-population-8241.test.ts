@@ -43,7 +43,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
-const BASELINE_CEILING = 363;
+const BASELINE_CEILING = 365;
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
 /** Member names too common to say one type sets another's property. */
@@ -239,7 +239,8 @@ const SDK_PROVIDER_TYPES = new Set(COVERAGE.tier1);
 
 /** Whether `path` (`A.B[].C`) is, or sits under, one of `paths`. */
 function covered(path: string, paths: readonly (readonly string[])[] | undefined): boolean {
-  const segments = path.replace(/\[\]|\{\}/g, '').split('.');
+  // The registry snapshots spell an array or map item `*`.
+  const segments = path.replace(/\[\]|\{\}/g, '.*').split('.');
   return (paths ?? []).some((p) => p.length <= segments.length && p.every((s, i) => s === segments[i]));
 }
 
@@ -253,13 +254,15 @@ function covered(path: string, paths: readonly (readonly string[])[] | undefined
 function mechanicalVerdict(pair: string, candidate: Candidate): string | undefined {
   const [child, parent] = pair.split(' ') as [string, string];
   if (isNonProvisionable(child) || isNonProvisionable(parent)) return 'not provisionable';
-  if (SDK_PROVIDER_TYPES.has(parent)) return undefined;
-  const writeOnly = WRITE_ONLY_PATHS_SNAPSHOT.get(parent);
-  const readOnly = READ_ONLY_PATHS_SNAPSHOT.get(parent);
-  if (writeOnly === undefined && readOnly === undefined) return undefined;
-  return candidate.parentPaths.every((path) => covered(path, writeOnly) || covered(path, readOnly))
+  return candidate.parentPaths.every((path) => unreturned(parent, path))
     ? 'parent paths write-only or read-only in Cloud Control'
     : undefined;
+}
+
+/** Whether a Cloud Control-only `parent` never returns, or drift never compares, `path`. */
+function unreturned(parent: string, path: string): boolean {
+  if (SDK_PROVIDER_TYPES.has(parent)) return false;
+  return covered(path, WRITE_ONLY_PATHS_SNAPSHOT.get(parent)) || covered(path, READ_ONLY_PATHS_SNAPSHOT.get(parent));
 }
 
 /** The (child, parent) pairs a `SIBLING_WRITE_PAIRS` entry names: `A / B` lists, `(dimension)` dropped. */
@@ -269,60 +272,239 @@ function expand(spec: string): string[] {
   return [first!, ...rest.map((r) => (r.includes('::') ? r : `${prefix}::${r}`))];
 }
 
-const RECORDED = new Map<string, string>();
+/** A parent path's top-level property. */
+const topOf = (path: string): string => path.split(/[.[{]/)[0]!;
+
+/**
+ * Per recorded (child, parent): each verdict, and the top-level parent
+ * properties its entries name (`*` for a `-` key: the evidence covers every
+ * key). A recorded pair covers only the flagged paths under those properties;
+ * a flag on any other property is an open entry of its own.
+ */
+const RECORDED = new Map<string, string[]>();
+const RECORDED_KEYS = new Map<string, Set<string>>();
 for (const pair of SIBLING_WRITE_PAIRS) {
   if (pair.parent === '-') continue;
-  for (const c of expand(pair.child)) for (const p of expand(pair.parent)) RECORDED.set(`${c} ${p}`, pair.verdict);
+  const keys = pair.key === '-' ? ['*'] : pair.key.split(' / ').map(topOf);
+  for (const c of expand(pair.child)) {
+    for (const p of expand(pair.parent)) {
+      const id = `${c} ${p}`;
+      RECORDED.set(id, [...(RECORDED.get(id) ?? []), pair.verdict]);
+      const set = RECORDED_KEYS.get(id) ?? new Set<string>();
+      for (const k of keys) set.add(k);
+      RECORDED_KEYS.set(id, set);
+    }
+  }
+}
+
+/**
+ * Flagged paths of a RECORDED pair that no recorded key covers, reviewed by
+ * hand: `<child> <parent> <path>` and why the child does not write it.
+ */
+const REVIEWED_PATHS: Readonly<Record<string, string>> = {
+  'AWS::AutoScaling::ScalingPolicy AWS::AutoScaling::AutoScalingGroup Cooldown':
+    "the policy's own Cooldown; the group's is never written by a policy",
+  'AWS::EC2::SecurityGroupEgress AWS::EC2::SecurityGroup SecurityGroupIngress[]':
+    'an egress rule writes the egress list only; the shape match is the shared rule struct',
+  'AWS::EC2::SecurityGroupIngress AWS::EC2::SecurityGroup SecurityGroupEgress[]':
+    'an ingress rule writes the ingress list only; the shape match is the shared rule struct',
+  'AWS::EC2::VPCCidrBlock AWS::EC2::VPC CidrBlock':
+    "a secondary block; the VPC's CidrBlock is its primary block, which the VPC read emits alone",
+  'AWS::EC2::VolumeAttachment AWS::EC2::Instance PropagateTagsToVolumeOnCreation':
+    'name match on Volume; an attachment never sets the flag',
+  'AWS::IAM::ManagedPolicy AWS::IAM::Group Path': "each resource's own IAM path",
+  'AWS::IAM::ManagedPolicy AWS::IAM::User Path': "each resource's own IAM path",
+  'AWS::IAM::ManagedPolicy AWS::IAM::User Groups':
+    "the policy's Groups names groups it attaches to; it never writes a user's membership",
+  'AWS::IAM::Policy AWS::IAM::User Groups':
+    "the policy's Groups names groups it attaches to; it never writes a user's membership",
+  'AWS::IAM::Policy AWS::IAM::Role ManagedPolicyArns': 'an inline policy attaches no managed policy',
+  'AWS::IAM::Policy AWS::IAM::User ManagedPolicyArns': 'an inline policy attaches no managed policy',
+  'AWS::IAM::Policy AWS::IAM::Group ManagedPolicyArns': 'an inline policy attaches no managed policy',
+  'AWS::IAM::Policy AWS::IAM::Role AssumeRolePolicyDocument': 'an inline policy never writes the trust policy',
+  'AWS::IAM::RolePolicy AWS::IAM::Role AssumeRolePolicyDocument': 'an inline policy never writes the trust policy',
+};
+
+/** A recorded pair's flagged paths no recorded key covers. */
+function unrecordedPaths(pair: string, candidate: Candidate): string[] {
+  const keys = RECORDED_KEYS.get(pair);
+  if (keys === undefined || keys.has('*')) return [];
+  const parent = pair.split(' ')[1]!;
+  return candidate.parentPaths.filter((path) => !keys.has(topOf(path)) && !unreturned(parent, path));
+}
+
+/** A recorded pair's uncovered paths without a {@link REVIEWED_PATHS} reason. */
+function openPaths(pair: string, candidate: Candidate): string[] {
+  return unrecordedPaths(pair, candidate).filter((path) => !(`${pair} ${path}` in REVIEWED_PATHS));
 }
 
 /**
  * Candidates reviewed by hand and found not to be a sibling write, each with
- * why. A pair that does collide is a `SIBLING_OWNED_ROWS` row instead.
+ * why and the flagged parent paths the review saw (space-separated, sorted):
+ * a spec bump that flags another path reopens the pair. A pair that does
+ * collide is a `SIBLING_OWNED_ROWS` row instead.
  */
-const REVIEWED: Readonly<Record<string, string>> = {
-  'AWS::SNS::Topic AWS::SNS::Subscription': 'reverse direction: a topic writes nothing into a subscription',
-  'AWS::IAM::RolePolicy AWS::IAM::Policy': 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
-  'AWS::IAM::UserPolicy AWS::IAM::Policy': 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
-  'AWS::IAM::GroupPolicy AWS::IAM::Policy': 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
-  'AWS::IAM::RolePolicy AWS::IAM::User': 'a RolePolicy names a role only (RoleName); the shape match is the shared inline-policy struct',
-  'AWS::IAM::RolePolicy AWS::IAM::Group': 'a RolePolicy names a role only (RoleName); the shape match is the shared inline-policy struct',
-  'AWS::IAM::UserPolicy AWS::IAM::Role': 'a UserPolicy names a user only (UserName)',
-  'AWS::IAM::UserPolicy AWS::IAM::Group': 'a UserPolicy names a user only (UserName)',
-  'AWS::IAM::GroupPolicy AWS::IAM::Role': 'a GroupPolicy names a group only (GroupName)',
-  'AWS::IAM::GroupPolicy AWS::IAM::User': 'a GroupPolicy names a group only (GroupName)',
-  'AWS::Lambda::Permission AWS::IAM::Role': 'name match on PermissionsBoundary; a permission writes the function policy only',
-  'AWS::Lambda::Permission AWS::IAM::User': 'name match on PermissionsBoundary; a permission writes the function policy only',
-  'AWS::EC2::SecurityGroupIngress AWS::EC2::TrafficMirrorFilterRule': 'shared FromPort/ToPort shape; an ingress rule writes its security group only',
-  'AWS::EC2::SecurityGroupEgress AWS::EC2::TrafficMirrorFilterRule': 'shared FromPort/ToPort shape; an egress rule writes its security group only',
-  'AWS::EC2::SecurityGroupIngress AWS::EC2::NetworkInsightsPath': 'shared port-range shape; an ingress rule writes its security group only',
-  'AWS::EC2::SecurityGroupEgress AWS::EC2::NetworkInsightsPath': 'shared port-range shape; an egress rule writes its security group only',
-  'AWS::EC2::SecurityGroupIngress AWS::EC2::VerifiedAccessEndpoint': 'shared port-range shape; an ingress rule writes its security group only',
-  'AWS::EC2::SecurityGroupEgress AWS::EC2::VerifiedAccessEndpoint': 'shared port-range shape; an egress rule writes its security group only',
-  'AWS::EC2::SecurityGroup AWS::EC2::SecurityGroupIngress': 'reverse direction of the #6418 helper pair',
-  'AWS::EC2::SecurityGroup AWS::EC2::SecurityGroupEgress': 'reverse direction of the #6418 helper pair',
-  'AWS::EC2::VolumeAttachment AWS::EC2::Volume': 'name match on Volume* members; the attachment changes the instance\'s volumes, not the volume\'s properties',
-  'AWS::EC2::NetworkInterface AWS::EC2::Instance': 'an interface is attached by NetworkInterfaceAttachment, whose row covers the instance',
-  'AWS::EC2::Volume AWS::EC2::Instance': 'a volume is attached by VolumeAttachment, whose row covers the instance',
-  'AWS::ECS::Cluster AWS::ECS::CapacityProvider': 'reverse direction: a cluster writes nothing into a capacity provider',
-  'AWS::AutoScaling::AutoScalingGroup AWS::AutoScaling::WarmPool': 'reverse direction: a group writes nothing into its warm pool',
-  'AWS::AutoScaling::WarmPool AWS::AutoScaling::AutoScalingGroup': 'a warm pool keeps its own MinSize; the group read emits no warm pool and its sizes are not the pool\'s',
-  'AWS::AutoScaling::ScheduledAction AWS::AutoScaling::WarmPool': 'a scheduled action sets the group\'s sizes, not the warm pool\'s',
-  'AWS::Route53::HostedZone AWS::Route53::QueryLoggingConfig': 'reverse direction: a zone writes nothing into a standalone config',
-  'AWS::AccessAnalyzer::Analyzer AWS::AccessAnalyzer::ArchiveRule': 'reverse direction: an analyzer writes nothing into a standalone rule',
-  'AWS::RAM::PrincipalAssociation AWS::RAM::ResourceShare':
-    'the share\'s Principals are write-only (Cloud Control never reads them back); AllowExternalPrincipals is the share\'s own flag',
-  'AWS::RAM::ResourceAssociation AWS::RAM::ResourceShare':
-    'the share\'s ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
-  'AWS::RAM::SourceAssociation AWS::RAM::ResourceShare':
-    'the share\'s Sources and ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
-  'AWS::SNS::Topic AWS::Lambda::Function': 'an inline subscription endpoint names the function; the topic writes nothing into it',
-  'AWS::SNS::Topic AWS::SQS::Queue': 'an inline subscription endpoint names the queue; the topic writes nothing into it',
-  'AWS::Lambda::Function AWS::SNS::Topic': 'a dead-letter or destination target names the topic; the function writes nothing into it',
-  'AWS::ApiGateway::ApiKey AWS::ApiGateway::RestApi': 'StageKeys name the API; the key writes nothing into it (usage plans hold the association)',
-  'AWS::DynamoDB::Table AWS::DynamoDB::GlobalTable': 'two table types sharing a shape; a table writes no global table',
-  'AWS::DynamoDB::GlobalTable AWS::DynamoDB::Table': 'two table types sharing a shape; a global table writes no table',
-  'AWS::Route53::RecordSet AWS::Route53::RecordSetGroup': 'a record set writes its zone, never a record set group',
-  'AWS::Route53::RecordSetGroup AWS::Route53::RecordSet': 'a record set group writes its zone, never a record set',
+const REVIEWED: Readonly<Record<string, { readonly paths: string; readonly why: string }>> = {
+  'AWS::SNS::Topic AWS::SNS::Subscription': {
+    paths: 'TopicArn',
+    why: 'reverse direction: a topic writes nothing into a subscription',
+  },
+  'AWS::IAM::RolePolicy AWS::IAM::Policy': {
+    paths: 'PolicyDocument',
+    why: 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
+  },
+  'AWS::IAM::UserPolicy AWS::IAM::Policy': {
+    paths: 'PolicyDocument',
+    why: 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
+  },
+  'AWS::IAM::GroupPolicy AWS::IAM::Policy': {
+    paths: 'PolicyDocument',
+    why: 'two inline-policy writers share PolicyDocument; neither is the other\'s parent',
+  },
+  'AWS::IAM::RolePolicy AWS::IAM::User': {
+    paths: 'Policies[]',
+    why: 'a RolePolicy names a role only (RoleName); the shape match is the shared inline-policy struct',
+  },
+  'AWS::IAM::RolePolicy AWS::IAM::Group': {
+    paths: 'Policies[]',
+    why: 'a RolePolicy names a role only (RoleName); the shape match is the shared inline-policy struct',
+  },
+  'AWS::IAM::UserPolicy AWS::IAM::Role': {
+    paths: 'Policies[]',
+    why: 'a UserPolicy names a user only (UserName)',
+  },
+  'AWS::IAM::UserPolicy AWS::IAM::Group': {
+    paths: 'Policies[]',
+    why: 'a UserPolicy names a user only (UserName)',
+  },
+  'AWS::IAM::GroupPolicy AWS::IAM::Role': {
+    paths: 'Policies[]',
+    why: 'a GroupPolicy names a group only (GroupName)',
+  },
+  'AWS::IAM::GroupPolicy AWS::IAM::User': {
+    paths: 'Policies[]',
+    why: 'a GroupPolicy names a group only (GroupName)',
+  },
+  'AWS::Lambda::Permission AWS::IAM::Role': {
+    paths: 'PermissionsBoundary',
+    why: 'name match on PermissionsBoundary; a permission writes the function policy only',
+  },
+  'AWS::Lambda::Permission AWS::IAM::User': {
+    paths: 'PermissionsBoundary',
+    why: 'name match on PermissionsBoundary; a permission writes the function policy only',
+  },
+  'AWS::EC2::SecurityGroupIngress AWS::EC2::TrafficMirrorFilterRule': {
+    paths: 'DestinationPortRange SourcePortRange',
+    why: 'shared FromPort/ToPort shape; an ingress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroupEgress AWS::EC2::TrafficMirrorFilterRule': {
+    paths: 'DestinationPortRange SourcePortRange',
+    why: 'shared FromPort/ToPort shape; an egress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroupIngress AWS::EC2::NetworkInsightsPath': {
+    paths: 'FilterAtDestination.DestinationPortRange FilterAtDestination.SourcePortRange FilterAtSource.DestinationPortRange FilterAtSource.SourcePortRange',
+    why: 'shared port-range shape; an ingress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroupEgress AWS::EC2::NetworkInsightsPath': {
+    paths: 'FilterAtDestination.DestinationPortRange FilterAtDestination.SourcePortRange FilterAtSource.DestinationPortRange FilterAtSource.SourcePortRange',
+    why: 'shared port-range shape; an egress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroupIngress AWS::EC2::VerifiedAccessEndpoint': {
+    paths: 'CidrOptions.PortRanges[] LoadBalancerOptions.PortRanges[] NetworkInterfaceOptions.PortRanges[]',
+    why: 'shared port-range shape; an ingress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroupEgress AWS::EC2::VerifiedAccessEndpoint': {
+    paths: 'CidrOptions.PortRanges[] LoadBalancerOptions.PortRanges[] NetworkInterfaceOptions.PortRanges[]',
+    why: 'shared port-range shape; an egress rule writes its security group only',
+  },
+  'AWS::EC2::SecurityGroup AWS::EC2::SecurityGroupIngress': {
+    paths: 'SourceSecurityGroupId SourceSecurityGroupName SourceSecurityGroupOwnerId',
+    why: 'reverse direction of the #6418 helper pair',
+  },
+  'AWS::EC2::SecurityGroup AWS::EC2::SecurityGroupEgress': {
+    paths: 'DestinationSecurityGroupId',
+    why: 'reverse direction of the #6418 helper pair',
+  },
+  'AWS::EC2::VolumeAttachment AWS::EC2::Volume': {
+    paths: 'SourceVolumeId VolumeInitializationRate VolumeType',
+    why: 'name match on Volume* members; the attachment changes the instance\'s volumes, not the volume\'s properties',
+  },
+  'AWS::EC2::NetworkInterface AWS::EC2::Instance': {
+    paths: 'NetworkInterfaces[]',
+    why: 'an interface is attached by NetworkInterfaceAttachment, whose row covers the instance',
+  },
+  'AWS::EC2::Volume AWS::EC2::Instance': {
+    paths: 'BlockDeviceMappings[].Ebs',
+    why: 'a volume is attached by VolumeAttachment, whose row covers the instance',
+  },
+  'AWS::ECS::Cluster AWS::ECS::CapacityProvider': {
+    paths: 'ClusterName',
+    why: 'reverse direction: a cluster writes nothing into a capacity provider',
+  },
+  'AWS::AutoScaling::AutoScalingGroup AWS::AutoScaling::WarmPool': {
+    paths: 'AutoScalingGroupName MinSize',
+    why: 'reverse direction: a group writes nothing into its warm pool',
+  },
+  'AWS::AutoScaling::WarmPool AWS::AutoScaling::AutoScalingGroup': {
+    paths: 'MinSize',
+    why: 'a warm pool keeps its own MinSize; the group read emits no warm pool and its sizes are not the pool\'s',
+  },
+  'AWS::AutoScaling::ScheduledAction AWS::AutoScaling::WarmPool': {
+    paths: 'MinSize',
+    why: 'a scheduled action sets the group\'s sizes, not the warm pool\'s',
+  },
+  'AWS::Route53::HostedZone AWS::Route53::QueryLoggingConfig': {
+    paths: 'HostedZoneId',
+    why: 'reverse direction: a zone writes nothing into a standalone config',
+  },
+  'AWS::AccessAnalyzer::Analyzer AWS::AccessAnalyzer::ArchiveRule': {
+    paths: 'AnalyzerName',
+    why: 'reverse direction: an analyzer writes nothing into a standalone rule',
+  },
+  'AWS::RAM::PrincipalAssociation AWS::RAM::ResourceShare': {
+    paths: 'AllowExternalPrincipals Principals',
+    why: 'the share\'s Principals are write-only (Cloud Control never reads them back); AllowExternalPrincipals is the share\'s own flag',
+  },
+  'AWS::RAM::ResourceAssociation AWS::RAM::ResourceShare': {
+    paths: 'ResourceArns ResourceShareConfiguration',
+    why: 'the share\'s ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
+  },
+  'AWS::RAM::SourceAssociation AWS::RAM::ResourceShare': {
+    paths: 'ResourceArns ResourceShareConfiguration Sources',
+    why: 'the share\'s Sources and ResourceArns are write-only; ResourceShareConfiguration is the share\'s own',
+  },
+  'AWS::SNS::Topic AWS::Lambda::Function': {
+    paths: 'TracingConfig',
+    why: 'an inline subscription endpoint names the function; the topic writes nothing into it',
+  },
+  'AWS::SNS::Topic AWS::SQS::Queue': {
+    paths: 'ContentBasedDeduplication KmsMasterKeyId MaximumMessageSize',
+    why: 'an inline subscription endpoint names the queue; the topic writes nothing into it',
+  },
+  'AWS::Lambda::Function AWS::SNS::Topic': {
+    paths: 'TracingConfig',
+    why: 'a dead-letter or destination target names the topic; the function writes nothing into it',
+  },
+  'AWS::ApiGateway::ApiKey AWS::ApiGateway::RestApi': {
+    paths: 'ApiKeySourceType',
+    why: 'StageKeys name the API; the key writes nothing into it (usage plans hold the association)',
+  },
+  'AWS::DynamoDB::Table AWS::DynamoDB::GlobalTable': {
+    paths: 'AttributeDefinitions BillingMode GlobalSecondaryIndexes GlobalTableSourceArn GlobalTableWitnesses KeySchema LocalSecondaryIndexes Replicas[] SSESpecification StreamSpecification TableName TableType TimeToLiveSpecification VectorIndexes WarmThroughput',
+    why: 'two table types sharing a shape; a table writes no global table',
+  },
+  'AWS::DynamoDB::GlobalTable AWS::DynamoDB::Table': {
+    paths: 'AttributeDefinitions BillingMode GlobalSecondaryIndexes KeySchema LocalSecondaryIndexes SSESpecification StreamSpecification TimeToLiveSpecification VectorIndexes WarmThroughput',
+    why: 'two table types sharing a shape; a global table writes no table',
+  },
+  'AWS::Route53::RecordSet AWS::Route53::RecordSetGroup': {
+    paths: 'RecordSets[]',
+    why: 'a record set writes its zone, never a record set group',
+  },
+  'AWS::Route53::RecordSetGroup AWS::Route53::RecordSet': {
+    paths: 'Comment',
+    why: 'a record set group writes its zone, never a record set',
+  },
 };
 
 /**
@@ -346,8 +528,8 @@ function readBaseline(): string[] {
 
 /**
  * Every type that names an Auto Scaling group at any depth: a
- * `relationshipRefs` entry, or a key spelled `AutoScalingGroup(s)` with an
- * optional `Name` / `Arn`. Each is an EC2 Auto Scaling writer, a table row, or
+ * `relationshipRefs` entry, or a key containing `AutoScalingGroup` (any
+ * case), or `Asg` / `Asgs`. Each is an EC2 Auto Scaling writer, a table row, or
  * an {@link ASG_NOT_A_WRITER} entry.
  */
 function asgReferrers(spec: SpecDb): string[] {
@@ -361,7 +543,7 @@ function asgReferrers(spec: SpecDb): string[] {
         if (hit) return;
         if (
           (prop.relationshipRefs ?? []).some((r) => r.cloudFormationType === ASG) ||
-          /^AutoScalingGroups?(Names?|Arns?|ARNs?)?$/.test(key)
+          /AutoScalingGroup|^Asgs?$/i.test(key)
         ) {
           hit = true;
           return;
@@ -395,9 +577,11 @@ const WRITERS = new Set(EC2_AUTO_SCALING_WRITERS.map((w) => w.child));
 const ASG_ROWS = new Set(SIBLING_OWNED_ROWS.filter((r) => r.parent === ASG).map((r) => r.child));
 
 /** The pair candidates no verdict covers, as baseline lines. */
-const OPEN_PAIRS = [...CANDIDATES]
-  .filter(([pair, c]) => !RECORDED.has(pair) && !(pair in REVIEWED) && mechanicalVerdict(pair, c) === undefined)
-  .map(([pair]) => pair);
+const OPEN_PAIRS = [...CANDIDATES].flatMap(([pair, c]) => {
+  if (RECORDED.has(pair)) return openPaths(pair, c).map((path) => `${pair} ${path}`);
+  if (pair in REVIEWED || mechanicalVerdict(pair, c) !== undefined) return [];
+  return [pair];
+});
 /** The group referrers no verdict covers, as baseline lines. */
 const OPEN_REFERRERS = REFERRERS.filter(
   (type) => !WRITERS.has(type) && !ASG_ROWS.has(type) && !(type in ASG_NOT_A_WRITER)
@@ -430,18 +614,37 @@ describe('sibling-owned pair population (#8241)', () => {
     // A scalable target's pairs are held to the SDK's dimension enum instead
     // (`sibling-owned-scaling-7510.test.ts`): its ResourceId names no type.
     const handled = [...RECORDED]
-      .filter(([pair, v]) => v !== 'none' && !pair.startsWith('AWS::ApplicationAutoScaling::ScalableTarget '))
+      .filter(([pair, v]) => v.some((x) => x !== 'none') && !pair.startsWith('AWS::ApplicationAutoScaling::ScalableTarget '))
       .map(([pair]) => pair);
     expect(handled.length).toBeGreaterThan(20);
     const missed = handled.filter((pair) => !candidates.has(pair) && !(pair in UNDERIVED));
     expect(missed, 'a handled pair the derivation no longer reaches').toEqual([]);
     const reached = Object.keys(UNDERIVED).filter((pair) => candidates.has(pair));
     expect(reached, 'an UNDERIVED pair the derivation now reaches: drop it from UNDERIVED').toEqual([]);
+    expect(Object.keys(UNDERIVED).filter((pair) => !RECORDED.has(pair)), 'an UNDERIVED pair no longer recorded').toEqual([]);
   });
 
   it('keeps every REVIEWED pair a candidate with no other verdict', () => {
-    const stale = Object.keys(REVIEWED).filter((pair) => !candidates.has(pair) || RECORDED.has(pair));
-    expect(stale).toEqual([]);
+    const stale = Object.entries(REVIEWED).filter(([pair, r]) => {
+      const c = candidates.get(pair);
+      return (
+        c === undefined ||
+        RECORDED.has(pair) ||
+        mechanicalVerdict(pair, c) !== undefined ||
+        [...c.parentPaths].sort().join(' ') !== r.paths
+      );
+    });
+    const flagged = new Set(
+      [...candidates].flatMap(([pair, c]) => unrecordedPaths(pair, c).map((path) => `${pair} ${path}`))
+    );
+    expect(
+      Object.keys(REVIEWED_PATHS).filter((entry) => !flagged.has(entry)),
+      'a REVIEWED_PATHS entry no longer flagged on a recorded pair: remove it'
+    ).toEqual([]);
+    expect(
+      stale.map(([pair]) => pair),
+      'a REVIEWED pair that is no candidate, has another verdict, or is flagged on other paths: review it again'
+    ).toEqual([]);
     expect([...candidates].filter(([pair, c]) => mechanicalVerdict(pair, c) !== undefined).length).toBeGreaterThan(20);
   });
 });
@@ -456,6 +659,7 @@ describe('EC2 Auto Scaling writer population (#7510, #8241)', () => {
 
   it('keeps every ASG_NOT_A_WRITER type a referrer', () => {
     expect(Object.keys(ASG_NOT_A_WRITER).filter((t) => !REFERRERS.includes(t))).toEqual([]);
+    expect(Object.keys(ASG_NOT_A_WRITER).filter((t) => WRITERS.has(t) || ASG_ROWS.has(t))).toEqual([]);
   });
 });
 
