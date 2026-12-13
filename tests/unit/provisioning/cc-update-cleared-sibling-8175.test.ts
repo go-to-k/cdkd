@@ -403,10 +403,17 @@ describe('CloudControlProvider.update sends back a declared key the update clear
       provider.sleep = async (ms: number) => {
         vi.setSystemTime(Date.now() + ms);
       };
-      return provider.update('SS', ID, SS, { ...v1, Tags: [{ Key: 'k1', Value: 'v2' }] }, v0, {
-        observedBeforeUpdate: observedV0,
-        unsettledProperties: new Set(['Tags']),
-      });
+      const result = await provider.update(
+        'SS',
+        ID,
+        SS,
+        { ...v1, Tags: [{ Key: 'k1', Value: 'v2' }] },
+        v0,
+        { observedBeforeUpdate: observedV0, unsettledProperties: new Set(['Tags']) }
+      );
+      // The #8098 re-run happened: the update itself was accepted twice.
+      expect(accepted).toBe(2);
+      return result;
     }
 
     it('a key an interrupted send left lost, which the re-run reads back, is no longer lost (C13)', async () => {
