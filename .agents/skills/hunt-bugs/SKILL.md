@@ -60,9 +60,18 @@ operations are deploy (create and update), destroy, `diff` and `drift`
 any cdkd command or flag counts (list them from `node dist/cli.js --help` and
 each command's `--help`, not from memory), and when recent hunts already
 leaned on the common ones, pick one they have not used. Update and destroy are
-still tested every run (principle 2). Among common patterns (principle 1),
-prefer the fragile paths: replacement, rollback, cross-resource references,
-custom resources, delete ordering.
+still tested every run (principle 2). Without an area hint, the patterns
+within one run also differ from each other in the operations they lean on and
+in resource family: one operation applied across several resources is one
+pattern's worth of coverage, not a run's. Among common patterns (principle 1),
+prefer the fragile paths, picked by each pattern's hypothesis (below) rather
+than in turn: replacement, rollback, import, cross-resource references, custom
+resources, delete ordering, switching between mutually exclusive properties.
+A pattern that only updates scalar properties of resources the integ tests
+already cover rarely finds anything. Resources with an SDK provider stay in
+scope through the fragile paths above; common resources with no SDK provider
+(they go through Cloud Control) get a share of the run too. In both, favor
+steps where CloudFormation would behave differently.
 
 **A pattern is a user scenario, not one command over some resources.** It is a
 set of resources plus a sequence of two or more cdkd operations a user would
