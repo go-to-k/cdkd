@@ -788,7 +788,8 @@ export async function doDeployWithPrefetch(
     } catch {
       // Best-effort: never in the way of the save it serves.
     }
-    await engine.observedCapture.drainObservedCaptures(newState.resources);
+    // go-to-k/cdkd#8255: the loaded records, for what an update's re-read keeps.
+    await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources);
     // go-to-k/cdkd#6343: a member a sibling stopped writing leaves the baseline.
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,

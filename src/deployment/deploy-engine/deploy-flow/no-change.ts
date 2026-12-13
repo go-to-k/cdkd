@@ -133,7 +133,10 @@ export async function deployWithoutChanges(
     // and the save, and a secret a released outputs-pass part records
     // during it must be visible to the save-time check below.
     const observedRefresh =
-      (await engine.observedCapture.drainObservedCaptures(currentState.resources)) > 0;
+      (await engine.observedCapture.drainObservedCaptures(
+        currentState.resources,
+        currentState.resources
+      )) > 0;
 
     // Without `--strict-getatt`, resolveOutputs stores `undefined` for any
     // output it could not resolve (warned about there when the resolver

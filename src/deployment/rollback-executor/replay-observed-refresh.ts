@@ -1,5 +1,10 @@
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
 import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
+import {
+  isReplacedByRevert,
+  stampUndeclaredWrittenKeys,
+  undeclaredWrittenKeysOf,
+} from '../../provisioning/undeclared-unset-recapture.js';
 import type { ResourceState } from '../../types/state.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -85,12 +90,12 @@ export interface ObservedBaselineRefresh {
  * `cdkd deploy --no-capture-observed-state` skips it, as it skips the deploy's
  * own capture (`capture: false`).
  *
- * Every case it cannot answer SAFELY keeps the record's existing baseline,
- * which is exactly the pre-#6526 behavior: at worst the drift entry this
- * exists to remove, never a disclosure and never a lost baseline. Dropping the
- * field instead would be wrong, since an absent `observedProperties` is
- * OVERLOADED (also a refused import baseline, which a deploy-start refresh
- * must not refill). Those cases:
+ * Every case it cannot answer SAFELY keeps the record's existing baseline
+ * (pre-#6526), never a disclosure; dropping it would be wrong, as an absent
+ * `observedProperties` is OVERLOADED (also a refused import baseline a
+ * deploy-start refresh must not refill). The exception is a replacing revert
+ * (#8255, `withoutReplacedBaseline`): that baseline is the old resource's,
+ * and the record is not refused, so the refresh reads the new one. Cases:
  *
  * - no baseline to refresh (unless `recreated`), or a refused one
  *   (`observedBaselineRefused`), which a re-create keeps refused too;
@@ -153,11 +158,22 @@ export async function withRefreshedObservedBaseline(
     );
   } catch (err) {
     refresh.logger.debug(
-      safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
+      safeMsg`Rollback: observedProperties refresh for ${refresh.mask(refresh.op.logicalId)} (${refresh.mask(refresh.op.resourceType)}) failed: ${asIsMessage(refresh.mask(describeAwsFailure(err).detail))}; ${refresh.recreated === true || isReplacedByRevert(record) ? 'the re-created record has no drift baseline until a deploy captures one' : 'the restored record keeps its previous drift baseline'}.`
     );
     return unread(record, refresh);
   }
   if (observed === undefined || observed === RESOURCE_NOT_FOUND) return unread(record, refresh);
+  // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
+  // unset and another writer set since is not compared (the deploy's
+  // post-update capture's rule). The earlier capture is the RESTORED record's,
+  // under its own physical id; a revert the provider answered with a
+  // replacement (any id, `markReplacedByRevert`) or a re-created record names
+  // nothing.
+  const writtenKeys = undeclaredWrittenKeysOf(
+    observed,
+    { ...record, provisionedBy: refresh.routedTo ?? record.provisionedBy },
+    refresh.recreated === true || isReplacedByRevert(record) ? undefined : refresh.restored
+  );
   const scrubbed = scrubResourceRecord(
     {
       properties: restored.properties,
@@ -183,22 +199,45 @@ export async function withRefreshedObservedBaseline(
   // re-created record's list was dropped with its stale baseline).
   const stamped = { ...refreshed };
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
+  stampUndeclaredWrittenKeys(stamped, writtenKeys);
   return stamped;
 }
 
 /**
- * go-to-k/cdkd#7602: `record` when no readback is taken. The kept baseline
- * does not show a key the reverted deploy set and AWS kept, so its position
- * is named all the same, for the next writer that reads the resource back.
+ * go-to-k/cdkd#7602: `record` when no readback is taken (a replacing revert's
+ * without the old baseline, #8255). A kept baseline does not show a key the
+ * reverted deploy set and AWS kept, so its position is named all the same.
  */
 function unread(record: ResourceState, refresh: ObservedBaselineRefresh): ResourceState {
   if (refresh.recreated === true) return record;
   return withOffTemplateEchoesMasked(
-    record,
+    withoutReplacedBaseline(record),
     {},
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
+}
+
+/**
+ * go-to-k/cdkd#8255: a revert the provider answered with a replacement
+ * (`markReplacedByRevert`) left a NEW resource behind the restored record, so
+ * the restored baseline and what was read with it describe the old one: an
+ * unread record drops them, as a re-created one does
+ * (`replay-reverse-replacement/finish.ts`), and the next deploy's start-up
+ * refresh reads the new resource. `record` itself otherwise.
+ */
+function withoutReplacedBaseline(record: ResourceState): ResourceState {
+  if (!isReplacedByRevert(record)) return record;
+  const {
+    observedProperties: _staleObserved,
+    observedMaskedLeaves: _staleMaskedLeaves,
+    noEchoValueMacs: _staleMacs,
+    ccReadModelOmittedKeys: _staleReadModelKeys,
+    ccUnsetKeysAtCapture: _staleUnsetKeys,
+    undeclaredWrittenKeys: _staleWrittenKeys,
+    ...rest
+  } = record;
+  return rest as ResourceState;
 }
 
 /**

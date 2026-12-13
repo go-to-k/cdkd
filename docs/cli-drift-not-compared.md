@@ -250,6 +250,17 @@ fills such keys in after the deploy. Examples are a cluster's
 `CapacityProviders` and the rules of a security group that are declared as
 separate resources.
 
+A later `cdkd deploy` that updates the resource in place, or a rollback that
+reverts it, reads such a key with the other writer's value. That key is still
+not compared while your template does not declare it, so removing the writer
+later (a CodeDeploy deployment group, a capacity provider, a `SubnetCidrBlock`)
+is not drift, and `cdkd drift --revert` does not write its value back.
+CloudFormation does not compare such keys either. A key that was left out of
+the first reading counts only when another resource type writes it onto this
+one; any other key that appears there (a default AWS applies because of the
+update itself) is compared from then on. A snapshot an older cdkd recorded with
+the writer's value is cleared by `cdkd drift --accept` once the writer is gone.
+
 A key a read left out because it was not set follows a related
 but narrower rule ([cdkd drift](cli-drift.md#what-drift-compares)). A later
 value there is drift, except when it is empty, the schema's own default, made

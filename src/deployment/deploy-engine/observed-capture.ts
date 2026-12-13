@@ -6,6 +6,10 @@ import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
 } from '../../provisioning/cc-unset-at-capture.js';
+import {
+  stampUndeclaredWrittenKeys,
+  undeclaredWrittenKeysOf,
+} from '../../provisioning/undeclared-unset-recapture.js';
 export { ownWriteSentOf } from './own-write-omissions.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import type { Logger } from '../../types/config.js';
@@ -228,18 +232,20 @@ export class ObservedCapture {
    * matching `ResourceState.observedProperties`. After this runs the
    * map is drained so a subsequent deploy starts fresh.
    *
-   * Called from `doDeploy` immediately before the final `saveState`.
-   * The rollback / failure paths intentionally do NOT call this — a
-   * failed deploy's partial state is already inconsistent, and waiting
-   * on potentially many in-flight reads would slow down the rollback
-   * itself.
+   * Called from `doDeploy` right before the final `saveState`, never on the
+   * rollback / failure paths (partial state; the reads would slow the rollback).
+   * `previous` (the loaded records) names the undeclared keys another writer set
+   * since an in-place update's earlier capture (`undeclaredWrittenKeysOf`, #8255).
    *
    * Returns how many baselines it installed, so the no-change path saves only
    * when one landed: a masked-baseline re-capture (issue #3595) that refuses
    * resolves to `undefined` on every deploy for a position that stays
    * uncertifiable, and must not rewrite an unchanged `state.json` each time.
    */
-  async drainObservedCaptures(stateResources: Record<string, ResourceState>): Promise<number> {
+  async drainObservedCaptures(
+    stateResources: Record<string, ResourceState>,
+    previous: Readonly<Record<string, ResourceState>>
+  ): Promise<number> {
     // State schema v12: the one-time provenance capture lands in the same save,
     // and counts toward it, so a no-change deploy persists what it captured.
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
@@ -274,37 +280,29 @@ export class ObservedCapture {
         // so a readback carrying today's plaintext converges on the same
         // answer rather than fabricating one.
         //
-        // A COPY, like the journal's `attemptedProperties` and the no-change
-        // re-check: the schema-upgrade auto-refresh hands `readCurrentState`
-        // the PREVIOUS generation's `properties`, so a provider returning it BY
-        // IDENTITY would put a same-generation mark on a previous-generation
-        // object, the fabrication this mark forbids. No provider does that
-        // today (PR 2753 review); the copy costs one spread.
+        // A COPY (PR 2753 review): the schema-upgrade auto-refresh hands
+        // `readCurrentState` the PREVIOUS generation's `properties`, which a
+        // provider returning it by identity would mark same-generation.
         //
-        // Pinned from outside by scrubbing the object the provider handed back
-        // as a record's `properties` AFTER the deploy: `scrubResourceRecord`
-        // states that bag's mark as the walk's same-generation claim
-        // (go-to-k/cdkd#5047), so the mark decides whether a sub-floor middle
-        // becomes the token.
+        // Pinned from outside: `scrubResourceRecord` states the mark as the
+        // walk's same-generation claim (go-to-k/cdkd#5047).
         // A masked-baseline re-capture (issue #3595) is installed UNMARKED: it
         // is the previous baseline with some masks replaced by the record's own
         // expressions, not a readback this pass took, so it must not claim the
         // generation. The persist choke point then re-scrubs it with the
         // readback rules, which add no mask to a bag holding no plaintext.
-        // NO TEST FENCES THIS, and the reason is structural: marked, the bag
-        // would take the fail-closed rules instead, and those only mask a
-        // string at a position they cannot pair that is neither a reference
-        // nor a literal the record spells. The re-capture's own precondition
-        // already refused any such baseline, so the two answers agree on every
-        // bag that reaches here.
+        // NO TEST FENCES THIS: marked, it would take the fail-closed rules,
+        // which mask only an unpairable string that is neither a reference nor
+        // a recorded literal, and the re-capture's precondition refused those.
+        // Only the very task the own write queued: any later capture supersedes it.
+        const mark = ownWrites.get(logicalId);
+        const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
+        const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
         target.observedProperties =
           recapturedFrom !== undefined ? observed : markSameGenerationBag({ ...observed });
         // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
         // read right after, lacked: the proof a read model omits a key; no
         // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
-        // Only the very task the own write queued: any later capture supersedes it.
-        const mark = ownWrites.get(logicalId);
-        const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         if (
           sent !== undefined &&
           recapturedFrom === undefined &&
@@ -316,6 +314,7 @@ export class ObservedCapture {
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
+          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(observed, target, prior));
         }
         // NOTHING CLEARS `observedBaselineRefused` HERE, and that is a finding
         // rather than an omission (issue #2944). An explicit `delete` was

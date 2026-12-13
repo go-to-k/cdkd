@@ -75,6 +75,9 @@ BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
 # failed-create-recovery/CdkdFailedCreateRecovery.tla (#8179).
 CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
 BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
+# sibling-recapture/CdkdSiblingRecapture.tla (#8255).
+CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
+BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
 
 module_for() {
   case "$1" in
@@ -90,6 +93,7 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
+    sibling-recapture) echo CdkdSiblingRecapture.tla ;;
     replacement-holder) echo CdkdReplacementHolder.tla ;;
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;

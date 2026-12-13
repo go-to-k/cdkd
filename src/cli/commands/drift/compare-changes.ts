@@ -38,6 +38,7 @@ import {
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import {
   formatOwnedPath,
   scalingOwnedDifferences,
@@ -122,21 +123,24 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // whose captured value was empty; CFn drift only compares
   // template-declared properties, so this restores parity for exactly
   // that class while keeping detection on undeclared keys captured with
-  // a real value (AWS-side defaults a console edit could change). A baseline
-  // RE-captured once the sibling has written (a later update of the parent)
-  // is not empty; the sibling-owned strip below covers that case for every
-  // pair in `provisioning/sibling-owned-members.ts` (go-to-k/cdkd#6610).
+  // a real value (AWS-side defaults a console edit could change). A later
+  // update of the parent re-reads such a key with whatever another writer set
+  // there; it stays uncompared (go-to-k/cdkd#8255, below). A DECLARED key's
+  // sibling-written members are stripped below for every pair in
+  // `provisioning/sibling-owned-members.ts` (go-to-k/cdkd#6610).
   // go-to-k/cdkd#6627: an IAM principal's undeclared grant keys are compared
   // on both baselines, so neither skip below applies to them.
   const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
   // go-to-k/cdkd#6651: keys no other writer fills (an AgentCore runtime's
   // `ResourceConfigurations`, ...) are compared even when captured empty.
+  // go-to-k/cdkd#8255: and keys a later in-place re-capture found set by
+  // another writer since (`provisioning/undeclared-unset-recapture.ts`).
+  const comparedEmpty = undeclaredEmptyComparedDriftKeys(resource.resourceType);
   const observedIgnorePaths = useObserved
-    ? undeclaredEmptyObservedKeys(
-        observedBaseline!,
-        resource.properties ?? {},
-        undeclaredEmptyComparedDriftKeys(resource.resourceType)
-      ).filter((key) => !grantKeys.includes(key))
+    ? [
+        ...undeclaredEmptyObservedKeys(observedBaseline!, resource.properties ?? {}, comparedEmpty),
+        ...undeclaredWrittenDriftKeys(resource).filter((key) => !comparedEmpty.includes(key)),
+      ].filter((key) => !grantKeys.includes(key))
     : [];
   // Issue #1515: AWS renders an IAM principal inside a resource policy as
   // either its ARN or its `AROA…` / `AIDA…` unique id, choosing on its own
