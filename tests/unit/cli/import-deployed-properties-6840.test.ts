@@ -259,6 +259,19 @@ describe('deployedPropertiesBlocker', () => {
   });
 });
 
+describe('deployedPropertiesBlocker: a mapping read through a condition (go-to-k/cdkd#8212)', () => {
+  it('refuses a condition whose definition is unchanged but reads a mapping defined differently', () => {
+    const conditions = { IsBig: { 'Fn::Equals': [{ 'Fn::FindInMap': ['M', 'a', 'b'] }, 'big'] } };
+    const synth = tpl({}, { Conditions: conditions, Mappings: { M: { a: { b: 'big' } } } });
+    const deployed = tpl({}, { Conditions: conditions, Mappings: { M: { a: { b: 'small' } } } });
+    const props = { P: { 'Fn::If': ['IsBig', 'x', 'y'] } };
+    expect(deployedPropertiesBlocker(props, props, synth, deployed)).toBe(
+      'they use mapping M, which the synthesized template defines differently'
+    );
+    expect(deployedPropertiesBlocker(props, props, synth, synth)).toBeUndefined();
+  });
+});
+
 describe('overlayDeployedProperties', () => {
   const role = (sub: unknown): TemplateResource => ({
     Type: 'AWS::IAM::Role',

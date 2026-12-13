@@ -831,6 +831,10 @@ export function deployedPropertiesBlocker(
     const inner = newNames();
     collectNames(deployedConditions[condition], inner);
     pending.push(...inner.conditions, ...inner.conditionKeys);
+    // A condition reading a mapping (`Fn::Equals` over `Fn::FindInMap`) makes
+    // the properties depend on that mapping too (go-to-k/cdkd#8212).
+    for (const mapping of inner.mappings) names.mappings.add(mapping);
+    if (inner.anyMapping) names.anyMapping = true;
   }
 
   const synthMappings = section(synthTemplate, 'Mappings');
