@@ -52,17 +52,16 @@ gh issue list --state all --label bug --search "bug-hunt in:body created:>=${SIN
 gh pr list --state all --search "bug-hunt in:body created:>=${SINCE}" --limit 100
 ```
 
-Then use the area hint, else 3-5 common-but-untested patterns. The cheap
-list (S3 / SSM / IAM / Lambda / DynamoDB / SNS / SQS / Logs / Events / API
-GW) is a cost preference, not a menu. Without an area hint, each run
-differs from the previous one in resource families AND in the operation it
-leans on. An operation is any cdkd command or flag (`node dist/cli.js --help`
-and each command's `--help`), not only update and delete: `rollback`,
-`import`, `export`, `refactor`, `orphan`, `drift --revert`, `diff`, and so on;
-prefer a commonly used one that recent hunts have not leaned on. Update and
-destroy are still tested every run (principle 2). Among common patterns (principle 1),
-prefer the fragile paths: replacement, rollback, cross-resource references,
-custom resources, delete ordering.
+Then use the area hint, else 3-5 common-but-untested patterns, from any
+resource type. Without an area hint, each run differs from the previous one in
+resource families AND in the operation it leans on. An operation is any cdkd
+command or flag (`node dist/cli.js --help` and each command's `--help`), not
+only update and delete: `rollback`, `import`, `export`, `refactor`, `orphan`,
+`drift --revert`, `diff`, and so on; prefer a commonly used one that recent
+hunts have not leaned on. Update and destroy are still tested every run
+(principle 2). Among common patterns (principle 1), prefer the fragile paths:
+replacement, rollback, cross-resource references, custom resources, delete
+ordering.
 
 ### 2. Scaffold a throwaway app
 
