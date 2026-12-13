@@ -161,8 +161,9 @@ describe('cdkd import persists no Fn::Split piece (go-to-k/cdkd#7844)', () => {
       registry,
       getLogger(),
       refusals instanceof ObservedBaselineRefusals ? refusals : new ObservedBaselineRefusals(),
-      new Set(['Param'])
-    , 'reconcile-with-aws');
+      new Set(['Param']),
+      'reconcile-with-aws'
+    );
     expect(runsIn(state.resources['Param'])).toEqual([]);
     expect(state.resources['Param']!.properties['Description']).toBe('plain description');
   });

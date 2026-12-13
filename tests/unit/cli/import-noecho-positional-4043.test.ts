@@ -128,8 +128,9 @@ async function importOf(
     registry,
     getLogger(),
     refusals instanceof ObservedBaselineRefusals ? refusals : new ObservedBaselineRefusals(),
-    new Set(['Param'])
-  , 'reconcile-with-aws');
+    new Set(['Param']),
+    'reconcile-with-aws'
+  );
   return state.resources['Param']!;
 }
 

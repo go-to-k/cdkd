@@ -126,8 +126,9 @@ async function run(args: {
     registry,
     getLogger(),
     refusedIds,
-    new Set(['Res'])
-  , 'reconcile-with-aws');
+    new Set(['Res']),
+    'reconcile-with-aws'
+  );
   return { refused: refusedIds.has('Res'), state };
 }
 
@@ -971,8 +972,9 @@ describe('a RE-IMPORT must not discharge an unverifiable-parameter refusal it ca
       registry,
       getLogger(),
       refusals,
-      new Set(['Res'])
-    , 'reconcile-with-aws');
+      new Set(['Res']),
+      'reconcile-with-aws'
+    );
     expectReasonOnlyWithMarker(state);
     return { state, reads };
   }
@@ -1279,8 +1281,9 @@ describe('a REFUSED record a selective import PRESERVES ends with NO baseline (i
       registry,
       getLogger(),
       new ObservedBaselineRefusals(),
-      new Set()
-    , 'reconcile-with-aws');
+      new Set(),
+      'reconcile-with-aws'
+    );
     expect(reads()).toBe(0);
     const record = state.resources['Res']!;
     // ABSENT, not `undefined`: the persisted JSON must not carry the key.
@@ -1371,8 +1374,9 @@ describe('a REFUSED record a selective import PRESERVES ends with NO baseline (i
       registry,
       getLogger(),
       new ObservedBaselineRefusals(),
-      new Set()
-    , 'reconcile-with-aws');
+      new Set(),
+      'reconcile-with-aws'
+    );
     expect(state.resources['Res']!.observedProperties).toEqual(baseline);
     expect(Object.hasOwn(state.resources['Res']!, 'observedBaselineRefused')).toBe(false);
   });
@@ -1402,8 +1406,9 @@ describe('the imported-resource baseline capture on a resource AWS reports gone 
       registry,
       getLogger(),
       new ObservedBaselineRefusals(),
-      new Set(['Res'])
-    , 'reconcile-with-aws');
+      new Set(['Res']),
+      'reconcile-with-aws'
+    );
     expect(Object.hasOwn(state.resources['Res']!, 'observedProperties')).toBe(false);
   });
 });

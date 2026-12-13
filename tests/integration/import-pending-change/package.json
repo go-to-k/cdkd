@@ -1,0 +1,19 @@
+{
+  "name": "cdkd-integ-import-pending-change",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-AWS test: a plain cdkd import of a resource AWS holds differently from the template records AWS's value, so cdkd diff shows the change and cdkd deploy applies it (issue #8212)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

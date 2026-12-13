@@ -22,8 +22,27 @@ To start an import, see [Import Existing Resources](import.md).
 `cdkd diff MyStack` shows two kinds of rows after an import:
 
 - A property that differs between AWS and your template shows as a change.
-  The next `cdkd deploy` applies it.
+  The next `cdkd deploy` applies it. cdkd compares each imported resource with
+  AWS, records AWS's value for each property that differs, and prints an info
+  line naming the resources and properties.
 - A resource you did not import shows as `to create`.
+
+cdkd keeps the template's value, and warns naming the resource and the
+property, where applying AWS's value is unsafe or impossible:
+
+- The property holds a secret, a dynamic reference or a `NoEcho` value.
+- The property is create-only, so applying the template's value would replace
+  the resource.
+- The resource could not be compared, because cdkd cannot read it back.
+
+The diff does not show those differences and the next deploy does not apply
+them. Change the template or the resource so they match. Tags AWS holds that
+your template does not declare are not a difference: the deploy adds or
+corrects your template's tags and leaves other tags alone.
+
+A `--migrate-from-cloudformation` import records the properties
+CloudFormation last deployed instead, so the diff shows the changes you made to
+your code since then.
 
 Read the diff before you deploy. An import changes nothing in AWS, but the
 first deploy after it does.

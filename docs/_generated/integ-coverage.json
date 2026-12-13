@@ -12116,6 +12116,7 @@
         "iam-role-policies-drift-clean",
         "import-migrate-custom-resource-stackid",
         "import-migrate-removed-resource",
+        "import-pending-change",
         "import-retain-destroy",
         "intrinsics-torture",
         "iot-topic-rule-role",
@@ -12407,6 +12408,10 @@
           "literal"
         ],
         "import-migrate-removed-resource": [
+          "l2",
+          "literal"
+        ],
+        "import-pending-change": [
           "l2",
           "literal"
         ],

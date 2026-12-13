@@ -208,8 +208,9 @@ async function importCapture(
     registry as never,
     silentLogger(),
     new ObservedBaselineRefusals(new Set<string>()),
-    new Set(['Db'])
-  , 'reconcile-with-aws');
+    new Set(['Db']),
+    'reconcile-with-aws'
+  );
   return state.resources['Db']!;
 }
 
