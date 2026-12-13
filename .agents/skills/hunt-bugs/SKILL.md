@@ -90,6 +90,20 @@ stack per pattern, named `CdkdBughunt${RUN}<Resource><Scenario>`
 each to its own log. Where cheap, add a **functional** check (put an S3
 object, confirm the notification fired): a clean summary proves nothing.
 
+**Secrets, where the pattern takes one.** When a resource takes a secret in
+real use (a database or user password, an API key or token, a connection's
+credentials, a container's environment), pass it the way users do: a
+`{{resolve:secretsmanager:...}}` / `{{resolve:ssm-secure:...}}` reference or a
+`NoEcho` parameter, with a distinctive plaintext. Then grep for that plaintext
+in every output this run produces (deploy, diff, drift, events, `--verbose`,
+error messages) and in each stack's `state.json`, older versions included.
+Past leaks came through `--verbose` logs, nested stacks, a secret-derived name
+inside an ARN or physical id, rollback, and diff / drift output;
+`gh issue list --state closed --search "secret in:title"` shows their shapes.
+A hit is a finding unless the secrets docs (`docs/state-management-secrets.md`,
+`docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) say that value is
+stored or shown in the clear.
+
 ### 4. Test an UPDATE
 
 For at least one stack, `cdkd diff` then redeploy a changed property; verify
