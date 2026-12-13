@@ -13,7 +13,7 @@ auto-mode classifier can refuse the PARENT's calls too: any refused call goes
 to `AskUserQuestion`, never a reworded retry (#4059); only
 `/run-integ` step 9's one retry (marker set or ledger push) is exempt.
 Ship from a SECOND sibling on the PR's branch while that tree holds a follow-up
-or another PR's (gates read the CWD, #8230)
+or another PR's branch (gates read the CWD, #8230)
 (`git -C <MAIN_CHECKOUT> worktree add .claude/worktrees/<name> <branch>`,
 then `mise trust` in it: untrusted, markgate lists no scope and `tla-sync-gate`
 refuses, #8149), running BOTH the integ and the merge there. No fix brief goes to a lane whose
