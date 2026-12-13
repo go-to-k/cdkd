@@ -911,9 +911,25 @@ export interface RefusedAttributes {
   readonly attributes: readonly string[];
 }
 
+/**
+ * go-to-k/cdkd#8241: a read-only member of an SDK-backed type's
+ * `primaryIdentifier` that no provider records and no resolver arm builds, so
+ * `guardedPhysicalIdFallback` keeps serving the PHYSICAL ID for it (the #6280
+ * identifier rule). Right only where the physical id IS that member: never for
+ * a multi-member identifier, whose physical id cannot be one member alone.
+ * `tests/unit/deployment/getatt-served-identifier-population-8241.test.ts`
+ * holds the list to a shrink-only baseline.
+ */
+export interface ServedIdentifierAttribute {
+  readonly resourceType: string;
+  readonly attribute: string;
+  readonly primaryIdentifier: readonly string[];
+}
+
 export interface SdkAttrCoverageReport {
   readonly schemaVersion: 1;
   readonly refusedAttributes: readonly RefusedAttributes[];
+  readonly servedIdentifierAttributes: readonly ServedIdentifierAttribute[];
   readonly summary: {
     readonly classifiedCount: number;
     readonly covered: number;
@@ -923,6 +939,8 @@ export interface SdkAttrCoverageReport {
     readonly knownGap: number;
     /** Read-only attributes the resolver refuses (`refusedAttributes`), summed. */
     readonly refused: number;
+    /** Identifier members the fallback serves as the physical id (`servedIdentifierAttributes`). */
+    readonly servedIdentifiers: number;
   };
   readonly types: readonly TypeClassification[];
 }
@@ -939,7 +957,8 @@ export function buildReport(
   cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
   constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
   allowList: ReadonlyMap<string, AllowListEntry> = SDK_ATTR_ALLOW_LIST,
-  refusedAttributes: readonly RefusedAttributes[] = []
+  refusedAttributes: readonly RefusedAttributes[] = [],
+  servedIdentifierAttributes: readonly ServedIdentifierAttribute[] = []
 ): SdkAttrCoverageReport {
   const types = fixtures
     .filter((f) => sdkBackedTypes.has(f.resourceType))
@@ -956,6 +975,7 @@ export function buildReport(
   return {
     schemaVersion: 1,
     refusedAttributes,
+    servedIdentifierAttributes,
     summary: {
       classifiedCount: types.length,
       covered: types.filter((t) => t.bucket === 'covered').length,
@@ -971,6 +991,7 @@ export function buildReport(
         0
       ),
       refused: refusedAttributes.reduce((n, r) => n + r.attributes.length, 0),
+      servedIdentifiers: servedIdentifierAttributes.length,
     },
     types,
   };
@@ -1050,30 +1071,26 @@ export function collectRefusedAttributes(
   cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
   constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
   excludedAttributes: ReadonlySet<string>,
-  flatObjectAttributes: ReadonlyMap<string, ReadonlySet<string>> = new Map()
+  flatObjectAttributes: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+  identifierNotPhysicalIdTypes: ReadonlySet<string> = new Set()
 ): RefusedAttributes[] {
   const out: RefusedAttributes[] = [];
   for (const f of fixtures) {
     if (!sdkBackedTypes.has(f.resourceType)) continue;
-    const cached = cachedKeysByType.get(f.resourceType) ?? new Set<string>();
-    const constructed = constructAttributes.get(f.resourceType) ?? new Set<string>();
-    const attributes = f.readOnlyProperties
-      .filter((p) => !p.includes('/') && !p.includes('.'))
-      .filter((p) => !cached.has(p))
-      .filter((p) => !constructed.has(p))
+    const attributes = unansweredReadOnly(
+      f,
+      cachedKeysByType,
+      constructAttributes,
+      excludedAttributes,
+      flatObjectAttributes
+    )
+      // The runtime keeps serving a member of the type's identifier (not for a
+      // type in `IDENTIFIER_NOT_PHYSICAL_ID_TYPES`, whose physical id is not
+      // its identifier) and its own ARN.
       .filter(
         (p) =>
-          !(
-            flatObjectAttributes.get(f.resourceType)?.has(p) === true &&
-            [...cached].some((k) => k.startsWith(`${p}.`))
-          )
-      )
-      .filter((p) => !excludedAttributes.has(`${f.resourceType}.${p}`))
-      // The runtime keeps serving a member of the type's identifier (not
-      // CodeCommit's, whose physical id is the name) and its own ARN.
-      .filter(
-        (p) =>
-          f.resourceType === 'AWS::CodeCommit::Repository' || !(f.primaryIdentifier ?? []).includes(p)
+          identifierNotPhysicalIdTypes.has(f.resourceType) ||
+          !(f.primaryIdentifier ?? []).includes(p)
       )
       .filter((p) => {
         const typeName = (f.resourceType.split('::').pop() ?? '').toLowerCase();
@@ -1086,9 +1103,104 @@ export function collectRefusedAttributes(
   return out.sort((a, b) => a.resourceType.localeCompare(b.resourceType));
 }
 
+/**
+ * The top-level read-only attributes of `f` that reach the physical-id
+ * fallback: not a key the provider stores, not a `constructAttribute` arm of
+ * the type, not an object assembled from stored members, not in
+ * `excludedAttributes` (`PHYSICAL_ID_ATTRIBUTES`, `CFN_REJECTED_GETATT_ATTRIBUTES`).
+ */
+function unansweredReadOnly(
+  f: SchemaFixture,
+  cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
+  constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
+  excludedAttributes: ReadonlySet<string>,
+  flatObjectAttributes: ReadonlyMap<string, ReadonlySet<string>>
+): string[] {
+  const cached = cachedKeysByType.get(f.resourceType) ?? new Set<string>();
+  const constructed = constructAttributes.get(f.resourceType) ?? new Set<string>();
+  return f.readOnlyProperties
+    .filter((p) => !p.includes('/') && !p.includes('.'))
+    .filter((p) => !cached.has(p))
+    .filter((p) => !constructed.has(p))
+    .filter(
+      (p) =>
+        !(
+          flatObjectAttributes.get(f.resourceType)?.has(p) === true &&
+          [...cached].some((k) => k.startsWith(`${p}.`))
+        )
+    )
+    .filter((p) => !excludedAttributes.has(`${f.resourceType}.${p}`));
+}
+
+/**
+ * go-to-k/cdkd#8241: every {@link ServedIdentifierAttribute} — the identifier
+ * members {@link collectRefusedAttributes} leaves out because the runtime
+ * serves the physical id for them.
+ */
+export function collectServedIdentifierAttributes(
+  fixtures: readonly SchemaFixture[],
+  sdkBackedTypes: ReadonlySet<string>,
+  cachedKeysByType: ReadonlyMap<string, ReadonlySet<string>>,
+  constructAttributes: ReadonlyMap<string, ReadonlySet<string>>,
+  excludedAttributes: ReadonlySet<string>,
+  flatObjectAttributes: ReadonlyMap<string, ReadonlySet<string>>,
+  identifierNotPhysicalIdTypes: ReadonlySet<string>
+): ServedIdentifierAttribute[] {
+  const out: ServedIdentifierAttribute[] = [];
+  for (const f of fixtures) {
+    if (!sdkBackedTypes.has(f.resourceType)) continue;
+    if (identifierNotPhysicalIdTypes.has(f.resourceType)) continue;
+    const primaryIdentifier = f.primaryIdentifier ?? [];
+    for (const attribute of unansweredReadOnly(
+      f,
+      cachedKeysByType,
+      constructAttributes,
+      excludedAttributes,
+      flatObjectAttributes
+    )) {
+      if (primaryIdentifier.includes(attribute)) {
+        out.push({ resourceType: f.resourceType, attribute, primaryIdentifier });
+      }
+    }
+  }
+  return out.sort(
+    (a, b) => a.resourceType.localeCompare(b.resourceType) || a.attribute.localeCompare(b.attribute)
+  );
+}
+
 /** The `--check` gate: the types the critic hard-fails on. */
 export function findGaps(report: SdkAttrCoverageReport): readonly TypeClassification[] {
   return report.types.filter((t) => t.bucket === 'gap');
+}
+
+/** go-to-k/cdkd#8241: the shrink-only list of served identifiers no one has measured. */
+export const SERVED_IDENTIFIER_BASELINE = 'scripts/getatt-served-identifier-unmeasured-baseline.txt';
+
+/** The `<type>.<attribute>` lines of {@link SERVED_IDENTIFIER_BASELINE}. */
+export function parseServedIdentifierBaseline(text: string): Set<string> {
+  return new Set(
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('#'))
+  );
+}
+
+/**
+ * go-to-k/cdkd#8241: the served identifier attributes that block `--check`:
+ * one member of a MULTI-member identifier (cdkd's physical id cannot be one
+ * member alone), and a single-member one the baseline does not list (a schema
+ * refresh or a provider change added it, and no one has measured it).
+ */
+export function findServedIdentifierGaps(
+  report: SdkAttrCoverageReport,
+  baseline: ReadonlySet<string>
+): readonly string[] {
+  return report.servedIdentifierAttributes
+    .filter(
+      (s) => s.primaryIdentifier.length > 1 || !baseline.has(`${s.resourceType}.${s.attribute}`)
+    )
+    .map((s) => `${s.resourceType}.${s.attribute} (identifier: ${s.primaryIdentifier.join(', ')})`);
 }
 
 // Exported for its own test: the "Latent gaps" section only renders when the
@@ -1145,6 +1257,26 @@ export function renderMarkdown(report: SdkAttrCoverageReport): string {
     lines.push('| --- | --- |');
     for (const r of report.refusedAttributes) {
       lines.push(`| \`${r.resourceType}\` | ${r.attributes.map((a) => `\`${a}\``).join(', ')} |`);
+    }
+    lines.push('');
+  }
+  lines.push('## Identifier attributes served as the physical id');
+  lines.push('');
+  lines.push(
+    `**${report.summary.servedIdentifiers}** read-only member(s) of an SDK-backed type's ` +
+      '`primaryIdentifier` that no provider records and no resolver arm builds: `Fn::GetAtt` of one ' +
+      'answers the physical id with a warning (go-to-k/cdkd#8241). Right only where the physical id IS ' +
+      'that member; a type whose physical id is not belongs in `IDENTIFIER_NOT_PHYSICAL_ID_TYPES`, and a ' +
+      'measured match in `PHYSICAL_ID_ATTRIBUTES` (`getatt-refusals.ts`).'
+  );
+  lines.push('');
+  if (report.servedIdentifierAttributes.length > 0) {
+    lines.push('| Resource type | Attribute | Primary identifier |');
+    lines.push('| --- | --- | --- |');
+    for (const r of report.servedIdentifierAttributes) {
+      lines.push(
+        `| \`${r.resourceType}\` | \`${r.attribute}\` | ${r.primaryIdentifier.map((m) => `\`${m}\``).join(', ')} |`
+      );
     }
     lines.push('');
   }
@@ -1240,15 +1372,30 @@ function loadReport(): SdkAttrCoverageReport {
     ...parseResolverAttributeSet(refusalsSource),
     ...parseResolverAttributeSet(refusalsSource, 'CFN_REJECTED_GETATT_ATTRIBUTES'),
   ]);
+  const flatObjectAttributes = parseFlatObjectAttributes(
+    readFileSync(join(RESOLVER_DIR, 'getatt/flat-object-attributes.ts'), 'utf8')
+  );
+  const identifierNotPhysicalIdTypes = parseResolverAttributeSet(
+    refusalsSource,
+    'IDENTIFIER_NOT_PHYSICAL_ID_TYPES'
+  );
   const refused = collectRefusedAttributes(
     fixtures,
     sdkBackedTypes,
     cachedKeysByType,
     constructAttributes,
     excludedAttributes,
-    parseFlatObjectAttributes(
-      readFileSync(join(RESOLVER_DIR, 'getatt/flat-object-attributes.ts'), 'utf8')
-    )
+    flatObjectAttributes,
+    identifierNotPhysicalIdTypes
+  );
+  const servedIdentifiers = collectServedIdentifierAttributes(
+    fixtures,
+    sdkBackedTypes,
+    cachedKeysByType,
+    constructAttributes,
+    excludedAttributes,
+    flatObjectAttributes,
+    identifierNotPhysicalIdTypes
   );
   return buildReport(
     fixtures,
@@ -1256,7 +1403,8 @@ function loadReport(): SdkAttrCoverageReport {
     cachedKeysByType,
     constructAttributes,
     SDK_ATTR_ALLOW_LIST,
-    refused
+    refused,
+    servedIdentifiers
   );
 }
 
@@ -1275,6 +1423,23 @@ function main(): void {
           `back to a wrong value with a warning (\`ARN\` / \`URL\`, #6238).\n${GAP_REMEDY}\n\n`
       );
       for (const t of gaps) process.stderr.write(`  ${t.resourceType}: ${t.gaps.join(', ')}\n`);
+      process.exit(1);
+    }
+    const servedGaps = findServedIdentifierGaps(
+      report,
+      parseServedIdentifierBaseline(readFileSync(resolve(repoRoot, SERVED_IDENTIFIER_BASELINE), 'utf8'))
+    );
+    if (servedGaps.length > 0) {
+      process.stderr.write(
+        'sdk-attr-coverage: FAIL — Fn::GetAtt serves the physical id for these primaryIdentifier\n' +
+          'attributes, which no provider records and no resolver arm builds (go-to-k/cdkd#8241).\n' +
+          "A multi-member identifier's physical id is never one member's value; a new single-member\n" +
+          'one is unmeasured. Record the value in the provider, add a resolver arm, or measure it\n' +
+          'against CloudFormation and add it to PHYSICAL_ID_ATTRIBUTES / CFN_REJECTED_GETATT_ATTRIBUTES\n' +
+          '/ IDENTIFIER_NOT_PHYSICAL_ID_TYPES in src/deployment/intrinsic-resolver/getatt-refusals.ts.\n' +
+          `Never add a line to ${SERVED_IDENTIFIER_BASELINE}.\n\n`
+      );
+      for (const g of servedGaps) process.stderr.write(`  ${g}\n`);
       process.exit(1);
     }
     process.stderr.write(

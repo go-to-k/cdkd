@@ -1,10 +1,12 @@
 /**
  * go-to-k/cdkd#7514 (recurrence of #5875) -- the class closure: every
  * registry type whose committed write-only snapshot holds a path named like a
- * delete option has a verdict in `WRITE_ONLY_DELETE_PARAMETERS`, so a third
- * dropped delete parameter cannot land unnoticed when the snapshot is
- * regenerated with a new type or property.
+ * delete option, or whose `@aws-cdk/aws-service-spec` documentation mentions a
+ * delete or removal (go-to-k/cdkd#8241), has a verdict in
+ * `WRITE_ONLY_DELETE_PARAMETERS`, so a third dropped delete parameter cannot
+ * land unnoticed when the snapshot or the spec gains a type or property.
  */
+import { createRequire } from 'node:module';
 import { describe, it, expect } from 'vite-plus/test';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
@@ -20,11 +22,81 @@ import {
 const DELETE_OPTION_NAME =
   /Delet|Recursive|Force|Skip|Final|Retain|Retention|Bypass|Purge|Cascade|Remov|Terminat|Empty|Preserve|Destroy|Orphan|PendingWindow|Disassoc|Detach|Deregist|Revoke|Release|Unassign/;
 
+/**
+ * go-to-k/cdkd#8241: the property's own documentation in the spec, matched
+ * against the verbs a delete option is described with. Catches a delete
+ * parameter whose name says nothing (`AWS::FMS::Policy`-style flags), at the
+ * cost of a `not-on-delete` row for each create / update property whose text
+ * mentions deleting something.
+ */
+const DELETE_OPTION_DOC = /\b(?:delet|remov|terminat|destroy|deprovision|disassociat|detach|decommission)/i;
+
+interface SpecProperty {
+  readonly documentation?: string;
+  readonly type: SpecType;
+}
+type SpecType =
+  | { readonly type: 'array' | 'map'; readonly element: SpecType }
+  | { readonly type: 'union'; readonly types: readonly SpecType[] }
+  | { readonly type: 'ref'; readonly reference: { readonly $ref: string } }
+  | { readonly type: string };
+interface SpecDb {
+  all(kind: 'resource'): ReadonlyArray<{
+    readonly cloudFormationType: string;
+    readonly properties: Record<string, SpecProperty>;
+  }>;
+  get(kind: 'typeDefinition', id: string): { readonly properties: Record<string, SpecProperty> };
+}
+
+const SPEC: SpecDb = (
+  createRequire(import.meta.url)('@aws-cdk/aws-service-spec') as {
+    loadAwsServiceSpecSync: () => SpecDb;
+  }
+).loadAwsServiceSpecSync();
+const SPEC_PROPERTIES = new Map(SPEC.all('resource').map((r) => [r.cloudFormationType, r.properties]));
+
+/** The struct members a property's type leads to (through arrays, maps and unions). */
+function membersOf(type: SpecType): Record<string, SpecProperty> | undefined {
+  if ('element' in type) return membersOf(type.element);
+  if ('types' in type) {
+    for (const member of type.types) {
+      const found = membersOf(member);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if ('reference' in type) return SPEC.get('typeDefinition', type.reference.$ref).properties;
+  return undefined;
+}
+
+/**
+ * The spec documentation of a write-only path (`*` is an array or map item),
+ * or `undefined` where the spec lacks the type or a segment: such a path has
+ * only the name signal.
+ */
+function documentationOf(type: string, path: readonly string[]): string | undefined {
+  let members = SPEC_PROPERTIES.get(type);
+  let doc: string | undefined;
+  for (const segment of path) {
+    if (segment === '*') continue;
+    const property = members?.[segment];
+    if (property === undefined) return undefined;
+    doc = property.documentation;
+    members = membersOf(property.type);
+  }
+  return doc;
+}
+
 function candidates(): Set<string> {
   const out = new Set<string>();
   for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
     for (const path of paths) {
-      if (DELETE_OPTION_NAME.test(path[path.length - 1]!)) out.add(`${type} ${path.join('/')}`);
+      if (
+        DELETE_OPTION_NAME.test(path[path.length - 1]!) ||
+        DELETE_OPTION_DOC.test(documentationOf(type, path) ?? '')
+      ) {
+        out.add(`${type} ${path.join('/')}`);
+      }
     }
   }
   return out;
@@ -40,6 +112,8 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
     expect(found.size).toBeGreaterThanOrEqual(50);
     expect(found).toContain('AWS::Athena::WorkGroup RecursiveDeleteOption');
     expect(found).toContain('AWS::AppConfig::Environment DeletionProtectionCheck');
+    // One the documentation signal alone reaches (#8241).
+    expect(found).toContain('AWS::PaymentCryptography::Key ReplicationRegions');
   });
 
   it('every candidate has a row', () => {
@@ -153,6 +227,11 @@ describe('write-only delete parameters: one verdict per candidate (#7514)', () =
     'AWS::ImageBuilder::Image DeletionSettings': {
       declared: [{ DeletionSettings: { ExecutionRole: 'arn:aws:iam::1:role/r' } }],
       undeclared: [{ DeletionSettings: {} }],
+    },
+    // #8241: reached by the documentation signal alone.
+    'AWS::FSx::Volume OpenZFSConfiguration/Options': {
+      declared: [{ OpenZFSConfiguration: { Options: ['DELETE_CHILD_VOLUMES_AND_SNAPSHOTS'] } }],
+      undeclared: [{ OpenZFSConfiguration: { Options: [] } }, { OpenZFSConfiguration: {} }],
     },
     // The period rides the name's delete and means nothing without it.
     'AWS::RedshiftServerless::Namespace FinalSnapshotRetentionPeriod': {

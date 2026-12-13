@@ -89,6 +89,11 @@ vi.mock('@aws-sdk/client-network-firewall', () => ({
   DeleteFirewallCommand: fakeCommand('DeleteFirewallCommand'),
   DescribeFirewallCommand: fakeCommand('DescribeFirewallCommand'),
 }));
+vi.mock('@aws-sdk/client-fsx', () => ({
+  FSxClient: fakeClient('fsx'),
+  DeleteVolumeCommand: fakeCommand('DeleteVolumeCommand'),
+  DescribeVolumesCommand: fakeCommand('DescribeVolumesCommand'),
+}));
 vi.mock('@aws-sdk/client-bedrock-agent', () => ({
   BedrockAgentClient: fakeClient('bedrock-agent'),
   DeleteAgentCommand: fakeCommand('DeleteAgentCommand'),
@@ -267,6 +272,28 @@ const CASES: Case[] = [
     expectedInput: {
       FirewallArn: 'arn:aws:network-firewall:us-east-1:123456789012:firewall/fw1',
       DeleteAssociatedNatGateways: false,
+    },
+  },
+  // go-to-k/cdkd#8241: found by the documentation signal of the write-only walk.
+  {
+    type: 'AWS::FSx::Volume',
+    service: 'fsx',
+    physicalId: 'fsvol-0123456789abcdef0',
+    deleteCmd: 'DeleteVolumeCommand',
+    readCmd: 'DescribeVolumesCommand',
+    gone: notFound('VolumeNotFound'),
+    declared: [
+      { VolumeType: 'OPENZFS', OpenZFSConfiguration: { Options: ['DELETE_CHILD_VOLUMES_AND_SNAPSHOTS'] } },
+    ],
+    undeclared: [
+      {},
+      { VolumeType: 'OPENZFS', OpenZFSConfiguration: {} },
+      { VolumeType: 'OPENZFS', OpenZFSConfiguration: { Options: [] } },
+      { VolumeType: 'ONTAP', OntapConfiguration: { SizeInMegabytes: '1024' } },
+    ],
+    expectedInput: {
+      VolumeId: 'fsvol-0123456789abcdef0',
+      OpenZFSConfiguration: { Options: ['DELETE_CHILD_VOLUMES_AND_SNAPSHOTS'] },
     },
   },
 ];
