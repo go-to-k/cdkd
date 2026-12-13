@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  ALL_OTHERS,
   BY_DESIGN,
   COMBINED_REMOVALS,
   MAX_COMBINED_UNMEASURED,
@@ -12,6 +13,7 @@ import {
   staleCombinedRemovals,
   unpinnedCombinedRemovals,
 } from './sdk-wire-combined-removals.js';
+import { combinedPartners } from './sdk-wire-harness.js';
 
 // go-to-k/cdkd#7683: the combined-removal discriminator and its ledger.
 
@@ -131,6 +133,185 @@ describe('skippedResetUnits', () => {
       })
     ).toEqual(['DeleteFooCommand ["Id"] "x"']);
   });
+
+  it('flags a reset both solo removals send that the combined removal drops', () => {
+    // A method setting rebuilt (remove, then re-put) when either field is
+    // dropped alone, and not at all when both are.
+    const rebuild = call('UpdateStageCommand', {
+      patchOperations: [{ op: 'remove', path: '/p/GET' }],
+    });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [rebuild],
+        soloKept: [],
+        soloVaried: [rebuild],
+        combinedRemoved: [],
+        combinedKept: [rebuild],
+      })
+    ).toEqual([
+      'UpdateStageCommand ["patchOperations","*","op"] "remove"',
+      'UpdateStageCommand ["patchOperations","*","path"] "/p/GET"',
+    ]);
+  });
+
+  // go-to-k/cdkd#8241: what the single-removal verdicts already account for.
+  const modify = (fields: Record<string, unknown>): string =>
+    call('ModifyInstanceMetadataOptionsCommand', { InstanceId: 'i-1', ...fields });
+
+  it("flags B's member missing from a request A's removal still sends", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [modify({ HttpEndpoint: 'enabled' })],
+        soloKept: [],
+        soloVaried: [modify({ HttpEndpoint: 'enabled' })],
+        combinedRemoved: [modify({ HttpTokens: 'optional' })],
+        combinedKept: [modify({ HttpTokens: 'optional' })],
+      })
+    ).toEqual(['ModifyInstanceMetadataOptionsCommand ["HttpEndpoint"] "enabled"']);
+  });
+
+  const put = (policy: string): string =>
+    call('PutFileSystemPolicyCommand', { FileSystemId: 'fs', Policy: policy, Bypass: true });
+  const deletePolicy = call('DeleteFileSystemPolicyCommand', { FileSystemId: 'fs' });
+
+  it("passes B as an option of A's call when A's removal makes no such call", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [put('P')],
+        soloKept: [],
+        soloVaried: [put('P2')],
+        combinedRemoved: [deletePolicy],
+        combinedKept: [deletePolicy],
+      })
+    ).toEqual([]);
+  });
+
+  it("flags B's own reset call of a command A's removal no longer sends (not A's request)", () => {
+    const scope = setAttr('FilterPolicyScope', 'MessageAttributes');
+    const unsubscribe = call('UnsubscribeCommand', { SubscriptionArn: SUB });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [scope],
+        soloKept: [],
+        soloVaried: [scope],
+        combinedRemoved: [unsubscribe],
+        combinedKept: [unsubscribe],
+      })
+    ).toEqual([
+      `SetSubscriptionAttributesCommand ["SubscriptionArn"] "${SUB}"`,
+      'SetSubscriptionAttributesCommand ["AttributeName"] "FilterPolicyScope"',
+      'SetSubscriptionAttributesCommand ["AttributeValue"] "MessageAttributes"',
+    ]);
+  });
+
+  it('passes one serialized document carrying A and B, re-sent with another value', () => {
+    const doc = (value: string): string =>
+      call('SetTopicAttributesCommand', { AttributeName: 'DataProtectionPolicy', AttributeValue: value });
+    expect(
+      skippedResetUnits({
+        soloRemoved: [doc('{"Version":"1","Statement":[]}')],
+        soloKept: [],
+        soloVaried: [doc('{"Version":"1","Statement":[]}')],
+        combinedRemoved: [doc('{"Statement":[]}')],
+        combinedKept: [],
+      })
+    ).toEqual([]);
+  });
+
+  const lifecycle = (filter: Record<string, unknown>): string =>
+    call('PutBucketLifecycleConfigurationCommand', { Rules: [{ Filter: filter }] });
+  const reshaped = {
+    soloRemoved: [lifecycle({ And: { ObjectSizeLessThan: 5000, ObjectSizeGreaterThan: 100 } })],
+    soloKept: [],
+    soloVaried: [lifecycle({ And: { ObjectSizeLessThan: 5000, ObjectSizeGreaterThan: 101 } })],
+    combinedRemoved: [lifecycle({ ObjectSizeLessThan: 5000 })],
+    combinedKept: [lifecycle({ ObjectSizeLessThan: 5000 })],
+  };
+
+  it('passes a member the combined template still declares, sent in another shape', () => {
+    // The template spells the size as a string, the wire as a number.
+    const combinedBag = { Rules: [{ ObjectSizeLessThan: '5000' }] };
+    expect(skippedResetUnits({ ...reshaped, combinedBag })).toEqual([]);
+  });
+
+  it('flags the same member when the combined template no longer declares that value', () => {
+    expect(skippedResetUnits({ ...reshaped, combinedBag: { Rules: [{}] } })).toEqual([
+      'PutBucketLifecycleConfigurationCommand ["Rules","*","Filter","And","ObjectSizeLessThan"] 5000',
+    ]);
+  });
+
+  const patch = (ops: Record<string, unknown>[]): string =>
+    call('UpdateStageCommand', { restApiId: 'a', patchOperations: ops });
+  const moved = { op: 'remove', path: '/p/GET' };
+  const metrics = { op: 'replace', path: '/p/*/metrics/enabled', value: 'true' };
+  const caching = (value: string) => ({ op: 'replace', path: '/p/*/caching/enabled', value });
+
+  it("passes A's own list entry re-asserted beside B's change", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [patch([moved, caching('true'), metrics])],
+        soloKept: [],
+        soloVaried: [patch([moved, caching('false'), metrics])],
+        combinedRemoved: [patch([moved, metrics])],
+        combinedKept: [],
+      })
+    ).toEqual([]);
+  });
+
+  it("flags a reset beside A's value at the request's root, outside any list entry", () => {
+    expect(
+      skippedResetUnits({
+        soloRemoved: [whole({ MemorySize: 256, Timeout: 30 })],
+        soloKept: [],
+        soloVaried: [whole({ MemorySize: 257, Timeout: 30 })],
+        combinedRemoved: [whole({})],
+        combinedKept: [whole({})],
+      })
+    ).toEqual(['UpdateFunctionConfigurationCommand ["Timeout"] 30']);
+  });
+});
+
+describe('combinedPartners', () => {
+  const bag = {
+    Enabled: true,
+    Name: 'n',
+    Config: { A: 1, B: 2, C: 3, Req: 4, Fixed: 5 },
+    Rules: [{ X: 1, Y: 2 }],
+  };
+  const partners = (b: (string | number)[], createOnly: string[] = []) =>
+    combinedPartners({ bag, createOnly: new Set(createOnly) }, b, new Set(['Name']), {
+      Config: ['Req'],
+    });
+
+  it("removes each sibling and each enclosing struct's member, then every sibling at once", () => {
+    expect(partners(['Config', 'B'], ['Config.Fixed'])).toEqual([
+      [['Config', 'A']],
+      [['Config', 'C']],
+      // Top level: never Config itself (it holds B), never the required Name.
+      [['Enabled']],
+      [['Rules']],
+      [
+        ['Config', 'A'],
+        ['Config', 'C'],
+      ],
+    ]);
+  });
+
+  it('skips a list level: its elements are not members', () => {
+    expect(partners(['Rules', 0, 'X'])).toEqual([
+      [['Rules', 0, 'Y']],
+      [['Enabled']],
+      [['Config']],
+    ]);
+  });
+
+  it('pairs a top-level B with the other optional top-levels, and all of them at once', () => {
+    expect(partners(['Enabled'])).toEqual([
+      [['Config']],
+      [['Rules']],
+      [['Config'], ['Rules']],
+    ]);
+  });
 });
 
 // Every resource type a wire suite probes, read from the case sources (the
@@ -165,13 +346,28 @@ const casedTypes = (): Set<string> => {
 
 describe('the combined-removal ledger', () => {
   it('keys each row `<A>+<B>` and cites an issue, a by-design reason or the legacy marker', () => {
-    expect(combinedRemovalKey('FilterPolicy', 'FilterPolicyScope')).toBe(
+    expect(combinedRemovalKey([['FilterPolicy']], ['FilterPolicyScope'])).toBe(
       'FilterPolicy+FilterPolicyScope'
     );
+    // A nested pair: each side a dotted path, list indices as `*`.
+    expect(combinedRemovalKey([['Rules', 0, 'A']], ['Rules', 0, 'B'])).toBe('Rules.*.A+Rules.*.B');
+    // An uncle: a member of a struct enclosing B's.
+    expect(combinedRemovalKey([['Enabled']], ['Config', 'B'])).toBe('Enabled+Config.B');
+    // Every other member of B's struct at once.
+    expect(
+      combinedRemovalKey(
+        [
+          ['Config', 'A'],
+          ['Config', 'C'],
+        ],
+        ['Config', 'B']
+      )
+    ).toBe(`Config.${ALL_OTHERS}+Config.B`);
+    expect(combinedRemovalKey([['A'], ['C']], ['B'])).toBe(`${ALL_OTHERS}+B`);
     for (const [type, rows] of Object.entries(COMBINED_REMOVALS)) {
       expect(type).toMatch(/^AWS::\w+::\w+$/);
       for (const [key, row] of Object.entries(rows)) {
-        expect(key, `${type} ${key}`).toMatch(/^\w+\+\w+$/);
+        expect(key, `${type} ${key}`).toMatch(/^[^\s+]+\+[^\s+]+$/);
         expect(row.evidence, `${type} ${key}`).toMatch(
           new RegExp(`^(#[1-9]\\d*|${UNMEASURED_COMBINED}|${BY_DESIGN}\\S.{20,})$`)
         );
@@ -183,7 +379,7 @@ describe('the combined-removal ledger', () => {
 
   it("accepts a row's pinned members only: another member skipped beside them fails", () => {
     const type = 'AWS::ApiGateway::RestApi';
-    const key = 'Name+FailOnWarnings';
+    const key = 'Body+FailOnWarnings';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
     expect(unpinnedCombinedRemovals(type, { [key]: [...pinned] })).toEqual({});
     const extra = 'PutRestApiCommand ["failOnWarnings"] false';
@@ -201,8 +397,8 @@ describe('the combined-removal ledger', () => {
   });
 
   it('reports a row nobody flags, and a pinned member nobody skips, as stale', () => {
-    const type = 'AWS::EFS::FileSystem';
-    const key = 'FileSystemPolicy+BypassPolicyLockoutSafetyCheck';
+    const type = 'AWS::S3::Bucket';
+    const key = 'LoggingConfiguration.TargetObjectKeyFormat+LoggingConfiguration.DestinationBucketName';
     const pinned = COMBINED_REMOVALS[type]![key]!.skips;
     const seen = (units: readonly string[], n: number) =>
       new Map([[key, new Map(units.map((u) => [u, n]))]]);

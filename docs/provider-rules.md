@@ -1786,10 +1786,14 @@ member that is also create-only.
 
 A reset must survive a SIBLING's removal in the same update too (#7677: SNS
 skipped the `FilterPolicyScope` reset whenever `FilterPolicy` was removed
-beside it). The harness removes each such property together with every
-other optional, updatable top-level property. It fails when the combined
-removal lacks a request member the solo removal sends, minus the other
-property's own values and what its removal sends anyway. The pairs it
+beside it). The harness removes each such member, top-level or nested,
+together with every other optional, updatable member of its struct and of
+each struct enclosing it, and with all other members of its struct at once.
+It fails when the combined removal lacks a request member the solo removal
+sends, minus the other member's own values, and lacks a reset either
+removal sends alone. A member riding a call the other removal never makes,
+the other member's own list entry, one JSON document carrying both, and a
+kept member re-shaped are derived, not flagged. The pairs it
 accepts are rows of `tests/unit/provisioning/sdk-wire-combined-removals.ts`,
 each pinning the members it skips, so a later change skipping another member
 fails. A row that skips the reset cites the issue or PR carrying the
