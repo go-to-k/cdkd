@@ -132,91 +132,14 @@ export function promoteInPlaceAttributeDependents(
       let matchedNoEcho = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue; // self-reference defense
-        // Arm 1: the referenced attribute names a property that changed.
-        const changedProps = changedPropsByUpstream.get(upstreamId);
-        if (changedProps && [...attrs].some((attr) => changedProps.has(attr))) {
-          matched = true;
-          break;
-        }
-        // Arm 2 (issue #985): the referenced attribute is a derived read-only
-        // attribute of the upstream's type that an in-place UPDATE side-effects
-        // (e.g. LaunchTemplate LatestVersionNumber) — regardless of WHICH
-        // property changed, since any in-place edit can bump it.
-        //
-        // `Object.hasOwn` on both tables: the type is template text, and a
-        // bare lookup of `constructor` answers with `Object`'s own function.
-        const upstreamType = inPlaceUpdateTypeByUpstream.get(upstreamId);
-        const derivedAttrs =
-          upstreamType !== undefined && Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTRS, upstreamType)
-            ? IN_PLACE_UPDATE_DERIVED_ATTRS[upstreamType]
-            : undefined;
-        if (derivedAttrs && [...attrs].some((attr) => derivedAttrs.has(attr))) {
-          matched = true;
-          break;
-        }
-        // Arm 2b (go-to-k/cdkd#6913): a derived attribute that moves only
-        // with a NAMED property (`IN_PLACE_UPDATE_ATTRS_MOVED_BY`).
         if (
-          upstreamType !== undefined &&
-          changedProps &&
-          [...attrs].some((attr) =>
-            attributeMovedByChangedProperty(
-              upstreamType,
-              attr,
-              changedProps,
-              (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes),
-              recordedAttributesOf?.(upstreamId)
-            )
+          readsMovingAttribute(
+            inPlaceUpdateTypeByUpstream.get(upstreamId),
+            attrs,
+            changedPropsByUpstream.get(upstreamId),
+            (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes),
+            () => recordedAttributesOf?.(upstreamId)
           )
-        ) {
-          matched = true;
-          break;
-        }
-        // Arm 3 (issue #3631): a derived attribute FAMILY, matched by prefix —
-        // a nested stack's `Outputs.<Key>`, which a child-only change moves.
-        // Always speculative: which outputs move is the child deploy's to
-        // decide. A reader of a `NoEcho` output (persisted `***`, issue #2274)
-        // is promoted too; the method doc says what the engine then does with
-        // it (go-to-k/cdkd#3662). A promoted reader also re-runs everything
-        // the engine does before its no-change skip, e.g. fetching its
-        // `{{resolve:...}}` references again.
-        const derivedPrefixes =
-          upstreamType !== undefined &&
-          Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, upstreamType)
-            ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[upstreamType]
-            : undefined;
-        if (
-          derivedPrefixes &&
-          [...attrs].some((attr) => derivedPrefixes.some((prefix) => attr.startsWith(prefix)))
-        ) {
-          matched = true;
-          break;
-        }
-        // Arm 4 (go-to-k/cdkd#3662): EVERY attribute of a custom resource. Its
-        // attributes are the handler's response `Data`, which an in-place
-        // update re-runs, and none of them is a template property, so arms 1-3
-        // never see one. Speculative like arm 3: the engine re-resolves the
-        // reader against what the handler returned and skips it when nothing
-        // moved, except for a `NoEcho` value, whose `***` compares equal to
-        // any other.
-        //
-        // The same holds for its `Ref` (go-to-k/cdkd#3722): the handler may
-        // answer an Update with a new `PhysicalResourceId`.
-        if (
-          upstreamType !== undefined &&
-          (upstreamType.startsWith('Custom::') ||
-            upstreamType === 'AWS::CloudFormation::CustomResource')
-        ) {
-          matched = true;
-          break;
-        }
-        // Arm 6 (go-to-k/cdkd#7285): a `Ref` whose value is a revision ARN an
-        // in-place update can move. Speculative like arm 4: the engine
-        // re-resolves the reader and skips it when the update minted none.
-        if (
-          upstreamType !== undefined &&
-          attrs.has(REF_READ) &&
-          refMovedByInPlaceUpdate(upstreamType)
         ) {
           matched = true;
           break;
@@ -289,6 +212,86 @@ export function promoteInPlaceAttributeDependents(
   return added;
 }
 
+/** Apply the same movement rules to a direct read and to a nested HA pair count. */
+function readsMovingAttribute(
+  upstreamType: string | undefined,
+  attrs: ReadonlySet<string>,
+  changedProps: ReadonlySet<string> | undefined,
+  valuesOf: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
+  attributesOf?: () => Readonly<Record<string, unknown>> | undefined
+): boolean {
+  // Arm 1: the referenced attribute names a property that changed.
+  if (changedProps && [...attrs].some((attr) => changedProps.has(attr))) {
+    return true;
+  }
+  // Arm 2 (issue #985): the referenced attribute is a derived read-only
+  // attribute of the upstream's type that an in-place UPDATE side-effects
+  // (e.g. LaunchTemplate LatestVersionNumber) — regardless of WHICH
+  // property changed, since any in-place edit can bump it.
+  //
+  // `Object.hasOwn` on both tables: the type is template text, and a
+  // bare lookup of `constructor` answers with `Object`'s own function.
+  const derivedAttrs =
+    upstreamType !== undefined && Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTRS, upstreamType)
+      ? IN_PLACE_UPDATE_DERIVED_ATTRS[upstreamType]
+      : undefined;
+  if (derivedAttrs && [...attrs].some((attr) => derivedAttrs.has(attr))) {
+    return true;
+  }
+  // Arm 2b (go-to-k/cdkd#6913): a derived attribute that moves only
+  // with a NAMED property (`IN_PLACE_UPDATE_ATTRS_MOVED_BY`).
+  if (
+    upstreamType !== undefined &&
+    changedProps &&
+    [...attrs].some((attr) =>
+      attributeMovedByChangedProperty(upstreamType, attr, changedProps, valuesOf, attributesOf?.())
+    )
+  ) {
+    return true;
+  }
+  // Arm 3 (issue #3631): a derived attribute FAMILY, matched by prefix —
+  // a nested stack's `Outputs.<Key>`, which a child-only change moves.
+  // Always speculative: which outputs move is the child deploy's to
+  // decide. A reader of a `NoEcho` output (persisted `***`, issue #2274)
+  // is promoted too; the method doc says what the engine then does with
+  // it (go-to-k/cdkd#3662). A promoted reader also re-runs everything
+  // the engine does before its no-change skip, e.g. fetching its
+  // `{{resolve:...}}` references again.
+  const derivedPrefixes =
+    upstreamType !== undefined && Object.hasOwn(IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES, upstreamType)
+      ? IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES[upstreamType]
+      : undefined;
+  if (
+    derivedPrefixes &&
+    [...attrs].some((attr) => derivedPrefixes.some((prefix) => attr.startsWith(prefix)))
+  ) {
+    return true;
+  }
+  // Arm 4 (go-to-k/cdkd#3662): EVERY attribute of a custom resource. Its
+  // attributes are the handler's response `Data`, which an in-place
+  // update re-runs, and none of them is a template property, so arms 1-3
+  // never see one. Speculative like arm 3: the engine re-resolves the
+  // reader against what the handler returned and skips it when nothing
+  // moved, except for a `NoEcho` value, whose `***` compares equal to
+  // any other.
+  //
+  // The same holds for its `Ref` (go-to-k/cdkd#3722): the handler may
+  // answer an Update with a new `PhysicalResourceId`.
+  if (
+    upstreamType !== undefined &&
+    (upstreamType.startsWith('Custom::') || upstreamType === 'AWS::CloudFormation::CustomResource')
+  ) {
+    return true;
+  }
+  // Arm 6 (go-to-k/cdkd#7285): a `Ref` whose value is a revision ARN an
+  // in-place update can move. Speculative like arm 4: the engine
+  // re-resolves the reader and skips it when the update minted none.
+  if (upstreamType !== undefined && attrs.has(REF_READ) && refMovedByInPlaceUpdate(upstreamType)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * The recorded and desired values of `prop` in an upstream UPDATE, for the
  * value tests of `IN_PLACE_UPDATE_ATTR_MOVE_TESTS`; `undefined` when the change
@@ -309,9 +312,20 @@ export function recordedAndDesiredOf(
     // A reference in another member (for example a maintenance window)
     // cannot move the addresses. A whole-object intrinsic can.
     const pairs = raw && typeof raw === 'object' && 'HAPairs' in raw ? raw.HAPairs : raw;
-    for (const id of extractGetAttRefs(pairs).keys()) {
+    for (const [id, attrs] of extractGetAttRefs(pairs)) {
       const source = changes.get(id);
-      if (source && source.changeType !== 'NO_CHANGE') {
+      if (!source || source.changeType === 'NO_CHANGE') continue;
+      const edits = source.propertyChanges ?? [];
+      if (
+        source.changeType !== 'UPDATE' ||
+        edits.some((edit) => edit.requiresReplacement) ||
+        readsMovingAttribute(
+          source.resourceType,
+          attrs,
+          new Set(edits.map((edit) => edit.path)),
+          (key) => edits.find((edit) => edit.path === key)
+        )
+      ) {
         return { oldValue: pc.oldValue, newValue: raw };
       }
     }

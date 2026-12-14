@@ -595,6 +595,18 @@ describe('findAffectedExports: what moves an exported value', () => {
     };
     plan.set('StableCount', change({ logicalId: 'StableCount', resourceType: 'Custom::Counter', changeType: 'NO_CHANGE' }));
     expect(await run(output, plan)).toEqual([]);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Value'] } },
+    };
+    for (const path of ['Description', 'Value']) {
+      plan.set('Count', change({
+        logicalId: 'Count',
+        resourceType: 'AWS::SSM::Parameter',
+        changeType: 'UPDATE',
+        propertyChanges: [{ path, oldValue: '1', newValue: '2', requiresReplacement: false }],
+      }));
+      expect(await run(output, plan), path).toEqual(path === 'Value' ? changed : []);
+    }
     expect(
       await run(output, edit({ HAPairs: 2 }, { HAPairs: '2', WeeklyMaintenanceStartTime: '1:01:00' }))
     ).toEqual([]);

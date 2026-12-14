@@ -25,11 +25,18 @@ it.each([
   { pairs: 'lookup', maintenance: true, scale: true, promoted: true },
   { pairs: 'lookup', maintenance: false, scale: true, promoted: true },
   { pairs: 'lookup', maintenance: true, scale: false, promoted: false },
+  { pairs: 'ssm', maintenance: true, scale: false, promoted: false },
+  { pairs: 'ssm', maintenance: true, scale: true, promoted: true },
 ])('rechecks ONTAP readers (pairs $pairs, maintenance $maintenance, scale $scale)', async ({ pairs, maintenance, scale, promoted }) => {
   const type = 'AWS::FSx::FileSystem';
   const attr = 'OntapInterclusterIpAddresses';
   const addresses = ['192.0.2.1', '192.0.2.2'];
   const reader = { Type: 'StringList', Value: addresses.join(',') };
+  const countType = pairs === 'ssm' ? 'AWS::SSM::Parameter' : 'Custom::Counter';
+  const count = (updated: boolean) =>
+    pairs === 'ssm'
+      ? { Type: 'String', Value: updated && scale ? '2' : '1', Description: updated ? 'new' : 'old' }
+      : { ServiceToken: 'example', Seed: updated && scale ? 'b' : 'a' };
   const filesystem = (HAPairs: unknown, WeeklyMaintenanceStartTime: string) => ({
     FileSystemType: 'ONTAP',
     StorageCapacity: 2048,
@@ -42,9 +49,9 @@ it.each([
     resources: {
       Count: {
         physicalId: 'counter',
-        resourceType: 'Custom::Counter',
-        properties: { ServiceToken: 'example', Seed: 'a' },
-        attributes: { Pairs: 1 },
+        resourceType: countType,
+        properties: count(false),
+        attributes: pairs === 'ssm' ? { Value: '1' } : { Pairs: 1 },
       },
       Fs: {
         physicalId: 'fs-test',
@@ -73,13 +80,13 @@ it.each([
         Fs: {
           Type: type,
           Properties: filesystem(
-            pairs === 'lookup' ? { 'Fn::GetAtt': ['Count', 'Pairs'] } : pairs,
+            typeof pairs === 'string' ? { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] } : pairs,
             maintenance ? '2:02:00' : '1:01:00'
           ),
         },
         Count: {
-          Type: 'Custom::Counter',
-          Properties: { ServiceToken: 'example', Seed: scale ? 'b' : 'a' },
+          Type: countType,
+          Properties: count(true),
         },
       },
     },

@@ -1059,10 +1059,10 @@ fi
 # was held by 4 of `strict_delete`'s 7 and by 3 of `delete_symbol_pattern`'s 7.
 # Each group below could be deleted outright with the suite at 72/0.
 #
-# The analyzer trio first, because the hook's own header calls them "small
+# The analyzer files first, because the hook's own header calls them "small
 # high-stakes analyzer files": a PR touching only the deletion-order DAG merged
 # with a stale or absent marker and nothing said so.
-for analyzer_file in dag-builder implicit-delete-deps lambda-vpc-deps; do
+for analyzer_file in dag-builder implicit-delete-deps connect-campaign-delete-edges lambda-vpc-deps; do
   stage_filter_change "src/analyzer/$analyzer_file.ts" "const ORDER_SEED = 7;"
   run_case "diff filter: $analyzer_file.ts is strict" 2 stale "$filter_repo" \
     "$(printf '{"cwd":"%s","tool_input":{"command":"gh pr merge 42 --squash"}}' "$filter_repo")"

@@ -69,7 +69,7 @@ cleanup() {
   if [ "${CLEANED_UP:-0}" = 1 ]; then return 0; fi
   CLEANED_UP=1
   echo "==> Cleaning up test stack"
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
   if [ -n "$fn" ]; then sweep_logs; fi
 }
 trap cleanup EXIT
