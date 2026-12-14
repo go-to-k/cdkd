@@ -11,7 +11,8 @@
 #      the template (orphaning): `--fail-on=destructive` fails and lists both,
 #      `--json` classifies both, and a non-interactive
 #      `--require-approval=destructive` deploy refuses with AWS untouched;
-#      `--yes` then deploys it;
+#      allowing both changes still requires explicit consent to stateful
+#      replacement, and the two together let the deploy proceed;
 #   4. destroy, and the orphaned parameter is swept by name.
 set -euo pipefail
 
@@ -179,7 +180,15 @@ if [ "${IMPACTS}" != "WILL_ORPHAN,WILL_REPLACE" ]; then
   echo "FAIL: --json destructiveChanges impacts: '${IMPACTS}'" >&2
   exit 1
 fi
-CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive
+# The stateful guard runs before approval. Even allowing both changes
+# cannot grant that separate consent.
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept"
+expect_rc 1 "allowing the plan does not bypass stateful replacement protection"
+expect_log "Re-run with --force-stateful-recreation"
+
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --force-stateful-recreation
 expect_rc 1 "deploy --require-approval=destructive without a terminal"
 expect_log "requires approval (--require-approval=destructive), but stdin is not interactive"
 expect_log "Destructive changes:"

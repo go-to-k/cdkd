@@ -85,7 +85,7 @@ resource and create a new one, and that can cost you something:
 | [`--allow-unaddressed`](cli-deploy-safety-ci-flags.md#allow-unaddressed-deploy) | deploy | Exit 0 instead of 2 when the deploy left a resource alive that it no longer tracks. |
 | [`--no-cfn-fallback`](cli-deploy-safety-ci-flags.md#no-cfn-fallback-deploy-diff) | deploy, diff | Do not fall back to CloudFormation when a cross-stack reference is missing from cdkd state. |
 | [`--allow-change <selector>`](cli-diff.md#allow-change) | deploy | Pre-approve matching changes for `--require-approval`. Repeatable. |
-| [`--require-approval <level>`](cli-deploy-safety-ci-flags.md#require-approval-deploy) | deploy | Ask before deploying a stack with any change (`any-change`) or a destructive one (`destructive`). Default `never`. |
+| [`--require-approval <level>`](cli-deploy-safety-ci-flags.md#require-approval-deploy) | deploy | Ask about unapproved changes (`any-change`), broader permissions (`broadening`), or destructive changes (`destructive`). Default `never`. |
 
 ## In this section
 

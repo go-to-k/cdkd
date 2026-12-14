@@ -1,13 +1,13 @@
 ---
 title: "cdkd deploy: strictness and approval flags"
-description: "Four cdkd deploy flags for pipelines: --strict-getatt, --allow-unaddressed, --no-cfn-fallback and --require-approval."
+description: "Control pipeline behavior with --strict-getatt, --allow-unaddressed, --no-cfn-fallback, --require-approval and --allow-change."
 ---
 
 # cdkd deploy: strictness and approval flags
 
-These four flags change how strict `cdkd deploy` is about an outcome it would
-otherwise let through, or let through with a warning. They matter most in a
-pipeline, where nobody reads the warnings.
+These flags determine when `cdkd deploy` fails or asks for approval.
+Use them in pipelines to catch problems that would otherwise produce only a
+warning and to pre-approve expected changes.
 
 ```bash
 # fail on a guessed Fn::GetAtt value
@@ -29,6 +29,7 @@ cdkd deploy --require-approval=destructive
 | [`--allow-unaddressed`](#allow-unaddressed-deploy) | A resource left alive exits `2` | Exits `0` |
 | [`--no-cfn-fallback`](#no-cfn-fallback-deploy-diff) | A missing reference is looked up in CloudFormation | The reference is not found |
 | [`--require-approval`](#require-approval-deploy) | cdkd deploys without asking | cdkd asks first |
+| [`--allow-change`](#allow-change) | The selected check covers all changes | Matching changes are pre-approved |
 
 This page is part of
 [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md).
