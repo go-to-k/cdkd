@@ -338,6 +338,14 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
     await expect(update(base, { ...base, Tags: [oldTag] })).rejects.toThrow('Cannot identify');
     expect(native).not.toHaveBeenCalled();
   });
+  it('limits SDK tag validation to a tag write on a conflicting model', async () => {
+    const duplicate = { ...base, Tags: [oldTag, change] };
+    const result = await update({ ...duplicate, Description: 'new' }, duplicate);
+    expect(result.sentNothing).toBe(true);
+    live = { ...model, SegmentGroups: base.SegmentGroups };
+    await expect(update(duplicate, base)).rejects.toThrow('Cloud Control refused');
+    expect(native).not.toHaveBeenCalled();
+  });
   it.each([['bad'], [oldTag, change]])(
     'refuses invalid tags before writing (%#)',
     async (...invalid) => {

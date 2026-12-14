@@ -93,10 +93,6 @@ export async function applySegmentTags(input: {
   const fail = (message: string): never => {
     throw new ProvisioningError(message, SEGMENT_TYPE, logicalId, physicalId);
   };
-  const tags = refuseMalformedDesiredTags(desired['Tags'], SEGMENT_TYPE, logicalId, physicalId);
-  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
-    return fail('Duplicate segment tag keys. Declare each Tags key only once.');
-  }
   const before = await live.readRequired('check the segment dimensions before updating tags');
   if (
     !before ||
@@ -118,6 +114,10 @@ export async function applySegmentTags(input: {
     input.unapplied.push([key]);
   }
   if (!patch.some((op) => op.path === '/Tags')) return { model: before, sent: false };
+  const tags = refuseMalformedDesiredTags(desired['Tags'], SEGMENT_TYPE, logicalId, physicalId);
+  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
+    return fail('Duplicate segment tag keys. Declare each Tags key only once.');
+  }
   const resourceArn = before['SegmentDefinitionArn'];
   const region = canonicalizeRegion((await input.region())?.trim());
   const domain = before['DomainName'];
