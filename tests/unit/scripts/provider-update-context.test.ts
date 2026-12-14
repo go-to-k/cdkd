@@ -43,12 +43,9 @@ import {
   findViolations,
   runSelfProbes,
 } from '../../../scripts/check-provider-update-context.ts';
-import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
-import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
-
-const providerClasses = await loadProviderClasses();
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts/check-provider-update-context.ts');
@@ -336,14 +333,7 @@ describe('provider UpdateContext fence — the runtime witness', () => {
       registered.set(provider.constructor.name, provider);
     },
   } as unknown as ProviderRegistry;
-  registerAllProviders(recorder, providerClasses);
-  // Include providers registered only for the emulator (#8291).
-  setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
-  try {
-    registerAllProviders(recorder, providerClasses);
-  } finally {
-    setAwsEndpointOverrideSource(undefined);
-  }
+  loadProviderRegistries(recorder, recorder);
 
   const staticVerdicts = new Map(report.classes.map((c) => [c.name, c.verdict]));
 

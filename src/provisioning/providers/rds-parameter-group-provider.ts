@@ -25,12 +25,15 @@ import {
   type UpdateContext,
 } from '../../types/resource.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
-import { markAuxiliaryFailure } from '../auxiliary-failure.js';
+import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../auxiliary-failure.js';
+import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { requireConfigObject, requireConfigString } from '../config-shape.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
-import { errorNamed } from '../resource-absence.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { generateResourceName } from '../resource-name.js';
 import { refuseMalformedDesiredTags } from '../tag-list.js';
 import type { RDSProvider } from './rds-provider.js';
@@ -52,6 +55,26 @@ function parameters(raw: unknown): Map<string, string> {
     if (!key.trim() || value === undefined)
       throw new Error('Expected a parameter name and value in Parameters.');
     values.set(key, requireConfigString(value, '', 'Parameters value', { coerceNumber: true }));
+  }
+  return values;
+}
+
+// Import can leave unresolved values in the previous template. Keep known
+// keys for removals, but never treat an unreadable value as a match.
+function recordedParameters(raw: unknown, warn: (message: string) => void) {
+  const values = new Map<string, string | undefined>();
+  if (raw === undefined) return values;
+  const bag = requireConfigObject(raw, 'Parameters', {
+    onUnusable: () =>
+      warn(
+        'The previous Parameters map is unreadable. Applying declared settings only. Check the group for obsolete overrides.'
+      ),
+  });
+  for (const [key, value] of Object.entries(bag ?? {})) {
+    if (!key.trim() || isRedactedRecordedValue(key)) continue;
+    const scalar =
+      typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+    values.set(key, scalar && !isRedactedRecordedValue(value) ? String(value) : undefined);
   }
   return values;
 }
@@ -166,6 +189,7 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       }
       if (!created)
         throw new Error('RDS returned no parameter group name. Check the group before retrying.');
+      reportCreatedResource(logicalId, type, created);
       await this.write(type, created, values, new Map());
       return { physicalId: created, attributes: attributes(type, created, arn) };
     } catch (error) {
@@ -174,13 +198,14 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
         markAuxiliaryFailure(error, logicalId);
         try {
           await this.delete(logicalId, created, type, p, context);
+          retractCreatedResource(logicalId, type, created);
         } catch {
           const command = type === CLUSTER ? 'db-cluster-parameter-group' : 'db-parameter-group';
           const masked = context?.maskSecrets?.(created) ?? created;
           cleanup = ` Cleanup failed for ${masked}. Remove the unused group with aws rds delete-${command} on the emulator before retrying.`;
         }
       }
-      throw this.wrapGroupError(
+      const failure = this.wrapGroupError(
         'create',
         error,
         type,
@@ -189,6 +214,8 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
         context?.maskSecrets,
         cleanup
       );
+      if (created && cleanup) markCreatedBeforeFailure(failure, logicalId, type, created);
+      throw failure;
     }
   }
 
@@ -217,7 +244,7 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
     type: string,
     name: string,
     desired: Map<string, string>,
-    previous: Map<string, string>
+    previous: ReadonlyMap<string, string | undefined>
   ): Promise<void> {
     const changed = [...desired.keys()].filter((k) => desired.get(k) !== previous.get(k));
     const removed = [...previous.keys()].filter((k) => !desired.has(k));
@@ -302,13 +329,28 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
     );
     refuseMalformedDesiredTags(p['Tags'], type, logicalId, physicalId);
     const desired = parameters(p['Parameters']);
-    // #8040 measured that omitting the entire optional DBParameterGroup
-    // Parameters property leaves its settings in place. An explicit map,
-    // in contrast, can remove individual overrides.
-    const before =
-      type === INSTANCE && p['Parameters'] === undefined && !context?.desiredFromAwsReadback
-        ? new Map<string, string>()
-        : parameters(previous['Parameters']);
+    const warn = (message: string) =>
+      this.rds.logger.warn(safeMsg`${logicalId} (${type}): ${message}`);
+    const before = recordedParameters(previous['Parameters'], warn);
+    // #8040: a template omission keeps instance overrides. A rollback,
+    // however, restores just the keys the failed update could have changed.
+    if (type === INSTANCE && p['Parameters'] === undefined && !context?.desiredFromAwsReadback) {
+      if (context?.replayingState && before.size) {
+        const snapshot = context.restoredObservedProperties?.['Parameters'];
+        const observed = requireConfigObject(snapshot, 'Parameters', { onUnusable: () => {} });
+        for (const key of before.keys()) {
+          if (observed && !Object.hasOwn(observed, key)) continue; // previously at its default
+          const value = observed?.[key];
+          if (typeof value === 'string' && !isRedactedRecordedValue(value)) desired.set(key, value);
+          else {
+            before.delete(key);
+            warn(
+              'No usable pre-deploy value for a parameter. Check the settings on the group and declare the intended values in Parameters.'
+            );
+          }
+        }
+      } else before.clear();
+    }
     try {
       const { arn } = await this.describe(type, physicalId);
       if (!arn)
@@ -363,6 +405,21 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
           )
       );
     }
+  }
+
+  async readResourceAbsence(
+    physicalId: string,
+    type: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (type !== CLUSTER && type !== INSTANCE) return undefined;
+    if (!/^[a-zA-Z](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,254}$/.test(physicalId)) return undefined;
+    return readAbsenceInRegion(
+      this.rds.getClient(),
+      context.expectedRegion,
+      async () => ((await this.describe(type, physicalId)).name === physicalId ? false : undefined),
+      missing
+    );
   }
 
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

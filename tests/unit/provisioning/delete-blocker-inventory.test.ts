@@ -2,16 +2,12 @@ import { describe, it, expect } from 'vite-plus/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
-import {
-  loadProviderClasses,
-  registerAllProviders,
-} from '../../../src/provisioning/register-providers.js';
 import {
   DELETE_BLOCKER_INVENTORY,
   UNAUDITED_DELETE_BLOCKER_TYPES,
   type DeleteBlocker,
 } from '../../../src/provisioning/delete-blocker-inventory.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 /**
  * Issue #6715: every SDK-provider type's CloudFormation delete-handler
@@ -29,9 +25,8 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const UNAUDITED_COUNT = 0;
 const OPEN_COUNT = 0;
 
-const registry = new ProviderRegistry();
-registerAllProviders(registry, await loadProviderClasses());
-const registered = new Set(registry.getRegisteredTypes());
+const { realAws, emulator } = loadProviderRegistries();
+const registered = new Set([...realAws.getRegisteredTypes(), ...emulator.getRegisteredTypes()]);
 
 function readRepoFile(path: string): string | undefined {
   const full = join(repoRoot, path);

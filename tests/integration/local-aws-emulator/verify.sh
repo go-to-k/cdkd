@@ -39,7 +39,8 @@
 # Requirements: Docker, and an AWS Emulator image built per
 # docs/aws-emulator.md "Run the emulator" (default tag `aws-emulator`;
 # override with CDKD_AWS_EMULATOR_IMAGE). STATE_BUCKET is not used: the state
-# lives in the emulator.
+# lives in the emulator. Set CDKD_TEST_COLD_FORWARDER=1 on a fresh Docker
+# host to require a cache miss (#8292). Never evict a shared image.
 
 set -euo pipefail
 
@@ -259,6 +260,16 @@ STATE_KEY="${STATE_PREFIX}state.json"
 echo "    OK: emulator healthy (account ${ACCOUNT}, region ${REGION})"
 
 # --- Phase 1: deploy into the empty emulator ---------------------------------
+FORWARDER="$(node --input-type=module -e "import { LOOPBACK_FORWARDER_IMAGE } from 'cdk-local/internal'; console.log(LOOPBACK_FORWARDER_IMAGE)")"
+if docker image inspect "${FORWARDER}" >/dev/null 2>&1; then
+  if [ "${CDKD_TEST_COLD_FORWARDER:-0}" = 1 ]; then
+    echo "FAIL: cold-cache run requested but the forwarder is already cached. Use a fresh Docker host." >&2
+    exit 1
+  fi
+  echo "    Forwarder image already cached"
+else
+  echo "    Forwarder image missing; deploy must fetch it"
+fi
 echo "==> Phase 1: deploy --aws-emulator (bootstraps the empty emulator)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${DEPLOY_LOG}" 2>&1; then
   echo "FAIL: deploy failed" >&2
@@ -266,6 +277,7 @@ if ! node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${DEPLOY_L
   exit 1
 fi
 strip_ansi "${DEPLOY_LOG}"
+docker image inspect "${FORWARDER}" >/dev/null || { echo "FAIL: deploy did not prepare the forwarder image" >&2; exit 1; }
 grep -q 'Deployment completed successfully' "${DEPLOY_LOG}" || { echo "FAIL: no deploy success line" >&2; tail -40 "${DEPLOY_LOG}" >&2; exit 1; }
 for CR in BucketAutoDeleteObjectsCustomResource SiteCustomResource; do
   if ! grep -qE "Running custom resource ${CR}[0-9A-F]*'s function .* in the Lambda runtime image locally" "${DEPLOY_LOG}"; then

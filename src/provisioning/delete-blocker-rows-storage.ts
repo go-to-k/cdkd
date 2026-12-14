@@ -272,6 +272,16 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
     perms('rds:DeleteDBSubnetGroup, rds:DescribeDBSubnetGroups')
   ),
   none(
+    'AWS::RDS::DBParameterGroup',
+    'DeleteDBParameterGroupCommand',
+    perms('rds:DeleteDBParameterGroup')
+  ),
+  none(
+    'AWS::RDS::DBClusterParameterGroup',
+    'DeleteDBClusterParameterGroupCommand',
+    perms('rds:DeleteDBClusterParameterGroup')
+  ),
+  none(
     'AWS::RDS::DBProxy',
     'DeleteDBProxyCommand',
     perms('rds:DescribeDBProxies, rds:DeleteDBProxy')

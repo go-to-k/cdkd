@@ -16,9 +16,6 @@ of two ways:
 
 A small set of types that AWS marks as not provisionable is refused.
 
-On [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group), cdkd
-also uses the RDS SDK for DB cluster and DB instance parameter groups.
-
 ## Is my resource type supported?
 
 Search this page for the type, for example `AWS::Lambda::Function`.
@@ -26,7 +23,7 @@ Search this page for the type, for example `AWS::Lambda::Function`.
 | Your type is | What cdkd does |
 | --- | --- |
 | In the [table below](#resource-types) | Deploys it with an SDK provider |
-| Not on this page | Deploys it through the Cloud Control API |
+| Not in the table | Deploys it through the Cloud Control API |
 | Not provisionable in AWS, with no SDK provider | [Refuses the deploy](#types-cdkd-refuses) before touching any resource |
 | A `Custom::*` resource | Invokes its Lambda or SNS backing with cdkd's own provider |
 
@@ -89,6 +86,7 @@ part of the type name.
 | Neptune | `AWS::Neptune::DBCluster`, `AWS::Neptune::DBInstance`, `AWS::Neptune::DBSubnetGroup` |
 | Pipes | `AWS::Pipes::Pipe` |
 | RDS | `AWS::RDS::DBCluster`, `AWS::RDS::DBInstance`, `AWS::RDS::DBProxy`, `AWS::RDS::DBProxyEndpoint`, `AWS::RDS::DBProxyTargetGroup`, `AWS::RDS::DBSubnetGroup` |
+| RDS on [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group) only | `AWS::RDS::DBClusterParameterGroup`, `AWS::RDS::DBParameterGroup`. On real AWS both use Cloud Control. |
 | Route53 | `AWS::Route53::HostedZone`, `AWS::Route53::RecordSet`, `AWS::Route53::RecordSetGroup` |
 | S3 | `AWS::S3::Bucket`, `AWS::S3::BucketPolicy` |
 | S3Express | `AWS::S3Express::DirectoryBucket` |

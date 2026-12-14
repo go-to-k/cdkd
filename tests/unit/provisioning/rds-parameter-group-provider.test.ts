@@ -9,6 +9,11 @@ import {
   runWithRealAws,
 } from '../../../src/utils/aws-client-defaults.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import {
+  collectCreatedResources,
+  CreatedResourceSink,
+} from '../../../src/provisioning/created-resource-sink.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 
 const send = vi.fn();
@@ -159,7 +164,91 @@ describe.each(groupTypes)('AWS Emulator %s (#8291)', (group) => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it.each([{ work_mem: { Ref: 'Parameter' } }, { Ref: 'Parameters' }])(
+    'reapplies a resolved value after importing an unresolved parameter map %j',
+    async (Parameters) => {
+      send
+        .mockResolvedValueOnce(describeGroup)
+        .mockResolvedValueOnce({ Parameters: [dynamic] })
+        .mockResolvedValueOnce({});
+      await provider().update(
+        'Example',
+        name,
+        resourceType,
+        { ...props, Parameters: { work_mem: '123' } },
+        { Parameters }
+      );
+      expect(commands().at(-1)).toBe('Modify' + group + 'Command');
+      expect(send.mock.calls.at(-1)![0].input.Parameters[0].ParameterValue).toBe('123');
+      expect(commands()).not.toContain('Reset' + group + 'Command');
+    }
+  );
+
   if (group === 'DBParameterGroup') {
+    it('restores previously retained settings and resets only newly added overrides on rollback', async () => {
+      send
+        .mockResolvedValueOnce(describeGroup)
+        .mockResolvedValueOnce({ Parameters: [dynamic] })
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce({});
+      await provider().update(
+        'Example',
+        name,
+        resourceType,
+        props,
+        { Parameters: { work_mem: '123', added: '1' } },
+        {
+          replayingState: true,
+          restoredObservedProperties: { Parameters: { work_mem: '42', unrelated: '7' } },
+        }
+      );
+      expect(commands().slice(-2)).toEqual([
+        'ModifyDBParameterGroupCommand',
+        'ResetDBParameterGroupCommand',
+      ]);
+      expect(send.mock.calls[2]![0].input.Parameters).toEqual([
+        { ParameterName: 'work_mem', ParameterValue: '42', ApplyMethod: 'immediate' },
+      ]);
+      expect(send.mock.calls[3]![0].input.Parameters).toEqual([
+        { ParameterName: 'added', ApplyMethod: 'pending-reboot' },
+      ]);
+    });
+
+    it('resets a first override when the restored snapshot had none', async () => {
+      send
+        .mockResolvedValueOnce(describeGroup)
+        .mockResolvedValueOnce({ Parameters: [dynamic] })
+        .mockResolvedValueOnce({});
+      await provider().update(
+        'Example',
+        name,
+        resourceType,
+        props,
+        { Parameters: { work_mem: '123' } },
+        { replayingState: true, restoredObservedProperties: { Parameters: {} } }
+      );
+      expect(commands().at(-1)).toBe('ResetDBParameterGroupCommand');
+    });
+
+    it.each([
+      undefined,
+      null,
+      { work_mem: '***' },
+      { work_mem: '{{resolve:ssm-secure:key:1}}' },
+      { work_mem: {} },
+    ])('does not replay or remove an unknown pre-deploy setting (%j)', async (Parameters) => {
+      send.mockResolvedValueOnce(describeGroup);
+      await provider().update(
+        'Example',
+        name,
+        resourceType,
+        props,
+        { Parameters: { work_mem: '123' } },
+        { replayingState: true, restoredObservedProperties: { Parameters } }
+      );
+      expect(commands()).toEqual(['DescribeDBParameterGroupsCommand']);
+    });
+
     it('retains instance settings when the entire optional property is omitted (#8040)', async () => {
       send.mockResolvedValueOnce(describeGroup);
       await provider().update('Example', name, resourceType, props, {
@@ -181,9 +270,15 @@ describe.each(groupTypes)('AWS Emulator %s (#8291)', (group) => {
       .mockResolvedValueOnce({})
       .mockRejectedValueOnce(new Error('bad value'))
       .mockResolvedValueOnce({});
-    await expect(
+    const sink = new CreatedResourceSink('Example', resourceType);
+    const result = collectCreatedResources(sink, () =>
       provider().create('Example', resourceType, { ...props, Parameters: { x: '2' } })
-    ).rejects.toThrow(/bad value/);
+    );
+    await expect(result).rejects.toThrow(/bad value/);
+    expect(sink.report).toBeUndefined();
+    expect(
+      createdBeforeFailure(await result.catch((e) => e), 'Example', resourceType)
+    ).toBeUndefined();
     expect(commands().at(-1)).toBe('Delete' + group + 'Command');
     expect(send.mock.calls.at(-1)![0].input).toEqual({ [key]: name });
   });
@@ -193,13 +288,37 @@ describe.each(groupTypes)('AWS Emulator %s (#8291)', (group) => {
       .mockResolvedValueOnce({ [group]: groupData })
       .mockRejectedValueOnce(new Error('settings failed'))
       .mockRejectedValueOnce(new Error('in use'));
-    const result = provider().create(
-      'Example',
-      resourceType,
-      { ...props, Parameters: { x: '2' } },
-      { maskSecrets: (text) => text.replaceAll(name, '***') }
+    const sink = new CreatedResourceSink('Example', resourceType);
+    const result = collectCreatedResources(sink, () =>
+      provider().create(
+        'Example',
+        resourceType,
+        { ...props, Parameters: { x: '2' } },
+        { maskSecrets: (text) => text.replaceAll(name, '***') }
+      )
     );
     await expect(result).rejects.toThrow(/settings failed.*Cleanup failed for \*\*\*/);
+    expect(sink.report?.physicalId).toBe(name);
+    expect(createdBeforeFailure(await result.catch((e) => e), 'Example', resourceType)).toBe(name);
+  });
+
+  it('reports orphan absence only for a regional lookup by valid group name', async () => {
+    const client = provider();
+    const ctx = { expectedRegion: 'us-east-1' };
+    await expect(
+      client.readResourceAbsence('arn:aws:rds:group', resourceType, ctx)
+    ).resolves.toBeUndefined();
+    await expect(
+      client.readResourceAbsence(name, resourceType, { expectedRegion: 'eu-west-1' })
+    ).resolves.toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+    send
+      .mockResolvedValueOnce(describeGroup)
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(notFound);
+    await expect(client.readResourceAbsence(name, resourceType, ctx)).resolves.toBe(false);
+    await expect(client.readResourceAbsence(name, resourceType, ctx)).resolves.toBeUndefined();
+    await expect(client.readResourceAbsence(name, resourceType, ctx)).resolves.toBe(true);
   });
 
   it('checks region before modifying or deleting and accepts only a genuine absence on delete', async () => {
@@ -214,6 +333,23 @@ describe.each(groupTypes)('AWS Emulator %s (#8291)', (group) => {
     await expect(provider().delete('Example', name, resourceType)).rejects.toThrow(
       /permission denied/
     );
+  });
+
+  it('looks up a declared group name without a flag and refuses an ARN', async () => {
+    const input = {
+      logicalId: 'Example',
+      resourceType,
+      stackName: 'test',
+      region: 'us-east-1',
+      properties: { [key]: name },
+    };
+    await expect(
+      provider().import({ ...input, knownPhysicalId: 'arn:aws:rds:group' })
+    ).resolves.toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(describeGroup);
+    await expect(provider().import(input)).resolves.toMatchObject({ physicalId: name });
+    expect(send.mock.calls[0]![0].input).toEqual({ [key]: name });
   });
 
   it('imports by name, reads only user settings, and distinguishes absence', async () => {

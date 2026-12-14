@@ -21,13 +21,10 @@
  */
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vite-plus/test';
 import { SQSClient } from '@aws-sdk/client-sqs';
-import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
-import {
-  loadProviderClasses,
-  registerAllProviders,
-} from '../../../src/provisioning/register-providers.js';
 import { orphanDeleteNeedsIdentity } from '../../../src/deployment/rollback-executor/orphan-identity.js';
+import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { AwsClients, resetAwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 type AbsenceClass = 'read' | 'read-global' | 'none';
 const ROWS: ReadonlyArray<readonly [string, AbsenceClass, string]> = [
@@ -113,6 +110,8 @@ const ROWS: ReadonlyArray<readonly [string, AbsenceClass, string]> = [
   ['AWS::Logs::Delivery', 'read', 'GetDelivery ResourceNotFoundException; id is the delivery id'],
   ['AWS::Logs::DeliveryDestination', 'read', 'GetDeliveryDestination ResourceNotFoundException; id is the name'],
   ['AWS::Logs::DeliverySource', 'read', 'GetDeliverySource ResourceNotFoundException; id is the name'],
+  ['AWS::RDS::DBClusterParameterGroup', 'read', 'DescribeDBClusterParameterGroups DBParameterGroupNotFoundFault; id is the group name (emulator SDK route)'],
+  ['AWS::RDS::DBParameterGroup', 'read', 'DescribeDBParameterGroups DBParameterGroupNotFoundFault; id is the group name (emulator SDK route)'],
   ['AWS::RDS::DBProxy', 'read', 'DescribeDBProxies DBProxyNotFoundFault; id is the proxy name'],
   ['AWS::RDS::DBProxyEndpoint', 'read', 'DescribeDBProxyEndpoints DBProxyEndpointNotFoundFault; id is the endpoint name'],
   ['AWS::RDS::DBProxyTargetGroup', 'none', 'physical id is the target group ARN, which names no proxy; every read needs the DBProxyName'],
@@ -210,6 +209,8 @@ const SAMPLE_IDS: Readonly<Record<string, string>> = {
   'AWS::SSM::Document': 'my-document',
   'AWS::SSM::Parameter': '/my/parameter',
   'AWS::SecretsManager::Secret': `arn:aws:secretsmanager:${R}:${A}:secret:my-secret-AbCdEf`,
+  'AWS::RDS::DBClusterParameterGroup': 'my-group',
+  'AWS::RDS::DBParameterGroup': 'my-group',
   'AWS::RDS::DBProxy': 'my-proxy',
   'AWS::RDS::DBProxyEndpoint': 'my-endpoint',
   'AWS::BedrockAgentCore::Evaluator': `arn:aws:bedrock-agentcore:${R}:${A}:evaluator/myEval-AbC123xyz`,
@@ -227,20 +228,23 @@ while (sharedSendOwner && !Object.prototype.hasOwnProperty.call(sharedSendOwner,
 }
 
 const savedRegion = process.env['AWS_REGION'];
-let registry: ProviderRegistry;
+const registries = new Map<string, ProviderRegistry>();
 let population: string[];
 
-beforeAll(async () => {
+beforeAll(() => {
   process.env['AWS_REGION'] = R;
   setAwsClients(new AwsClients({ region: R }));
-  registry = new ProviderRegistry();
-  registerAllProviders(registry, await loadProviderClasses());
-  population = registry
-    .getRegisteredTypes()
+  const { realAws, emulator } = loadProviderRegistries();
+  // Keep the real-AWS route for shared types and include emulator-only routes.
+  for (const registry of [emulator, realAws]) {
+    for (const type of registry.getRegisteredTypes()) registries.set(type, registry);
+  }
+  population = [...registries]
     .filter(
-      (type) =>
+      ([type, registry]) =>
         orphanDeleteNeedsIdentity(type) && typeof registry.getProvider(type).resourceIdentity !== 'function'
     )
+    .map(([type]) => type)
     .sort();
 });
 
@@ -268,7 +272,7 @@ describe('journaled-orphan absence reads: every SDK type without an identity tok
   it('gives every read row a provider read and a sample id', () => {
     expect(Object.keys(SAMPLE_IDS).sort()).toEqual(readRows.map(([type]) => type).sort());
     for (const [type, kind] of ROWS) {
-      const provider = registry.getProvider(type);
+      const provider = registries.get(type)!.getProvider(type);
       if (kind !== 'none') expect(typeof provider.readResourceAbsence, type).toBe('function');
     }
   });
@@ -279,7 +283,7 @@ describe('journaled-orphan absence reads: every SDK type without an identity tok
       const send = vi
         .spyOn(sharedSendOwner, 'send')
         .mockImplementation(() => Promise.reject(Object.assign(new Error('boom'), { name: 'InternalFailure' })));
-      const provider = registry.getProvider(type);
+      const provider = registries.get(type)!.getProvider(type);
       const answer = await provider.readResourceAbsence!(SAMPLE_IDS[type]!, type, { expectedRegion: R }).catch(
         () => 'threw'
       );
@@ -294,7 +298,7 @@ describe('journaled-orphan absence reads: every SDK type without an identity tok
       const send = vi.spyOn(sharedSendOwner, 'send').mockImplementation(() =>
         Promise.reject(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }))
       );
-      const provider = registry.getProvider(type);
+      const provider = registries.get(type)!.getProvider(type);
       expect(await provider.readResourceAbsence!(SAMPLE_IDS[type]!, type, { expectedRegion: 'eu-west-3' })).toBeUndefined();
       expect(send).not.toHaveBeenCalled();
     }
@@ -304,7 +308,7 @@ describe('journaled-orphan absence reads: every SDK type without an identity tok
     '%s (none): the provider asks AWS nothing for it',
     async (type) => {
       const send = vi.spyOn(sharedSendOwner, 'send');
-      const provider = registry.getProvider(type);
+      const provider = registries.get(type)!.getProvider(type);
       if (typeof provider.readResourceAbsence === 'function') {
         for (const id of ['x', 'prod', `arn:aws:${type.split('::')[1]!.toLowerCase()}:${R}:${A}:x/y`]) {
           expect(await provider.readResourceAbsence(id, type, { expectedRegion: R })).toBeUndefined();
