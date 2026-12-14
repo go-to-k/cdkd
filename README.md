@@ -127,6 +127,8 @@ Full documentation lives at **[cdkd.dev](https://cdkd.dev)**:
 
 - [Getting Started](https://cdkd.dev/getting-started/)
 - [CLI Reference](https://cdkd.dev/cli-reference/)
+- [CloudFormation compatibility policy](https://cdkd.dev/cloudformation-compatibility/)
+- [Property removal behavior](https://cdkd.dev/property-removal-behavior/)
 - [Local Execution](https://cdkd.dev/local-emulation/)
 - [Import / Export — CloudFormation migration](https://cdkd.dev/import/)
 - [Troubleshooting](https://cdkd.dev/troubleshooting/)

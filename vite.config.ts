@@ -723,6 +723,10 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-cc-update-measurements.ts',
         cache: false,
       },
+      'gen:property-removals': {
+        command: 'node --experimental-strip-types scripts/gen-property-removals.ts',
+        cache: false,
+      },
       'gen:cc-update-measurements:check': {
         command: 'node --experimental-strip-types scripts/gen-cc-update-measurements.ts --check',
         cache: false,
@@ -949,6 +953,7 @@ export default defineConfig({
           'vp run gen:update-path-coverage',
           'vp run gen:drift-readback-coverage',
           'vp run gen:cc-update-measurements',
+          'vp run gen:property-removals',
           'vp run gen:ref-segment-coverage',
           'vp run gen:provider-replace-branches',
           'vp run gen:rollback-outcomes',

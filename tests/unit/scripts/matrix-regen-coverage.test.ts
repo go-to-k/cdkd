@@ -105,6 +105,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
         'gen:property-shape',
         'gen:property-scalar-types',
         'gen:property-coverage',
+        'gen:property-removals',
         'gen:provider-replace-branches',
         'gen:ref-segment-coverage',
         'gen:rollback-outcomes',
