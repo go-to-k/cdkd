@@ -64,6 +64,15 @@ describe('isSecretValuedAttribute (go-to-k/cdkd#7391: the generated table)', () 
     expect(isSecretValuedAttribute('AWS::IVS::StreamKey', 'ValueX')).toBe(false);
   });
 
+  it('protects extension settings and command arguments without masking the authentication mode', () => {
+    const type = 'AWS::CloudExtensions::ProfileEntry';
+    for (const attr of ['Approved', 'Approved.task.Exec.Args', 'EffectiveSettings', 'EffectiveSettings.token']) {
+      expect(isSecretValuedAttribute(type, attr), attr).toBe(true);
+      expect(isSecretValuedLeaf(type, attr), attr).toBe(attr.includes('.') ? 'under' : 'exact');
+    }
+    expect(isSecretValuedAttribute(type, 'Inherited.InterfaceDefaults.Http.Authentication.RuntimeCredentials')).toBe(false);
+  });
+
   it('is false for ordinary attributes, unknown types and prototype keys', () => {
     expect(isSecretValuedAttribute('AWS::IVS::StreamKey', 'Arn')).toBe(false);
     expect(isSecretValuedAttribute('AWS::ApiGateway::ApiKey', 'APIKeyId')).toBe(false);

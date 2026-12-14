@@ -79,6 +79,15 @@ describe('scopeDocuments', () => {
     expect(clientScopesOf(home)).toEqual([]);
   });
 
+  it('matches static index URLs to sidebar pages without changing the result URLs', () => {
+    const home = { id: 'index', url: '/index.html' };
+    const page = { id: 'rollback/index.html', url: '/rollback/index.html' };
+    expect(scopeDocuments([home, page], scopes)).toEqual([home, { ...page, id: 'guide/rollback' }]);
+    expect(() => scopeDocuments([{ id: 'unknown', url: '/unknown/index.html' }], scopes)).toThrow(
+      '/unknown/index.html',
+    );
+  });
+
   it('stops on an indexed page no sidebar group lists, naming every one', () => {
     expect(() =>
       scopeDocuments(
