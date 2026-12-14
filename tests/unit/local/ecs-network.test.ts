@@ -150,6 +150,15 @@ describe('buildEndpointSubnet', () => {
 });
 
 describe('createTaskNetwork / destroyTaskNetwork', () => {
+  it('labels the network and the sidecar on behalf of the retained task', async () => {
+    const taskId = 'a'.repeat(32);
+    await createTaskNetwork({taskId,skipPull:true});
+    expect(captured.calls).toHaveLength(2);
+    for (const {args} of captured.calls) {
+      expect(args[args.indexOf('--label')+1]).toBe(`io.cdkd.task-id=${taskId}`);
+    }
+  });
+
   it('creates the network and starts the sidecar with cred env vars', async () => {
     const net = await createTaskNetwork({
       cluster: 'cdkd-local',

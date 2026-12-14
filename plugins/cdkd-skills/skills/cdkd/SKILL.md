@@ -274,6 +274,9 @@ See the [CI per-PR guide](https://cdkd.dev/ci-per-pr/) for a complete GitHub Act
 cdkd local invoke '<function>'        # one-shot Lambda invoke
 cdkd local start-api                  # long-running local API Gateway
 cdkd local run-task '<task>'          # one-shot ECS task
+cdkd local run-task '<task>' --detach --json  # returns {taskId}
+cdkd local list-tasks --json          # tasks left by --detach or --keep-running
+cdkd local stop-task '<task-id>'      # remove the retained task and its temporary files
 cdkd local start-service '<service>'  # long-running ECS service emulator
 cdkd local start-web-function '<endpoint|function>'  # long-running Lambda Web Function server
 cdkd local start-microvm '<image>'    # long-running Lambda MicroVM(s) from a MicrovmImage

@@ -1,3 +1,4 @@
+import { taskLabels } from './ecs-task-runner/detached-record.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -324,6 +325,7 @@ export async function runEcsTask(
       networkName,
       skipPull: true,
     };
+    if (state.taskId) netCreateOpts.taskId = state.taskId;
     if (options.taskCredentials) netCreateOpts.credentials = options.taskCredentials;
     if (options.cluster) netCreateOpts.cluster = options.cluster;
     // A task role pins the AWS-documented 169.254.170.0/24 (the default, no
@@ -507,6 +509,7 @@ export async function runEcsTask(
       }
     }
     logger.info(`Starting container '${container.name}' (image=${imagePlan.get(container.name)})`);
+    if (state.taskId) args = [args[0]!, ...taskLabels(state.taskId), ...args.slice(1)];
     const sensitiveEnv = dockerEnvs.get(container.name)!;
     warnFinchArgvExposure(Object.keys(sensitiveEnv));
     // A ^C while this `docker run` is in flight waits for it, so the container

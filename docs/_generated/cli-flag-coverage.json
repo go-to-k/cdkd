@@ -72,6 +72,7 @@
       "integs": [
         "destroy-interrupt",
         "intrinsics-torture-2",
+        "local-run-task",
         "nested-stack-deep",
         "stage-assets"
       ]
@@ -1524,7 +1525,8 @@
     {
       "flag": "--profile",
       "integs": [
-        "local-engine-role-identity"
+        "local-engine-role-identity",
+        "local-run-task"
       ]
     },
     {
@@ -4098,6 +4100,7 @@
     "--journal-table-configuration",
     "--jq",
     "--json",
+    "--keep-running",
     "--key",
     "--key-id",
     "--key-name",

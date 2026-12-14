@@ -2509,6 +2509,24 @@ describe('runEcsTask — namespace-owning loopback forwarder (go-to-k/cdkd#6142)
     wiringStubs.prepare.mockClear();
   });
 
+  it('labels the retained volume, namespace owner and workload with the same task ID', async () => {
+    const { setActiveWorkloadAwsWiring } = await import('cdk-local/internal');
+    setActiveWorkloadAwsWiring(emulatorWiring);
+    captured.responder = responder('CDKL-FWD READY 192.168.65.254');
+    const state = createEcsRunState();
+    state.taskId = 'a'.repeat(32);
+    const container = makeContainer({
+      name: 'app', image: { kind: 'public', uri: 'busybox:latest' },
+      mountPoints: [{sourceVolume:'data',containerPath:'/data',readOnly:false}],
+    });
+    await runEcsTask(makeTask({containers:[container], volumes:[{name:'data',kind:'docker',dockerVolumeConfig:{scope:'task'}}]}),baseOptions({detach:true}),state);
+    const creates = captured.calls.filter(c=>c.args[0]==='run'||c.args[0]==='volume');
+    expect(creates).toHaveLength(3);
+    for (const {args} of creates) {
+      expect(args[args.indexOf('--label')+1]).toBe(`io.cdkd.task-id=${state.taskId}`);
+    }
+  });
+
   it('starts the forwarder FIRST with the network identity, then the container in its namespace', async () => {
     const { setActiveWorkloadAwsWiring } = await import('cdk-local/internal');
     setActiveWorkloadAwsWiring(emulatorWiring);

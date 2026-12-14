@@ -43,6 +43,7 @@ export interface LocalRunTaskOptions {
   platform?: string;
   keepRunning: boolean;
   detach: boolean;
+  json?: boolean;
   /**
    * Issue #264: read cdkd's S3 state for the target stack so the resolver
    * can substitute `Fn::Sub` placeholders that reference a same-stack

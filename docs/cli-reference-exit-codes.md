@@ -155,7 +155,8 @@ A `cdkd local` command exits `130` when you interrupt it with {kbd:ctrl+c} and
 - `local start-api` follows the same rule: `143` on `SIGTERM`. It exited `0`
   there before; a script that stops it with `SIGTERM` and treats `0` as success
   must now accept `143`.
-- `cdkd local run-task` exits with the exit code of its essential container.
+- `cdkd local run-task --detach` exits with `0` once the task starts.
+  Without `--detach`, `run-task` returns the essential container’s exit code.
   A container that exits `70` therefore yields `70`, without the
   internal-error message.
 

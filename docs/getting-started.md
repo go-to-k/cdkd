@@ -179,10 +179,12 @@ the app's source code is gone.
 | `deploy`, `destroy`, `diff`, `synth`, `list`, `import`, `export`, `orphan`, `scrub`, `publish-assets` | Yes |
 | `bootstrap`, `drift`, `rollback`, `events`, `gc`, `force-unlock` | No |
 | [`cdkd state ...`](cli-state.md): `info`, `list`, `resources`, `show`, `orphan`, `destroy`, `migrate`, `refresh-observed` | No |
+| [`cdkd local list-tasks`, `cdkd local stop-task`](local-run-task.md#list-and-stop-retained-tasks) | No |
 | [`cdkd local ...`](local-emulation.md): `invoke`, `start-api`, `run-task`, `start-service`, `start-alb`, `start-cloudfront`, `invoke-agentcore`, `start-agentcore`, `start-web-function`, `start-microvm` | Yes |
 
-The `cdkd local` commands synthesize the app to find what to run, and deploy
-nothing.
+The local execution commands synthesize the app to find what to run and
+deploy nothing. [Listing and stopping retained tasks](local-run-task.md#list-and-stop-retained-tasks)
+work without the app.
 
 Two commands in the first row can also run without the app. `cdkd destroy`
 selects stacks from state when no app is configured, and `cdkd export` skips

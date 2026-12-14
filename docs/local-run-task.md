@@ -58,10 +58,10 @@ cdkd local run-task MyStack/TaskDef --from-state
 # containers run as the task role
 cdkd local run-task MyStack/Worker --assume-task-role
 
-# start and return; you clean up
+# start and return with a task ID for cleanup
 cdkd local run-task MyStack/Worker --detach
 
-# keep stopped containers to inspect
+# stream logs and keep the task containers for inspection
 cdkd local run-task MyStack/Worker --keep-running
 ```
 
@@ -75,8 +75,9 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `<target>` | — | The `AWS::ECS::TaskDefinition` to run. Required. |
 | `--assume-task-role [arn]` | off | Give the containers the task role's credentials, or those of the ARN you pass. See [AWS credentials in containers](#aws-credentials-in-containers). |
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
-| `--detach` | off | Start the containers and exit. No log streaming and no teardown. |
-| `--keep-running` | off | Leave the containers in place when the task exits. The network and sidecar are still removed. |
+| `--detach` | off | Start the containers, report the task ID and exit. |
+| `--json` | off | Write the task ID as JSON. Requires `--detach`. |
+| `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
 | `--no-pull` | off | Skip `docker pull` for every container image and the sidecar. |
@@ -272,9 +273,9 @@ real AWS, so cdkd reads it from the state record only when IAM is a
 `"real-aws"` exception under `Parameters`.
 
 **The `--profile` credentials file.** cdkd writes the file to a temporary
-directory with mode `0600` and removes it when the run ends. Under `--detach`
-the file stays, because the containers still mount it. cdkd prints its path
-so that you can delete it once the containers are gone.
+directory with mode `0600` and normally removes it at the end of the run.
+Under `--detach` the file stays mounted until `local stop-task` removes the
+containers and the file.
 
 ## Images
 
@@ -493,8 +494,9 @@ Three details:
 
 - You create the host path of a bind mount yourself. cdkd warns when it is
   missing.
-- A `DockerVolumeConfiguration` volume scoped to the `task` is removed when
-  the task exits.
+- cdkd removes a `DockerVolumeConfiguration` volume scoped to the `task`
+  during teardown. For retained tasks, `local stop-task` removes any such
+  volumes still present.
 - In place of an EFS volume, bind-mount a local directory at the same
   container path.
 
@@ -519,18 +521,94 @@ and skips the remaining cleanup. See [Stopping a server](local-emulation.md#stop
 
 ### `--detach` and `--keep-running`
 
-Two flags change the teardown.
+| Flag | What `run-task` does |
+| --- | --- |
+| `--detach` | Exits as soon as the containers start, leaving the task resources in place and skipping log streaming. |
+| `--keep-running` | Streams logs, waits for the essential container to exit, and returns its exit code while leaving the task containers in place. |
 
-`--detach` makes cdkd exit as soon as the containers are started. Nothing is
-torn down. cdkd prints the network name, and you find the containers with
-`docker ps --filter network=<name>` and remove them yourself. With a loopback
-AWS endpoint, that filter lists the forwarders but not the task containers,
-which share the forwarders' networks. cdkd prints the names of both. Remove
-the task containers first, then the forwarders.
+Both modes report the task ID and the `cdkd local stop-task` command for
+cleanup. With `--keep-running`, cdkd still attempts to remove the metadata
+sidecar and network during teardown. Resources that remain in use can stay
+behind and be cleaned up later with `local stop-task`.
 
-`--keep-running` skips step 2: the other containers are neither stopped nor
-removed, so you can `docker exec` into them. The network and the sidecar are
-still removed.
+## List and stop retained tasks
+
+Run these commands as the same local user and with the same Docker engine
+used to start the task. Listing and stopping use local task records under
+`~/.cdkd/local/tasks` and Docker. Both work from any directory and require
+neither synthesis nor AWS access. Task records contain no secret values.
+Tasks started by older cdkd versions that did not write these records
+require manual Docker cleanup.
+
+```bash
+# find the task ID for a detached or retained task
+cdkd local list-tasks
+
+# remove the resources for that task
+cdkd local stop-task 0123456789abcdef0123456789abcdef
+```
+
+Each local task ID is 32 lowercase hexadecimal characters. `stop-task`
+removes the task's remaining containers, forwarding containers, metadata
+sidecar, Docker network, task-owned volumes and any remaining temporary
+`--profile` credentials file. It preserves host bind mounts and Docker
+images.
+
+Stopping a task is idempotent. A valid task ID that has no record succeeds.
+If the task was started on a different Docker engine, `stop-task` refuses
+cleanup. If cleanup fails, cdkd retains the record so you can retry the same
+command after resolving the error.
+
+### JSON output
+
+On success, `cdkd local run-task <target> --detach --json` writes a single
+JSON object to stdout, with `taskId` as its string field. Progress and
+diagnostics go to stderr. `run-task` accepts `--json` only with `--detach`.
+
+```json
+{"taskId":"0123456789abcdef0123456789abcdef"}
+```
+
+`cdkd local list-tasks --json` writes a single JSON array to stdout. Each
+entry describes one recorded task, and an empty list is `[]`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `taskId` | string | The local task ID to pass to `stop-task`. |
+| `target` | string | The target passed to `run-task`. |
+| `status` | string | `RUNNING`, `STOPPED` or `UNKNOWN`. |
+| `createdAt` | ISO 8601 string | When the task was created. |
+| `mode` | string | `detach` or `keep-running`. |
+
+| Status | Meaning |
+| --- | --- |
+| `RUNNING` | At least one task container is running. |
+| `STOPPED` | All task containers have stopped or been removed. |
+| `UNKNOWN` | The current Docker engine differs from the original engine, or cdkd could not determine the container status. |
+
+### Clean up from a script
+
+Use `jq` to read the ID and a POSIX shell trap to stop the task when the
+script exits.
+
+```sh
+task_id=
+cleanup() {
+  status=$?
+  if [ -n "$task_id" ]; then
+    cdkd local stop-task "$task_id" || exit 1
+  fi
+  exit "$status"
+}
+trap cleanup 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+task=$(cdkd local run-task MyStack/Worker --detach --json) || exit 1
+task_id=$(printf '%s\n' "$task" | jq -er '.taskId') || exit 1
+cdkd local list-tasks --json
+```
 
 ## Limitations
 

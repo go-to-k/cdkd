@@ -94,17 +94,17 @@ export function createLocalRunTaskCommand(): Command {
     .addOption(
       new Option(
         '--keep-running',
-        "Don't docker rm -f the user containers on task exit (network + sidecar are still torn down). " +
-          'Use when you want to docker exec into a stopped container for post-mortems.'
+        'Keep task containers for debugging after exit. Use the stop-task subcommand to clean up.'
       ).default(false)
     )
     .addOption(
       new Option(
         '--detach',
         'Start the containers in the background and exit (skip log streaming + auto teardown). ' +
-          'Useful in CI smoke tests; caller manages container lifecycle.'
+          'Use the stop-task subcommand to clean up.'
       ).default(false)
     )
+    .option('--json', 'With --detach, print the task ID as JSON on stdout.')
     .addOption(
       new Option(
         '--from-state',

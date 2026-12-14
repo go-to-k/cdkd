@@ -231,6 +231,8 @@ export interface RunEcsTaskOptions {
  * handler.
  */
 export interface EcsRunState {
+  /** Ownership label for a run that can outlive this process. */
+  taskId?: string;
   network: TaskNetwork | undefined;
   /** Resolved docker volume names (`docker volume rm` on teardown). */
   dockerVolumeNames: string[];

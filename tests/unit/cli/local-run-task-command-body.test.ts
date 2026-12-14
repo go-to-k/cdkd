@@ -131,6 +131,8 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
 }));
 
+vi.mock('../../../src/local/detached-tasks.js', () => ({ dockerEngine: vi.fn(async () => 'unit-engine') }));
+
 vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createEcsRunState: vi.fn(() => ({ containers: [], entries: new Map() })),
@@ -232,7 +234,7 @@ beforeEach(() => {
         mountedBytes = readFileSync(hostPath, 'utf8');
       }
       return Promise.resolve({
-        state: { network: { networkName: 'cdkd-unit-net' }, forwarders: [] },
+        state: { network: { networkName: 'cdkd-unit-net', networkId:'a'.repeat(64), sidecarContainerId:'b'.repeat(64) }, forwarders: [], startedContainers:[{id:'c'.repeat(64)}],dockerVolumeNames:[] },
         exitCode: 0,
         essentialContainerName: undefined,
       });
@@ -368,7 +370,13 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     // would break: under `--detach` the containers outlive this process with
     // the file still mounted, so unlinking it breaks them. A fence that only
     // watched the dispose side would reward exactly that regression.
+    setEnv('HOME', credsDir);
     await runTask(['--detach']);
+    const { readTask, taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
+    expect(taskIds()).toHaveLength(1);
+    const record = readTask(taskIds()[0]!)!;
+    expect(record.mode).toBe('detach');
+    expect(JSON.stringify(record)).not.toContain(PROBE_SECRET);
 
     const mounted = (
       runEcsTaskMock.mock.calls[0]?.[1] as {
@@ -377,6 +385,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     ).profileCredentialsFile!;
 
     expect(existsSync(mounted.hostPath)).toBe(true);
+    expect(record.profileDir).toBe(path.dirname(mounted.hostPath));
     // NOT cleaned up here: `afterEach` sweeps every tmpdir the subject created,
     // so this case's deliberate survivor is removed on the failure path too.
   });

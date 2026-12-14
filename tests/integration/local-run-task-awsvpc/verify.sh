@@ -28,6 +28,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+. ../local-task-cleanup.sh
 
 CDKD="node ../../../dist/cli.js"
 SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
@@ -35,17 +36,11 @@ BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
 
 cleanup() {
   echo "==> Cleanup: stopping any leftover containers + networks"
-  docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' \
-    | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' \
-    | xargs -r docker network rm >/dev/null 2>&1 || true
+  cleanup_fixture_task
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
-
-echo "==> Pre-test orphan sweep"
-cleanup
 
 echo "==> Verifying Docker is available"
 docker version --format '{{.Server.Version}}' >/dev/null
@@ -68,7 +63,7 @@ trap 'rm -f "${OUT_FILE}"; (exit 130); cleanup; exit 130' INT
 trap 'rm -f "${OUT_FILE}"; (exit 143); cleanup; exit 143' TERM
 
 echo "==> Starting awsvpc task via --detach (output captured)"
-${CDKD} local run-task CdkdLocalRunTaskAwsvpcFixture/AwsvpcTask \
+${CDKD} local run-task CdkdLocalRunTaskAwsvpcFixture/AwsvpcTask --cluster "${TASK_CLUSTER}" \
   --detach --no-pull --container-host 127.0.0.1 \
   > "${OUT_FILE}" 2>&1
 echo "----- run-task output -----"
@@ -93,18 +88,18 @@ fi
 echo "    OK: awsvpc -> bridge warn present"
 
 echo "==> Asserting the awsvpc container is running"
-TASK_ID=""
+WEB_ID=""
 for _ in $(seq 1 30); do
-  TASK_ID=$(docker ps --filter "name=cdkd-local-cdkd-local-run-task-awsvpc-web-" --format '{{.ID}}' | head -1)
-  if [[ -n "${TASK_ID}" ]]; then break; fi
+  WEB_ID=$(docker ps --filter "name=cdkd-local-cdkd-local-run-task-awsvpc-web-" --format '{{.ID}}' | head -1)
+  if [[ -n "${WEB_ID}" ]]; then break; fi
   sleep 1
 done
-if [[ -z "${TASK_ID}" ]]; then
+if [[ -z "${WEB_ID}" ]]; then
   echo "FAIL: awsvpc container did not appear in docker ps within 30s"
   docker ps -a --filter "name=cdkd-local-"
   exit 1
 fi
-echo "    container: ${TASK_ID}"
+echo "    container: ${WEB_ID}"
 
 echo "==> Curling http://127.0.0.1:18080/ (bridge-fallback host-port publish)"
 RESPONSE=""
@@ -122,8 +117,8 @@ if ! grep -q "HELLO_AWSVPC" <<<"${RESPONSE}"; then
 fi
 echo "    OK: awsvpc container served HELLO_AWSVPC on the bridge fallback"
 
-echo "==> Tearing down (docker rm -f + network rm)"
-cleanup
+echo "==> Tearing down the detached task"
+stop_fixture_task
 
 echo "==> Asserting clean teardown — no leftover containers"
 LEFTOVER_CONTAINERS=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')

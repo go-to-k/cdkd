@@ -1,0 +1,137 @@
+import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { describeDockerFailure, getDockerCmd } from '../utils/docker-cmd.js';
+import { getLogger } from '../utils/logger.js';
+import { dockerStopArgs } from './ecs-task-runner/cleanup.js';
+import {
+  forgetTask,
+  readTask,
+  removeProfile,
+  TASK_LABEL,
+  taskIds,
+  type TaskRecord,
+} from './ecs-task-runner/detached-record.js';
+
+const execFileAsync = promisify(execFile);
+type Kind = 'container' | 'network' | 'volume';
+
+async function docker(args: string[], missingKind?: Kind): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(getDockerCmd(), args);
+    return stdout.trim();
+  } catch (err) {
+    const stderr = (err as { stderr?: string }).stderr ?? '';
+    if (missingKind) {
+      const id = args.at(-1)!;
+      const message = stderr
+        .trim()
+        .replace(/^Error(?: response from daemon)?: /i, '')
+        .toLowerCase();
+      const key = id.toLowerCase();
+      if (
+        message === `no such ${missingKind}: ${key}` ||
+        message === `${missingKind} ${key} not found` ||
+        (missingKind === 'volume' && message === `get ${key}: no such volume`)
+      )
+        return undefined;
+    }
+    throw new Error(`Docker ${args[0]} failed: ${describeDockerFailure(err, args)}`);
+  }
+}
+
+export async function dockerEngine(): Promise<string> {
+  const engine = await docker(['info', '--format', '{{.ID}}']);
+  if (!engine || engine === '<no value>')
+    throw new Error('Docker did not return an engine ID. Check docker info.');
+  return engine;
+}
+
+/** Project only ownership and status, never the container environment. */
+async function inspect(
+  kind: Kind,
+  id: string,
+  taskId: string
+): Promise<'running' | 'stopped' | 'gone'> {
+  const labels = kind === 'container' ? '.Config.Labels' : '.Labels';
+  const key = kind === 'volume' ? '.Name' : '.Id';
+  const status = kind === 'container' ? '{{.State.Running}}' : 'false';
+  const format = `{{${key}}} {{index ${labels} "${TASK_LABEL}"}} ${status}`;
+  const value = await docker([kind, 'inspect', '--format', format, id], kind);
+  if (value === undefined) return 'gone';
+  if (value === `${id} ${taskId} true`) return 'running';
+  if (value === `${id} ${taskId} false`) return 'stopped';
+  throw new Error(
+    `Cannot verify ownership of Docker ${kind} ${id}. Check the task record and Docker context.`
+  );
+}
+
+export async function listTasks() {
+  const ids = taskIds();
+  if (!ids.length) return [];
+  const engine = await dockerEngine().catch(() => undefined);
+  const rows = [];
+  for (const id of ids) {
+    const r = readTask(id);
+    if (!r) continue;
+    const { taskId, target, createdAt, mode } = r;
+    let status = 'UNKNOWN';
+    if (engine === r.engine) {
+      try {
+        const states = await Promise.all(r.containers.map((c) => inspect('container', c, taskId)));
+        status = states.includes('running') ? 'RUNNING' : 'STOPPED';
+      } catch {
+        // Keep the ID discoverable even if the daemon has become unavailable.
+      }
+    }
+    rows.push({ taskId, target, mode, createdAt, status });
+  }
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+async function remove(kind: Kind, id: string, record: TaskRecord, graceful = false): Promise<void> {
+  const state = await inspect(kind, id, record.taskId);
+  if (state === 'gone') return;
+  if (graceful && state === 'running') {
+    try {
+      await docker(dockerStopArgs(id), kind);
+    } catch {
+      getLogger().debug('Docker stop failed. Retrying with forced container removal.');
+    }
+  }
+  // -v removes the anonymous volumes with their container. Named volumes
+  // are checked separately, even if a previous stop already removed the app.
+  await docker([kind, 'rm', ...(kind === 'container' ? ['-f', '-v'] : []), id], kind);
+}
+
+export async function stopTask(id: string): Promise<void> {
+  const record = readTask(id);
+  if (!record) return;
+  if (record.engine !== (await dockerEngine())) {
+    throw new Error(
+      'This task belongs to another Docker engine. Switch to the original Docker context and retry.'
+    );
+  }
+  const failures: string[] = [];
+  const attempt = async (step: () => Promise<void> | void): Promise<void> => {
+    try {
+      await step();
+    } catch (err) {
+      failures.push((err as Error).message);
+    }
+  };
+  for (const c of record.containers) await attempt(() => remove('container', c, record, true));
+  // Leave the mounts and network intact if an app could still be using them.
+  if (!failures.length) {
+    await attempt(() => removeProfile(record));
+    for (const f of record.forwarders) await attempt(() => remove('container', f, record));
+    await attempt(() => remove('container', record.sidecar, record));
+    await attempt(() => remove('network', record.network, record));
+    for (const v of record.volumes) await attempt(() => remove('volume', v, record));
+  }
+  if (failures.length)
+    throw new Error(
+      `${failures.join('\n')}\nTask record retained. Retry with ${cdkdRemedy('cdkd local stop-task', id)}.`
+    );
+  forgetTask(id);
+}

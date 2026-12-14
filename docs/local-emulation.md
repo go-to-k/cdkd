@@ -31,7 +31,7 @@ Pick the command by the resource you want to run.
 | --- | --- | --- |
 | A Lambda function | [`cdkd local invoke`](local-invoke.md) | Once, then exits |
 | API Gateway (REST, HTTP, WebSocket) or a Function URL | [`cdkd local start-api`](local-start-api.md) | Until {kbd:ctrl+c} |
-| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits |
+| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits, or until startup completes with `--detach` |
 | An ECS service | [`cdkd local start-service`](local-start-service.md) | Until {kbd:ctrl+c} |
 | An Application Load Balancer | [`cdkd local start-alb`](local-start-alb.md) | Until {kbd:ctrl+c} |
 | A CloudFront distribution | [`cdkd local start-cloudfront`](local-start-cloudfront.md) | Until {kbd:ctrl+c} |
@@ -41,11 +41,14 @@ Pick the command by the resource you want to run.
 | A Lambda MicroVM image | [`cdkd local start-microvm`](local-start-microvm.md) | Until {kbd:ctrl+c} |
 
 `start-alb` starts the ECS services and Lambda functions behind the load
-balancer itself, so you do not run `start-service` next to it.
+balancer itself, so you do not run `start-service` next to it. To find and
+clean up a task started with `--detach` or `--keep-running`, see
+[List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 ## Requirements
 
-Docker must be running, because every command runs your code in a container:
+Start Docker to run workloads and clean up retained tasks. If Docker is
+unavailable, `list-tasks` shows recorded tasks with status `UNKNOWN`.
 
 - A Lambda function runs in the AWS Lambda Runtime Interface Emulator (RIE)
   image for its runtime. A container-image function runs in its own image;
@@ -70,7 +73,7 @@ roughly 50 MB. Later runs reuse the cached image. `--no-pull` skips the
 
 ## Naming the target
 
-Every command takes the resource to run as its argument, called the target.
+Commands that start a workload accept a resource argument called the target.
 You can write it in three ways:
 
 ```bash
@@ -793,7 +796,9 @@ an error.
 
 Press {kbd:ctrl+c} or send `SIGTERM` to stop a long-running command. cdkd then
 removes every container, sidecar, Docker network and temporary file the
-command created.
+command created. For tasks started with `--detach` or `--keep-running`, use
+[`cdkd local stop-task <task-id>`](local-run-task.md#list-and-stop-retained-tasks)
+to clean up remaining resources.
 
 If Docker itself hangs during that cleanup, send the signal again. `local
 start-api` and `local run-task` exit at once on the second signal and skip the

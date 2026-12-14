@@ -42,6 +42,7 @@ describe('createLocalRunTaskCommand', () => {
     expect(longs).toContain('--platform');
     expect(longs).toContain('--keep-running');
     expect(longs).toContain('--detach');
+    expect(longs).toContain('--json');
   });
 
   it('defaults --cluster to cdkd-local and --container-host to 127.0.0.1', () => {
