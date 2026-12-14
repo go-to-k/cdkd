@@ -1,7 +1,7 @@
 /**
  * The CloudFormation verdict ledger's fences (go-to-k/cdkd#8006): every row is
  * dated and anchored by a `cfn-verdict:` marker in its file, every marker
- * names a row, and every comment in `src/` stating that CloudFormation
+ * names a row, and every comment in `src/` or `scripts/` stating that CloudFormation
  * refuses or fails the same input carries a marker or a recorded reason why
  * it is not a verdict.
  *
@@ -11,25 +11,22 @@
  * stale rows in an issue instead.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CFN_VERDICTS, VERDICT_MARKER, ageInDays, staleVerdicts, type CfnVerdict } from '../../../scripts/cfn-verdicts.ts';
 import { renderStaleVerdictIssue } from '../../../scripts/cfn-verdict-staleness.ts';
+import { MARKER_REACH, ROOT, verdictScanFiles } from './_cfn-verdict-scan.ts';
 
-const ROOT = join(import.meta.dirname, '../../..');
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.generated.ts'))
-    .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)));
-}
-
-const SRC = sourceFiles('src');
+/**
+ * Every source file a verdict can sit in: `src/`, and `scripts/` for the
+ * generators' measured tables (#8241).
+ */
+const SCANNED = verdictScanFiles();
 
 /** Every `cfn-verdict:` marker in `src/` and `scripts/`, as `file -> ids`. */
 function markersByFile(): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const file of [...SRC, ...sourceFiles('scripts').filter((f) => f !== 'scripts/cfn-verdicts.ts')]) {
+  for (const file of SCANNED) {
     const ids = [...readFileSync(join(ROOT, file), 'utf8').matchAll(VERDICT_MARKER)].map((m) => m[1]!);
     if (ids.length > 0) out.set(file, ids);
   }
@@ -52,6 +49,8 @@ const VERDICT_PHRASE = new RegExp(
     String.raw`\b(?:CloudFormation|CFn)(?:'s)?(?: own)?(?: \w+)? (?:also )?(?:fails|refuses|rejects) (?:that|this|it|such|the|a|an|these|those|them|any)\b`,
     String.raw`\b(?:CloudFormation|CFn) (?:also )?(?:does not|doesn't) accept\b`,
     String.raw`\bas CloudFormation (?:also )?(?:refuses|rejects|fails)\b`,
+    String.raw`\b(?:which|that|as) (?:CloudFormation|CFn)(?:'s \w+(?: \w+)?)? (?:also |itself )?(?:refuses|rejects)\b`,
+    String.raw`\b(?:CloudFormation|CFn)(?:'s)?(?: own)?(?: \w+)? itself (?:refuses|rejects)\b`,
   ].join('|'),
   'i'
 );
@@ -79,9 +78,6 @@ function phraseLines(text: string): number[] {
     return VERDICT_PHRASE.test(line) || (VERDICT_PHRASE.test(`${line} ${next}`) && !VERDICT_PHRASE.test(next)) ? [i] : [];
   });
 }
-
-/** How far (lines) a phrase may sit from its verdict's marker. */
-const MARKER_REACH = 20;
 
 /**
  * Files whose phrase hits are not a CloudFormation verdict cdkd could go
@@ -239,8 +235,9 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'An Fn::GetAtt of an attribute the schema does not define is template-language semantics.',
   },
   'src/deployment/intrinsic-resolver/getatt-refusals.ts': {
-    hits: 2,
-    reason: 'An Fn::GetAtt of an attribute the schema does not define is template-language semantics.',
+    hits: 4,
+    reason:
+      'An Fn::GetAtt of an attribute the schema does not define is template-language semantics; the other hits describe the getatt-cfn-rejected-attributes set, marked at its declaration and its check.',
   },
   'src/deployment/intrinsic-resolver/params-conditions.ts': {
     hits: 1,
@@ -303,7 +300,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/composite-physical-id.ts': {
-    hits: 1,
+    hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/import-plan.ts': {
@@ -327,7 +324,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/type-schema.ts': {
-    hits: 1,
+    hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/scrub/producer-expression.ts': {
@@ -351,7 +348,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Custom-named replacement is template semantics.',
   },
   'src/deployment/rollback-executor/plan/failed-ops.ts': {
-    hits: 1,
+    hits: 2,
     reason: 'Describes what CloudFormation does with DeletionPolicy on a failed create, not a refusal.',
   },
   'src/provisioning/cloud-control/write-only-delete-parameters/final-snapshot-deletes.ts': {
@@ -434,6 +431,42 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'A template declaring both secret members is template semantics.',
   },
+  'scripts/gen-sdk-create-defaults.ts': {
+    hits: 16,
+    reason: 'The `cfn-refuses` site table, dated as one campaign at its sdk-create-defaults-cfn-refuses marker.',
+  },
+  'scripts/cc-update-measurements.ts': {
+    hits: 1,
+    reason: 'A Cloud Control update measurement note: AWS fails the update for cdkd and CloudFormation alike; cdkd refuses nothing.',
+  },
+  'scripts/gen-held-key-creates.ts': {
+    hits: 1,
+    reason: 'Safety guard: a create must not take over a holder outside the stack.',
+  },
+  'scripts/gen-sdk-attr-coverage.ts': {
+    hits: 1,
+    reason: 'Reads the getatt-cfn-rejected-attributes set to leave it out of a coverage report.',
+  },
+  'scripts/refresh-cfn-schemas.mjs': {
+    hits: 1,
+    reason: 'Refresh guidance naming a measured set; the verdict is dated at its consumer.',
+  },
+  'src/deployment/intrinsic-resolver/ref-values.ts': {
+    hits: 1,
+    reason: 'Describes CloudFormation rejecting a masked parameter value; cdkd refuses nothing here.',
+  },
+  'src/cli/commands/export/stack-tree.ts': {
+    hits: 1,
+    reason: 'Stack-name syntax is CloudFormation API semantics, not a handler verdict.',
+  },
+  'src/provisioning/providers/s3-bucket/sub-config.ts': {
+    hits: 2,
+    reason: 'cdkd warns and skips an empty rules collection; it refuses and fails nothing.',
+  },
+  'scripts/measure-property-shape.ts': {
+    hits: 1,
+    reason: 'The measurement script behind the property-shape row.',
+  },
 };
 
 describe('cfn-verdicts ledger (#8006)', () => {
@@ -469,9 +502,10 @@ describe('cfn-verdicts ledger (#8006)', () => {
     expect(orphans).toEqual([]);
   });
 
-  it('finds a marker near every "CloudFormation fails the same" comment in src', () => {
+  it('finds a marker near every "CloudFormation fails the same" comment in src and scripts', () => {
     const unmarked: string[] = [];
-    for (const file of SRC) {
+    expect(SCANNED.filter((file) => file.startsWith('scripts/')).length).toBeGreaterThan(50);
+    for (const file of SCANNED) {
       if (file in NOT_A_VERDICT) continue;
       const text = readFileSync(join(ROOT, file), 'utf8');
       const lines = text.split('\n');
@@ -491,7 +525,7 @@ describe('cfn-verdicts ledger (#8006)', () => {
     const counts = Object.fromEntries(
       Object.keys(NOT_A_VERDICT).map((file) => [
         file,
-        SRC.includes(file) ? phraseLines(readFileSync(join(ROOT, file), 'utf8')).length : -1,
+        SCANNED.includes(file) ? phraseLines(readFileSync(join(ROOT, file), 'utf8')).length : -1,
       ])
     );
     const pinned = Object.fromEntries(Object.entries(NOT_A_VERDICT).map(([file, entry]) => [file, entry.hits]));

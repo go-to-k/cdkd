@@ -32,7 +32,10 @@
  *
  * Each row's `id` appears as `cfn-verdict: <id>` in a comment of `file` (under
  * `src/` or `scripts/`), at the verdict; `cfn-verdicts.test.ts` fails on a marker with no row and on a
- * row with no marker. Re-measuring a row means running its `remeasure` A/B
+ * row with no marker. `cfn-verdict-population-8241.test.ts` finds the sites
+ * that state no such phrase: every file naming a CloudFormation refusal in an
+ * identifier or literal (`CFN_REFUSED_*`, `'refuse-cfn-fails'`) carries a
+ * marker or a reviewed reason. Re-measuring a row means running its `remeasure` A/B
  * and setting `measuredOn` to that day. Where CloudFormation now succeeds,
  * fix cdkd instead (as #8000 did) and delete the row with its marker.
  */
@@ -1097,5 +1100,73 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-12-12',
     evidence: '#8173',
     remeasure: 'a single-instance environment whose OperationsRole holds only AWSElasticBeanstalkService + AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy (no ec2:CreateTags); expect CREATE_FAILED "The stack ... associated with environment ... is in CREATE_FAILED state"',
+  },
+  // Found by the refusal-table population (go-to-k/cdkd#8241): each table was
+  // dated in its own comment but had no row.
+  {
+    id: 'getatt-cfn-rejected-attributes',
+    file: 'src/deployment/intrinsic-resolver/getatt-refusals.ts',
+    subject:
+      '`CFN_REJECTED_GETATT_ATTRIBUTES`: an `Fn::GetAtt` of an attribute CloudFormation rejects at template validation (two types\' `Id`, a nested stack\'s attributes other than `Outputs.<Key>`)',
+    kind: 'plan-time',
+    measuredOn: '2026-11-14',
+    evidence: '#6242',
+    remeasure: 'per listed attribute, a change set whose template reads it with `Fn::GetAtt`; expect a validation error "does not support attribute type"',
+  },
+  {
+    id: 'export-import-refused-despite-registry',
+    file: 'src/cli/commands/export/type-schema.ts',
+    subject:
+      '`CFN_IMPORT_REFUSED_DESPITE_REGISTRY`: `cdkd export` refuses `AWS::AppSync::GraphQLApi`, which an IMPORT change set refused although its registry schema reads importable',
+    kind: 'plan-time',
+    measuredOn: '2026-09-18',
+    evidence: '#3414',
+    remeasure: 'an IMPORT change set carrying one AppSync GraphQL API by its ARN; expect "ResourceTypes [AWS::AppSync::GraphQLApi] are not supported for Import"',
+  },
+  {
+    id: 'lambda-inline-code-runtime-removal',
+    file: 'src/provisioning/providers/lambda-function/runtime-removal.ts',
+    subject: 'removing `Runtime` from an `AWS::Lambda::Function` whose `Code` is an inline `ZipFile`',
+    kind: 'plan-time',
+    measuredOn: '2026-12-03',
+    evidence: '#7538 (batch 10, PR #7616)',
+    remeasure: 'a function with inline ZipFile code and a Runtime; UPDATE removing Runtime; expect UPDATE_FAILED "Using the ZipFile attribute requires a runtime to be specified"',
+  },
+  {
+    id: 'firehose-only-destination-removal',
+    file: 'src/provisioning/providers/firehose/update.ts',
+    subject: 'removing the only destination block of an `AWS::KinesisFirehose::DeliveryStream`',
+    kind: 'plan-time',
+    measuredOn: '2026-12-03',
+    evidence: '#7538 (batch 10, PR #7616)',
+    remeasure: 'a stream with only ExtendedS3DestinationConfiguration (and one with S3DestinationConfiguration); UPDATE removing it; expect UPDATE_FAILED "At least one destination or source configuration update must be provided"',
+  },
+  {
+    id: 'route53-hosted-zone-name-spelling',
+    file: 'src/provisioning/providers/route53/shared.ts',
+    subject: 'a Route 53 record `HostedZoneName` that is not the zone\'s lower-case name with its trailing dot',
+    kind: 'plan-time',
+    measuredOn: '2026-11-18',
+    evidence: '#6540',
+    remeasure: 'a RecordSet naming its zone as `<zone>` and as `<ZONE>.`; expect each create to fail with NotFound',
+  },
+  {
+    id: 's3-logging-blank-destination',
+    file: 'src/provisioning/providers/s3-bucket/logging-destination.ts',
+    subject: '`AWS::S3::Bucket` `LoggingConfiguration.DestinationBucketName: \'\'` (CloudFormation forwards it and S3 answers "The specified bucket is not valid")',
+    kind: 'plan-time',
+    measuredOn: '2026-12-08',
+    evidence: '#7873 (PR #7893)',
+    remeasure: 'a CREATE of a bucket with `LoggingConfiguration: { DestinationBucketName: \'\' }`; expect CREATE_FAILED "The specified bucket is not valid"',
+  },
+  {
+    id: 'ddb-gt-table-level-settings',
+    file: 'src/provisioning/providers/dynamodb-globaltable/replica-shape.ts',
+    subject:
+      '`AWS::DynamoDB::GlobalTable` table-level settings: `TableType: Regional` with more than one replica, a read block at both the table and a replica, `ReadOnDemandThroughputSettings` on a PROVISIONED table',
+    kind: 'plan-time',
+    measuredOn: '2026-11-01',
+    evidence: '#2762',
+    remeasure: 'a CREATE change set per shape; expect the handler to refuse each',
   },
 ];

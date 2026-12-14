@@ -80,6 +80,7 @@ export function validateResourceTypes(this: ProviderRegistry, resourceTypes: Set
  * ALSO runs the mutually-exclusive-property check
  * ({@link validateMutuallyExclusiveProperties}), which throws BEFORE any
  * routing decision is logged — a template CloudFormation itself rejects
+ * (cfn-verdict: validate-mutually-exclusive (dated in scripts/cfn-verdicts.ts, #8006))
  * should not first produce a page of routing chatter. Issue
  * [#1802](https://github.com/go-to-k/cdkd/issues/1802) adds the nested
  * `required` check ({@link validateNestedRequiredProperties}) at the same

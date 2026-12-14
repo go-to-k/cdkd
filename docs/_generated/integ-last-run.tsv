@@ -181,7 +181,7 @@ drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph c
 drift-revert-cloudfront-dependents	2026-11-29T09:56:18Z	PASS	558	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-create-only	2026-12-12T20:33:08Z	PASS	230	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
-drift-revert-firehose	2026-12-05T08:15:27Z	PASS	757	verify.sh	PR #7738 sha 6a272291c (#7734); rc=0, orph clean
+drift-revert-firehose	2026-12-14T00:18:28Z	PASS	631	verify.sh	PR 8277 sha 25c19ba6f: rc ok, orph clean
 drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
@@ -197,7 +197,7 @@ dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-11-29T11:45:15Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamodb-fix-forward-orphan	2026-11-29T11:35:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-dynamodb-globaltable	2026-12-12T07:54:39Z	PASS	1989	verify.sh	#8092 PR #8112 sha af3902e64 (merged main with #8133 fixture fix); own state bucket; destroy 0 errors; orph clean
+dynamodb-globaltable	2026-12-14T00:18:28Z	PASS	1917	verify.sh	PR 8277 sha 25c19ba6f: rc ok, orph clean
 dynamodb-globaltable-implied-stream	2026-12-04T17:14:48Z	PASS	296	verify.sh	rc ok, orph clean; Phase 5b replica PITR period removal resets to 35 (#7680)
 dynamodb-globaltable-replica-settings	2026-12-01T02:14:36Z	PASS	4081	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
 dynamodb-globaltable-unsettled-index-insights	2026-12-12T02:02:32Z	PASS	115	verify.sh	rc ok, orph clean (#8094 branch)
@@ -344,7 +344,7 @@ kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, or
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kvs-import-source-replace	2026-12-11T13:29:22Z	PASS	85	verify.sh	rc ok, orph clean (#8054)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-13T22:19:57Z	PASS	120	verify.sh	PR 8273: rc ok, orph clean
+lambda	2026-12-14T00:18:28Z	PASS	109	verify.sh	PR 8277 sha 25c19ba6f: rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -545,7 +545,7 @@ rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, o
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-02T05:04:25Z	PASS	240	verify.sh	#7570 plan row shows the kept-copy skip, no recreate; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
-route53	2026-12-09T20:18:53Z	PASS	572	verify.sh	sha 25472ef36, rc ok, orph clean (#7960)
+route53	2026-12-14T00:18:28Z	PASS	921	verify.sh	PR 8277 sha 25c19ba6f: rc ok, orph clean
 route53-drift-import	2026-12-13T19:59:21Z	PASS	100	verify.sh	rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)

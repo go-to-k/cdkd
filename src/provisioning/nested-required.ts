@@ -324,6 +324,8 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
  * change set (us-east-1, none executed), and the #7683 batch 9 A/B saw cdkd
  * send each one: AWS answered with a `ValidationException` or an HTTP 500
  * (issue [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
+ *
+ * cfn-verdict: nested-required-paths (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [
@@ -349,6 +351,8 @@ export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<stri
  * CREATE change set (us-east-1, none executed), and the #7683 batch 9 A/B saw
  * cdkd send it: Route53 answered with an XML parse error (issue
  * [#7950](https://github.com/go-to-k/cdkd/issues/7950)).
+ *
+ * cfn-verdict: nested-required-paths (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_ORPHAN_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['AWS::Route53::RecordSet', new Set(['GeoProximityLocation.Coordinates'])],

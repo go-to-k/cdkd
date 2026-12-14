@@ -217,6 +217,7 @@ export function refuseCfnGroupZoneShape(
   const index = records.findIndex(
     (record) => record['HostedZoneName'] !== undefined || record['HostedZoneId'] !== undefined
   );
+  // cfn-verdict: route53-record-set-group-shapes (dated in scripts/cfn-verdicts.ts, #8006)
   if (index >= 0) {
     refuse(
       `Record set group ${logicalId}: RecordSets[${index}] declares a hosted zone, which ` +

@@ -6,7 +6,7 @@ import type { UpdateContext } from '../../../types/resource.js';
  * go-to-k/cdkd#7538: removing `Runtime` from a function whose `Code` is an
  * inline `ZipFile` fails on CloudFormation before any change ("Using the
  * ZipFile attribute requires a runtime to be specified", real CloudFormation
- * A/B, us-east-1; the function kept its runtime). `UpdateFunctionConfiguration`
+ * A/B, us-east-1, 2026-12-03; the function kept its runtime). `UpdateFunctionConfiguration`
  * treats the omitted member as "no change", so cdkd would keep the live
  * runtime and report success. The template path refuses it before any call.
  *
@@ -32,6 +32,7 @@ export function refuseInlineCodeRuntimeRemoval(
     !Array.isArray(code) &&
     (code as Record<string, unknown>)['ZipFile'] != null;
   if (!inline) return;
+  // cfn-verdict: lambda-inline-code-runtime-removal (dated in scripts/cfn-verdicts.ts, #8006)
   throw markNonRetryable(
     new ProvisioningError(
       `Lambda function ${logicalId}: the template removes Runtime while Code is an inline ` +

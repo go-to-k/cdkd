@@ -261,6 +261,8 @@ export function typeIsImportUnsupported(entry: PrimaryIdentifierCacheEntry): boo
  * | Type | measured |
  * |---|---|
  * | `AWS::AppSync::GraphQLApi` | us-east-1, 2026-09-18, the `export` integ fixture: registry `[read, create, update, delete, list]` / `FULLY_MUTABLE` / identifier `Arn`; `CreateChangeSet --change-set-type IMPORT` carrying the API (resolved to its ARN) rejected with `ResourceTypes [AWS::AppSync::GraphQLApi] are not supported for Import`. `AWS::AppSync::ApiKey` is NOT here: a standalone IMPORT changeset carrying one key with `{ApiId, ApiKeyId}` reached `CREATE_COMPLETE` the same day. (issue #3414) |
+ *
+ * cfn-verdict: export-import-refused-despite-registry (dated in scripts/cfn-verdicts.ts, #8006)
  */
 const CFN_IMPORT_REFUSED_DESPITE_REGISTRY: ReadonlyMap<string, string> = new Map([
   [
@@ -274,6 +276,8 @@ const CFN_IMPORT_REFUSED_DESPITE_REGISTRY: ReadonlyMap<string, string> = new Map
  * The measurement behind a {@link CFN_IMPORT_REFUSED_DESPITE_REGISTRY}
  * entry, or `undefined` when CloudFormation has not been measured refusing the
  * type. Exported for unit tests.
+ *
+ * cfn-verdict: export-import-refused-despite-registry (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function cfnRefusesImportDespiteRegistry(resourceType: string): string | undefined {
   return CFN_IMPORT_REFUSED_DESPITE_REGISTRY.get(resourceType);

@@ -282,6 +282,8 @@ export function isOwnArnAttribute(resourceType: string, attributeName: string): 
  * serving; refused instead, for parity. A nested stack's are every read-only
  * attribute but a dotted `Outputs.<Key>` (each probed by a change set,
  * us-east-1, 2026-11-14), refused for the same parity.
+ *
+ * cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
   'AWS::CloudFormation::WaitConditionHandle.Id',
@@ -361,6 +363,7 @@ export function guardedPhysicalIdFallback(
   // so the verdict depends on nothing recorded: decided first, before the heal
   // probe (a re-read cannot change it) and the strict arm (whose "drop
   // --strict-getatt" remedy would not help).
+  // cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
   if (CFN_REJECTED_GETATT_ATTRIBUTES.has(`${resourceType}.${attributeName}`)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
