@@ -45,6 +45,7 @@ import {
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { isCfnTagList, isServiceManagedTagKey } from './revert-merge.js';
 
 /** The unset-at-capture keys of one drifted outcome, by what a revert can do with each. */
 export interface UnsetKeyRevert {
@@ -112,6 +113,19 @@ export function unsetKeyRevertSplit(
     else if (verdict?.verdict === 'reset-by-value') resetByValue[key] = verdict.value;
     else if (verdict?.verdict === 'irreversible') irreversible[key] = verdict.reason;
     else unmeasured.push(key);
+  }
+  // A tag list reset by removal keeps its AWS-service-authored entries
+  // (`AmazonECSManaged`, `aws:*`), as every tag revert does
+  // (docs/cli-drift-accept-revert.md): sent as just those entries instead.
+  for (const key of [...measuredReset]) {
+    const live = awsProperties[key];
+    if (!isCfnTagList(live)) continue;
+    const kept = live.filter(
+      (tag) => typeof tag['Key'] === 'string' && isServiceManagedTagKey(tag['Key'])
+    );
+    if (kept.length === 0) continue;
+    measuredReset.splice(measuredReset.indexOf(key), 1);
+    resetByValue[key] = kept;
   }
   // go-to-k/cdkd#8266: a key the restored alternate displaces in the same SDK
   // request, decided per record.

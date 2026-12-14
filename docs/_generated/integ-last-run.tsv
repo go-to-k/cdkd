@@ -170,7 +170,7 @@ docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
-drift-cc-unset-keys	2026-12-13T20:00:35Z	PASS	180	verify.sh	rc ok, orph clean
+drift-cc-unset-keys	2026-12-14T04:06:27Z	PASS	201	verify.sh	rc ok, orph clean (#8282 @59ffd5de2)
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-11T19:20:10Z	PASS	266	verify.sh	rc ok, orph clean, 5f7078b8d
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
@@ -187,7 +187,7 @@ drift-revert-readback-placeholders	2026-12-12T20:33:08Z	PASS	245	verify.sh	PR #8
 drift-revert-storage-lens	2026-12-12T20:33:08Z	PASS	90	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 drift-revert-vpc	2026-12-13T22:19:57Z	PASS	431	verify.sh	PR 8273: rc ok, orph clean
 drift-rotation-schedule-revert	2026-11-29T11:31:00Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
-drift-sdk-unset-keys	2026-12-13T20:03:31Z	PASS	149	verify.sh	rc ok, orph clean
+drift-sdk-unset-keys	2026-12-14T04:06:14Z	PASS	210	verify.sh	rc ok, orph clean (#8282 @59ffd5de2)
 drift-sg-sibling-rules	2026-12-11T06:16:55Z	PASS	361	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 drift-sibling-query-logging-archive-rule	2026-12-13T21:27:56Z	PASS	171	verify.sh	rc ok, orph clean; #8255 PR #8272
 drift-sibling-recapture-subnet-ipv6	2026-12-13T21:27:56Z	PASS	166	verify.sh	rc ok, orph clean; #8255 PR #8272

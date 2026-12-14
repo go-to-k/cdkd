@@ -20,7 +20,15 @@
  * `getDriftAbsentMeansDefaultKeys` names. Every other pair of the population
  * is listed in `scripts/unset-revert-unmeasured-baseline.txt` and keeps the
  * refusal (`tests/unit/provisioning/unset-revert-verdicts-population-8280.test.ts`).
- * Add a row only from a measurement, never from documentation.
+ * Add a row only from a measurement, never from documentation, and only for
+ * an update path that writes the key alone (a per-attribute call, a patch, a
+ * dedicated reset): an update that REPLACES the whole resource configuration
+ * resets any setting cdkd does not read back, so such a row also needs every
+ * member of that call's input to be read
+ * (`tests/unit/provisioning/unset-revert-full-replace-8280.test.ts`). A
+ * schedule's `UpdateSchedule` takes `ActionAfterCompletion`, which the read
+ * does not return, so its `Description` stays in the baseline although the
+ * key itself was measured to clear (#8280 review).
  */
 
 /** What a measured revert of an unset-at-capture key does. */
@@ -69,12 +77,14 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],
-    ['AWS::Scheduler::Schedule', { Description: BY_OPERATION }],
     ['AWS::ECR::Repository', { LifecyclePolicy: BY_OPERATION }],
+    // Full-replace updates (`PutMetricAlarm`, `PutRule`) whose every input
+    // member the provider reads back, so nothing unread is reset
+    // (`unset-revert-full-replace-8280.test.ts`).
     ['AWS::CloudWatch::Alarm', { DatapointsToAlarm: BY_OPERATION }],
-    ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
     // The rule reads back `Description: ""`, an unset spelling.
     ['AWS::Events::Rule', { Description: BY_OPERATION }],
+    ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
     // A removed scalar is left as it is (CloudFormation parity); patched to
     // "" API Gateway clears it.
     [

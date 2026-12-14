@@ -175,8 +175,8 @@ if grep -qF "NOT reverted" "${LOG}"; then
   echo "[verify] FAIL: a resource was refused; every key here has a measured reset"
   exit 1
 fi
-# SQS attribute reads can lag a write: poll up to 60 s for the reset.
-for attempt in $(seq 1 13); do
+# SQS applies an attribute change within 60 s: poll up to 90 s for the reset.
+for attempt in $(seq 1 19); do
   [ "${attempt}" -gt 1 ] && sleep 5
   LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)"
   case "${LIVE_RAP}" in ""|None) break ;; esac
@@ -191,10 +191,15 @@ expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
 aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
   --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}' </dev/null
-for _ in $(seq 1 12); do
-  [ "$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)" != None ] && break
-  sleep 5
+# Poll up to 90 s until the re-set policy reads back; an empty or `None`
+# read is not it.
+RESET_SEEN=no
+for attempt in $(seq 1 19); do
+  [ "${attempt}" -gt 1 ] && sleep 5
+  LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)"
+  case "${LIVE_RAP}" in ""|None) ;; *denyAll*) RESET_SEEN=yes; break ;; esac
 done
+[ "${RESET_SEEN}" = yes ] || { echo "[verify] FAIL: the re-set RedriveAllowPolicy never read back (${LIVE_RAP})"; exit 1; }
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 grep -qF "RedriveAllowPolicy" "${LOG}" || { echo "[verify] FAIL: the second RedriveAllowPolicy was not reported"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes

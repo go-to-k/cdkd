@@ -2095,7 +2095,7 @@ sdk AWS::S3Express::DirectoryBucket BucketEncryption BucketName DataRedundancy I
 sdk AWS::S3Tables::Table Compaction OpenTableFormat SnapshotManagement Tags
 sdk AWS::S3Tables::TableBucket EncryptionConfiguration MetricsConfiguration StorageClassConfiguration TableBucketName Tags UnreferencedFileRemoval
 sdk AWS::S3Vectors::VectorBucket EncryptionConfiguration Tags VectorBucketName
-sdk AWS::Scheduler::Schedule EndDate FlexibleTimeWindow KmsKeyArn Name ScheduleExpression ScheduleExpressionTimezone StartDate State Target
+sdk AWS::Scheduler::Schedule Description EndDate FlexibleTimeWindow KmsKeyArn Name ScheduleExpression ScheduleExpressionTimezone StartDate State Target
 sdk AWS::SecretsManager::Secret Description KmsKeyId Name ReplicaRegions Tags Type
 sdk AWS::ServiceDiscovery::HttpNamespace Description Name Tags
 sdk AWS::ServiceDiscovery::PrivateDnsNamespace Description Name Properties Tags

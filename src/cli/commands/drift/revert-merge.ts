@@ -59,7 +59,7 @@ function tagKeys(tags: ReadonlyArray<Record<string, unknown>>): string[] {
 const SERVICE_MANAGED_TAG_KEYS: ReadonlySet<string> = new Set(['AmazonECSManaged']);
 
 /** Whether a tag key is AWS-service-authored, per {@link SERVICE_MANAGED_TAG_KEYS}. */
-function isServiceManagedTagKey(key: string): boolean {
+export function isServiceManagedTagKey(key: string): boolean {
   return SERVICE_MANAGED_TAG_KEYS.has(key) || key.startsWith('aws:');
 }
 
