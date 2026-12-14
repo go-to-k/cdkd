@@ -62,7 +62,9 @@ export async function dockerEngine(): Promise<TaskEngine | undefined> {
     else process.env['DOCKER_CONTEXT'] = previous;
   };
   if (pin) {
-    const context = await docker(['context', 'show']);
+    // No argument selects the active context, including on Docker 20.10
+    // where the newer "context show" subcommand is unavailable.
+    const context = await docker(['context', 'inspect', '--format', '{{.Name}}']);
     if (!context) return undefined;
     process.env['DOCKER_CONTEXT'] = context;
   }

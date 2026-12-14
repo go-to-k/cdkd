@@ -551,9 +551,9 @@ used to start the task. Listing and stopping use local task records under
 neither synthesis nor AWS access. Task records contain no secret values.
 The only task-management flag is `--json` on `local list-tasks`.
 
-When using Docker, `run-task` and `stop-task` each select the active Docker
-context at startup and keep using it for that invocation, even if the default
-context changes.
+For retained tasks, `run-task`, `list-tasks` and `stop-task` each select the
+active Docker context at startup and keep using it for that invocation, even
+if the default context changes. Explicit connection settings take precedence.
 
 Tasks started by older cdkd versions that did not write these records
 require manual Docker cleanup. The list skips unreadable or unsupported

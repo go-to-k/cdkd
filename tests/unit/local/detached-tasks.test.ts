@@ -211,6 +211,7 @@ describe('local retained tasks', () => {
       return original(args);
     });
     await stopTask(id);
+    expect(run).toHaveBeenCalledWith(['context', 'inspect', '--format', '{{.Name}}']);
     expect(seen.length).toBeGreaterThan(5);
     expect(new Set(seen)).toEqual(new Set(['original']));
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
@@ -218,7 +219,7 @@ describe('local retained tasks', () => {
   it.each(['DOCKER_HOST', 'DOCKER_CONTEXT'])('respects explicit %s', async (key) => {
     vi.stubEnv(key, 'explicit');
     await stopTask(id);
-    expect(run).not.toHaveBeenCalledWith(['context', 'show']);
+    expect(run.mock.calls.some(([args]) => args[0] === 'context')).toBe(false);
     expect(process.env[key]).toBe('explicit');
   });
   it('keeps mounts and helpers while removal fails, then retries with force if stop fails', async () => {
