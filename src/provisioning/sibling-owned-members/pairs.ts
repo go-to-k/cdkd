@@ -89,9 +89,9 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     child: `AWS::${service}::DBCluster`,
     parent: `AWS::${service}::GlobalCluster`,
     key: 'SourceDBClusterIdentifier',
-    verdict: 'live-owned',
+    verdict: 'helper',
     evidence:
-      'A DBCluster joins via GlobalClusterIdentifier. Drift leaves the undeclared primary to the member (#8303).',
+      'undeclaredUncomparedDriftKeys (#8303): a DBCluster joins via GlobalClusterIdentifier',
   })),
   // go-to-k/cdkd#8234: a sibling sets the parent's key after the parent's
   // capture; the unset-key comparison (`cc-unset-at-capture.ts`) leaves it,

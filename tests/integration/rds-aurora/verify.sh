@@ -321,7 +321,7 @@ seed_tg_cc_api() {
 seed_aurora_cc_api() {
   local state seeded by
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
-  # The legacy record predates unset-key capture. Carrying the SDK read's
+  # Simulate a record from before unset-key capture. Carrying the SDK read's
   # omissions over to a Cloud Control read invents AllocatedStorage drift (#8303).
   seeded=$(echo "${state}" | jq -e '.resources |= with_entries(
     if .value.resourceType == "AWS::RDS::DBCluster" and (.key | test("^AuroraCluster"))
