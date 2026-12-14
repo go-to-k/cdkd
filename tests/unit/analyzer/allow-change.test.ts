@@ -47,6 +47,7 @@ describe('allow-change', () => {
     'Stack/F#a.',
     'destrucitve=Stack/**',
     'destructive =Stack/**',
+    'destructive= Stack/**',
     'destructive, broadening=Stack/**',
   ])('rejects invalid selector %j', (text) => {
     expect(() => new ChangeAllowance([text])).toThrow(/allow-change/);
@@ -69,6 +70,17 @@ describe('allow-change', () => {
     expect(report).toContain(text);
     expect(report).not.toContain('private');
   });
+  it('preserves literal equals signs in construct paths and scopes rules to checks', () => {
+    const allowance = new ChangeAllowance(['destructive,broadening=Stack/a=b#Code']);
+    expect(allowance.appliesTo('any-change')).toBe(false);
+    expect(allowance.appliesTo('destructive')).toBe(true);
+    expect(allowance.appliesTo('broadening')).toBe(true);
+    const template = { Resources: { F: { Type: type, Metadata: { 'aws:cdk:path': 'Stack/a=b/Default' } } } };
+    const plan = { check: 'any-change' as const, records, template, changes: [update] };
+    expect(new ChangeAllowance(['Stack/a=b']).filter(plan).changes).toEqual([]);
+    expect(new ChangeAllowance([]).filter(plan)).toEqual({ changes: [update], allowed: [] });
+  });
+
   it('matches unchanged and deleted resources for warnings and uses the current path first', () => {
     const allowance = new ChangeAllowance(['Stack/Fn#Unused', 'Stack/New', type, 'Other', 'F']);
     const template = {
@@ -98,6 +110,32 @@ describe('allow-change', () => {
   });
   it.each(['CREATE', 'DELETE'] as const)('a property rule cannot authorize %s', (changeType) => {
     expect(apply(['**#*'], { ...update, changeType }).changes).toHaveLength(1);
+  });
+  it('allows all resource changes of the selected type and keeps unrelated resources', () => {
+    const other = { ...update, logicalId: 'Other', resourceType: 'AWS::SQS::Queue' };
+    const changes = [
+      { ...update, logicalId: 'New', changeType: 'CREATE' as const },
+      { ...update, changeType: 'DELETE' as const },
+      other,
+    ];
+    const result = new ChangeAllowance([type]).filter({ check: 'any-change', records, changes });
+    expect(result.changes).toEqual([other]);
+    expect(result.allowed.map((entry) => entry.logicalId)).toEqual(['New', 'F']);
+  });
+  it('allows a nested image update by its containing property but keeps unrelated changes', () => {
+    const resourceType = 'AWS::ECS::TaskDefinition';
+    const image = pc('ContainerDefinitions', [{ Image: 'repo:v1' }], [{ Image: 'repo:v2' }]);
+    const cpu = pc('Cpu', '256', '512');
+    const plan = {
+      check: 'any-change' as const,
+      records: {},
+      changes: [{ ...update, resourceType, propertyChanges: [image, cpu] }],
+    };
+    for (const property of ['ContainerDefinitions', 'ContainerDefinitions.*.Image']) {
+      const result = new ChangeAllowance([resourceType + '#' + property]).filter(plan);
+      expect(result.changes[0]?.propertyChanges).toEqual([cpu]);
+      expect(result.allowed[0]?.property).toBe('ContainerDefinitions');
+    }
   });
   it('keeps all differences of a partially covered property and leaves the plan untouched', () => {
     const change = {
@@ -137,6 +175,16 @@ describe('allow-change', () => {
       ).toHaveLength(1);
     }
   });
+  it.each(['***', 'prefix-***', ['***'], { hidden: '***' }].map(token => ({ token })))(
+    'does not infer that an indistinguishable sibling stayed unchanged (%j)',
+    ({ token }) => {
+      const env = (mode: string) => ({ Variables: { MODE: mode, TOKEN: token } });
+      const change = { ...update, propertyChanges: [pc('Environment', env('old'), env('new'))] };
+      expect(apply(['**#Environment.Variables.MODE'], change).changes).toEqual([change]);
+      expect(apply(['**#Environment.Variables.MODE', '**#Environment.Variables.TOKEN'], change).changes).toEqual([]);
+      expect(apply(['**#Environment'], change).changes).toEqual([]);
+    }
+  );
   it('does not mistake a key containing a separator for a nested path', () => {
     const change = { ...update, propertyChanges: [pc('Data', { 'A/B': 1 }, { 'A/B': 2 })] };
     expect(apply(['**#Data.A.B'], change).changes).toHaveLength(1);

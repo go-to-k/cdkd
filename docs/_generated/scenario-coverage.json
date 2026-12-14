@@ -987,6 +987,11 @@
       ]
     },
     {
+      "name": "connect-campaigns",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "connect-instance",
       "annotated": false,
       "scenarios": []
@@ -4910,6 +4915,7 @@
     "cognito-remove-protection-temp-password",
     "cognito-schema-rollback",
     "cognito-userpool-user-ref",
+    "connect-campaigns",
     "connect-instance",
     "created-before-failure-revert",
     "creation-policy-cfn-init",

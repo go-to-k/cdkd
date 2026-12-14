@@ -1,27 +1,27 @@
 {
-  "specVersion": "0.1.239",
+  "specVersion": "0.1.241",
   "summary": {
     "sdkTypes": 134,
-    "sdkPairs": 394,
-    "sdkMoving": 87,
-    "ccTypes": 1617,
-    "ccPairs": 5781,
+    "sdkPairs": 395,
+    "sdkMoving": 88,
+    "ccTypes": 1623,
+    "ccPairs": 5821,
     "ccByRule": {
-      "no-in-place-update": 996,
-      "creation-timestamp": 396,
+      "no-in-place-update": 997,
+      "creation-timestamp": 398,
       "own-identity": 657,
-      "primary-identifier": 581,
+      "primary-identifier": 586,
       "arn-template": 125,
-      "update-timestamp": 385,
+      "update-timestamp": 387,
       "creator": 26,
       "owner-account": 30,
-      "identifier-arn-member": 87,
-      "update-marker": 144,
+      "identifier-arn-member": 90,
+      "update-marker": 146,
       "parent-fixed": 2,
-      "operational-status": 659
+      "operational-status": 666
     },
     "ccByHand": 94,
-    "ccBaseline": 1599
+    "ccBaseline": 1617
   },
   "sdk": [
     {
@@ -1323,6 +1323,15 @@
       "attribute": "LustreMountName",
       "verdict": "never",
       "reason": "assigned at create"
+    },
+    {
+      "type": "AWS::FSx::FileSystem",
+      "attribute": "OntapInterclusterIpAddresses",
+      "verdict": "moved-by",
+      "properties": [
+        "OntapConfiguration"
+      ],
+      "reason": "adding HA pairs may add intercluster addresses for the new file servers"
     },
     {
       "type": "AWS::FSx::FileSystem",
@@ -3314,6 +3323,7 @@
       "UpdatedAt"
     ],
     "AWS::AgentRegistry::RegistryRecord": [
+      "QuarantineStatus",
       "Status",
       "UpdatedAt"
     ],
@@ -3392,6 +3402,10 @@
     ],
     "AWS::ApplicationSignals::ServiceLevelObjective": [
       "LastUpdatedTime"
+    ],
+    "AWS::Assurance::Environment": [
+      "Status",
+      "UpdatedAt"
     ],
     "AWS::Athena::CapacityReservation": [
       "Status"
@@ -3716,6 +3730,10 @@
     "AWS::CleanRoomsML::TrainingDataset": [
       "Status"
     ],
+    "AWS::CloudExtensions::ProfileEntry": [
+      "LatestVersion",
+      "ResolvedVersion"
+    ],
     "AWS::CloudFormation::GeneratedTemplate": [
       "LastUpdatedTime",
       "Progress",
@@ -3809,6 +3827,9 @@
     ],
     "AWS::CloudWatch::DomainForOrganization": [
       "Status",
+      "UpdatedAt"
+    ],
+    "AWS::CloudWatch::Experiment": [
       "UpdatedAt"
     ],
     "AWS::CloudWatch::Integration": [
@@ -4175,10 +4196,14 @@
       "State"
     ],
     "AWS::EC2::VPCEncryptionControl": [
+      "ResourceExclusions.ApiGatewayV2.State",
+      "ResourceExclusions.ApiGatewayV2.StateMessage",
       "ResourceExclusions.EgressOnlyInternetGateway.State",
       "ResourceExclusions.EgressOnlyInternetGateway.StateMessage",
       "ResourceExclusions.ElasticFileSystem.State",
       "ResourceExclusions.ElasticFileSystem.StateMessage",
+      "ResourceExclusions.GlobalAccelerator.State",
+      "ResourceExclusions.GlobalAccelerator.StateMessage",
       "ResourceExclusions.InternetGateway.State",
       "ResourceExclusions.InternetGateway.StateMessage",
       "ResourceExclusions.Lambda.State",
@@ -5344,6 +5369,9 @@
     "AWS::Redshift::Snapshot": [
       "Status"
     ],
+    "AWS::RedshiftServerless::ExpressConfiguration": [
+      "LoggingConfiguration.S3TablePublishStatus"
+    ],
     "AWS::RedshiftServerless::Namespace": [
       "Namespace.Status"
     ],
@@ -5880,6 +5908,8 @@
     ],
     "AWS::AgentRegistry::RegistryRecord": [
       "Artifact",
+      "QuarantinedAt",
+      "QuarantinedBy",
       "RecordArn",
       "RecordId",
       "RegistryArn",
@@ -5924,9 +5954,6 @@
       "EnvironmentArn",
       "Type",
       "Web.AccessLogConfig.CloudWatchLogsConfig.LogGroupArn"
-    ],
-    "AWS::AmplifyGen3::NetworkConnector": [
-      "NetworkConnectorArn"
     ],
     "AWS::ApiGateway::DomainName": [
       "DistributionDomainName",
@@ -6035,6 +6062,12 @@
     ],
     "AWS::ApplicationSignals::ServiceLevelObjective": [
       "EvaluationType"
+    ],
+    "AWS::Assurance::Environment": [
+      "EnvironmentId",
+      "IdentityStore.ApplicationArn",
+      "IdentityStore.Region",
+      "ServiceRole"
     ],
     "AWS::Athena::CapacityReservation": [
       "AllocatedDpus",
@@ -6306,6 +6339,19 @@
       "CollaborationIdentifier",
       "MembershipArn"
     ],
+    "AWS::CloudExtensions::Profile": [
+      "EntryCount",
+      "ExtensionDefaults.InterfaceDefaults.Http.Authentication.ExtensionKey.AccessKeyId"
+    ],
+    "AWS::CloudExtensions::ProfileEntry": [
+      "Approved",
+      "Arn",
+      "EffectiveSettings",
+      "ExtensionDisplayName",
+      "Id",
+      "Inherited",
+      "ProfileName"
+    ],
     "AWS::CloudFormation::GeneratedTemplate": [
       "TotalWarnings"
     ],
@@ -6411,6 +6457,7 @@
     ],
     "AWS::Cognito::UserPoolClient": [
       "ClientSecret",
+      "ClientSecretArn",
       "Name"
     ],
     "AWS::Cognito::UserPoolDomain": [
@@ -6575,9 +6622,6 @@
     "AWS::DMS::ReplicationInstance": [
       "ReplicationInstancePrivateIpAddresses",
       "ReplicationInstancePublicIpAddresses"
-    ],
-    "AWS::DRS::RecoveryPlan": [
-      "RecoveryPlanID"
     ],
     "AWS::DSQL::Cluster": [
       "EncryptionDetails",
@@ -6828,8 +6872,10 @@
     ],
     "AWS::EC2::VPCEncryptionControl": [
       "ResourceExclusions",
+      "ResourceExclusions.ApiGatewayV2",
       "ResourceExclusions.EgressOnlyInternetGateway",
       "ResourceExclusions.ElasticFileSystem",
+      "ResourceExclusions.GlobalAccelerator",
       "ResourceExclusions.InternetGateway",
       "ResourceExclusions.Lambda",
       "ResourceExclusions.NatGateway",
@@ -7296,10 +7342,6 @@
     ],
     "AWS::Kinesis::Queue": [
       "QueueCreationTimestamp"
-    ],
-    "AWS::LakeFormation::DataLakeSettings": [
-      "CatalogId",
-      "UniqueId"
     ],
     "AWS::Lambda::RuntimeAlias": [
       "Compatibility"
@@ -8143,6 +8185,12 @@
     ],
     "AWS::Redshift::SnapshotSchedule": [
       "AssociatedClusterCount"
+    ],
+    "AWS::RedshiftServerless::ExpressConfiguration": [
+      "DbName",
+      "Endpoint",
+      "WorkgroupArn",
+      "WorkgroupName"
     ],
     "AWS::RedshiftServerless::Namespace": [
       "Namespace",

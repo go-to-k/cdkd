@@ -11,6 +11,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 import {
   extractGetAttRefs,
+  hasComputedGetAtt,
   recordedAndDesiredOf,
 } from '../analyzer/diff-calculator/in-place-promotion.js';
 import {
@@ -160,6 +161,7 @@ export async function findAffectedExports({
       output,
       currentState.outputs[exportName],
       changes,
+      conditions,
       resolve,
       replaces,
       legacyMaskedReads,
@@ -183,6 +185,7 @@ async function valueMayChange(
   output: TemplateOutput,
   publishedValue: unknown,
   changes: ReadonlyMap<string, ResourceChange>,
+  conditions: Readonly<Record<string, boolean>>,
   resolve: (value: unknown) => Promise<unknown>,
   replaces: (logicalId: string) => boolean,
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
@@ -219,7 +222,14 @@ async function valueMayChange(
       readsUpdatedCustomResource = true;
       continue;
     }
-    const verdict = inPlaceUpdateMayMove(change, reads, resources?.[logicalId]?.attributes);
+    const verdict = inPlaceUpdateMayMove(
+      change,
+      reads,
+      changes,
+      replaces,
+      conditions,
+      resources?.[logicalId]?.attributes
+    );
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
@@ -378,6 +388,9 @@ export async function findChangedDeferredExports(
 function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
+  changes: ReadonlyMap<string, ResourceChange>,
+  replaces: (logicalId: string) => boolean,
+  conditions: Readonly<Record<string, boolean>>,
   // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
@@ -413,7 +426,7 @@ function inPlaceUpdateMayMove(
         type,
         attr,
         changed,
-        (prop) => recordedAndDesiredOf(change, prop),
+        (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
         recordedAttributes
       )
     ) {
@@ -442,20 +455,13 @@ export function inRunStackKey(stackName: string, region: string): string {
 // As on the no-change path, a pre-v9 record only backfills its export list.
 export function exportNamesChanged(state: StackState, next: ReadonlySet<string>): boolean {
   const previous = state.exportNames;
+  if (previous === undefined) return false;
   return (
-    previous !== undefined &&
-    (previous.length !== next.size || previous.some((name) => !next.has(name)))
+    !Array.isArray(previous) ||
+    previous.length !== next.size ||
+    previous.some((name) => typeof name !== 'string' || !next.has(name)) ||
+    new Set(previous).size !== next.size
   );
-}
-
-// A computed GetAtt can read a different attribute than a literal GetAtt
-// of the same owner in this output. The static read set cannot prove stability.
-function hasComputedGetAtt(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false;
-  const getAtt = (value as Record<string, unknown>)['Fn::GetAtt'];
-  if (Array.isArray(getAtt) && (typeof getAtt[0] !== 'string' || typeof getAtt[1] !== 'string'))
-    return true;
-  return Object.values(value).some(hasComputedGetAtt);
 }
 
 /** Even if --allow-change covers the resources, it never covers their
@@ -468,6 +474,19 @@ export function outputsDependOnPendingChanges(
   recreateTargets?: ReadonlySet<string>
 ): boolean {
   const { resources } = state;
+  // Also check indirect reads in recordedAndDesiredOf. A forced replacement
+  // can have a NO_CHANGE row and still invalidate a previously resolved Ref.
+  const replaces = (id: string): boolean => {
+    const change = changes.get(id);
+    return (
+      recreateTargets?.has(id) === true ||
+      change?.providerReplacement !== undefined ||
+      change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true ||
+      (change?.changeType === 'UPDATE' &&
+        Object.hasOwn(resources, id) &&
+        resources[id]?.resourceType !== change.resourceType)
+    );
+  };
   let movedOwners: string[] | undefined;
   for (const output of Object.values(template.Outputs ?? {})) {
     if (output.Condition !== undefined && conditions?.[output.Condition] === false) continue;
@@ -494,16 +513,21 @@ export function outputsDependOnPendingChanges(
         );
         if (movedOwners.includes(id)) return true;
       }
+      if (replaces(id)) return true;
       if (!change || change.changeType === 'NO_CHANGE') continue;
       if (
         change.changeType !== 'UPDATE' ||
-        record?.resourceType !== change.resourceType ||
-        recreateTargets?.has(id) ||
-        change.providerReplacement !== undefined ||
-        change.propertyChanges?.some((pc) => pc.requiresReplacement) ||
+        !record ||
         isCustomResourceType(change.resourceType) ||
         reads === undefined ||
-        inPlaceUpdateMayMove(change, reads, record.attributes) !== 'unchanged'
+        inPlaceUpdateMayMove(
+          change,
+          reads,
+          changes,
+          replaces,
+          conditions ?? {},
+          record.attributes
+        ) !== 'unchanged'
       )
         return true;
     }

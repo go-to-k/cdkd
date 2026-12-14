@@ -2,7 +2,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
 import type { OutputChange } from '../../../analyzer/outputs-diff.js';
 import type { DiffCalculator } from '../../../analyzer/diff-calculator.js';
-import type { SecurityDiff } from '../../../analyzer/security-diff.js';
+import type { StackDiffResult } from './types.js';
 import { isScrutinizedProperty } from '../../../analyzer/security-changes.js';
 import {
   SECRET_MASK,
@@ -634,11 +634,11 @@ export function recordedValuesOf(
  * kept, so `--fail-on` and the counts decide as before.
  */
 export function securityDiffWithPassedSecretWithheld(
-  securityDiff: () => Promise<SecurityDiff>,
+  securityDiff: StackDiffResult['securityDiff'],
   changes: ReadonlyMap<string, ResourceChange>,
   template: CloudFormationTemplate,
   tainted: ReadonlySet<string>
-): () => Promise<SecurityDiff> {
+): StackDiffResult['securityDiff'] {
   // A changed IAM / security-group property (what the table formats) whose
   // template reads a tainted name: a seeded nested row, or a reader of one
   // the table never shows, withholds nothing.
@@ -658,8 +658,8 @@ export function securityDiffWithPassedSecretWithheld(
     );
   });
   if (!touched) return securityDiff;
-  return async () => {
-    const shown = await securityDiff();
+  return async (allowance) => {
+    const shown = await securityDiff(allowance);
     if (shown.rendered === '') return shown;
     return { ...shown, rendered: SECURITY_TABLE_WITHHELD };
   };

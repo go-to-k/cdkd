@@ -79,6 +79,7 @@ import { explicitNamePropertyFor, withSkipPrefix } from '../../provisioning/reso
 import { createReadOnlyAttributeHealerFactory } from '../../deployment/read-only-attribute-healer.js';
 import { readDbInstanceAvailabilityZone } from '../../provisioning/providers/rds/live-zone.js';
 import type { ResourceState, StackState } from '../../types/state.js';
+import type { ChangeAllowance } from '../../analyzer/allow-change.js';
 import type { SecurityDiff } from '../../analyzer/security-diff.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import {
@@ -105,14 +106,14 @@ function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
 }
 
 /** The node's security diff; a node without one cannot be judged, so it fails. */
-function securityDiffOf(node: DiffTreeNode): Promise<SecurityDiff> {
+function securityDiffOf(node: DiffTreeNode, allowance?: ChangeAllowance): Promise<SecurityDiff> {
   if (node.securityDiff === undefined) {
     throw new CdkdError(
       safeMsg`No security diff for stack ${node.displayName}; its security changes cannot be decided.`,
       'SECURITY_DIFF_FAILED'
     );
   }
-  return node.securityDiff();
+  return node.securityDiff(allowance);
 }
 
 /** A security table, one log call per row: a value cannot add a row of its own. */
@@ -851,7 +852,7 @@ async function runDiff(
     // Check a copy only after rendering the complete diff and deciding refusals.
     const checked =
       allowance && !securityOnly && failOn !== 'never'
-        ? await checkAllowedChanges(trees.flatMap(treeNodes), allowance, failOn, options)
+        ? checkAllowedChanges(trees.flatMap(treeNodes), allowance, failOn, options)
         : undefined;
     if (
       failOn === 'any-change' &&
@@ -897,11 +898,15 @@ async function runDiff(
       let broadening = 0;
       for (const node of trees.flatMap(treeNodes)) {
         const security = await securityDiffOf(node);
-        if (!(checked?.get(node)?.broadening ?? security.broadening)) {
-          if (security.broadening && !options.json)
-            logTable(security.rendered, (row) => logger.info(row));
-          continue;
+        const remaining = allowance ? await securityDiffOf(node, allowance) : security;
+        if (
+          !options.json &&
+          security.broadening &&
+          (!remaining.broadening || security.rendered !== remaining.rendered)
+        ) {
+          logTable(security.rendered, (row) => logger.info(row));
         }
+        if (!remaining.broadening) continue;
         broadening++;
         // `error`, so it reaches stderr under `--json` too.
         logger.error(
@@ -912,7 +917,7 @@ async function runDiff(
             'After applying --allow-change, the remaining permission changes no longer cancel out.'
           );
         }
-        logTable(security.rendered, (row) => logger.error(row));
+        logTable(remaining.rendered, (row) => logger.error(row));
       }
       if (broadening > 0) throw new DiffDetectedError();
     }

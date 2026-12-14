@@ -286,6 +286,99 @@ describe('cdkd diff --fail-on', () => {
       expect(warned()).not.toContain("'S/Queue' does not select");
     }, 30_000);
 
+    it.each([
+      ['all changed properties allowed', 2, undefined],
+      ['an unallowed property on the same resource', 3, 1],
+    ] as const)(
+      'shows the full any-change diff with %s',
+      async (_label, visibility, code) => {
+        stateForDiff.value = stateWith({
+          Q: queue({ properties: { DelaySeconds: 1, VisibilityTimeout: 2 } }),
+        });
+        synthTemplate({
+          Q: { ...QUEUE_TEMPLATE, Properties: { DelaySeconds: 2, VisibilityTimeout: visibility } },
+        });
+
+        const result = await runDiff([
+          'S',
+          '--fail-on=any-change',
+          '--allow-change',
+          'S/Queue#DelaySeconds',
+          '--allow-change',
+          'AWS::SQS::Queue#DelaySeconds',
+        ]);
+
+        expect(result.code).toBe(code);
+        expect(printed()).toContain('Stack S:');
+        expect(printed()).toContain('[~] Q (AWS::SQS::Queue) S/Queue');
+        expect(printed()).toContain('0 to create, 1 to update, 0 to delete');
+        expect(printed()).toContain('      - DelaySeconds:');
+        if (visibility === 3) expect(printed()).toContain('      - VisibilityTimeout:');
+        expect(printed().match(/change\(s\) allowed by --allow-change/g)).toHaveLength(1);
+        expect(printed()).toContain('1 change(s) allowed by --allow-change (--fail-on=any-change)');
+        expect(printed().match(/S\/Queue#DelaySeconds \(allowed by/g)).toHaveLength(1);
+      },
+      30_000
+    );
+
+    it.each([
+      ['the pathless deletion only', ['AWS::SNS::Topic'], 1],
+      ['both deletions', ['AWS::SNS::Topic', 'S/Resource'], undefined],
+    ] as const)(
+      'shows both destructive rows while allowing %s',
+      async (_label, rules, code) => {
+        stateForDiff.value = stateWith({
+          Topic: queue({ resourceType: 'AWS::SNS::Topic' }),
+          Q: queue({ constructPath: 'S/Resource' }),
+        });
+        synthTemplate({});
+
+        const result = await runDiff([
+          'S',
+          '--fail-on=destructive',
+          ...rules.flatMap((rule) => ['--allow-change', rule]),
+        ]);
+
+        expect(result.code).toBe(code);
+        expect(printed().split('\n')).toContain('  [-] Topic (AWS::SNS::Topic)');
+        expect(printed()).toContain('[-] Q (AWS::SQS::Queue) S/Resource');
+        expect(printed()).toContain('0 to create, 0 to update, 2 to delete');
+        expect(printed()).toContain(
+          `${rules.length} change(s) allowed by --allow-change (--fail-on=destructive)`
+        );
+        expect(printed()).toContain("S: AWS::SNS::Topic Topic (allowed by 'AWS::SNS::Topic')");
+        if (code === 1) {
+          expect(result.said).toContain('Found 1 destructive change(s)');
+          expect(result.said).toContain('S: AWS::SQS::Queue S/Resource Q will be destroyed');
+          expect(result.said).not.toContain('Topic');
+        } else {
+          expect(printed()).toContain("S/Resource (allowed by 'S/Resource')");
+        }
+      },
+      30_000
+    );
+
+    it('fails any-change with the same full diff when the rule is scoped to destructive', async () => {
+      stateForDiff.value = stateWith({ Q: queue({ constructPath: 'S/Queue/Resource' }) });
+      synthTemplate({});
+      const baseline = await runDiff(['S', '--fail-on=any-change']);
+      const baselineDiff = printed();
+      mockLoggerInfo.mockClear();
+      mockLoggerError.mockClear();
+
+      const result = await runDiff([
+        'S',
+        '--fail-on=any-change',
+        '--allow-change',
+        'destructive=S/Queue',
+      ]);
+
+      expect(result).toEqual(baseline);
+      expect(result.code).toBe(1);
+      expect(printed()).toBe(baselineDiff);
+      expect(printed()).toContain('[-] Q (AWS::SQS::Queue) S/Queue');
+    }, 30_000);
+
     it.each(['Q', 'Missing'])('keeps unresolved Outputs after allowing a create (Ref %s)', async (ref) => {
       stateForDiff.value = stateWith({});
       synthTemplate({ Q: QUEUE_TEMPLATE }, { Url: { Value: { Ref: ref } }, Literal: { Value: 'new' } });
@@ -296,7 +389,9 @@ describe('cdkd diff --fail-on', () => {
     it('keeps an export-only change with the same output key and value', async () => {
       stateForDiff.value = { ...stateWith({}), outputs: { Published: 'same' }, exportNames: [] };
       synthTemplate({ Q: QUEUE_TEMPLATE }, { Published: { Value: 'same', Export: { Name: 'Published' } } });
-      expect((await runDiff(['S', '--fail', '--allow-change', 'S/Queue'])).code).toBe(1);
+      const result = await runDiff(['S', '--fail', '--allow-change', 'S/Queue']);
+      expect(result.code).toBe(1);
+      expect(result.said).toContain('Stack S: Outputs or exports');
     }, 30_000);
 
     it('leaves an output removal in --fail even when every resource change is allowed', async () => {
@@ -428,6 +523,21 @@ describe('cdkd diff --fail-on', () => {
       const result = await runDiff(['S', '--fail-on=broadening', '--allow-change', 'S/Old']);
       expect(result.code).toBe(1);
       expect(result.said).toContain('no longer cancel out');
+      expect(result.said).toContain('s3:GetObject');
+      expect(result.said).toContain('New');
+
+      // The complete diff now also broadens, but only the unrelated group is
+      // visible there. The error must still identify the remaining policy.
+      synthTemplate({ New: { Type: 'AWS::IAM::Policy', Properties: properties }, Sg: SG });
+      mockLoggerError.mockClear();
+      mockLoggerInfo.mockClear();
+      const mixed = await runDiff([
+        'S', '--fail-on=broadening', '--allow-change', 'S/Old', '--allow-change', 'AWS::EC2::SecurityGroup',
+      ]);
+      expect(mixed.code).toBe(1);
+      expect(mixed.said).toContain('s3:GetObject');
+      expect(mixed.said).not.toContain('Everyone (IPv4)');
+      expect(mockLoggerInfo).toHaveBeenCalledWith(expect.stringContaining('Everyone (IPv4)'));
     }, 30_000);
 
     it('passes the removal of a security group, which destructive fails', async () => {

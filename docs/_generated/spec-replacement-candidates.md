@@ -7,7 +7,7 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.239 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.241 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`), or the
 CloudFormation reference documents as "Updates are not supported" (`not-supported`,
@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 487 (replace 34, update 336, baseline 13, hand rule 104).
+Candidates: 486 (replace 34, update 335, baseline 13, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -498,7 +498,6 @@ Candidates: 487 (replace 34, update 336, baseline 13, hand rule 104).
 | `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Principal` | not-supported | update |
 | `AWS::VerifiedPermissions::Policy#Definition.TemplateLinked.Resource` | not-supported | update |
 | `AWS::VpcLattice::ResourceConfiguration#ResourceConfigurationDefinition.ArnResource` | not-supported | update |
-| `AWS::Wisdom::AIPrompt#Tags` | yes | update |
 | `AWS::Wisdom::KnowledgeBase#Tags` | yes | update |
 | `AWS::WorkSpaces::Workspace#BundleId` | maybe | update |
 | `AWS::WorkSpaces::Workspace#RootVolumeEncryptionEnabled` | maybe | update |

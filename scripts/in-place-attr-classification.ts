@@ -675,6 +675,10 @@ const HAND_CLASSIFICATION: Classification = {
   },
   'AWS::FSx::FileSystem': {
     Id: ID,
+    OntapInterclusterIpAddresses: movedBy(
+      ['OntapConfiguration'],
+      'adding HA pairs may add intercluster addresses for the new file servers'
+    ),
     ResourceARN: never('derived from the file system id'),
     RootVolumeId: never('created with the file system'),
     DNSName: FIXED_ENDPOINT,

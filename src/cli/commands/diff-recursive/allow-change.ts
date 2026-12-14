@@ -30,6 +30,15 @@ export function changeChecks(
 ): Pick<StackDiffResult, 'securityDiff' | 'constructPath' | 'checkChanges'> {
   const { resources: records } = state;
   const securityInputs = { stackName, records, template, secretMask: () => mask };
+  const project = (allowance: ChangeAllowance, check: Exclude<DiffFailOn, 'never'>) =>
+    allowance.filter({
+      stackName,
+      check,
+      recreateTargets: replaceResources,
+      changes: changes.values(),
+      records,
+      template,
+    });
   const shownName = (text: string): string => mask(displaySafe(mask(text)));
   return {
     constructPath: (id) => {
@@ -37,20 +46,19 @@ export function changeChecks(
       const path = constructPathOf(template, id) ?? recorded;
       return typeof path === 'string' ? shownName(shortConstructPath(path)) : undefined;
     },
-    securityDiff: () => diffSecurity({ ...securityInputs, changes: changes.values() }),
-    checkChanges: async (allowance, check) => {
+    // Both tables pass through the node's provenance checks. References
+    // in a remaining row still have to account for pre-approved updates.
+    securityDiff: (allowance) =>
+      allowance
+        ? diffSecurity({
+            ...securityInputs,
+            changes: project(allowance, 'broadening').changes,
+            fullPlan: [...changes.values()],
+          })
+        : diffSecurity({ ...securityInputs, changes: changes.values() }),
+    checkChanges: (allowance, check) => {
       allowance.recordResources(records, template);
-      const { changes: remaining, allowed } = allowance.filter({
-        stackName,
-        check,
-        recreateTargets: replaceResources,
-        changes: changes.values(),
-        records,
-        template,
-      });
-      // Only decisions and display labels leave this closure. In particular,
-      // a nested stack can withhold the original security table by provenance:
-      // never substitute a table computed here for the one on the tree.
+      const { changes: remaining, allowed } = project(allowance, check);
       return {
         allowed: allowed.map((row) => ({
           logicalId: shownName(row.logicalId),
@@ -73,24 +81,20 @@ export function changeChecks(
           check === 'destructive'
             ? findDestructiveChanges(stackName, remaining, records, template)
             : [],
-        broadening:
-          check === 'broadening' && allowance.appliesTo(check)
-            ? (await diffSecurity({ ...securityInputs, changes: remaining })).broadening
-            : undefined,
       };
     },
   };
 }
 
 /** Visit every selected node before warning about unmatched CLI rules. */
-export async function checkAllowedChanges(
+export function checkAllowedChanges(
   nodes: DiffTreeNode[],
   allowance: ChangeAllowance,
   failOn: Exclude<DiffFailOn, 'never'>,
   options: { allowChange?: string[]; json?: boolean }
 ) {
   const logger = getLogger();
-  const checked = new Map<DiffTreeNode, Awaited<ReturnType<StackDiffResult['checkChanges']>>>();
+  const checked = new Map<DiffTreeNode, ReturnType<StackDiffResult['checkChanges']>>();
   for (const node of nodes) {
     if (!node.checkChanges) {
       throw new CdkdError(
@@ -98,7 +102,13 @@ export async function checkAllowedChanges(
         'ALLOW_CHANGE_FAILED'
       );
     }
-    checked.set(node, await node.checkChanges(allowance, failOn));
+    const result = node.checkChanges(allowance, failOn);
+    checked.set(node, result);
+    if (result.outputsUncertain && node.outputChanges.length === 0) {
+      logger.error(
+        safeMsg`Stack ${node.displayName}: Outputs or exports changed or could not be confirmed unchanged (--fail-on=any-change).`
+      );
+    }
   }
   const allowed = [...checked.values()].flatMap((result) => result.allowed);
   if (allowed.length > 0) {

@@ -39,9 +39,12 @@ export class NestedApprovalOrderStack extends cdk.Stack {
     });
     new ssm.StringParameter(this, 'Marker', {
       parameterName: '/cdkd-integ-7312/marker',
-      stringValue: `marker-${VERSION}`,
+      stringValue: MODES.includes('policy') ? 'marker-policy' : `marker-${VERSION}`,
     });
-    new Child(this, 'Child', { input: input.stringValue });
+    const child = new Child(this, 'Child', { input: input.stringValue });
+    if (MODES.includes('policy')) {
+      child.nestedStackResource!.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
+    }
     if (EXTRA) new Extra(this, 'Extra');
   }
 }

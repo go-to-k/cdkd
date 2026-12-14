@@ -55,7 +55,7 @@ export interface DiffTreeNode {
    * {@link StackDiffResult.securityDiff}: `--fail-on=broadening` only. Every
    * node `buildDiffTree` makes carries it; optional only for hand-built nodes.
    */
-  securityDiff?: () => Promise<SecurityDiff>;
+  securityDiff?: StackDiffResult['securityDiff'];
   /**
    * Per-resource Cloud Control API auto-route hits (issue [#614]). Maps each
    * logical ID that #614's auto-fallback would route via CC API to the
@@ -166,14 +166,12 @@ export interface StackDiffResult {
   checkChanges: (
     allowance: ChangeAllowance,
     check: 'any-change' | 'destructive' | 'broadening'
-  ) => Promise<{
+  ) => {
     allowed: AllowedChange[];
     hasResourceChanges: boolean;
     outputsUncertain: boolean;
     destructiveChanges: DestructiveChange[];
-    /** Absent when the original security diff can decide the check. */
-    broadening: boolean | undefined;
-  }>;
+  };
   /**
    * go-to-k/cdkd#6871: per nested-stack row, its child's effective stack tags
    * (`undefined` when its `Tags` could not be read), as the deploy computes them.
@@ -185,7 +183,7 @@ export interface StackDiffResult {
    * must see what the deploy sends) and renders through this node's printing
    * mask; nothing else of the unmasked changes leaves this function.
    */
-  securityDiff: () => Promise<SecurityDiff>;
+  securityDiff: (allowance?: ChangeAllowance) => Promise<SecurityDiff>;
   /** Per-key Outputs changes (issue #1921); empty when unchanged or unresolvable. */
   outputChanges: OutputChange[];
   /**

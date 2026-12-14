@@ -147,6 +147,14 @@ unset CDKD_TEST_UPDATE
 REFUSAL="requires approval (--require-approval=broadening), but stdin is not interactive"
 
 echo "==> Phase 1: creating the role broadens; cdk.json's level refuses it"
+run_cdkd diff "${STACK}" --security-only
+expect_rc 0 "show trust policy before creating the role"
+expect_log "Defined in"
+if ! grep -F 'sts:AssumeRole' "${LOG}" | grep -F 'lambda.amazonaws.com' | grep -F "${STACK}/Role" >/dev/null; then
+  echo "FAIL: the trust policy must identify the role that defines it" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
 run_cdkd deploy "${STACK}"
 expect_rc 1 "first deploy under cdk.json requireApproval=broadening without a terminal"
 expect_log "${REFUSAL}"

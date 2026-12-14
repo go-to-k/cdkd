@@ -11,6 +11,7 @@
  * stored side (masked, or legacy plaintext), scanning the WHOLE rendered
  * output (text, `--json`, every log line) for the plaintext.
  */
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vite-plus/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -56,6 +57,7 @@ import {
 } from '../../../src/cli/commands/diff-recursive.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { MIN_NEEDLE_LENGTH } from '../../../src/deployment/secret-redaction.js';
+import { maskDeletedSubtree } from '../../../src/cli/commands/diff-recursive/deleted-subtree-taint.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
 import {
   SECURITY_TABLE_WITHHELD,
@@ -669,14 +671,43 @@ describe('securityDiffWithPassedSecretWithheld (#7068 review)', () => {
     expect((await shown()).rendered).toBe('TABLE');
   });
 
-  it('withholds it when one does, keeping the verdict', async () => {
+  it('also forwards the allowance when withholding a deleted subtree', async () => {
+    const node: DiffTreeNode = {
+      stackName: 'Parent~Deleted',
+      displayName: 'Parent~Deleted',
+      region: 'us-east-1',
+      changes: new Map(),
+      ccApiRoutes: new Map(),
+      children: [],
+      outputChanges: [],
+      adoptedOrphans: [],
+      blocking: [],
+      unreadable: [],
+      unreadableContainers: [],
+      unreadableOrphans: [],
+      destructiveChanges: [],
+      securityDiff: async (rules) => ({ broadening: !rules, rendered: 'TABLE' }),
+    };
+    maskDeletedSubtree(node);
+    expect(await node.securityDiff!()).toEqual({ broadening: true, rendered: SECURITY_TABLE_WITHHELD });
+    expect(await node.securityDiff!(new ChangeAllowance(['AWS::IAM::Policy']))).toEqual({
+      broadening: false,
+      rendered: SECURITY_TABLE_WITHHELD,
+    });
+  });
+
+  it('withholds both tables, keeping each verdict when a tainted property changes', async () => {
     const shown = securityDiffWithPassedSecretWithheld(
-      securityDiff,
+      async (rules) => ({ broadening: rules === undefined, rendered: 'TABLE' }),
       changes,
       template({ 'Fn::GetAtt': ['Child', 'Outputs.O'] }) as never,
       new Set([...tainted, 'Pol'])
     );
     expect(await shown()).toEqual({ broadening: true, rendered: SECURITY_TABLE_WITHHELD });
+    expect(await shown(new ChangeAllowance(['AWS::IAM::Policy']))).toEqual({
+      broadening: false,
+      rendered: SECURITY_TABLE_WITHHELD,
+    });
   });
 });
 

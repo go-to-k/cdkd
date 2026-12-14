@@ -9,9 +9,9 @@ paths:
 DAG builder, template parser. `drift-*` normalizers:
 [layout-drift.md](layout-drift.md); every area: [code-layout.md](code-layout.md).
 
-- **diff-calculator.ts** — the state-vs-template diff; its refusal of an
-  unreadable `properties` map: [state-malformed-properties.md](state-malformed-properties.md).
-- **skipped-outputs.ts** — the `skippedOutputs` record.
+- **connect-campaign-delete-edges.ts** — offboard by instance ID (#8313).
+- **diff-calculator.ts** — [malformed properties](state-malformed-properties.md).
+- **skipped-outputs.ts** — `skippedOutputs`.
 - **replacement-rules/evidence.ts** — each hand-made or disputed verdict's
   CloudFormation evidence (#7038); rows in `evidence-rows.ts`, FSx in
   `evidence-fsx.ts`, #8058 in `evidence-docs-not-supported.ts`; removals:

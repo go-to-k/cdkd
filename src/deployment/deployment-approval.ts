@@ -39,8 +39,8 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  * - `any-change` asks for any change, except when every change is an UPDATE of
  *   a nested-stack row: each child engine asks for its own changes when the
  *   row is reached, so asking here too would ask twice for one change. A
- *   nested row's CREATE or DELETE is still asked here — a deleted child runs no
- *   engine to ask.
+ *   parent handles CREATE, DELETE and resource attributes such as
+ *   DeletionPolicy. The child plan never sees those attributes.
  *
  * A nested child asks from inside its parent row's provider call; until it has,
  * the parent starts none of the rows that row does not wait on
@@ -138,7 +138,10 @@ export async function requireDeploymentApproval(args: {
     ...oldCopies,
   ];
   const onlyNestedUpdates = changes.every(
-    (c) => c.changeType === 'UPDATE' && c.resourceType === NESTED_STACK_TYPE
+    (c) =>
+      c.changeType === 'UPDATE' &&
+      c.resourceType === NESTED_STACK_TYPE &&
+      !c.attributeChanges?.length
   );
   const outputsMayChange =
     level === 'any-change' &&

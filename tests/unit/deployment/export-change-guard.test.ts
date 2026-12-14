@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { findAffectedExports, inRunStackKey } from '../../../src/deployment/export-change-guard.js';
+import { exportNamesChanged, findAffectedExports, inRunStackKey, outputsDependOnPendingChanges } from '../../../src/deployment/export-change-guard.js';
 import {
   deferralIsReversible,
   refuseDeferredExportChanges,
@@ -555,6 +555,96 @@ describe('findAffectedExports: what moves an exported value', () => {
       ]);
     }
   );
+
+  it('keeps malformed export lists in the approval check and tolerates pre-v9 state', () => {
+    const names = new Set(['a', 'b']);
+    for (const exportNames of [null, 'ab', ['a', 'a'], ['a', null]]) {
+      expect(exportNamesChanged(state({ exportNames: exportNames as never }), names)).toBe(true);
+    }
+    expect(exportNamesChanged(state({ exportNames: undefined }), names)).toBe(false);
+    expect(exportNamesChanged(state({ exportNames: ['b', 'a'] }), names)).toBe(false);
+  });
+
+  it('keeps a Ref to a forced recreation in the approval check even with no template change', () => {
+    const stack = template(exported({ Ref: 'Q' }));
+    const plan = new Map([['Q', change({ logicalId: 'Q', changeType: 'NO_CHANGE' })]]);
+    expect(outputsDependOnPendingChanges(stack, plan, state(), {})).toBe(false);
+    expect(outputsDependOnPendingChanges(stack, plan, state(), {}, new Set(['Q']))).toBe(true);
+  });
+
+  it('checks exported ONTAP intercluster addresses on HA expansion, not maintenance edits', async () => {
+    const output = exported({
+      'Fn::Join': [',', { 'Fn::GetAtt': ['Q', 'OntapInterclusterIpAddresses'] }],
+    });
+    const edit = (oldValue: unknown, newValue: unknown) =>
+      new Map([
+        [
+          'Q',
+          change({
+            changeType: 'UPDATE',
+            resourceType: 'AWS::FSx::FileSystem',
+            propertyChanges: [
+              { path: 'OntapConfiguration', oldValue, newValue, requiresReplacement: false },
+            ],
+          }),
+        ],
+      ]);
+    const changed = [{ exportName: EXPORT, reason: 'changed' }];
+    expect(await run(output, edit({ HAPairs: 1 }, { HAPairs: 2 }))).toEqual(changed);
+    expect(await run(output, edit({}, { HAPairs: { Ref: 'Count' } }))).toEqual(changed);
+    expect(await run(output, edit({}, { 'Fn::If': ['Scale', {}, {}] }))).toEqual(changed);
+    expect(await run(output, edit({}, { HAPairs: 1 }))).toEqual([]);
+    expect(await run(output, edit({ HAPairs: 2 }, {}))).toEqual([]);
+    const plan = edit({ HAPairs: 1 }, { HAPairs: 1, WeeklyMaintenanceStartTime: '1:01:00' });
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Pairs'] } },
+    };
+    plan.set('Count', change({ logicalId: 'Count', resourceType: 'Custom::Counter', changeType: 'NO_CHANGE' }));
+    expect(await run(output, plan)).toEqual([]);
+    const prior = state();
+    prior.resources.Q!.resourceType = 'AWS::FSx::FileSystem';
+    const preview = (scale: boolean, targets?: Set<string>) =>
+      outputsDependOnPendingChanges(template(output), plan, prior, { Scale: scale }, targets);
+    expect(preview(true)).toBe(false);
+    expect(preview(true, new Set(['Count']))).toBe(true);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::If': ['Scale', { 'Fn::GetAtt': ['Count', 'Pairs'] }, 1] } },
+    };
+    expect(preview(false, new Set(['Count']))).toBe(false);
+    plan.set('Count', change({ logicalId: 'Count', resourceType: 'Custom::Counter', changeType: 'UPDATE' }));
+    expect(preview(true)).toBe(true);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', { Ref: 'Attr' }] } },
+    };
+    expect(preview(true)).toBe(true);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Pairs'] } },
+    };
+    expect(await run(output, plan)).toEqual(changed);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: {
+        HAPairs: { 'Fn::GetAtt': ['StableCount', 'Pairs'] },
+        WeeklyMaintenanceStartTime: { 'Fn::GetAtt': ['Count', 'Maintenance'] },
+      },
+    };
+    plan.set('StableCount', change({ logicalId: 'StableCount', resourceType: 'Custom::Counter', changeType: 'NO_CHANGE' }));
+    expect(await run(output, plan)).toEqual([]);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Value'] } },
+    };
+    for (const path of ['Description', 'Value']) {
+      plan.set('Count', change({
+        logicalId: 'Count',
+        resourceType: 'AWS::SSM::Parameter',
+        changeType: 'UPDATE',
+        propertyChanges: [{ path, oldValue: '1', newValue: '2', requiresReplacement: false }],
+      }));
+      expect(await run(output, plan), path).toEqual(path === 'Value' ? changed : []);
+    }
+    expect(
+      await run(output, edit({ HAPairs: 2 }, { HAPairs: '2', WeeklyMaintenanceStartTime: '1:01:00' }))
+    ).toEqual([]);
+  });
 
   // go-to-k/cdkd#6999: a cross-stack `DynamoEventSource` imports the table's
   // stream ARN, which moves only when the stream is turned on or off or its

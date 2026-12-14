@@ -12192,6 +12192,7 @@
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
+        "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
@@ -12414,6 +12415,10 @@
         ],
         "deploy-force-quit-rollback": [
           "l2"
+        ],
+        "diff-fail-on-destructive": [
+          "l2",
+          "literal"
         ],
         "diff-orphan-retained-removal": [
           "l2",
@@ -14097,6 +14102,9 @@
     "AWS::Connect::ContactFlow",
     "AWS::Connect::InstanceStorageConfig",
     "AWS::Connect::IntegrationAssociation",
+    "AWS::ConnectCampaignsV2::Campaign",
+    "AWS::ConnectCampaignsV2::InstanceIntegration",
+    "AWS::ConnectCampaignsV2::InstanceOnboarding",
     "AWS::CustomerProfiles::Domain",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",

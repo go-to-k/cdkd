@@ -390,6 +390,26 @@ function openPaths(pair: string, candidate: Candidate): string[] {
  * collide is a `SIBLING_OWNED_ROWS` row instead.
  */
 const REVIEWED: Readonly<Record<string, { readonly paths: string; readonly why: string }>> = {
+  'AWS::EC2::Instance AWS::EC2::CapacityReservationFleet': {
+    paths: 'InstanceTypeSpecifications[]',
+    why: 'an instance consumes reserved capacity but only the fleet sets its instance type specifications',
+  },
+  'AWS::EC2::Instance AWS::EC2::NatGateway': {
+    paths: 'AvailabilityZoneAddresses[]',
+    why: 'an instance can trigger automatic zone expansion, but readback only includes explicit allocations when automatic expansion is disabled',
+  },
+  'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration': {
+    paths: 'ConfigParameters MaxCapacity',
+    why: 'the workgroup controls its own compute settings independently of the service-managed express-default endpoint',
+  },
+  'AWS::BedrockAgentCore::Policy AWS::BedrockAgentCore::PolicyEngine': {
+    paths: 'PolicyInformationProviderConfiguration',
+    why: 'policies use the providers that CreatePolicyEngine or UpdatePolicyEngine registers',
+  },
+  'AWS::CodeConnections::Connection AWS::CodeConnections::Host': {
+    paths: 'ProviderEndpoint',
+    why: 'a GitHub Enterprise Cloud data-residency tenant URL does not configure a self-managed host endpoint',
+  },
   'AWS::SNS::Topic AWS::SNS::Subscription': {
     paths: 'TopicArn',
     why: 'reverse direction: a topic writes nothing into a subscription',

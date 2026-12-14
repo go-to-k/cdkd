@@ -589,7 +589,9 @@ are unsupported. A type rule must match both types when the type changes.
 
 A property rule covers updates only. If `Code.S3Key` and `Code.S3Bucket` both
 change, both must be allowed to exclude `Code`. A property rule cannot cover
-a change to `DeletionPolicy`. CDK asset metadata is outside cdkd's resource
+a change to `DeletionPolicy`. If a changed property contains a masked value,
+cover the masked field explicitly or allow its parent. Two masks cannot
+establish that the value stayed the same. CDK asset metadata is outside cdkd's resource
 plan, so a Lambda asset update needs only a rule for its code.
 A replacement caused solely by allowed properties passes the destructive check.
 

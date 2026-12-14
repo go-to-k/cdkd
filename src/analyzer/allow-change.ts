@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { mentionsMask } from '../deployment/secret-redaction/recorded-secrecy.js';
 import picomatch from 'picomatch';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
@@ -102,7 +103,9 @@ function plain(value: unknown): value is Record<string, unknown> {
 function allowedProperty(pc: PropertyChange, rules: Rule[]): Rule | undefined {
   let first: Rule | undefined;
   function covered(path: string, before: unknown, after: unknown): boolean {
-    if (isDeepStrictEqual(before, after)) return true;
+    // A visible edit can share a property with a rotation whose leaves
+    // both read as ***. Require coverage of those leaves too.
+    if (isDeepStrictEqual(before, after) && !mentionsMask(before)) return true;
     const rule = rules.find((r) => r.property?.(path));
     if (rule) {
       first ??= rule;
@@ -112,7 +115,11 @@ function allowedProperty(pc: PropertyChange, rules: Rule[]): Rule | undefined {
       for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
         const a = ownValue(before, key);
         const b = ownValue(after, key);
-        if (key.includes('/') ? !isDeepStrictEqual(a, b) : !covered(`${path}/${key}`, a, b))
+        if (
+          key.includes('/')
+            ? !isDeepStrictEqual(a, b) || mentionsMask(a)
+            : !covered(`${path}/${key}`, a, b)
+        )
           return false;
       }
       return true;

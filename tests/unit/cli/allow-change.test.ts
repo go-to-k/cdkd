@@ -17,8 +17,15 @@ describe('allowChange configuration', () => {
     ]);
     expect(resolveAllowChange(undefined)?.unmatchedRules).toEqual(['Other/**']);
   });
+  it('treats numeric selectors as text and missing or empty settings as no rules', () => {
+    vi.mocked(loadCdkJson).mockReturnValue(null);
+    expect(resolveAllowChange(undefined)).toBeUndefined();
+    vi.mocked(loadCdkJson).mockReturnValue({ allowChange: ['AWS::S3::Bucket', 123] });
+    expect(resolveAllowChange(undefined)?.unmatchedRules).toEqual(['AWS::S3::Bucket', '123']);
+    expect(resolveAllowChange([])).toBeUndefined();
+  });
   it('validates before planning, including check names and configuration types', () => {
-    for (const allowChange of [null, {}, '**', ['**', 1], ['destructve=Stack/**']]) {
+    for (const allowChange of [null, {}, '**', ['**', {}], [false], [null], ['destructve=Stack/**']]) {
       vi.mocked(loadCdkJson).mockReturnValue({ allowChange });
       expect(() => resolveAllowChange(undefined)).toThrow(/allowChange/);
     }

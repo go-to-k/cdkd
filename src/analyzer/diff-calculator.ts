@@ -200,7 +200,9 @@ export class DiffCalculator {
     rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
     freshParameters?: ReadonlySet<string>,
-    recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
+    recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
+    replaces?: (logicalId: string) => boolean,
+    conditions?: Readonly<Record<string, boolean>>
   ): boolean {
     return promoteInPlaceAttributeDependents.call(
       this,
@@ -209,7 +211,9 @@ export class DiffCalculator {
       rawGetAttRefs,
       syntheticCreateOnlyPaths,
       freshParameters,
-      recordedAttributesOf
+      recordedAttributesOf,
+      replaces,
+      conditions
     );
   }
 

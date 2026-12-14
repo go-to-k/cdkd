@@ -391,8 +391,8 @@ and property without the value.
 - **`--dry-run`** never asks.
 - **No terminal, as in CI.** The deploy fails instead of asking, unless you
   pass `--yes`.
-- **A nested stack** asks for its own changes when the parent reaches it. For
-  `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
+- **A nested stack** asks for its own changes when the parent reaches it.
+  For `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
   root template only.
   Until each nested stack has asked, the parent changes only the resources
   that nested stack reads from (its parameters and dependencies), so declining
@@ -400,8 +400,9 @@ and property without the value.
   the parent rolls back what did change. No revert is advised for the nested
   stack, which changed nothing, and `cdkd rollback --revert-failed` skips it. The nested stack's
   `--resource-timeout` clock stops while its question is open.
-- **Under `any-change`**, a parent whose only changes are nested-stack updates
-  does not ask for them itself.
+- **Under `any-change`**, the parent leaves updates inside a nested stack
+  to the child. The parent asks about changes to the nested stack's
+  `DeletionPolicy` and `UpdateReplacePolicy` because the child cannot see them.
 - **Stacks deployed in parallel** ask one at a time.
 - **Under `broadening`**, a replacement decided only once a value is read
   back during the deploy is not asked about: it changes no permission.

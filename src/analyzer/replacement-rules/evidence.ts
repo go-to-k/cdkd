@@ -254,7 +254,6 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ['AWS::SageMaker::AppImageConfig#Tags', update('cc-measured', 7070)],
   // Measured on #7890 (Cloud Control): a tag value change plus an added tag
   // updates in place, same identifier, tags read back as written.
-  ['AWS::Wisdom::AIPrompt#Tags', update('cc-measured', 7890)],
   ['AWS::Wisdom::KnowledgeBase#Tags', update('cc-measured', 7890)],
   // Measured on #7617 (CloudFormation): declaring it fails a create and an
   // update alike ("NatGatewayMappings is deprecated and no longer

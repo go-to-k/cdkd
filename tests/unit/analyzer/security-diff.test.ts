@@ -28,6 +28,24 @@ const record = (resourceType: string, properties: Record<string, unknown>): Reso
 const verdict = async (changes: ResourceChange[], records: Record<string, ResourceState> = {}) =>
   (await diffSecurity({ stackName: 'S', changes, records })).broadening;
 
+const statementColumns = ['', 'Resource', 'Effect', 'Action', 'Principal', 'Condition', 'Defined in'];
+const bucketPolicyProperties = {
+  Bucket: 'my-bucket',
+  PolicyDocument: policyDoc({
+    ...allow('s3:GetObject'),
+    Principal: { Service: 'cloudfront.amazonaws.com' },
+  }),
+};
+const bucketPolicyCells = [BUCKET_ARN, 'Allow', 's3:GetObject', 'Service:cloudfront.amazonaws.com', ''];
+
+function securityTableRows(rendered: string): string[][] {
+  return rendered
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .split('\n')
+    .filter((line) => line.startsWith('│'))
+    .map((line) => line.split('│').slice(1, -1).map((cell) => cell.trim()));
+}
+
 describe('diffSecurity (go-to-k/cdkd#4601)', () => {
   it('an IAM policy gaining a statement broadens', async () => {
     const before = policyProps(policyDoc(allow('s3:GetObject')));
@@ -97,6 +115,112 @@ describe('diffSecurity (go-to-k/cdkd#4601)', () => {
     expect(table).toMatch(/\$\{Fn\/Role\}.*ReadOnlyAccess.*│ S\/Fn\/Role +│/);
     expect(table).toMatch(/10\.1\.0\.0\/16.*│ S\/Network +│/);
     expect(table).toMatch(/10\.0\.0\.0\/16.*│ S\/OldRule +│/);
+  });
+
+  it.each([
+    {
+      resourceType: 'AWS::IAM::Policy',
+      properties: policyProps(policyDoc(allow('s3:GetObject'))),
+      columns: statementColumns,
+      cells: [BUCKET_ARN, 'Allow', 's3:GetObject', 'AWS:my-role', ''],
+    },
+    {
+      resourceType: 'AWS::S3::BucketPolicy',
+      properties: bucketPolicyProperties,
+      columns: statementColumns,
+      cells: bucketPolicyCells,
+    },
+    {
+      resourceType: 'AWS::Lambda::Permission',
+      properties: { FunctionName: 'my-function', Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' },
+      columns: statementColumns,
+      cells: ['my-function', 'Allow', 'lambda:InvokeFunction', 'Service:s3.amazonaws.com', ''],
+    },
+    {
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      properties: { GroupId: 'sg-1', IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '10.0.0.0/16' },
+      columns: ['', 'Group', 'Dir', 'Protocol', 'Peer', 'Defined in'],
+      cells: ['sg-1', 'In', 'TCP 22', '10.0.0.0/16'],
+    },
+  ])(
+    'shows the defining path when $resourceType is added or removed',
+    async ({ resourceType, properties, columns, cells }) => {
+      const added = await diffSecurity({
+        stackName: 'S',
+        changes: [{ logicalId: 'Thing', changeType: 'CREATE', resourceType, desiredProperties: properties }],
+        records: {},
+        template: {
+          Resources: {
+            Thing: { Type: resourceType, Metadata: { 'aws:cdk:path': '/S/New/Thing/Resource' } },
+          },
+        },
+      });
+      const removed = await diffSecurity({
+        stackName: 'S',
+        changes: [{ logicalId: 'Thing', changeType: 'DELETE', resourceType }],
+        records: { Thing: { ...record(resourceType, properties), constructPath: 'S/Old/Thing/Default' } },
+        template: { Resources: {} },
+      });
+      expect(securityTableRows(added.rendered)).toEqual([columns, ['+', ...cells, 'S/New/Thing']]);
+      expect(securityTableRows(removed.rendered)).toEqual([columns, ['-', ...cells, 'S/Old/Thing']]);
+    }
+  );
+
+  it('shows each defining path when two bucket policies add the same statement', async () => {
+    const resourceType = 'AWS::S3::BucketPolicy';
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: ['First', 'Second'].map((logicalId): ResourceChange => ({
+        logicalId,
+        changeType: 'CREATE',
+        resourceType,
+        desiredProperties: bucketPolicyProperties,
+      })),
+      records: {},
+      template: {
+        Resources: {
+          First: { Type: resourceType, Metadata: { 'aws:cdk:path': 'S/First/Resource' } },
+          Second: { Type: resourceType, Metadata: { 'aws:cdk:path': 'S/Second/Resource' } },
+        },
+      },
+    });
+    const [columns, ...rows] = securityTableRows(result.rendered);
+    expect(columns).toEqual(statementColumns);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        ['+', ...bucketPolicyCells, 'S/First'],
+        ['+', ...bucketPolicyCells, 'S/Second'],
+      ])
+    );
+  });
+
+  it.each([
+    [{ 'aws:cdk:path': 'S/SomeRole/Resource' }, 'S/SomeRole'],
+    [undefined, 'SomeRole'],
+  ])('shows the source of a role trust statement added by diff with metadata %j', async (Metadata, source) => {
+    const resourceType = 'AWS::IAM::Role';
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [{
+        logicalId: 'SomeRole',
+        changeType: 'CREATE',
+        resourceType,
+        desiredProperties: {
+          AssumeRolePolicyDocument: policyDoc({
+            Effect: 'Allow',
+            Action: 'sts:AssumeRole',
+            Principal: { Service: 'ec2.amazonaws.com' },
+          }),
+        },
+      }],
+      records: {},
+      template: { Resources: { SomeRole: { Type: resourceType, Metadata } } },
+    });
+    expect(securityTableRows(result.rendered)).toEqual([
+      statementColumns,
+      ['+', '${SomeRole.Arn}', 'Allow', 'sts:AssumeRole', 'Service:ec2.amazonaws.com', '', source],
+    ]);
   });
 
   it('does not classify moving the same statement to a different policy as a permission change', async () => {
