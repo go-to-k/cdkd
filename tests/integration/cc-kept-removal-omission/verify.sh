@@ -362,8 +362,11 @@ if OUT=$(KRM_PHASE=audit KRM_ROLLBACK_SEGMENT=true node "${LOCAL_DIST}" deploy "
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
   echo "FAIL: invalid dependent queue was accepted" >&2; exit 1
 fi
-grep -q 'Segment (AWS::CustomerProfiles::SegmentDefinition).*updated' <<<"${OUT}" &&
-  grep -q 'BadSegmentQueue' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
+# The final state also matches a failed forward update. Prove the dependent
+# failed and the rollback restored Segment, even with colored CLI output.
+PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${OUT}")
+grep -qF 'Failed to create SQS queue BadSegmentQueue' <<<"${PLAIN}" &&
+  grep -qF 'Rollback: Segment restored successfully' <<<"${PLAIN}" || { echo "${OUT}"; exit 1; }
 assert_segment_state "$(audit_state)" '{"Probe8242":"old","Drop8242":"gone"}'
 assert_segment_tags '{"Probe8242":"old","Drop8242":"gone","External8242":"keep"}'
 assert_segment
