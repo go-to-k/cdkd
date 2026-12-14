@@ -82,7 +82,8 @@ export function promoteInPlaceAttributeDependents(
   rawGetAttRefs: Map<string, Map<string, Map<string, Set<string>>>>,
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
   freshParameters?: ReadonlySet<string>,
-  recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined
+  recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
+  replaces?: (logicalId: string) => boolean
 ): boolean {
   // Per upstream UPDATE: the set of top-level property names that changed.
   const changedPropsByUpstream = new Map<string, Set<string>>();
@@ -137,7 +138,7 @@ export function promoteInPlaceAttributeDependents(
             inPlaceUpdateTypeByUpstream.get(upstreamId),
             attrs,
             changedPropsByUpstream.get(upstreamId),
-            (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes),
+            (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces),
             () => recordedAttributesOf?.(upstreamId)
           )
         ) {
@@ -300,7 +301,8 @@ function readsMovingAttribute(
 export function recordedAndDesiredOf(
   change: ResourceChange | undefined,
   prop: string,
-  changes: ReadonlyMap<string, ResourceChange>
+  changes: ReadonlyMap<string, ResourceChange>,
+  replaces?: (logicalId: string) => boolean
 ): { oldValue: unknown; newValue: unknown } | undefined {
   const pc = change?.propertyChanges?.find((c) => c.path === prop);
   if (!pc) return undefined;
@@ -311,8 +313,11 @@ export function recordedAndDesiredOf(
     const raw = change.desiredProperties?.[prop];
     // A reference in another member (for example a maintenance window)
     // cannot move the addresses. A whole-object intrinsic can.
-    const pairs = raw && typeof raw === 'object' && 'HAPairs' in raw ? raw.HAPairs : raw;
-    for (const [id, attrs] of extractGetAttRefs(pairs)) {
+    const hasCount = raw !== null && typeof raw === 'object' && 'HAPairs' in raw;
+    const refs = extractGetAttRefs(hasCount ? raw.HAPairs : raw);
+    for (const [id, attrs] of refs) {
+      // A forced replacement can leave the source row at NO_CHANGE.
+      if (replaces?.(id)) return { oldValue: pc.oldValue, newValue: raw };
       const source = changes.get(id);
       if (!source || source.changeType === 'NO_CHANGE') continue;
       const edits = source.propertyChanges ?? [];
@@ -328,6 +333,16 @@ export function recordedAndDesiredOf(
       ) {
         return { oldValue: pc.oldValue, newValue: raw };
       }
+    }
+    // A synthetic edit has no difference of its own. Its newValue is the
+    // unresolved bag, even when only the maintenance window was promoted.
+    // Keep unknown parameter reads conservative (they have no resource row).
+    if (
+      (pc.inPlacePropagated || pc.replacementPropagated) &&
+      hasCount &&
+      [...refs.keys()].every((id) => changes.has(id))
+    ) {
+      return { oldValue: pc.oldValue, newValue: pc.oldValue };
     }
   }
   return { oldValue: pc.oldValue, newValue: pc.newValue };

@@ -218,6 +218,7 @@ async function valueMayChange(
       change,
       reads,
       changes,
+      replaces,
       resources?.[logicalId]?.attributes
     );
     if (verdict === 'changed') return 'changed';
@@ -379,6 +380,7 @@ function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>,
+  replaces: (logicalId: string) => boolean,
   // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
@@ -414,7 +416,7 @@ function inPlaceUpdateMayMove(
         type,
         attr,
         changed,
-        (prop) => recordedAndDesiredOf(change, prop, changes),
+        (prop) => recordedAndDesiredOf(change, prop, changes, replaces),
         recordedAttributes
       )
     ) {

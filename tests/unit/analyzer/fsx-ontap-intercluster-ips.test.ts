@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { findAffectedExports } from '../../../src/deployment/export-change-guard.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const registry = JSON.parse(
@@ -27,6 +28,10 @@ it.each([
   { pairs: 'lookup', maintenance: true, scale: false, promoted: false },
   { pairs: 'ssm', maintenance: true, scale: false, promoted: false },
   { pairs: 'ssm', maintenance: true, scale: true, promoted: true },
+  { pairs: 'lookup', maintenance: 'lookup', scale: false, promoted: false },
+  { pairs: 'lookup', maintenance: 'lookup', scale: true, promoted: true },
+  { pairs: 'lookup', maintenance: true, scale: 'force', promoted: true },
+  { pairs: 'lookup', maintenance: 'force', scale: false, promoted: false },
 ])('rechecks ONTAP readers (pairs $pairs, maintenance $maintenance, scale $scale)', async ({ pairs, maintenance, scale, promoted }) => {
   const type = 'AWS::FSx::FileSystem';
   const attr = 'OntapInterclusterIpAddresses';
@@ -36,8 +41,9 @@ it.each([
   const count = (updated: boolean) =>
     pairs === 'ssm'
       ? { Type: 'String', Value: updated && scale ? '2' : '1', Description: updated ? 'new' : 'old' }
-      : { ServiceToken: 'example', Seed: updated && scale ? 'b' : 'a' };
-  const filesystem = (HAPairs: unknown, WeeklyMaintenanceStartTime: string) => ({
+      : { ServiceToken: 'example', Seed: updated && scale === true ? 'b' : 'a' };
+  const forced = new Set(scale === 'force' ? ['Count'] : maintenance === 'force' ? ['Window'] : []);
+  const filesystem = (HAPairs: unknown, WeeklyMaintenanceStartTime: unknown) => ({
     FileSystemType: 'ONTAP',
     StorageCapacity: 2048,
     SubnetIds: ['subnet-test'],
@@ -47,6 +53,12 @@ it.each([
     version: 1,
     stackName: 'Reader',
     resources: {
+      Window: {
+        physicalId: 'window',
+        resourceType: 'Custom::Window',
+        properties: { ServiceToken: 'example', Seed: 'a' },
+        attributes: { Time: '1:01:00' },
+      },
       Count: {
         physicalId: 'counter',
         resourceType: countType,
@@ -81,8 +93,12 @@ it.each([
           Type: type,
           Properties: filesystem(
             typeof pairs === 'string' ? { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] } : pairs,
-            maintenance ? '2:02:00' : '1:01:00'
+            typeof maintenance === 'string' ? { 'Fn::GetAtt': ['Window', 'Time'] } : maintenance ? '2:02:00' : '1:01:00'
           ),
+        },
+        Window: {
+          Type: 'Custom::Window',
+          Properties: { ServiceToken: 'example', Seed: maintenance === 'lookup' ? 'b' : 'a' },
         },
         Count: {
           Type: countType,
@@ -94,12 +110,32 @@ it.each([
       JSON.parse(JSON.stringify(value, (_, v) => {
         if (v?.['Fn::Join']) return reader.Value;
         if (v?.['Fn::GetAtt']?.[0] === 'Count') return 1;
+        if (v?.['Fn::GetAtt']?.[0] === 'Window') return '1:01:00';
         return v;
-      }))
+      })),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    forced
   );
   expect(changes.get('Fs')?.changeType).toBe('UPDATE');
   expect(changes.get('Fs')?.propertyChanges?.some((p) => p.requiresReplacement)).toBe(false);
   const change = changes.get('Ips')?.propertyChanges?.find((p) => p.path === 'Value');
   expect(change?.inPlacePropagated === true).toBe(promoted);
   expect(changes.get('Ips')?.changeType === 'UPDATE').toBe(promoted);
+  const affected = await findAffectedExports({
+    template: {
+      Resources: { Fs: { Type: type } },
+      Outputs: {
+        Out: { Value: { 'Fn::Join': [',', { 'Fn::GetAtt': ['Fs', attr] }] }, Export: { Name: 'Addresses' } },
+      },
+    },
+    conditions: {},
+    changes,
+    currentState: { outputs: { Out: reader.Value, Addresses: reader.Value }, exportNames: ['Addresses'] },
+    resolve: async () => reader.Value,
+    replaces: (id) => forced.has(id),
+  });
+  expect(affected).toEqual(promoted ? [{ exportName: 'Addresses', reason: 'changed' }] : []);
 });
