@@ -13,10 +13,12 @@ name: zizmor
 
 # `pull_request` has no `paths` filter: this is a required check, and a
 # required check filtered by `paths` never starts on a PR outside them, so the
-# PR waits for it forever. The `scope` step below makes the same decision
-# inside the job instead, where a skip still reports success.
+# PR waits for it forever (`paths` also sees only the first 300 changed files).
+# The `scope` step below makes the same decision inside the job instead, where
+# a skip still reports success. `edited` re-scopes a PR whose base changes.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches:
       - main
@@ -37,36 +39,39 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # The scope step lists the PR's changed files.
-      pull-requests: read
     steps:
-      # The enforced audits read only workflows, composite actions and
-      # zizmor's own config, so a PR that changes none of them cannot alter
-      # the verdict. Keep the pattern in step with the push `paths` above.
-      # Any failure here fails the job: it never reads as "nothing to audit".
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and both parents, for the scope step's diff.
+          fetch-depth: 2
+
+      # zizmor collects only workflows and composite actions (`--collect`
+      # below) and reads its own config, so a PR that changes none of them
+      # cannot alter the verdict. Keep the pattern in step with the push
+      # `paths` above. Any failure here fails the job: it never reads as
+      # "nothing to audit".
       - name: scope
         id: scope
         if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          # The API lists at most 3000 files; a list that may be cut short is audited.
-          count=$(grep -c . <<< "$files" || true)
-          if [ "$count" -ge 3000 ] || grep -qE '^\.github/workflows/|(^|/)action\.ya?ml$|^(\.github/)?zizmor\.ya?ml$' <<< "$files"; then
-            echo "audit=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "audit=false" >> "$GITHUB_OUTPUT"
-            echo "No workflow, composite action or zizmor config changed: nothing to audit."
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
-        if: steps.scope.outputs.audit != 'false'
-        with:
-          persist-credentials: false
+          # HEAD is the PR's merge commit; its first parent is the base it was
+          # merged onto, so this diff is exactly the PR's change, pinned to the
+          # commit under test. --no-renames keeps a rename's old path; -z keeps
+          # any file name intact.
+          git rev-parse --verify --quiet HEAD^2 > /dev/null || { echo "::error::HEAD is not a merge commit"; exit 1; }
+          git diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          rc=0
+          grep -qzE '^\.github/workflows/|(^|/)action\.ya?ml$|^(\.github/)?zizmor\.ya?ml$' "$RUNNER_TEMP/changed" || rc=$?
+          case "$rc" in
+            0) echo "audit=true" >> "$GITHUB_OUTPUT" ;;
+            1)
+              echo "audit=false" >> "$GITHUB_OUTPUT"
+              echo "No workflow, composite action or zizmor config changed: nothing to audit."
+              ;;
+            *) echo "::error::scope check failed (grep exit $rc)"; exit "$rc" ;;
+          esac
 
       - name: artipacked and excessive-permissions
         if: steps.scope.outputs.audit != 'false'
@@ -80,7 +85,7 @@ jobs:
           # --strict-collection: an unparsable workflow fails instead of being
           # skipped with a warning.
           rc=0
-          pipx run "zizmor==${ZIZMOR_VERSION}" --offline --strict-collection --format json . > "$RUNNER_TEMP/zizmor.json" || rc=$?
+          pipx run "zizmor==${ZIZMOR_VERSION}" --offline --strict-collection --collect=workflows,actions --format json . > "$RUNNER_TEMP/zizmor.json" || rc=$?
           case "$rc" in
             0 | 1[0-4]) ;;
             *) echo "::error::zizmor failed to run (exit $rc)"; exit "$rc" ;;
