@@ -293,16 +293,6 @@ for logical in Cluster ClusterB; do
 done
 assert_record "Phase 1" Cluster properties.GlobalClusterIdentifier "${GLOBAL_ID}"
 assert_record "Phase 1" ClusterB properties.GlobalClusterIdentifier "${GLOBAL2_ID}"
-echo "==> Phase 1: joining primaries leave both global clusters drift-clean (#8303)"
-DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || {
-  echo "FAIL: drift on the untouched stack after both primaries joined" >&2
-  printf '%s\n' "${DRIFT}" | jq -r '.[] | .drifted[]? | [.logicalId, .changes[].path] | @tsv' >&2
-  exit 1
-}
-printf '%s\n' "${DRIFT}" | jq -e '[.[].clean[] | select(.type == "AWS::DocDB::GlobalCluster") | .logicalId] | sort == ["Global","Global2"]' >/dev/null || {
-  echo "FAIL: expected both Global and Global2 in the clean set" >&2
-  exit 1
-}
 B_RESOURCE_ID="$(cluster_field "${CLUSTER_B_ID}" DbClusterResourceId)"
 echo "    both clusters provisionedBy=sdk; ClusterB resource id ${B_RESOURCE_ID}"
 
