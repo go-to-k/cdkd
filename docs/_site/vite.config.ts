@@ -313,6 +313,8 @@ const navigation: ScopedNavigationGroup[] = [
         under: '/supported-resources',
       },
       { title: 'Feature Parity', path: '/supported-features' },
+      { title: 'CloudFormation compatibility', path: '/cloudformation-compatibility' },
+      { title: 'Property removal behavior', path: '/property-removal-behavior' },
       { title: 'Provisioning Layers', path: '/provisioning-layers' },
       { title: 'State Store', path: '/state-management' },
       { title: 'Physical IDs', path: '/state-management-physical-ids', under: '/state-management' },

@@ -10,7 +10,11 @@ your app works with cdkd therefore depends on which template features cdkd
 understands. This page lists them, and starts with the few that behave
 differently from CloudFormation.
 
-Two related lists are on other pages. [Supported Resources](supported-resources.md)
+The [CloudFormation compatibility policy](cloudformation-compatibility.md)
+explains which outcomes cdkd tries to match. For a setting you plan to
+remove, look up [Property removal behavior](property-removal-behavior.md).
+
+[Supported Resources](supported-resources.md)
 has the resource types cdkd can deploy, and
 [`cdkd local invoke`](local-invoke.md) has the Lambda runtimes it runs
 locally.
