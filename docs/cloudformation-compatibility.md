@@ -22,7 +22,7 @@ differ, including cases where cdkd gives no warning.
 | Error messages | **Give clearer guidance** by naming the affected resource, the cause and the next step. | You should be able to fix the problem without tracing a service error back to your template. |
 | When errors are detected | **Detect errors earlier** when cdkd can predict a failure before deployment. | A preview in [`cdkd diff`](cli-diff.md) lets you fix a change that `cdkd deploy` would refuse. |
 | Visibility of retained settings | **Match the result and warn** when cdkd detects that CloudFormation would keep a value after you remove the property. | A successful deploy can leave an old setting in AWS without any sign of it in the template. |
-| CloudFormation bugs or unnecessary restrictions | **Allow exceptions case by case**, such as a safe reset to a documented AWS default after property removal. | CloudFormation can reject a removal even when the service can safely restore the default in place. |
+| CloudFormation bugs or unnecessary restrictions | **Allow documented exceptions case by case**, such as a safe reset to an AWS default after property removal. | CloudFormation can reject a removal even when the service can safely restore the default in place. |
 | Safety and data protection | **Put safety first**, even if that means blocking a change CloudFormation would accept. | Matching CloudFormation never justifies silent data loss or exposing secrets. |
 
 cdkd takes the fastest supported path that preserves the intended settings
