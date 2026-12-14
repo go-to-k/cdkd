@@ -45,7 +45,10 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
         ],
       },
     });
-    new iam.CfnUser(this, 'User', {});
+    // `verify.sh` sets CDKD_INTEG_USER_PATH for a deploy that writes the user
+    // while it holds an out-of-band tag (the capture must keep it, #8283).
+    const userPath = process.env['CDKD_INTEG_USER_PATH'];
+    new iam.CfnUser(this, 'User', userPath ? { path: userPath } : {});
     new lambda.CfnFunction(this, 'Fn', {
       runtime: 'nodejs20.x',
       handler: 'index.handler',

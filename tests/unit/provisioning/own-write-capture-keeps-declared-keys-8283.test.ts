@@ -51,6 +51,7 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   'src/provisioning/providers/dynamodb-globaltable/read-support.ts': ['AWS::DynamoDB::GlobalTable'],
   'src/provisioning/providers/dynamodb-globaltable/read.ts': ['AWS::DynamoDB::GlobalTable'],
   'src/provisioning/providers/dynamodb-table/read-current-state.ts': ['AWS::DynamoDB::Table'],
+  // Its other branch (the not-found re-read count) shapes no key.
   'src/provisioning/providers/ec2/drift.ts': EC2_TAGGED,
   'src/provisioning/providers/ec2/read-state.ts': [
     ...EC2_TAGGED,
@@ -90,14 +91,56 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * Types whose plain read reaches none of its declared keys against the
+ * generated responses (a physical id it cannot parse, a parent it walks, a
+ * read it skips without a template). Pinned so a type that reads today
+ * cannot silently stop reading; none of them branches on `afterOwnWrite`.
+ * Remove a type once a scenario reaches it.
+ */
+const NOT_READ: readonly string[] = [
+  'AWS::ApiGateway::Authorizer',
+  'AWS::ApiGateway::Deployment',
+  'AWS::ApiGateway::Method',
+  'AWS::ApiGateway::Resource',
+  'AWS::ApiGateway::Stage',
+  'AWS::ApiGatewayV2::Authorizer',
+  'AWS::ApiGatewayV2::Integration',
+  'AWS::ApiGatewayV2::Route',
+  'AWS::ApiGatewayV2::Stage',
+  'AWS::AppConfig::Environment',
+  'AWS::AppSync::ApiKey',
+  'AWS::AppSync::DataSource',
+  'AWS::AppSync::Resolver',
+  'AWS::Budgets::Budget',
+  'AWS::EC2::NetworkAclEntry',
+  'AWS::EC2::Route',
+  'AWS::EC2::SubnetNetworkAclAssociation',
+  'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::EC2::VPCEndpoint',
+  'AWS::EC2::VPCGatewayAttachment',
+  'AWS::EMR::InstanceFleetConfig',
+  'AWS::EMR::InstanceGroupConfig',
+  'AWS::Glue::Table',
+  'AWS::Glue::Workflow',
+  'AWS::KMS::Alias',
+  'AWS::Lambda::WebFunctionEndpoint',
+  'AWS::Lambda::WebFunctionRevision',
+  'AWS::Lightsail::Alarm',
+  'AWS::RDS::DBProxyTargetGroup',
+  'AWS::Route53::RecordSet',
+  'AWS::S3Tables::Table',
+  'AWS::WAFv2::WebACL',
+];
+
+/**
  * Declared keys the generated responses reach across every type (branching or
  * not). Raise it when a scenario reaches more; it never goes down.
  */
 const REACHED_FLOOR = 1017;
 
-/** Provider source files whose code (not a comment) names `afterOwnWrite`. */
+/** Provisioning source files whose code (not a comment) names `afterOwnWrite`. */
 function branchFiles(): string[] {
-  const root = join(REPO, 'src', 'provisioning', 'providers');
+  const root = join(REPO, 'src', 'provisioning');
   const files: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -153,6 +196,10 @@ describe('the post-write capture keeps every declared readback key (#8283)', () 
       expect(outcome.unreached, outcome.plain).toEqual([]);
     }
   );
+
+  it('the types read nothing from are exactly the pinned ones', () => {
+    expect(outcomes.filter((o) => o.reached.length === 0).map((o) => o.type)).toEqual(NOT_READ);
+  });
 
   it(`the generated responses reach at least ${REACHED_FLOOR} declared keys`, () => {
     expect(outcomes.reduce((n, o) => n + o.reached.length, 0)).toBeGreaterThanOrEqual(

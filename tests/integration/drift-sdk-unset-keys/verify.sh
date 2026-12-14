@@ -209,6 +209,17 @@ grep -qF "RedriveAllowPolicy" "${LOG}" || { echo "[verify] FAIL: the second Redr
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
+echo "[verify] step 7b: a deploy that writes the tagged user keeps the out-of-band tag in its capture (#8283)"
+aws iam tag-user --user-name "${IAM_USER}" --tags Key=cdkd-oob,Value=kept </dev/null
+CDKD_INTEG_USER_PATH=/cdkd8283/ ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never </dev/null
+[ "$(aws iam get-user --user-name "${IAM_USER}" --query User.Path --output text)" = /cdkd8283/ ] || { echo "[verify] FAIL: the deploy did not write the user"; exit 1; }
+CAPTURED_UT="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
+import json, sys
+tags = (json.load(sys.stdin)['resources']['User'].get('observedProperties') or {}).get('Tags') or []
+print(','.join(t.get('Key', '') + '=' + t.get('Value', '') for t in tags))")"
+[ "${CAPTURED_UT}" = "cdkd-oob=kept" ] || { echo "[verify] FAIL: the post-write capture did not keep the out-of-band tag (${CAPTURED_UT})"; exit 1; }
+CDKD_INTEG_USER_PATH=/cdkd8283/ expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+
 echo "[verify] step 8: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
 assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}"

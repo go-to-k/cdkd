@@ -1,7 +1,6 @@
 import type { EC2Provider } from '../ec2-provider.js';
 
 /** Top-level keys each EC2 type's `readCurrentState` reports whenever AWS has them set. */
-
 const READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::EC2::EIP': ['Domain', 'NetworkBorderGroup', 'PublicIpv4Pool', 'Tags'],
   'AWS::EC2::Instance': [

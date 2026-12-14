@@ -5,7 +5,11 @@
  * them under the id it tagged, the capture takes them under the same one.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { DescribeAddressesCommand, DescribeVpcsCommand } from '@aws-sdk/client-ec2';
+import {
+  DescribeAddressesCommand,
+  DescribeSecurityGroupsCommand,
+  DescribeVpcsCommand,
+} from '@aws-sdk/client-ec2';
 import { GetUserCommand } from '@aws-sdk/client-iam';
 
 const mockSend = vi.fn();
@@ -31,7 +35,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { ownWriteTagCapture } from '../../../src/provisioning/own-write-tags.js';
-import { takeOwnWriteRemovals } from '../../../src/provisioning/own-write-removals.js';
+import {
+  recordOwnWriteRemoval,
+  takeOwnWriteRemovals,
+} from '../../../src/provisioning/own-write-removals.js';
 
 const tag = (Key: string, Value = 'v'): { Key: string; Value: string } => ({ Key, Value });
 const NO_REMOVALS = { removedKeys: new Set<string>() };
@@ -90,6 +97,25 @@ describe('the removal note round trip (#8283)', () => {
     expect(read['Tags']).toEqual([tag('oob')]);
   });
 
+  it('a VPC re-read after a not-found error still leaves out the removed tag (the note is held)', async () => {
+    const provider = new EC2Provider();
+    await provider.applyTagDiff('vpc-3', 'AWS::EC2::VPC', 'L', [tag('gone')], undefined, (s) => s);
+    let calls = 0;
+    mockSend.mockImplementation((command: unknown) => {
+      if (!(command instanceof DescribeVpcsCommand)) return Promise.resolve({});
+      calls++;
+      if (calls === 1) {
+        return Promise.reject(Object.assign(new Error('nf'), { name: 'InvalidVpcID.NotFound' }));
+      }
+      return Promise.resolve({ Vpcs: [{ VpcId: 'vpc-3', Tags: [tag('gone'), tag('oob')] }] });
+    });
+    const read = (await provider.readCurrentState('vpc-3', 'L', 'AWS::EC2::VPC', {}, {
+      afterOwnWrite: true,
+    })) as Record<string, unknown>;
+    expect(calls).toBeGreaterThan(1);
+    expect(read['Tags']).toEqual([tag('oob')]);
+  });
+
   it('an EIP: the note is keyed by the allocation id the tags were written to', async () => {
     const provider = new EC2Provider();
     await provider.applyTagDiff('eipalloc-1', 'AWS::EC2::EIP', 'L', [tag('gone')], undefined, (s) => s);
@@ -108,6 +134,36 @@ describe('the removal note round trip (#8283)', () => {
       afterOwnWrite: true,
     })) as Record<string, unknown>;
     expect(read).not.toHaveProperty('Tags');
+  });
+
+  it('an EC2 tag write first drops a note an earlier, failed update left behind', async () => {
+    const provider = new EC2Provider();
+    recordOwnWriteRemoval('AWS::EC2::VPC', 'vpc-2', 'Tags', 'stale');
+    await provider.applyTagDiff('vpc-2', 'AWS::EC2::VPC', 'L', [], [tag('a')], (s) => s);
+    expect(takeOwnWriteRemovals('AWS::EC2::VPC', 'vpc-2')).toBeUndefined();
+  });
+
+  it('a security group re-read after a not-found error still leaves out the removed tag', async () => {
+    const provider = new EC2Provider();
+    recordOwnWriteRemoval('AWS::EC2::SecurityGroup', 'sg-1', 'Tags', 'gone');
+    let calls = 0;
+    mockSend.mockImplementation((command: unknown) => {
+      if (!(command instanceof DescribeSecurityGroupsCommand)) return Promise.resolve({});
+      calls++;
+      if (calls === 1) {
+        return Promise.reject(Object.assign(new Error('nf'), { name: 'InvalidGroup.NotFound' }));
+      }
+      return Promise.resolve({
+        SecurityGroups: [
+          { GroupId: 'sg-1', GroupName: 'g', Description: 'd', Tags: [tag('gone'), tag('oob')] },
+        ],
+      });
+    });
+    const read = (await provider.readCurrentState('sg-1', 'L', 'AWS::EC2::SecurityGroup', {}, {
+      afterOwnWrite: true,
+    })) as Record<string, unknown>;
+    expect(calls).toBeGreaterThan(1);
+    expect(read['Tags']).toEqual([tag('oob')]);
   });
 
   it('an EC2 Instance notes nothing: its tags are read as they are', async () => {

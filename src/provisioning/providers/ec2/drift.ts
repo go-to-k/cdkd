@@ -25,7 +25,7 @@ import {
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { OwnWriteTagNote } from '../../own-write-tags.js';
-import { takeOwnWriteRemovals } from '../../own-write-removals.js';
+import { restoreOwnWriteRemovals, takeOwnWriteRemovals } from '../../own-write-removals.js';
 import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
   declaredBlockDeviceNames,
@@ -278,7 +278,14 @@ export async function readCurrentState(
   // go-to-k/cdkd#8283: the tag keys this write removed, taken before the
   // first await (`own-write-removals.ts`) and held across the re-reads.
   const tagNote = ownWriteTagNote.call(this, resourceType, physicalId, context);
+  // A security group's reader takes its own notes (rules and tags); held here
+  // too, so a re-read after a not-found error still settles on them.
+  const sgNotes =
+    context?.afterOwnWrite === true && resourceType === 'AWS::EC2::SecurityGroup'
+      ? takeOwnWriteRemovals(resourceType, physicalId)
+      : undefined;
   for (let attempt = 1; ; attempt++) {
+    if (sgNotes !== undefined) restoreOwnWriteRemovals(resourceType, physicalId, sgNotes);
     const read = await this.readCurrentStateOnce(
       physicalId,
       logicalId,

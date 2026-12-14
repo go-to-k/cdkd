@@ -27,7 +27,7 @@ import {
   isNamedError,
   redactedEc2FailureText,
 } from './common.js';
-import { recordOwnWriteRemoval } from '../../own-write-removals.js';
+import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 /**
@@ -178,6 +178,12 @@ export async function applyTagDiff(
   newTagsRaw: unknown,
   mask: MaskerFn
 ): Promise<void> {
+  // A note left by an earlier update that threw before its capture must not
+  // reach this one's (`own-write-removals.ts` lifecycle). A security group
+  // clears its notes at its update's start, rule removals included.
+  if (OWN_WRITE_TAG_TYPES.has(resourceType) && resourceType !== 'AWS::EC2::SecurityGroup') {
+    clearOwnWriteRemovals(resourceType, resourceId);
+  }
   const plan = planTagDiff(oldTagsRaw, newTagsRaw);
   const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
   if (tagWarning !== undefined) {

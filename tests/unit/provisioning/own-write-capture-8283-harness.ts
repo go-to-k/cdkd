@@ -9,6 +9,11 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  recordOwnWriteRemoval,
+  takeOwnWriteRemovals,
+} from '../../../src/provisioning/own-write-removals.js';
+import { recordTagWrite, takeTagWrite } from '../../../src/provisioning/tags-own-write-baseline.js';
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 const require = createRequire(join(REPO, 'package.json'));
@@ -202,8 +207,19 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
   'AWS::EC2::EIP': { physicalId: 'fence-PublicIp|fence-AllocationId' },
   'AWS::EC2::SecurityGroupIngress': {
     physicalId: 'fence-GroupId|fence-IpProtocol|1|1',
-    // A rule has one source: each variant leaves one source list.
-    variants: (['Ipv6Ranges', 'PrefixListIds', 'UserIdGroupPairs'] as const).map((only) => ({
+    // A rule has one source: each variant leaves one source list. One more
+    // with a record, which the plain read matches by rule id first.
+    variants: [
+      {
+        properties: {
+          GroupId: 'fence-GroupId',
+          IpProtocol: 'fence-IpProtocol',
+          FromPort: 1,
+          ToPort: 1,
+          CidrIp: 'fence-CidrIp',
+        },
+      },
+      ...(['Ipv6Ranges', 'PrefixListIds', 'UserIdGroupPairs'] as const).map((only) => ({
       respond: {
         DescribeSecurityGroupsCommand: (g: Record<string, unknown>) =>
           withEach(g, 'SecurityGroups', (sg) => ({
@@ -219,6 +235,7 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
           })),
       },
     })),
+    ],
   },
   'AWS::IAM::AccessKey': { physicalId: 'fence-AccessKeyId' },
   'AWS::Logs::LogGroup': { physicalId: 'fence-logGroupName' },
@@ -275,8 +292,18 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
       })),
     },
   },
-  'AWS::DynamoDB::Table': { respond: DYNAMODB_ENABLED },
-  'AWS::DynamoDB::GlobalTable': { respond: DYNAMODB_ENABLED },
+  // With a template too: the own-write settles (tags, resource policy,
+  // replicas) run only for a recorded bag that declares something.
+  'AWS::DynamoDB::Table': {
+    respond: DYNAMODB_ENABLED,
+    variants: [{ properties: { TableName: 'fence-id' } }],
+  },
+  'AWS::DynamoDB::GlobalTable': {
+    respond: DYNAMODB_ENABLED,
+    variants: [
+      { properties: { TableName: 'fence-id', Replicas: [{ Region: 'fence-RegionName' }] } },
+    ],
+  },
   'AWS::IAM::Policy': {
     properties: { PolicyName: 'fence', PolicyDocument: JSON.parse(POLICY), Roles: ['fence-role'] },
     respond: { GetRolePolicyCommand: (g) => ({ ...g, PolicyDocument: encodeURIComponent(POLICY) }) },
@@ -391,8 +418,15 @@ async function compareScenario(
         { ...(scenario.properties ?? {}) },
         context
       );
+      // A key holding `undefined` is not persisted, so it counts as absent.
       return typeof result === 'object' && result !== null
-        ? { keys: new Set(Object.keys(result)) }
+        ? {
+            keys: new Set(
+              Object.entries(result)
+                .filter(([, value]) => value !== undefined)
+                .map(([key]) => key)
+            ),
+          }
         : { none: String(result) };
     } catch (err) {
       return { none: `threw ${(err as Error)?.name}: ${(err as Error)?.message?.slice(0, 120)}` };
@@ -401,13 +435,33 @@ async function compareScenario(
   try {
     const plain = await read({});
     const own = await read({ afterOwnWrite: true });
-    const plainKeys = 'keys' in plain ? plain.keys : new Set<string>();
-    const ownKeys = 'keys' in own ? own.keys : new Set<string>();
+    // The same capture once the write left notes: a removal (an identity the
+    // read does not show) and a tag write, under every id a reader keys them by.
+    const physicalId = scenario.physicalId ?? 'fence-id';
+    const ids = [...new Set([physicalId, ...physicalId.split('|'), ARN])];
+    for (const id of ids) {
+      for (const key of declared) recordOwnWriteRemoval(type, id, key, 'fence-removed');
+      recordTagWrite(type, id, [['fence-written', 'v']], ['fence-untagged']);
+    }
+    let noted: ReadOutcome;
+    try {
+      noted = await read({ afterOwnWrite: true });
+    } finally {
+      for (const id of ids) {
+        takeOwnWriteRemovals(type, id);
+        takeTagWrite(type, id);
+      }
+    }
+    const keysOf = (outcome: ReadOutcome): ReadonlySet<string> =>
+      'keys' in outcome ? outcome.keys : new Set<string>();
+    const plainKeys = keysOf(plain);
     return {
       type,
       reached: declared.filter((key) => plainKeys.has(key)),
       unreached: declared.filter((key) => !plainKeys.has(key)),
-      dropped: declared.filter((key) => plainKeys.has(key) && !ownKeys.has(key)),
+      dropped: declared.filter(
+        (key) => plainKeys.has(key) && (!keysOf(own).has(key) || !keysOf(noted).has(key))
+      ),
       plain: 'keys' in plain ? 'read' : plain.none,
     };
   } finally {
