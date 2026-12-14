@@ -42,12 +42,39 @@ async function docker(args: string[], missingKind?: Kind): Promise<string | unde
   }
 }
 
-export async function dockerEngine(): Promise<string | undefined> {
+export interface TaskEngine {
+  id: string;
+  restore: () => void;
+}
+
+/** Pin Docker's mutable default for the lifetime of this CLI command.
+ * Explicit connections, including a remote DOCKER_HOST, already take
+ * precedence over the config file and must not be overridden. */
+export async function dockerEngine(): Promise<TaskEngine | undefined> {
   // These clients support run-task but lack Docker's engine identity and
   // inspect contract. Preserve their manual cleanup workflow.
   if (/^(?:podman|nerdctl|finch)(?:\.exe)?$/i.test(basename(getDockerCmd()))) return undefined;
-  const engine = await docker(['info', '--format', '{{.ID}}']);
-  return engine && engine !== '<no value>' ? engine : undefined;
+  const previous = process.env['DOCKER_CONTEXT'];
+  const pin = !previous && !process.env['DOCKER_HOST'];
+  const restore = (): void => {
+    if (!pin) return;
+    if (previous === undefined) delete process.env['DOCKER_CONTEXT'];
+    else process.env['DOCKER_CONTEXT'] = previous;
+  };
+  if (pin) {
+    const context = await docker(['context', 'show']);
+    if (!context) return undefined;
+    process.env['DOCKER_CONTEXT'] = context;
+  }
+  try {
+    const id = await docker(['info', '--format', '{{.ID}}']);
+    if (id && id !== '<no value>') return { id, restore };
+  } catch (err) {
+    restore();
+    throw err;
+  }
+  restore();
+  return undefined;
 }
 
 /** Project only ownership and status, never the container environment. */
@@ -73,6 +100,14 @@ export async function listTasks() {
   const ids = taskIds();
   if (!ids.length) return [];
   const engine = await dockerEngine().catch(() => undefined);
+  try {
+    return await listRecordedTasks(ids, engine?.id);
+  } finally {
+    engine?.restore();
+  }
+}
+
+async function listRecordedTasks(ids: string[], engine: string | undefined) {
   const rows = [];
   for (const id of ids) {
     let r: TaskRecord | undefined;
@@ -118,11 +153,22 @@ async function remove(kind: Kind, id: string, record: TaskRecord, graceful = fal
 export async function stopTask(id: string): Promise<void> {
   const record = readTask(id);
   if (!record) return;
-  if (record.engine !== (await dockerEngine())) {
-    throw new Error(
-      'This task belongs to another Docker engine. Switch to the original Docker context and retry.'
-    );
+  const engine = await dockerEngine();
+  try {
+    if (record.engine !== engine?.id) {
+      throw new Error(
+        'This task belongs to another Docker engine. Switch to the original Docker context and retry.'
+      );
+    }
+    await removeTaskResources(record);
+    forgetTask(id);
+  } finally {
+    engine?.restore();
   }
+}
+
+async function removeTaskResources(record: TaskRecord): Promise<void> {
+  const id = record.taskId;
   const failures: string[] = [];
   const attempt = async (step: () => Promise<void> | void): Promise<void> => {
     try {
@@ -144,5 +190,4 @@ export async function stopTask(id: string): Promise<void> {
     throw new Error(
       `${failures.join('\n')}\nTask record retained. Retry with ${cdkdRemedy('cdkd local stop-task', id)}.`
     );
-  forgetTask(id);
 }

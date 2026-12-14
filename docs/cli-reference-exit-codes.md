@@ -149,7 +149,7 @@ outright records nothing: see
 
 ## Exit `130` and the other `cdkd local` codes
 
-A `cdkd local` command exits `130` when you interrupt it with {kbd:ctrl+c} and
+A running local workload exits `130` when you interrupt it with {kbd:ctrl+c} and
 `143` when it is stopped by `SIGTERM`. Both run the same cleanup first.
 
 - `local start-api` follows the same rule: `143` on `SIGTERM`. It exited `0`

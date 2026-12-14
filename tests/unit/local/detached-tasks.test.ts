@@ -54,6 +54,9 @@ const removed: string[] = [];
 let running: boolean;
 
 beforeEach(() => {
+  vi.stubEnv('DOCKER_CONTEXT', undefined);
+  vi.stubEnv('DOCKER_HOST', undefined);
+  vi.stubEnv('CDK_DOCKER', 'docker');
   home = mkdtempSync(join(tmpdir(), 'task-home-'));
   vi.stubEnv('HOME', home);
   vi.stubEnv('USERPROFILE', home);
@@ -81,6 +84,7 @@ beforeEach(() => {
   removed.length = 0;
   run.mockImplementation((args) => {
     const name = args.at(-1)!;
+    if (args[0] === 'context') return 'original';
     if (args[0] === 'info') return engine;
     if (args[1] === 'inspect') {
       if (gone.has(name)) {
@@ -186,13 +190,57 @@ describe('local retained tasks', () => {
     engine = 'other';
     expect((await listTasks())[0]?.status).toBe('UNKNOWN');
     await expect(stopTask(id)).rejects.toThrow(/another Docker engine/);
-    run.mockImplementation(() => {
+    run.mockImplementation((args) => {
+      if (args[0] === 'context') return 'original';
       throw new Error('daemon offline');
     });
     await expect(stopTask(id)).rejects.toThrow(/Docker info failed/);
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
     expect(existsSync(creds)).toBe(true);
     expect(existsSync(path)).toBe(true);
     expect(removed).toEqual([]);
+  });
+  it('pins the selected context across every invocation even when the default changes', async () => {
+    const original = run.getMockImplementation()!;
+    let current = 'original';
+    const seen: (string | undefined)[] = [];
+    run.mockImplementation((args) => {
+      if (args[0] === 'context') return current;
+      seen.push(process.env['DOCKER_CONTEXT']);
+      current = 'other';
+      return original(args);
+    });
+    await stopTask(id);
+    expect(seen.length).toBeGreaterThan(5);
+    expect(new Set(seen)).toEqual(new Set(['original']));
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+  });
+  it.each(['DOCKER_HOST', 'DOCKER_CONTEXT'])('respects explicit %s', async (key) => {
+    vi.stubEnv(key, 'explicit');
+    await stopTask(id);
+    expect(run).not.toHaveBeenCalledWith(['context', 'show']);
+    expect(process.env[key]).toBe('explicit');
+  });
+  it('keeps mounts and helpers while removal fails, then retries with force if stop fails', async () => {
+    const original = run.getMockImplementation()!;
+    let fail = 'inspect';
+    run.mockImplementation((args) => {
+      if (args.at(-1) === container && (args[1] === fail || args[0] === 'stop')) {
+        throw new Error('daemon unavailable');
+      }
+      return original(args);
+    });
+    expect((await listTasks())[0]?.status).toBe('UNKNOWN');
+    fail = 'rm';
+    await expect(stopTask(id)).rejects.toThrow(/Retry/);
+    expect(removed).toEqual([]);
+    expect(existsSync(creds)).toBe(true);
+    expect(existsSync(path)).toBe(true);
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+    fail = '';
+    await stopTask(id);
+    expect(removed).toEqual(ids);
+    expect(existsSync(creds)).toBe(false);
   });
   it('retains the record on a daemon error after a partial removal', async () => {
     const original = run.getMockImplementation()!;

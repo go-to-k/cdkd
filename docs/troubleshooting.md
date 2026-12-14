@@ -465,9 +465,10 @@ cdkd deploy MyStack --verbose        # debug logging
 CDKD_NO_LIVE=1 cdkd deploy MyStack   # plain line-by-line output, for CI logs
 ```
 
-`--verbose` is the only way to raise the log level, and every command accepts
-it. No environment variable sets the log level. `--verbose` also turns off
-the live progress display, which `CDKD_NO_LIVE=1` does by itself.
+`--verbose` raises the log level and turns off the live progress display.
+`CDKD_NO_LIVE=1` turns off the display and keeps the current log level.
+cdkd has no environment variable for setting the log level.
+`cdkd local list-tasks` and `cdkd local stop-task` have no `--verbose` option.
 
 `cdkd diff --json` lowers the level to `warn` so that debug output cannot
 corrupt the JSON on stdout. There, `--json` wins over `--verbose`.

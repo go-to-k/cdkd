@@ -545,9 +545,9 @@ export async function runEcsTask(
           if (owner) owner.joined = true;
         }
       },
-      () => removeContainer(dockerName),
+      () => removeContainer(dockerName, { removeAnonymousVolumes: true }),
       namedSubject([
-        { kind: 'container', name: dockerName, rm: 'docker rm -f', list: 'docker ps -a' },
+        { kind: 'container', name: dockerName, rm: 'docker rm -f -v', list: 'docker ps -a' },
       ])
     ).catch(async (err: unknown) => {
       // The container never started: its forwarder owns a namespace nothing

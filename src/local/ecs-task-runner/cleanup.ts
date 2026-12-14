@@ -201,10 +201,12 @@ export async function cleanupEcsRun(
     );
     for (const c of state.startedContainers) {
       try {
-        await removeContainer(c.id);
+        // Anonymous mounts can only be reclaimed with their container.
+        // This also covers a failed handoff to the local task registry.
+        await removeContainer(c.id, { removeAnonymousVolumes: true });
       } catch (err) {
         logger.debug(
-          `docker rm -f ${c.id} failed: ${describeDockerFailure(err, ['rm', '-f', c.id])}`
+          `docker rm -f -v ${c.id} failed: ${describeDockerFailure(err, ['rm', '-f', '-v', c.id])}`
         );
       }
     }

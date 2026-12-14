@@ -119,8 +119,8 @@ The command is `cdkd`. To install a specific release, name it:
 :::
 
 A command that deletes AWS resources, or changes which resources cdkd manages,
-asks for confirmation first. Every command accepts `-y` / `--yes` to answer
-the prompt. Pass it in CI, because a prompt nobody answers is an error there.
+asks for confirmation first. Pass `-y` / `--yes` to answer that prompt in CI,
+where an unanswered prompt is an error.
 
 ## Make deploys faster
 

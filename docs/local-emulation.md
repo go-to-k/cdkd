@@ -141,8 +141,8 @@ table in the synthesized template, and only a deployment gives the table a
 name. With no extra flag, cdkd leaves `TABLE_NAME` out of the container and
 prints a warning that names it.
 
-Every `cdkd local` command treats environment values this way. Each value is
-handled according to its kind:
+Commands that run a local workload resolve environment values according to
+their kind:
 
 ```text diagram=local-value-resolution
                 Value in the synthesized template
@@ -340,8 +340,9 @@ AWS calls.
 
 ## Common flags
 
-Every `cdkd local` command accepts the flags below. Each command page lists
-only the flags of its own.
+The flags below apply to commands that run a local workload.
+`local list-tasks` and `local stop-task` take only their task-management
+options. See [List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -361,8 +362,8 @@ only the flags of its own.
 | `-y`, `--yes` | off | Answer interactive prompts with the recommended response. |
 | `--verbose` | off | Verbose logging. |
 
-Every command also accepts `--env-vars`, and every command except
-`local start-cloudfront` accepts `--container-host`:
+Workload commands also accept `--env-vars`. Most accept `--container-host`
+for container binding:
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -371,6 +372,7 @@ Every command also accepts `--env-vars`, and every command except
 
 `local start-web-function` and `local start-microvm` take `--host <ip>` in
 place of `--container-host`: it sets where their own local URLs listen.
+`local start-cloudfront` has no `--container-host` option.
 
 ### Which region is used
 
@@ -554,8 +556,8 @@ services' calls.
 > recorded under the identifier the emulator returned, which is not the API
 > id, so its resources and methods fail. Destroy and redeploy that stack once.
 
-`CDKD_AWS_EMULATOR` applies to every command, so a shell that exports it for
-`cdkd local` also deploys into the emulator.
+A shell that exports `CDKD_AWS_EMULATOR` for a local workload also deploys
+into the emulator when you run `cdkd deploy`.
 
 The flag is specific to AWS Emulator. Other local AWS endpoints, such as
 LocalStack, keep working through the standard `AWS_ENDPOINT_URL*` and

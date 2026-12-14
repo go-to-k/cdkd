@@ -380,7 +380,7 @@ listener-cert-vgw-propagation	2026-12-08T15:28:29Z	PASS	427	verify.sh	rc ok, des
 local-aws-emulator	2026-11-29T14:45:21Z	FAIL	7	verify.sh	env: AWS Emulator docker image not present
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
-local-invoke	2026-12-14T08:32:12Z	PASS	26	verify.sh	rc ok, Docker clean, seven local invocation assertions
+local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
 local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
@@ -396,16 +396,16 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-14T08:58:20Z	PASS	31	verify.sh	rc ok, Docker clean, task list and stop verified for detached and keep-running tasks
-local-run-task-awsvpc	2026-12-14T08:31:11Z	PASS	18	verify.sh	rc ok, Docker clean, rerun with existing Corepack on PATH
-local-run-task-cdkd-assets	2026-12-14T08:30:15Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
-local-run-task-from-state	2026-12-14T08:56:16Z	PASS	251	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8305
-local-run-task-multi-container	2026-12-14T08:34:26Z	PASS	14	verify.sh	rc ok, Docker clean, named and anonymous fixture volumes removed
+local-run-task	2026-12-14T09:22:52Z	PASS	31	verify.sh	rc ok, Docker clean, detached credentials and keep-running teardown
+local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
+local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
+local-run-task-from-state	2026-12-14T09:32:47Z	PASS	247	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8305
+local-run-task-multi-container	2026-12-14T09:21:54Z	PASS	23	verify.sh	rc ok, Docker clean, sync volumes and failed detach and keep-running handoff cleaned
 local-start-agentcore	2026-11-17T16:51:17Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS resources (PR #6506)
 local-start-alb	2026-11-24T10:34:52Z	PASS	25	verify.sh	rc ok, docker clean; #6911 cdk-local 0.169.3 single-value --lb-port
 local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-alb-from-state	2026-11-29T10:39:50Z	PASS	308	verify.sh	rc ok, orph clean; #7208 full sweep
-local-start-api	2026-12-14T08:33:19Z	PASS	24	verify.sh	rc ok, Docker clean, local API smoke including AWS SDK error paths
+local-start-api	2026-12-14T09:25:47Z	PASS	24	verify.sh	rc ok, Docker clean, local API smoke including AWS SDK error paths
 local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
 local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
 local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep

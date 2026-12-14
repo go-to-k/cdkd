@@ -2140,7 +2140,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
     held.resolve({ stdout: 'cid-alpha\n' });
     await cleanup;
 
-    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('cid-alpha');
+    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('cid-alpha', { removeAnonymousVolumes: true });
     expect(String(await runError)).toContain('Interrupted');
     // `beta` never reached its docker run.
     expect(dockerRunCalls()).toHaveLength(1);
@@ -2222,7 +2222,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
       await vi.advanceTimersByTimeAsync(1);
       await cleanup;
 
-      expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName);
+      expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName, { removeAnonymousVolumes: true });
       expect(networkStubs.destroyTaskNetwork).toHaveBeenCalledTimes(1);
       // The removal may have run before docker created the container, and the
       // still-running `docker run` can start it later: the warning says so,
@@ -2230,7 +2230,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
       const line = warnSpy.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('did not finish')).at(-1);
       expect(line).toContain(`removed container '${dockerName}' if it existed`);
       expect(line).toContain('can still create it');
-      expect(line).toContain(`run 'docker rm -f ${dockerName}' if it appears`);
+      expect(line).toContain(`run 'docker rm -f -v ${dockerName}' if it appears`);
     } finally {
       vi.useRealTimers();
     }
@@ -2253,7 +2253,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
     await cleanup;
 
     expect(String(await runError)).toContain('Interrupted');
-    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('cid-only');
+    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('cid-only', { removeAnonymousVolumes: true });
     expect(captured.calls.some((c) => c.args[0] === 'wait')).toBe(false);
     expect(state.logStreams).toHaveLength(0);
   });
@@ -2275,7 +2275,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
     const cleanup = cleanupEcsRun(state, { keepRunning: false });
     held.resolve({ err: new Error('context canceled') });
     await cleanup;
-    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName);
+    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName, { removeAnonymousVolumes: true });
   });
 
   it('a docker run that fails with no ^C removes nothing by name', async () => {
@@ -2308,7 +2308,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
 
       held.resolve({ stdout: 'cid-late\n' });
       await until(() => dockerRunnerStubs.removeContainer.mock.calls.length > 0);
-      expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName);
+      expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith(dockerName, { removeAnonymousVolumes: true });
       expect(state.startedContainers).toHaveLength(0);
     } finally {
       vi.useRealTimers();
@@ -2461,7 +2461,7 @@ describe('cleanupEcsRun while a docker step is in flight (issue #4495)', () => {
     expect(result.exitCode).toBe(0);
     expect(state.inFlight).toBeUndefined();
     await cleanupEcsRun(state, { keepRunning: false });
-    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('c1');
+    expect(dockerRunnerStubs.removeContainer).toHaveBeenCalledWith('c1', { removeAnonymousVolumes: true });
   });
 });
 

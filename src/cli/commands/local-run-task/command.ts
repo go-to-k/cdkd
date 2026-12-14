@@ -7,7 +7,7 @@ import {
   recordTask,
   type TaskIdentity,
 } from '../../../local/ecs-task-runner/detached-record.js';
-import { dockerEngine } from '../../../local/detached-tasks.js';
+import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal';
@@ -87,10 +87,31 @@ export async function localRunTaskCommand(
   target: string,
   options: LocalRunTaskOptions
 ): Promise<void> {
-  if (options.json) {
-    reserveStdoutForPayload();
-    if (!options.detach) throw new Error('Use --json with --detach to print the task ID.');
+  if (!options.json) return runTask(target, options);
+  reserveStdoutForPayload();
+  if (!options.detach) throw new Error('Use --json with --detach to print the task ID.');
+  // The embedded image builder also writes terminal progress directly,
+  // outside the host logger. Route those writes to stderr for this one
+  // CLI invocation. Only the committed task ID goes to the original stream.
+  const original = Object.getOwnPropertyDescriptor(process.stdout, 'write');
+  const write = process.stdout.write.bind(process.stdout);
+  try {
+    process.stdout.write = process.stderr.write.bind(process.stderr);
+    await runTask(target, { ...options, interactiveOverrides: false }, (taskId) => {
+      write(JSON.stringify({ taskId }) + '\n');
+    });
+  } finally {
+    if (original) Object.defineProperty(process.stdout, 'write', original);
+    else Reflect.deleteProperty(process.stdout, 'write');
   }
+}
+
+async function runTask(
+  target: string,
+  options: LocalRunTaskOptions,
+  emitId?: (id: string) => void
+): Promise<void> {
+  let engine: TaskEngine | undefined;
   const logger = getLogger();
   let identity: TaskIdentity | undefined;
   const announce = (task: TaskIdentity): void => {
@@ -254,9 +275,9 @@ export async function localRunTaskCommand(
       // A Docker-compatible wrapper may be named "docker" but reject the
       // info template. Only launch can fall back to manual cleanup. Stop
       // must always verify the engine before it touches a recorded task.
-      const engine = await dockerEngine().catch(() => undefined);
+      engine = await dockerEngine().catch(() => undefined);
       if (engine) {
-        identity = newTaskIdentity(target, options.detach ? 'detach' : 'keep-running', engine);
+        identity = newTaskIdentity(target, options.detach ? 'detach' : 'keep-running', engine.id);
         state.taskId = identity.taskId;
       } else if (options.json) {
         throw new Error(
@@ -590,7 +611,7 @@ export async function localRunTaskCommand(
       detachedSuccessfully = true;
       if (identity) {
         announce(identity);
-        if (options.json) process.stdout.write(JSON.stringify({ taskId: identity.taskId }) + '\n');
+        emitId?.(identity.taskId);
       }
       logger.info('Task containers started in detached mode; cdkd is exiting.');
       logger.info(
@@ -622,22 +643,26 @@ export async function localRunTaskCommand(
       process.exitCode = result.exitCode;
     }
   } finally {
-    if (stateProvider) stateProvider.dispose();
-    // `detachedSuccessfully`, not `options.detach` (go-to-k/cdkd#3390 round 2).
-    // The flag is what `--detach` MEANS here -- the containers were handed off
-    // and outlive this process, so tearing down their network and unlinking the
-    // credentials file they have mounted would break them. A detach run that
-    // THREW before `runEcsTask` returned handed nothing off: the old condition
-    // skipped cleanup for it anyway, stranding a 0600 file of live AWS
-    // credentials in `/tmp` that nothing would ever remove, and no message named
-    // it either because the notice above is on the success path too.
-    if (!detachedSuccessfully) await cleanup();
-    // Removed only AFTER the teardown: a ^C during its bounded log drain then
-    // re-enters the same single-flight cleanup (and a second one takes the
-    // force-exit arm, which names the credentials file only while it still
-    // exists) instead of Node's default exit, which would skip `docker rm -f`
-    // and the dispose.
-    if (removeSignalHandlers) removeSignalHandlers();
+    try {
+      if (stateProvider) stateProvider.dispose();
+      // `detachedSuccessfully`, not `options.detach` (go-to-k/cdkd#3390 round 2).
+      // The flag is what `--detach` MEANS here -- the containers were handed off
+      // and outlive this process, so tearing down their network and unlinking the
+      // credentials file they have mounted would break them. A detach run that
+      // THREW before `runEcsTask` returned handed nothing off: the old condition
+      // skipped cleanup for it anyway, stranding a 0600 file of live AWS
+      // credentials in `/tmp` that nothing would ever remove, and no message named
+      // it either because the notice above is on the success path too.
+      if (!detachedSuccessfully) await cleanup();
+      // Removed only AFTER the teardown: a ^C during its bounded log drain then
+      // re-enters the same single-flight cleanup (and a second one takes the
+      // force-exit arm, which names the credentials file only while it still
+      // exists) instead of Node's default exit, which would skip `docker rm -f`
+      // and the dispose.
+      if (removeSignalHandlers) removeSignalHandlers();
+    } finally {
+      engine?.restore();
+    }
   }
 }
 

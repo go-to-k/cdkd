@@ -16,21 +16,27 @@ SIDECAR_IMAGE="amazon/amazon-ecs-local-container-endpoints:latest-amd64"
 BUSYBOX_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
 RUN_DIR=""
 
-remove_fixture_volumes() {
-  local file volume
-  for file in "${RUN_DIR}"/*.volume; do
-    [[ -f "${file}" ]] || continue
-    volume=$(cat "${file}") || return 1
-    [[ "${volume}" =~ ^[0-9a-f]{64}$ ]] || return 1
-    docker volume rm -f "${volume}" || return 1
-  done
-}
-
 cleanup() {
   echo "==> Cleanup: stopping any leftover containers"
   cleanup_fixture_task
   if [[ -n "${RUN_DIR}" ]]; then
-    remove_fixture_volumes || true
+    # Failed publication can leave exited containers off the task network.
+    # Remove only the IDs and volumes the shim captured for this invocation.
+    for file in "${RUN_DIR}"/*.volume; do
+      [[ -f "${file}" ]] || continue
+      id=${file##*/}
+      id=${id%.volume}
+      if [[ "${id}" =~ ^[0-9a-f]{64}$ ]]; then
+        docker rm -fv "${id}" >/dev/null 2>&1 || true
+      fi
+    done
+    for file in "${RUN_DIR}"/*.volume "${RUN_DIR}"/*.scratch; do
+      [[ -s "${file}" ]] || continue
+      volume=$(cat "${file}") || continue
+      if [[ "${volume}" =~ ^[0-9a-f]{64}$ || "${volume}" =~ ^cdkd-local-scratch-[a-f0-9]{8}$ ]]; then
+        docker volume rm -f "${volume}" || true
+      fi
+    done
     rm -rf "${RUN_DIR}"
   fi
 }
@@ -66,12 +72,38 @@ if [[ "${1:-}" == run && " $* " == *" -v /shared "* ]]; then
   id=$(docker "$@")
   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/shared"}}{{.Name}}{{end}}{{end}}' \
     "${id}" > "${CDKD_VERIFY_VOLUMES}/${id}.volume"
+  if [[ " $* " == *":/scratch "* ]]; then
+    docker inspect --format '{{range .Mounts}}{{if eq .Destination "/scratch"}}{{.Name}}{{end}}{{end}}' \
+      "${id}" > "${CDKD_VERIFY_VOLUMES}/app.scratch"
+  fi
+  if [[ -n "${CDKD_VERIFY_PROFILE:-}" ]]; then
+    task_id=$(docker inspect --format '{{index .Config.Labels "io.cdkd.task-id"}}' "${id}")
+    files=("${CDKD_VERIFY_PROFILE}"/cdkd-profile-creds-"${task_id}"-*/credentials)
+    [[ ${#files[@]} -eq 1 && -s "${files[0]}" ]]
+    echo "${task_id}" > "${CDKD_VERIFY_VOLUMES}/${id}.task"
+  fi
   echo "${id}"
   exit 0
 fi
 exec docker "$@"
 SHIM
 chmod +x "${RUN_DIR}/docker-shim"
+
+assert_mounts_removed() {
+  local file volume remaining
+  local files=("${RUN_DIR}"/*.volume)
+  [[ ${#files[@]} -eq 2 ]] || { echo "FAIL: expected two /shared mounts"; exit 1; }
+  for file in "${files[@]}" "${RUN_DIR}/app.scratch"; do
+    volume=$(cat "${file}")
+    [[ "${volume}" =~ ^[0-9a-f]{64}$ || "${volume}" =~ ^cdkd-local-scratch-[a-f0-9]{8}$ ]] || {
+      echo "FAIL: missing volume ID for ${file}"
+      exit 1
+    }
+    remaining=$(docker volume ls --filter "name=${volume}" --format '{{.Name}}')
+    [[ -z "${remaining}" ]] || { echo "FAIL: teardown left volume ${volume}"; exit 1; }
+  done
+  rm -f "${files[@]}" "${RUN_DIR}/app.scratch"
+}
 
 echo "==> Running multi-container task"
 # Run synchronously so `cdkd local run-task` waits for the essential
@@ -102,10 +134,7 @@ if [[ "${LEFTOVER_CONTAINERS}" -ne 0 ]]; then
   exit 1
 fi
 echo "==> Teardown clean: 0 containers (incl. exited)"
-VOLUME_FILES=("${RUN_DIR}"/*.volume)
-[[ ${#VOLUME_FILES[@]} -eq 2 ]] || { echo "FAIL: expected two /shared mounts"; exit 1; }
-remove_fixture_volumes
-rm -f "${VOLUME_FILES[@]}"
+assert_mounts_removed
 
 echo "==> Verifying stop-task removes both anonymous volumes"
 CDK_DOCKER="${RUN_DIR}/docker-shim" CDKD_VERIFY_VOLUMES="${RUN_DIR}" \
@@ -123,13 +152,58 @@ FIXTURE_TASK_ID=$(fixture_task_id)
 named=$(docker volume ls --filter "label=io.cdkd.task-id=${FIXTURE_TASK_ID}" --format '{{.Name}}')
 [[ "${named}" =~ ^cdkd-local-scratch-[a-f0-9]{8}$ ]] || { echo "FAIL: missing labeled scratch volume"; exit 1; }
 stop_fixture_task
-remaining=$(docker volume ls --filter "name=^${named}$" --format '{{.Name}}')
-[[ -z "${remaining}" ]] || { echo "FAIL: stop-task left scratch volume"; exit 1; }
-for file in "${VOLUME_FILES[@]}"; do
-  volume=$(cat "${file}")
-  remaining=$(docker volume ls --filter "name=${volume}" --format '{{.Name}}')
-  [[ -z "${remaining}" ]] || { echo "FAIL: stop-task left volume ${volume}"; exit 1; }
-done
-rm -f "${VOLUME_FILES[@]}"
+assert_mounts_removed
+
+# Fail creation of the task registry only after both containers started.
+# Keep Docker's original configuration and inherited context, and run the
+# existing assembly with synthetic credentials in a private home.
+verify_failed_handoff() {
+  local mode="$1" home="${RUN_DIR}/$1" docker_config="${DOCKER_CONFIG:-${HOME}/.docker}"
+  local task_id other containers networks volumes credentials
+  echo "==> Verifying failed --${mode} publication tears down the task"
+  mkdir -p "${home}/.cdkd/local" "${home}/tmp"
+  : > "${home}/.cdkd/local/tasks"
+  cat > "${home}/profile" <<'PROFILE'
+[fixture]
+aws_access_key_id = fixture
+aws_secret_access_key = fixture
+aws_session_token = fixture
+PROFILE
+  if HOME="${home}" TMPDIR="${home}/tmp" DOCKER_CONFIG="${docker_config}" \
+    AWS_SHARED_CREDENTIALS_FILE="${home}/profile" AWS_CONFIG_FILE=/dev/null \
+    CDK_DOCKER="${RUN_DIR}/docker-shim" CDKD_VERIFY_VOLUMES="${RUN_DIR}" CDKD_VERIFY_PROFILE="${home}/tmp" \
+    ${CDKD} local run-task CdkdLocalRunTaskMultiFixture/AppTask --cluster "${TASK_CLUSTER}" \
+    --app cdk.out --profile fixture "--${mode}" --no-pull --container-host 127.0.0.1 \
+    > "${home}/task.log" 2>&1; then
+    echo "FAIL: --${mode} succeeded despite an inaccessible task registry"
+    exit 1
+  fi
+  if ! grep -Eq 'EEXIST|ENOTDIR' "${home}/task.log" || ! grep -Fq '.cdkd/local/tasks' "${home}/task.log"; then
+    echo "FAIL: --${mode} failed for a reason other than writing its task record"
+    cat "${home}/task.log"
+    exit 1
+  fi
+  local tasks=("${RUN_DIR}"/*.task)
+  [[ ${#tasks[@]} -eq 2 ]] || { echo "FAIL: expected two containers with mounted credentials"; exit 1; }
+  task_id=$(cat "${tasks[0]}")
+  other=$(cat "${tasks[1]}")
+  [[ "${task_id}" =~ ^[0-9a-f]{32}$ && "${task_id}" == "${other}" ]] || {
+    echo "FAIL: containers lack a shared task ID"
+    exit 1
+  }
+  containers=$(docker ps -a --filter "label=io.cdkd.task-id=${task_id}" --format '{{.ID}}')
+  networks=$(docker network ls --filter "label=io.cdkd.task-id=${task_id}" --format '{{.Name}}')
+  volumes=$(docker volume ls --filter "label=io.cdkd.task-id=${task_id}" --format '{{.Name}}')
+  credentials=$(find "${home}/tmp" -name 'cdkd-profile-creds-*' -print)
+  [[ -z "${containers}${networks}${volumes}${credentials}" ]] || {
+    echo "FAIL: failed --${mode} handoff leaked Docker resources or profile credentials"
+    exit 1
+  }
+  assert_mounts_removed
+  rm -f "${tasks[@]}"
+}
+
+verify_failed_handoff detach
+verify_failed_handoff keep-running
 
 echo "==> Multi-container local-run-task test passed"

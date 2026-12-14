@@ -321,7 +321,10 @@ one, when none is marked essential). The key before `=` is the target you
 passed, the task definition's logical id, `Stack:LogicalId`, or its construct
 id. In a terminal, cdkd asks for a Dockerfile at startup whenever the task's
 image is a registry image, and a bare `--image-override <dockerfile>` asks
-which task it is for; `--no-interactive-overrides` turns both questions off. The other flags work as in
+which task it is for. `--no-interactive-overrides` turns both questions off.
+With `--detach --json`, cdkd turns off these prompts. Use an explicit
+`--image-override <task>=<dockerfile>` mapping to override the image in this
+mode. The other flags work as in
 [Image overrides for local ECS services](local-start-service-image-overrides.md).
 
 When the image stays a registry image, cdkd warns that local edits will not
@@ -485,18 +488,18 @@ cdkd maps each `Volumes[]` entry of the task definition to a Docker mount:
 | `Volumes[]` entry | Locally |
 | --- | --- |
 | `Host: { SourcePath: '/some/path' }` | A bind mount of that host path. |
-| `Host` with no `SourcePath` | An anonymous Docker volume, empty for each run. |
-| `DockerVolumeConfiguration` | A Docker volume created with its `Driver` and `DriverOpts`. |
+| `Host` with no `SourcePath` | A new anonymous Docker volume for each container that mounts it. |
+| `DockerVolumeConfiguration` | A new Docker volume for each run, with the specified `Driver` and `DriverOpts`. |
 | `EFSVolumeConfiguration` | Error. |
 | `FSxWindowsFileServerVolumeConfiguration` | Error. |
 
-Three details:
-
 - You create the host path of a bind mount yourself. cdkd warns when it is
   missing.
-- cdkd removes a `DockerVolumeConfiguration` volume scoped to the `task`
-  during teardown. For retained tasks, `local stop-task` removes any such
-  volumes still present.
+- Both `task` and `shared` scopes create a fresh volume on every run. Existing
+  Docker volumes are left alone.
+- Normal foreground teardown, `local stop-task` and cleanup after a task
+  record fails to save remove the task's Docker volumes, including anonymous
+  volumes.
 - In place of an EFS volume, bind-mount a local directory at the same
   container path.
 
@@ -531,6 +534,9 @@ cleanup. With `--keep-running`, cdkd still attempts to remove the metadata
 sidecar and network during teardown. Resources that remain in use can stay
 behind and be cleaned up later with `local stop-task`.
 
+If cdkd cannot save the task record, `run-task` exits with an error and
+automatically cleans up the resources it created.
+
 Podman, nerdctl and finch retain the manual cleanup workflow. With these
 clients, or if the Docker engine ID cannot be read at launch, cdkd warns
 that the task is untracked and rejects `--detach --json`
@@ -543,6 +549,12 @@ Run these commands as the same local user and with the same Docker engine
 used to start the task. Listing and stopping use local task records under
 `~/.cdkd/local/tasks` and Docker. Both work from any directory and require
 neither synthesis nor AWS access. Task records contain no secret values.
+The only task-management flag is `--json` on `local list-tasks`.
+
+When using Docker, `run-task` and `stop-task` each select the active Docker
+context at startup and keep using it for that invocation, even if the default
+context changes.
+
 Tasks started by older cdkd versions that did not write these records
 require manual Docker cleanup. The list skips unreadable or unsupported
 records with a warning on stderr. Stopping one of those tasks fails without

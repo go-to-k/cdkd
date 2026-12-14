@@ -131,7 +131,10 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
 }));
 
-vi.mock('../../../src/local/detached-tasks.js', () => ({ dockerEngine: vi.fn(async () => 'unit-engine') }));
+const restoreContext = vi.fn();
+vi.mock('../../../src/local/detached-tasks.js', () => ({
+  dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
+}));
 
 vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -377,9 +380,16 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
   it.each(['--detach', '--keep-running'])('preserves untracked %s without a Docker ID', async (flag) => {
     setEnv('HOME', credsDir);
     const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warning = vi.spyOn(getLogger(), 'warn');
     vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
-    if (flag === '--detach') await runTask(['--detach']);
-    else await runTask(['--keep-running']);
+    try {
+      if (flag === '--detach') await runTask(['--detach']);
+      else await runTask(['--keep-running']);
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining('manually'));
+    } finally {
+      warning.mockRestore();
+    }
     expect(runEcsTaskMock).toHaveBeenCalledOnce();
     const { taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
     expect(taskIds()).toEqual([]);
@@ -419,13 +429,51 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(runEcsTaskMock).not.toHaveBeenCalled();
   });
 
+  it('rejects --json without --detach before starting containers', async () => {
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
+    await expect(cmd.parseAsync(['Stack/Task', '--json'], { from: 'user' })).rejects.toThrow(/--detach/);
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('routes direct terminal progress to stderr and restores stdout and the context', async () => {
+    setEnv('HOME', credsDir);
+    const original = runEcsTaskMock.getMockImplementation()!;
+    runEcsTaskMock.mockImplementationOnce((...args: unknown[]) => {
+      process.stdout.write('test build progress\n');
+      return original(...args);
+    });
+    const out = vi.spyOn(process.stdout, 'write');
+    const err = vi.spyOn(process.stderr, 'write');
+    restoreContext.mockClear();
+    try {
+      await runTask(['--detach', '--json']);
+      expect(process.stdout.write).toBe(out);
+      const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
+      expect(parsed).toEqual({ taskId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+      expect(err.mock.calls.some(([chunk]) => String(chunk).includes('test build progress'))).toBe(true);
+      expect(restoreContext).toHaveBeenCalledOnce();
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+    }
+  });
+
   it('KEEPS the file under --detach, and names its path', async () => {
     // The inverse direction, and the one an over-eager "always dispose" fix
     // would break: under `--detach` the containers outlive this process with
     // the file still mounted, so unlinking it breaks them. A fence that only
     // watched the dispose side would reward exactly that regression.
     setEnv('HOME', credsDir);
-    await runTask(['--detach']);
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const info = vi.spyOn(getLogger(), 'info');
+    let output: string;
+    try {
+      await runTask(['--detach']);
+      output = info.mock.calls.map(([message]) => message).join('\n');
+    } finally {
+      info.mockRestore();
+    }
     const { readTask, taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
     expect(taskIds()).toHaveLength(1);
     const record = readTask(taskIds()[0]!)!;
@@ -440,6 +488,8 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
 
     expect(existsSync(mounted.hostPath)).toBe(true);
     expect(record.profileDir).toBe(path.dirname(mounted.hostPath));
+    expect(output).toContain(mounted.hostPath);
+    expect(output).toContain(`cdkd local stop-task ${record.taskId}`);
     // NOT cleaned up here: `afterEach` sweeps every tmpdir the subject created,
     // so this case's deliberate survivor is removed on the failure path too.
   });
