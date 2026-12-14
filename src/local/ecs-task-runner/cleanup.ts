@@ -138,6 +138,8 @@ export async function cleanupEcsRun(
   state: EcsRunState,
   options: {
     keepRunning: boolean;
+    /** Snapshot the settled resources before teardown consumes them. */
+    retainTask?: () => boolean;
     /**
      * Runs once the containers no longer need what the caller mounted into
      * them — after `docker stop` (or, under `keepRunning`, after the followers
@@ -153,7 +155,7 @@ export async function cleanupEcsRun(
   const logStreams = state.logStreams;
   state.logStreams = [];
 
-  if (options.keepRunning) {
+  if (options.keepRunning && (options.retainTask?.() ?? true)) {
     // The containers stay up, so their followers would never end on their own.
     for (const { stream } of logStreams) {
       try {
@@ -199,10 +201,12 @@ export async function cleanupEcsRun(
     );
     for (const c of state.startedContainers) {
       try {
-        await removeContainer(c.id);
+        // Anonymous mounts can only be reclaimed with their container.
+        // This also covers a failed handoff to the local task registry.
+        await removeContainer(c.id, { removeAnonymousVolumes: true });
       } catch (err) {
         logger.debug(
-          `docker rm -f ${c.id} failed: ${describeDockerFailure(err, ['rm', '-f', c.id])}`
+          `docker rm -f -v ${c.id} failed: ${describeDockerFailure(err, ['rm', '-f', '-v', c.id])}`
         );
       }
     }
@@ -256,7 +260,10 @@ async function removeForwarders(
 const CLEANUP_STOP_GRACE_SECONDS = 10;
 
 /** The exact `docker stop` argv, so callers redact with the argv actually spawned. */
-function dockerStopArgs(containerId: string, graceSeconds: number): string[] {
+export function dockerStopArgs(
+  containerId: string,
+  graceSeconds = CLEANUP_STOP_GRACE_SECONDS
+): string[] {
   return ['stop', '-t', String(graceSeconds), containerId];
 }
 

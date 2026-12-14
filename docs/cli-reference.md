@@ -1,13 +1,13 @@
 ---
 title: CLI Reference
-description: "Every cdkd command grouped by task, the options all commands share, and how --role-arn and --profile choose the identity cdkd runs as."
+description: "Every cdkd command grouped by task, common options, and how --role-arn and --profile choose the identity cdkd runs as."
 ---
 
 # CLI Reference
 
 This page is the index of the CLI section. The first table sends you to the
-page for a command. The rest of the page covers the options every command
-accepts and `--role-arn`, which chooses the AWS identity cdkd runs as.
+page for a command. The rest of the page covers common options and
+`--role-arn`, which chooses the AWS identity cdkd runs as.
 
 ```bash
 cdkd bootstrap          # once per account: state bucket and asset storage
@@ -54,7 +54,7 @@ two commands are explained in
 
 ## In this section
 
-These pages cover behaviour that is the same for every command:
+These pages cover behaviour shared across commands:
 
 - [Credentials and --role-arn](cli-reference-credentials.md): the permissions
   an assumed role needs, what changes when the role is in another account, and
@@ -67,6 +67,10 @@ These pages cover behaviour that is the same for every command:
   `130` mean, and how a script should react to each.
 
 ## Options every command takes
+
+`cdkd local list-tasks [--json]` and `cdkd local stop-task <task-id>` work
+with local records and Docker. Their only flag besides help is `--json` on
+`list-tasks`. See [List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 | Flag | Default | Description |
 | --- | --- | --- |

@@ -5,6 +5,7 @@
     "lib": [
       "ES2023"
     ],
+    "types": ["node"],
     "declaration": true,
     "strict": true,
     "noImplicitAny": true,

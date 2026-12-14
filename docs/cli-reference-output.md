@@ -20,13 +20,14 @@ cdkd local invoke MyStack/Handler --event event.json | jq .body
 
 ## Commands whose stdout is always the document
 
-On these five commands, stdout carries the document and nothing else:
+On these commands, stdout carries the document and nothing else:
 
 | Command | What stdout carries |
 | --- | --- |
 | `cdkd synth` | The selected stack's CloudFormation template, or nothing. See [`cdkd synth`](cli-synth.md#the-stdout-contract). |
 | `cdkd list` | The stack listing: one id per line, YAML under `--long` / `--show-dependencies`, JSON under `--json`. |
 | `cdkd state list` | The state records: one `Stack (region)` per line, JSON under `--json`. |
+| `cdkd local list-tasks` | Retained tasks in a table, or a JSON array with `--json`. |
 | `cdkd local invoke` | The function's response payload. |
 | `cdkd local invoke-agentcore` | The agent's response, buffered or streamed frame by frame. |
 
@@ -39,18 +40,23 @@ see there is unchanged. To merge the streams in a script, use `2>&1`.
 
 | Command | When stdout carries only the document |
 | --- | --- |
-| `cdkd synth`, `cdkd list`, `cdkd state list`, `cdkd local invoke`, `cdkd local invoke-agentcore` | Always |
+| `cdkd synth`, `cdkd list`, `cdkd state list`, `cdkd local invoke`, `cdkd local invoke-agentcore`, `cdkd local list-tasks` | Always |
 | `cdkd state resources`, `cdkd state show`, `cdkd state info`, `cdkd drift`, `cdkd diff`, `cdkd events` | Under `--json` only |
-| `cdkd deploy`, and the `cdkd local` servers (`start-api`, `run-task`, `start-service`, `start-agentcore`, `start-alb`, `start-cloudfront`, `start-web-function`, `start-microvm`) | Never |
+| `cdkd local run-task` | With `--detach --json` |
+| `cdkd deploy`, and the `cdkd local` servers (`start-api`, `start-service`, `start-agentcore`, `start-alb`, `start-cloudfront`, `start-web-function`, `start-microvm`) | Never |
 
-Without `--json`, the commands in the second row print a formatted view for a
-person, and their progress lines stay on stdout with that view.
+Without `--json`, the second row's commands and `cdkd local run-task`
+write output for a person. Progress can share stdout with that output.
 
-The commands in the third row use stdout for the progress display, the route
-table or container logs, so there is no document to capture.
+The servers and `deploy` use stdout for the progress display, the route table
+or container logs.
 
 ### Edge cases
 
+- **Local task management.** `cdkd local run-task --detach --json` writes a
+  single object with the task ID. `cdkd local list-tasks --json` writes an
+  array of recorded tasks. Both leave stdout to the JSON document. See
+  [JSON output](local-run-task.md#json-output).
 - **`cdkd diff --json`.** It keeps stdout to the document by lowering the log
   level to warnings, not by moving progress to stderr. Progress and
   `--verbose` output are not printed at all, and only warnings and errors reach

@@ -18,9 +18,10 @@ cdkd deploy MyStack --profile staging     # the profile's region
 
 ## The `--region` flag
 
-Every command except `cdkd state info` takes `--region`, as the AWS CDK CLI
-does. It outranks `AWS_REGION` and the profile, and a stack with `env.region`
-set in your CDK app still uses that region.
+Commands that take `--region` give it precedence over `AWS_REGION` and the
+profile. A stack with `env.region` set in your CDK app still uses that region.
+`cdkd state info`, `cdkd local list-tasks` and `cdkd local stop-task` have
+no `--region` option.
 
 On three commands the flag names the region to act on rather than a default:
 
@@ -39,8 +40,9 @@ cdkd takes the first source in the list that has a value.
 
 | Commands | Order |
 | --- | --- |
-| `cdkd local` commands | Per command. Each command's page gives its order. |
-| Every other command | `--region`, `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile's region, `us-east-1` |
+| Commands that run a local workload | Per command. Each command's page gives its order. |
+| `cdkd local list-tasks`, `cdkd local stop-task` | No AWS region needed. |
+| Commands outside `cdkd local` | `--region` (where accepted), `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile's region, `us-east-1` |
 
 A stack with `env.region` set in your CDK app always uses that region. The
 order above applies to an env-agnostic stack, and to commands that are not

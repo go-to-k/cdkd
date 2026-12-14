@@ -15,6 +15,7 @@ import { getLogger } from '../../utils/logger.js';
 import { terminalSafe } from '../../utils/display-safe.js';
 import { withErrorHandling } from '../../utils/error-handler.js';
 import { createLocalStartApiCommand } from './local-start-api.js';
+import { registerTaskCommands } from './local-detached-tasks.js';
 import { createLocalRunTaskCommand } from './local-run-task.js';
 import { createLocalStartServiceCommand } from './local-start-service.js';
 import { createLocalInvokeAgentCoreCommand } from './local-invoke-agentcore.js';
@@ -304,6 +305,7 @@ export function createLocalCommand(): Command {
   local.addCommand(invoke);
   local.addCommand(createLocalStartApiCommand());
   local.addCommand(createLocalRunTaskCommand());
+  registerTaskCommands(local);
   local.addCommand(createLocalStartServiceCommand());
   local.addCommand(createLocalInvokeAgentCoreCommand());
   local.addCommand(createLocalStartAgentCoreCommand());

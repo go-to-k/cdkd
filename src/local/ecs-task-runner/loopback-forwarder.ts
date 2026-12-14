@@ -1,3 +1,4 @@
+import { taskLabels } from './detached-record.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -78,6 +79,7 @@ export async function startNamespaceForwarder(
     ...(wiring.skipPull ? { skipPull: true } : {}),
     ...(plan.resignConfigHostPath ? { resignConfigHostPath: plan.resignConfigHostPath } : {}),
   });
+  if (state.taskId) args.splice(1, 0, ...taskLabels(state.taskId));
   getLogger()
     .child('ecs-runner')
     .debug(`Starting loopback forwarder ${name} for ports ${ports.join(',')}`);

@@ -253,7 +253,7 @@ container, and a variable that refers to another resource is dropped with a
 warning naming it. Pass `--from-state` or `--from-cfn-stack` to fill
 references with the deployed stack's values.
 [Where values come from](local-emulation.md#where-values-come-from) explains
-the idea for every local command.
+how local workloads resolve these values.
 
 ```bash
 # literals only
