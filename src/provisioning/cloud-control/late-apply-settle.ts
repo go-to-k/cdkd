@@ -34,6 +34,7 @@ import type { IdLogSink } from './id-log.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { showsDesired } from './unapplied-update.js';
+import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 
 /** How long every unsettled property must keep showing the sent value. */
@@ -51,13 +52,14 @@ export interface LateApplySettleInput {
   physicalId: string;
   /** The desired bag the update sent. */
   desired: Readonly<Record<string, unknown>>;
+  previous?: Readonly<Record<string, unknown>>;
   context: UpdateContext | undefined;
   /** The update's own result. */
   first: ResourceUpdateResult;
   /** One read of the read model; undefined when it cannot be read. */
   read: () => Promise<Record<string, unknown> | undefined>;
   /** Send the update again (it re-sends every unsettled name). */
-  resend: () => Promise<ResourceUpdateResult>;
+  resend: (previous?: Record<string, unknown>) => Promise<ResourceUpdateResult>;
   sleep: (ms: number) => Promise<void>;
   /** The interruptible pause; false on a Ctrl-C (tests inject it). */
   pause?: (ms: number) => Promise<boolean>;
@@ -109,8 +111,11 @@ export async function confirmLateApplyRevert(
   input: LateApplySettleInput
 ): Promise<ResourceUpdateResult> {
   const { desired, context } = input;
+  // Customer Profiles merges individual tag keys. A removal of the last
+  // managed key must also settle, even if somebody else's tags remain.
+  const segmentTags = (name: string) => name === 'Tags' && input.resourceType === SEGMENT_TYPE;
   const names = [...(context?.unsettledProperties ?? [])].filter(
-    (name) => desired[name] !== undefined
+    (name) => desired[name] !== undefined || segmentTags(name)
   );
   if (names.length === 0) return input.first;
   const replaying = context?.replayingState === true;
@@ -130,9 +135,19 @@ export async function confirmLateApplyRevert(
   let off: string[] = names;
   for (;;) {
     const live = await input.read();
+    const previous =
+      live && input.resourceType === SEGMENT_TYPE
+        ? segmentTagBaseline(input.previous ?? {}, live, context)
+        : undefined;
     // A failed read is never evidence that AWS holds the value.
     off =
-      live === undefined ? names : names.filter((name) => !showsDesired(desired[name], live[name]));
+      live === undefined
+        ? names
+        : names.filter((name) =>
+            segmentTags(name)
+              ? !segmentTagsHeld(previous?.[name], desired[name], live[name])
+              : !showsDesired(desired[name], live[name])
+          );
     const t = now();
     if (off.length === 0) {
       heldSince ??= t;
@@ -149,7 +164,7 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        result = await input.resend();
+        result = await input.resend(previous);
         lastSend = now();
       }
     }
@@ -206,10 +221,11 @@ export async function confirmedUpdate(
     resourceType: string;
     physicalId: string;
     desired: Readonly<Record<string, unknown>>;
+    previous?: Readonly<Record<string, unknown>>;
     context: UpdateContext | undefined;
     log: IdLogSink;
   },
-  run: () => Promise<ResourceUpdateResult>
+  run: (previous?: Record<string, unknown>) => Promise<ResourceUpdateResult>
 ): Promise<ResourceUpdateResult> {
   return confirmLateApplyRevert({
     ...ids,

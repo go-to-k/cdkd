@@ -39,6 +39,7 @@ import * as medialive from 'aws-cdk-lib/aws-medialive';
  *   KRM_SUFFIX  a per-run name suffix.
  *   KRM_MOVE    replace one app while removing its policy.
  *   KRM_BREAK   fail after another replacement, leaving the old app for destroy.
+ *   KRM_DROP_SEGMENT_TAGS   remove the remaining managed tags from the segment.
  */
 export class CcKeptRemovalOmissionStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -192,8 +193,14 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
       properties: { DomainName: `cdkdkrm${suffix}`, DefaultExpirationDays: 90 },
     });
     // Cloud Control cannot revalidate the read model of this create-only
-    // dimension. CloudFormation keeps both values, so no write is needed.
-    new cdk.CfnResource(this, 'Segment', {
+    // dimension. CloudFormation keeps the description and sort.
+    const breakSegment = audit && process.env.KRM_ROLLBACK_SEGMENT === 'true';
+    const segmentAudit = audit && !breakSegment;
+    const mixed = segmentAudit && process.env.KRM_MIXED_SEGMENT === 'true';
+    const segmentTags = segmentAudit
+      ? [{ Key: 'Probe8242', Value: mixed ? 'mixed' : 'old' }, { Key: 'Drop8242', Value: 'gone' }]
+      : [{ Key: 'Probe8242', Value: 'updated' }, { Key: 'Add8242', Value: 'new' }];
+    const segment = new cdk.CfnResource(this, 'Segment', {
       type: 'AWS::CustomerProfiles::SegmentDefinition',
       properties: {
         DomainName: domain.ref,
@@ -210,12 +217,18 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
             },
           ],
         },
-        Description: audit ? 'audit-seven' : undefined,
-        SegmentSort: audit
-          ? { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: 'DESC' }] }
+        Description: mixed ? 'changed' : segmentAudit ? 'audit-seven' : undefined,
+        SegmentSort: segmentAudit
+          ? { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: mixed ? 'ASC' : 'DESC' }] }
           : undefined,
+        Tags: process.env.KRM_DROP_SEGMENT_TAGS === 'true' ? undefined : segmentTags,
       },
     });
+    if (breakSegment) {
+      new cdk.CfnResource(this, 'BadSegmentQueue', {
+        type: 'AWS::SQS::Queue', properties: { MessageRetentionPeriod: 1 },
+      }).addDependency(segment);
+    }
 
     const blocked = phase === 'blocked';
     new cdk.CfnResource(this, 'Library', {
