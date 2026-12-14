@@ -123,6 +123,8 @@ the model changed so that an invariant that held on main no longer does.
 | `sibling-recapture/R` | `Name = TRUE`, `Rewrite = FALSE` (main: an in-place re-capture takes the read and names a key the earlier capture held unset, which drift skips), `Rounds = 2`, an update that may bring an AWS default | NoPhantomDrift, NoOrphanedWrite, BaselineIsRead | holds (CI) — #8255 fixed |
 | `sibling-recapture/R-prefix` | `Name = FALSE` (main before #8255: a re-capture's read becomes the compared baseline) | NoPhantomDrift | **violated: #8255**, pre-fix witness |
 | `sibling-recapture/R-rewrite-prefix` | `Rewrite = TRUE` (#8255's first design: the baseline rewritten to the unset form, which a rollback then restores from) | BaselineIsRead | **violated**, design witness |
+| `retained-reference/Connect` | Match campaigns to onboarding by literal instance ID | NoDeleteInUse | holds (CI) — #8313 |
+| `retained-reference/Connect-prefix` | No template dependency or recovered edge before offboarding | NoDeleteInUse | **violated: #8313**, pre-fix witness |
 | `retained-reference/R` | `Recover = Project = TRUE`. A policy waits for every app still naming it, including across superseded copies | NoDeleteInUse | holds (CI) — #8260 fixed |
 | `retained-reference/R-prefix` | `Recover = FALSE`. The scheduler misses the reference dropped from the template | NoDeleteInUse | **violated: #8260**, pre-fix witness |
 | `retained-reference/R-slot-prefix` | `Project = FALSE`. The edge is known but an old copy caught between current resources goes to the last slot | NoDeleteInUse | **violated: #8260**, mixed-copy witness |

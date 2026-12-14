@@ -556,6 +556,62 @@ describe('findAffectedExports: what moves an exported value', () => {
     }
   );
 
+  it('checks exported ONTAP intercluster addresses on HA expansion, not maintenance edits', async () => {
+    const output = exported({
+      'Fn::Join': [',', { 'Fn::GetAtt': ['Q', 'OntapInterclusterIpAddresses'] }],
+    });
+    const edit = (oldValue: unknown, newValue: unknown) =>
+      new Map([
+        [
+          'Q',
+          change({
+            changeType: 'UPDATE',
+            resourceType: 'AWS::FSx::FileSystem',
+            propertyChanges: [
+              { path: 'OntapConfiguration', oldValue, newValue, requiresReplacement: false },
+            ],
+          }),
+        ],
+      ]);
+    const changed = [{ exportName: EXPORT, reason: 'changed' }];
+    expect(await run(output, edit({ HAPairs: 1 }, { HAPairs: 2 }))).toEqual(changed);
+    expect(await run(output, edit({}, { HAPairs: { Ref: 'Count' } }))).toEqual(changed);
+    expect(await run(output, edit({}, { 'Fn::If': ['Scale', {}, {}] }))).toEqual(changed);
+    expect(await run(output, edit({}, { HAPairs: 1 }))).toEqual([]);
+    expect(await run(output, edit({ HAPairs: 2 }, {}))).toEqual([]);
+    const plan = edit({ HAPairs: 1 }, { HAPairs: 1, WeeklyMaintenanceStartTime: '1:01:00' });
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Pairs'] } },
+    };
+    plan.set('Count', change({ logicalId: 'Count', resourceType: 'Custom::Counter', changeType: 'NO_CHANGE' }));
+    expect(await run(output, plan)).toEqual([]);
+    plan.set('Count', change({ logicalId: 'Count', resourceType: 'Custom::Counter', changeType: 'UPDATE' }));
+    expect(await run(output, plan)).toEqual(changed);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: {
+        HAPairs: { 'Fn::GetAtt': ['StableCount', 'Pairs'] },
+        WeeklyMaintenanceStartTime: { 'Fn::GetAtt': ['Count', 'Maintenance'] },
+      },
+    };
+    plan.set('StableCount', change({ logicalId: 'StableCount', resourceType: 'Custom::Counter', changeType: 'NO_CHANGE' }));
+    expect(await run(output, plan)).toEqual([]);
+    plan.get('Q')!.desiredProperties = {
+      OntapConfiguration: { HAPairs: { 'Fn::GetAtt': ['Count', 'Value'] } },
+    };
+    for (const path of ['Description', 'Value']) {
+      plan.set('Count', change({
+        logicalId: 'Count',
+        resourceType: 'AWS::SSM::Parameter',
+        changeType: 'UPDATE',
+        propertyChanges: [{ path, oldValue: '1', newValue: '2', requiresReplacement: false }],
+      }));
+      expect(await run(output, plan), path).toEqual(path === 'Value' ? changed : []);
+    }
+    expect(
+      await run(output, edit({ HAPairs: 2 }, { HAPairs: '2', WeeklyMaintenanceStartTime: '1:01:00' }))
+    ).toEqual([]);
+  });
+
   // go-to-k/cdkd#6999: a cross-stack `DynamoEventSource` imports the table's
   // stream ARN, which moves only when the stream is turned on or off or its
   // view type changes, not on a ResourcePolicy / Tags edit of the stream.

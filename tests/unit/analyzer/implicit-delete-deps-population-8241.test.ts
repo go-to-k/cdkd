@@ -194,6 +194,8 @@ const HIDDEN_ASSOCIATIONS: Readonly<Record<string, string>> = {
  * here.
  */
 const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
+  'AWS::ConnectCampaignsV2::Campaign AWS::ConnectCampaignsV2::InstanceOnboarding': 'connect-campaigns',
+  'AWS::ConnectCampaignsV2::InstanceIntegration AWS::ConnectCampaignsV2::InstanceOnboarding': 'connect-campaigns',
   'AWS::Lambda::Function AWS::EC2::SecurityGroup': 'lambda-vpc-eni',
   'AWS::Lambda::Function AWS::EC2::Subnet': 'lambda-vpc-eni',
   'AWS::EC2::NatGateway AWS::EC2::EIP': 'nat-held-address',
@@ -203,11 +205,16 @@ const EDGE_KIND_COVERED: Readonly<Record<string, string>> = {
  * Candidates decided by a measurement or an API reference, and NOT table
  * edges. A reason answers both directions (the header): that Y's delete does
  * not refuse while X holds it is not enough when X's own delete needs Y.
- * Empty until one is measured; a blanket rule per held type is not a verdict
+ * A blanket rule per held type is not a verdict
  * (a held id can be pasted from an earlier deploy, and a holder's cleanup can
  * need the held resource, as #7936's role did).
  */
-const REVIEWED: Readonly<Record<string, string>> = {};
+const REVIEWED: Readonly<Record<string, string>> = {
+  'AWS::CloudExtensions::ProfileEntry AWS::CloudExtensions::Profile':
+    'measured (#8313): DeleteProfile succeeds with an entry present. Deleting the entry afterwards returns ResourceNotFoundException, an idempotent delete.',
+  'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
+    'WorkgroupName is a shared spelling only. Deleting ExpressConfiguration resets express-default, independent of ordinary workgroup deletion (Redshift Serverless Express guide).',
+};
 
 /** The reviewed reason for `pair`, from {@link REVIEWED} or {@link EDGE_KIND_COVERED}. */
 function reviewedVerdict(pair: string): string | undefined {

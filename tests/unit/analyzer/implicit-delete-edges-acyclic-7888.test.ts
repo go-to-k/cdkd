@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
+import fc from 'fast-check';
 import {
   IMPLICIT_DELETE_DEPENDENCIES,
   IMPLICIT_DELETE_EDGE_KINDS,
@@ -266,6 +267,21 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     before: 'Cr',
     after: 'Grants',
   },
+  'connect-campaigns': {
+    records: {
+      Campaign: {
+        resourceType: 'AWS::ConnectCampaignsV2::Campaign',
+        properties: { ConnectInstanceId: 'instance-a' },
+      },
+      Onboarding: {
+        resourceType: 'AWS::ConnectCampaignsV2::InstanceOnboarding',
+        physicalId: 'instance-a',
+        properties: { ConnectInstanceId: 'instance-a' },
+      },
+    },
+    before: 'Campaign',
+    after: 'Onboarding',
+  },
   'nat-held-address': {
     records: {
       Nat: { resourceType: 'AWS::EC2::NatGateway' },
@@ -311,6 +327,69 @@ const KIND_FIXTURES: Record<string, { records: Records; before: string; after: s
     after: 'Subnet',
   },
 };
+
+describe('Connect campaign offboarding (#8313)', () => {
+  it('matches a resolved ID even when the recorded template still contains a Ref', () => {
+    const properties = { ConnectInstanceId: { Ref: 'Instance' } };
+    const records: Records = {
+      Onboarding: {
+        resourceType: 'AWS::ConnectCampaignsV2::InstanceOnboarding',
+        properties,
+        physicalId: 'instance-a',
+      },
+      Integration: {
+        resourceType: 'AWS::ConnectCampaignsV2::InstanceIntegration',
+        properties,
+        observedProperties: { ConnectInstanceId: 'instance-a' },
+      },
+      Campaign: {
+        resourceType: 'AWS::ConnectCampaignsV2::Campaign',
+        properties,
+        observedProperties: { ConnectInstanceId: 'instance-b' },
+      },
+    };
+    expect(computeImplicitDeleteEdges(records)).toEqual([{ before: 'Integration', after: 'Onboarding' }]);
+  });
+
+  it('orders every campaign and integration only before its own instance', () => {
+    fc.assert(fc.property(
+      fc.array(fc.tuple(fc.boolean(), fc.integer({ min: 0, max: 2 })), { minLength: 1, maxLength: 12 }),
+      (users) => {
+        const records: Records = {};
+        const expected: string[] = [];
+        for (const [i, [integration, instance]] of users.entries()) {
+          records[`Child${i}`] = {
+            resourceType: integration
+              ? 'AWS::ConnectCampaignsV2::InstanceIntegration'
+              : 'AWS::ConnectCampaignsV2::Campaign',
+            properties: { ConnectInstanceId: `instance-${instance}` },
+          };
+          // The third instance is outside this delete set.
+          if (instance < 2) expected.push(`Child${i}->Parent${instance}`);
+        }
+        for (const i of [0, 1]) {
+          records[`Parent${i}`] = {
+            resourceType: 'AWS::ConnectCampaignsV2::InstanceOnboarding',
+            physicalId: `instance-${i}`,
+            properties: { ConnectInstanceId: `instance-${i}` },
+          };
+        }
+        const actual = computeImplicitDeleteEdges(records).map(({ before, after }) => `${before}->${after}`);
+        expect(actual.sort()).toEqual(expected.sort());
+      }
+    ));
+  });
+
+  it('does not order unrelated instances or unresolved identifiers together', () => {
+    for (const value of [undefined, '', '***', { Ref: 'Instance' }]) {
+      const properties = { ConnectInstanceId: value };
+      expect(computeImplicitDeleteEdges({
+        Onboarding: { resourceType: 'AWS::ConnectCampaignsV2::InstanceOnboarding', properties },
+        Campaign: { resourceType: 'AWS::ConnectCampaignsV2::Campaign', properties },
+      })).toEqual([]);
+    }
+  });
+});
 
 describe('every per-resource edge kind yields to a recorded order (go-to-k/cdkd#7888)', () => {
   it('has a fixture for every kind', () => {

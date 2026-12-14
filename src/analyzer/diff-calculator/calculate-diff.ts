@@ -858,7 +858,9 @@ export async function calculateDiff(
           (logicalId) =>
             Object.hasOwn(currentState.resources, logicalId)
               ? currentState.resources[logicalId]?.attributes
-              : undefined
+              : undefined,
+          (logicalId) => forcedReplacements.has(logicalId),
+          scalarConversion?.conditions
         ),
         // go-to-k/cdkd#8032: an attribute a sibling create / update / delete moves.
         this.promoteSiblingMovedAttributeDependents(

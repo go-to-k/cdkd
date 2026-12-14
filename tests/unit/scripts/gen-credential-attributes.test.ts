@@ -545,6 +545,13 @@ describe('committed credential-attributes.generated.ts', () => {
     ]);
   });
 
+  it('protects opaque extension settings and approved command arguments at the map root', () => {
+    expect(CREDENTIAL_GETATT_ATTRIBUTES['AWS::CloudExtensions::ProfileEntry']).toEqual([
+      'Approved',
+      'EffectiveSettings',
+    ]);
+  });
+
   it("the documentation arm sees the spec's own credential note on the EventsV2 webhook URL", () => {
     // Pins the arm to real spec text: the same entry under a name no name
     // pattern matches still demands a row, so a reworded note or a lost
