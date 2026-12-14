@@ -1,8 +1,10 @@
-import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { execFile } from 'node:child_process';
+import { basename } from 'node:path';
 import { promisify } from 'node:util';
+import { safeMsg } from '../utils/display-safe.js';
 import { describeDockerFailure, getDockerCmd } from '../utils/docker-cmd.js';
 import { getLogger } from '../utils/logger.js';
+import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { dockerStopArgs } from './ecs-task-runner/cleanup.js';
 import {
   forgetTask,
@@ -40,11 +42,12 @@ async function docker(args: string[], missingKind?: Kind): Promise<string | unde
   }
 }
 
-export async function dockerEngine(): Promise<string> {
+export async function dockerEngine(): Promise<string | undefined> {
+  // These clients support run-task but lack Docker's engine identity and
+  // inspect contract. Preserve their manual cleanup workflow.
+  if (/^(?:podman|nerdctl|finch)(?:\.exe)?$/i.test(basename(getDockerCmd()))) return undefined;
   const engine = await docker(['info', '--format', '{{.ID}}']);
-  if (!engine || engine === '<no value>')
-    throw new Error('Docker did not return an engine ID. Check docker info.');
-  return engine;
+  return engine && engine !== '<no value>' ? engine : undefined;
 }
 
 /** Project only ownership and status, never the container environment. */
@@ -72,7 +75,15 @@ export async function listTasks() {
   const engine = await dockerEngine().catch(() => undefined);
   const rows = [];
   for (const id of ids) {
-    const r = readTask(id);
+    let r: TaskRecord | undefined;
+    try {
+      r = readTask(id);
+    } catch {
+      getLogger().warn(
+        safeMsg`Skipping unreadable task record ${id}. Check ~/.cdkd/local/tasks/${id}.json.`
+      );
+      continue;
+    }
     if (!r) continue;
     const { taskId, target, createdAt, mode } = r;
     let status = 'UNKNOWN';

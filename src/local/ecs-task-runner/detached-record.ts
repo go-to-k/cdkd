@@ -172,12 +172,14 @@ export function forgetTask(id: string): void {
 export function removeProfile(record: TaskRecord): void {
   const dir = record.profileDir;
   if (!dir) return;
-  if (dirname(dir) !== resolve(tmpdir())) {
-    throw new Error('Temporary directory changed. Retry with the original TMPDIR.');
-  }
   try {
+    // keep-running normally disposed of this directory during foreground
+    // teardown. Only require the original TMPDIR if there is work to do.
     if (!lstatSync(dir).isDirectory())
       throw new Error('Unexpected credentials directory. Refusing to follow a link.');
+    if (dirname(dir) !== resolve(tmpdir())) {
+      throw new Error('Temporary directory changed. Retry with the original TMPDIR.');
+    }
     try {
       unlinkSync(join(dir, 'credentials'));
     } catch (err) {

@@ -272,10 +272,10 @@ source, or the ARN itself. In
 real AWS, so cdkd reads it from the state record only when IAM is a
 `"real-aws"` exception under `Parameters`.
 
-**The `--profile` credentials file.** cdkd writes the file to a temporary
-directory with mode `0600` and normally removes it at the end of the run.
-Under `--detach` the file stays mounted until `local stop-task` removes the
-containers and the file.
+**The `--profile` credentials file.** cdkd writes a mode-`0600` file in a
+private temporary directory and normally removes it at the end of the run.
+With Docker and `--detach`, the file stays mounted until `local stop-task`
+removes the containers and the file.
 
 ## Images
 
@@ -526,10 +526,15 @@ and skips the remaining cleanup. See [Stopping a server](local-emulation.md#stop
 | `--detach` | Exits as soon as the containers start, leaving the task resources in place and skipping log streaming. |
 | `--keep-running` | Streams logs, waits for the essential container to exit, and returns its exit code while leaving the task containers in place. |
 
-Both modes report the task ID and the `cdkd local stop-task` command for
+With Docker, both modes report the task ID and the `cdkd local stop-task` command for
 cleanup. With `--keep-running`, cdkd still attempts to remove the metadata
 sidecar and network during teardown. Resources that remain in use can stay
 behind and be cleaned up later with `local stop-task`.
+
+Podman, nerdctl and finch retain the manual cleanup workflow. With these
+clients, cdkd warns that the task is untracked and rejects `--detach --json`
+before starting containers. Remove the containers, network, volumes and any
+temporary credentials file yourself after use.
 
 ## List and stop retained tasks
 
@@ -538,7 +543,9 @@ used to start the task. Listing and stopping use local task records under
 `~/.cdkd/local/tasks` and Docker. Both work from any directory and require
 neither synthesis nor AWS access. Task records contain no secret values.
 Tasks started by older cdkd versions that did not write these records
-require manual Docker cleanup.
+require manual Docker cleanup. The list skips unreadable or unsupported
+records with a warning on stderr. Stopping one of those tasks fails without
+removing its record.
 
 ```bash
 # find the task ID for a detached or retained task
@@ -557,7 +564,8 @@ images.
 Stopping a task is idempotent. A valid task ID that has no record succeeds.
 If the task was started on a different Docker engine, `stop-task` refuses
 cleanup. If cleanup fails, cdkd retains the record so you can retry the same
-command after resolving the error.
+command after resolving the error. If a temporary credentials file remains,
+use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output
 

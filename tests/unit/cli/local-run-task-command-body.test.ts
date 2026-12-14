@@ -234,7 +234,16 @@ beforeEach(() => {
         mountedBytes = readFileSync(hostPath, 'utf8');
       }
       return Promise.resolve({
-        state: { network: { networkName: 'cdkd-unit-net', networkId:'a'.repeat(64), sidecarContainerId:'b'.repeat(64) }, forwarders: [], startedContainers:[{id:'c'.repeat(64)}],dockerVolumeNames:[] },
+        state: {
+          network: {
+            networkName: 'cdkd-unit-net',
+            networkId: 'a'.repeat(64),
+            sidecarContainerId: 'b'.repeat(64),
+          },
+          forwarders: [],
+          startedContainers: [{ id: 'c'.repeat(64) }],
+          dockerVolumeNames: [],
+        },
         exitCode: 0,
         essentialContainerName: undefined,
       });
@@ -363,6 +372,37 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       `credentials file survived the run at ${mounted.hostPath}`
     ).toBe(false);
     expect(existsSync(path.dirname(mounted.hostPath))).toBe(false);
+  });
+
+  it.each(['--detach', '--keep-running'])('preserves untracked %s without a Docker ID', async (flag) => {
+    setEnv('HOME', credsDir);
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
+    await runTask([flag]);
+    expect(runEcsTaskMock).toHaveBeenCalledOnce();
+    const { taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
+    expect(taskIds()).toEqual([]);
+    if (flag === '--detach') {
+      expect(cleanupEcsRunMock).not.toHaveBeenCalled();
+      expect(existsSync([...createdCredsDirs][0]!)).toBe(true);
+    } else {
+      const options = cleanupEcsRunMock.mock.calls[0]![1] as {
+        keepRunning: boolean;
+        retainTask: () => boolean;
+      };
+      expect(options.keepRunning && options.retainTask()).toBe(true);
+    }
+  });
+
+  it('rejects untracked JSON before starting a task', async () => {
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
+    const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
+    await expect(
+      cmd.parseAsync(['Stack/Task', '--detach', '--json'], { from: 'user' })
+    ).rejects.toThrow(/engine ID/);
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
   });
 
   it('KEEPS the file under --detach, and names its path', async () => {

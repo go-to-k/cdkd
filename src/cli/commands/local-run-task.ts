@@ -94,17 +94,17 @@ export function createLocalRunTaskCommand(): Command {
     .addOption(
       new Option(
         '--keep-running',
-        'Keep task containers for debugging after exit. Use the stop-task subcommand to clean up.'
+        'Keep task containers for debugging after exit. With Docker, use stop-task to clean up.'
       ).default(false)
     )
     .addOption(
       new Option(
         '--detach',
         'Start the containers in the background and exit (skip log streaming + auto teardown). ' +
-          'Use the stop-task subcommand to clean up.'
+          'With Docker, use stop-task to clean up.'
       ).default(false)
     )
-    .option('--json', 'With --detach, print the task ID as JSON on stdout.')
+    .option('--json', 'With Docker and --detach, print the task ID as JSON on stdout.')
     .addOption(
       new Option(
         '--from-state',

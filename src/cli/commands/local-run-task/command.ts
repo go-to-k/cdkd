@@ -201,7 +201,8 @@ export async function localRunTaskCommand(
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
-              if (!identity || !state.startedContainers.length) return false;
+              if (!identity) return true; // Manual cleanup on non-Docker clients.
+              if (!state.startedContainers.length) return false;
               try {
                 recordTask(identity, state, credsHostPath);
               } catch (err) {
@@ -250,12 +251,19 @@ export async function localRunTaskCommand(
     await activateLocalAwsAndRoleArn(options);
     await ensureDockerAvailable();
     if (options.detach || options.keepRunning) {
-      identity = newTaskIdentity(
-        target,
-        options.detach ? 'detach' : 'keep-running',
-        await dockerEngine()
-      );
-      state.taskId = identity.taskId;
+      const engine = await dockerEngine();
+      if (engine) {
+        identity = newTaskIdentity(target, options.detach ? 'detach' : 'keep-running', engine);
+        state.taskId = identity.taskId;
+      } else if (options.json) {
+        throw new Error(
+          'A task ID requires a Docker engine ID. Use Docker or omit --json for manual cleanup.'
+        );
+      } else {
+        logger.warn(
+          'No Docker engine ID available. This task will not appear in list-tasks. Remove its containers, network and volumes manually.'
+        );
+      }
     }
 
     const appCmd = resolveApp(options.app);
@@ -575,11 +583,12 @@ export async function localRunTaskCommand(
     }
 
     if (options.detach) {
-      if (!identity) throw new Error('Missing local task identity.');
-      recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
+      if (identity) recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
-      announce(identity);
-      if (options.json) process.stdout.write(JSON.stringify({ taskId: identity.taskId }) + '\n');
+      if (identity) {
+        announce(identity);
+        if (options.json) process.stdout.write(JSON.stringify({ taskId: identity.taskId }) + '\n');
+      }
       logger.info('Task containers started in detached mode; cdkd is exiting.');
       logger.info(
         safeMsg`Use 'docker ps -a --filter network=${result.state.network?.networkName ?? '<network>'}' to inspect.`
@@ -591,7 +600,9 @@ export async function localRunTaskCommand(
       // A manual recovery path remains useful if the task record is lost.
       if (channels.profileCredsFile) {
         logger.info(
-          safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
+          identity
+            ? safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
+            : strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!
         );
       }
       signalCount = 99;

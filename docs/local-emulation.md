@@ -796,7 +796,7 @@ an error.
 
 Press {kbd:ctrl+c} or send `SIGTERM` to stop a long-running command. cdkd then
 removes every container, sidecar, Docker network and temporary file the
-command created. For tasks started with `--detach` or `--keep-running`, use
+command created. For Docker tasks started with `--detach` or `--keep-running`, use
 [`cdkd local stop-task <task-id>`](local-run-task.md#list-and-stop-retained-tasks)
 to clean up remaining resources.
 
