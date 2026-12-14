@@ -55,7 +55,7 @@ rely on the same set of keys in every run.
 | --- | --- |
 | `changes` | One entry per changed resource. |
 | `outputChanges` | One entry per changed stack output. |
-| `destructiveChanges` | The changes `--fail-on=destructive` fails on. |
+| `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
 | `children` | One record per nested stack. |
 | `unreadable` | Resources in state the diff could not read. |
 | `unreadableContainers` | Whole parts of state the diff could not read. |
@@ -148,7 +148,7 @@ withheld rows can then have the same `name`. The reasons are under
 
 ## `destructiveChanges`
 
-Each entry is one change that `--fail-on=destructive` fails on. It has
+Each entry describes one destructive change. It has
 `logicalId`, `resourceType`, `impact`, `constructPath` when state records
 one, `movedTo` on a `WILL_DESTROY` removal [`cdkd refactor`](cli-refactor.md)
 would keep, `earlyDelete` on a `WILL_REPLACE` whose old resource is deleted

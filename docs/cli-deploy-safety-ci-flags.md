@@ -1,13 +1,13 @@
 ---
 title: "cdkd deploy: strictness and approval flags"
-description: "Four cdkd deploy flags for pipelines: --strict-getatt, --allow-unaddressed, --no-cfn-fallback and --require-approval."
+description: "Control pipeline behavior with --strict-getatt, --allow-unaddressed, --no-cfn-fallback, --require-approval and --allow-change."
 ---
 
 # cdkd deploy: strictness and approval flags
 
-These four flags change how strict `cdkd deploy` is about an outcome it would
-otherwise let through, or let through with a warning. They matter most in a
-pipeline, where nobody reads the warnings.
+These flags determine when `cdkd deploy` fails or asks for approval.
+Use them in pipelines to catch problems that would otherwise produce only a
+warning and to pre-approve expected changes.
 
 ```bash
 # fail on a guessed Fn::GetAtt value
@@ -29,6 +29,7 @@ cdkd deploy --require-approval=destructive
 | [`--allow-unaddressed`](#allow-unaddressed-deploy) | A resource left alive exits `2` | Exits `0` |
 | [`--no-cfn-fallback`](#no-cfn-fallback-deploy-diff) | A missing reference is looked up in CloudFormation | The reference is not found |
 | [`--require-approval`](#require-approval-deploy) | cdkd deploys without asking | cdkd asks first |
+| [`--allow-change`](#allow-change) | The selected check covers all changes | Matching changes are pre-approved |
 
 This page is part of
 [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md).
@@ -320,7 +321,7 @@ The output:
 ```text
 ...
 Destructive changes:
-  MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+  MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 
 Stack MyStack: 0 to create, 1 to update, 0 to delete, 1 to orphan.
 Stack includes destructive updates and "--require-approval" is set to 'destructive'.
@@ -329,6 +330,23 @@ Do you wish to deploy these changes? (y/n)
 
 If you answer no, that stack's deploy fails with nothing changed, and cdkd
 exits `1`.
+
+### `--allow-change`
+
+Use [the same selectors as diff](cli-diff.md#allow-change) to pre-approve
+expected changes. The full plan still runs and other safeguards still apply.
+
+```bash
+cdkd deploy MyStack --require-approval=any-change --allow-change 'AWS::Lambda::Function#Code'
+```
+
+cdkd checks its direct deployment plan. It creates no CloudFormation change
+set. If all resource changes are allowed, `any-change` still asks when Outputs
+or exports change or cdkd cannot prove they stay the same, including dynamic
+references and attributes that may change during deployment. Explicit
+recreation and replacements discovered during deployment keep their own checks.
+A rule cannot pre-approve removal or replacement of a nested stack under
+`destructive`, because its children would be deleted without a separate prompt.
 
 ### `broadening`
 
@@ -339,11 +357,11 @@ prints the same table before the question:
 
 ```text
 Security Group Changes
-┌───┬───────────────┬─────┬──────────┬─────────────────┐
-│   │ Group         │ Dir │ Protocol │ Peer            │
-├───┼───────────────┼─────┼──────────┼─────────────────┤
-│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │
-└───┴───────────────┴─────┴──────────┴─────────────────┘
+┌───┬───────────────┬─────┬──────────┬─────────────────┬────────────┐
+│   │ Group         │ Dir │ Protocol │ Peer            │ Defined in │
+├───┼───────────────┼─────┼──────────┼─────────────────┼────────────┤
+│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │ MyStack/Sg │
+└───┴───────────────┴─────┴──────────┴─────────────────┴────────────┘
 (NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)
 
 Stack MyStack: 1 to create, 0 to update, 0 to delete.
@@ -373,8 +391,8 @@ and property without the value.
 - **`--dry-run`** never asks.
 - **No terminal, as in CI.** The deploy fails instead of asking, unless you
   pass `--yes`.
-- **A nested stack** asks for its own changes when the parent reaches it. For
-  `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
+- **A nested stack** asks for its own changes when the parent reaches it.
+  For `broadening` this is stricter than the AWS CDK CLI, whose deploy checks the
   root template only.
   Until each nested stack has asked, the parent changes only the resources
   that nested stack reads from (its parameters and dependencies), so declining
@@ -382,8 +400,9 @@ and property without the value.
   the parent rolls back what did change. No revert is advised for the nested
   stack, which changed nothing, and `cdkd rollback --revert-failed` skips it. The nested stack's
   `--resource-timeout` clock stops while its question is open.
-- **Under `any-change`**, a parent whose only changes are nested-stack updates
-  does not ask for them itself.
+- **Under `any-change`**, the parent leaves updates inside a nested stack
+  to the child. The parent asks about changes to the nested stack's
+  `DeletionPolicy` and `UpdateReplacePolicy` because the child cannot see them.
 - **Stacks deployed in parallel** ask one at a time.
 - **Under `broadening`**, a replacement decided only once a value is read
   back during the deploy is not asked about: it changes no permission.

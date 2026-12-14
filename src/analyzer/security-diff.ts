@@ -1,6 +1,6 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { safeMsg, terminalSafe } from '../utils/display-safe.js';
+import { displaySafe, safeMsg, terminalSafe } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
@@ -9,6 +9,7 @@ import {
   SecurityChanges,
 } from './security-changes.js';
 import { pendingReferenceSides } from './security-diff-pending-refs.js';
+import { shortConstructPath } from './destructive-changes.js';
 
 /**
  * The security half of `--fail-on=broadening` / `--require-approval=broadening`
@@ -113,7 +114,7 @@ function withChanges(
  *   are skipped, and a masked change goes to `maskedChanges` instead; an update
  *   with nothing else is left out.
  *
- * `forDisplay` builds the copies the TABLE is rendered from: a property
+ * Passing the full `displayPlan` builds the copies the TABLE is rendered from: a property
  * resolved against a resource this deploy replaces or updates
  * (`newValueKnownAfterDeploy`) shows each reference to it as the template's
  * intrinsic ({@link pendingReferenceSides}, go-to-k/cdkd#7804), not that
@@ -129,21 +130,20 @@ function withChanges(
 export function securityDiffTemplates(
   changes: Iterable<ResourceChange>,
   records: Readonly<Record<string, ResourceState>>,
-  forDisplay = false
+  displayPlan?: readonly ResourceChange[]
 ): SecurityDiffTemplates {
   const oldResources: SecurityDiffTemplates['oldTemplate']['Resources'] = {};
   const newResources: SecurityDiffTemplates['newTemplate']['Resources'] = {};
   const maskedChanges: MaskedChange[] = [];
-  const all = [...changes];
   // The resources whose ids or attributes this deploy may move.
-  const changing = forDisplay
+  const changing = displayPlan
     ? new Set(
-        all
+        displayPlan
           .filter((c) => c.changeType === 'UPDATE' || c.changeType === 'CREATE')
           .map((c) => c.logicalId)
       )
     : undefined;
-  for (const change of all) {
+  for (const change of changes) {
     const id = change.logicalId;
     const record = Object.hasOwn(records, id) ? records[id] : undefined;
     switch (change.changeType) {
@@ -223,6 +223,8 @@ export function securityDiffTemplates(
 export async function diffSecurity(args: {
   stackName: string;
   changes: Iterable<ResourceChange>;
+  /** Approved resources still move references in the remaining rows. */
+  fullPlan?: readonly ResourceChange[];
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
   secretMask?: (() => (text: string) => string) | undefined;
@@ -260,17 +262,20 @@ export async function diffSecurity(args: {
     // or printing unchecked values.
     let table: string;
     try {
-      const display = securityDiffTemplates(changes, args.records, true);
-      const shown =
-        args.secretMask === undefined
-          ? undefined
-          : withholdSecrets(display, args.secretMask(), templates);
+      const display = securityDiffTemplates(changes, args.records, args.fullPlan ?? changes);
+      const mask = args.secretMask?.();
+      const shown = mask && withholdSecrets(display, mask, templates);
       const rendered = shown === undefined || shown.masked === 0 ? display : shown.templates;
       const shownDiff = new SecurityChanges(
         structuredClone(rendered.oldTemplate),
         structuredClone(rendered.newTemplate)
       );
-      table = formatSecurityChanges(shownDiff, logicalIdToPath(args.records, args.template));
+      const paths = logicalIdToPath(args.records, args.template);
+      table = formatSecurityChanges(shownDiff, paths, undefined, (id) => {
+        const path = Object.hasOwn(paths, id) ? paths[id] : undefined;
+        const label = path ? shortConstructPath(path) : id;
+        return mask ? mask(displaySafe(mask(label))) : displaySafe(label);
+      });
       if (shown !== undefined && shown.masked > 0) {
         table += '(Values that hold a secret are shown as ***.)\n';
       }

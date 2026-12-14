@@ -3,6 +3,7 @@ import type { PreDeleteSnapshotClients } from '../../provisioning/final-snapshot
 import type { DeploymentEventRecorder } from '../../types/deployment-events.js';
 import type { StackState } from '../../types/state.js';
 import type { DestructiveChange } from '../../analyzer/destructive-changes.js';
+import type { ChangeAllowance } from '../../analyzer/allow-change.js';
 import type { ForeignHolding } from '../rollback-executor/journaled-orphans.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { ProducerRegionEvidence } from '../producer-regions-scope.js';
@@ -577,6 +578,12 @@ export interface DeployEngineOptions {
   requireApproval?: RequireApprovalLevel;
 
   /**
+   * Run-wide selectors for the approval check only. Each nested child matches
+   * its own plan by type or full construct path, never by a parent's logical id.
+   */
+  allowChange?: ChangeAllowance;
+
+  /**
    * go-to-k/cdkd#7312: a nested child's signal to its parent's deploy that its
    * approval question, and every one its own nested rows ask, is behind it.
    * Set per row by `NestedStackProvider` (never inherited); called once.
@@ -654,6 +661,10 @@ export interface DeploymentApprovalRequest {
    * changes) the question is about, already terminal-safe.
    */
   securityChanges?: string;
+  /** Terminal-safe list of changes excluded from this question. */
+  allowedChanges?: string;
+  /** The resource changes were allowed but the plan cannot rule out an Outputs change. */
+  outputsMayChange?: true;
 }
 
 /**

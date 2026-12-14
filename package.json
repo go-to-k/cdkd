@@ -136,6 +136,7 @@
     "http-proxy-agent": "^9.1.0",
     "https-proxy-agent": "^9.1.0",
     "p-limit": "^7.3.2",
+    "picomatch": "^4.0.7",
     "proxy-from-env": "^2.1.0",
     "ws": "^8.23.2",
     "yaml": "^2.9.0"
@@ -151,6 +152,7 @@
     "@types/archiver": "^8.0.0",
     "@types/graphlib": "^2.1.12",
     "@types/node": "^26.6.12",
+    "@types/picomatch": "^4.0.3",
     "@types/proxy-from-env": "^1.0.4",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.1",

@@ -41,20 +41,47 @@ function sortKey(row: string[], color: boolean): string {
   return open + row[1]!.replace(/\r?\n/g, (m) => close + m + open) + close;
 }
 
-function summarizeStatements(changes: SecurityChanges, color: boolean): string[][] {
+/** The optional last column. Without a logical ID, return its header. */
+type SourceColumn = (logicalId?: string) => string[];
+
+function summarizeStatements(
+  changes: SecurityChanges,
+  color: boolean,
+  source: SourceColumn
+): string[][] {
+  const { statements } = changes;
   const rows = [
-    ...changes.statements.additions.map((s) => ['+', ...s.render()]),
-    ...changes.statements.removals.map((s) => ['-', ...s.render()]),
+    ...statements.additions.map((s) => ['+', ...s.render(), ...source(statements.sourceOf(s))]),
+    ...statements.removals.map((s) => ['-', ...s.render(), ...source(statements.sourceOf(s))]),
   ];
-  return withHeader(color, ['', 'Resource', 'Effect', 'Action', 'Principal', 'Condition'], rows);
+  return withHeader(
+    color,
+    ['', 'Resource', 'Effect', 'Action', 'Principal', 'Condition', ...source()],
+    rows
+  );
 }
 
-function summarizeManagedPolicies(changes: SecurityChanges, color: boolean): string[][] {
+function summarizeManagedPolicies(
+  changes: SecurityChanges,
+  color: boolean,
+  source: SourceColumn
+): string[][] {
+  const { managedPolicies } = changes;
   const rows = [
-    ...changes.managedPolicies.additions.map((a) => ['+', a.identityArn, a.managedPolicyArn]),
-    ...changes.managedPolicies.removals.map((a) => ['-', a.identityArn, a.managedPolicyArn]),
+    ...managedPolicies.additions.map((a) => [
+      '+',
+      a.identityArn,
+      a.managedPolicyArn,
+      ...source(managedPolicies.sourceOf(a)),
+    ]),
+    ...managedPolicies.removals.map((a) => [
+      '-',
+      a.identityArn,
+      a.managedPolicyArn,
+      ...source(managedPolicies.sourceOf(a)),
+    ]),
   ];
-  return withHeader(color, ['', 'Resource', 'Managed Policy ARN'], rows);
+  return withHeader(color, ['', 'Resource', 'Managed Policy ARN', ...source()], rows);
 }
 
 function ssoRows(
@@ -138,15 +165,20 @@ function summarizeSsoAssignments(changes: SecurityChanges, color: boolean): stri
   );
 }
 
-function summarizeSecurityGroups(changes: SecurityChanges, color: boolean): string[][] {
+function summarizeSecurityGroups(
+  changes: SecurityChanges,
+  color: boolean,
+  source: SourceColumn
+): string[][] {
   const render =
-    (sign: string, dir: string) =>
+    (sign: string, dir: 'In' | 'Out') =>
     (rule: SecurityGroupRule): string[] => [
       sign,
       `${rule.groupId}`,
       dir,
       rule.describeProtocol(),
       rule.describePeer(),
+      ...source((dir === 'In' ? changes.ingress : changes.egress).sourceOf(rule)),
     ];
   const rows = [
     ...changes.ingress.additions.map(render('+', 'In')),
@@ -154,7 +186,7 @@ function summarizeSecurityGroups(changes: SecurityChanges, color: boolean): stri
     ...changes.ingress.removals.map(render('-', 'In')),
     ...changes.egress.removals.map(render('-', 'Out')),
   ];
-  return withHeader(color, ['', 'Group', 'Dir', 'Protocol', 'Peer'], rows, (row) =>
+  return withHeader(color, ['', 'Group', 'Dir', 'Protocol', 'Peer', ...source()], rows, (row) =>
     row[2]!.indexOf('In') > -1 ? 0 : 1
   );
 }
@@ -245,14 +277,18 @@ function formatTable(cells: string[][], color: boolean): string {
  * policies, IAM Identity Center and security-group rules, each as a section,
  * resources named by construct path where `logicalToPath` knows one. Empty when
  * nothing changed. `color` defaults to what chalk decides for stdout, which
- * also decides the row order (see {@link sortKey}).
+ * also decides the row order (see {@link sortKey}). Pass `describeSource`
+ * to show which resource defines each statement, attachment or rule.
  */
 export function formatSecurityChanges(
   changes: SecurityChanges,
   logicalToPath: Readonly<Record<string, string>> = {},
-  color: boolean = stdoutSupportsColor()
+  color: boolean = stdoutSupportsColor(),
+  describeSource?: (logicalId: string) => string
 ): string {
   if (!changes.permissionsAnyChanges) return '';
+  const source: SourceColumn = (id) =>
+    describeSource === undefined ? [] : [id === undefined ? 'Defined in' : describeSource(id)];
   const paint = (fn: (text: string) => string) => (color ? fn : (text: string) => text);
   const substitute = (source: string): string =>
     source.replace(/\$\{([^.}]+)(.[^}]+)?\}/gi, (_m, logId: string, suffix?: string) => {
@@ -264,19 +300,21 @@ export function formatSecurityChanges(
     out += `${paint(bold)(title)}\n`;
   };
   const table = (rows: string[][]): void => {
+    // A construct ID can itself contain a literal `${...}`.
+    const sourceIndex = rows[0]!.indexOf('Defined in');
     out +=
       formatTable(
-        rows.map((row) => row.map(substitute)),
+        rows.map((row) => row.map((cell, i) => (i === sourceIndex ? cell : substitute(cell)))),
         color
       ) + '\n';
   };
   if (changes.statements.hasChanges) {
     section('IAM Statement Changes');
-    table(summarizeStatements(changes, color));
+    table(summarizeStatements(changes, color, source));
   }
   if (changes.managedPolicies.hasChanges) {
     section('IAM Policy Changes');
-    table(summarizeManagedPolicies(changes, color));
+    table(summarizeManagedPolicies(changes, color, source));
   }
   if (
     changes.ssoPermissionSets.hasChanges ||
@@ -291,7 +329,7 @@ export function formatSecurityChanges(
   }
   if (changes.securityGroupsHaveChanges) {
     section('Security Group Changes');
-    table(summarizeSecurityGroups(changes, color));
+    table(summarizeSecurityGroups(changes, color, source));
   }
   out += `${paint(yellow)('(NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)')}\n`;
   out += '\n';

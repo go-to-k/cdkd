@@ -385,6 +385,7 @@ The full rules are in
 | `--stack <name>` | — | A single stack name, as an alternative to the positional argument. |
 | `--output <path>` | `cdk.out` | Synthesis output directory. |
 | `--recursive` | off | Diff every nested stack against its own state. See [`--recursive`](#recursive-nested-stacks). |
+| `--allow-change <selector>` | `cdk.json` | Exclude expected changes from [the selected check](#allow-change). Repeatable. |
 | `--fail-on <kind>` | `never` | Exit `1` on `any-change`, `broadening` or `destructive` changes. See [`--fail-on`](#fail-on). |
 | `--fail` / `--no-fail` | off | Aliases for `--fail-on=any-change` / `--fail-on=never`. Cannot be combined with `--fail-on`. |
 | `--security-only` | off | Print only the security changes of stacks that broaden permissions. See [`--security-only`](#security-only). |
@@ -461,7 +462,7 @@ cdkd diff --all --fail-on=broadening
 
 ### `any-change`
 
-`any-change` fails on every difference the diff reports. Three kinds are easy
+`any-change` fails on every reported difference outside the [allowed set](#allow-change). Three kinds are easy
 to miss:
 
 - a change to stack outputs alone,
@@ -489,8 +490,8 @@ Each destructive change is listed after the diff:
 $ cdkd diff --fail-on=destructive MyStack
 ...
 ❌  Found 2 destructive change(s) (--fail-on=destructive):
-  MyStack: AWS::S3::Bucket MyBucket MyBucketF68F3FF0 will be replaced
-  MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+  MyStack: AWS::S3::Bucket MyStack/MyBucket MyBucketF68F3FF0 will be replaced
+  MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 ```
 
 Each line gives the stack, the resource type, the construct path, the logical
@@ -511,7 +512,7 @@ when it does so, and that a failed deploy's rollback does not restore what AWS
 held for the old resource beyond its recorded properties:
 
 ```text
-MyStack: AWS::SNS::Subscription Sub SubF2C4E4F8 will be replaced — the deploy deletes the old resource before creating its replacement, so a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
+MyStack: AWS::SNS::Subscription MyStack/Sub SubF2C4E4F8 will be replaced — the deploy deletes the old resource before creating its replacement, so a failed deploy's rollback does not restore what AWS held for it beyond its recorded properties
 ```
 
 The diff notes an SNS subscription, a renamed Route 53 record set, or an IAM
@@ -546,11 +547,11 @@ $ cdkd diff --fail-on=broadening MyStack
 ...
 ❌  Stack MyStack broadens permissions (--fail-on=broadening):
 Security Group Changes
-┌───┬───────────────┬─────┬──────────┬─────────────────┐
-│   │ Group         │ Dir │ Protocol │ Peer            │
-├───┼───────────────┼─────┼──────────┼─────────────────┤
-│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │
-└───┴───────────────┴─────┴──────────┴─────────────────┘
+┌───┬───────────────┬─────┬──────────┬─────────────────┬────────────┐
+│   │ Group         │ Dir │ Protocol │ Peer            │ Defined in │
+├───┼───────────────┼─────┼──────────┼─────────────────┼────────────┤
+│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │ MyStack/Sg │
+└───┴───────────────┴─────┴──────────┴─────────────────┴────────────┘
 ```
 
 cdkd compares its state with the new template rather than two templates, so a
@@ -560,6 +561,67 @@ policy or rule that changed fails the check, since whether it broadens cannot
 be told.
 [`--require-approval`](cli-deploy-safety-ci-flags.md#broadening) explains the
 comparison.
+
+## `--allow-change`
+
+Keep an expected change in the diff and leave it out of the exit-code check.
+The same rules apply to [deployment approval](cli-deploy-safety-ci-flags.md#require-approval-deploy).
+
+```bash
+cdkd diff MyStack --fail-on=any-change --allow-change 'AWS::Lambda::Function#Code'
+cdkd diff MyStack --fail-on=destructive --allow-change AWS::ApiGateway::Deployment
+cdkd deploy MyStack --require-approval=broadening --allow-change 'MyStack/MyFunction/**'
+```
+
+Each selector has the form `[CHECKS=]RESOURCE[#PROPERTY]`.
+
+| Part | Meaning |
+| --- | --- |
+| `CHECKS` | Comma-separated `any-change`, `broadening`, or `destructive`. Omit for all three. |
+| `RESOURCE` | A resource type containing `::` or a construct path starting with the stack. A trailing `Resource` or `Default` child is optional. |
+| `PROPERTY` | A dot-separated property path such as `Code.S3Key`. Omit to allow the whole resource, including creation and removal. |
+
+Both paths and types accept globs. Use `*` within one component and `**` across
+components. For example, `**#Tags` matches the Tags property of resources with
+a known path. Copy paths from the resource lines or the **Defined in** column
+of the IAM statement, managed policy and security group tables. Logical IDs
+are unsupported. A type rule must match both types when the type changes.
+
+A property rule covers updates only. If `Code.S3Key` and `Code.S3Bucket` both
+change, both must be allowed to exclude `Code`. A property rule cannot cover
+a change to `DeletionPolicy`. If a changed property contains a masked value,
+cover the masked field explicitly or allow its parent. Two masks cannot
+establish that the value stayed the same. CDK asset metadata is outside cdkd's resource
+plan, so a Lambda asset update needs only a rule for its code.
+A replacement caused solely by allowed properties passes the destructive check.
+
+### Project defaults
+
+Repeat the option for multiple selectors. Any CLI values replace the entire
+top-level `allowChange` array in `cdk.json`. Limit project rules to the checks
+where they belong to avoid pre-approving unrelated deployments.
+
+```json
+{
+  "allowChange": [
+    "destructive=AWS::ApiGateway::Deployment",
+    "any-change,destructive=MyStack/MyFunction#Code"
+  ]
+}
+```
+
+cdkd lists allowed changes and warns when a CLI selector matches no resource
+in the selected stacks. With `--json`, the full diff stays on stdout.
+With `--security-only`, applicable CLI rules are an error. Applicable project
+rules produce a warning and the check runs without them.
+
+Resource rules cannot waive a deploy refusal, a change to Outputs, or cleanup
+of old copies from a previous deployment. The `any-change` and `destructive`
+checks keep nested stack resource changes. A child being removed has no
+deployment step to ask about its contents. cdkd checks each child's own
+plan during deployment and in recursive diffs. An unchanged nested stack
+alone does not trigger approval. If cdkd cannot establish that Outputs will
+stay the same after an allowed update, the check still applies.
 
 ## `--security-only`
 

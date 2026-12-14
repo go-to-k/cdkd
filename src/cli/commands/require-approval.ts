@@ -86,6 +86,9 @@ export function createApprovalPrompter(options: { yes: boolean }): DeploymentApp
 /** The block printed above the question. Exported for tests. */
 export function renderApprovalRequest(request: DeploymentApprovalRequest): string {
   const lines: string[] = [''];
+  if (request.allowedChanges !== undefined) {
+    lines.push(request.allowedChanges.trimEnd(), '');
+  }
   if (request.securityChanges !== undefined && request.securityChanges !== '') {
     lines.push(request.securityChanges.replace(/\n+$/, ''));
     lines.push('');
@@ -98,9 +101,11 @@ export function renderApprovalRequest(request: DeploymentApprovalRequest): strin
     lines.push('');
   }
   lines.push(
-    request.outputsOnly
-      ? `Stack ${displayIdent(request.stackName)}: no resource changes${request.destructiveChanges.length > 0 ? ' besides the old resources above' : ''}; its Outputs change.`
-      : `Stack ${displayIdent(request.stackName)}: ${formatChangeCounts({ orphan: 0, ...request.counts })}.`
+    request.outputsMayChange
+      ? `Stack ${displayIdent(request.stackName)}: its Outputs may change. --allow-change covers resource changes only.`
+      : request.outputsOnly
+        ? `Stack ${displayIdent(request.stackName)}: no resource changes${request.destructiveChanges.length > 0 ? ' besides the old resources above' : ''}; its Outputs change.`
+        : `Stack ${displayIdent(request.stackName)}: ${formatChangeCounts({ orphan: 0, ...request.counts })}.`
   );
   lines.push(
     request.level === 'destructive'

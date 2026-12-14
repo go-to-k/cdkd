@@ -13,6 +13,7 @@ import {
 } from '../options.js';
 import { withErrorHandling } from '../../utils/error-handler.js';
 import { requireApprovalOption } from './require-approval.js';
+import { allowChangeOption } from './allow-change.js';
 import { outputsFileOption } from './outputs-file.js';
 import { stackTagsOption } from '../options/stack-tags.js';
 import { deployCommand } from './deploy/command.js';
@@ -42,6 +43,7 @@ export function createDeployCommand(): Command {
     skipFinalSnapshotOption,
     noLocalCustomResourcesOption,
     requireApprovalOption,
+    allowChangeOption(),
     outputsFileOption,
     stackTagsOption,
     ...contextOptions,

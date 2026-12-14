@@ -1,3 +1,4 @@
+import { formatAllowedChanges } from '../analyzer/allow-change.js';
 import {
   findDestructiveChanges,
   orphanedLogicalIds,
@@ -16,6 +17,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError, DeploymentNotApprovedError } from '../utils/error-handler.js';
 import type { DeployEngineOptions } from './deploy-engine/options.js';
 import { enclosingDeadlineExpired, whileEnclosingDeadlinesPaused } from './resource-deadline.js';
+import { replaceResourceIdsFor } from './replace-resource-targets.js';
 import { markNonRetryable } from './retryable-errors.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -37,8 +39,8 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  * - `any-change` asks for any change, except when every change is an UPDATE of
  *   a nested-stack row: each child engine asks for its own changes when the
  *   row is reached, so asking here too would ask twice for one change. A
- *   nested row's CREATE or DELETE is still asked here — a deleted child runs no
- *   engine to ask.
+ *   parent handles CREATE, DELETE and resource attributes such as
+ *   DeletionPolicy. The child plan never sees those attributes.
  *
  * A nested child asks from inside its parent row's provider call; until it has,
  * the parent starts none of the rows that row does not wait on
@@ -55,9 +57,16 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  * lookups re-read).
  */
 export async function requireDeploymentApproval(args: {
-  options: Pick<DeployEngineOptions, 'requireApproval' | 'approveDeployment'>;
+  options: Pick<
+    DeployEngineOptions,
+    'requireApproval' | 'approveDeployment' | 'allowChange' | 'replaceResources'
+  >;
   stackName: string;
   changes: Iterable<ResourceChange>;
+  /** Only needed when allowing the resource changes would skip an any-change prompt. */
+  outputsMayChange?: (recreateTargets: ReadonlySet<string>) => Promise<boolean>;
+  /** The CLI prompt renders the list itself unless there is no question. */
+  reportAllowed?: (message: string) => void;
   records: Readonly<Record<string, ResourceState>>;
   /** The record's rollback-orphan entries: their ids get no refactor hint (go-to-k/cdkd#5203). */
   orphans?: StackState['orphans'];
@@ -68,7 +77,7 @@ export async function requireDeploymentApproval(args: {
   supersededResources?: StackState['supersededResources'];
   template: CloudFormationTemplate;
   recreateTargetIds?: Iterable<string> | undefined;
-  /** Hides secrets in the `broadening` table (`diffSecurity`); built only at that level. */
+  /** Hides secrets in the security table and the list of allowed changes. */
   secretMask?: (() => (text: string) => string) | undefined;
   /**
    * The `broadening` table as shown, given how it is computed and the changes
@@ -89,9 +98,31 @@ export async function requireDeploymentApproval(args: {
   // go-to-k/cdkd#4043: a reader promoted ONLY because a `NoEcho` parameter's
   // value may have moved is no template change (the engine compares it with
   // AWS and skips it when unchanged), so it is not asked about.
-  const changes = [...args.changes].filter(
+  const planned = [...args.changes].filter(
     (c) => c.changeType !== 'NO_CHANGE' && !isNoEchoPromotionOnly(c)
   );
+  // Only the approval sees this projection. The plan guard, the executing DAG,
+  // old-copy cleanup and replacements discovered at apply time keep their own checks.
+  const recreateTargets = new Set(args.recreateTargetIds ?? []);
+  const filtered = args.options.allowChange?.appliesTo(level)
+    ? args.options.allowChange.filter({
+        stackName: args.stackName,
+        check: level,
+        changes: planned,
+        records: args.records,
+        template: args.template,
+        recreateTargets: new Set([
+          ...recreateTargets,
+          ...(replaceResourceIdsFor(args.options.replaceResources, args.stackName) ?? []),
+        ]),
+      })
+    : undefined;
+  const changes = filtered?.changes ?? planned;
+  let allowedChanges: string | undefined;
+  if (filtered?.allowed.length) {
+    const report = formatAllowedChanges(filtered.allowed, `--require-approval=${level}`);
+    allowedChanges = args.secretMask ? args.secretMask()(report) : report;
+  }
   const oldCopies = pendingOldCopyDeletes(args.stackName, {
     supersededResources: args.supersededResources,
     resources: args.records,
@@ -102,19 +133,29 @@ export async function requireDeploymentApproval(args: {
       changes,
       args.records,
       args.template,
-      new Set(args.recreateTargetIds ?? [])
+      recreateTargets
     ),
     ...oldCopies,
   ];
   const onlyNestedUpdates = changes.every(
-    (c) => c.changeType === 'UPDATE' && c.resourceType === NESTED_STACK_TYPE
+    (c) =>
+      c.changeType === 'UPDATE' &&
+      c.resourceType === NESTED_STACK_TYPE &&
+      !c.attributeChanges?.length
   );
+  const outputsMayChange =
+    level === 'any-change' &&
+    allowedChanges !== undefined &&
+    onlyNestedUpdates &&
+    oldCopies.length === 0 &&
+    ((await args.outputsMayChange?.(recreateTargets)) ?? args.template.Outputs !== undefined);
   // A diff that cannot be computed fails the deploy before anything changes
   // (a gate that cannot decide must not pass), and no retry computes it again.
   const compute = (): Promise<SecurityDiff> =>
     diffSecurity({
       stackName: args.stackName,
       changes,
+      fullPlan: planned,
       records: args.records,
       template: args.template,
       secretMask: args.secretMask,
@@ -130,7 +171,10 @@ export async function requireDeploymentApproval(args: {
       ? destructiveChanges.length > 0
       : level === 'broadening'
         ? security?.broadening === true
-        : (changes.length > 0 && !onlyNestedUpdates) || oldCopies.length > 0;
+        : !onlyNestedUpdates || oldCopies.length > 0 || outputsMayChange;
+  if (allowedChanges !== undefined && (!ask || approve.autoApproves)) {
+    args.reportAllowed?.(allowedChanges);
+  }
   if (!ask) return false;
 
   // go-to-k/cdkd#5203: a removal `cdkd refactor` would keep as a rename in
@@ -173,6 +217,8 @@ export async function requireDeploymentApproval(args: {
           ...(orphan > 0 && { orphan }),
         },
         destructiveChanges: shownChanges,
+        ...(allowedChanges !== undefined && { allowedChanges }),
+        ...(outputsMayChange && { outputsMayChange: true }),
         ...(security !== undefined && { securityChanges: security.rendered }),
       })
     );

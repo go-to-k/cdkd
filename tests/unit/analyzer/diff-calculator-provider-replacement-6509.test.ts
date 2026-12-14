@@ -22,6 +22,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { findDestructiveChanges } from '../../../src/analyzer/destructive-changes.js';
 import {
@@ -164,6 +165,12 @@ describe('markProviderReplacements through DiffCalculator (#6509)', () => {
     });
     expect(change.propertyChanges?.some((pc) => pc.requiresReplacement)).toBe(true);
     expect(change.providerReplacement).toBeUndefined();
+    const records = stateOf(BODY_A).resources;
+    const filtered = new ChangeAllowance(['AWS::SNS::Subscription#Endpoint']).filter({
+      check: 'destructive', changes: [change], records,
+    });
+    expect(findDestructiveChanges('S', filtered.changes, records)).toHaveLength(1);
+    expect(filtered.allowed).toEqual([]);
   });
 });
 

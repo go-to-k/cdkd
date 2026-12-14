@@ -12,16 +12,13 @@ paths:
 changes into the run's `CrossStackPreview`, which every resolver reads before
 state (#6796).
 `diff-recursive.ts` re-exports the recursive helpers, which live in
-`diff-recursive/*.ts` (`computeStackDiff` in `compute-stack-diff.ts`, its
-parameter / condition, orphan-splice and failed-outputs steps beside it,
-`buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`); a
-name below without a path is in one of them. `diff.ts` is glue (synth,
-`buildDiffTree` per stack, render / JSON / `--fail-on`); its walk reads
-through `withReadOnceStateReads` (`read-once-backend.ts`, #7409): one GET per
-read-only record per run, a COPY per caller, since `loadStateOrEmpty` repairs
-in place. `destructive` reads
-each node's `destructiveChanges`, `broadening` runs
-`src/analyzer/security-diff.ts` per node; both force the nested walk. Plain
+`diff-recursive/*.ts` (`computeStackDiff` in `compute-stack-diff.ts`,
+`buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`).
+`withReadOnceStateReads` (`read-once-backend.ts`, #7409) copies each read
+before repairs. `destructive` and `broadening` (`src/analyzer/security-diff.ts`)
+walk nested stacks. `src/cli/commands/allow-change.ts` loads rules,
+`src/cli/commands/diff-recursive/allow-change.ts` applies `src/analyzer/allow-change.ts`
+only to checks. Plain
 `cdkd diff` exits 0, **or 3** when the preview finds a condition
 that would make `cdkd deploy` refuse to start (`DeployRefusalPreviewError`, on
 `blockingCount > 0`, ranked ABOVE `--fail-on`).

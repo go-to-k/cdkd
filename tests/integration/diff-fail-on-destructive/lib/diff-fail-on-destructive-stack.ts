@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
@@ -13,14 +14,18 @@ import type { Construct } from 'constructs';
  *   replacement) and the RETAIN parameter `Kept` leaves the template (an
  *   orphaning).
  *
- * covers: AWS::SSM::Parameter
+ * - `queues*`: keep the destructive SSM result and exercise --allow-change
+ *   over a queue update, a physical name replacement and a real deletion.
+ *
+ * covers: AWS::SSM::Parameter, AWS::SQS::Queue
  */
 export class DiffFailOnDestructiveStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const mode = process.env.CDKD_TEST_UPDATE ?? '';
-    const updated = mode === 'inplace' || mode === 'destructive';
-    const destructive = mode === 'destructive';
+    const queues = mode.startsWith('queues');
+    const destructive = mode === 'destructive' || queues;
+    const updated = mode === 'inplace' || destructive;
 
     new ssm.StringParameter(this, 'InPlace', {
       parameterName: '/cdkd-integ/fail-on/inplace',
@@ -39,6 +44,21 @@ export class DiffFailOnDestructiveStack extends cdk.Stack {
       });
       // RETAIN as a decision: removing it from the template must orphan it.
       kept.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+    }
+
+    if (queues) {
+      const prefix = `cdkd-8311-${process.env.CDKD_INTEG_RUN_ID ?? 'local'}`;
+      const replace = mode === 'queues-mixed' || mode === 'queues-destructive';
+      new sqs.Queue(this, 'UpdatedQueue', {
+        queueName: `${prefix}-updated`,
+        visibilityTimeout: mode === 'queues' ? undefined : cdk.Duration.seconds(mode === 'queues-mixed' ? 180 : 120),
+      });
+      new sqs.Queue(this, 'ReplacedQueue', {
+        queueName: `${prefix}-${replace ? 'replaced' : 'original'}`,
+      });
+      if (mode !== 'queues-destructive' && mode !== 'queues-remove') {
+        new sqs.Queue(this, 'RemovedQueue', { queueName: `${prefix}-removed` });
+      }
     }
   }
 }

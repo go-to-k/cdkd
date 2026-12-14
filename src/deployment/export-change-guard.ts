@@ -1,4 +1,9 @@
 import {
+  siblingMovedOwners,
+  siblingMoversOf,
+} from '../analyzer/diff-calculator/sibling-moved-attrs.js';
+import { referencedLogicalIds } from '../analyzer/skipped-outputs.js';
+import {
   isMaskLeaf,
   mentionsMask,
   valueMentionsDynamicReference,
@@ -6,6 +11,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 import {
   extractGetAttRefs,
+  hasComputedGetAtt,
   recordedAndDesiredOf,
 } from '../analyzer/diff-calculator/in-place-promotion.js';
 import {
@@ -444,4 +450,87 @@ function holdsDynamicReference(value: unknown): boolean {
  */
 export function inRunStackKey(stackName: string, region: string): string {
   return producerRecordKey(stackName, canonicalizeRegion(region));
+}
+
+// As on the no-change path, a pre-v9 record only backfills its export list.
+export function exportNamesChanged(state: StackState, next: ReadonlySet<string>): boolean {
+  const previous = state.exportNames;
+  if (previous === undefined) return false;
+  return (
+    !Array.isArray(previous) ||
+    previous.length !== next.size ||
+    previous.some((name) => typeof name !== 'string' || !next.has(name)) ||
+    new Set(previous).size !== next.size
+  );
+}
+
+/** Even if --allow-change covers the resources, it never covers their
+ * Outputs. An old Ref or GetAtt is not evidence that the output stays put. */
+export function outputsDependOnPendingChanges(
+  template: CloudFormationTemplate,
+  changes: ReadonlyMap<string, ResourceChange>,
+  state: StackState,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  recreateTargets?: ReadonlySet<string>
+): boolean {
+  const { resources } = state;
+  // Also check indirect reads in recordedAndDesiredOf. A forced replacement
+  // can have a NO_CHANGE row and still invalidate a previously resolved Ref.
+  const replaces = (id: string): boolean => {
+    const change = changes.get(id);
+    return (
+      recreateTargets?.has(id) === true ||
+      change?.providerReplacement !== undefined ||
+      change?.propertyChanges?.some((pc) => pc.requiresReplacement) === true ||
+      (change?.changeType === 'UPDATE' &&
+        Object.hasOwn(resources, id) &&
+        resources[id]?.resourceType !== change.resourceType)
+    );
+  };
+  let movedOwners: string[] | undefined;
+  for (const output of Object.values(template.Outputs ?? {})) {
+    if (output.Condition !== undefined && conditions?.[output.Condition] === false) continue;
+    if (valueMentionsDynamicReference(output) || hasComputedGetAtt(output)) return true;
+    const references = extractGetAttRefs(output);
+    for (const id of referencedLogicalIds(output)) {
+      const change = changes.get(id);
+      const record = Object.hasOwn(resources, id) ? resources[id] : undefined;
+      const reads = references.get(id);
+      // An association can change a GetAtt even if its owner has no update.
+      if (
+        record &&
+        reads &&
+        [...reads].some((attr) => siblingMoversOf(record.resourceType, attr))
+      ) {
+        movedOwners ??= siblingMovedOwners(
+          template,
+          state,
+          new Set(
+            [...changes.values()]
+              .filter((c) => c.changeType !== 'NO_CHANGE')
+              .map((c) => c.logicalId)
+          )
+        );
+        if (movedOwners.includes(id)) return true;
+      }
+      if (replaces(id)) return true;
+      if (!change || change.changeType === 'NO_CHANGE') continue;
+      if (
+        change.changeType !== 'UPDATE' ||
+        !record ||
+        isCustomResourceType(change.resourceType) ||
+        reads === undefined ||
+        inPlaceUpdateMayMove(
+          change,
+          reads,
+          changes,
+          replaces,
+          conditions ?? {},
+          record.attributes
+        ) !== 'unchanged'
+      )
+        return true;
+    }
+  }
+  return false;
 }

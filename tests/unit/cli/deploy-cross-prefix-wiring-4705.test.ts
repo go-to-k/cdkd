@@ -317,7 +317,20 @@ describe('cdkd deploy wires the cross-prefix checks into each engine (go-to-k/cd
     scanCalls.markerPrefix = 'team-b';
     synthStacks.value = [makeStack('HereStack'), makeStack('ThereStack', 'eu-west-1')];
 
-    await runDeploy(['--all', '--yes']);
+    await runDeploy([
+      '--all', '--yes', '--require-approval=destructive',
+      '--allow-change', 'AWS::SQS::Queue', '--allow-change', 'AWS::Lambda::Function',
+    ]);
+
+    // The selectors reach both engines alongside the cross-prefix checks. Even
+    // a pre-approved change cannot bypass a conflicting state prefix.
+    const { DeployEngine } = await import('../../../src/deployment/deploy-engine.js');
+    const calls = vi.mocked(DeployEngine).mock.calls;
+    expect(calls).toHaveLength(2);
+    for (const args of calls) {
+      expect(args[5]?.requireApproval).toBe('destructive');
+      expect(args[5]?.allowChange?.unmatchedRules).toEqual(['AWS::SQS::Queue', 'AWS::Lambda::Function']);
+    }
 
     expect([...seen.keys()].sort()).toEqual(['HereStack', 'ThereStack']);
     for (const [stackName, region] of [

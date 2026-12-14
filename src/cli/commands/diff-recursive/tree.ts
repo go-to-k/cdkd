@@ -6,6 +6,11 @@ export function nodeHasChanges(node: DiffTreeNode): boolean {
   for (const change of node.changes.values()) {
     if (change.changeType !== 'NO_CHANGE') return true;
   }
+  return nodeHasOtherChanges(node);
+}
+
+/** Work outside the resource diff is never covered by a resource allowance. */
+export function nodeHasOtherChanges(node: DiffTreeNode): boolean {
   // Issue #1921: an Outputs-only change has no resource change at all, so this
   // arm is the ONLY thing standing between it and "No changes detected" — and
   // it is what makes `--fail` exit 1 for it, matching `cdk diff --fail`.

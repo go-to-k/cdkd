@@ -42,10 +42,21 @@ export class S3AssetDeployStack extends cdk.Stack {
       path: path.join(__dirname, '../asset-data'),
     });
 
+    // Synthetic NoEcho values let the approval test rotate a masked sibling
+    // without involving a real credential. Keep this separate from code-only updates.
+    const mode = process.env['CDKD_TEST_UPDATE'];
+    const masked = mode === 'masked' || mode === 'masked-update';
+    const rotate = mode === 'masked-update';
+    const probe = masked ? new cdk.CfnParameter(this, rotate ? 'ProbeB' : 'ProbeA', {
+      type: 'String', noEcho: true, default: rotate ? 'probe-value-b' : 'probe-value-a',
+    }) : undefined;
+
     // Lambda whose code comes from a LOCAL multi-file directory asset.
     const fn = new lambda.Function(this, 'AssetHandler', {
       runtime: lambda.Runtime.PYTHON_3_12,
-      code: lambda.Code.fromAsset(path.join(__dirname, '../lambda')),
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, mode === 'code' || masked ? '../lambda-v2' : '../lambda')
+      ),
       handler: 'index.handler',
       timeout: cdk.Duration.seconds(30),
       environment: {
@@ -53,6 +64,7 @@ export class S3AssetDeployStack extends cdk.Stack {
         // generic asset's CFn parameters / Fn::Sub-backed attributes.
         CONFIG_BUCKET: configAsset.s3BucketName,
         CONFIG_KEY: configAsset.s3ObjectKey,
+        ...(probe && { MODE: rotate ? 'next' : 'initial', TOKEN: probe.valueAsString }),
       },
     });
 

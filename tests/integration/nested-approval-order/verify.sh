@@ -7,7 +7,8 @@
 # parameter, `Marker` is a sibling the nested stack does not wait on. In v2
 # every value changes and the nested stack's role policy gains a statement,
 # which broadens. Every command runs with stdin closed (no terminal):
-#   1. deploy v1;
+#   1. deploy v1; refuse an unapproved parent-side UpdateReplacePolicy
+#      change even when the sibling marker update is allowed;
 #   2. v2 under --require-approval=broadening --no-rollback: the nested stack
 #      refuses, `Marker` is untouched (before the fix it was updated while the
 #      nested stack asked, and kept), `Input` ran first (the nested stack's
@@ -177,6 +178,14 @@ expect_param "${INPUT}" input-v1
 expect_param "${MARKER}" marker-v1
 expect_policy present sqs:GetQueueUrl
 expect_policy absent s3:GetObject
+
+echo "==> Phase 1b: the parent must approve a nested resource attribute"
+CDKD_TEST_UPDATE=policy run_cdkd deploy "${STACK}" --require-approval=any-change \
+  --allow-change 'AWS::SSM::Parameter#Value'
+expect_rc 1 "allowing Marker must not allow a nested UpdateReplacePolicy change"
+expect_log "requires approval (--require-approval=any-change), but stdin is not interactive"
+expect_log "${STACK}/Marker#Value (allowed by"
+expect_param "${MARKER}" marker-v1
 
 echo "==> Phase 2: the nested stack refuses under --no-rollback; Marker is untouched"
 CDKD_TEST_UPDATE=v2 run_cdkd deploy "${STACK}" --require-approval=broadening --no-rollback

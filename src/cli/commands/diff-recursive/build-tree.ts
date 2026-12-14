@@ -494,11 +494,7 @@ export async function buildDiffTree(args: {
     knownConditions,
     trust,
   } = stackDiff;
-  // The SAME state the diff read. `collectCcApiRoutes` reads `provisionedBy`
-  // off each record for the sticky-Cloud-Control annotation, and an adopted
-  // `cc-api` record is invisible in the un-spliced bag — the row would print
-  // without `[via CC API: ...]` while the deploy routes it that way, which is
-  // the inverse-of-truth annotation go-to-k/cdkd#2719 closed.
+  // Include adopted records so sticky Cloud Control routes match the deploy (#2719).
   const stateAfterAdoption =
     Object.keys(adoptedRecords).length > 0
       ? { ...state, resources: { ...state.resources, ...adoptedRecords } }
@@ -515,6 +511,8 @@ export async function buildDiffTree(args: {
     stackName,
     displayName,
     region,
+    constructPath: stackDiff.constructPath,
+    checkChanges: stackDiff.checkChanges,
     changes: maskPassedSecretChanges(
       changes,
       template,
@@ -909,36 +907,27 @@ async function buildDeletedSubtree(
     inheritedDerivedNames,
     stateDerivedNames(state.resources ?? {}),
   ]);
-  const { changes, securityDiff, outputChanges } = await computeStackDiff(
-    state,
-    EMPTY_TEMPLATE,
-    region,
-    stackName,
-    stateBackend,
-    diffCalculator,
-    {
+  const { changes, securityDiff, outputChanges, constructPath, checkChanges } =
+    await computeStackDiff(state, EMPTY_TEMPLATE, region, stackName, stateBackend, diffCalculator, {
       inheritSecretBearingTemplate: parentHasSecretReference,
       inheritedSecrets,
       ...(hasMaskableValues(derivedNames) && { inheritedDerivedNames: derivedNames }),
       ...(refusalRecovery && { refusalRecovery }),
-    }
-  );
+    });
   const node: DiffTreeNode = {
     stackName,
     displayName: stackName,
     region,
     changes,
     securityDiff,
+    constructPath,
+    checkChanges,
     // State-only DELETE branches do not consult the template — routing is
     // already recorded on each resource's `provisionedBy`, and the diff line
     // only shows the type. No annotation surface.
     ccApiRoutes: new Map(),
-    // Adoption needs a template that still DECLARES the logical id, and this
-    // branch exists precisely because no template does. A record here is
-    // carried, never adopted, so there is nothing to annotate and no ADOPTION
-    // that could refuse. The load's repaired-container refusals are dropped
-    // here too, as at every non-root node (go-to-k/cdkd#3335) — so `[]` is two
-    // decisions, not an invariant.
+    // No template declares these ids, so no adoption can run or refuse.
+    // Repaired-container refusals are root-only (#3335).
     adoptedOrphans: [],
     blocking: [],
     unreadable,
@@ -946,17 +935,8 @@ async function buildDeletedSubtree(
     // No adoption preview runs here (see `adoptedOrphans`), so no orphan record
     // is dropped by one.
     unreadableOrphans: [],
-    // The empty template carries no `Outputs`, so every persisted key diffs as
-    // REMOVE — which is accurate: destroying the child drops its whole state
-    // record, and any export it published stops resolving for consumers.
-    //
-    // Their VALUES are withheld whenever the parent's template proves a secret
-    // reference (issue #1948 review). An empty template accounts for no key at
-    // all, so the withholding is necessarily all-or-nothing here rather than
-    // the per-key split a live template affords — an ordinary child in a
-    // secret-handling tree therefore loses its printed values too. Fail-closed
-    // is the right side to err on: the rows themselves are still reported, and
-    // a bag with any secret expression in it still exonerates the record.
+    // Every output is removed. Without a template there is no per-key evidence,
+    // so a secret reference in the parent withholds all these values (#1948).
     outputChanges,
     // Every row is a DELETE: destroying the child removes each of its
     // resources under its own recorded `DeletionPolicy`, and its old copies

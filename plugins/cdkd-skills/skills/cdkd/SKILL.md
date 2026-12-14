@@ -129,6 +129,8 @@ It renames a pair only when the new resource then shows no change. Look-alikes i
 
 `cdkd deploy --require-approval=destructive` (or `broadening` / `any-change`) makes the deploy itself ask after the diff and before changing the stack; it is also read from `"requireApproval"` in `cdk.json`, where `"broadening"` (the AWS CDK CLI's default) is honoured. It asks only on a terminal: without one — an agent's non-interactive shell, or CI — that stack's deploy fails instead of asking. That failure is not "nothing changed" for the whole run: a nested stack is asked only when its parent's deploy reaches it, so the parent may already have changed and then rolls back (or keeps the changes under `--no-rollback`), and other stacks in the same run that do not depend on it still deploy. Treat the failure as the stop it is: check `cdkd state show` / `cdkd events` for what did change, report the destructive changes to the user, and do not add `--yes` (which approves without asking) unless the user approved that exact scope.
 
+Check `cdk.json` for `allowChange` before interpreting a passing check. `diff --fail-on` and `deploy --require-approval` exclude matching changes but still show what was allowed. Repeating `--allow-change` replaces the project list. Use it only for changes the user has approved, such as `--allow-change 'any-change=MyStack/MyFunction#Code'` for a code-only update.
+
 ## Deploy and choose what "done" means
 
 For an ordinary development deployment:

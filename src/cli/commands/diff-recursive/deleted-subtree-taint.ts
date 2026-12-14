@@ -75,8 +75,8 @@ export function maskDeletedSubtree(node: DiffTreeNode): void {
   // The IAM / security-group table prints the removed statements' values.
   const securityDiff = node.securityDiff;
   if (securityDiff !== undefined) {
-    node.securityDiff = async () => {
-      const shown = await securityDiff();
+    node.securityDiff = async (allowance) => {
+      const shown = await securityDiff(allowance);
       return shown.rendered === '' ? shown : { ...shown, rendered: SECURITY_TABLE_WITHHELD };
     };
   }

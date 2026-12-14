@@ -16,7 +16,9 @@
 #      ZIP is the running code) AND the generic asset was downloaded
 #      (configBytes > 0, proving the s3_assets.Asset upload reached AWS and
 #      the bucket/key env vars were wired correctly).
-#   3. destroy removes the Lambda + state file with 0 errors. Bootstrap-bucket
+#   3. approve a code-only update and invoke the new handler, then refuse a
+#      masked sibling rotation under a rule for a visible environment variable.
+#   4. destroy removes the Lambda + state file with 0 errors. Bootstrap-bucket
 #      asset OBJECTS persist by design (CDK bootstrap bucket is shared infra
 #      cdkd never deletes) — the script does NOT fail on residual objects.
 #
@@ -112,6 +114,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+unset CDKD_TEST_UPDATE
 # --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -194,6 +197,71 @@ if [ -z "${CONFIG_BYTES}" ] || [ "${CONFIG_BYTES}" -le 0 ]; then
   exit 1
 fi
 echo "    OK: generic s3_assets.Asset downloaded at runtime (configBytes=${CONFIG_BYTES}) - upload reached AWS + bucket/key env wired"
+
+echo "==> Pre-approve a code-only asset update without a terminal"
+RC=0
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1 || RC=$?
+if [ "${RC}" -ne 1 ] || ! grep -qF 'Code' "${OUT_FILE}"; then
+  echo "FAIL: changing the Lambda asset should fail the unfiltered check" >&2
+  cat "${OUT_FILE}" >&2
+  exit 1
+fi
+RC=0
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --allow-change '**#Tags' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1 || RC=$?
+if [ "${RC}" -ne 1 ] || ! grep -qF 'Code' "${OUT_FILE}"; then
+  echo "FAIL: allowing tags alone must still fail the code change" >&2
+  cat "${OUT_FILE}" >&2
+  exit 1
+fi
+expect_code_allowed() {
+  if ! grep -qF "${STACK}/AssetHandler#Code (allowed by 'AWS::Lambda::Function#Code')" "${OUT_FILE}" ||
+    grep -qF '❌' "${OUT_FILE}"; then
+    echo "FAIL: expected the code change and its matching selector" >&2
+    cat "${OUT_FILE}" >&2
+    exit 1
+  fi
+}
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --allow-change 'AWS::Lambda::Function#Code' --allow-change '**#Tags' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1
+expect_code_allowed
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --allow-change 'AWS::Lambda::Function#Code.S3Key' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" deploy "${STACK}" --require-approval=any-change \
+  --allow-change 'AWS::Lambda::Function#Code' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1
+expect_code_allowed
+aws lambda wait function-updated-v2 --function-name "${FN_NAME}" --region "${REGION}"
+aws lambda invoke --function-name "${FN_NAME}" --region "${REGION}" \
+  --cli-binary-format raw-in-base64-out --payload '{}' "${OUT_FILE}" >/dev/null
+jq -e '.marker == "cdkd-s3-asset-deploy-marker-v2"' "${OUT_FILE}" >/dev/null || {
+  echo "FAIL: the pre-approved code update did not reach Lambda" >&2
+  exit 1
+}
+
+echo "==> A visible edit cannot cover a masked sibling in the same property"
+CDKD_TEST_UPDATE=masked node "${LOCAL_DIST}" deploy "${STACK}" --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null
+RC=0
+CDKD_TEST_UPDATE=masked-update node "${LOCAL_DIST}" deploy "${STACK}" --require-approval=any-change \
+  --allow-change 'AWS::Lambda::Function#Environment.Variables.MODE' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1 || RC=$?
+if [ "${RC}" -ne 1 ] || ! grep -qF 'requires approval (--require-approval=any-change), but stdin is not interactive' "${OUT_FILE}"; then
+  echo "FAIL: a MODE rule must not approve the masked TOKEN rotation" >&2
+  exit 1
+fi
+if grep -qE 'probe-value-(a|b)' "${OUT_FILE}"; then
+  echo "FAIL: the approval message printed a NoEcho probe value" >&2
+  exit 1
+fi
+aws lambda wait function-updated-v2 --function-name "${FN_NAME}" --region "${REGION}"
+MODE="$(aws lambda get-function-configuration --function-name "${FN_NAME}" --region "${REGION}" \
+  --query Environment.Variables.MODE --output text)"
+[ "${MODE}" = initial ] || { echo "FAIL: refused update changed MODE" >&2; exit 1; }
 
 # --- Phase 2: destroy -----------------------------------------------------
 echo "==> Phase 2: destroy"

@@ -12192,6 +12192,7 @@
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
+        "diff-fail-on-destructive",
         "diff-orphan-retained-removal",
         "diff-prefix-migration",
         "diff-superseded-old-copy",
@@ -12414,6 +12415,10 @@
         ],
         "deploy-force-quit-rollback": [
           "l2"
+        ],
+        "diff-fail-on-destructive": [
+          "l2",
+          "literal"
         ],
         "diff-orphan-retained-removal": [
           "l2",

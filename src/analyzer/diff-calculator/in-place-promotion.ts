@@ -319,7 +319,11 @@ export function recordedAndDesiredOf(
     // A reference in another member (for example a maintenance window)
     // cannot move the addresses. A whole-object intrinsic can.
     const hasCount = raw !== null && typeof raw === 'object' && 'HAPairs' in raw;
-    const refs = extractGetAttRefs(hasCount ? raw.HAPairs : raw);
+    const count = hasCount ? raw.HAPairs : raw;
+    // A computed attribute has no static read set. Do not narrow it to
+    // the count resolved before the referenced resource has been updated.
+    if (hasComputedGetAtt(count)) return { oldValue: pc.oldValue, newValue: raw };
+    const refs = extractGetAttRefs(count);
     for (const [id, attrs] of refs) {
       // A forced replacement can leave the source row at NO_CHANGE.
       if (replaces?.(id)) return { oldValue: pc.oldValue, newValue: raw };
@@ -351,6 +355,16 @@ export function recordedAndDesiredOf(
     }
   }
   return { oldValue: pc.oldValue, newValue: pc.newValue };
+}
+
+// A computed GetAtt can read a different attribute than a literal GetAtt
+// of the same owner in this expression. The static read set cannot prove stability.
+export function hasComputedGetAtt(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const getAtt = (value as Record<string, unknown>)['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && (typeof getAtt[0] !== 'string' || typeof getAtt[1] !== 'string'))
+    return true;
+  return Object.values(value).some(hasComputedGetAtt);
 }
 
 /**

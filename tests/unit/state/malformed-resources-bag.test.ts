@@ -153,6 +153,7 @@ const DIFF_RECURSIVE_ORDER = [
   'preview-record-heals.ts',
   // go-to-k/cdkd#7089: the deploy's --replace-resource plan, run by compute-stack-diff.ts.
   'replace-resource-preview.ts',
+  'allow-change.ts',
   'compute-stack-diff.ts',
   'trust.ts',
   'child-parameters.ts',

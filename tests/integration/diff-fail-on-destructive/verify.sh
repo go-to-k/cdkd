@@ -11,8 +11,11 @@
 #      the template (orphaning): `--fail-on=destructive` fails and lists both,
 #      `--json` classifies both, and a non-interactive
 #      `--require-approval=destructive` deploy refuses with AWS untouched;
-#      `--yes` then deploys it;
-#   4. destroy, and the orphaned parameter is swept by name.
+#      allowing both changes still requires explicit consent to stateful
+#      replacement, and the two together let the deploy proceed;
+#   4. three queues exercise a permitted update, a refused mixed deploy,
+#      partial and full destructive allowances and a permitted deletion (#8311);
+#   5. destroy, and the orphaned parameter is swept by name.
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -68,6 +71,18 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
+export CDKD_INTEG_RUN_ID="$(date +%s)-$$"
+QUEUE_PREFIX="cdkd-8311-${CDKD_INTEG_RUN_ID}"
+
+queue_url() {
+  aws sqs get-queue-url --queue-name "${QUEUE_PREFIX}-$1" --region "${REGION}" --query QueueUrl --output text
+}
+
+visibility() {
+  aws sqs get-queue-attributes --queue-url "$(queue_url updated)" --region "${REGION}" \
+    --attribute-names VisibilityTimeout --query Attributes.VisibilityTimeout --output text
+}
+
 cleanup() {
   if [ "${CLEANED_UP:-0}" = "1" ]; then
     return 0
@@ -76,6 +91,13 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${LOG}"
+  if [ "${QUEUES_STARTED:-0}" = 1 ]; then
+    for suffix in updated original replaced removed; do
+      if url="$(queue_url "${suffix}" 2>/dev/null)"; then
+        aws sqs delete-queue --queue-url "${url}" --region "${REGION}" >/dev/null 2>&1 || true
+      fi
+    done
+  fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # By name: the orphaned RETAIN parameter is in no state record once orphaned.
   for p in "${P_INPLACE}" "${P_RENAMED_A}" "${P_RENAMED_B}" "${P_KEPT}"; do
@@ -153,10 +175,19 @@ echo "==> Phase 3: a replacement and an orphaning are destructive"
 CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive
 expect_rc 1 "diff --fail-on=destructive over a replacement + orphaning"
 expect_log "Found 2 destructive change(s) (--fail-on=destructive):"
-expect_log "${STACK}: AWS::SSM::Parameter Renamed Renamed9CF9602B will be replaced"
+expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Renamed Renamed9CF9602B will be replaced"
 # The template no longer declares it: the path comes from the state record
 # the baseline deploy stamped (#4607).
-expect_log "${STACK}: AWS::SSM::Parameter Kept Kept118DB03B will be orphaned"
+expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Kept Kept118DB03B will be orphaned"
+CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name'
+expect_rc 1 "property rule must not allow orphaning"
+expect_log "Found 1 destructive change(s)"
+expect_log "${STACK}/Kept Kept118DB03B will be orphaned"
+CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "destructive=${STACK}/Kept"
+expect_rc 0 "both destructive changes explicitly allowed"
+expect_log '2 change(s) allowed by --allow-change'
 # stdout alone is the --json payload; the error block goes to stderr.
 RC=0
 CDKD_TEST_UPDATE=destructive node "${LOCAL_DIST}" diff "${STACK}" --fail-on=destructive --json \
@@ -170,7 +201,15 @@ if [ "${IMPACTS}" != "WILL_ORPHAN,WILL_REPLACE" ]; then
   echo "FAIL: --json destructiveChanges impacts: '${IMPACTS}'" >&2
   exit 1
 fi
-CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive
+# The stateful guard runs before approval. Even allowing both changes
+# cannot grant that separate consent.
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept"
+expect_rc 1 "allowing the plan does not bypass stateful replacement protection"
+expect_log "Re-run with --force-stateful-recreation"
+
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --force-stateful-recreation
 expect_rc 1 "deploy --require-approval=destructive without a terminal"
 expect_log "requires approval (--require-approval=destructive), but stdin is not interactive"
 expect_log "Destructive changes:"
@@ -182,18 +221,93 @@ assert_gone "replacement ${P_RENAMED_B} was created by a refused deploy" \
 
 # cdkd's stateful-resource guard covers SSM parameters, so the replacement also
 # needs its own consent; --require-approval does not stand in for it.
-CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive --yes \
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept" \
   --force-stateful-recreation
-expect_rc 0 "deploy --require-approval=destructive --yes"
+expect_rc 0 "deploy with both destructive changes allowed without a terminal"
+expect_log '2 change(s) allowed by --allow-change'
 param_value "${P_RENAMED_B}" >/dev/null
 assert_gone "replaced ${P_RENAMED_A} survived the replacement" \
   aws ssm get-parameter --name "${P_RENAMED_A}" --region "${REGION}"
 # Orphaned, not deleted.
 [ "$(param_value "${P_KEPT}")" = "kept" ] || { echo "FAIL: RETAIN parameter was not kept" >&2; exit 1; }
 
-echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=destructive node "${LOCAL_DIST}" destroy "${STACK}" \
+echo "==> Phase 4: --allow-change on SQS updates, replacements and deletions"
+QUEUES_STARTED=1
+CDKD_TEST_UPDATE=queues run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy three queues"
+queue_url removed >/dev/null
+queue_url original >/dev/null
+[ "$(visibility)" = 30 ] || { echo "FAIL: expected default queue visibility" >&2; exit 1; }
+
+UPDATE_RULE="${STACK}/UpdatedQueue#VisibilityTimeout"
+CDKD_TEST_UPDATE=queues-update run_cdkd diff "${STACK}" --fail-on=any-change \
+  --allow-change "${UPDATE_RULE}" --allow-change '**#Tags'
+expect_rc 0 "diff with the visibility update allowed"
+expect_log "0 to create, 1 to update, 0 to delete"
+expect_log "${UPDATE_RULE} (allowed by"
+CDKD_TEST_UPDATE=queues-update run_cdkd deploy "${STACK}" --require-approval=any-change \
+  --allow-change "${UPDATE_RULE}"
+expect_rc 0 "deploy with only the visibility update allowed"
+expect_log "1 change(s) allowed by --allow-change (--require-approval=any-change)"
+expect_log "${UPDATE_RULE} (allowed by"
+# SQS can serve the old value for up to a minute after SetQueueAttributes.
+for ((attempt=0; ; attempt++)); do
+  current="$(visibility)"
+  if [ "${current}" = 120 ]; then break; fi
+  if [ "${current}" != 30 ] || [ "${attempt}" -ge 30 ]; then
+    echo "FAIL: expected SQS visibility 120 after update, got ${current}" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
+CDKD_TEST_UPDATE=queues-mixed run_cdkd deploy "${STACK}" --require-approval=any-change \
+  --allow-change "${UPDATE_RULE}" --force-stateful-recreation
+expect_rc 1 "unapproved replacement alongside a permitted update"
+expect_log "requires approval (--require-approval=any-change), but stdin is not interactive"
+expect_log "${UPDATE_RULE} (allowed by"
+[ "$(visibility)" = 120 ] || { echo "FAIL: refused deploy changed queue visibility" >&2; exit 1; }
+queue_url original >/dev/null
+assert_gone "refused deploy replaced a queue" \
+  aws sqs get-queue-url --queue-name "${QUEUE_PREFIX}-replaced" --region "${REGION}"
+
+CDKD_TEST_UPDATE=queues-destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change "${STACK}/RemovedQueue"
+expect_rc 1 "destructive diff with only deletion allowed"
+expect_log "Found 1 destructive change(s) (--fail-on=destructive)"
+expect_log "${STACK}/ReplacedQueue ReplacedQueue0853E749 will be replaced"
+expect_log "${STACK}/RemovedQueue (allowed by '${STACK}/RemovedQueue')"
+CDKD_TEST_UPDATE=queues-destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change "${STACK}/RemovedQueue" --allow-change 'destructive=AWS::SQS::Queue#QueueName' \
+  --allow-change 'destructive=**#Tags'
+expect_rc 0 "destructive diff with deletion and replacement allowed"
+expect_log "2 change(s) allowed by --allow-change (--fail-on=destructive)"
+expect_log "${STACK}/ReplacedQueue#QueueName (allowed by 'destructive=AWS::SQS::Queue#QueueName')"
+expect_no_log "❌"
+expect_log "[~] ReplacedQueue0853E749"
+expect_log "[-] RemovedQueue5C456F3A"
+
+CDKD_TEST_UPDATE=queues-remove run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change 'destructive=AWS::SQS::Queue'
+expect_rc 0 "deploy with queue deletion allowed by type"
+expect_log "1 change(s) allowed by --allow-change (--require-approval=destructive)"
+expect_log "${STACK}/RemovedQueue (allowed by 'destructive=AWS::SQS::Queue')"
+assert_gone "permitted deletion did not remove the queue" \
+  aws sqs get-queue-url --queue-name "${QUEUE_PREFIX}-removed" --region "${REGION}"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e '.resources | has("UpdatedQueue43142D3B") and has("ReplacedQueue0853E749") and (has("RemovedQueue5C456F3A") | not)' >/dev/null || {
+    echo "FAIL: expected the two surviving queues in state after deletion" >&2
+    exit 1
+  }
+
+echo "==> Phase 5: destroy"
+CDKD_TEST_UPDATE=queues-remove node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for suffix in updated original; do
+  assert_gone "queue ${suffix} still exists after destroy" \
+    aws sqs get-queue-url --queue-name "${QUEUE_PREFIX}-${suffix}" --region "${REGION}"
+done
 for p in "${P_INPLACE}" "${P_RENAMED_B}"; do
   assert_gone "parameter ${p} still exists after destroy" \
     aws ssm get-parameter --name "${p}" --region "${REGION}"

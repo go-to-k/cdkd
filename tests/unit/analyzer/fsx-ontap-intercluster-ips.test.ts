@@ -21,6 +21,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 it.each([
+  { pairs: 'computed', maintenance: true, scale: true, promoted: true },
   { pairs: 2, maintenance: true, scale: false, promoted: true },
   { pairs: 1, maintenance: true, scale: false, promoted: false },
   { pairs: 'lookup', maintenance: true, scale: true, promoted: true },
@@ -54,6 +55,7 @@ it.each([
   const conditions = { UseCount: pairs === 'selected' || pairs === 'whole-selected' };
   const countRead = { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] };
   function pairInput() {
+    if (pairs === 'computed') return { 'Fn::GetAtt': ['Count', { Ref: 'Attr' }] };
     if (pairs === 'parameter') return { Ref: 'PairCount' };
     if (pairs === 'selected' || pairs === 'unselected') return { 'Fn::If': ['UseCount', countRead, 1] };
     return typeof pairs === 'string' ? countRead : pairs;

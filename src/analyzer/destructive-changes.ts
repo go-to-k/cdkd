@@ -306,8 +306,9 @@ export function describeDestructiveImpact(impact: DestructiveImpact): string {
  * is rendered through the display helpers.
  */
 export function formatDestructiveChange(change: DestructiveChange): string {
-  const path =
-    change.constructPath !== undefined ? `${displaySafe(displayPath(change.constructPath))} ` : '';
+  const path = change.constructPath
+    ? `${displaySafe(shortConstructPath(change.constructPath))} `
+    : '';
   return (
     `${displayIdent(change.stackName)}: ${displaySafe(change.resourceType)} ${path}` +
     `${displayIdent(change.logicalId)}` +
@@ -319,18 +320,13 @@ export function formatDestructiveChange(change: DestructiveChange): string {
 }
 
 /**
- * Shorten a construct path the way the AWS CDK CLI's diff does: the stack is
- * left out (it is shown separately), as is a trailing `Resource` / `Default`.
+ * The stack-qualified path accepted by --allow-change. Leave out a default
+ * child unless it is the only component below the stack.
  */
-function displayPath(constructPath: string): string {
-  let parts = constructPath.replace(/^\//, '').split('/');
-  if (parts.length > 1) {
-    parts = parts.slice(1);
-    const last = parts[parts.length - 1];
-    if (parts.length > 1 && (last === 'Resource' || last === 'Default')) {
-      parts = parts.slice(0, -1);
-    }
-  }
+export function shortConstructPath(path: string): string {
+  const parts = path.replace(/^\//, '').split('/');
+  const last = parts.at(-1);
+  if (parts.length > 2 && (last === 'Resource' || last === 'Default')) parts.pop();
   return parts.join('/');
 }
 
