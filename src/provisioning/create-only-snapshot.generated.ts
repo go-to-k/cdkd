@@ -3894,6 +3894,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     'AWS::ODB::AutonomousDatabase',
     [['CharacterSet'], ['NcharacterSet'], ['OdbNetworkId'], ['Source'], ['SourceConfiguration']],
   ],
+  ['AWS::ODB::AutonomousDatabaseBackup', [['AutonomousDatabaseId'], ['DisplayName']]],
   [
     'AWS::ODB::CloudAutonomousVmCluster',
     [

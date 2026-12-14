@@ -3624,6 +3624,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     'AWS::ODB::AutonomousDatabase',
     '{"AdminPasswordSourceConfiguration":{"$":"object"},"AllowlistedIps":{"$":"array"},"ApexDetails":{"$":"object"},"ConnectionStringDetails":{"$":"object"},"ConnectionUrls":{"$":"object"},"CustomerContactsToSendToOCI":{"$":"array","[]":{"$":"object"}},"DbToolsDetails":{"$":"array","[]":{"$":"object"}},"EncryptionKeyConfiguration":{"$":"object","AwsEncryptionKey":{"$":"object"}},"LongTermBackupSchedule":{"$":"object"},"PeerDbIds":{"$":"array"},"RemoteDisasterRecoveryConfiguration":{"$":"object"},"ResourcePoolSummary":{"$":"object"},"ScheduledOperations":{"$":"array","[]":{"$":"object"}},"SourceConfiguration":{"$":"object","CloneToRefreshable":{"$":"object"},"CrossRegionDataGuard":{"$":"object"},"CrossRegionDisasterRecovery":{"$":"object"},"DatabaseClone":{"$":"object"},"PointInTimeRestore":{"$":"object","CloneTableSpaceList":{"$":"array"}},"RestoreFromBackup":{"$":"object","CloneTableSpaceList":{"$":"array"}}},"StandbyAllowlistedIps":{"$":"array"},"StandbyDb":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
+  ['AWS::ODB::AutonomousDatabaseBackup', '{"Tags":{"$":"array","[]":{"$":"object"}}}'],
   [
     'AWS::ODB::CloudAutonomousVmCluster',
     '{"DbServers":{"$":"array"},"IamRoles":{"$":"array","[]":{"$":"object"}},"MaintenanceWindow":{"$":"object","DaysOfWeek":{"$":"array"},"HoursOfDay":{"$":"array"},"Months":{"$":"array"},"WeeksOfMonth":{"$":"array"}},"Tags":{"$":"array","[]":{"$":"object"}}}',

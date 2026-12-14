@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-12",
+  "generatedAt": "2026-12-14",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -1283,6 +1283,8 @@
     "AWS::Notifications::OrganizationalUnitAssociation": ["notifications:DisassociateOrganizationalUnit","notifications:ListOrganizationalUnits"],
     "AWS::NotificationsContacts::EmailContact": ["notifications-contacts:DeleteEmailContact","notifications-contacts:GetEmailContact"],
     "AWS::NovaAct::WorkflowDefinition": ["nova-act:DeleteWorkflowDefinition","nova-act:GetWorkflowDefinition"],
+    "AWS::ODB::AutonomousDatabase": ["odb:DeleteAutonomousDatabase","odb:GetAutonomousDatabase","odb:ListTagsForResource"],
+    "AWS::ODB::AutonomousDatabaseBackup": ["odb:DeleteAutonomousDatabaseBackup","odb:GetAutonomousDatabaseBackup","odb:ListTagsForResource"],
     "AWS::ODB::CloudAutonomousVmCluster": ["odb:DeleteCloudAutonomousVmCluster","odb:GetCloudAutonomousVmCluster","odb:ListCloudAutonomousVmClusters","odb:ListTagsForResource","sts:GetCallerIdentity"],
     "AWS::ODB::CloudExadataInfrastructure": ["odb:DeleteCloudExadataInfrastructure","odb:GetCloudExadataInfrastructure","odb:ListCloudExadataInfrastructures","odb:ListDbServers","odb:ListTagsForResource","sts:GetCallerIdentity"],
     "AWS::ODB::CloudVmCluster": ["odb:DeleteCloudVmCluster","odb:DeleteDbNode","odb:GetCloudVmCluster","odb:ListCloudVmClusters","odb:ListTagsForResource","sts:GetCallerIdentity"],

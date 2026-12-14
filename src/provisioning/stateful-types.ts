@@ -335,6 +335,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // its own storage; terminating it destroys them, and an autonomous database
   // IS one of those databases.
   'AWS::ODB::AutonomousDatabase',
+  // Renaming the backup replaces it. A new backup cannot restore the old recovery point.
+  'AWS::ODB::AutonomousDatabaseBackup',
   'AWS::ODB::CloudAutonomousVmCluster',
   'AWS::ODB::CloudVmCluster',
   // Redshift Serverless splits storage from compute: the NAMESPACE owns the

@@ -3680,6 +3680,13 @@
     "property": "ResourcePoolLeaderId"
    }
   ],
+  "AWS::ODB::AutonomousDatabaseBackup": [
+   {
+    "maxLength": 255,
+    "pattern": "^[a-zA-Z_](?!.*--)[a-zA-Z0-9_-]*$",
+    "property": "DisplayName"
+   }
+  ],
   "AWS::ODB::CloudAutonomousVmCluster": [
    {
     "property": "OdbNetworkId"

@@ -830,6 +830,7 @@
     "AWS::Notifications::NotificationConfiguration": [["Tags"]],
     "AWS::NotificationsContacts::EmailContact": [["Tags"]],
     "AWS::ODB::AutonomousDatabase": [["AllowlistedIps"],["CustomerContactsToSendToOCI"],["DbToolsDetails"],["PeerDbIds"],["ScheduledOperations"],["SourceConfiguration","PointInTimeRestore","CloneTableSpaceList"],["SourceConfiguration","RestoreFromBackup","CloneTableSpaceList"],["StandbyAllowlistedIps"],["Tags"]],
+    "AWS::ODB::AutonomousDatabaseBackup": [["Tags"]],
     "AWS::ODB::CloudAutonomousVmCluster": [["IamRoles"],["Tags"]],
     "AWS::ODB::CloudExadataInfrastructure": [["CustomerContactsToSendToOCI"],["DbServerIds"],["Tags"]],
     "AWS::ODB::CloudVmCluster": [["DbNodes","Tags"],["IamRoles"],["Tags"]],

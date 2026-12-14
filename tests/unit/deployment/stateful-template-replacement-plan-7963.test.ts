@@ -212,6 +212,26 @@ describe('DeployEngine - stateful template replacement at the plan (go-to-k/cdkd
   const providerCalls = (): number =>
     sdk.create.mock.calls.length + sdk.update.mock.calls.length + sdk.delete.mock.calls.length;
 
+  it.each(['DisplayName', 'AutonomousDatabaseId'])(
+    'requires explicit opt-in before replacing an ODB backup on a %s change (#8286)',
+    async (key) => {
+      const type = 'AWS::ODB::AutonomousDatabaseBackup';
+      const props = { AutonomousDatabaseId: 'db-original', DisplayName: 'original' };
+      const resources = { Backup: rec('backup-id', type, props, []) };
+      stateBackend['getState']!.mockResolvedValue({ state: { ...priorState(), resources }, etag: 'etag-old' });
+      const next = {
+        Resources: { Backup: { Type: type, Properties: { ...props, [key]: 'replacement' } } },
+      };
+      const error = await errorOf(makeEngine().deploy(STACK, next));
+      expect(chain(error).map((link) => link.code)).toContain('STATEFUL_REPLACE_BLOCKED');
+      expect(providerCalls()).toBe(0);
+
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, next);
+      expect(sdk.create).toHaveBeenCalledTimes(1);
+      expect(sdk.delete).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('refuses before any provider call, with the guard text naming the property and the flag', async () => {
     const error = await errorOf(makeEngine().deploy(STACK, template({ v2: true })));
     const links = chain(error);

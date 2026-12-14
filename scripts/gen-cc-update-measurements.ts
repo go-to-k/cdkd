@@ -115,7 +115,7 @@ export function reconcileUnmeasuredBaseline(
 ): { kept: string[]; stale: string[] } {
   const owed = new Set(input.population);
   for (const t of input.schemaNoMutable) owed.delete(t);
-  for (const r of input.rows) if (r.result !== 'not-measured') owed.delete(r.type);
+  for (const r of input.rows) if (r.result !== 'not-measured' || r.requiresSubscription) owed.delete(r.type);
   for (const t of input.frozen) owed.delete(t);
   const kept: string[] = [];
   const stale: string[] = [];
@@ -165,14 +165,24 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       `population: ${schemaNoMutable.length} types with no mutable property read from the registry captures, below the floor ${POPULATION_FLOORS.schemaNoMutable} (capture shape changed?)`
     );
   }
-  // A `not-measured` row records a type; it decides nothing.
+  // Subscription exclusions stay visible as unmeasured in the report.
   const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
   const derived = new Set(schemaNoMutable);
   const inPopulation = new Set(population);
   const frozenSet = new Set(frozen);
   const baselineSet = new Set(baseline);
+  const excluded = new Set<string>();
+  for (const row of rows) {
+    if (!row.requiresSubscription) continue;
+    if (row.result !== 'not-measured' || row.measured || !inPopulation.has(row.type) ||
+        derived.has(row.type) || frozenSet.has(row.type) || row.type !== 'AWS::ODB::AutonomousDatabaseBackup') {
+      problems.push(`${row.type}: invalid or stale subscription exclusion`);
+    } else {
+      excluded.add(row.type);
+    }
+  }
   for (const type of population) {
-    if (measured.has(type) || derived.has(type) || frozenSet.has(type)) continue;
+    if (measured.has(type) || derived.has(type) || frozenSet.has(type) || excluded.has(type)) continue;
     if (!baselineSet.has(type)) {
       problems.push(
         `${type}: routed through Cloud Control, but not measured and not derivable from its schema — measure its update and add a row (see the header of scripts/cc-update-measurements.ts)`
@@ -509,6 +519,7 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     `- Population: **${report.population.types}**`,
     `- Measured: **${report.population.measured}**`,
+    `- Unmeasured because a separate subscription is required: **${report.rows.filter((r) => r.requiresSubscription).length}**`,
     `- No mutable property, read from the schema (no row): **${report.population.schemaNoMutable.length}**`,
     `- Not yet measured, attempted (frozen): **${report.population.notYetMeasured.length}**`,
     `- Not yet measured (baseline): **${report.population.unmeasuredBaseline}**`,

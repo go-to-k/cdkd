@@ -187,6 +187,30 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
     expect(findPopulationProblems(base)).toEqual([]);
   });
 
+  it('excludes only the named subscription probe without counting it as measured', () => {
+    const type = 'AWS::ODB::AutonomousDatabaseBackup';
+    const blocked = { ...row(type), result: 'not-measured' as const, measured: '', requiresSubscription: 'Oracle Database@AWS' as const };
+    const input = { ...base, population: [...population, type], rows: [...rows, blocked] };
+    expect(findPopulationProblems(input)).toEqual([]);
+    expect(buildReport([blocked], [type]).population.measured).toBe(0);
+    expect(reconcileUnmeasuredBaseline({ ...input, baseline: [type] }).stale).toEqual([type]);
+    expect(findPopulationProblems({ ...input, population: [...input.population, 'AWS::New::Type'] })).toEqual([
+      expect.stringContaining('AWS::New::Type: routed through Cloud Control, but not measured'),
+    ]);
+    for (const changed of [
+      { rows: [...rows, { ...blocked, measured: '2026-12-01' }] },
+      { rows: [...rows, { ...blocked, result: 'clean' as const }] },
+      { rows: [...rows, { ...blocked, type: T1 }] },
+      { population },
+      { schemaNoMutable: [...DERIVED, type] },
+      { frozen: [type], ceiling: 1 },
+    ]) {
+      expect(findPopulationProblems({ ...input, ...changed })).toContainEqual(
+        expect.stringContaining('invalid or stale subscription exclusion')
+      );
+    }
+  });
+
   it('fails a type with no row, no schema verdict, no frozen entry and no baseline line', () => {
     expect(findPopulationProblems({ ...base, baseline: [] })).toEqual([
       expect.stringContaining(`${T1}: routed through Cloud Control, but not measured`),

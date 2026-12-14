@@ -12,18 +12,19 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **238**
+- Types: **239**
 - clean: **170**
 - refuses: **26**
 - no-mutable-property: **42**
-- not-measured: **0**
+- not-measured: **1**
 
 ## Population
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1858**
+- Population: **1859**
 - Measured: **238**
+- Unmeasured because a separate subscription is required: **1**
 - No mutable property, read from the schema (no row): **342**
 - Not yet measured, attempted (frozen): **5**
 - Not yet measured (baseline): **1273**
@@ -572,6 +573,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::Neptune::DBClusterParameterGroup | clean | Parameters.neptune_enable_audit_log (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::Neptune::DBParameterGroup | clean | Parameters.neptune_query_timeout (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::NeptuneGraph::Graph | clean | PublicConnectivity (UpdateGraph) |  | #6676 | 2026-11-20 |  |
+| AWS::ODB::AutonomousDatabaseBackup | not-measured | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |

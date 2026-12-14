@@ -1354,6 +1354,7 @@
     "AWS::NotificationsContacts::EmailContact": [["EmailAddress"],["Name"]],
     "AWS::NovaAct::WorkflowDefinition": [["Name"]],
     "AWS::ODB::AutonomousDatabase": [],
+    "AWS::ODB::AutonomousDatabaseBackup": [["AutonomousDatabaseId"]],
     "AWS::ODB::CloudAutonomousVmCluster": [],
     "AWS::ODB::CloudExadataInfrastructure": [],
     "AWS::ODB::CloudVmCluster": [],

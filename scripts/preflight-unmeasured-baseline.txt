@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5943
+# Ceiling: 5944
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -5472,6 +5472,7 @@ property-shape-unprobed AWS::Notifications::EventRule 2 53df56032a91
 property-shape-unprobed AWS::Notifications::NotificationConfiguration 1 b4b29323506a
 property-shape-unprobed AWS::NotificationsContacts::EmailContact 2 706b7fbcabfa
 property-shape-unprobed AWS::ODB::AutonomousDatabase 29 c05f6e927a35
+property-shape-unprobed AWS::ODB::AutonomousDatabaseBackup 1 b4b29323506a
 property-shape-unprobed AWS::ODB::CloudAutonomousVmCluster 9 c1661cf71711
 property-shape-unprobed AWS::ODB::CloudExadataInfrastructure 9 03c5039fc5ad
 property-shape-unprobed AWS::ODB::CloudVmCluster 12 c9af849b8480

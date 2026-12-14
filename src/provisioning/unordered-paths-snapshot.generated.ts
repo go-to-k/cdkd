@@ -3585,6 +3585,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
       'Tags[]',
     ],
   ],
+  ['AWS::ODB::AutonomousDatabaseBackup', ['Tags[]']],
   ['AWS::ODB::CloudAutonomousVmCluster', ['IamRoles[]', 'Tags[]']],
   [
     'AWS::ODB::CloudExadataInfrastructure',

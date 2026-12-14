@@ -1354,6 +1354,7 @@
     "AWS::NotificationsContacts::EmailContact": [["EmailAddress"],["Name"],["Tags"]],
     "AWS::NovaAct::WorkflowDefinition": [["Description"],["ExportConfig"],["Name"]],
     "AWS::ODB::AutonomousDatabase": [["CharacterSet"],["NcharacterSet"],["OdbNetworkId"],["Source"],["SourceConfiguration"]],
+    "AWS::ODB::AutonomousDatabaseBackup": [["AutonomousDatabaseId"],["DisplayName"]],
     "AWS::ODB::CloudAutonomousVmCluster": [["AutonomousDataStorageSizeInTBs"],["CloudExadataInfrastructureId"],["CpuCoreCountPerNode"],["DbServers"],["Description"],["DisplayName"],["IsMtlsEnabledVmCluster"],["LicenseModel"],["MaintenanceWindow"],["MemoryPerOracleComputeUnitInGBs"],["OdbNetworkId"],["ScanListenerPortNonTls"],["ScanListenerPortTls"],["TimeZone"],["TotalContainerDatabases"]],
     "AWS::ODB::CloudExadataInfrastructure": [["AvailabilityZone"],["AvailabilityZoneId"],["ComputeCount"],["CustomerContactsToSendToOCI"],["DatabaseServerType"],["DisplayName"],["Shape"],["StorageCount"],["StorageServerType"]],
     "AWS::ODB::CloudVmCluster": [["CloudExadataInfrastructureId"],["ClusterName"],["CpuCoreCount"],["DataCollectionOptions"],["DataStorageSizeInTBs"],["DbNodeStorageSizeInGBs"],["DbNodes","*","DbServerId"],["DbServers"],["DisplayName"],["GiVersion"],["Hostname"],["IsLocalBackupEnabled"],["IsSparseDiskgroupEnabled"],["LicenseModel"],["MemorySizeInGBs"],["OdbNetworkId"],["ScanListenerPortTcp"],["SshPublicKeys"],["SystemVersion"],["TimeZone"]],

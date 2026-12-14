@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-12T19:59:18.164Z",
+  "generatedAt": "2026-12-13T19:28:00.536Z",
   "summary": {
     "tier1Count": 153,
-    "tier2Count": 1711,
+    "tier2Count": 1712,
     "tier3Count": 324,
-    "totalCount": 2188
+    "totalCount": 2189
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -1334,6 +1334,7 @@
     "AWS::NotificationsContacts::EmailContact",
     "AWS::NovaAct::WorkflowDefinition",
     "AWS::ODB::AutonomousDatabase",
+    "AWS::ODB::AutonomousDatabaseBackup",
     "AWS::ODB::CloudAutonomousVmCluster",
     "AWS::ODB::CloudExadataInfrastructure",
     "AWS::ODB::CloudVmCluster",
