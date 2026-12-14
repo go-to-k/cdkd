@@ -11,11 +11,23 @@
 # Suppress a deliberate exception inline: `# zizmor: ignore[artipacked]`.
 name: zizmor
 
+# `pull_request` has no `paths` filter: this is a required check, and a
+# required check filtered by `paths` never starts on a PR outside them, so the
+# PR waits for it forever. The `scope` step below makes the same decision
+# inside the job instead, where a skip still reports success.
 on:
   pull_request:
   push:
     branches:
       - main
+    paths:
+      - ".github/workflows/**"
+      - "**/action.yml"
+      - "**/action.yaml"
+      - "zizmor.yml"
+      - "zizmor.yaml"
+      - ".github/zizmor.yml"
+      - ".github/zizmor.yaml"
 
 permissions: {}
 
@@ -25,12 +37,39 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # The scope step lists the PR's changed files.
+      pull-requests: read
     steps:
+      # The enforced audits read only workflows, composite actions and
+      # zizmor's own config, so a PR that changes none of them cannot alter
+      # the verdict. Keep the pattern in step with the push `paths` above.
+      # Any failure here fails the job: it never reads as "nothing to audit".
+      - name: scope
+        id: scope
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          # The API lists at most 3000 files; a list that may be cut short is audited.
+          count=$(grep -c . <<< "$files" || true)
+          if [ "$count" -ge 3000 ] || grep -qE '^\.github/workflows/|(^|/)action\.ya?ml$|^(\.github/)?zizmor\.ya?ml$' <<< "$files"; then
+            echo "audit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "audit=false" >> "$GITHUB_OUTPUT"
+            echo "No workflow, composite action or zizmor config changed: nothing to audit."
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        if: steps.scope.outputs.audit != 'false'
         with:
           persist-credentials: false
 
       - name: artipacked and excessive-permissions
+        if: steps.scope.outputs.audit != 'false'
         env:
           ZIZMOR_VERSION: "1.33.1"
         run: |

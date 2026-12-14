@@ -29,11 +29,11 @@ it before gating `main`
 | --- | --- |
 | `deletion` | `main` cannot be deleted |
 | `non_fast_forward` | `main` cannot be force-pushed |
-| `required_status_checks` | `ci-ok`, `build`, `pr-content`, `check`, `prefix-scope`, `English-only (pull request)` |
+| `required_status_checks` | `ci-ok`, `build`, `pr-content`, `check`, `prefix-scope`, `English-only (pull request)`, `zizmor` |
 | `pull_request` | every change arrives via PR; squash-only; 0 approvals |
 
 `bypass_actors` is EMPTY, so all four bind everyone: **`git push origin main` is
-refused for any commit**, and a merge waits on the six contexts.
+refused for any commit**, and a merge waits on the seven contexts.
 
 **Three residuals remain.**
 

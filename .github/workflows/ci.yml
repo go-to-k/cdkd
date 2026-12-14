@@ -685,7 +685,8 @@ jobs:
 
   # The only name THIS workflow contributes to the `main` branch ruleset's
   # required checks — the ruleset also names `pr-content`, `check`,
-  # `prefix-scope`, `English-only (pull request)` and docs-deploy's `build`,
+  # `prefix-scope`, `English-only (pull request)`, docs-deploy's `build` and
+  # `zizmor`,
   # which live in other workflows and cannot be reached from `needs:` here. It
   # exists instead of the ruleset naming this file's real jobs for two reasons:
   #
