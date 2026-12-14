@@ -249,6 +249,23 @@ describe.each(groupTypes)('AWS Emulator %s (#8291)', (group) => {
       expect(commands()).toEqual(['DescribeDBParameterGroupsCommand']);
     });
 
+    it('warns once for all overrides without a pre-deploy observation', async () => {
+      const rds = new classes.RDSProvider();
+      const warn = vi.spyOn(rds.logger, 'warn').mockImplementation(() => {});
+      const client = new classes.EmulatorRDSParameterGroupProvider(rds);
+      send.mockResolvedValueOnce(describeGroup);
+      await client.update(
+        'Example',
+        name,
+        resourceType,
+        props,
+        { Parameters: { work_mem: '123', other: '1' } },
+        { replayingState: true }
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(commands()).toEqual(['DescribeDBParameterGroupsCommand']);
+    });
+
     it('retains instance settings when the entire optional property is omitted (#8040)', async () => {
       send.mockResolvedValueOnce(describeGroup);
       await provider().update('Example', name, resourceType, props, {

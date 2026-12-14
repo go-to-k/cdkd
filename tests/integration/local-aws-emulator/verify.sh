@@ -514,16 +514,19 @@ if CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=fail node "${LOCAL_DIST}" deploy
   exit 1
 fi
 strip_ansi "${UPDATE_LOG}"
-grep -q 'DBParameterGroupNotFoundFault' "${UPDATE_LOG}" || { tail -30 "${UPDATE_LOG}" >&2; exit 1; }
+grep -q 'DBParameterGroupNotFoundFault' "${UPDATE_LOG}" || { echo "FAIL: deploy failed for an unexpected reason" >&2; tail -30 "${UPDATE_LOG}" >&2; exit 1; }
 instance_setting() {
   aws rds describe-db-parameters --db-parameter-group-name "${INSTANCE_GROUP}" --source user \
-    --query "Parameters[?ParameterName=='$1'].ParameterValue | [0]" --output text
+    --query "Parameters[?ParameterName=='$1'].ParameterValue | [0]" --output text || return 1
 }
-[ "$(instance_setting rds.force_ssl)" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
-[ "$(instance_setting log_min_duration_statement)" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
+retained=$(instance_setting rds.force_ssl) || exit 1
+added=$(instance_setting log_min_duration_statement) || exit 1
+[ "${retained}" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
+[ "${added}" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
 node "${LOCAL_DIST}" rollback "${STACK}" --aws-emulator="${EMU}" --force
 assert_rds_parameter_groups 0
-[ "$(instance_setting log_min_duration_statement)" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
+added=$(instance_setting log_min_duration_statement) || exit 1
+[ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
 echo "    OK: rollback restored the retained value and reset the new override"
 
 # --- Phase 5: destroy -----------------------------------------------------------
