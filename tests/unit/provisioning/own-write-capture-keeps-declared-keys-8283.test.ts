@@ -1,0 +1,162 @@
+/**
+ * go-to-k/cdkd#8283: the capture right after cdkd's own write
+ * (`ReadCurrentStateContext.afterOwnWrite`) must report every declared readback
+ * key (`getDriftReadbackKeys`) the same read reports off that path. A key the
+ * capture drops reads as "unset at capture", so drift compares a later read
+ * against nothing it saw and `drift --revert` resets a value cdkd never
+ * recorded (the IAM user and EC2 network `Tags` this issue fixed).
+ *
+ * Every registered SDK type is read twice against the same AWS, generated
+ * from each SDK command's output schema (`own-write-capture-8283-harness.ts`),
+ * with a template that declares nothing but identity. Every type whose read
+ * branches on `afterOwnWrite` must reach ALL its declared keys, so no branch
+ * is left untested; {@link BRANCH_FILES} pins those files, so a new branch
+ * cannot land unmapped.
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, it, expect } from 'vite-plus/test';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+import { AwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
+import { compareOwnWriteRead, type TypeOutcome } from './own-write-capture-8283-harness.js';
+
+const REPO = join(import.meta.dirname, '..', '..', '..');
+
+setAwsClients(new AwsClients({ region: 'us-east-1' }));
+const registry = new ProviderRegistry();
+registerAllProviders(registry, await loadProviderClasses());
+
+const EC2_TAGGED = [
+  'AWS::EC2::VPC',
+  'AWS::EC2::Subnet',
+  'AWS::EC2::InternetGateway',
+  'AWS::EC2::NatGateway',
+  'AWS::EC2::RouteTable',
+  'AWS::EC2::NetworkAcl',
+  'AWS::EC2::EIP',
+  'AWS::EC2::SecurityGroup',
+];
+
+/** Each provider source file whose code branches on `afterOwnWrite`, and the types it reads. */
+const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
+  'src/provisioning/providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi'],
+  'src/provisioning/providers/cloudwatch-anomaly-detector-provider.ts': [
+    'AWS::CloudWatch::AnomalyDetector',
+  ],
+  'src/provisioning/providers/codebuild/read-state.ts': ['AWS::CodeBuild::Project'],
+  'src/provisioning/providers/dynamodb-globaltable/read-support.ts': ['AWS::DynamoDB::GlobalTable'],
+  'src/provisioning/providers/dynamodb-globaltable/read.ts': ['AWS::DynamoDB::GlobalTable'],
+  'src/provisioning/providers/dynamodb-table/read-current-state.ts': ['AWS::DynamoDB::Table'],
+  'src/provisioning/providers/ec2/drift.ts': EC2_TAGGED,
+  'src/provisioning/providers/ec2/read-state.ts': [
+    ...EC2_TAGGED,
+    'AWS::EC2::SecurityGroupIngress',
+  ],
+  'src/provisioning/providers/ec2/sg-rule-by-id.ts': [
+    'AWS::EC2::SecurityGroup',
+    'AWS::EC2::SecurityGroupIngress',
+  ],
+  'src/provisioning/providers/ecr/read-state.ts': ['AWS::ECR::Repository'],
+  'src/provisioning/providers/efs/read-state.ts': ['AWS::EFS::FileSystem'],
+  'src/provisioning/providers/eventbridge-bus-provider.ts': ['AWS::Events::EventBus'],
+  'src/provisioning/providers/iam-instance-profile-provider.ts': ['AWS::IAM::InstanceProfile'],
+  'src/provisioning/providers/iam-managed-policy/read-state.ts': ['AWS::IAM::ManagedPolicy'],
+  'src/provisioning/providers/iam-policy/read-state.ts': ['AWS::IAM::Policy'],
+  'src/provisioning/providers/iam-role/read-state.ts': ['AWS::IAM::Role'],
+  'src/provisioning/providers/iam-user-group/read-state.ts': [
+    'AWS::IAM::User',
+    'AWS::IAM::Group',
+    'AWS::IAM::UserToGroupAddition',
+  ],
+  'src/provisioning/providers/kms/read-state.ts': ['AWS::KMS::Key'],
+  'src/provisioning/providers/lambda-permission-provider.ts': ['AWS::Lambda::Permission'],
+  'src/provisioning/providers/logs-delivery-destination-provider.ts': [
+    'AWS::Logs::DeliveryDestination',
+  ],
+  'src/provisioning/providers/logs-loggroup/read-state.ts': ['AWS::Logs::LogGroup'],
+  'src/provisioning/providers/s3-bucket-policy-own-write.ts': ['AWS::S3::BucketPolicy'],
+  'src/provisioning/providers/s3-bucket-policy-provider.ts': ['AWS::S3::BucketPolicy'],
+  'src/provisioning/providers/s3-bucket/read-state.ts': ['AWS::S3::Bucket'],
+  'src/provisioning/providers/secretsmanager-secret/read-state.ts': [
+    'AWS::SecretsManager::Secret',
+  ],
+  'src/provisioning/providers/sns-subscription-provider.ts': ['AWS::SNS::Subscription'],
+  'src/provisioning/providers/sns-topic-policy-provider.ts': ['AWS::SNS::TopicPolicy'],
+  'src/provisioning/providers/sqs-queue-policy-provider.ts': ['AWS::SQS::QueuePolicy'],
+};
+
+/**
+ * Declared keys the generated responses reach across every type (branching or
+ * not). Raise it when a scenario reaches more; it never goes down.
+ */
+const REACHED_FLOOR = 1017;
+
+/** Provider source files whose code (not a comment) names `afterOwnWrite`. */
+function branchFiles(): string[] {
+  const root = join(REPO, 'src', 'provisioning', 'providers');
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith('.ts')) {
+        const code = readFileSync(path, 'utf8')
+          .split('\n')
+          .filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line));
+        if (code.some((line) => line.includes('afterOwnWrite'))) {
+          files.push(relative(REPO, path).split('\\').join('/'));
+        }
+      }
+    }
+  };
+  walk(root);
+  return files.sort();
+}
+
+const outcomes: TypeOutcome[] = [];
+for (const [type, provider] of [...registry.providers].sort(([a], [b]) => a.localeCompare(b))) {
+  if ((provider.getDriftReadbackKeys?.(type) ?? []).length === 0) continue;
+  if (provider.readCurrentState === undefined) continue;
+  outcomes.push(await compareOwnWriteRead(provider as never, type));
+}
+const byType = new Map(outcomes.map((o) => [o.type, o]));
+
+describe('the post-write capture keeps every declared readback key (#8283)', () => {
+  it('drives every SDK type that declares readback keys', () => {
+    expect(outcomes.length).toBeGreaterThanOrEqual(140);
+  });
+
+  it.each(outcomes.map((o) => [o.type, o] as const))(
+    '%s: no declared key is dropped on the own-write read',
+    (_type, outcome) => {
+      expect(outcome.dropped).toEqual([]);
+    }
+  );
+
+  it('every provider file branching on afterOwnWrite is mapped', () => {
+    expect(branchFiles()).toEqual(Object.keys(BRANCH_FILES).sort());
+  });
+
+  it.each([...new Set(Object.values(BRANCH_FILES).flat())].sort())(
+    '%s (branches on afterOwnWrite): every declared key is reached',
+    (type) => {
+      const outcome = byType.get(type);
+      if (outcome === undefined) {
+        // Nothing to drop: the type declares no readback keys.
+        expect(registry.getProvider(type).getDriftReadbackKeys?.(type) ?? []).toEqual([]);
+        return;
+      }
+      expect(outcome.unreached, outcome.plain).toEqual([]);
+    }
+  );
+
+  it(`the generated responses reach at least ${REACHED_FLOOR} declared keys`, () => {
+    expect(outcomes.reduce((n, o) => n + o.reached.length, 0)).toBeGreaterThanOrEqual(
+      REACHED_FLOOR
+    );
+  });
+});

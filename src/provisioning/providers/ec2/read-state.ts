@@ -20,6 +20,7 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { VPC_ENCRYPTION_CONTROL_EXCLUSIONS, isEc2NotFoundCode } from './common.js';
 import { readbackEc2Tags } from './read-network-state.js';
+import { ownWriteTagCapture, type OwnWriteTagNote } from '../../own-write-tags.js';
 import { findResourceRoute } from './cidr-spelling.js';
 import {
   type CfnSgRule,
@@ -54,7 +55,7 @@ export async function readVpcCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties?: Record<string, unknown>,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(new DescribeVpcsCommand({ VpcIds: [physicalId] }));
   const vpc = resp.Vpcs?.[0];
@@ -90,7 +91,7 @@ export async function readVpcCurrentState(
     }
     result['VpcEncryptionControl'] = out;
   }
-  const tags = readbackEc2Tags(vpc.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(vpc.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
 
   // EnableDnsHostnames / EnableDnsSupport require separate
@@ -124,7 +125,7 @@ export async function readSubnetCurrentState(
   physicalId: string,
   unsettledNames?: ReadonlySet<string>,
   properties?: Record<string, unknown>,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [physicalId] }));
   const subnet = resp.Subnets?.[0];
@@ -177,7 +178,7 @@ export async function readSubnetCurrentState(
     }
     result['PrivateDnsNameOptionsOnLaunch'] = block;
   }
-  const tags = readbackEc2Tags(subnet.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(subnet.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
 
   return result;
@@ -199,17 +200,15 @@ export async function readSubnetCurrentState(
  * `drift --revert` re-associate the address to whatever instance it named.
  *
  * `Tags` follows the SecurityGroup reader: emitted only when AWS reports at
- * least one non-`aws:` tag. Right after cdkd's own write (`afterOwnWrite`,
- * issue #4112) a read whose tags differ from the declared list keeps the
- * declared one: `CreateTags` / `DeleteTags` run after the address call, and
- * freezing a lagging read (no tags yet, or the OLD tags of an in-place
- * update) into the baseline would report every later read as drift.
+ * least one non-`aws:` tag. Right after cdkd's own write (`ownWrite`, issue
+ * #4112) `readbackEc2Tags` keeps the declared tags: `CreateTags` /
+ * `DeleteTags` run after the address call.
  */
 export async function readEipCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties: Record<string, unknown> | undefined,
-  afterOwnWrite: boolean
+  ownWrite: OwnWriteTagNote | undefined
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const { allocationId, publicIp } = this.parseEipPhysicalId(physicalId);
   if (!allocationId && !publicIp) return undefined;
@@ -232,7 +231,7 @@ export async function readEipCurrentState(
     result['NetworkBorderGroup'] = addr.NetworkBorderGroup;
   }
   if (addr.PublicIpv4Pool !== undefined) result['PublicIpv4Pool'] = addr.PublicIpv4Pool;
-  const tags = readbackEc2Tags(addr.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(addr.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }
@@ -292,8 +291,14 @@ export async function readSecurityGroupCurrentState(
   // Emitting `[]` unconditionally would trade that for a worse one — a
   // `CreateTags`-vs-`DescribeSecurityGroups` consistency race frozen into a
   // permanent phantom — so the rarer shape is the one left reported.
-  const tags = normalizeAwsTagsToCfn(sg.Tags);
-  if (tags.length > 0) result['Tags'] = tags;
+  // go-to-k/cdkd#8283: on the post-write capture the declared tags are kept
+  // and the keys this write's `DeleteTags` removed are left out.
+  const tags = ownWriteTagCapture(
+    normalizeAwsTagsToCfn(sg.Tags),
+    properties?.['Tags'],
+    context?.afterOwnWrite === true ? { removedKeys: removed?.get('Tags') ?? new Set() } : undefined
+  );
+  if (tags !== undefined) result['Tags'] = tags;
 
   Object.assign(result, sgRuleLists(sg, physicalId, properties, context, idOwned));
 

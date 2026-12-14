@@ -223,8 +223,9 @@ value out of band, reverting, and reading it back.
   Examples: an SQS queue's `RedriveAllowPolicy`, an SNS subscription's
   `FilterPolicy`, a Lambda function's reserved concurrency, an EventBridge
   rule's description, a CloudWatch alarm's `DatapointsToAlarm`, an ECR
-  lifecycle policy, a security group's tags (AWS-service tags such as
-  `AmazonECSManaged` are kept), and the properties Cloud Control was measured
+  lifecycle policy, the tags of a security group, an IAM user and the EC2
+  network resources (AWS-service tags such as `AmazonECSManaged` are kept),
+  and the properties Cloud Control was measured
   to reset on removal, such as an SNS topic's `DisplayName`. A property whose
   update rewrites the whole resource stays refused unless cdkd reads back
   every setting that update sends, so nothing it does not read is reset.

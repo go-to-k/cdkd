@@ -11,7 +11,7 @@ import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { inDeclaredOrder } from '../../declared-order.js';
 import { readNatZoneAddresses, readbackNatZoneAddresses } from './nat-support.js';
-import { tagListsMatch } from './sg-support.js';
+import { ownWriteTagCapture, type OwnWriteTagNote } from '../../own-write-tags.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 /**
@@ -21,34 +21,25 @@ import type { EC2Provider } from '../ec2-provider.js';
  * `aws:` ones, which a template cannot declare: an untagged resource has no
  * `Tags` key, so a template declaring none is not compared against `[]`.
  *
- * Right after cdkd's own write (`afterOwnWrite`, go-to-k/cdkd#4112) a read
- * whose tags differ from the declared list keeps the declared one, and a
- * template declaring none records no `Tags`: a create
- * whose `TagSpecifications` were refused tags the resource with a later
- * `CreateTags`, and an update writes them with `CreateTags` / `DeleteTags`, so
- * the capture can read the tags before the write lands. Frozen into the drift
- * baseline, that lagging read would report every later read as drift.
+ * Right after cdkd's own write (`ownWrite`, go-to-k/cdkd#4112) the read can
+ * precede the write's `CreateTags` / `DeleteTags` (a create whose
+ * `TagSpecifications` were refused tags the resource later), so the capture
+ * keeps the declared tags and leaves out the keys the write removed, and
+ * records every other tag as read (`own-write-tags.ts`, go-to-k/cdkd#8283).
  */
 export function readbackEc2Tags(
   awsTags: readonly Tag[] | undefined,
   properties: Record<string, unknown> | undefined,
-  afterOwnWrite: boolean
+  ownWrite: OwnWriteTagNote | undefined
 ): unknown[] | undefined {
-  const tags = normalizeAwsTagsToCfn(awsTags);
-  const declared = properties?.['Tags'];
-  // A template declaring no tags had its last ones removed by this write
-  // (`DeleteTags`), so a read still showing them is the lag too.
-  if (afterOwnWrite && properties !== undefined && declared == null) return undefined;
-  const bag =
-    afterOwnWrite && Array.isArray(declared) && !tagListsMatch(tags, declared) ? declared : tags;
-  return bag.length > 0 ? bag : undefined;
+  return ownWriteTagCapture(normalizeAwsTagsToCfn(awsTags), properties?.['Tags'], ownWrite);
 }
 
 export async function readInternetGatewayCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties?: Record<string, unknown>,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(
     new DescribeInternetGatewaysCommand({ InternetGatewayIds: [physicalId] })
@@ -59,7 +50,7 @@ export async function readInternetGatewayCurrentState(
   // `Tags` is the only property: an untagged gateway reads `{}`, which the
   // comparator marks `clean` (existence verified) rather than `unsupported`.
   const result: Record<string, unknown> = {};
-  const tags = readbackEc2Tags(igw.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(igw.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }
@@ -68,7 +59,7 @@ export async function readNatGatewayCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties: Record<string, unknown> | undefined,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(
     new DescribeNatGatewaysCommand({ NatGatewayIds: [physicalId] })
@@ -115,7 +106,7 @@ export async function readNatGatewayCurrentState(
     );
   }
 
-  const tags = readbackEc2Tags(gw.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(gw.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }
@@ -178,7 +169,7 @@ export async function readRouteTableCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties?: Record<string, unknown>,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(
     new DescribeRouteTablesCommand({ RouteTableIds: [physicalId] })
@@ -188,7 +179,7 @@ export async function readRouteTableCurrentState(
 
   const result: Record<string, unknown> = {};
   if (rt.VpcId !== undefined) result['VpcId'] = rt.VpcId;
-  const tags = readbackEc2Tags(rt.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(rt.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }
@@ -197,7 +188,7 @@ export async function readNetworkAclCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties?: Record<string, unknown>,
-  afterOwnWrite = false
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const resp = await this.ec2Client.send(
     new DescribeNetworkAclsCommand({ NetworkAclIds: [physicalId] })
@@ -207,7 +198,7 @@ export async function readNetworkAclCurrentState(
 
   const result: Record<string, unknown> = {};
   if (acl.VpcId !== undefined) result['VpcId'] = acl.VpcId;
-  const tags = readbackEc2Tags(acl.Tags, properties, afterOwnWrite);
+  const tags = readbackEc2Tags(acl.Tags, properties, ownWrite);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }

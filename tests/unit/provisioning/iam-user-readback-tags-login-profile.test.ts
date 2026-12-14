@@ -100,13 +100,23 @@ describe('IAM user readback: Tags and LoginProfile (go-to-k/cdkd#6755)', () => {
       expect(result['Tags']).toEqual(declared);
     });
 
-    it('records no Tags on that capture when the template declares none (the removal lags)', async () => {
+    it('leaves out a tag this write removed on that capture (the removal lags)', async () => {
+      recordOwnWriteRemoval('AWS::IAM::User', 'alice', 'Tags', 'team');
       const result = await read({
         tags: [{ Key: 'team', Value: 'a' }],
         properties: {},
         afterOwnWrite: true,
       });
       expect(result).not.toHaveProperty('Tags');
+    });
+
+    it('keeps an undeclared tag this write did not remove on that capture (#8283)', async () => {
+      const result = await read({
+        tags: [{ Key: 'team', Value: 'a' }],
+        properties: {},
+        afterOwnWrite: true,
+      });
+      expect(result['Tags']).toEqual([{ Key: 'team', Value: 'a' }]);
     });
 
     it('keeps the live list on that capture when it is the declared set in another order', async () => {

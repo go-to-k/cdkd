@@ -80,7 +80,9 @@ unless the value is empty, the schema's default, or owned by another resource
 resource recorded by a cdkd version before this list existed gets it on its
 next deploy that changes it, or from `cdkd state refresh-observed`, which also
 takes what AWS holds at that moment as the snapshot: only later changes are
-caught. How `--revert` handles such a property is in
+caught. The same holds for the `Tags` of an IAM user and of a VPC, subnet,
+internet gateway, NAT gateway, route table, network ACL or Elastic IP, which
+the list includes from this version. How `--revert` handles such a property is in
 [cdkd drift: accept and revert in detail](cli-drift-accept-revert.md#a-property-that-was-not-set-at-deploy-time).
 
 Some resources have no snapshot, for example one deployed with

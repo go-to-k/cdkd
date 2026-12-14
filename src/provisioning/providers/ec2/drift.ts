@@ -24,6 +24,9 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import type { OwnWriteTagNote } from '../../own-write-tags.js';
+import { takeOwnWriteRemovals } from '../../own-write-removals.js';
+import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
   declaredBlockDeviceNames,
   isInstanceSubReadFailure,
@@ -272,17 +275,46 @@ export async function readCurrentState(
   context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const attempts = context?.afterOwnWrite === true ? OWN_WRITE_READ_ATTEMPTS : 1;
+  // go-to-k/cdkd#8283: the tag keys this write removed, taken before the
+  // first await (`own-write-removals.ts`) and held across the re-reads.
+  const tagNote = ownWriteTagNote.call(this, resourceType, physicalId, context);
   for (let attempt = 1; ; attempt++) {
     const read = await this.readCurrentStateOnce(
       physicalId,
       logicalId,
       resourceType,
       properties,
-      context
+      context,
+      tagNote
     );
     if (read !== RESOURCE_NOT_FOUND || attempt >= attempts) return read;
     await new Promise((r) => setTimeout(r, OWN_WRITE_READ_DELAY_MS));
   }
+}
+
+/**
+ * On the post-write capture of a type read through `readbackEc2Tags`, the
+ * tag keys the write's `DeleteTags` removed (`applyTagDiff` notes them under
+ * the id it tagged: an EIP's allocation id, every other type's physical id).
+ */
+function ownWriteTagNote(
+  this: EC2Provider,
+  resourceType: string,
+  physicalId: string,
+  context: ReadCurrentStateContext | undefined
+): OwnWriteTagNote | undefined {
+  if (
+    context?.afterOwnWrite !== true ||
+    !OWN_WRITE_TAG_TYPES.has(resourceType) ||
+    resourceType === 'AWS::EC2::SecurityGroup' // its reader takes every note itself
+  ) {
+    return undefined;
+  }
+  const id =
+    resourceType === 'AWS::EC2::EIP'
+      ? (this.parseEipPhysicalId(physicalId).allocationId ?? physicalId)
+      : physicalId;
+  return { removedKeys: takeOwnWriteRemovals(resourceType, id)?.get('Tags') ?? new Set() };
 }
 
 export async function readCurrentStateOnce(
@@ -291,9 +323,9 @@ export async function readCurrentStateOnce(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown> | undefined,
-  context: ReadCurrentStateContext | undefined
+  context: ReadCurrentStateContext | undefined,
+  ownWrite?: OwnWriteTagNote
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-  const ownWrite = context?.afterOwnWrite === true;
   try {
     switch (resourceType) {
       case 'AWS::EC2::VPC':

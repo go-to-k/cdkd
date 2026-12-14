@@ -117,12 +117,13 @@ read -r Q_ROUTE QUEUE_URL Q_ABSENT Q_LISTED <<<"$(record_of Queue RedriveAllowPo
 read -r S_ROUTE SUB_ARN S_ABSENT S_LISTED <<<"$(record_of Sub FilterPolicy)"
 read -r F_ROUTE FN F_ABSENT F_LISTED <<<"$(record_of Fn ReservedConcurrentExecutions)"
 read -r A_ROUTE ALARM A_ABSENT A_LISTED <<<"$(record_of Alarm ExtendedStatistic)"
+read -r U_ROUTE IAM_USER U_ABSENT U_LISTED <<<"$(record_of User Tags)"
 TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['Topic']['physicalId'])")"
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "import json,sys; print(json.load(sys.stdin)['resources']['FnRole']['physicalId'])")"
 echo "[verify] queue=${QUEUE_URL} (${Q_ROUTE} ${Q_ABSENT} ${Q_LISTED}) sub=${SUB_ARN} (${S_ROUTE} ${S_ABSENT} ${S_LISTED}) fn=${FN} (${F_ROUTE} ${F_ABSENT} ${F_LISTED})"
 # The premise, true before the fix too: all three on the SDK route, each
 # property absent from the snapshot (the provider's read omits it unset).
-for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_ROUTE}:${F_ABSENT}"; do
+for row in "Queue:${Q_ROUTE}:${Q_ABSENT}" "Sub:${S_ROUTE}:${S_ABSENT}" "Fn:${F_ROUTE}:${F_ABSENT}" "User:${U_ROUTE}:${U_ABSENT}"; do
   IFS=: read -r lid route absent <<<"${row}"
   [ "${route}" = "sdk" ] || { echo "[verify] FAIL: ${lid} is not on the SDK route (${route})"; exit 1; }
   [ "${absent}" = "absent" ] || { echo "[verify] FAIL: ${lid}: the snapshot already holds the key; the fixture no longer reaches #8234"; exit 1; }
@@ -160,7 +161,7 @@ expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert 
 [ "$(alarm_metric)" = '["Latency",null]' ] || { echo "FAIL: alarm query was not cleared"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
-echo "[verify] step 4: set the three properties out of band"
+echo "[verify] step 4: set the four properties out of band"
 aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
   --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}' </dev/null
 wait_rap set || { echo "[verify] FAIL: the out-of-band RedriveAllowPolicy never read back (${LIVE_RAP})"; exit 1; }
@@ -168,21 +169,22 @@ aws sns set-subscription-attributes --subscription-arn "${SUB_ARN}" --attribute-
   --attribute-value '{"cdkd":["oob"]}' --region "${REGION}" </dev/null
 aws lambda put-function-concurrency --function-name "${FN}" --reserved-concurrent-executions 1 \
   --region "${REGION}" </dev/null >/dev/null
+aws iam tag-user --user-name "${IAM_USER}" --tags Key=cdkd-oob,Value=oob </dev/null
 
-echo "[verify] step 5: cdkd drift reports all three (#8234)"
+echo "[verify] step 5: cdkd drift reports all four (#8234, #8283)"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "Queue (AWS::SQS::Queue)" "RedriveAllowPolicy" "Sub (AWS::SNS::Subscription)" "FilterPolicy" "Fn (AWS::Lambda::Function)" "ReservedConcurrentExecutions"; do
+for needle in "Queue (AWS::SQS::Queue)" "RedriveAllowPolicy" "Sub (AWS::SNS::Subscription)" "FilterPolicy" "Fn (AWS::Lambda::Function)" "ReservedConcurrentExecutions" "User (AWS::IAM::User)" "cdkd-oob"; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8234)"; exit 1; }
 done
 # The fix's proof, after the user-visible assertion: each capture listed the key.
-for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}"; do
+for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}" "User:${U_LISTED}"; do
   IFS=: read -r lid listed <<<"${row}"
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8234)"; exit 1; }
 done
 
-echo "[verify] step 6: cdkd drift --revert resets all three (each measured to reset on removal, #8280)"
+echo "[verify] step 6: cdkd drift --revert resets all four (each measured to reset on removal, #8280)"
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-for res in "Queue (AWS::SQS::Queue)" "Sub (AWS::SNS::Subscription)" "Fn (AWS::Lambda::Function)"; do
+for res in "Queue (AWS::SQS::Queue)" "Sub (AWS::SNS::Subscription)" "Fn (AWS::Lambda::Function)" "User (AWS::IAM::User)"; do
   grep -qF "provider.update on ${res}" "${LOG}" || { echo "[verify] FAIL: the plan did not revert ${res}"; exit 1; }
 done
 if grep -qF "NOT reverted" "${LOG}"; then
@@ -194,6 +196,8 @@ LIVE_FP="$(aws sns get-subscription-attributes --subscription-arn "${SUB_ARN}" -
 case "${LIVE_FP}" in ""|None) ;; *) echo "[verify] FAIL: FilterPolicy not reset (${LIVE_FP})"; exit 1 ;; esac
 LIVE_RC="$(aws lambda get-function-concurrency --function-name "${FN}" --region "${REGION}" --query ReservedConcurrentExecutions --output text)"
 case "${LIVE_RC}" in ""|None) ;; *) echo "[verify] FAIL: reserved concurrency not reset (${LIVE_RC})"; exit 1 ;; esac
+LIVE_UT="$(aws iam list-user-tags --user-name "${IAM_USER}" --query 'length(Tags)' --output text)"
+[ "${LIVE_UT}" = 0 ] || { echo "[verify] FAIL: the out-of-band user tag was not removed (${LIVE_UT} tag(s) left)"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
 echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
@@ -211,6 +215,7 @@ assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --queue-url
 assert_gone "topic ${TOPIC_ARN} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "function ${FN} leaked" aws lambda get-function --function-name "${FN}" --region "${REGION}"
 assert_gone "role ${ROLE} leaked" aws iam get-role --role-name "${ROLE}"
+assert_gone "user ${IAM_USER} leaked" aws iam get-user --user-name "${IAM_USER}"
 [ "$(alarm_stats)" = null ] || { echo "FAIL: alarm survived destroy"; exit 1; }
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
   echo "[verify] FAIL: state.json survived the destroy"
