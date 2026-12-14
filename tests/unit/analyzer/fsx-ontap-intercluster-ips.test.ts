@@ -32,6 +32,11 @@ it.each([
   { pairs: 'lookup', maintenance: 'lookup', scale: true, promoted: true },
   { pairs: 'lookup', maintenance: true, scale: 'force', promoted: true },
   { pairs: 'lookup', maintenance: 'force', scale: false, promoted: false },
+  { pairs: 'parameter', maintenance: 'lookup', scale: false, promoted: false },
+  { pairs: 'parameter', maintenance: 'lookup', scale: true, promoted: true },
+  { pairs: 'parameter', maintenance: 'password', scale: false, promoted: false },
+  { pairs: 'selected', maintenance: true, scale: true, promoted: true },
+  { pairs: 'unselected', maintenance: true, scale: true, promoted: false },
 ])('rechecks ONTAP readers (pairs $pairs, maintenance $maintenance, scale $scale)', async ({ pairs, maintenance, scale, promoted }) => {
   const type = 'AWS::FSx::FileSystem';
   const attr = 'OntapInterclusterIpAddresses';
@@ -43,11 +48,21 @@ it.each([
       ? { Type: 'String', Value: updated && scale ? '2' : '1', Description: updated ? 'new' : 'old' }
       : { ServiceToken: 'example', Seed: updated && scale === true ? 'b' : 'a' };
   const forced = new Set(scale === 'force' ? ['Count'] : maintenance === 'force' ? ['Window'] : []);
+  const conditions = { UseCount: pairs === 'selected' };
+  const countRead = { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] };
+  function pairInput() {
+    if (pairs === 'parameter') return { Ref: 'PairCount' };
+    if (pairs === 'selected' || pairs === 'unselected') return { 'Fn::If': ['UseCount', countRead, 1] };
+    return typeof pairs === 'string' ? countRead : pairs;
+  }
   const filesystem = (HAPairs: unknown, WeeklyMaintenanceStartTime: unknown) => ({
     FileSystemType: 'ONTAP',
     StorageCapacity: 2048,
     SubnetIds: ['subnet-test'],
-    OntapConfiguration: { DeploymentType: 'SINGLE_AZ_2', HAPairs, WeeklyMaintenanceStartTime },
+    OntapConfiguration: {
+      DeploymentType: 'SINGLE_AZ_2', HAPairs, WeeklyMaintenanceStartTime,
+      ...(maintenance === 'password' && { FsxAdminPassword: typeof HAPairs === 'number' ? '***' : { Ref: 'Password' } }),
+    },
   });
   const state: StackState = {
     version: 1,
@@ -83,6 +98,7 @@ it.each([
   const changes = await new DiffCalculator().calculateDiff(
     state,
     {
+      Parameters: { PairCount: { Type: 'Number' }, Password: { Type: 'String', NoEcho: true } },
       Resources: {
         // Put the reader first. Its verdict cannot depend on traversal order.
         Ips: {
@@ -92,8 +108,10 @@ it.each([
         Fs: {
           Type: type,
           Properties: filesystem(
-            typeof pairs === 'string' ? { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] } : pairs,
-            typeof maintenance === 'string' ? { 'Fn::GetAtt': ['Window', 'Time'] } : maintenance ? '2:02:00' : '1:01:00'
+            pairInput(),
+            maintenance === 'force' || maintenance === 'lookup'
+              ? { 'Fn::GetAtt': ['Window', 'Time'] }
+              : maintenance === true ? '2:02:00' : '1:01:00'
           ),
         },
         Window: {
@@ -109,15 +127,20 @@ it.each([
     async (value) =>
       JSON.parse(JSON.stringify(value, (_, v) => {
         if (v?.['Fn::Join']) return reader.Value;
+        if (v?.Ref === 'Password') return '***';
+        if (v?.['Fn::If']) return 1;
+        if (v?.Ref === 'PairCount') return scale ? 2 : 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Count') return 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Window') return '1:01:00';
         return v;
       })),
     undefined,
     undefined,
+    maintenance === 'password' ? new Set(['Password']) : undefined,
     undefined,
-    undefined,
-    forced
+    forced,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    { conditions }
   );
   expect(changes.get('Fs')?.changeType).toBe('UPDATE');
   expect(changes.get('Fs')?.propertyChanges?.some((p) => p.requiresReplacement)).toBe(false);
@@ -131,7 +154,7 @@ it.each([
         Out: { Value: { 'Fn::Join': [',', { 'Fn::GetAtt': ['Fs', attr] }] }, Export: { Name: 'Addresses' } },
       },
     },
-    conditions: {},
+    conditions,
     changes,
     currentState: { outputs: { Out: reader.Value, Addresses: reader.Value }, exportNames: ['Addresses'] },
     resolve: async () => reader.Value,

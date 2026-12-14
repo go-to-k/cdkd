@@ -201,7 +201,8 @@ export class DiffCalculator {
     syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
     freshParameters?: ReadonlySet<string>,
     recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
-    replaces?: (logicalId: string) => boolean
+    replaces?: (logicalId: string) => boolean,
+    conditions?: Readonly<Record<string, boolean>>
   ): boolean {
     return promoteInPlaceAttributeDependents.call(
       this,
@@ -211,7 +212,8 @@ export class DiffCalculator {
       syntheticCreateOnlyPaths,
       freshParameters,
       recordedAttributesOf,
-      replaces
+      replaces,
+      conditions
     );
   }
 

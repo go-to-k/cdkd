@@ -155,6 +155,7 @@ export async function findAffectedExports({
       output,
       currentState.outputs[exportName],
       changes,
+      conditions,
       resolve,
       replaces,
       legacyMaskedReads,
@@ -178,6 +179,7 @@ async function valueMayChange(
   output: TemplateOutput,
   publishedValue: unknown,
   changes: ReadonlyMap<string, ResourceChange>,
+  conditions: Readonly<Record<string, boolean>>,
   resolve: (value: unknown) => Promise<unknown>,
   replaces: (logicalId: string) => boolean,
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
@@ -219,6 +221,7 @@ async function valueMayChange(
       reads,
       changes,
       replaces,
+      conditions,
       resources?.[logicalId]?.attributes
     );
     if (verdict === 'changed') return 'changed';
@@ -381,6 +384,7 @@ function inPlaceUpdateMayMove(
   reads: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>,
   replaces: (logicalId: string) => boolean,
+  conditions: Readonly<Record<string, boolean>>,
   // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
@@ -416,7 +420,7 @@ function inPlaceUpdateMayMove(
         type,
         attr,
         changed,
-        (prop) => recordedAndDesiredOf(change, prop, changes, replaces),
+        (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
         recordedAttributes
       )
     ) {

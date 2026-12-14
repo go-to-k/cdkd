@@ -1,4 +1,5 @@
 import { subTarget } from '../../utils/sub-target.js';
+import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
@@ -83,7 +84,8 @@ export function promoteInPlaceAttributeDependents(
   syntheticCreateOnlyPaths: ReadonlyMap<string, SyntheticCreateOnly>,
   freshParameters?: ReadonlySet<string>,
   recordedAttributesOf?: (logicalId: string) => Readonly<Record<string, unknown>> | undefined,
-  replaces?: (logicalId: string) => boolean
+  replaces?: (logicalId: string) => boolean,
+  conditions?: Readonly<Record<string, boolean>>
 ): boolean {
   // Per upstream UPDATE: the set of top-level property names that changed.
   const changedPropsByUpstream = new Map<string, Set<string>>();
@@ -138,7 +140,8 @@ export function promoteInPlaceAttributeDependents(
             inPlaceUpdateTypeByUpstream.get(upstreamId),
             attrs,
             changedPropsByUpstream.get(upstreamId),
-            (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces),
+            (prop) =>
+              recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
             () => recordedAttributesOf?.(upstreamId)
           )
         ) {
@@ -302,7 +305,8 @@ export function recordedAndDesiredOf(
   change: ResourceChange | undefined,
   prop: string,
   changes: ReadonlyMap<string, ResourceChange>,
-  replaces?: (logicalId: string) => boolean
+  replaces?: (logicalId: string) => boolean,
+  conditions?: Readonly<Record<string, boolean>>
 ): { oldValue: unknown; newValue: unknown } | undefined {
   const pc = change?.propertyChanges?.find((c) => c.path === prop);
   if (!pc) return undefined;
@@ -310,7 +314,8 @@ export function recordedAndDesiredOf(
   // against the old pair count. Check the template before narrowing the move,
   // independently of which reader the promotion pass visits first.
   if (change?.resourceType === 'AWS::FSx::FileSystem' && prop === 'OntapConfiguration') {
-    const raw = change.desiredProperties?.[prop];
+    const template = change.desiredProperties?.[prop];
+    const raw = conditions ? takenFnIfArms(template, conditions) : template;
     // A reference in another member (for example a maintenance window)
     // cannot move the addresses. A whole-object intrinsic can.
     const hasCount = raw !== null && typeof raw === 'object' && 'HAPairs' in raw;
@@ -336,12 +341,10 @@ export function recordedAndDesiredOf(
     }
     // A synthetic edit has no difference of its own. Its newValue is the
     // unresolved bag, even when only the maintenance window was promoted.
-    // Keep unknown parameter reads conservative (they have no resource row).
-    if (
-      (pc.inPlacePropagated || pc.replacementPropagated) &&
-      hasCount &&
-      [...refs.keys()].every((id) => changes.has(id))
-    ) {
+    // Ordinary parameter changes already appear in the resolved diff.
+    // An unreadable count stays speculative in ontapHaPairsChange. A masked
+    // sibling (e.g. the admin password) says nothing about the count.
+    if ((pc.inPlacePropagated || pc.replacementPropagated) && hasCount) {
       return { oldValue: pc.oldValue, newValue: pc.oldValue };
     }
   }
