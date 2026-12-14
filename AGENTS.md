@@ -43,13 +43,12 @@ is no `package.json` `scripts` block. Setup and the full task list:
 
 ## Design principles
 
-**Performance is cdkd's defining value**: never slow an ordinary deploy, and
-add no AWS or S3 call a deploy does not need. Then **CloudFormation parity**:
-do what the AWS CDK CLI / CloudFormation does. On a separate axis, never
-ranked below these: no regression, no new plaintext secret or exposure, an
-error names the cause and the next step, and a schema bump migrates users' S3
-state automatically (nothing puts it back). When two conflict, record at the
-site which gave way and why.
+**Performance defines cdkd**. Never slow an ordinary deploy or add unnecessary
+AWS or S3 calls. Next, match the AWS CDK CLI and
+[CloudFormation](docs/cloudformation-compatibility.md). Neither goal justifies
+regressions, new plaintext secrets or exposure. Errors name the cause and
+next step. Schema bumps migrate S3 state automatically (nothing puts it
+back). Record which goal gave way and why at the point of conflict.
 
 **Any fix, skill or not, asks if its cause is a class**; a recurrence or a
 review's sibling proves one (work-issues `implement.md` §5-b).
