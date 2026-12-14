@@ -11,7 +11,11 @@ import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
 import { maskSecretsInText } from '../../../deployment/secret-redaction.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { acceptRefusalReason } from './redaction.js';
-import { findRevertPreservedTagKeys, findRevertUnbaselinedAwsKeys } from './revert-merge.js';
+import {
+  findRevertPreservedTagKeys,
+  findRevertUnbaselinedAwsKeys,
+  isTagListKey,
+} from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
@@ -469,11 +473,15 @@ export function printRevertPlan(
       // Not gated on the observed-capture baseline — the diff semantic
       // applies on both baselines.
       if (stateResource) {
-        const preserved = findRevertPreservedTagKeys(
-          o.changes,
-          stateResource.observedProperties ?? stateResource.properties ?? {},
-          o.awsProperties
-        );
+        // go-to-k/cdkd#8280: a tag list unset at capture and reset by value
+        // keeps its AWS-service tags too; to the finder its baseline is empty.
+        const tagBaseline: Record<string, unknown> = {
+          ...(stateResource.observedProperties ?? stateResource.properties ?? {}),
+        };
+        for (const key of Object.keys(unsetKeys?.get(o)?.resetByValue ?? {})) {
+          if (isTagListKey(key) && !Object.hasOwn(tagBaseline, key)) tagBaseline[key] = [];
+        }
+        const preserved = findRevertPreservedTagKeys(o.changes, tagBaseline, o.awsProperties);
         // Issue #1914 (minor): these lists are masked with `o.secrets`, which
         // cannot answer for a reference cdkd never resolved — so a
         // secret-carrying key would print unmasked, exactly the case the

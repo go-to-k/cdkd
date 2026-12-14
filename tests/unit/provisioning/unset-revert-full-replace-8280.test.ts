@@ -25,26 +25,30 @@ const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
 const require = createRequire(import.meta.url);
 
-/** How each measured SDK row's update writes the key. */
+/** How each measured SDK row's update writes the key, by `type.key`. */
 type Shape =
   | { kind: 'partial'; why: string }
   | { kind: 'full-replace'; pkg: string; input: string; identity: readonly string[] };
 
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
-  'AWS::SQS::Queue': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
-  'AWS::SNS::Subscription': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
-  'AWS::Lambda::Function': { kind: 'partial', why: 'DeleteFunctionConcurrency' },
-  'AWS::ECR::Repository': { kind: 'partial', why: 'DeleteLifecyclePolicy' },
-  'AWS::EC2::SecurityGroup': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
-  'AWS::ApiGateway::RestApi': { kind: 'partial', why: 'UpdateRestApi patch operations' },
-  'AWS::S3::Bucket': { kind: 'partial', why: 'irreversible: nothing is sent' },
-  'AWS::CloudWatch::Alarm': {
+  'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
+  'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
+  'AWS::Lambda::Function.ReservedConcurrentExecutions': { kind: 'partial', why: 'DeleteFunctionConcurrency' },
+  'AWS::ECR::Repository.LifecyclePolicy': { kind: 'partial', why: 'DeleteLifecyclePolicy' },
+  'AWS::EC2::SecurityGroup.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
+  'AWS::ApiGateway::RestApi.Description': { kind: 'partial', why: 'UpdateRestApi patch operations' },
+  'AWS::ApiGateway::RestApi.MinimumCompressionSize': {
+    kind: 'partial',
+    why: 'UpdateRestApi patch operations',
+  },
+  'AWS::S3::Bucket.VersioningConfiguration': { kind: 'partial', why: 'irreversible: nothing is sent' },
+  'AWS::CloudWatch::Alarm.DatapointsToAlarm': {
     kind: 'full-replace',
     pkg: '@aws-sdk/client-cloudwatch',
     input: 'PutMetricAlarmInput',
     identity: ['AlarmName'],
   },
-  'AWS::Events::Rule': {
+  'AWS::Events::Rule.Description': {
     kind: 'full-replace',
     pkg: '@aws-sdk/client-eventbridge',
     input: 'PutRuleRequest',
@@ -66,18 +70,20 @@ function inputMembers(pkg: string, input: string): string[] {
 }
 
 describe('reset rows never reset a setting the read does not return (#8280)', () => {
-  const rows = [...UNSET_REVERT_VERDICTS.sdk]
-    .filter(([, keys]) => Object.values(keys).some((v) => v.verdict !== 'irreversible'))
-    .map(([type]) => type);
+  const pairs = [...UNSET_REVERT_VERDICTS.sdk].flatMap(([type, keys]) =>
+    Object.keys(keys).map((key) => `${type}.${key}`)
+  );
 
-  it('every measured SDK reset row names its update shape', () => {
-    expect(rows.filter((type) => UPDATE_SHAPE[type] === undefined)).toEqual([]);
+  it('every measured SDK row names its update shape, per key', () => {
+    expect(pairs.filter((pair) => UPDATE_SHAPE[pair] === undefined)).toEqual([]);
+    expect(Object.keys(UPDATE_SHAPE).filter((pair) => !pairs.includes(pair))).toEqual([]);
   });
 
   it.each(Object.entries(UPDATE_SHAPE).filter(([, s]) => s.kind === 'full-replace'))(
     '%s: every input member is read back',
-    (type, shape) => {
+    (pair, shape) => {
       if (shape.kind !== 'full-replace') return;
+      const type = pair.slice(0, pair.lastIndexOf('.'));
       const provider = registry.getProvider(type);
       const read = new Set([
         ...(provider.getDriftReadbackKeys?.(type) ?? []),

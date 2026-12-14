@@ -45,7 +45,7 @@ import {
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { isCfnTagList, isServiceManagedTagKey } from './revert-merge.js';
+import { isCfnTagList, isServiceManagedTagKey, isTagListKey } from './revert-merge.js';
 
 /** The unset-at-capture keys of one drifted outcome, by what a revert can do with each. */
 export interface UnsetKeyRevert {
@@ -119,7 +119,7 @@ export function unsetKeyRevertSplit(
   // (docs/cli-drift-accept-revert.md): sent as just those entries instead.
   for (const key of [...measuredReset]) {
     const live = awsProperties[key];
-    if (!isCfnTagList(live)) continue;
+    if (!isTagListKey(key) || !isCfnTagList(live)) continue;
     const kept = live.filter(
       (tag) => typeof tag['Key'] === 'string' && isServiceManagedTagKey(tag['Key'])
     );

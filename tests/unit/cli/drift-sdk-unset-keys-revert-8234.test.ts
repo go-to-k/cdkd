@@ -318,10 +318,26 @@ describe('cdkd drift on the SDK route (go-to-k/cdkd#8234)', () => {
         { Key: 'AmazonECSManaged', Value: '' },
       ],
     });
+    await runDrift(['--revert', '--dry-run']);
+    expect(stdout).toContain('KEEPS 1 AWS-authored tag');
+    expect(stdout).toContain('Tags.AmazonECSManaged');
     await runDrift(['--revert', '--yes']);
     expect(provider.update).toHaveBeenCalledTimes(1);
     const [, , , sent] = provider.update.mock.calls[0]!;
     expect(sent).toHaveProperty('Tags', [{ Key: 'AmazonECSManaged', Value: '' }]);
+  });
+
+  it('sends a tag list with no AWS-service tag absent (#8280)', async () => {
+    const SG = 'AWS::EC2::SecurityGroup';
+    mockGetState.mockResolvedValue(stack(SG, { GroupDescription: 'd' }, ['Tags']));
+    provider.getDriftReadbackKeys.mockReturnValue(['Tags']);
+    provider.readCurrentState.mockResolvedValue({
+      GroupDescription: 'd',
+      Tags: [{ Key: 'team', Value: 'oob' }],
+    });
+    await runDrift(['--revert', '--yes']);
+    const [, , , sent] = provider.update.mock.calls[0]!;
+    expect(sent).not.toHaveProperty('Tags');
   });
 
   it('plans and sends only the recorded route target after a switch of kind (#8266)', async () => {
