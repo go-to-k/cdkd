@@ -8875,6 +8875,7 @@
         "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
+        "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "held-key-rename",
         "iam-access-key",
@@ -8905,6 +8906,10 @@
         ],
         "diff-prefix-migration": [
           "l2",
+          "literal"
+        ],
+        "drift-sdk-unset-keys": [
+          "l1",
           "literal"
         ],
         "drift-verbatim-readback": [

@@ -196,13 +196,13 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
         'AWS::EC2::NetworkAclEntry',
         'AWS::EC2::NetworkAcl',
         'entries',
-        'the network ACL read emits VpcId only; Cloud Control: the NetworkAcl schema holds Id, Tags and VpcId only',
+        'the network ACL read emits VpcId and Tags only; Cloud Control: the NetworkAcl schema holds Id, Tags and VpcId only',
       ],
       [
         'AWS::EC2::Route',
         'AWS::EC2::RouteTable',
         'routes',
-        'the route table read emits VpcId only; Cloud Control: the RouteTable schema holds RouteTableId, Tags and VpcId only',
+        'the route table read emits VpcId and Tags only; Cloud Control: the RouteTable schema holds RouteTableId, Tags and VpcId only',
       ],
       [
         'AWS::EC2::SubnetRouteTableAssociation / SubnetNetworkAclAssociation',

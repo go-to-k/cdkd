@@ -1,12 +1,8 @@
 import type { EC2Provider } from '../ec2-provider.js';
 
 /** Top-level keys each EC2 type's `readCurrentState` reports whenever AWS has them set. */
-// `Tags` is left out of every type read through `readbackEc2Tags`: a capture
-// after cdkd's own write omits them when the template declares none, whatever
-// AWS holds, so an absence there proves nothing (go-to-k/cdkd#8234).
-
 const READBACK_KEYS: Record<string, readonly string[]> = {
-  'AWS::EC2::EIP': ['Domain', 'NetworkBorderGroup', 'PublicIpv4Pool'],
+  'AWS::EC2::EIP': ['Domain', 'NetworkBorderGroup', 'PublicIpv4Pool', 'Tags'],
   'AWS::EC2::Instance': [
     'Affinity',
     'AvailabilityZone',
@@ -36,11 +32,11 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
     'Tags',
     'Tenancy',
   ],
-  'AWS::EC2::InternetGateway': [],
+  'AWS::EC2::InternetGateway': ['Tags'],
   // AllocationId / PrivateIpAddress are template-gated for a regional gateway; the
   // Secondary* keys and AvailabilityZoneAddresses are shaped from the template.
-  'AWS::EC2::NatGateway': ['AvailabilityMode', 'ConnectivityType', 'SubnetId', 'VpcId'],
-  'AWS::EC2::NetworkAcl': ['VpcId'],
+  'AWS::EC2::NatGateway': ['AvailabilityMode', 'ConnectivityType', 'SubnetId', 'Tags', 'VpcId'],
+  'AWS::EC2::NetworkAcl': ['Tags', 'VpcId'],
   'AWS::EC2::NetworkAclEntry': [
     'CidrBlock',
     'Egress',
@@ -70,7 +66,7 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
     'VpcEndpointId',
     'VpcPeeringConnectionId',
   ],
-  'AWS::EC2::RouteTable': ['VpcId'],
+  'AWS::EC2::RouteTable': ['Tags', 'VpcId'],
   'AWS::EC2::SecurityGroup': [
     'GroupDescription',
     'GroupName',
@@ -100,6 +96,7 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
     'Ipv6Native',
     'MapPublicIpOnLaunch',
     'PrivateDnsNameOptionsOnLaunch',
+    'Tags',
     'VpcId',
   ],
   'AWS::EC2::SubnetNetworkAclAssociation': ['NetworkAclId', 'SubnetId'],
@@ -109,6 +106,7 @@ const READBACK_KEYS: Record<string, readonly string[]> = {
     'EnableDnsHostnames',
     'EnableDnsSupport',
     'InstanceTenancy',
+    'Tags',
     'VpcEncryptionControl',
   ],
   'AWS::EC2::VPCGatewayAttachment': ['InternetGatewayId', 'VpcId', 'VpnGatewayId'],

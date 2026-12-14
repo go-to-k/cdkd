@@ -332,7 +332,7 @@ export function readbackVpcEndpoint(
   if (endpoint.ResourceConfigurationArn) {
     result['ResourceConfigurationArn'] = endpoint.ResourceConfigurationArn;
   }
-  const tags = readbackEc2Tags(endpoint.Tags, properties, false);
+  const tags = readbackEc2Tags(endpoint.Tags, properties, undefined);
   if (tags !== undefined) result['Tags'] = tags;
   return result;
 }

@@ -27,6 +27,7 @@ import {
   isNamedError,
   redactedEc2FailureText,
 } from './common.js';
+import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 /**
@@ -146,6 +147,22 @@ export async function applyTags(
 }
 
 /**
+ * The EC2 types whose post-write capture records `Tags` through
+ * `ownWriteTagCapture` and so takes the removal notes `applyTagDiff` leaves
+ * (go-to-k/cdkd#8283). An Instance's tags are read as they are.
+ */
+export const OWN_WRITE_TAG_TYPES: ReadonlySet<string> = new Set([
+  'AWS::EC2::VPC',
+  'AWS::EC2::Subnet',
+  'AWS::EC2::InternetGateway',
+  'AWS::EC2::NatGateway',
+  'AWS::EC2::RouteTable',
+  'AWS::EC2::NetworkAcl',
+  'AWS::EC2::EIP',
+  'AWS::EC2::SecurityGroup',
+]);
+
+/**
  * Apply a diff between old and new CFn-shape Tags arrays via EC2's
  * `CreateTags` / `DeleteTags` APIs. Used by `update*` paths so that
  * tag removals reach AWS too. EC2 keys both APIs by a list of resource
@@ -161,6 +178,12 @@ export async function applyTagDiff(
   newTagsRaw: unknown,
   mask: MaskerFn
 ): Promise<void> {
+  // A note left by an earlier update that threw before its capture must not
+  // reach this one's (`own-write-removals.ts` lifecycle). A security group
+  // clears its notes at its update's start, rule removals included.
+  if (OWN_WRITE_TAG_TYPES.has(resourceType) && resourceType !== 'AWS::EC2::SecurityGroup') {
+    clearOwnWriteRemovals(resourceType, resourceId);
+  }
   const plan = planTagDiff(oldTagsRaw, newTagsRaw);
   const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
   if (tagWarning !== undefined) {
@@ -178,6 +201,13 @@ export async function applyTagDiff(
         })
       );
       this.logger.debug(`Removed ${tagsToRemove.length} tag(s) from ${resourceId}`);
+      // go-to-k/cdkd#8283: the post-write capture leaves these out of the
+      // baseline even when a lagging read still shows them.
+      if (OWN_WRITE_TAG_TYPES.has(resourceType)) {
+        for (const { Key } of tagsToRemove) {
+          recordOwnWriteRemoval(resourceType, resourceId, 'Tags', Key);
+        }
+      }
     } catch (error) {
       const tagHead = `Failed to remove tags from ${resourceId}: `;
       this.logger.warn(`${tagHead}${this.warnFailureText(tagHead, error, mask)}`);

@@ -56,6 +56,11 @@ export type UnsetRevertRoute = 'cc-api' | 'sdk';
 
 const M = { measuredOn: '2026-12-14', evidence: '#8280' } as const;
 const BY_OPERATION: UnsetRevertVerdict = { ...M, verdict: 'reset-by-operation' };
+const BY_OPERATION_8283: UnsetRevertVerdict = {
+  measuredOn: '2026-12-14',
+  evidence: '#8283',
+  verdict: 'reset-by-operation',
+};
 const BY_EMPTY_STRING: UnsetRevertVerdict = { ...M, verdict: 'reset-by-value', value: '' };
 /** Measured on both routes: removal leaves the bucket `Suspended`. */
 const S3_VERSIONING: UnsetRevertVerdict = {
@@ -85,6 +90,16 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     // The rule reads back `Description: ""`, an unset spelling.
     ['AWS::Events::Rule', { Description: BY_OPERATION }],
     ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
+    // go-to-k/cdkd#8283: tag lists written by a tag diff (`UntagUser`,
+    // `DeleteTags`) the post-write capture no longer drops.
+    ['AWS::IAM::User', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::VPC', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::Subnet', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::InternetGateway', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::NatGateway', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::RouteTable', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::NetworkAcl', { Tags: BY_OPERATION_8283 }],
+    ['AWS::EC2::EIP', { Tags: BY_OPERATION_8283 }],
     // A removed scalar is left as it is (CloudFormation parity); patched to
     // "" API Gateway clears it.
     [

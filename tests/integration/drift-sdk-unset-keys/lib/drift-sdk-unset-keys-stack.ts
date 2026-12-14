@@ -14,6 +14,8 @@ import type { Construct } from 'constructs';
  * - `Queue` (`AWS::SQS::Queue`): `RedriveAllowPolicy`.
  * - `Sub` (`AWS::SNS::Subscription`, SQS protocol): `FilterPolicy`.
  * - `Fn` (`AWS::Lambda::Function`): `ReservedConcurrentExecutions`.
+ * - `User` (`AWS::IAM::User`, go-to-k/cdkd#8283): `Tags`, which the capture
+ *   right after cdkd's own write used to drop when the template declared none.
  */
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -43,6 +45,10 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
         ],
       },
     });
+    // `verify.sh` sets CDKD_INTEG_USER_PATH for a deploy that writes the user
+    // while it holds an out-of-band tag (the capture must keep it, #8283).
+    const userPath = process.env['CDKD_INTEG_USER_PATH'];
+    new iam.CfnUser(this, 'User', userPath ? { path: userPath } : {});
     new lambda.CfnFunction(this, 'Fn', {
       runtime: 'nodejs20.x',
       handler: 'index.handler',

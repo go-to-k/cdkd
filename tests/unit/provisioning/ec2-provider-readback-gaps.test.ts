@@ -36,6 +36,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { recordOwnWriteRemoval } from '../../../src/provisioning/own-write-removals.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import type { ReadCurrentStateContext } from '../../../src/types/resource.js';
 
@@ -150,10 +151,15 @@ describe('EC2 drift readback gaps (go-to-k/cdkd#6754)', () => {
           expect((await read(TAGS, { Tags: declared }, false))['Tags']).toEqual(CFN_TAGS);
         });
 
-        it('records no Tags on that capture when the template declares none (the removal lags)', async () => {
+        it('leaves out a tag this write removed on that capture (the removal lags)', async () => {
+          recordOwnWriteRemoval(type, id, 'Tags', 'Name');
           expect(await read(TAGS, {}, true)).not.toHaveProperty('Tags');
           // Outside the capture an undeclared live tag is reported as is.
           expect((await read(TAGS, {}, false))['Tags']).toEqual(CFN_TAGS);
+        });
+
+        it('keeps an undeclared tag this write did not remove on that capture (#8283)', async () => {
+          expect((await read(TAGS, {}, true))['Tags']).toEqual(CFN_TAGS);
         });
 
         it('keeps the live list on that capture when it is the declared set in another order', async () => {

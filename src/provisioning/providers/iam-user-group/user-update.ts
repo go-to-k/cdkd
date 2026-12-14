@@ -350,6 +350,9 @@ export async function applyUserTagDiff(
 
   if (tagsToRemove.length > 0) {
     await this.iamClient.send(new UntagUserCommand({ UserName: userName, TagKeys: tagsToRemove }));
+    // go-to-k/cdkd#8283: the capture leaves these out of the baseline even
+    // when a lagging read still shows them (`own-write-tags.ts`).
+    for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);
     log.debug(`Removed ${tagsToRemove.length} tag(s) from IAM user ${v(userName)}`);
   }
   if (tagsToAdd.length > 0) {

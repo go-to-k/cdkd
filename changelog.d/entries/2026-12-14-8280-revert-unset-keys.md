@@ -9,7 +9,5 @@
   or AWS cannot unset it (S3 versioning, which can only be suspended; the
   refusal now says so). Every other pair keeps the refusal and is listed in a
   shrink-only baseline that a generated test holds against the whole
-  population. An IAM user's undeclared `Tags` are no longer compared on their
-  absence: a capture after cdkd's own write omits them whatever IAM holds
-  (`provisioning/unset-revert-verdicts.ts`,
+  population (`provisioning/unset-revert-verdicts.ts`,
   `scripts/unset-revert-unmeasured-baseline.txt`, #8280).

@@ -11,7 +11,6 @@ import {
   GetGroupPolicyCommand,
   ListGroupsForUserCommand,
   NoSuchEntityException,
-  type Tag,
 } from '@aws-sdk/client-iam';
 import { collectInlinePolicyNamesManagedBySiblings } from '../iam-role-provider.js';
 import {
@@ -38,6 +37,7 @@ import { readPrincipalLists } from '../../iam-policy-targets.js';
 import { takeOwnWriteRemovals } from '../../own-write-removals.js';
 import { sentUndeclaredResetFlag } from './login-profile-restore.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
+import { ownWriteTagCapture } from '../../own-write-tags.js';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 
 /**
@@ -335,7 +335,11 @@ export async function readUserCurrentState(
   // boundary surfaces as drift (top-level walk is state-keys-only).
   result['PermissionsBoundary'] = user.PermissionsBoundary?.PermissionsBoundaryArn ?? '';
   const ownWrite = context?.afterOwnWrite === true;
-  const tags = readbackUserTags(user.Tags, properties, ownWrite);
+  const tags = ownWriteTagCapture(
+    normalizeAwsTagsToCfn(user.Tags),
+    properties?.['Tags'],
+    ownWrite ? { removedKeys: removed?.get('Tags') ?? new Set() } : undefined
+  );
   if (tags !== undefined) result['Tags'] = tags;
   if (properties?.['LoginProfile'] != null) {
     const profile = await readLoginProfile.call(
@@ -399,43 +403,6 @@ export async function readUserCurrentState(
     );
   }
   return result;
-}
-
-/**
- * The user's `Tags`, from the `GetUser` response (go-to-k/cdkd#6755): the
- * reserved `aws:` tags dropped, and the key omitted when none is left, so a
- * template declaring none is not compared against `[]`. On the capture right
- * after cdkd's own write (`afterOwnWrite`) a read whose tags differ from the
- * declared list keeps the declared one: IAM reads lag its writes, and a lagging
- * read frozen into the baseline would report every later read as drift.
- */
-function readbackUserTags(
-  awsTags: readonly Tag[] | undefined,
-  properties: Record<string, unknown> | undefined,
-  afterOwnWrite: boolean
-): unknown[] | undefined {
-  const tags = normalizeAwsTagsToCfn(awsTags);
-  const declared = properties?.['Tags'];
-  // A template declaring no tags had its last ones removed by this write, so
-  // a read still showing them is the lag too: no baseline key, not the old tags.
-  if (afterOwnWrite && properties !== undefined && declared == null) return undefined;
-  const bag =
-    afterOwnWrite && Array.isArray(declared) && !sameTagSet(tags, declared) ? declared : tags;
-  return bag.length > 0 ? bag : undefined;
-}
-
-/** Whether two tag lists hold the same `Key` / `Value` pairs, in any order. */
-function sameTagSet(a: readonly unknown[], b: readonly unknown[]): boolean {
-  const pairs = (list: readonly unknown[]): string =>
-    JSON.stringify(
-      list
-        .map((entry) => {
-          const tag = (entry ?? {}) as Record<string, unknown>;
-          return JSON.stringify([tag['Key'], tag['Value'] ?? '']);
-        })
-        .sort()
-    );
-  return pairs(a) === pairs(b);
 }
 
 /**
@@ -565,10 +532,6 @@ async function readUndeclaredLoginProfile(
   }
 }
 
-// `Tags` is left out (go-to-k/cdkd#8280 review): a capture after cdkd's own
-// write omits them when the template declares none (`readbackUserTags`),
-// whatever IAM holds, so an absence there proves nothing, and a revert would
-// delete tags it never saw.
 const USER_READBACK_KEYS = [
   'Groups',
   'LoginProfile',
@@ -576,6 +539,7 @@ const USER_READBACK_KEYS = [
   'Path',
   'PermissionsBoundary',
   'Policies',
+  'Tags',
   'UserName',
 ] as const;
 const GROUP_READBACK_KEYS = ['GroupName', 'ManagedPolicyArns', 'Path', 'Policies'] as const;

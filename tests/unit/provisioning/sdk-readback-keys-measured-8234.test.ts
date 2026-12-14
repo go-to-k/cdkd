@@ -26,6 +26,15 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ApiGateway::RestApi', 'Description'],
   ['AWS::ApiGateway::RestApi', 'MinimumCompressionSize'],
   ['AWS::EC2::SecurityGroup', 'Tags'],
+  // go-to-k/cdkd#8283: the own-write capture no longer drops undeclared tags.
+  ['AWS::IAM::User', 'Tags'],
+  ['AWS::EC2::VPC', 'Tags'],
+  ['AWS::EC2::Subnet', 'Tags'],
+  ['AWS::EC2::InternetGateway', 'Tags'],
+  ['AWS::EC2::NatGateway', 'Tags'],
+  ['AWS::EC2::RouteTable', 'Tags'],
+  ['AWS::EC2::NetworkAcl', 'Tags'],
+  ['AWS::EC2::EIP', 'Tags'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {
@@ -50,11 +59,7 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::Lambda::Function', 'RuntimeManagementConfig'],
   ['AWS::Lambda::EventSourceMapping', 'FilterCriteria'],
   ['AWS::DynamoDB::Table', 'PointInTimeRecoverySpecification'],
-  ['AWS::EC2::VPC', 'Tags'],
-  ['AWS::EC2::Subnet', 'Tags'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
-  // An own-write capture omits undeclared tags whatever IAM holds (#8280).
-  ['AWS::IAM::User', 'Tags'],
 ];
 
 describe('keys read only sometimes are never declared (#8234)', () => {
