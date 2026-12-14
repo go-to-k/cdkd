@@ -235,21 +235,109 @@ describe('cdkd drift on the SDK route (go-to-k/cdkd#8234)', () => {
     expect(exitSpy).not.toHaveBeenCalledWith(1);
   });
 
-  it('--revert refuses the resource when the provider does not reset the key on removal', async () => {
+  it('--revert refuses the resource for an unmeasured key the provider does not reset', async () => {
+    // `ReplayPolicy` has no measured verdict (go-to-k/cdkd#8280): refused.
+    mockGetState.mockResolvedValue(
+      stack(SUB, { Protocol: 'sqs', Endpoint: 'arn:q', TopicArn: 'arn:t' }, ['ReplayPolicy'])
+    );
+    provider.getDriftReadbackKeys.mockReturnValue(['ReplayPolicy']);
+    provider.readCurrentState.mockResolvedValue({
+      Protocol: 'sqs',
+      Endpoint: 'arn:q',
+      TopicArn: 'arn:t',
+      ReplayPolicy: { PointType: 'Timestamp' },
+    });
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
-    expect(stdout).toContain(`  ⊘ R (${SUB}): NOT reverted — ${REFUSAL}`);
+    expect(stdout).toContain(
+      `  ⊘ R (${SUB}): NOT reverted — ReplayPolicy was not set when cdkd recorded this resource`
+    );
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
-  it('--revert sends the key ABSENT when the provider resets it on removal', async () => {
-    provider.getDriftAbsentMeansDefaultKeys.mockReturnValue(['FilterPolicy']);
+  it('--revert sends a key measured to reset by VALUE at that value (REST API Description, #8280)', async () => {
+    const API = 'AWS::ApiGateway::RestApi';
+    mockGetState.mockResolvedValue(
+      stack(API, { Name: 'api' }, ['Description', 'MinimumCompressionSize'])
+    );
+    provider.getDriftReadbackKeys.mockReturnValue(['Description', 'MinimumCompressionSize']);
+    provider.readCurrentState.mockResolvedValue({
+      Name: 'api',
+      Description: 'oob',
+      MinimumCompressionSize: 1024,
+    });
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).toHaveProperty('Description', '');
+    expect(sent).toHaveProperty('MinimumCompressionSize', '');
+    expect(previous).toHaveProperty('Description', 'oob');
+    expect(previous).toHaveProperty('MinimumCompressionSize', 1024);
+    expect(stdout).not.toContain('NOT reverted');
+  });
+
+  it('--revert sends a key measured to reset by operation ABSENT (FilterPolicy, #8280)', async () => {
     await runDrift(['--revert', '--yes']);
     expect(provider.update).toHaveBeenCalledTimes(1);
     const [, , , sent, previous] = provider.update.mock.calls[0]!;
     expect(sent).not.toHaveProperty('FilterPolicy');
     expect(previous).toHaveProperty('FilterPolicy');
+    expect(stdout).not.toContain(REFUSAL);
+  });
+
+  it('--revert sends an UNMEASURED key ABSENT when the provider hook resets it on removal', async () => {
+    // `ReplayPolicy` has no verdict row: only the provider's
+    // getDriftAbsentMeansDefaultKeys can license the reset here.
+    mockGetState.mockResolvedValue(
+      stack(SUB, { Protocol: 'sqs', Endpoint: 'arn:q', TopicArn: 'arn:t' }, ['ReplayPolicy'])
+    );
+    provider.getDriftReadbackKeys.mockReturnValue(['ReplayPolicy']);
+    provider.getDriftAbsentMeansDefaultKeys.mockReturnValue(['ReplayPolicy']);
+    provider.readCurrentState.mockResolvedValue({
+      Protocol: 'sqs',
+      Endpoint: 'arn:q',
+      TopicArn: 'arn:t',
+      ReplayPolicy: { PointType: 'Timestamp' },
+    });
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).not.toHaveProperty('ReplayPolicy');
+    expect(previous).toHaveProperty('ReplayPolicy');
     expect(stdout).not.toContain('NOT reverted');
+  });
+
+  it('--revert of a reset tag list keeps the AWS-service-authored tags (#8280)', async () => {
+    const SG = 'AWS::EC2::SecurityGroup';
+    mockGetState.mockResolvedValue(stack(SG, { GroupDescription: 'd' }, ['Tags']));
+    provider.getDriftReadbackKeys.mockReturnValue(['Tags']);
+    provider.readCurrentState.mockResolvedValue({
+      GroupDescription: 'd',
+      Tags: [
+        { Key: 'team', Value: 'oob' },
+        { Key: 'AmazonECSManaged', Value: '' },
+      ],
+    });
+    await runDrift(['--revert', '--dry-run']);
+    expect(stdout).toContain('KEEPS 1 AWS-authored tag');
+    expect(stdout).toContain('Tags.AmazonECSManaged');
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent] = provider.update.mock.calls[0]!;
+    expect(sent).toHaveProperty('Tags', [{ Key: 'AmazonECSManaged', Value: '' }]);
+  });
+
+  it('sends a tag list with no AWS-service tag absent (#8280)', async () => {
+    const SG = 'AWS::EC2::SecurityGroup';
+    mockGetState.mockResolvedValue(stack(SG, { GroupDescription: 'd' }, ['Tags']));
+    provider.getDriftReadbackKeys.mockReturnValue(['Tags']);
+    provider.readCurrentState.mockResolvedValue({
+      GroupDescription: 'd',
+      Tags: [{ Key: 'team', Value: 'oob' }],
+    });
+    await runDrift(['--revert', '--yes']);
+    const [, , , sent] = provider.update.mock.calls[0]!;
+    expect(sent).not.toHaveProperty('Tags');
   });
 
   it('plans and sends only the recorded route target after a switch of kind (#8266)', async () => {

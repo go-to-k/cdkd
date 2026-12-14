@@ -1,0 +1,108 @@
+/**
+ * go-to-k/cdkd#8280 review: a revert of an unset-at-capture key goes through
+ * the provider's `update()`. When that update REPLACES the resource's whole
+ * configuration (`PutMetricAlarm`, `PutRule`, `UpdateSchedule`), every member
+ * of the call's input the provider does not read back is reset by the revert,
+ * so a reset row is safe only when the read covers the whole input.
+ *
+ * Every measured SDK row of `UNSET_REVERT_VERDICTS` names how its update
+ * writes ({@link UPDATE_SHAPE}): a new row cannot land undecided. For a
+ * full-replace shape, the input members (read from the SDK's own types) must
+ * all be readback keys, `getDriftAbsentMeansDefaultKeys` keys or identity.
+ */
+import { createRequire } from 'node:module';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, it, expect } from 'vite-plus/test';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  loadProviderClasses,
+  registerAllProviders,
+} from '../../../src/provisioning/register-providers.js';
+import { UNSET_REVERT_VERDICTS } from '../../../src/provisioning/unset-revert-verdicts.js';
+
+const registry = new ProviderRegistry();
+registerAllProviders(registry, await loadProviderClasses());
+const require = createRequire(import.meta.url);
+
+/** How each measured SDK row's update writes the key, by `type.key`. */
+type Shape =
+  | { kind: 'partial'; why: string }
+  | { kind: 'full-replace'; pkg: string; input: string; identity: readonly string[] };
+
+const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
+  'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
+  'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
+  'AWS::Lambda::Function.ReservedConcurrentExecutions': { kind: 'partial', why: 'DeleteFunctionConcurrency' },
+  'AWS::ECR::Repository.LifecyclePolicy': { kind: 'partial', why: 'DeleteLifecyclePolicy' },
+  'AWS::EC2::SecurityGroup.Tags': { kind: 'partial', why: 'CreateTags / DeleteTags diff' },
+  'AWS::ApiGateway::RestApi.Description': { kind: 'partial', why: 'UpdateRestApi patch operations' },
+  'AWS::ApiGateway::RestApi.MinimumCompressionSize': {
+    kind: 'partial',
+    why: 'UpdateRestApi patch operations',
+  },
+  'AWS::S3::Bucket.VersioningConfiguration': { kind: 'partial', why: 'irreversible: nothing is sent' },
+  'AWS::CloudWatch::Alarm.DatapointsToAlarm': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-cloudwatch',
+    input: 'PutMetricAlarmInput',
+    identity: ['AlarmName'],
+  },
+  'AWS::Events::Rule.Description': {
+    kind: 'full-replace',
+    pkg: '@aws-sdk/client-eventbridge',
+    input: 'PutRuleRequest',
+    identity: ['Name'],
+  },
+};
+
+/** The member names of `input` in `pkg`'s generated type declarations. */
+function inputMembers(pkg: string, input: string): string[] {
+  const dir = join(dirname(require.resolve(`${pkg}/package.json`)), 'dist-types', 'models');
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.d.ts'))) {
+    const text = readFileSync(join(dir, file), 'utf8');
+    const start = text.indexOf(`export interface ${input} {`);
+    if (start < 0) continue;
+    const body = text.slice(start, text.indexOf('\n}', start));
+    return [...body.matchAll(/^\s+([A-Za-z]+)\??:/gm)].map((m) => m[1]!);
+  }
+  throw new Error(`${input} not found in ${pkg}`);
+}
+
+describe('reset rows never reset a setting the read does not return (#8280)', () => {
+  const pairs = [...UNSET_REVERT_VERDICTS.sdk].flatMap(([type, keys]) =>
+    Object.keys(keys).map((key) => `${type}.${key}`)
+  );
+
+  it('every measured SDK row names its update shape, per key', () => {
+    expect(pairs.filter((pair) => UPDATE_SHAPE[pair] === undefined)).toEqual([]);
+    expect(Object.keys(UPDATE_SHAPE).filter((pair) => !pairs.includes(pair))).toEqual([]);
+  });
+
+  it.each(Object.entries(UPDATE_SHAPE).filter(([, s]) => s.kind === 'full-replace'))(
+    '%s: every input member is read back',
+    (pair, shape) => {
+      if (shape.kind !== 'full-replace') return;
+      const type = pair.slice(0, pair.lastIndexOf('.'));
+      const provider = registry.getProvider(type);
+      const read = new Set([
+        ...(provider.getDriftReadbackKeys?.(type) ?? []),
+        ...(provider.getDriftAbsentMeansDefaultKeys?.(type, {}) ?? []),
+        ...shape.identity,
+      ]);
+      const members = inputMembers(shape.pkg, shape.input);
+      expect(members.length).toBeGreaterThan(5);
+      expect(members.filter((m) => !read.has(m))).toEqual([]);
+    }
+  );
+
+  it('a schedule stays unmeasured: UpdateSchedule takes ActionAfterCompletion, which the read lacks', () => {
+    const type = 'AWS::Scheduler::Schedule';
+    const read = registry.getProvider(type).getDriftReadbackKeys?.(type) ?? [];
+    expect(inputMembers('@aws-sdk/client-scheduler', 'UpdateScheduleInput')).toContain(
+      'ActionAfterCompletion'
+    );
+    expect(read).not.toContain('ActionAfterCompletion');
+    expect(UNSET_REVERT_VERDICTS.sdk.get(type)).toBeUndefined();
+  });
+});

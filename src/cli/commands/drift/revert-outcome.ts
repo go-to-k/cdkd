@@ -180,7 +180,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   if (args.unsetKeys !== undefined && args.unsetKeys.refused.length > 0) {
     tally.totalUnsupported++;
     logger.warn(
-      safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${unsetKeyRevertRefusal(args.unsetKeys.refused)}`
+      safeMsg`  ⊘ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ${unsetKeyRevertRefusal(args.unsetKeys.refused, args.unsetKeys.irreversible)}`
     );
     return;
   }
@@ -506,6 +506,15 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       desiredProperties,
       stateResource.properties ?? {}
     );
+    // go-to-k/cdkd#8280: an unset-at-capture key measured to read back unset
+    // at a value is sent at that value: the overlay writes a desired key.
+    const resetByValue = args.unsetKeys?.resetByValue ?? {};
+    if (Object.keys(resetByValue).length > 0) {
+      desiredProperties = { ...desiredProperties };
+      for (const [key, value] of Object.entries(resetByValue)) {
+        if (!Object.hasOwn(desiredProperties, key)) desiredProperties[key] = value;
+      }
+    }
     // go-to-k/cdkd#7212: the overlay's base is the AWS snapshot, so an echo
     // outside every drifted path (a scheduled action's computed `StartTime`)
     // rides in from it; it leaves the send bag as it left the baseline. Only

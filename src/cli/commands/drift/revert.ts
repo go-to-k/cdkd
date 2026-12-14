@@ -255,7 +255,13 @@ export async function runRevert(
         o.awsProperties,
         provisionedBy === 'cc-api' ? { ccRead: true } : { ccRead: false, provider }
       );
-      if (split.reset.length > 0 || split.refused.length > 0) unsetKeys.set(o, split);
+      if (
+        split.reset.length > 0 ||
+        split.refused.length > 0 ||
+        Object.keys(split.resetByValue ?? {}).length > 0
+      ) {
+        unsetKeys.set(o, split);
+      }
     }
   }
   const unsetKeyRefused = new Set(

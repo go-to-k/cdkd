@@ -145,7 +145,7 @@ done
 
 echo "[verify] step 7: revert the workgroup description and topic display name, refuse the bucket"
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-grep -qF "⊘ CcBucket (AWS::S3::Bucket): NOT reverted — VersioningConfiguration was not set when cdkd recorded this resource" "${LOG}" \
+grep -qF "⊘ CcBucket (AWS::S3::Bucket): NOT reverted — VersioningConfiguration was not set when cdkd recorded this resource and cannot be unset again: S3 cannot turn versioning off" "${LOG}" \
   || { echo "[verify] FAIL: no unset-key refusal for CcBucket"; exit 1; }
 grep -qF "provider.update on CcTopic" "${LOG}" || { echo "[verify] FAIL: the topic was not reverted"; exit 1; }
 grep -qF "provider.update on Wg" "${LOG}" || { echo "[verify] FAIL: the workgroup was not reverted"; exit 1; }
