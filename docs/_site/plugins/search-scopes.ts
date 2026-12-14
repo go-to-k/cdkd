@@ -37,7 +37,12 @@ const SCOPE_ID = /^[a-z][a-z-]*$/;
 /** Indexed without a sidebar entry, so without a scope. */
 const UNSCOPED = new Set(['index']);
 
-const slugOf = (path: string): string => path.replace(/^\/+|\/+$/g, '');
+// Ox Content emits both page paths and static directory indexes in search results.
+const slugOf = (path: string): string =>
+  path
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/index\.html$/, '')
+    .replace(/^index\.html$/, 'index');
 
 /** Page slug -> scope, from the sidebar's groups. */
 export function scopesByPage(groups: readonly ScopedGroup[]): Map<string, string> {

@@ -209,6 +209,8 @@ export default defineConfig({
       ],
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',
+      // We use void to mark deliberately ignored bindings. Removing it leaves a bare expression.
+      '@typescript-eslint/no-meaningless-void-operator': 'off',
       'no-console': 'off',
     },
   },
