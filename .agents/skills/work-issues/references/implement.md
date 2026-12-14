@@ -203,10 +203,9 @@ CFn does, never a lenient pick of its own; #5109)", any premise you
 did not measure as a hypothesis for it to measure, never as fact (#5664; one it
 refutes is corrected on the issue before the PR closes it, #8175) — an
 AWS precondition (call ORDER, a value AWS may refuse, which list or key a
-response puts an item under — #7937's arm failed live on one, #8252's on an
-`example.com` zone) too: probe it on ONE throwaway resource, or copy it from a
-fixture that already passes, before a mock or fixture arm encodes it, and SHIP the probed
-literals verbatim — a probe proves only the values it SENT (#5830), so a pattern
+response puts an item under, #7937) too: probe it on ONE throwaway resource or
+copy it from a passing fixture before a mock or fixture arm encodes it, and SHIP
+those literals verbatim — a probe proves only what it SENT (#5830), so a pattern
 ANCHORS on AWS's documented constraint or ≥2 samples, `+` where no length is
 documented (#6512); and a fixture passing `--recreate-via-cc-api` a
 `STATEFUL_TYPES` type adds `--force-stateful-recreation` (#6512), and **the REPORT
