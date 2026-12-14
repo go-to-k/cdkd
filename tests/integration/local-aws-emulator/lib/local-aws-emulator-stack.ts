@@ -149,11 +149,29 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
       description: 'Emulator Aurora PostgreSQL parameter group',
       parameters,
     });
+    const replay = process.env.CDKD_TEST_GROUP_REPLAY;
     const instanceGroup = new rds.CfnDBParameterGroup(this, 'InstanceParameterGroup', {
       family: 'postgres15',
       description: 'Emulator PostgreSQL parameter group',
-      parameters,
+      parameters: replay === 'omit' ? undefined : replay === 'fail'
+        ? { 'rds.force_ssl': '1', log_min_duration_statement: '200' }
+        : parameters,
     });
+    if (replay === 'fail') {
+      // Fail only after changing the instance group. The emulator has no
+      // such group, so the journal can replay the preceding update.
+      const missing = new rds.CfnDBInstance(this, 'MissingGroupInstance', {
+        engine: 'postgres',
+        engineVersion: '15',
+        dbInstanceClass: 'db.t4g.micro',
+        allocatedStorage: '20',
+        dbParameterGroupName: 'cdkd-intentionally-absent',
+        masterUsername: 'cdkd',
+        masterUserPassword: dbPassword.valueAsString,
+      });
+      missing.addDependency(instanceGroup);
+      missing.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    }
     const cluster = new rds.CfnDBCluster(this, 'DbCluster', {
       engine: 'aurora-postgresql',
       engineVersion: '15',

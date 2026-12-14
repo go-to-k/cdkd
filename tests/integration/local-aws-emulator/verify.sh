@@ -110,7 +110,7 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
 while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
-unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_ROLE_ARN
+unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_ROLE_ARN
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
 export AWS_CA_BUNDLE="${RUN_DIR}/ca.pem"
@@ -261,14 +261,17 @@ echo "    OK: emulator healthy (account ${ACCOUNT}, region ${REGION})"
 
 # --- Phase 1: deploy into the empty emulator ---------------------------------
 FORWARDER="$(node --input-type=module -e "import { LOOPBACK_FORWARDER_IMAGE } from 'cdk-local/internal'; console.log(LOOPBACK_FORWARDER_IMAGE)")"
-if docker image inspect "${FORWARDER}" >/dev/null 2>&1; then
+if INSPECT_ERROR="$(docker image inspect "${FORWARDER}" 2>&1 >/dev/null)"; then
   if [ "${CDKD_TEST_COLD_FORWARDER:-0}" = 1 ]; then
     echo "FAIL: cold-cache run requested but the forwarder is already cached. Use a fresh Docker host." >&2
     exit 1
   fi
   echo "    Forwarder image already cached"
-else
+elif [[ "${INSPECT_ERROR}" == *"No such image"* ]]; then
   echo "    Forwarder image missing; deploy must fetch it"
+else
+  echo "FAIL: cannot check the forwarder image cache: ${INSPECT_ERROR}" >&2
+  exit 1
 fi
 echo "==> Phase 1: deploy --aws-emulator (bootstraps the empty emulator)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${DEPLOY_LOG}" 2>&1; then
@@ -501,6 +504,27 @@ strip_ansi "${EXPORT_LOG}"
 # it ends this way only when nothing blocked the export.
 grep -qE -- '--dry-run: no CloudFormation changesets? will be created\.' "${EXPORT_LOG}" || { echo "FAIL: export --dry-run did not reach the end of its plan" >&2; tail -30 "${EXPORT_LOG}" >&2; exit 1; }
 echo "    OK: the preview names the missing parameter, and plans the whole stack once it exists"
+
+# --- Phase 4c: replay an update over an omitted Parameters map -------------------
+echo "==> Phase 4c: restore retained and newly overridden RDS settings"
+CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=omit node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}"
+assert_rds_parameter_groups 0
+if CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=fail node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" --no-rollback >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: the instance with a missing parameter group deployed" >&2
+  exit 1
+fi
+strip_ansi "${UPDATE_LOG}"
+grep -q 'DBParameterGroupNotFoundFault' "${UPDATE_LOG}" || { tail -30 "${UPDATE_LOG}" >&2; exit 1; }
+instance_setting() {
+  aws rds describe-db-parameters --db-parameter-group-name "${INSTANCE_GROUP}" --source user \
+    --query "Parameters[?ParameterName=='$1'].ParameterValue | [0]" --output text
+}
+[ "$(instance_setting rds.force_ssl)" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
+[ "$(instance_setting log_min_duration_statement)" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
+node "${LOCAL_DIST}" rollback "${STACK}" --aws-emulator="${EMU}" --force
+assert_rds_parameter_groups 0
+[ "$(instance_setting log_min_duration_statement)" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
+echo "    OK: rollback restored the retained value and reset the new override"
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"

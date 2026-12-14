@@ -829,6 +829,7 @@
         "lambda-fix-forward-orphan",
         "lambda-network-connector",
         "lambda-url-authtype-replay",
+        "local-aws-emulator",
         "logs-loggroup-fix-forward-orphan",
         "neptune-fix-forward-orphan",
         "nested-approval-order",

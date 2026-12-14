@@ -338,17 +338,20 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       if (context?.replayingState && before.size) {
         const snapshot = context.restoredObservedProperties?.['Parameters'];
         const observed = requireConfigObject(snapshot, 'Parameters', { onUnusable: () => {} });
+        let skipped = false;
         for (const key of before.keys()) {
           if (observed && !Object.hasOwn(observed, key)) continue; // previously at its default
           const value = observed?.[key];
           if (typeof value === 'string' && !isRedactedRecordedValue(value)) desired.set(key, value);
           else {
             before.delete(key);
-            warn(
-              'No usable pre-deploy value for a parameter. Check the settings on the group and declare the intended values in Parameters.'
-            );
+            skipped = true;
           }
         }
+        if (skipped)
+          warn(
+            'No usable pre-deploy value for one or more parameters. Check the settings on the group and declare the intended values in Parameters.'
+          );
       } else before.clear();
     }
     try {
