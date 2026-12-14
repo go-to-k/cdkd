@@ -25,7 +25,7 @@ import {
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import type { OwnWriteTagNote } from '../../own-write-tags.js';
-import { restoreOwnWriteRemovals, takeOwnWriteRemovals } from '../../own-write-removals.js';
+import { takeOwnWriteRemovals, type OwnWriteRemovals } from '../../own-write-removals.js';
 import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
   declaredBlockDeviceNames,
@@ -278,21 +278,21 @@ export async function readCurrentState(
   // go-to-k/cdkd#8283: the tag keys this write removed, taken before the
   // first await (`own-write-removals.ts`) and held across the re-reads.
   const tagNote = ownWriteTagNote.call(this, resourceType, physicalId, context);
-  // A security group's reader takes its own notes (rules and tags); held here
-  // too, so a re-read after a not-found error still settles on them.
+  // A security group's notes (rules and tags), held the same way and passed
+  // to its reader, never put back into the shared store between attempts.
   const sgNotes =
     context?.afterOwnWrite === true && resourceType === 'AWS::EC2::SecurityGroup'
-      ? takeOwnWriteRemovals(resourceType, physicalId)
+      ? { removed: takeOwnWriteRemovals(resourceType, physicalId) }
       : undefined;
   for (let attempt = 1; ; attempt++) {
-    if (sgNotes !== undefined) restoreOwnWriteRemovals(resourceType, physicalId, sgNotes);
     const read = await this.readCurrentStateOnce(
       physicalId,
       logicalId,
       resourceType,
       properties,
       context,
-      tagNote
+      tagNote,
+      sgNotes
     );
     if (read !== RESOURCE_NOT_FOUND || attempt >= attempts) return read;
     await new Promise((r) => setTimeout(r, OWN_WRITE_READ_DELAY_MS));
@@ -331,7 +331,8 @@ export async function readCurrentStateOnce(
   resourceType: string,
   properties: Record<string, unknown> | undefined,
   context: ReadCurrentStateContext | undefined,
-  ownWrite?: OwnWriteTagNote
+  ownWrite?: OwnWriteTagNote,
+  sgNotes?: { removed: OwnWriteRemovals | undefined }
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   try {
     switch (resourceType) {
@@ -346,7 +347,7 @@ export async function readCurrentStateOnce(
       case 'AWS::EC2::RouteTable':
         return await this.readRouteTableCurrentState(physicalId, properties, ownWrite);
       case 'AWS::EC2::SecurityGroup':
-        return await this.readSecurityGroupCurrentState(physicalId, properties, context);
+        return await this.readSecurityGroupCurrentState(physicalId, properties, context, sgNotes);
       case 'AWS::EC2::Instance':
         return await this.readInstanceCurrentState(physicalId, properties, context?.provenance);
       case 'AWS::EC2::NetworkAcl':

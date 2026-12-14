@@ -217,6 +217,7 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
           FromPort: 1,
           ToPort: 1,
           CidrIp: 'fence-CidrIp',
+          Description: 'fence-Description',
         },
       },
       ...(['Ipv6Ranges', 'PrefixListIds', 'UserIdGroupPairs'] as const).map((only) => ({
@@ -294,6 +295,8 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
   },
   // With a template too: the own-write settles (tags, resource policy,
   // replicas) run only for a recorded bag that declares something.
+  // The tag settle runs only for a recorded bag that declares something.
+  'AWS::SecretsManager::Secret': { variants: [{ properties: { Name: 'fence-id' } }] },
   'AWS::DynamoDB::Table': {
     respond: DYNAMODB_ENABLED,
     variants: [{ properties: { TableName: 'fence-id' } }],
@@ -301,7 +304,25 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
   'AWS::DynamoDB::GlobalTable': {
     respond: DYNAMODB_ENABLED,
     variants: [
-      { properties: { TableName: 'fence-id', Replicas: [{ Region: 'fence-RegionName' }] } },
+      {
+        properties: { TableName: 'fence-id', Replicas: [{ Region: 'us-east-1' }] },
+        // The local replica, so its tag note is keyed by the table ARN.
+        respond: {
+          ...DYNAMODB_ENABLED,
+          DescribeTableCommand: (g, input) => {
+            const base = DYNAMODB_ENABLED!['DescribeTableCommand']!(g, input) as {
+              Table: Record<string, unknown>;
+            };
+            const replicas = (base.Table['Replicas'] ?? []) as Record<string, unknown>[];
+            return {
+              Table: {
+                ...base.Table,
+                Replicas: replicas.map((r) => ({ ...r, RegionName: 'us-east-1' })),
+              },
+            };
+          },
+        },
+      },
     ],
   },
   'AWS::IAM::Policy': {
@@ -357,6 +378,8 @@ export interface TypeOutcome {
   unreached: string[];
   dropped: string[];
   plain: string;
+  /** Scenarios whose plain read reached no declared key. */
+  idleScenarios: number;
 }
 
 interface ReadingProvider {
@@ -371,8 +394,8 @@ interface ReadingProvider {
 }
 
 /**
- * Read `type` twice against the same generated AWS (plain, then with
- * `afterOwnWrite`), and compare the declared readback keys each reports.
+ * Read `type` three times against the same generated AWS (plain, with
+ * `afterOwnWrite`, and with `afterOwnWrite` after seeding own-write notes), and compare the declared readback keys each reports.
  * Waits are skipped: every `setTimeout` fires at once while the reads run.
  */
 export async function compareOwnWriteRead(
@@ -392,6 +415,7 @@ export async function compareOwnWriteRead(
     unreached: declared.filter((key) => !reached.includes(key)),
     dropped: [...new Set(outcomes.flatMap((o) => o.dropped))].sort(),
     plain: outcomes[0]!.plain,
+    idleScenarios: outcomes.filter((o) => o.reached.length === 0).length,
   };
 }
 
@@ -463,6 +487,7 @@ async function compareScenario(
         (key) => plainKeys.has(key) && (!keysOf(own).has(key) || !keysOf(noted).has(key))
       ),
       plain: 'keys' in plain ? 'read' : plain.none,
+      idleScenarios: declared.some((key) => plainKeys.has(key)) ? 0 : 1,
     };
   } finally {
     globalThis.setTimeout = realSetTimeout;

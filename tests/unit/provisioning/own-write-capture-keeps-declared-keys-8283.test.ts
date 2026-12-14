@@ -6,7 +6,8 @@
  * against nothing it saw and `drift --revert` resets a value cdkd never
  * recorded (the IAM user and EC2 network `Tags` this issue fixed).
  *
- * Every registered SDK type is read twice against the same AWS, generated
+ * Every registered SDK type is read three times (plain, post-write, and
+ * post-write with the notes a write leaves) against the same AWS, generated
  * from each SDK command's output schema (`own-write-capture-8283-harness.ts`),
  * with a template that declares nothing but identity. Every type whose read
  * branches on `afterOwnWrite` must reach ALL its declared keys, so no branch
@@ -194,6 +195,8 @@ describe('the post-write capture keeps every declared readback key (#8283)', () 
         return;
       }
       expect(outcome.unreached, outcome.plain).toEqual([]);
+      // Each scenario (a template variant, a rule source) reads something.
+      expect(outcome.idleScenarios).toBe(0);
     }
   );
 

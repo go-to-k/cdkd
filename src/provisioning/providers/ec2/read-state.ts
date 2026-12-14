@@ -49,7 +49,11 @@ import {
 import { OWN_WRITE_REREAD_DELAYS_MS, warnUnsettledMember } from '../../settle-after-own-write.js';
 import { type OwnWriteMember, settleOwnWriteMembers } from '../../settle-own-write-members.js';
 import { sgRuleListMember } from '../../sg-own-write-rules.js';
-import { restoreOwnWriteRemovals, takeOwnWriteRemovals } from '../../own-write-removals.js';
+import {
+  restoreOwnWriteRemovals,
+  takeOwnWriteRemovals,
+  type OwnWriteRemovals,
+} from '../../own-write-removals.js';
 
 export async function readVpcCurrentState(
   this: EC2Provider,
@@ -240,21 +244,25 @@ export async function readSecurityGroupCurrentState(
   this: EC2Provider,
   physicalId: string,
   properties?: Record<string, unknown>,
-  context?: ReadCurrentStateContext
+  context?: ReadCurrentStateContext,
+  held?: { removed: OwnWriteRemovals | undefined }
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   // go-to-k/cdkd#6609: taken before the first await (`own-write-removals.ts`).
+  // `readCurrentState` (drift.ts) takes them itself and passes them in
+  // (`held`), so every re-read of a group not found yet settles on them.
   const removed =
-    context?.afterOwnWrite === true
-      ? takeOwnWriteRemovals('AWS::EC2::SecurityGroup', physicalId)
-      : undefined;
+    held !== undefined
+      ? held.removed
+      : context?.afterOwnWrite === true
+        ? takeOwnWriteRemovals('AWS::EC2::SecurityGroup', physicalId)
+        : undefined;
   const resp = await this.ec2Client.send(
     new DescribeSecurityGroupsCommand({ GroupIds: [physicalId] })
   );
   const sg = resp.SecurityGroups?.[0];
   if (!sg) {
-    // `readCurrentState` (drift.ts) re-reads a group not found on the capture
-    // (OWN_WRITE_READ_ATTEMPTS); that read still settles on what was revoked.
-    if (removed !== undefined)
+    // A caller that did not hold the notes re-reads through the store.
+    if (held === undefined && removed !== undefined)
       restoreOwnWriteRemovals('AWS::EC2::SecurityGroup', physicalId, removed);
     return RESOURCE_NOT_FOUND;
   }
