@@ -36,13 +36,13 @@
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
-         update.ts:228).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:733) may lag
+         update.ts:236).  The previous side itself is left as it is.
+       - the read-back right after the call (update.ts:746) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:808), and the record marks it
+         names P (`leftUnsettled`, update.ts:821), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:272;
@@ -97,7 +97,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:791) instead of keeping it. *)
+         unapplied member (update.ts:804) instead of keeping it. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm
@@ -127,7 +127,7 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:108;
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:110;
 \* update.ts:131): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps

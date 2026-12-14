@@ -194,10 +194,13 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
     });
     // Cloud Control cannot revalidate the read model of this create-only
     // dimension. CloudFormation keeps the description and sort.
-    const segmentTags = audit
-      ? [{ Key: 'Probe8242', Value: 'old' }, { Key: 'Drop8242', Value: 'gone' }]
+    const breakSegment = audit && process.env.KRM_ROLLBACK_SEGMENT === 'true';
+    const segmentAudit = audit && !breakSegment;
+    const mixed = segmentAudit && process.env.KRM_MIXED_SEGMENT === 'true';
+    const segmentTags = segmentAudit
+      ? [{ Key: 'Probe8242', Value: mixed ? 'mixed' : 'old' }, { Key: 'Drop8242', Value: 'gone' }]
       : [{ Key: 'Probe8242', Value: 'updated' }, { Key: 'Add8242', Value: 'new' }];
-    new cdk.CfnResource(this, 'Segment', {
+    const segment = new cdk.CfnResource(this, 'Segment', {
       type: 'AWS::CustomerProfiles::SegmentDefinition',
       properties: {
         DomainName: domain.ref,
@@ -214,13 +217,18 @@ export class CcKeptRemovalOmissionStack extends cdk.Stack {
             },
           ],
         },
-        Description: audit ? 'audit-seven' : undefined,
-        SegmentSort: audit
-          ? { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: 'DESC' }] }
+        Description: mixed ? 'changed' : segmentAudit ? 'audit-seven' : undefined,
+        SegmentSort: segmentAudit
+          ? { Attributes: [{ Name: 'AccountNumber', Type: 'PROFILE', DataType: 'STRING', Order: mixed ? 'ASC' : 'DESC' }] }
           : undefined,
         Tags: process.env.KRM_DROP_SEGMENT_TAGS === 'true' ? undefined : segmentTags,
       },
     });
+    if (breakSegment) {
+      new cdk.CfnResource(this, 'BadSegmentQueue', {
+        type: 'AWS::SQS::Queue', properties: { MessageRetentionPeriod: 1 },
+      }).addDependency(segment);
+    }
 
     const blocked = phase === 'blocked';
     new cdk.CfnResource(this, 'Library', {

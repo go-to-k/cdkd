@@ -130,7 +130,15 @@ export async function update(
   return inIdLogScope(idLog, () =>
     confirmedUpdate(
       this,
-      { logicalId, resourceType, physicalId, desired: properties, context, log: idLog },
+      {
+        logicalId,
+        resourceType,
+        physicalId,
+        desired: properties,
+        previous: previousProperties,
+        context,
+        log: idLog,
+      },
       () =>
         this.updateInIdLogScope(
           logicalId,
@@ -637,7 +645,7 @@ export async function updateInIdLogScope(
     let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
     let preSendTaken = false;
     let updateSent = false; // #8175: this update's own UpdateResource ran
-    let segmentModel: Record<string, unknown> | undefined;
+    let segment: Awaited<ReturnType<typeof applySegmentTags>>;
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -654,19 +662,22 @@ export async function updateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
-        if (resourceType === SEGMENT_TYPE && patch.length === 1 && patch[0]?.path === '/Tags') {
-          segmentModel = await applySegmentTags({
+        if (resourceType === SEGMENT_TYPE) {
+          segment = await applySegmentTags({
             logicalId,
             physicalId,
             live,
             previous: cleanPreviousProperties,
             desired: cleanProperties,
-            resend: context?.unsettledProperties?.has('Tags') === true,
+            context,
+            patch,
+            unapplied: stepUnapplied,
             region: () => this.cloudControlClient.config.region(),
             warn: (message) => idLog.warn(message),
           });
-          if (segmentModel) {
-            sent.push(...patchWrittenTopLevelKeys(patch));
+          if (segment) {
+            if (segment.sent)
+              sent.push(...patchWrittenTopLevelKeys(patch.filter((op) => op.path === '/Tags')));
             return undefined;
           }
         }
@@ -720,8 +731,10 @@ export async function updateInIdLogScope(
     // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
-    if (segmentModel) {
-      result.attributes = segmentModel;
+    if (segment) {
+      result.attributes = segment.model;
+      if (!segment.sent) result.sentNothing = true;
+      if (segment.unsettled) result.leftUnsettled = ['Tags'];
     } else if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
     }

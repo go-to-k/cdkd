@@ -54,7 +54,7 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 KRM_SUFFIX="k$(date +%s | tail -c 9)"
 export KRM_SUFFIX
-unset KRM_MOVE KRM_BREAK KRM_DROP_SEGMENT_TAGS
+unset KRM_MOVE KRM_BREAK KRM_DROP_SEGMENT_TAGS KRM_ROLLBACK_SEGMENT KRM_MIXED_SEGMENT
 ASSOC_NAME="cdkd-krm-assoc-${KRM_SUFFIX}"
 
 cleanup() {
@@ -356,6 +356,28 @@ assert_blocked blocked 'Room (AWS::IVSChat::Room): Name' 'Room (AWS::IVSChat::Ro
 [ "$(audit_state)" = "${BEFORE}" ] || { echo "FAIL: refusal changed the state" >&2; exit 1; }
 assert_live 320 3 "${KRM_SUFFIX}" SINGLE_PERIOD DISABLED
 assert_packages "${BEFORE}" true
+
+echo "==> Roll back the segment update after a dependent failure (#8242)"
+if OUT=$(KRM_PHASE=audit KRM_ROLLBACK_SEGMENT=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
+  echo "FAIL: invalid dependent queue was accepted" >&2; exit 1
+fi
+grep -q 'Segment (AWS::CustomerProfiles::SegmentDefinition).*updated' <<<"${OUT}" &&
+  grep -q 'BadSegmentQueue' <<<"${OUT}" || { echo "${OUT}"; exit 1; }
+assert_segment_state "$(audit_state)" '{"Probe8242":"old","Drop8242":"gone"}'
+assert_segment_tags '{"Probe8242":"old","Drop8242":"gone","External8242":"keep"}'
+assert_segment
+
+echo "==> Apply the tag beside settings CloudFormation keeps (#8242)"
+KRM_PHASE=audit KRM_MIXED_SEGMENT=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+MIXED=$(audit_state)
+assert_segment_state "${MIXED}" '{"Probe8242":"mixed","Drop8242":"gone"}'
+assert_segment_tags '{"Probe8242":"mixed","Drop8242":"gone","External8242":"keep"}'
+assert_segment
+jq -e --argjson before "${BEFORE}" '
+  (.Segment.properties | del(.Tags)) == ($before.Segment.properties | del(.Tags))
+' <<<"${MIXED}" >/dev/null || { echo "FAIL: recorded unapplied segment settings" >&2; exit 1; }
 
 echo "==> Only the source and card removals replace model package versions"
 PLAN=$(KRM_PHASE=allowed node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)

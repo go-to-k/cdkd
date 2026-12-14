@@ -34,6 +34,7 @@ import type { IdLogSink } from './id-log.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { showsDesired } from './unapplied-update.js';
+import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 
 /** How long every unsettled property must keep showing the sent value. */
@@ -51,6 +52,7 @@ export interface LateApplySettleInput {
   physicalId: string;
   /** The desired bag the update sent. */
   desired: Readonly<Record<string, unknown>>;
+  previous?: Readonly<Record<string, unknown>>;
   context: UpdateContext | undefined;
   /** The update's own result. */
   first: ResourceUpdateResult;
@@ -109,8 +111,12 @@ export async function confirmLateApplyRevert(
   input: LateApplySettleInput
 ): Promise<ResourceUpdateResult> {
   const { desired, context } = input;
+  // Customer Profiles merges individual tag keys. A removal of the last
+  // managed key must also settle, even if somebody else's tags remain.
+  const segmentTags = (name: string) => name === 'Tags' && input.resourceType === SEGMENT_TYPE;
   const names = [...(context?.unsettledProperties ?? [])].filter(
-    (name) => desired[name] !== undefined
+    (name) =>
+      desired[name] !== undefined || (segmentTags(name) && input.previous?.[name] !== undefined)
   );
   if (names.length === 0) return input.first;
   const replaying = context?.replayingState === true;
@@ -132,7 +138,13 @@ export async function confirmLateApplyRevert(
     const live = await input.read();
     // A failed read is never evidence that AWS holds the value.
     off =
-      live === undefined ? names : names.filter((name) => !showsDesired(desired[name], live[name]));
+      live === undefined
+        ? names
+        : names.filter((name) =>
+            segmentTags(name)
+              ? !segmentTagsHeld(input.previous?.[name], desired[name], live[name])
+              : !showsDesired(desired[name], live[name])
+          );
     const t = now();
     if (off.length === 0) {
       heldSince ??= t;
@@ -206,6 +218,7 @@ export async function confirmedUpdate(
     resourceType: string;
     physicalId: string;
     desired: Readonly<Record<string, unknown>>;
+    previous?: Readonly<Record<string, unknown>>;
     context: UpdateContext | undefined;
     log: IdLogSink;
   },
