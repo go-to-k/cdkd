@@ -98,6 +98,7 @@ import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lamb
 import { LogsLogGroupProvider } from '../../../src/provisioning/providers/logs-loggroup-provider.js';
 import { LogsDeliveryDestinationProvider } from '../../../src/provisioning/providers/logs-delivery-destination-provider.js';
 import { RDSDBProxyTargetGroupProvider } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup-provider.js';
+import { EmulatorRDSParameterGroupProvider } from '../../../src/provisioning/providers/rds-parameter-group-provider.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
@@ -160,6 +161,8 @@ interface Case {
   main?: string;
   /** An auxiliary command the create path sends after (or before) `main`. */
   aux: string;
+  /** A compensating command sent after the primary auxiliary command fails. */
+  auxCleanup?: string;
   /**
    * More auxiliary commands behind the SAME mark site, each failed in a run of
    * its own. They raise the generic stand-in, except an entry whose command
@@ -520,6 +523,28 @@ const CASES: Case[] = [
     responses: {
       CreateDBInstanceCommand: { DBInstance: { DBInstanceIdentifier: 'instance' } },
       DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+    },
+  },
+  {
+    name: 'rds-parameter-group AWS::RDS::DBParameterGroup',
+    provider: () => new EmulatorRDSParameterGroupProvider(new RDSProvider()),
+    resourceType: 'AWS::RDS::DBParameterGroup',
+    properties: {
+      DBParameterGroupName: 'params',
+      Family: 'postgres15',
+      Description: 'Instance parameters',
+      Parameters: { work_mem: '123' },
+    },
+    clients: [RDSClient],
+    main: 'CreateDBParameterGroupCommand',
+    mainAwsError: {
+      name: 'DBParameterGroupAlreadyExistsFault',
+      message: 'DB parameter group already exists',
+    },
+    aux: 'DescribeDBParametersCommand',
+    auxCleanup: 'DeleteDBParameterGroupCommand',
+    responses: {
+      CreateDBParameterGroupCommand: { DBParameterGroup: { DBParameterGroupName: 'params' } },
     },
   },
   {
@@ -1224,6 +1249,9 @@ describe('auxiliary create failures do not classify as a name collision (#3826)'
       // for a call made before it, with the main create never sent).
       expect(sent).toContain(arm.command);
       for (const needed of arm.mustSend ?? []) expect(sent).toContain(needed);
+      if (arm.command === c.aux && c.auxCleanup !== undefined) {
+        expect(sent.slice(sent.indexOf(arm.command) + 1)).toContain(c.auxCleanup);
+      }
       if (arm.failingInput !== undefined) {
         expect(failingInputs).toContainEqual(expect.objectContaining(arm.failingInput));
       }

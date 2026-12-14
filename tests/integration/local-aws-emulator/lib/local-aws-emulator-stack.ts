@@ -5,6 +5,7 @@ import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
+import * as rds from 'aws-cdk-lib/aws-rds';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as sns from 'aws-cdk-lib/aws-sns';
@@ -59,6 +60,8 @@ exports.handler = async (event) => {
  *   resources run in the Lambda runtime image on the host, not in the
  *   emulator's own runtime.
  * - A NestedStack holding a second table + function.
+ * - An Aurora cluster and a PostgreSQL instance with custom parameter groups
+ *   whose rds.force_ssl values change in place under CDKD_TEST_UPDATE=true.
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -68,6 +71,10 @@ exports.handler = async (event) => {
  * covers: Custom::CDKBucketDeployment
  * covers: Custom::S3AutoDeleteObjects
  * covers: AWS::CloudFormation::Stack
+ * covers: AWS::RDS::DBClusterParameterGroup
+ * covers: AWS::RDS::DBParameterGroup
+ * covers: AWS::RDS::DBCluster
+ * covers: AWS::RDS::DBInstance
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -130,8 +137,68 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     });
     innerTable.grantReadWriteData(innerFn);
 
+    // The fixture's RDS APIs are served by the emulator. This default is a dummy value.
+    const dbPassword = new cdk.CfnParameter(this, 'DbPassword', {
+      type: 'String',
+      noEcho: true,
+      default: 'cdkd-emulator-fixture-only',
+    });
+    const parameters = { 'rds.force_ssl': update ? '0' : '1' };
+    const clusterGroup = new rds.CfnDBClusterParameterGroup(this, 'ClusterParameterGroup', {
+      family: 'aurora-postgresql15',
+      description: 'Emulator Aurora PostgreSQL parameter group',
+      parameters,
+    });
+    const replay = process.env.CDKD_TEST_GROUP_REPLAY;
+    const instanceGroup = new rds.CfnDBParameterGroup(this, 'InstanceParameterGroup', {
+      family: 'postgres15',
+      description: 'Emulator PostgreSQL parameter group',
+      parameters: replay === 'omit' ? undefined : replay === 'fail'
+        ? { 'rds.force_ssl': '1', log_min_duration_statement: '200' }
+        : parameters,
+    });
+    if (replay === 'fail') {
+      // Fail only after changing the instance group. The emulator has no
+      // such group, so the journal can replay the preceding update.
+      const missing = new rds.CfnDBInstance(this, 'MissingGroupInstance', {
+        engine: 'postgres',
+        engineVersion: '15',
+        dbInstanceClass: 'db.t4g.micro',
+        allocatedStorage: '20',
+        dbParameterGroupName: 'cdkd-intentionally-absent',
+        masterUsername: 'cdkd',
+        masterUserPassword: dbPassword.valueAsString,
+      });
+      missing.addDependency(instanceGroup);
+      missing.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    }
+    const cluster = new rds.CfnDBCluster(this, 'DbCluster', {
+      engine: 'aurora-postgresql',
+      engineVersion: '15',
+      dbClusterParameterGroupName: clusterGroup.ref,
+      masterUsername: 'cdkd',
+      masterUserPassword: dbPassword.valueAsString,
+    });
+    const instance = new rds.CfnDBInstance(this, 'DbInstance', {
+      engine: 'postgres',
+      engineVersion: '15',
+      dbInstanceClass: 'db.t4g.micro',
+      allocatedStorage: '20',
+      dbParameterGroupName: instanceGroup.ref,
+      masterUsername: 'cdkd',
+      masterUserPassword: dbPassword.valueAsString,
+    });
+    clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
     new cdk.CfnOutput(this, 'TableName', { value: table.tableName });
     new cdk.CfnOutput(this, 'BucketName', { value: bucket.bucketName });
+    new cdk.CfnOutput(this, 'ClusterParameterGroupName', { value: clusterGroup.ref });
+    new cdk.CfnOutput(this, 'InstanceParameterGroupName', { value: instanceGroup.ref });
+    new cdk.CfnOutput(this, 'DbClusterIdentifier', { value: cluster.ref });
+    new cdk.CfnOutput(this, 'DbInstanceIdentifier', { value: instance.ref });
   }
 }
 

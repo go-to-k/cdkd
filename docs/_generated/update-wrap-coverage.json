@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 104,
-    "wrapped": 96,
+    "classifiedCount": 105,
+    "wrapped": 97,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -660,6 +660,14 @@
     {
       "file": "rds-dbproxy-targetgroup-provider.ts",
       "className": "RDSDBProxyTargetGroupProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "rds-parameter-group-provider.ts",
+      "className": "EmulatorRDSParameterGroupProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

@@ -57,6 +57,14 @@ describe('fetchPrimaryIdentifier falls back to the schema snapshot (go-to-k/cdkd
     expect(entry.importSupport).toBe('unknown');
   });
 
+  it.each(['DBClusterParameterGroup', 'DBParameterGroup'])(
+    'uses the RDS %s name when AWS Emulator has no schema (#8291)',
+    async (group) => {
+      const entry = await fetchPrimaryIdentifier('AWS::RDS::' + group, registryWithoutSchemas());
+      expect(entry).toEqual({ fields: [group + 'Name'], importSupport: 'unknown' });
+    }
+  );
+
   it('answers a hand-kept table type with the registry identifier', async () => {
     // The table said GroupId here while the registry and the snapshot say Id, so
     // a DescribeType failure built an identifier CloudFormation IMPORT rejects

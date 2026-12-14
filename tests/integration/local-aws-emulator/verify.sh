@@ -12,7 +12,8 @@
 #   1. `cdkd deploy --aws-emulator` into the empty emulator: the state bucket
 #      and asset storage are bootstrapped on the way, and the
 #      autoDeleteObjects / BucketDeployment custom resources run in the Lambda
-#      runtime image locally. Assert the BucketDeployment's file landed.
+#      runtime image locally. Assert the BucketDeployment's file landed and
+#      each RDS database uses its custom parameter group with rds.force_ssl=1.
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -23,7 +24,8 @@
 #      target is refused with the placement remedy (go-to-k/cdkd#6382).
 #   3. `cdkd local start-api --from-state --aws-emulator`: an HTTP API route
 #      sends an SQS message to the deployed queue and receives it back.
-#   4. UPDATE (CDKD_TEST_UPDATE=true): a GSI, more memory, a new env value.
+#   4. UPDATE (CDKD_TEST_UPDATE=true): a GSI, more memory, a new env value,
+#      and rds.force_ssl=0 on both custom RDS parameter groups.
 #      Assert the table was updated in place (CreationDateTime unchanged), the
 #      GSI and memory reached the emulator, and a local invoke sees the new
 #      env value.
@@ -37,7 +39,8 @@
 # Requirements: Docker, and an AWS Emulator image built per
 # docs/aws-emulator.md "Run the emulator" (default tag `aws-emulator`;
 # override with CDKD_AWS_EMULATOR_IMAGE). STATE_BUCKET is not used: the state
-# lives in the emulator.
+# lives in the emulator. Set CDKD_TEST_COLD_FORWARDER=1 on a fresh Docker
+# host to require a cache miss (#8292). Never evict a shared image.
 
 set -euo pipefail
 
@@ -74,6 +77,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdLocalAwsEmulatorExample"
 SSL_STACK="CdkdLocalAwsEmulatorSsl"
@@ -106,7 +110,7 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
 while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
-unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_ROLE_ARN
+unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_ROLE_ARN
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
 export AWS_CA_BUNDLE="${RUN_DIR}/ca.pem"
@@ -199,6 +203,24 @@ output_value() { # usage: output_value <log> <OutputKey> [stack, default ${STACK
   sed -n "s/^ *${3:-${STACK}}\.$2 = //p" "$1" | tail -n 1
 }
 
+assert_rds_parameter_groups() {
+  local expected="$1" actual
+  local parameter_query="Parameters[?ParameterName=='rds.force_ssl'].ParameterValue | [0]"
+  actual="$(aws rds describe-db-clusters --db-cluster-identifier "${DB_CLUSTER}" \
+    --query 'DBClusters[0].DBClusterParameterGroup' --output text)" || return 1
+  [ "${actual}" = "${CLUSTER_GROUP}" ] || { echo "FAIL: cluster ${DB_CLUSTER} uses parameter group '${actual}', expected ${CLUSTER_GROUP}" >&2; exit 1; }
+  actual="$(aws rds describe-db-instances --db-instance-identifier "${DB_INSTANCE}" \
+    --query 'DBInstances[0].DBParameterGroups[0].DBParameterGroupName' --output text)" || return 1
+  [ "${actual}" = "${INSTANCE_GROUP}" ] || { echo "FAIL: instance ${DB_INSTANCE} uses parameter group '${actual}', expected ${INSTANCE_GROUP}" >&2; exit 1; }
+  actual="$(aws rds describe-db-cluster-parameters --db-cluster-parameter-group-name "${CLUSTER_GROUP}" \
+    --source user --query "${parameter_query}" --output text)" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: cluster group ${CLUSTER_GROUP} has user rds.force_ssl='${actual}', expected ${expected}" >&2; exit 1; }
+  actual="$(aws rds describe-db-parameters --db-parameter-group-name "${INSTANCE_GROUP}" \
+    --source user --query "${parameter_query}" --output text)" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: instance group ${INSTANCE_GROUP} has user rds.force_ssl='${actual}', expected ${expected}" >&2; exit 1; }
+  echo "    OK: both databases use their custom parameter groups with user rds.force_ssl=${expected}"
+}
+
 # --- Phase 0: start the emulator ---------------------------------------------
 echo "==> Phase 0: start AWS Emulator (${IMAGE}) on ${EMU}"
 mkdir -p "${EMU_HOME}"
@@ -233,10 +255,24 @@ ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 REGION="$(awk -F' *= *' '$1 == "region" { print $2; exit }' "${AWS_CONFIG_FILE}")"
 REGION="${REGION:-us-east-1}"
 STATE_BUCKET_EMU="cdkd-state-${ACCOUNT}"
-STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="cdkd/${STACK}/${REGION}/"
+STATE_KEY="${STATE_PREFIX}state.json"
 echo "    OK: emulator healthy (account ${ACCOUNT}, region ${REGION})"
 
 # --- Phase 1: deploy into the empty emulator ---------------------------------
+FORWARDER="$(node --input-type=module -e "import { LOOPBACK_FORWARDER_IMAGE } from 'cdk-local/internal'; console.log(LOOPBACK_FORWARDER_IMAGE)")"
+if INSPECT_ERROR="$(docker image inspect "${FORWARDER}" 2>&1 >/dev/null)"; then
+  if [ "${CDKD_TEST_COLD_FORWARDER:-0}" = 1 ]; then
+    echo "FAIL: cold-cache run requested but the forwarder is already cached. Use a fresh Docker host." >&2
+    exit 1
+  fi
+  echo "    Forwarder image already cached"
+elif [[ "${INSPECT_ERROR}" == *"No such image"* ]]; then
+  echo "    Forwarder image missing; deploy must fetch it"
+else
+  echo "FAIL: cannot check the forwarder image cache: ${INSPECT_ERROR}" >&2
+  exit 1
+fi
 echo "==> Phase 1: deploy --aws-emulator (bootstraps the empty emulator)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${DEPLOY_LOG}" 2>&1; then
   echo "FAIL: deploy failed" >&2
@@ -244,6 +280,7 @@ if ! node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${DEPLOY_L
   exit 1
 fi
 strip_ansi "${DEPLOY_LOG}"
+docker image inspect "${FORWARDER}" >/dev/null || { echo "FAIL: deploy did not prepare the forwarder image" >&2; exit 1; }
 grep -q 'Deployment completed successfully' "${DEPLOY_LOG}" || { echo "FAIL: no deploy success line" >&2; tail -40 "${DEPLOY_LOG}" >&2; exit 1; }
 for CR in BucketAutoDeleteObjectsCustomResource SiteCustomResource; do
   if ! grep -qE "Running custom resource ${CR}[0-9A-F]*'s function .* in the Lambda runtime image locally" "${DEPLOY_LOG}"; then
@@ -255,6 +292,16 @@ done
 TABLE="$(output_value "${DEPLOY_LOG}" TableName)"
 BUCKET="$(output_value "${DEPLOY_LOG}" BucketName)"
 [ -n "${TABLE}" ] && [ -n "${BUCKET}" ] || { echo "FAIL: TableName / BucketName outputs missing from the deploy log" >&2; exit 1; }
+CLUSTER_GROUP="$(output_value "${DEPLOY_LOG}" ClusterParameterGroupName)"
+INSTANCE_GROUP="$(output_value "${DEPLOY_LOG}" InstanceParameterGroupName)"
+DB_CLUSTER="$(output_value "${DEPLOY_LOG}" DbClusterIdentifier)"
+DB_INSTANCE="$(output_value "${DEPLOY_LOG}" DbInstanceIdentifier)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}"; do
+  case "${V#*=}" in
+    '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
+  esac
+done
+assert_rds_parameter_groups 1
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"
@@ -400,7 +447,7 @@ API_PID=""
 echo "    OK: the route's SQS round trip stayed on the emulator"
 
 # --- Phase 4: UPDATE in place -------------------------------------------------
-echo "==> Phase 4: update deploy (GSI, memory, env value)"
+echo "==> Phase 4: update deploy (GSI, memory, env value, RDS parameter groups)"
 CREATED_BEFORE="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
   echo "FAIL: update deploy failed" >&2
@@ -409,6 +456,7 @@ if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator
 fi
 strip_ansi "${UPDATE_LOG}"
 grep -q 'Changes: 0 to create, [1-9][0-9]* to update, 0 to delete' "${UPDATE_LOG}" || { echo "FAIL: the update was not in place" >&2; grep 'Changes:' "${UPDATE_LOG}" >&2; exit 1; }
+assert_rds_parameter_groups 0
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 [ "${CREATED_BEFORE}" = "${CREATED_AFTER}" ] || { echo "FAIL: table was replaced (CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER})" >&2; exit 1; }
 GSI="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.GlobalSecondaryIndexes[].IndexName' --output text)"
@@ -457,6 +505,30 @@ strip_ansi "${EXPORT_LOG}"
 grep -qE -- '--dry-run: no CloudFormation changesets? will be created\.' "${EXPORT_LOG}" || { echo "FAIL: export --dry-run did not reach the end of its plan" >&2; tail -30 "${EXPORT_LOG}" >&2; exit 1; }
 echo "    OK: the preview names the missing parameter, and plans the whole stack once it exists"
 
+# --- Phase 4c: replay an update over an omitted Parameters map -------------------
+echo "==> Phase 4c: restore retained and newly overridden RDS settings"
+CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=omit node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}"
+assert_rds_parameter_groups 0
+if CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=fail node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" --no-rollback >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: the instance with a missing parameter group deployed" >&2
+  exit 1
+fi
+strip_ansi "${UPDATE_LOG}"
+grep -q 'DBParameterGroupNotFoundFault' "${UPDATE_LOG}" || { echo "FAIL: deploy failed for an unexpected reason" >&2; tail -30 "${UPDATE_LOG}" >&2; exit 1; }
+instance_setting() {
+  aws rds describe-db-parameters --db-parameter-group-name "${INSTANCE_GROUP}" --source user \
+    --query "Parameters[?ParameterName=='$1'].ParameterValue | [0]" --output text || return 1
+}
+retained=$(instance_setting rds.force_ssl) || exit 1
+added=$(instance_setting log_min_duration_statement) || exit 1
+[ "${retained}" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
+[ "${added}" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
+node "${LOCAL_DIST}" rollback "${STACK}" --aws-emulator="${EMU}" --force
+assert_rds_parameter_groups 0
+added=$(instance_setting log_min_duration_statement) || exit 1
+[ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
+echo "    OK: rollback restored the retained value and reset the new override"
+
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
@@ -478,6 +550,10 @@ assert_gone "function ${FN} still exists after destroy" aws lambda get-function 
 assert_gone "nested table ${INNER_TABLE} still exists after destroy" aws dynamodb describe-table --table-name "${INNER_TABLE}"
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}"
 assert_gone "HTTP API ${API_ID} still exists after destroy" aws apigatewayv2 get-api --api-id "${API_ID}"
+assert_gone "cluster ${DB_CLUSTER} still exists after destroy" aws rds describe-db-clusters --db-cluster-identifier "${DB_CLUSTER}"
+assert_gone "instance ${DB_INSTANCE} still exists after destroy" aws rds describe-db-instances --db-instance-identifier "${DB_INSTANCE}"
+assert_gone "cluster parameter group ${CLUSTER_GROUP} still exists after destroy" aws rds describe-db-cluster-parameter-groups --db-cluster-parameter-group-name "${CLUSTER_GROUP}"
+assert_gone "instance parameter group ${INSTANCE_GROUP} still exists after destroy" aws rds describe-db-parameter-groups --db-parameter-group-name "${INSTANCE_GROUP}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2
@@ -495,5 +571,10 @@ if grep -qE '(^|[[:space:]])[^[:space:]]*/state\.json' <<<"${LEFT}"; then
   exit 1
 fi
 echo "    OK: destroyed; Delete handlers ran locally; resources and state records gone"
+
+# The RDS credential belongs to the main stack. The EXIT trap removes the
+# emulator container and its entire in-memory state on every exit path.
+s3_purge_prefix_versions "${STATE_BUCKET_EMU}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET_EMU}" "${STATE_PREFIX}" "emulator RDS fixture state teardown"
 
 echo "[verify] PASS — --aws-emulator deploy, local invoke (incl. nested), start-api, in-place update and destroy all ran against AWS Emulator"

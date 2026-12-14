@@ -19,18 +19,16 @@ import { getLogger } from '../utils/logger.js';
  * which every cdkd client follows through `awsClientDefaults`.
  *
  * Not `activateLocalAwsWiring`: that one speaks for `cdkd local` (its error
- * code, and cdk-local's "...and every workload container" line), while these
- * commands run no workload container.
+ * code, and cdk-local's "...and every workload container" line). Here only
+ * local custom-resource handlers need containers.
  */
 export async function activateAwsEmulatorForCommand(
   flag: string | boolean | undefined
 ): Promise<void> {
   try {
-    const wiring = await resolveWorkloadAwsWiring({
-      awsEmulator: resolveAwsEmulatorOption(flag),
-      // No workload container is started, so nothing is pulled.
-      skipPull: true,
-    });
+    // Leave image preparation to runDetached. It checks the cache and
+    // pulls only when a handler needs the loopback forwarder (#8292).
+    const wiring = await resolveWorkloadAwsWiring({ awsEmulator: resolveAwsEmulatorOption(flag) });
     // Held so its exit hook disposes the CA / trust-store temp copies.
     setActiveWorkloadAwsWiring(wiring);
     const endpoint = wiring.emulatorEndpoint;

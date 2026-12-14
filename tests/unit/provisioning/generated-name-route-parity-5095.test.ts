@@ -537,8 +537,12 @@ describe('every SDK provider names an un-named resource through the rule (#5095)
     // and Cloud Control's handler picks its own, so there is no rule to share.
     // A Route 53 record set group has no name property and no Cloud Control
     // route either; its generated name is only its `Ref` (go-to-k/cdkd#6540).
+    // Emulator-only RDS groups (#8291) have no shared route. Real AWS
+    // leaves name generation to Cloud Control, and the emulator's Cloud
+    // Control returns UUIDs that RDS cannot use.
     expect(own).toEqual([
       'lambda-permission-provider.ts',
+      'rds-parameter-group-provider.ts',
       'route53/record-set-group-shape.ts',
     ]);
   });

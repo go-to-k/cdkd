@@ -418,6 +418,8 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       // a dynamic reference into the cluster; the fixture sweeps the prefix.
       'lambda-esm-documentdb',
       'lambda-esm-self-managed-kafka',
+      // #8291: both databases use a dummy NoEcho password in the emulator.
+      'local-aws-emulator',
       // Issue #2056: an `unsafePlainText` secret behind a `{{resolve:...}}`
       // export; both stacks' prefixes are swept and asserted on success.
       'local-invoke-from-state',

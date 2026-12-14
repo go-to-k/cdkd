@@ -452,6 +452,12 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::RDS::DBSubnetGroup': released(
     `${API}AmazonRDS/latest/APIReference/API_DeleteDBSubnetGroup.html (synchronous)`
   ),
+  'AWS::RDS::DBParameterGroup': released(
+    `${API}AmazonRDS/latest/APIReference/API_DeleteDBParameterGroup.html (synchronous; SDK provider is emulator-only)`
+  ),
+  'AWS::RDS::DBClusterParameterGroup': released(
+    `${API}AmazonRDS/latest/APIReference/API_DeleteDBClusterParameterGroup.html (synchronous; SDK provider is emulator-only)`
+  ),
   'AWS::DocDB::DBSubnetGroup': released(
     `${API}documentdb/latest/developerguide/API_DeleteDBSubnetGroup.html (synchronous)`
   ),

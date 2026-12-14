@@ -603,6 +603,11 @@ its type. Search this section for your type, for example
 [Importing by resource type](import-resource-types.md) lists the `--resource`
 value each type expects and describes the Cloud Control API fallback.
 
+With [`--aws-emulator`](aws-emulator.md#rds-cannot-find-a-parameter-group),
+cdkd also looks up RDS parameter groups by `DBClusterParameterGroupName` or
+`DBParameterGroupName`. For an unnamed group, pass its RDS name with
+`--resource`.
+
 ### Found without a flag
 
 cdkd finds these types by the

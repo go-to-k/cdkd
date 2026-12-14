@@ -10757,6 +10757,7 @@
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
         "import-attribute-readback-final",
+        "local-aws-emulator",
         "rds-aurora",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-snapshot-restore",
@@ -10779,6 +10780,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
         ],
         "rds-aurora": [
           "l1",
@@ -10810,6 +10815,7 @@
         "final-snapshot-delete-parameters",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
+        "local-aws-emulator",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
         "rds-dbinstance-additional-storage-volumes",
@@ -10834,6 +10840,10 @@
           "literal"
         ],
         "global-cluster-and-force-options": [
+          "l1",
+          "literal"
+        ],
+        "local-aws-emulator": [
           "l1",
           "literal"
         ],

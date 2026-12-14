@@ -4,16 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { SSMClient } from '@aws-sdk/client-ssm';
-import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
-import {
-  loadProviderClasses,
-  registerAllProviders,
-} from '../../../src/provisioning/register-providers.js';
 import {
   DELETE_BLOCKER_INVENTORY,
   type DeleteBlockerRow,
   type DeleteCall,
 } from '../../../src/provisioning/delete-blocker-inventory.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 import { fakeValue } from './sdk-wire-harness.js';
 import { DELETE_CASES, type DeleteCase } from './delete-blocker-delete-call-cases.js';
 
@@ -43,8 +39,7 @@ const REGION = 'us-east-1';
 const NOOP_COUNT = 5;
 const TESTED_COUNT = 2;
 
-const registry = new ProviderRegistry();
-registerAllProviders(registry, await loadProviderClasses());
+const { realAws, emulator } = loadProviderRegistries();
 
 interface Run {
   readonly sent: string[];
@@ -92,6 +87,7 @@ interface Outcome {
 
 /** What `type`'s registered `delete()` sends for case `c`, up to `until`. */
 async function runDelete(type: string, c: DeleteCase, until?: string): Promise<Outcome> {
+  const registry = realAws.getProviderType(type) === 'sdk' ? realAws : emulator;
   const run: Run = { sent: [], responses: c.responses ?? {}, done: false };
   let settled = false;
   let error: unknown;
@@ -242,7 +238,7 @@ describe('the delete call of every unblocked delete-blocker row (#7318)', () => 
 
     it('rejects a noop row whose delete never settles', async () => {
       const browser = 'AWS::BedrockAgentCore::Browser';
-      vi.spyOn(registry.getProvider(browser), 'delete').mockReturnValue(new Promise(() => {}));
+      vi.spyOn(realAws.getProvider(browser), 'delete').mockReturnValue(new Promise(() => {}));
       expect(await deleteCallProblems(browser, { kind: 'noop' })).toEqual([
         "a noop row's delete() never settled (it sent nothing)",
       ]);

@@ -43,11 +43,9 @@ import {
   findViolations,
   runSelfProbes,
 } from '../../../scripts/check-provider-update-context.ts';
-import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
-
-const providerClasses = await loadProviderClasses();
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../..');
 const SCRIPT = join(REPO_ROOT, 'scripts/check-provider-update-context.ts');
@@ -248,6 +246,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'EMRInstanceFleetConfigProvider',
       'EMRInstanceGroupConfigProvider',
       'ElastiCacheProvider',
+      'EmulatorRDSParameterGroupProvider',
       'EventBridgeArchiveProvider',
       'EventBridgeBusProvider',
       'EventBridgeRuleProvider',
@@ -334,7 +333,7 @@ describe('provider UpdateContext fence — the runtime witness', () => {
       registered.set(provider.constructor.name, provider);
     },
   } as unknown as ProviderRegistry;
-  registerAllProviders(recorder, providerClasses);
+  loadProviderRegistries(recorder, recorder);
 
   const staticVerdicts = new Map(report.classes.map((c) => [c.name, c.verdict]));
 

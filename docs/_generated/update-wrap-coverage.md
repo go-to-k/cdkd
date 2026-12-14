@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **104**
-- Wrapped: **96**
+- Provider classes with `update()`: **105**
+- Wrapped: **97**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -110,6 +110,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `RDSDBProxyEndpointProvider` | `rds-dbproxy-endpoint-provider.ts` | wrapped |
 | `RDSDBProxyProvider` | `rds-dbproxy-provider.ts` | wrapped |
 | `RDSDBProxyTargetGroupProvider` | `rds-dbproxy-targetgroup-provider.ts` | wrapped |
+| `EmulatorRDSParameterGroupProvider` | `rds-parameter-group-provider.ts` | wrapped |
 | `RDSProvider` | `rds-provider.ts` | wrapped |
 | `Route53Provider` | `route53-provider.ts` | wrapped |
 | `S3BucketPolicyProvider` | `s3-bucket-policy-provider.ts` | wrapped |
