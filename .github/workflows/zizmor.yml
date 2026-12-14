@@ -75,7 +75,7 @@ jobs:
             0) echo "audit=true" >> "$GITHUB_OUTPUT" ;;
             1)
               echo "audit=false" >> "$GITHUB_OUTPUT"
-              echo "No workflow, composite action or zizmor config changed: nothing to audit."
+              echo "No zizmor input or config changed: nothing to audit."
               ;;
             *) echo "::error::scope check failed (grep exit $rc)"; exit "$rc" ;;
           esac
