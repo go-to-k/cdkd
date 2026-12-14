@@ -36,6 +36,7 @@ it.each([
   { pairs: 'parameter', maintenance: 'lookup', scale: true, promoted: true },
   { pairs: 'parameter', maintenance: 'password', scale: false, promoted: false },
   { pairs: 'selected', maintenance: true, scale: true, promoted: true },
+  { pairs: 'selected', maintenance: true, scale: false, promoted: false },
   { pairs: 'unselected', maintenance: true, scale: true, promoted: false },
   { pairs: 'whole-selected', maintenance: false, scale: true, promoted: true },
   { pairs: 'whole-omitted', maintenance: false, scale: true, promoted: false },
@@ -136,10 +137,10 @@ it.each([
       },
     },
     async (value) =>
-      JSON.parse(JSON.stringify(value, (_, v) => {
+      JSON.parse(JSON.stringify(value, (_, input) => {
+        const v = input?.['Fn::If'] ? input['Fn::If'][conditions.UseCount ? 1 : 2] : input;
         if (v?.['Fn::Join']) return reader.Value;
         if (v?.Ref === 'Password') return '***';
-        if (v?.['Fn::If']) return v['Fn::If'][conditions.UseCount ? 1 : 2];
         if (v?.Ref === 'PairCount') return scale ? 2 : 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Count') return 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Window') return '1:01:00';
