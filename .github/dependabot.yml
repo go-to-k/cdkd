@@ -44,9 +44,9 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    # Actions supports one cooldown for all version updates. Keep the major-update hold.
     cooldown:
-      default-days: 7
-      semver-major-days: 14
+      default-days: 14
     schedule:
       interval: "weekly"
       day: "monday"
