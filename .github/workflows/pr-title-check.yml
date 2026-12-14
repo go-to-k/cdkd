@@ -84,7 +84,7 @@ jobs:
       # go-to-k/cdkd#2717). A fork gets the BASE checker; a same-repo PR gets
       # the head, for the reason in the `ref:` comment. The file list comes
       # from the API below either way.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # SAME-REPO PR -> the head; FORK PR -> the base.
           #

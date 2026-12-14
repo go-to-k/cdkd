@@ -75,7 +75,7 @@ jobs:
       # check reports green while the violation ships. Found by the security
       # review of go-to-k/cdkd#2717; the `english-pr` job in
       # `issue-conventions.yml` had it right and these two did not.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # SAME-REPO PR -> the head; FORK PR -> the base.
           #

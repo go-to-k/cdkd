@@ -93,7 +93,7 @@ jobs:
       # never whatever the tag points at: a tag pushed ahead of the release
       # (the version is public in the release PR title) would otherwise be
       # adopted by the GitHub release and its commit published.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.sha }}
           persist-credentials: false
