@@ -314,7 +314,7 @@ export function recordedAndDesiredOf(
   // against the old pair count. Check the template before narrowing the move,
   // independently of which reader the promotion pass visits first.
   if (change?.resourceType === 'AWS::FSx::FileSystem' && prop === 'OntapConfiguration') {
-    const template = change.desiredProperties?.[prop];
+    const template = change.desiredProperties?.[prop] ?? pc.newValue;
     const raw = conditions ? takenFnIfArms(template, conditions) : template;
     // A reference in another member (for example a maintenance window)
     // cannot move the addresses. A whole-object intrinsic can.
@@ -344,8 +344,10 @@ export function recordedAndDesiredOf(
     // Ordinary parameter changes already appear in the resolved diff.
     // An unreadable count stays speculative in ontapHaPairsChange. A masked
     // sibling (e.g. the admin password) says nothing about the count.
-    if ((pc.inPlacePropagated || pc.replacementPropagated) && hasCount) {
-      return { oldValue: pc.oldValue, newValue: pc.oldValue };
+    if (pc.inPlacePropagated || pc.replacementPropagated) {
+      // The selected configuration may omit HAPairs entirely. Pass that
+      // omission through, keeping an unresolved whole-object intrinsic unknown.
+      return { oldValue: pc.oldValue, newValue: hasCount ? pc.oldValue : raw };
     }
   }
   return { oldValue: pc.oldValue, newValue: pc.newValue };

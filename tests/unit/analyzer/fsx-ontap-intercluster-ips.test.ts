@@ -37,6 +37,8 @@ it.each([
   { pairs: 'parameter', maintenance: 'password', scale: false, promoted: false },
   { pairs: 'selected', maintenance: true, scale: true, promoted: true },
   { pairs: 'unselected', maintenance: true, scale: true, promoted: false },
+  { pairs: 'whole-selected', maintenance: false, scale: true, promoted: true },
+  { pairs: 'whole-omitted', maintenance: false, scale: true, promoted: false },
 ])('rechecks ONTAP readers (pairs $pairs, maintenance $maintenance, scale $scale)', async ({ pairs, maintenance, scale, promoted }) => {
   const type = 'AWS::FSx::FileSystem';
   const attr = 'OntapInterclusterIpAddresses';
@@ -48,7 +50,7 @@ it.each([
       ? { Type: 'String', Value: updated && scale ? '2' : '1', Description: updated ? 'new' : 'old' }
       : { ServiceToken: 'example', Seed: updated && scale === true ? 'b' : 'a' };
   const forced = new Set(scale === 'force' ? ['Count'] : maintenance === 'force' ? ['Window'] : []);
-  const conditions = { UseCount: pairs === 'selected' };
+  const conditions = { UseCount: pairs === 'selected' || pairs === 'whole-selected' };
   const countRead = { 'Fn::GetAtt': ['Count', pairs === 'ssm' ? 'Value' : 'Pairs'] };
   function pairInput() {
     if (pairs === 'parameter') return { Ref: 'PairCount' };
@@ -60,7 +62,7 @@ it.each([
     StorageCapacity: 2048,
     SubnetIds: ['subnet-test'],
     OntapConfiguration: {
-      DeploymentType: 'SINGLE_AZ_2', HAPairs, WeeklyMaintenanceStartTime,
+      DeploymentType: 'SINGLE_AZ_2', ...(HAPairs !== undefined && { HAPairs }), WeeklyMaintenanceStartTime,
       ...(maintenance === 'password' && { FsxAdminPassword: typeof HAPairs === 'number' ? '***' : { Ref: 'Password' } }),
     },
   });
@@ -83,7 +85,7 @@ it.each([
       Fs: {
         physicalId: 'fs-test',
         resourceType: type,
-        properties: filesystem(1, '1:01:00'),
+        properties: filesystem(pairs === 'whole-omitted' ? undefined : 1, '1:01:00'),
         attributes: { [attr]: addresses },
       },
       Ips: {
@@ -107,7 +109,16 @@ it.each([
         },
         Fs: {
           Type: type,
-          Properties: filesystem(
+          Properties: pairs === 'whole-selected' || pairs === 'whole-omitted' ? {
+            ...filesystem(undefined, '1:01:00'),
+            OntapConfiguration: {
+              'Fn::If': [
+                'UseCount',
+                filesystem(countRead, '1:01:00').OntapConfiguration,
+                filesystem(undefined, '1:01:00').OntapConfiguration,
+              ],
+            },
+          } : filesystem(
             pairInput(),
             maintenance === 'force' || maintenance === 'lookup'
               ? { 'Fn::GetAtt': ['Window', 'Time'] }
@@ -128,7 +139,7 @@ it.each([
       JSON.parse(JSON.stringify(value, (_, v) => {
         if (v?.['Fn::Join']) return reader.Value;
         if (v?.Ref === 'Password') return '***';
-        if (v?.['Fn::If']) return 1;
+        if (v?.['Fn::If']) return v['Fn::If'][conditions.UseCount ? 1 : 2];
         if (v?.Ref === 'PairCount') return scale ? 2 : 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Count') return 1;
         if (v?.['Fn::GetAtt']?.[0] === 'Window') return '1:01:00';
