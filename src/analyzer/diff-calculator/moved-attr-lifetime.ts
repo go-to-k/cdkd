@@ -191,6 +191,11 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   'AWS::EC2::VPCGatewayAttachment': {
     AttachmentType: status('which kind of gateway is attached'),
   },
+  'AWS::FSx::FileSystem': {
+    OntapInterclusterIpAddresses: staysUsable(
+      'ONTAP adds HA pairs alongside the existing file servers and cannot remove a pair'
+    ),
+  },
   'AWS::IAM::Group': {
     Arn: takenAway('UpdateGroup moves the group to the new path; the old ARN names nothing'),
   },

@@ -214,7 +214,12 @@ async function valueMayChange(
       readsUpdatedCustomResource = true;
       continue;
     }
-    const verdict = inPlaceUpdateMayMove(change, reads, resources?.[logicalId]?.attributes);
+    const verdict = inPlaceUpdateMayMove(
+      change,
+      reads,
+      changes,
+      resources?.[logicalId]?.attributes
+    );
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
@@ -373,6 +378,7 @@ export async function findChangedDeferredExports(
 function inPlaceUpdateMayMove(
   change: ResourceChange,
   reads: ReadonlySet<string>,
+  changes: ReadonlyMap<string, ResourceChange>,
   // go-to-k/cdkd#7575: the upstream record's attributes, for a move test.
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): 'changed' | 'after-update' | 'unchanged' {
@@ -408,7 +414,7 @@ function inPlaceUpdateMayMove(
         type,
         attr,
         changed,
-        (prop) => recordedAndDesiredOf(change, prop),
+        (prop) => recordedAndDesiredOf(change, prop, changes),
         recordedAttributes
       )
     ) {

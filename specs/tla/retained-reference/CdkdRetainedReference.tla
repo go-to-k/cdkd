@@ -5,6 +5,7 @@
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/analyzer/implicit-delete-deps.ts
+     src/analyzer/connect-campaign-delete-edges.ts
      src/cli/commands/destroy-runner/superseded-schedule.ts
      src/deployment/deploy-engine/dependencies.ts
 
@@ -14,7 +15,7 @@
    readback, no conflicting recorded order, and successful app deletes.
    The scheduler may finish
    any ready delete first, including an unrelated policy. Waits models
-   the shared per-resource edge (implicit-delete-deps.ts:240), used in
+   the shared per-resource edge (implicit-delete-deps.ts:241), used in
    reverse creation order on destroy and directly by deploy removals
    (dependencies.ts:153). Project models the ordering imposed by the slots
    for paths crossing old copies (superseded-schedule.ts:37). The current
@@ -34,10 +35,10 @@ vars == <<live, observed, declared, apps, policies, old, user, base, refused>>
 Apps == {"App1", "App2"}
 Policies == {"Policy1", "Policy2"}
 
-Init ==
+Start(links) ==
   /\ live \in [Apps -> Policies]
   /\ observed = live
-  /\ declared = Apps
+  /\ declared = links
   /\ apps = Apps
   /\ policies = Policies
   /\ old \in SUBSET (Apps \cup Policies)
@@ -91,7 +92,14 @@ Next ==
         \/ \E p \in policies : DeletePolicy(p)
         \/ DeleteBase
 
-Spec == Init /\ [][Next]_vars
+Spec == Start(Apps) /\ [][Next]_vars
+
+(* #8313: a Campaign (App) names an InstanceOnboarding (Policy) by
+   literal ConnectInstanceId. No template dependency exists to drop.
+   Recover matches the literal to the onboarding for that instance.
+   A DeletePolicy refusal stands for offboarding with live campaigns. *)
+LiteralSpec == (Start({}) /\ old = {}) /\ [][Next]_vars
+
 NoDeleteInUse ==
   /\ ~refused
   /\ user => "App1" \in apps

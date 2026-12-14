@@ -164,7 +164,7 @@ export function promoteInPlaceAttributeDependents(
               upstreamType,
               attr,
               changedProps,
-              (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop),
+              (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes),
               recordedAttributesOf?.(upstreamId)
             )
           )
@@ -296,10 +296,27 @@ export function promoteInPlaceAttributeDependents(
  */
 export function recordedAndDesiredOf(
   change: ResourceChange | undefined,
-  prop: string
+  prop: string,
+  changes: ReadonlyMap<string, ResourceChange>
 ): { oldValue: unknown; newValue: unknown } | undefined {
   const pc = change?.propertyChanges?.find((c) => c.path === prop);
-  return pc === undefined ? undefined : { oldValue: pc.oldValue, newValue: pc.newValue };
+  if (!pc) return undefined;
+  // A real maintenance edit can leave a simultaneous HA expansion resolved
+  // against the old pair count. Check the template before narrowing the move,
+  // independently of which reader the promotion pass visits first.
+  if (change?.resourceType === 'AWS::FSx::FileSystem' && prop === 'OntapConfiguration') {
+    const raw = change.desiredProperties?.[prop];
+    // A reference in another member (for example a maintenance window)
+    // cannot move the addresses. A whole-object intrinsic can.
+    const pairs = raw && typeof raw === 'object' && 'HAPairs' in raw ? raw.HAPairs : raw;
+    for (const id of extractGetAttRefs(pairs).keys()) {
+      const source = changes.get(id);
+      if (source && source.changeType !== 'NO_CHANGE') {
+        return { oldValue: pc.oldValue, newValue: raw };
+      }
+    }
+  }
+  return { oldValue: pc.oldValue, newValue: pc.newValue };
 }
 
 /**

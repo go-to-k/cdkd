@@ -480,8 +480,8 @@ importers:
         version: 2.9.1
     devDependencies:
       '@aws-cdk/aws-service-spec':
-        specifier: 0.1.239
-        version: 0.1.239
+        specifier: 0.1.241
+        version: 0.1.241
       '@aws-cdk/cloudformation-diff':
         specifier: ^2.187.9
         version: 2.187.9(@aws-sdk/client-cloudformation@3.1189.0)
@@ -569,8 +569,8 @@ packages:
   '@aws-cdk/asset-node-proxy-agent-v6@2.1.3':
     resolution: {integrity: sha512-98We1QWfin9vtuuQtNFhIIAEWb8CreyYTAP0Vn8HqSBoNiFJM9nZgifJeQawT9Wq0NX1HCNFlxCyTccIrK1PSA==}
 
-  '@aws-cdk/aws-service-spec@0.1.239':
-    resolution: {integrity: sha512-U3adWvTH3q2UTBGjtc6Tx6ZSgvJ3GGuJcajI95EzfithDrWlBlxMN5rFu2A3drGD/UZXDaVN5i2L6qqTsTp1Ng==}
+  '@aws-cdk/aws-service-spec@0.1.241':
+    resolution: {integrity: sha512-gil9tXX/KzVaaqfxumEdEq939h9TrtDd159mR0e0hqSMSDjmyi8e7ufwRoEpd+5kfiPQOUX/FQ9PJQOaCii1rQ==}
 
   '@aws-cdk/cdk-assets-lib@1.4.8':
     resolution: {integrity: sha512-PQn5aeVw3MVn0dWRZ70yWKLaNjceWL6N3x0Kg8Y4IG3CohEDEoDuEX/RsqVg9zOXDYxXOsdwO5JyIztJYSA/sQ==}
@@ -622,6 +622,9 @@ packages:
 
   '@aws-cdk/service-spec-types@0.0.305':
     resolution: {integrity: sha512-0q0uuUeVFpre/7qLahPgu0mx1Phr+B9Uc43UshNK04E9DuovPCfutIG9HN11gH0XzblylkAGL+pAx9h4iYfoZA==}
+
+  '@aws-cdk/service-spec-types@0.0.307':
+    resolution: {integrity: sha512-c/zQZ/5a2cIjHdwp7AYWnj2SvViYiEQK5JUg4gPZQO3EN+gTKRpM589pZOt6gaZWpMnBsh7goHunPmIVsEerAw==}
 
   '@aws-cdk/toolkit-lib@1.46.1':
     resolution: {integrity: sha512-rl+hoGAaERXr+3nfaSqyTQfvN1So4Fl4yflPS4iQzBxx7L6Bri3BnSdPiQ/Hk9KmiwMgvzqq84lPipw26uhq8Q==}
@@ -4882,9 +4885,10 @@ snapshots:
 
   '@aws-cdk/asset-node-proxy-agent-v6@2.1.3': {}
 
-  '@aws-cdk/aws-service-spec@0.1.239':
+  '@aws-cdk/aws-service-spec@0.1.241':
     dependencies:
-      '@aws-cdk/service-spec-types': 0.0.305
+      '@aws-cdk/service-spec-types': 0.0.307
+      '@cdklabs/tskb': 0.0.4
 
   '@aws-cdk/cdk-assets-lib@1.4.8':
     dependencies:
@@ -4931,7 +4935,7 @@ snapshots:
 
   '@aws-cdk/cloudformation-diff@2.187.9(@aws-sdk/client-cloudformation@3.1189.0)':
     dependencies:
-      '@aws-cdk/aws-service-spec': 0.1.239
+      '@aws-cdk/aws-service-spec': 0.1.241
       '@aws-cdk/service-spec-types': 0.0.305
       '@aws-sdk/client-cloudformation': 3.1189.0
       chalk: 4.1.2
@@ -4945,6 +4949,10 @@ snapshots:
       '@aws-cdk/cloud-assembly-schema': 55.6.0
 
   '@aws-cdk/service-spec-types@0.0.305':
+    dependencies:
+      '@cdklabs/tskb': 0.0.4
+
+  '@aws-cdk/service-spec-types@0.0.307':
     dependencies:
       '@cdklabs/tskb': 0.0.4
 

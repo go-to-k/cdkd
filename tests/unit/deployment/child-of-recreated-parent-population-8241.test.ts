@@ -150,6 +150,14 @@ function mechanicalVerdict(pair: string): string | undefined {
 
 /** Candidates decided by a measurement or an API reference, and NOT in the table. */
 const REVIEWED: Readonly<Record<string, string>> = {
+  'AWS::ConnectCampaignsV2::Campaign AWS::ConnectCampaignsV2::InstanceOnboarding':
+    'measured (#8313): DeleteConnectInstanceConfig refused with InvalidStateException while an Initialized journey existed. The campaign and onboarding were both still readable.',
+  'AWS::ConnectCampaignsV2::InstanceIntegration AWS::ConnectCampaignsV2::InstanceOnboarding':
+    'measured (#8313): the Lambda integration and its invoke permission survive DeleteConnectInstanceConfig and re-onboarding under the same instance ID.',
+  'AWS::CloudExtensions::ProfileEntry AWS::CloudExtensions::Profile':
+    'measured (#8313): DeleteProfile drops entries, but creating the same name returns a new ProfileId. The create-only ProfileId on the entry changes, forcing replacement.',
+  'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
+    'an ordinary workgroup is independent of the service-managed express-default endpoint. Deleting ExpressConfiguration resets its settings only (Redshift Serverless Express guide).',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Function':
     'measured (#8229): survives DeleteFunction and stays on the function re-created under the name',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Version':
@@ -219,17 +227,11 @@ describe('child-of-recreated-parent: one verdict per spec-derived candidate (#82
  * PR that refreshes the snapshot.
  */
 const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
-  'AWS::Assurance::Environment',
   'AWS::BackupExternal::Appliance',
   'AWS::BackupExternal::ApplianceNode',
   'AWS::BackupExternal::ResourceProvider',
   'AWS::BackupExternal::ResourceTarget',
-  'AWS::CloudExtensions::Profile',
-  'AWS::CloudExtensions::ProfileEntry',
   'AWS::CloudFormation::TypePolicy',
-  'AWS::CloudWatch::Experiment',
-  'AWS::ConnectCampaignsV2::InstanceIntegration',
-  'AWS::ConnectCampaignsV2::InstanceOnboarding',
   'AWS::CustomerProfiles::IntentDefinition',
   'AWS::DSQL::Stream',
   'AWS::IoTManagedIntegrations::AccountAssociation',
@@ -241,7 +243,6 @@ const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
   'AWS::Lambda::Layer',
   'AWS::ObservabilityAdmin::Connector',
   'AWS::QuickSight::Account',
-  'AWS::RedshiftServerless::ExpressConfiguration',
 ];
 
 describe('registry types outside the spec (#8241)', () => {

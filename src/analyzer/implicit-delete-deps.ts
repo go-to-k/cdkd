@@ -1,4 +1,5 @@
 import * as cc from '../provisioning/cc-top-level-removals.js';
+import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
 
 /**
  * Type-based implicit deletion dependency rules.
@@ -274,6 +275,10 @@ export const IMPLICIT_DELETE_EDGE_KINDS: readonly ImplicitDeleteEdgeKind[] = [
   { name: 'nat-held-address', compute: (r, c, e) => computeNatHeldAddressEdges(r, c, e) },
   { name: 'stage-canary', compute: (r, c, e) => computeStageCanaryEdges(r, c, e) },
   { name: 'lambda-vpc-eni', compute: (r, c, e) => computeLambdaVpcEdges(r, c, e) },
+  {
+    name: 'connect-campaigns',
+    compute: (r, c, e) => connectCampaignDeleteEdges(r, cycleSafeEdgeAdder(c, e)),
+  },
   { name: 'retained-reference', compute: computeRetainedReferenceEdges },
 ];
 

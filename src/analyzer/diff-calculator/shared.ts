@@ -353,6 +353,9 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   'AWS::EC2::VPCGatewayAttachment': Object.freeze({
     AttachmentType: new Set(['InternetGatewayId', 'VpnGatewayId']),
   }),
+  'AWS::FSx::FileSystem': Object.freeze({
+    OntapInterclusterIpAddresses: new Set(['OntapConfiguration']),
+  }),
   // UpdateUser / UpdateGroup move the principal to the new path, and the ARN
   // carries it: a policy granting the old ARN would keep naming nothing. A
   // removed Path moves nothing (`IN_PLACE_UPDATE_ATTR_MOVE_TESTS`, #7538).
@@ -495,6 +498,22 @@ function bagOf(value: unknown): Record<string, unknown> | null | undefined {
     : undefined;
 }
 
+// Adding ONTAP HA pairs adds file servers. Maintenance edits leave the existing
+// intercluster addresses alone. Keep the reader when either count is unresolved.
+function ontapHaPairsChange(oldValue: unknown, newValue: unknown): boolean {
+  const before = bagOf(oldValue);
+  const after = bagOf(newValue);
+  if (after === undefined) return true;
+  // The provider leaves removed fields in place and sends numeric strings as numbers.
+  const desired = after?.['HAPairs'];
+  if (desired === undefined) return false;
+  if (!before) return true;
+  const previous = before['HAPairs'] ?? 1;
+  const count = (value: unknown) =>
+    typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
+  return count(previous) !== count(desired);
+}
+
 /**
  * go-to-k/cdkd#7001: an S3 `MetadataConfiguration` edit re-creates its
  * destination and journal table only when the whole configuration is added
@@ -601,6 +620,9 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   }),
   'AWS::DynamoDB::GlobalTable': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
+  }),
+  'AWS::FSx::FileSystem': Object.freeze({
+    OntapInterclusterIpAddresses: Object.freeze({ OntapConfiguration: ontapHaPairsChange }),
   }),
   'AWS::IAM::Group': Object.freeze({
     Arn: Object.freeze({ Path: declaredIamPathMovesArn }),

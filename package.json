@@ -141,7 +141,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@aws-cdk/aws-service-spec": "0.1.239",
+    "@aws-cdk/aws-service-spec": "0.1.241",
     "@aws-cdk/cloudformation-diff": "^2.187.9",
     "@iconify-json/lucide": "^1.2.165",
     "@ox-content/islands": "3.15.0",

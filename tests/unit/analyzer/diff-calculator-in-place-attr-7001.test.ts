@@ -66,6 +66,10 @@ const SAMPLES: Readonly<Record<string, readonly [unknown, unknown]>> = {
     { LlmAsAJudge: { Instructions: 'a' } },
     { LlmAsAJudge: { Instructions: 'b' } },
   ],
+  'AWS::FSx::FileSystem.OntapConfiguration': [
+    { DeploymentType: 'SINGLE_AZ_2', HAPairs: 1 },
+    { DeploymentType: 'SINGLE_AZ_2', HAPairs: 2 },
+  ],
   'AWS::Pipes::Pipe.SourceParameters': [
     { SqsQueueParameters: { BatchSize: 1 } },
     { SqsQueueParameters: { BatchSize: 5 } },
