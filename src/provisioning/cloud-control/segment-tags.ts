@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import type { UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -27,6 +28,23 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
       );
     })
   );
+}
+
+/** A failed update's accepted additions can appear after the engine's
+ * settleUnsettledPrevious read. Include just those live keys in a resend. */
+export function segmentTagBaseline(previous: Model, live: Model, context?: UpdateContext): Model {
+  const attempted = context?.unsettledItems?.get('Tags');
+  if (!attempted?.size) return previous;
+  const recorded = readTagList(previous['Tags'], 'recorded');
+  const held = readTagList(live['Tags'], 'recorded');
+  if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
+  const additions = held.tags.filter(
+    ({ Key }) =>
+      attempted.has(Key) && isUsableAttemptedName(Key) && !recorded.tags.some((t) => t.Key === Key)
+  );
+  return additions.length
+    ? { ...previous, Tags: [...((previous['Tags'] as unknown[]) ?? []), ...additions] }
+    : previous;
 }
 
 /** Include removed keys in the confirmation, but never compare unrelated tags. */

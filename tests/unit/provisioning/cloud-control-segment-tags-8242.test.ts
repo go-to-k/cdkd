@@ -210,6 +210,33 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
     expect(result.leftUnsettled).toBeUndefined();
     expect(Object.fromEntries(tags)).toEqual({ managed: 'old', drop: 'restore', other: 'keep' });
   });
+  it.each([true, false])(
+    'removes an attempted key first seen during confirmation (old tags: %s)',
+    async (hasTags) => {
+      if (!hasTags) tags.delete('managed');
+      const previous = hasTags ? { ...base, Tags: [oldTag] } : base;
+      const start = Date.now();
+      const sleep = provider.sleep;
+      provider.sleep = async (ms: number) => {
+        await sleep(ms);
+        if (Date.now() - start === 10000) tags.set('late', 'added');
+      };
+      const result = await provider.update('Segment', id, type, previous, previous, {
+        unsettledProperties: new Set(['Tags']),
+        unsettledItems: new Map([['Tags', new Set(['late'])]]),
+      });
+      expect(result.leftUnsettled).toBeUndefined();
+      expect(Date.now() - start).toBeGreaterThanOrEqual(120000);
+      expect(
+        native.mock.calls
+          .filter(([command]) => command.input.tagKeys)
+          .map(([command]) => command.input.tagKeys)
+      ).toEqual([['late']]);
+      expect(Object.fromEntries(tags)).toEqual(
+        hasTags ? { managed: 'old', other: 'keep' } : { other: 'keep' }
+      );
+    }
+  );
   it('waits for a managed removal, tolerating unrelated keys during replay', async () => {
     const start = Date.now();
     const result = await provider.update(

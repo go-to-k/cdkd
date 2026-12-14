@@ -139,13 +139,13 @@ export async function update(
         context,
         log: idLog,
       },
-      () =>
+      (previous = previousProperties) =>
         this.updateInIdLogScope(
           logicalId,
           physicalId,
           resourceType,
           properties,
-          previousProperties,
+          previous,
           context,
           idLog
         )
