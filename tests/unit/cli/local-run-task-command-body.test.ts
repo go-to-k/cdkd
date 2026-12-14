@@ -378,7 +378,8 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     setEnv('HOME', credsDir);
     const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
     vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
-    await runTask([flag]);
+    if (flag === '--detach') await runTask(['--detach']);
+    else await runTask(['--keep-running']);
     expect(runEcsTaskMock).toHaveBeenCalledOnce();
     const { taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
     expect(taskIds()).toEqual([]);
@@ -399,7 +400,8 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     setEnv('CDK_DOCKER', 'docker');
     const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
     vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
-    await runTask([flag]);
+    if (flag === '--detach') await runTask(['--detach']);
+    else await runTask(['--keep-running']);
     expect(runEcsTaskMock).toHaveBeenCalledOnce();
     const { taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
     expect(taskIds()).toEqual([]);
