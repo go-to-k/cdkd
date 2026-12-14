@@ -26,7 +26,7 @@
 #
 # No AWS deploy is required — the asset builds and runs entirely against local
 # Docker (the ECS metadata sidecar uses the host's AWS credentials). There is
-# therefore no cdkd state to destroy; cleanup is a pure local-Docker sweep.
+# therefore no stack state to destroy. stop-task removes the local task.
 #
 # Run via `/run-integ local-run-task-cdkd-assets` (recommended) or directly:
 #
@@ -55,6 +55,7 @@ echo "[verify] step 1a: install + build cdkd"
 (cd "${REPO_ROOT}" && vp run build)
 
 cd "${TEST_DIR}"
+. ../local-task-cleanup.sh
 if [ ! -d node_modules ]; then
   vp install --prefer-offline
 fi
@@ -66,14 +67,13 @@ echo "[verify] step 1c: pre-pulling sidecar + asset base image"
 docker pull "${SIDECAR_IMAGE}"
 docker pull "${BUSYBOX_BASE}"
 
-# Cleanup trap: sweep cdkd-local containers + task networks on every exit path.
+# On failure, stop only the task created by this invocation.
 # No cdkd state / AWS resources are ever created, so there is nothing to destroy.
 cleanup() {
   rc=$?
   set +e
   echo "[verify] cleanup (exit ${rc}) — tearing down local Docker"
-  docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | xargs -r docker network rm >/dev/null 2>&1 || true
+  cleanup_fixture_task
   exit "${rc}"
 }
 trap cleanup EXIT
@@ -84,7 +84,7 @@ echo "[verify] step 2: cdkd local run-task ${TASK_PATH} (custom-qualifier fromAs
 # --detach so the one-shot container is left in place for a docker-logs read.
 # No --from-state / --state-bucket: the classification happens on the synth
 # template, and the asset builds from cdk.out.
-RUN_OUT="$(${CDKD} local run-task "${TASK_PATH}" --detach --container-host 127.0.0.1 2>&1)"
+RUN_OUT="$(${CDKD} local run-task "${TASK_PATH}" --cluster "${TASK_CLUSTER}" --detach --container-host 127.0.0.1 2>&1)"
 echo "${RUN_OUT}" | sed 's/^/[verify]   run-task> /'
 
 # On the PRE-fix binary, run-task would have classified the image as a plain
@@ -107,6 +107,7 @@ if ! grep -qF "${MARKER}" <<<"${LOGS}"; then
   exit 1
 fi
 
+stop_fixture_task
 echo ""
 echo "[verify] All checks passed: cdkd local run-task classified the custom-qualifier"
 echo "[verify] container-assets image URI as a CDK asset, built it from cdk.out, and ran it."

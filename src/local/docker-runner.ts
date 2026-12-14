@@ -698,10 +698,13 @@ export async function flushStdio(timeoutMs: number = 2000): Promise<void> {
  * because this typically runs from a `finally` and the parent has its own
  * error to surface.
  */
-export async function removeContainer(containerId: string): Promise<void> {
+export async function removeContainer(
+  containerId: string,
+  options?: { removeAnonymousVolumes: boolean }
+): Promise<void> {
   if (!containerId) return;
   const logger = getLogger().child('docker');
-  const args = ['rm', '-f', containerId];
+  const args = ['rm', '-f', ...(options?.removeAnonymousVolumes ? ['-v'] : []), containerId];
   try {
     await execFileAsync(getDockerCmd(), args);
     logger.debug(`Removed container ${containerId}`);

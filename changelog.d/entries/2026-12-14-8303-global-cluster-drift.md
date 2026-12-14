@@ -1,0 +1,2 @@
+- **`cdkd drift` no longer reports a primary joining an empty global cluster as a change to the parent.**
+  For RDS, DocumentDB and Neptune, `drift/baseline-keys.ts` compares `SourceDBClusterIdentifier` only when the template sets it on the global cluster. Existing records need no migration. Command tests cover both empty and populated baselines, and the Aurora integration test checks the untouched stack (#8303).

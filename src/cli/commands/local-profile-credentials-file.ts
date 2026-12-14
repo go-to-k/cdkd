@@ -99,6 +99,7 @@ export async function writeProfileCredentialsFile(
    * handler must only assign.
    */
   opts?: {
+    taskId?: string;
     onDirCreated?: (hostPath: string) => void;
     /**
      * Called when a FAILED write has removed the directory `onDirCreated` just
@@ -170,7 +171,8 @@ export async function writeProfileCredentialsFile(
         `docker -e env var).`
     );
   }
-  const dir = await mkdtemp(path.join(tmpdir(), 'cdkd-profile-creds-'));
+  const prefix = opts?.taskId ? `cdkd-profile-creds-${opts.taskId}-` : 'cdkd-profile-creds-';
+  const dir = await mkdtemp(path.join(tmpdir(), prefix));
   const hostPath = path.join(dir, 'credentials');
   opts?.onDirCreated?.(hostPath);
   // cdkd-local-env-identity: this writer chooses NO identity — it renders the
@@ -263,30 +265,9 @@ export async function writeProfileCredentialsFile(
  * way. `undefined` renders nothing, so a run that passed no `--profile` is not
  * told about a path that does not exist.
  *
- * ## Why the remedy is to NAME the path rather than to remove it
- *
- * Every exit path that can reach this notice leaves the CONTAINERS running with
- * this file bind-mounted, and that is the premise `local-run-task.ts`'s detach
- * arm already records: the file cannot be disposed there precisely because the
- * containers outlive the process. A force-exit is the same situation reached a
- * different way -- "container cleanup skipped" is what it announces -- so the
- * synchronous `rmSync` that suggests itself would be removing a mount the
- * surviving containers are still reading, on the strength of a premise this
- * repo has not measured either way. What the file is instead is INVISIBLE: it
- * is mode-0600 in `$TMPDIR`, nothing reports it, and one accumulates per
- * force-quit. Naming it is what the operator can act on, and it is what the
- * detach arm already does.
- *
- * ONE BUILDER FOR ALL THREE SITES, not three sentences that agree today. They
- * say the same thing for the same reason -- the two force-exit arms
- * (`local-run-task.ts`, `local-start-api.ts`) and the detach notice -- and a
- * wording that drifts between them is how an operator learns to read one shape
- * and miss another. Each CALLER supplies its own cause clause; this supplies
- * the remedy.
- *
- * `displayIdent` for the same reason the detach arm gives: the path is cdkd's
- * own `mkdtemp` output, so sanitization is the identity on it, but the rule
- * belongs to the SURFACE rather than to the value.
+ * A forced exit can leave containers using the file. Name it so the operator
+ * can remove it after teardown. A successful detach records it for stop-task
+ * and reports its path separately.
  */
 export function strandedProfileCredentialsNotice(hostPath: string | undefined): string | undefined {
   if (hostPath === undefined) return undefined;

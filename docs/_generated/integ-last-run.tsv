@@ -165,7 +165,7 @@ diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad1
 diff-superseded-old-copy	2026-12-11T06:16:55Z	PASS	80	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 dlm-lifecycle-policy	2026-12-07T06:48:21Z	PASS	165	verify.sh	rc ok, orph clean; event-based policy arm on #7811 699ff70df
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
-docdb-global-cluster	2026-12-03T13:10:28Z	PASS	255	verify.sh	rc ok, orph clean (#7640 b3)
+docdb-global-cluster	2026-12-14T08:11:09Z	PASS	271	verify.sh	Issue 8303: both parents clean, rc ok, orph clean
 docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 b3)
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -380,7 +380,7 @@ listener-cert-vgw-propagation	2026-12-08T15:28:29Z	PASS	427	verify.sh	rc ok, des
 local-aws-emulator	2026-11-29T14:45:21Z	FAIL	7	verify.sh	env: AWS Emulator docker image not present
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
-local-invoke	2026-11-13T05:08:51Z	PASS	30	verify.sh	rc ok, #6160
+local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
 local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
@@ -396,16 +396,16 @@ local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
 local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep clean, orph clean (no CFn/state/log-group leftovers); run on own temp state bucket (deleted)
-local-run-task	2026-12-10T11:54:22Z	PASS	30	verify.sh	rc ok, docker clean, ${NAME} env-vars arm
-local-run-task-awsvpc	2026-11-15T18:31:17Z	PASS	10	verify.sh	rc ok, docker sweep clean
-local-run-task-cdkd-assets	2026-11-29T13:02:41Z	PASS	18	verify.sh	rc ok, orph clean; #7208 full sweep
-local-run-task-from-state	2026-11-29T15:33:00Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep
-local-run-task-multi-container	2026-11-13T08:07:28Z	PASS	9	verify.sh	rc ok, docker sweep clean, #6194
+local-run-task	2026-12-14T09:38:35Z	PASS	37	verify.sh	rc ok, Docker clean, active Docker context and detached credentials and keep-running teardown
+local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
+local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
+local-run-task-from-state	2026-12-14T09:32:47Z	PASS	247	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8305
+local-run-task-multi-container	2026-12-14T09:39:34Z	PASS	24	verify.sh	rc ok, Docker clean, active Docker context and volumes and failed handoff cleanup
 local-start-agentcore	2026-11-17T16:51:17Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS resources (PR #6506)
 local-start-alb	2026-11-24T10:34:52Z	PASS	25	verify.sh	rc ok, docker clean; #6911 cdk-local 0.169.3 single-value --lb-port
 local-start-alb-cognito-from-state	2026-11-29T12:44:30Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-start-alb-from-state	2026-11-29T10:39:50Z	PASS	308	verify.sh	rc ok, orph clean; #7208 full sweep
-local-start-api	2026-11-21T12:35:50Z	PASS	25	verify.sh	rc ok, local-only, docker clean, PR6780
+local-start-api	2026-12-14T09:25:47Z	PASS	24	verify.sh	rc ok, Docker clean, local API smoke including AWS SDK error paths
 local-start-api-container	2026-11-07T15:32:43Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6020 4e09ba1
 local-start-api-rest-v1-non-proxy	2026-11-12T11:22:31Z	PASS	15	verify.sh	rc ok, docker sweep clean; #6140
 local-start-api-user-pool-authorizer	2026-11-29T12:35:41Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -474,7 +474,7 @@ pipes-input-template-removal	2026-12-12T05:20:51Z	PASS	185	verify.sh	#8092 PR #8
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
-rds-aurora	2026-12-04T19:47:29Z	PASS	4236	verify.sh	rc ok, orph clean
+rds-aurora	2026-12-14T09:16:09Z	PASS	4178	verify.sh	Issue 8303: untouched stack clean, rc ok, snapshots and resources gone
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-11T04:31:04Z	PASS	4999	verify.sh	rc ok, orph clean (#8023 EngineLifecycleSupport reset)

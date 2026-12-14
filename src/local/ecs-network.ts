@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { taskLabels } from './ecs-task-runner/detached-record.js';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
@@ -76,6 +77,7 @@ export function buildEndpointSubnet(subnetOctet: number): {
 }
 
 export interface TaskNetwork {
+  networkId?: string;
   /** Generated docker network name (`<prefix>-task-<rand>`). */
   networkName: string;
   /** Container id of the metadata-endpoints sidecar. Cleaned up at teardown. */
@@ -99,6 +101,7 @@ export interface TaskNetwork {
 }
 
 export interface CreateTaskNetworkOptions {
+  taskId?: string;
   /**
    * Docker network name prefix. Default `cdkd-local`; the runner injects
    * the CLI's `--cluster <name>`. The full name is `<prefix>-task-<rand>`.
@@ -143,22 +146,33 @@ export interface CreateTaskNetworkOptions {
  * by cdk-local's bundled ECS service emulator engine.
  */
 async function createNetworkAndSidecar(args: {
+  taskId?: string;
   networkName: string;
   cidr: string;
   sidecarIp: string;
   credentials?: CreateTaskNetworkOptions['credentials'];
   cluster?: string;
   skipPull: boolean;
-}): Promise<string> {
+}): Promise<{ networkId: string; sidecarContainerId: string }> {
   const logger = getLogger().child('ecs-network');
   const { networkName, cidr, sidecarIp, credentials, cluster, skipPull } = args;
 
   await pullImage(METADATA_ENDPOINT_IMAGE, skipPull);
 
   logger.info(`Creating docker network ${networkName} (subnet ${cidr})...`);
-  const createArgs = ['network', 'create', '--driver', 'bridge', '--subnet', cidr, networkName];
+  const createArgs = [
+    'network',
+    'create',
+    '--driver',
+    'bridge',
+    '--subnet',
+    cidr,
+    ...taskLabels(args.taskId),
+    networkName,
+  ];
+  let networkId: string;
   try {
-    await execFileAsync(getDockerCmd(), createArgs);
+    networkId = (await execFileAsync(getDockerCmd(), createArgs)).stdout.trim();
   } catch (err) {
     throw new DockerRunnerError(
       `docker network create failed: ${describeDockerFailure(err, createArgs)}. ` +
@@ -175,6 +189,7 @@ async function createNetworkAndSidecar(args: {
     'run',
     '-d',
     '--rm',
+    ...taskLabels(args.taskId),
     '--name',
     taskSidecarName(networkName),
     '--network',
@@ -233,7 +248,7 @@ async function createNetworkAndSidecar(args: {
       // here, so credentials never reach the `docker run` argv.
       env: dockerSpawnEnvWithSensitive(sidecarSensitiveEnv),
     });
-    return stdout.trim();
+    return { networkId, sidecarContainerId: stdout.trim() };
   } catch (err) {
     await destroyNetworkOnly(networkName);
     // `sidecarArgs` carries `-e CLUSTER=<value>` (credentials travel as
@@ -270,7 +285,8 @@ export async function createTaskNetwork(
     options.subnetOctet === undefined
       ? { cidr: DEFAULT_METADATA_ENDPOINT_SUBNET, sidecarIp: METADATA_ENDPOINT_IP }
       : buildEndpointSubnet(options.subnetOctet);
-  const sidecarContainerId = await createNetworkAndSidecar({
+  const { networkId, sidecarContainerId } = await createNetworkAndSidecar({
+    ...(options.taskId && { taskId: options.taskId }),
     networkName,
     cidr,
     sidecarIp,
@@ -278,7 +294,7 @@ export async function createTaskNetwork(
     ...(options.credentials !== undefined ? { credentials: options.credentials } : {}),
     ...(options.cluster !== undefined ? { cluster: options.cluster } : {}),
   });
-  return { networkName, sidecarContainerId, sidecarIp };
+  return { networkName, sidecarContainerId, sidecarIp, ...(options.taskId && { networkId }) };
 }
 
 /**

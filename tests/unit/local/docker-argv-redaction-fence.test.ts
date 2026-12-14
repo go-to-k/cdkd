@@ -137,6 +137,7 @@ const MIN_REDACTION_SITES: Record<string, number> = {
   'src/assets/docker-build.ts': 4,
   'src/local/docker-runner.ts': 7,
   'src/local/ecr-puller.ts': 2,
+  'src/local/detached-tasks.ts': 1,
   'src/local/ecs-network.ts': 3,
   // Split across the entry and its sibling directory (go-to-k/cdkd#5835);
   // the four sum to the single file's former 9.
@@ -411,6 +412,7 @@ const MIN_DOCKER_EXEC_CATCHES: Record<string, number> = {
   'src/assets/docker-build.ts': 2,
   'src/local/docker-runner.ts': 5,
   'src/local/ecr-puller.ts': 2,
+  'src/local/detached-tasks.ts': 1,
   'src/local/ecs-network.ts': 3,
   // Split across the entry and its sibling directory (go-to-k/cdkd#5835);
   // the four sum to the single file's former 6.
@@ -477,6 +479,7 @@ describe('docker argv redaction fence (issue #2440)', () => {
     expect(FENCED_MODULES).toEqual([
       'src/assets/docker-asset-publisher.ts',
       'src/assets/docker-build.ts',
+      'src/local/detached-tasks.ts',
       'src/local/docker-runner.ts',
       'src/local/ecr-puller.ts',
       'src/local/ecs-network.ts',

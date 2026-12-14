@@ -7,9 +7,9 @@ description: "Deploy a CDK app into AWS Emulator with cdkd, then run its functio
 
 [AWS Emulator](https://github.com/aws/aws-emulator) runs the AWS APIs on your
 own machine. cdkd deploys your CDK app into it, and `cdkd local` runs that
-app's functions and APIs against what you deployed. One flag,
-`--aws-emulator`, sets up every command, so the whole loop runs without real
-AWS credentials, shell variables or a redeploy per code edit.
+app's functions and APIs against what you deployed. The `--aws-emulator`
+flag configures both steps, so the whole loop runs without real AWS
+credentials, shell variables or a redeploy per code edit.
 
 > [!IMPORTANT]
 > **Experimental.** The AWS Emulator target (`--aws-emulator` and its
@@ -90,7 +90,7 @@ to put the flag after the target, or to write `--aws-emulator=<url>`.
 ### `CDKD_AWS_EMULATOR`
 
 To avoid typing the flag, set `CDKD_AWS_EMULATOR=1`, or the emulator's URL.
-Every cdkd command then behaves as if `--aws-emulator` were given:
+Commands that accept `--aws-emulator` behave as if you had passed the flag:
 
 ```bash
 export CDKD_AWS_EMULATOR=1
@@ -99,8 +99,8 @@ cdkd local invoke MyStack/Handler --from-state
 ```
 
 > [!WARNING]
-> `CDKD_AWS_EMULATOR` applies to every command, not just `cdkd local`. In a
-> shell that exports it, `cdkd deploy` deploys into the emulator too. Set it
+> In a shell that exports `CDKD_AWS_EMULATOR` for a local workload,
+> `cdkd deploy` deploys into the emulator too. Set it
 > per command (`CDKD_AWS_EMULATOR=1 cdkd local ...`), or unset it before you
 > deploy to a real account.
 
@@ -377,7 +377,7 @@ to `0.0.0.0` on the host itself: that opens it to your network.
 | S3 addressing | Keep the URL on `127.0.0.1`. cdkd rewrites `localhost` to it, and inside containers the URL stays loopback, so S3 stays path-style. |
 | `--auth off` | When the emulator runs without authentication, there is no `emulator_credentials` file. cdkd notices, and containers get fixed placeholder keys. |
 | Several emulators | Run each on its own port and pass its URL: `--aws-emulator https://127.0.0.1:9300`. The port selects `~/.aws/emulator/<port>/`. |
-| Region | `--region`, `AWS_REGION` or `AWS_DEFAULT_REGION` when set; else, on every `cdkd local` command, the stack's `env.region` or deployed region; else the run's `config` region. |
+| Region | `--region`, `AWS_REGION` or `AWS_DEFAULT_REGION` when set; else, for local workloads, the stack's `env.region` or deployed region; else the run's `config` region. |
 | SQS queue URLs | SQS calls stay local: 1.0.580 and later return local queue URLs, and an older emulator's real-shaped ones are rewritten; see the note below. |
 | `enforceSSL` policies | Sent without their `aws:SecureTransport` `Deny` statement, with a warning; see the note below. State keeps the templated policy. |
 | Docker image assets | Refused before anything is built. The emulator's ECR does not accept image pushes yet, and before 1.0.338 it returned repository URIs on the real `amazonaws.com` registry, so a push would have left your machine. File assets publish normally. |

@@ -88,12 +88,19 @@ import {
  * the attachment's device as drift that `--revert` could not undo. A DECLARED
  * list is still compared, over its declared devices only (the EC2 provider's
  * readback).
+ *
+ * RDS, DocumentDB and Neptune `GlobalCluster` `SourceDBClusterIdentifier`
+ * (go-to-k/cdkd#8303): a DBCluster can join an empty global cluster as its
+ * primary. A later capture of the parent can report that writer as its source.
  */
 const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::S3::Bucket': ['NotificationConfiguration'],
   'AWS::Events::EventBus': ['Policy'],
   'AWS::IAM::ManagedPolicy': ['Groups', 'Roles', 'Users'],
   'AWS::EC2::Instance': ['BlockDeviceMappings'],
+  'AWS::RDS::GlobalCluster': ['SourceDBClusterIdentifier'],
+  'AWS::DocDB::GlobalCluster': ['SourceDBClusterIdentifier'],
+  'AWS::Neptune::GlobalCluster': ['SourceDBClusterIdentifier'],
 };
 
 /**

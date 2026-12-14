@@ -93,7 +93,7 @@ export interface RunEcsTaskOptions {
    * URI's own region (issue #2536).
    */
   ecrRoleArn?: string;
-  /** Don't `docker rm -f` containers on task exit; useful for `docker exec` post-mortems. */
+  /** Keep containers for inspection after task exit. */
   keepRunning: boolean;
   /** Start the containers and return without streaming logs. */
   detach: boolean;
@@ -231,6 +231,8 @@ export interface RunEcsTaskOptions {
  * handler.
  */
 export interface EcsRunState {
+  /** Ownership label for a run that can outlive this process. */
+  taskId?: string;
   network: TaskNetwork | undefined;
   /** Resolved docker volume names (`docker volume rm` on teardown). */
   dockerVolumeNames: string[];

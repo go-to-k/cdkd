@@ -16,6 +16,7 @@ vi.mock('../../../src/cli/commands/drift/revert-verify.js', () => ({
   verifyRevertedStack: vi.fn(async () => ({ notApplied: 0, unverified: 0 })),
 }));
 import type { StackState } from '../../../src/types/state.js';
+import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 
 const logLines = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', async () => {
@@ -219,6 +220,50 @@ describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
 
   afterEach(() => {
     exitSpy.mockRestore();
+  });
+
+  const globalClusters = [...CREATE_ONLY_PATHS_SNAPSHOT.keys()].filter((type) =>
+    type.endsWith('::GlobalCluster')
+  );
+  it('covers the global database families that take a source cluster', () => {
+    expect(globalClusters).toEqual(
+      expect.arrayContaining(['AWS::RDS::GlobalCluster', 'AWS::DocDB::GlobalCluster', 'AWS::Neptune::GlobalCluster'])
+    );
+  });
+
+  describe.each(globalClusters)('%s primary membership (#8303)', (type) => {
+    const source = 'SourceDBClusterIdentifier';
+    const parent = { GlobalClusterIdentifier: 'global' };
+    const live = { ...parent, [source]: 'writer' };
+
+    it.each([
+      { capture: 'empty', observed: parent, unset: [source] },
+      { capture: 'populated', observed: { ...parent, [source]: 'previous' }, unset: [] },
+    ])('leaves the writer alone after a $capture capture', async ({ observed, unset }) => {
+      mockGetState.mockResolvedValue(stack(type, observed, unset));
+      provider.readCurrentState.mockResolvedValue(live);
+      await runDrift(['--json']);
+      expect(JSON.parse(stdout)[0].clean).toEqual([
+        expect.objectContaining({ logicalId: 'R', type }),
+      ]);
+      await runDrift(['--revert', '--yes']);
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+      expect(exitSpy).not.toHaveBeenCalledWith(2);
+    });
+
+    it('still reports a different writer when the template declares a source', async () => {
+      const original = { ...parent, [source]: 'original' };
+      const captured = stack(type, original, []);
+      captured.state.resources['R']!.properties = original;
+      mockGetState.mockResolvedValue(captured);
+      provider.readCurrentState.mockResolvedValue(live);
+      await runDrift(['--json']);
+      expect(JSON.parse(stdout)[0].drifted[0].changes).toEqual([
+        expect.objectContaining({ path: source, awsValue: 'writer' }),
+      ]);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+    });
   });
 
   it('reports the key AWS now holds, and exits 1', async () => {

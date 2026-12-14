@@ -163,6 +163,7 @@ export async function resolveTaskCredentialChannels(
      * own doc carries why the RETURN VALUE is the wrong moment for a caller that
      * has to survive a signal.
      */
+    taskId?: string;
     onDirCreated?: (hostPath: string) => void;
     onDirRemoved?: (hostPath: string) => void;
     /** The task role assumed in AWS Emulator (go-to-k/cdkd#6147). */

@@ -1,3 +1,4 @@
+import { taskLabels } from './detached-record.js';
 import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
@@ -215,7 +216,7 @@ export async function realizeDockerVolumes(
       for (const [k, val] of Object.entries(cfg.labels)) args.push('--label', `${k}=${val}`);
     }
     const dockerVolumeName = `cdkd-local-${v.name}-${randHex(4)}`;
-    args.push(dockerVolumeName);
+    args.push(...taskLabels(state.taskId), dockerVolumeName);
     await runDockerStep(
       state,
       async () => {
