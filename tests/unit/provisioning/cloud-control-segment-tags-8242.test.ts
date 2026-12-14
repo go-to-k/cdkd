@@ -1,0 +1,138 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+
+const cc = vi.fn();
+const cfn = vi.fn();
+const native = vi.fn();
+const dispose = vi.fn();
+const regions = vi.fn();
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: { send: cc, config: { region: async () => 'eu-west-1' } },
+    cloudFormation: { send: cfn },
+  }),
+}));
+vi.mock('@aws-sdk/client-customer-profiles', async (original) => ({
+  ...await original<typeof import('@aws-sdk/client-customer-profiles')>(),
+  CustomerProfilesClient: class {
+    constructor(config: {region: string}) { regions(config.region); }
+    send = native;
+    destroy = dispose;
+  },
+}));
+
+const type = 'AWS::CustomerProfiles::SegmentDefinition';
+const id = 'domain|segment';
+const arn = 'arn:aws:profile:eu-west-1:account:domains/domain/segment-definitions/segment';
+const names = { DomainName: 'domain', SegmentDefinitionName: 'segment', DisplayName: 'segment' };
+const external = { Key: 'other', Value: 'keep' };
+const oldTag = { Key: 'managed', Value: 'old' };
+const change = { Key: 'managed', Value: 'updated' };
+type Bag = Record<string, unknown>;
+function groups(d: Bag) {
+  return { Include: 'ALL', Groups: [{Type:'ALL'}, {Type:'ALL', Dimensions: [{ ProfileAttributes: {} }, d]}] };
+}
+const profile = { ProfileAttributes: { AccountNumber: {DimensionType: 'INCLUSIVE', Values:['one']} } };
+const base = { ...names, SegmentGroups: groups(profile) };
+const model = { ...names, SegmentDefinitionArn: arn, SegmentGroups: groups({...profile, CalculatedAttributes:{}}) };
+let live: Bag;
+let tags: Map<string,string>;
+let provider: CloudControlProvider;
+const update = (desired: Bag, previous: Bag) => provider.update('Segment',id,type,desired,previous);
+
+beforeEach(() => {
+  live = model;
+  tags = new Map([external,oldTag].map(t=>[t.Key,t.Value]));
+  cfn.mockResolvedValue({Schema: JSON.stringify({properties:{SegmentDefinitionArn:{type:'string'}}, readOnlyProperties:['/properties/SegmentDefinitionArn'], writeOnlyProperties:[]})});
+  cc.mockImplementation(async (cmd) => {
+    switch (cmd.constructor.name) {
+      case 'GetResourceCommand':
+        return {ResourceDescription:{Identifier:id,Properties:JSON.stringify({
+          ...live, Tags: Array.from(tags, ([Key,Value])=>({Key,Value})),
+        })}};
+      case 'UpdateResourceCommand': throw new Error('Cloud Control refused the patch');
+      default: throw new Error(cmd.constructor.name);
+    }
+  });
+  native.mockImplementation(async (cmd) => {
+    const {resourceArn} = cmd.input;
+    expect(resourceArn).toBe(arn);
+    switch(cmd.constructor.name){
+      case 'TagResourceCommand':
+        for(const [k,v] of Object.entries<string>(cmd.input.tags)) tags.set(k,v);
+        break;
+      case 'UntagResourceCommand':
+        for(const key of cmd.input.tagKeys) tags.delete(key);
+        break;
+      default: throw new Error(cmd.constructor.name);
+    }
+    return {};
+  });
+  provider=new CloudControlProvider();
+});
+
+describe('Customer Profiles tag-only updates (#8242)',()=>{
+  for(const branch of ['ProfileAttributes','CalculatedAttributes']){
+    for(const oldValue of [undefined,'old']){
+      for(const newValue of [undefined,'','new']){
+        if(oldValue===newValue)continue;
+        it(`${branch}: ${oldValue} -> ${newValue}`,async()=>{
+          const segment={...names,SegmentGroups:groups({[branch]:{criterion:{}}})};
+          live={...model,SegmentGroups:groups({CalculatedAttributes:{},ProfileAttributes:{},[branch]:{criterion:{}}})};
+          if(oldValue===undefined)tags.delete('managed');
+          const previous={...segment,Description:'retained',SegmentSort:{},...(oldValue!==undefined && {Tags:[oldTag]})};
+          const desired={...segment,...(newValue!==undefined && {Tags:[{Key:'managed',Value:newValue}]})};
+          const result=await update(desired,previous);
+          expect(result).toMatchObject({physicalId:id,wasReplaced:false,sentTopLevelKeys:newValue===undefined?[]:['Tags']});
+          expect(tags.get('managed')).toBe(newValue);
+          expect(tags.get('other')).toBe('keep');
+          expect(regions).toHaveBeenCalledWith('eu-west-1');
+          expect(dispose).toHaveBeenCalledOnce();
+          expect(native).toHaveBeenCalledOnce();
+          expect(result.attributes?.['SegmentDefinitionArn']).toBe(arn);
+        });
+      }
+    }
+  }
+
+  it('resends the desired tags when the previous write is unsettled',async()=>{
+    const same={...base,Tags:[oldTag]};
+    native.mockRejectedValueOnce(new Error('resend rejected'));
+    await expect(provider.update('Segment',id,type,same,same,{unsettledProperties:new Set(['Tags'])})).rejects.toThrow('resend rejected');
+    expect(native.mock.calls[0]?.[0].input).toEqual({resourceArn:arn,tags:{managed:'old'}});
+  });
+  it('retries a partial update without removing unrelated keys',async()=>{
+    const previous={...base,Tags:[oldTag]};
+    const desired={...base,Tags:[{Key:'new',Value:'added'}]};
+    const apply=native.getMockImplementation()!;
+    native.mockImplementationOnce(apply).mockRejectedValueOnce(new Error('tag removal denied'));
+    await expect(update(desired,previous)).rejects.toThrow('tag removal denied');
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(tags.get('new')).toBe('added');
+    await update(desired,previous);
+    expect(Object.fromEntries(tags)).toEqual({new:'added',other:'keep'});
+  });
+  it('fails when the write returns success but the service still reports the old tag',async()=>{
+    native.mockResolvedValueOnce({});
+    await expect(update({...base,Tags:[change]},{...base,Tags:[oldTag]})).rejects.toThrow('did not confirm');
+  });
+  it('leaves a real sibling update to Cloud Control',async()=>{
+    await expect(update({...base,Description:'changed',Tags:[change]},{...base,Tags:[oldTag]})).rejects.toThrow('Cloud Control refused');
+    expect(native).not.toHaveBeenCalled();
+  });
+  it('keeps the ordinary route when the read model has one branch',async()=>{
+    live={...model,SegmentGroups:base.SegmentGroups};
+    await expect(update({...base,Tags:[change]},{...base,Tags:[oldTag]})).rejects.toThrow('Cloud Control refused');
+    expect(native).not.toHaveBeenCalled();
+  });
+  it('refuses a different live identity before writing',async()=>{
+    live={...model,DomainName:'other'};
+    await expect(update(base,{...base,Tags:[oldTag]})).rejects.toThrow('Cannot identify');
+    expect(native).not.toHaveBeenCalled();
+  });
+  it.each([['bad'],[oldTag,change]])('refuses invalid tags before writing (%#)',async(...invalid)=>{
+    await expect(update({...base,Tags:invalid},{...base,Tags:[oldTag]})).rejects.toThrow(/Tags|tag keys/);
+    expect(native).not.toHaveBeenCalled();
+  });
+});

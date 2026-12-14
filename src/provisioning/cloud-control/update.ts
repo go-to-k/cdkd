@@ -76,6 +76,7 @@ import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
+import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
@@ -636,6 +637,7 @@ export async function updateInIdLogScope(
     let preSendLive: Record<string, unknown> | undefined; // #8175: a completed pre-send read
     let preSendTaken = false;
     let updateSent = false; // #8175: this update's own UpdateResource ran
+    let segmentModel: Record<string, unknown> | undefined;
     const progressEvent = await runUpdateSteps(
       this,
       {
@@ -652,6 +654,22 @@ export async function updateInIdLogScope(
       },
       async () => {
         if (reimported && patch.length === 0) return undefined;
+        if (resourceType === SEGMENT_TYPE && patch.length === 1 && patch[0]?.path === '/Tags') {
+          segmentModel = await applySegmentTags({
+            logicalId,
+            physicalId,
+            live,
+            previous: cleanPreviousProperties,
+            desired: cleanProperties,
+            resend: context?.unsettledProperties?.has('Tags') === true,
+            region: () => this.cloudControlClient.config.region(),
+            warn: (message) => idLog.warn(message),
+          });
+          if (segmentModel) {
+            sent.push(...patchWrittenTopLevelKeys(patch));
+            return undefined;
+          }
+        }
         // Start the update and wait for it. go-to-k/cdkd#7799, #8033: a refusal
         // of a member the read model holds empty (Cloud Control's synchronous
         // model validation, or the service's validation in the FAILED event) is
@@ -702,7 +720,9 @@ export async function updateInIdLogScope(
     // The engine handles a replacement before this method: never replaced here.
     const result: ResourceUpdateResult = { physicalId, wasReplaced: false, sentTopLevelKeys: sent };
 
-    if (progressEvent?.ResourceModel) {
+    if (segmentModel) {
+      result.attributes = segmentModel;
+    } else if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
     }
 

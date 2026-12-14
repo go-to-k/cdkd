@@ -54,7 +54,7 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 KRM_SUFFIX="k$(date +%s | tail -c 9)"
 export KRM_SUFFIX
-unset KRM_MOVE KRM_BREAK
+unset KRM_MOVE KRM_BREAK KRM_DROP_SEGMENT_TAGS
 ASSOC_NAME="cdkd-krm-assoc-${KRM_SUFFIX}"
 
 cleanup() {
@@ -222,14 +222,40 @@ assert_playback() {
   [ "${endpoints}" = "${ENDPOINTS}" ] || { echo "FAIL: playback endpoints changed" >&2; exit 1; }
 }
 
+read_segment() {
+  aws customer-profiles get-segment-definition --region "${REGION}" --domain-name "${DOMAIN}" \
+    --segment-definition-name "${SEGMENT}" --output json
+}
+
 assert_segment() {
   local live
-  live=$(aws customer-profiles get-segment-definition --region "${REGION}" --domain-name "${DOMAIN}" \
-    --segment-definition-name "${SEGMENT}") || return 1
+  live=$(read_segment) || return 1
   jq -e '
     .Description == "audit-seven" and
     .SegmentSort.Attributes == [{Name:"AccountNumber", Type:"PROFILE", DataType:"STRING", Order:"DESC"}]
   ' <<<"${live}" >/dev/null || { echo "FAIL: segment description or sort changed" >&2; exit 1; }
+}
+
+assert_segment_tags() {
+  local live
+  live=$(read_segment) || return 1
+  jq -e --argjson before "${SEGMENT_BEFORE}" --argjson tags "$1" '
+    .SegmentDefinitionArn == $before.SegmentDefinitionArn and
+    .CreatedAt != null and .CreatedAt == $before.CreatedAt and
+    ((.Tags // {}) | with_entries(select(
+      .key == "Probe8242" or .key == "Drop8242" or .key == "Add8242" or .key == "External8242"
+    ))) == $tags
+  ' <<<"${live}" >/dev/null ||
+    { echo "FAIL: #8242: segment identity or live tags differ from expected tags $1" >&2; exit 1; }
+}
+
+assert_segment_state() {
+  jq -e --arg id "${SEGMENT_ID}" --argjson tags "$2" '
+    .Segment.provisionedBy == "cc-api" and .Segment.physicalId == $id and
+    (if $tags == {} then (.Segment.properties | has("Tags") | not)
+     else (.Segment.properties.Tags | map({key: .Key, value: .Value}) | from_entries) == $tags end)
+  ' <<<"$1" >/dev/null ||
+    { echo "FAIL: #8242: segment Cloud Control state differs from expected identity or tags $2" >&2; exit 1; }
 }
 
 assert_bedrock() {
@@ -297,6 +323,14 @@ assert_live() {
 }
 assert_live 320 3 "${KRM_SUFFIX}" SINGLE_PERIOD DISABLED
 assert_packages "${BEFORE}" true
+SEGMENT_ID=$(jq -er '.Segment.physicalId' <<<"${BEFORE}")
+SEGMENT_BEFORE=$(read_segment)
+SEGMENT_ARN=$(jq -er '.SegmentDefinitionArn | strings | select(length > 0)' <<<"${SEGMENT_BEFORE}")
+assert_segment_state "${BEFORE}" '{"Probe8242":"old","Drop8242":"gone"}'
+assert_segment_tags '{"Probe8242":"old","Drop8242":"gone"}'
+aws customer-profiles tag-resource --region "${REGION}" --resource-arn "${SEGMENT_ARN}" \
+  --cli-input-json '{"tags":{"External8242":"keep"}}'
+assert_segment_tags '{"Probe8242":"old","Drop8242":"gone","External8242":"keep"}'
 
 assert_blocked() {
   local phase=$1 cmd rc out removal
@@ -331,6 +365,8 @@ jq -e '
 ' <<<"${PLAN}" >/dev/null || { echo "${PLAN}"; echo "FAIL: unexpected replacement plan" >&2; exit 1; }
 KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 AFTER=$(audit_state)
+assert_segment_tags '{"Probe8242":"updated","Add8242":"new","External8242":"keep"}'
+assert_segment_state "${AFTER}" '{"Probe8242":"updated","Add8242":"new"}'
 assert_policy_held
 assert_waf after
 jq -e --argjson before "${BEFORE}" '
@@ -380,6 +416,14 @@ assert_gone "Old policy still exists" aws cloudcontrol get-resource --region "${
 
 aws networkmanager get-devices --region "${REGION}" --global-network-id "${NETWORK}" --device-ids "${DEVICE##*|}" |
   jq -e --arg site "${SITE##*|}" '.Devices[0].SiteId == $site' >/dev/null
+echo "==> Remove only the remaining managed segment tags (#8242)"
+export KRM_DROP_SEGMENT_TAGS=true
+KRM_PHASE=allowed KRM_MOVE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SEGMENT_TAG_REMOVAL_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ec '.resources | {Segment}')
+assert_segment_tags '{"External8242":"keep"}'
+assert_segment_state "${SEGMENT_TAG_REMOVAL_STATE}" '{}'
+assert_segment
+
 echo "==> Leave a replaced app attached to a current policy across levels (#8260)"
 if OUT=$(KRM_PHASE=allowed KRM_MOVE=true KRM_BREAK=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1); then
