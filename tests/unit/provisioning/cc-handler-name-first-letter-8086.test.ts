@@ -245,6 +245,12 @@ describe('Cloud Control handler names that may start with a digit (#8086)', () =
     }
   });
 
+  it('limits the subscription exception to the ODB backup display name', () => {
+    expect(Object.keys(REVIEWED).filter((key) => 'requiresSubscription' in REVIEWED[key]!)).toEqual([
+      'AWS::ODB::AutonomousDatabaseBackup.DisplayName',
+    ]);
+  });
+
   it('names every #8086 type through the property the capture shows', () => {
     for (const type of CC_HANDLER_LETTER_FIRST_TYPES) {
       const property = fallbackNamePathFor(type);

@@ -3,7 +3,8 @@
 # tests/fixtures/cfn-registry-read-only-paths.json), so a CREATE whose handler
 # reports FAILED with no identifier after the service acted leaves a resource
 # cdkd cannot address, and that nobody has reviewed for it. A RATCHET: it only
-# shrinks. Review a type by measuring whether its handler can fail after the
+# shrinks except for subscription-gated additions reviewed explicitly (#8286).
+# Review a type by measuring whether its handler can fail after the
 # service call (CloudTrail beside the Cloud Control request status); then
 # either give it a recovery in FAILED_CREATE_RECOVERY_TYPES
 # (src/provisioning/cloud-control/failed-create-recovery.ts) or record it as

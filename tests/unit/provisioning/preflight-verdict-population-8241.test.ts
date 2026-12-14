@@ -58,7 +58,8 @@ const lists = (row: Unreached | undefined): { combinator: Lists; orphan: Lists }
 
 const BASELINE = 'scripts/preflight-unmeasured-baseline.txt';
 /** Literal, so raising it shows in review: the baseline only shrinks. */
-// The one-path capture probes Tags on ODB backups, leaving Tags[] outside it.
+// #8286: the one-path capture stores Tags. A separate CREATE change set
+// also refused an array at Tags[], which the capture cannot store.
 const CEILING = 5944;
 
 const capture = (name: string): Record<string, unknown> => readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);

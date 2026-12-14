@@ -13,7 +13,7 @@
  * need not use the identifier (`TypeActivation` recovers by its alias). Every type of it is either recovered
  * ({@link FAILED_CREATE_RECOVERY_TYPES}), reviewed with no recovery needed
  * ({@link REVIEWED_NO_RECOVERY}), or listed in the unreviewed baseline, which
- * only shrinks.
+ * only shrinks apart from subscription exceptions reviewed explicitly (#8286).
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
