@@ -295,7 +295,6 @@ export const RESPONSE_OVERRIDES: Readonly<Record<string, ReadScenario>> = {
   },
   // With a template too: the own-write settles (tags, resource policy,
   // replicas) run only for a recorded bag that declares something.
-  // The tag settle runs only for a recorded bag that declares something.
   'AWS::SecretsManager::Secret': { variants: [{ properties: { Name: 'fence-id' } }] },
   'AWS::DynamoDB::Table': {
     respond: DYNAMODB_ENABLED,
