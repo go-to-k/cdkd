@@ -32,7 +32,7 @@ import { fallbackNameRuleTypes } from '../../../src/provisioning/resource-name.j
  * - `notGenerated`: no name the handler fills (a reference, a label, a default).
  * - `unmeasured`: not created (account-gated, costly, retired service), under a ceiling.
  *
- * A type a refreshed capture adds fails here until someone measures it.
+ * A new row needs evidence or an explicit subscription exclusion (#8286).
  */
 type Verdict =
   | 'handlerNamed'
@@ -116,6 +116,9 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
     // together fails here. Lower it when a row is measured (go-to-k/cdkd#8241
     // raised it once, for the rows found outside the name suffix).
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
-    expect(unmeasured.length).toBe(148);
+    // #8286: only this create needs a separate subscription outside the frozen set.
+    const excluded = 'AWS::ODB::AutonomousDatabaseBackup.DisplayName';
+    expect(ledger.rows[excluded]?.verdict).toBe('unmeasured');
+    expect(unmeasured.filter(([key]) => key !== excluded)).toHaveLength(148);
   });
 });

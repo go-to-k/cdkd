@@ -10,7 +10,8 @@
  *
  * A type whose registry schema leaves nothing but Tags to update needs no row:
  * `cc-update-population.ts` derives that verdict (go-to-k/cdkd#8241). Any
- * other type joins by MEASUREMENT, never by reading its schema: a real update of
+ * other type needs a measurement unless a separate service subscription
+ * prevents the probe (#8286). A measurement requires a real update of
  * ONE property served by the service's main update call, plus a
  * `drift --revert`, against real AWS. A `clean` row proves only that the probed
  * property's API accepted the read model — one probe cannot prove a type clean
@@ -64,8 +65,10 @@ export interface CcUpdateMeasurement {
   readonly noUpdateHandler?: true;
   /** The issue the measurement or fix belongs to. */
   readonly issue: number;
-  /** YYYY-MM-DD */
+  /** YYYY-MM-DD, empty when no measurement was possible. */
   readonly measured: string;
+  /** Separate subscription needed to run a probe, recorded only on unmeasured rows. */
+  readonly requiresSubscription?: 'Oracle Database@AWS';
   readonly note?: string;
 }
 
@@ -1394,6 +1397,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 6676,
     measured: '2026-11-20',
+  },
+  {
+    type: 'AWS::ODB::AutonomousDatabaseBackup',
+    probe: 'RetentionPeriodInDays (UpdateAutonomousDatabaseBackup)',
+    result: 'not-measured',
+    requiresSubscription: 'Oracle Database@AWS',
+    issue: 8286,
+    measured: '',
+    note: 'Creating the source database requires an Oracle Database@AWS subscription.',
   },
   {
     type: 'AWS::OpenSearchService::Domain',

@@ -4413,6 +4413,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     'AWS::ODB::AutonomousDatabase',
     '{"AdminPasswordSourceConfiguration":{"$":["SecretArn"]},"ScheduledOperations":{"$":["DayOfWeek"]},"SourceConfiguration":{"CloneToRefreshable":{"$":["SourceAutonomousDatabaseId"]},"CrossRegionDataGuard":{"$":["SourceAutonomousDatabaseArn"]},"CrossRegionDisasterRecovery":{"$":["RemoteDisasterRecoveryType","SourceAutonomousDatabaseArn"]},"DatabaseClone":{"$":["CloneType","SourceAutonomousDatabaseId"]},"PointInTimeRestore":{"$":["CloneType","SourceAutonomousDatabaseId"]},"RestoreFromBackup":{"$":["AutonomousDatabaseBackupId","CloneType"]}},"Tags":{"$":["Key","Value"]}}',
   ],
+  ['AWS::ODB::AutonomousDatabaseBackup', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::ODB::CloudAutonomousVmCluster', '{"Tags":{"$":["Key"]}}'],
   ['AWS::ODB::CloudExadataInfrastructure', '{"Tags":{"$":["Key"]}}'],
   [

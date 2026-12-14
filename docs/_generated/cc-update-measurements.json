@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 238,
+    "types": 239,
     "clean": 170,
     "refuses": 26,
     "no-mutable-property": 42,
-    "not-measured": 0
+    "not-measured": 1
   },
   "rows": [
     {
@@ -1330,6 +1330,15 @@
       "measured": "2026-11-20"
     },
     {
+      "type": "AWS::ODB::AutonomousDatabaseBackup",
+      "probe": "RetentionPeriodInDays (UpdateAutonomousDatabaseBackup)",
+      "result": "not-measured",
+      "requiresSubscription": "Oracle Database@AWS",
+      "issue": 8286,
+      "measured": "",
+      "note": "Creating the source database requires an Oracle Database@AWS subscription."
+    },
+    {
       "type": "AWS::OpenSearchService::Domain",
       "probe": "AccessPolicies (UpdateDomainConfig)",
       "result": "refuses",
@@ -1748,7 +1757,7 @@
     }
   ],
   "population": {
-    "types": 1858,
+    "types": 1859,
     "measured": 238,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",

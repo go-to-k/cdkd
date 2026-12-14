@@ -181,7 +181,7 @@ describe('DeployEngine - stateful template replacement at the plan (go-to-k/cdkd
     };
   });
 
-  function makeEngine(options: Record<string, unknown> = {}): DeployEngine {
+  function makeEngine(options: Record<string, unknown> = {}, provisionedBy: 'sdk' | 'cc-api' = 'sdk'): DeployEngine {
     return new DeployEngine(
       stateBackend as never,
       {
@@ -192,7 +192,7 @@ describe('DeployEngine - stateful template replacement at the plan (go-to-k/cdkd
       new DiffCalculator(),
       {
         getProvider: vi.fn().mockReturnValue(sdk),
-        getProviderFor: vi.fn().mockReturnValue({ provider: sdk, provisionedBy: 'sdk' }),
+        getProviderFor: vi.fn().mockReturnValue({ provider: sdk, provisionedBy }),
         getRegisteredTypes: vi.fn().mockReturnValue([]),
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
@@ -211,6 +211,36 @@ describe('DeployEngine - stateful template replacement at the plan (go-to-k/cdkd
 
   const providerCalls = (): number =>
     sdk.create.mock.calls.length + sdk.update.mock.calls.length + sdk.delete.mock.calls.length;
+
+  function backupUpdate(change: Record<string, unknown>): CloudFormationTemplate {
+    const type = 'AWS::ODB::AutonomousDatabaseBackup';
+    const props = { AutonomousDatabaseId: 'db-original', DisplayName: 'original', RetentionPeriodInDays: 90 };
+    const arn = 'arn:aws:odb:us-east-1:123:autonomous-database-backup/backup-original';
+    const resources = { Backup: { ...rec(arn, type, props, []), provisionedBy: 'cc-api' } };
+    stateBackend['getState']!.mockResolvedValue({ state: { ...priorState(), resources }, etag: 'etag-old' });
+    return { Resources: { Backup: { Type: type, Properties: { ...props, ...change } } } };
+  }
+
+  it.each(['DisplayName', 'AutonomousDatabaseId'])(
+    'requires explicit opt-in before replacing an ODB backup when %s changes (#8286)',
+    async (key) => {
+      const next = backupUpdate({ [key]: 'replacement' });
+      const error = await errorOf(makeEngine({}, 'cc-api').deploy(STACK, next));
+      expect(chain(error).map((link) => link.code)).toContain('STATEFUL_REPLACE_BLOCKED');
+      expect(providerCalls()).toBe(0);
+
+      await makeEngine({ forceStatefulRecreation: true }, 'cc-api').deploy(STACK, next);
+      expect(sdk.create).toHaveBeenCalledTimes(1);
+      expect(sdk.delete).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('allows an in-place ODB backup retention update without replacement consent (#8286)', async () => {
+    await makeEngine({}, 'cc-api').deploy(STACK, backupUpdate({ RetentionPeriodInDays: 120 }));
+    expect(sdk.update).toHaveBeenCalledTimes(1);
+    expect(sdk.create).not.toHaveBeenCalled();
+    expect(sdk.delete).not.toHaveBeenCalled();
+  });
 
   it('refuses before any provider call, with the guard text naming the property and the flag', async () => {
     const error = await errorOf(makeEngine().deploy(STACK, template({ v2: true })));

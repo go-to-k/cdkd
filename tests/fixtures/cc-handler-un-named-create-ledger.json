@@ -2317,6 +2317,10 @@
       "verdict": "notGenerated",
       "detail": "references an existing autonomous database, not generated"
     },
+    "AWS::ODB::AutonomousDatabaseBackup.DisplayName": {
+      "verdict": "unmeasured",
+      "detail": "Creating a backup requires an Oracle Database@AWS subscription and an existing autonomous database (#8286)."
+    },
     "AWS::ODB::CloudAutonomousVmCluster.CloudExadataInfrastructureId": {
       "verdict": "notGenerated",
       "detail": "reference / user-supplied domain, not generated"

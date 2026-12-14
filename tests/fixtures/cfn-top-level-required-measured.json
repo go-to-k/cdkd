@@ -1194,6 +1194,7 @@
     "AWS::ObservabilityAdmin::TelemetryEnrichment": {"required":["Scope"],"refused":["Scope"]},
     "AWS::ObservabilityAdmin::TelemetryPipelines": {"required":["Configuration"],"refused":["Configuration"]},
     "AWS::ObservabilityAdmin::TelemetryRule": {"required":["Rule","RuleName"],"refused":["Rule","RuleName"]},
+    "AWS::ODB::AutonomousDatabaseBackup": {"required":["AutonomousDatabaseId"],"refused":["AutonomousDatabaseId"]},
     "AWS::Omics::AnnotationStore": {"required":["Name","StoreFormat"],"refused":["Name","StoreFormat"]},
     "AWS::Omics::Configuration": {"required":["Name","RunConfigurations"],"refused":["Name","RunConfigurations"]},
     "AWS::Omics::ReferenceStore": {"required":["Name"],"refused":["Name"]},

@@ -401,7 +401,7 @@ measurement is re-run:
 | `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-unreached-nested-required.json`; a capture row of a type a measurement above recorded `unrecognized` or `notValidated`; a property-shape path other than the probed one | a combinator / orphan path has no script: measure it with a CREATE change set and list it in `src/provisioning/nested-required.ts`. The scripts measure us-east-1 only, so a type it does not recognise stays unmeasured. An entry no measurement reaches gets its line in `scripts/preflight-unmeasured-baseline.txt`, raising the ceiling in a reviewed PR | `vp run gen:all-matrices` | `preflight-verdict-population-8241` |
-| `cfn-registry-optional-names.json` | no script: decide each new row, and create it once un-named | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
+| `cfn-registry-optional-names.json` | Decide each new row and test an unnamed create where the handler may generate a name. See the subscription exception below. | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
 
 Each measure script needs AWS credentials and runs against us-east-1:
 `AWS_REGION=us-east-1 node --experimental-strip-types <script>`. It creates
@@ -415,13 +415,18 @@ it leaves `main` red.
 An optional-name row is decided in
 `tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts`: cdkd
 names the property, the handler was measured to pick a letter-first name, the
-value is not a generated name, or it is `open` with a filed issue. The frozen
-baseline never takes a new row. A row of a type cdkd leaves to the Cloud
-Control handler also needs the verdict of one live create that omitted it, in
+value is a reference or label the handler does not generate, or it is `open`
+with a filed issue. The frozen baseline never takes a new row. Record the
+evidence for a `notGenerated` decision or the result of one live unnamed create in
 `tests/fixtures/cc-handler-un-named-create-ledger.json`
 (`tests/unit/provisioning/cc-handler-un-named-create-8071.test.ts` lists the
 verdicts): the handler may name it anew on each invocation, which fails every
 create (#8071).
+
+For `AWS::ODB::AutonomousDatabaseBackup`, creating the source database requires
+an Oracle Database@AWS subscription. Keep the unnamed create and the update
+and revert probes explicitly unmeasured (#8286). The change-set checks above
+and the stateful replacement guard still apply.
 
 ## Running it by hand
 

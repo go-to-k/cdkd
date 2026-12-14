@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-12",
+  "generatedAt": "2026-12-14",
   "createActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate","acm-pca:IssueCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:CreateCertificateAuthority","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCsr","acm-pca:TagCertificateAuthority"],
@@ -1284,6 +1284,7 @@
     "AWS::NotificationsContacts::EmailContact": ["notifications-contacts:CreateEmailContact","notifications-contacts:GetEmailContact","notifications-contacts:ListEmailContacts","notifications-contacts:ListTagsForResource","notifications-contacts:SendActivationCode","notifications-contacts:TagResource","notifications-contacts:UntagResource"],
     "AWS::NovaAct::WorkflowDefinition": ["iam:CreateServiceLinkedRole","nova-act:CreateWorkflowDefinition","nova-act:GetWorkflowDefinition","s3:GetBucketAcl","s3:GetBucketLocation","s3:ListBucket","s3:PutObject"],
     "AWS::ODB::AutonomousDatabase": ["iam:CreateServiceLinkedRole","iam:PassRole","kms:DescribeKey","odb:CreateAutonomousDatabase","odb:GetAutonomousDatabase","odb:GetAutonomousDatabaseBackup","odb:ListTagsForResource","odb:TagResource","odb:UpdateAutonomousDatabase","secretsmanager:DescribeSecret"],
+    "AWS::ODB::AutonomousDatabaseBackup": ["iam:CreateServiceLinkedRole","odb:CreateAutonomousDatabaseBackup","odb:GetAutonomousDatabaseBackup","odb:ListTagsForResource","odb:TagResource"],
     "AWS::ODB::CloudAutonomousVmCluster": ["ec2:DescribeAvailabilityZones","iam:CreateServiceLinkedRole","iam:PassRole","odb:AssociateIamRoleToResource","odb:CreateCloudAutonomousVmCluster","odb:GetCloudAutonomousVmCluster","odb:ListCloudAutonomousVmClusters","odb:ListTagsForResource","odb:TagResource","sts:GetCallerIdentity"],
     "AWS::ODB::CloudExadataInfrastructure": ["ec2:DescribeAvailabilityZones","iam:CreateServiceLinkedRole","odb:CreateCloudExadataInfrastructure","odb:GetCloudExadataInfrastructure","odb:ListCloudExadataInfrastructures","odb:ListDbServers","odb:ListTagsForResource","odb:TagResource","sts:GetCallerIdentity"],
     "AWS::ODB::CloudVmCluster": ["ec2:DescribeAvailabilityZones","iam:CreateServiceLinkedRole","iam:PassRole","odb:AssociateIamRoleToResource","odb:CreateCloudVmCluster","odb:CreateDbNode","odb:GetCloudVmCluster","odb:GetDbNode","odb:ListCloudVmClusters","odb:ListDbNodes","odb:ListTagsForResource","odb:TagResource","sts:GetCallerIdentity"],

@@ -24,7 +24,7 @@ import { CC_HANDLER_LETTER_FIRST_TYPES } from './cc-handler-name-first-letter-80
  * name typed through a `$ref`, an optional writable primary-identifier member,
  * and a top-level or nested string whose description says it is generated.
  * Each row is decided here: cdkd names it, a measured handler names it safely,
- * it is no generated name, or it is open (filed). A row whose schema requires a
+ * it is no generated name, requires a separate subscription, or is open (filed). A row whose schema requires a
  * letter first must be decided; any other undecided row stays in the frozen
  * baseline, which may only shrink. A new type in a refreshed capture fails
  * until someone decides it.
@@ -53,10 +53,13 @@ type Verdict =
   | { handlerLetterPrefix: string }
   /** The property is no name the handler generates. */
   | { notGenerated: string }
+  /** Omitted-name behavior cannot be measured without a separate subscription. */
+  | { requiresSubscription: 'Oracle Database@AWS' }
   /** Undecided, tracked by a filed issue. */
   | { open: string };
 
 const REVIEWED: Record<string, Verdict> = {
+  'AWS::ODB::AutonomousDatabaseBackup.DisplayName': { requiresSubscription: 'Oracle Database@AWS' },
   'AWS::RDS::DBParameterGroup.DBParameterGroupName': { handlerLetterPrefix: 'rds-' },
   'AWS::RDS::DBClusterParameterGroup.DBClusterParameterGroupName': { handlerLetterPrefix: 'rds-' },
   'AWS::RDS::OptionGroup.OptionGroupName': { handlerLetterPrefix: 'rds-' },
@@ -240,6 +243,12 @@ describe('Cloud Control handler names that may start with a digit (#8086)', () =
       const [type, property] = [key.slice(0, key.lastIndexOf('.')), key.slice(key.lastIndexOf('.') + 1)];
       expect(namedByCdkd(type, property), key).toBe(false);
     }
+  });
+
+  it('limits the subscription exception to the ODB backup display name', () => {
+    expect(Object.keys(REVIEWED).filter((key) => 'requiresSubscription' in REVIEWED[key]!)).toEqual([
+      'AWS::ODB::AutonomousDatabaseBackup.DisplayName',
+    ]);
   });
 
   it('names every #8086 type through the property the capture shows', () => {
