@@ -1,0 +1,95 @@
+/**
+ * How `cdkd drift --revert` puts back a property that was UNSET when cdkd
+ * recorded the resource and is set in AWS now (go-to-k/cdkd#8280), per route,
+ * resource type and top-level key, as MEASURED on real AWS: the value set out
+ * of band, the revert's own `update()` call made (or the Cloud Control patch
+ * sent), and the key read back.
+ *
+ * - `reset-by-operation`: the key sent ABSENT resets it. On an SDK provider its
+ *   `update()` removal path calls the service's own reset (Lambda
+ *   `DeleteFunctionConcurrency`, an SQS attribute cleared, ...); on Cloud
+ *   Control the `remove` patch's handler does.
+ * - `reset-by-value`: the key sent as `value` reads back as unset (API
+ *   Gateway clears a REST API's description when it is patched to `""`).
+ * - `irreversible`: AWS has no unset state to return to (`reason` says why);
+ *   the revert refuses the resource with that reason.
+ *
+ * A pair with no row here may still reset by a measured rule kept elsewhere
+ * (`unsetRevertVerdictOf`): a Cloud Control `reset` row of
+ * `CC_TOP_LEVEL_REMOVALS`, or a key the SDK provider's
+ * `getDriftAbsentMeansDefaultKeys` names. Every other pair of the population
+ * is listed in `scripts/unset-revert-unmeasured-baseline.txt` and keeps the
+ * refusal (`tests/unit/provisioning/unset-revert-verdicts-population-8280.test.ts`).
+ * Add a row only from a measurement, never from documentation.
+ */
+
+/** What a measured revert of an unset-at-capture key does. */
+export type UnsetRevertVerdict =
+  | {
+      readonly verdict: 'reset-by-operation';
+      readonly measuredOn: string;
+      readonly evidence: string;
+    }
+  | {
+      readonly verdict: 'reset-by-value';
+      readonly value: unknown;
+      readonly measuredOn: string;
+      readonly evidence: string;
+    }
+  | {
+      readonly verdict: 'irreversible';
+      readonly reason: string;
+      readonly measuredOn: string;
+      readonly evidence: string;
+    };
+
+/** The route a record is read and written through. */
+export type UnsetRevertRoute = 'cc-api' | 'sdk';
+
+const M = { measuredOn: '2026-12-14', evidence: '#8280' } as const;
+const BY_OPERATION: UnsetRevertVerdict = { ...M, verdict: 'reset-by-operation' };
+const BY_EMPTY_STRING: UnsetRevertVerdict = { ...M, verdict: 'reset-by-value', value: '' };
+/** Measured on both routes: removal leaves the bucket `Suspended`. */
+const S3_VERSIONING: UnsetRevertVerdict = {
+  ...M,
+  verdict: 'irreversible',
+  reason:
+    'S3 cannot turn versioning off once it has been enabled; removing it leaves the bucket Suspended, not unset',
+};
+
+/** The measured rows, by route, then type, then top-level key. */
+export const UNSET_REVERT_VERDICTS: Readonly<
+  Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
+> = {
+  'cc-api': new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
+    ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
+  ]),
+  sdk: new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
+    ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
+    ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
+    ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
+    ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],
+    ['AWS::Scheduler::Schedule', { Description: BY_OPERATION }],
+    ['AWS::ECR::Repository', { LifecyclePolicy: BY_OPERATION }],
+    ['AWS::CloudWatch::Alarm', { DatapointsToAlarm: BY_OPERATION }],
+    ['AWS::EC2::SecurityGroup', { Tags: BY_OPERATION }],
+    // The rule reads back `Description: ""`, an unset spelling.
+    ['AWS::Events::Rule', { Description: BY_OPERATION }],
+    // A removed scalar is left as it is (CloudFormation parity); patched to
+    // "" API Gateway clears it.
+    [
+      'AWS::ApiGateway::RestApi',
+      { Description: BY_EMPTY_STRING, MinimumCompressionSize: BY_EMPTY_STRING },
+    ],
+  ]),
+};
+
+/** The measured row for (route, type, key), if any. Pure. */
+export function measuredUnsetRevertVerdict(
+  route: UnsetRevertRoute,
+  resourceType: string,
+  key: string
+): UnsetRevertVerdict | undefined {
+  const rows = UNSET_REVERT_VERDICTS[route].get(resourceType);
+  return rows !== undefined && Object.hasOwn(rows, key) ? rows[key] : undefined;
+}

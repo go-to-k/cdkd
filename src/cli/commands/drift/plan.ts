@@ -430,7 +430,7 @@ export function printRevertPlan(
       if (unsetRefused.length > 0) {
         out.write(
           `  ⊘ ${reportResource(o)}: NOT reverted — ` +
-            safeMsg`${unsetKeyRevertRefusal(unsetRefused)}` +
+            safeMsg`${unsetKeyRevertRefusal(unsetRefused, unsetKeys?.get(o)?.irreversible)}` +
             `\n`
         );
         continue;

@@ -37,6 +37,11 @@ import {
   readListBlock,
 } from '../../../provisioning/providers/cloudtrail/shared.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../provisioning/cc-top-level-removals.js';
+import {
+  type UnsetRevertRoute,
+  type UnsetRevertVerdict,
+  measuredUnsetRevertVerdict,
+} from '../../../provisioning/unset-revert-verdicts.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-grants.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -45,8 +50,15 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 export interface UnsetKeyRevert {
   /** Sent absent: the update resets each key or restores its alternate. Sorted. */
   readonly reset: readonly string[];
-  /** Refuse the resource's revert: no measured reset. Sorted. */
+  /**
+   * Sent as the measured value that reads back as unset (go-to-k/cdkd#8280,
+   * `reset-by-value` in `provisioning/unset-revert-verdicts.ts`).
+   */
+  readonly resetByValue?: Readonly<Record<string, unknown>>;
+  /** Refuse the resource's revert: no measured reset, or none possible. Sorted. */
   readonly refused: readonly string[];
+  /** Of `refused`, each key AWS cannot return to unset, with why (go-to-k/cdkd#8280). */
+  readonly irreversible?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -82,22 +94,79 @@ export function unsetKeyRevertSplit(
     ...(!route.ccRead && { provider: route.provider }),
   }).filter((key) => drifted.has(key) && !grants.includes(key));
   if (keys.length === 0) return { reset: [], refused: [] };
+  // go-to-k/cdkd#8280: a measured row decides first.
+  const measuredRoute: UnsetRevertRoute = route.ccRead ? 'cc-api' : 'sdk';
+  const resetByValue: Record<string, unknown> = {};
+  const irreversible: Record<string, string> = {};
+  const unmeasured: string[] = [];
+  const measuredReset: string[] = [];
+  for (const key of keys) {
+    const verdict = unsetRevertVerdictOf(
+      measuredRoute,
+      resourceType,
+      key,
+      route.ccRead ? undefined : route.provider,
+      record.properties
+    );
+    if (verdict?.verdict === 'reset-by-operation') measuredReset.push(key);
+    else if (verdict?.verdict === 'reset-by-value') resetByValue[key] = verdict.value;
+    else if (verdict?.verdict === 'irreversible') irreversible[key] = verdict.reason;
+    else unmeasured.push(key);
+  }
+  // go-to-k/cdkd#8266: a key the restored alternate displaces in the same SDK
+  // request, decided per record.
   const displaced = route.ccRead
     ? []
     : displacedSdkKeys(resourceType, record, changes, awsProperties, keys);
-  const resets = route.ccRead
-    ? (key: string): boolean => {
-        const measured = CC_TOP_LEVEL_REMOVALS.get(resourceType);
-        return (
-          measured !== undefined && hasOwnKey(measured, key) && measured[key]!.verdict === 'reset'
-        );
-      }
-    : (key: string): boolean =>
-        displaced.includes(key) ||
-        driftAbsentMeansDefaultKeys(route.provider, resourceType, record.properties ?? {}).includes(
-          key
-        );
-  return { reset: keys.filter(resets), refused: keys.filter((key) => !resets(key)) };
+  const resets = (key: string): boolean => displaced.includes(key);
+  const derivedReset = unmeasured.filter(resets);
+  return {
+    reset: [...measuredReset, ...derivedReset].sort(),
+    ...(Object.keys(resetByValue).length > 0 && { resetByValue }),
+    refused: [...Object.keys(irreversible), ...unmeasured.filter((key) => !resets(key))].sort(),
+    ...(Object.keys(irreversible).length > 0 && { irreversible }),
+  };
+}
+
+/**
+ * The verdict for reverting `key` of a `resourceType` record unset at capture
+ * on `route` (go-to-k/cdkd#8280), or `undefined` (unmeasured: refused). A
+ * measured row of `UNSET_REVERT_VERDICTS` first; then a rule measured
+ * elsewhere that sending the key absent resets it: a Cloud Control `reset`
+ * row of `CC_TOP_LEVEL_REMOVALS`, or a key the SDK provider's
+ * `getDriftAbsentMeansDefaultKeys` names for `properties`. Pure.
+ */
+export function unsetRevertVerdictOf(
+  route: UnsetRevertRoute,
+  resourceType: string,
+  key: string,
+  provider: Pick<ResourceProvider, 'getDriftAbsentMeansDefaultKeys'> | undefined,
+  properties: Record<string, unknown> | undefined
+): UnsetRevertVerdict | undefined {
+  const measured = measuredUnsetRevertVerdict(route, resourceType, key);
+  if (measured !== undefined) return measured;
+  if (route === 'cc-api') {
+    const row = CC_TOP_LEVEL_REMOVALS.get(resourceType);
+    if (row !== undefined && hasOwnKey(row, key) && row[key]!.verdict === 'reset') {
+      return {
+        verdict: 'reset-by-operation',
+        measuredOn: row[key]!.measuredOn,
+        evidence: row[key]!.evidence,
+      };
+    }
+    return undefined;
+  }
+  if (
+    provider !== undefined &&
+    driftAbsentMeansDefaultKeys(provider, resourceType, properties ?? {}).includes(key)
+  ) {
+    return {
+      verdict: 'reset-by-operation',
+      measuredOn: '-',
+      evidence: 'getDriftAbsentMeansDefaultKeys (#5399)',
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -241,13 +310,29 @@ export function narrowSdkRouteRevert(
 }
 
 /** Why the revert of a resource with {@link UnsetKeyRevert.refused} keys is refused. */
-export function unsetKeyRevertRefusal(keys: readonly string[]): string {
-  const one = keys.length === 1;
+export function unsetKeyRevertRefusal(
+  keys: readonly string[],
+  irreversible: Readonly<Record<string, string>> = {}
+): string {
+  const unmeasured = keys.filter((key) => !Object.hasOwn(irreversible, key));
+  const parts: string[] = [];
+  if (unmeasured.length > 0) {
+    const one = unmeasured.length === 1;
+    parts.push(
+      `${unmeasured.join(', ')} ${one ? 'was' : 'were'} not set when cdkd recorded this resource ` +
+        `and ${one ? 'is' : 'are'} not in the template, and an update can unset ` +
+        `${one ? 'it' : 'them'} only by a removal that is not known to reset ${one ? 'it' : 'them'} ` +
+        `(the type may keep the value).`
+    );
+  }
+  // go-to-k/cdkd#8280: a measured verdict that AWS has no unset state.
+  for (const key of keys.filter((k) => Object.hasOwn(irreversible, k))) {
+    parts.push(
+      `${key} was not set when cdkd recorded this resource and cannot be unset again: ${irreversible[key]}.`
+    );
+  }
   return (
-    `${keys.join(', ')} ${one ? 'was' : 'were'} not set when cdkd recorded this resource ` +
-    `and ${one ? 'is' : 'are'} not in the template, and an update can unset ` +
-    `${one ? 'it' : 'them'} only by a removal that is not known to reset ${one ? 'it' : 'them'} ` +
-    `(the type may keep the value). Declare the value you want in the template and deploy, ` +
+    `${parts.join(' ')} Declare the value you want in the template and deploy, ` +
     `or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`
   );
 }

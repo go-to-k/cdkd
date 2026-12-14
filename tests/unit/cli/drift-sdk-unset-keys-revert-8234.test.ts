@@ -235,11 +235,46 @@ describe('cdkd drift on the SDK route (go-to-k/cdkd#8234)', () => {
     expect(exitSpy).not.toHaveBeenCalledWith(1);
   });
 
-  it('--revert refuses the resource when the provider does not reset the key on removal', async () => {
+  it('--revert refuses the resource for an unmeasured key the provider does not reset', async () => {
+    // `ReplayPolicy` has no measured verdict (go-to-k/cdkd#8280): refused.
+    mockGetState.mockResolvedValue(
+      stack(SUB, { Protocol: 'sqs', Endpoint: 'arn:q', TopicArn: 'arn:t' }, ['ReplayPolicy'])
+    );
+    provider.getDriftReadbackKeys.mockReturnValue(['ReplayPolicy']);
+    provider.readCurrentState.mockResolvedValue({
+      Protocol: 'sqs',
+      Endpoint: 'arn:q',
+      TopicArn: 'arn:t',
+      ReplayPolicy: { PointType: 'Timestamp' },
+    });
     await runDrift(['--revert', '--yes']);
     expect(provider.update).not.toHaveBeenCalled();
-    expect(stdout).toContain(`  ⊘ R (${SUB}): NOT reverted — ${REFUSAL}`);
+    expect(stdout).toContain(
+      `  ⊘ R (${SUB}): NOT reverted — ReplayPolicy was not set when cdkd recorded this resource`
+    );
     expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
+  it('--revert sends a key measured to reset by VALUE at that value (REST API Description, #8280)', async () => {
+    const API = 'AWS::ApiGateway::RestApi';
+    mockGetState.mockResolvedValue(stack(API, { Name: 'api' }, ['Description']));
+    provider.getDriftReadbackKeys.mockReturnValue(['Description']);
+    provider.readCurrentState.mockResolvedValue({ Name: 'api', Description: 'oob' });
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).toHaveProperty('Description', '');
+    expect(previous).toHaveProperty('Description', 'oob');
+    expect(stdout).not.toContain('NOT reverted');
+  });
+
+  it('--revert sends a key measured to reset by operation ABSENT (FilterPolicy, #8280)', async () => {
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const [, , , sent, previous] = provider.update.mock.calls[0]!;
+    expect(sent).not.toHaveProperty('FilterPolicy');
+    expect(previous).toHaveProperty('FilterPolicy');
+    expect(stdout).not.toContain(REFUSAL);
   });
 
   it('--revert sends the key ABSENT when the provider resets it on removal', async () => {

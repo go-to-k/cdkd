@@ -23,7 +23,6 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ECR::Repository', 'LifecyclePolicy'],
   ['AWS::DynamoDB::Table', 'TimeToLiveSpecification'],
   ['AWS::CloudWatch::Alarm', 'DatapointsToAlarm'],
-  ['AWS::IAM::User', 'Tags'],
   ['AWS::ApiGateway::RestApi', 'Description'],
   ['AWS::ApiGateway::RestApi', 'MinimumCompressionSize'],
   ['AWS::EC2::SecurityGroup', 'Tags'],
@@ -54,6 +53,8 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::EC2::VPC', 'Tags'],
   ['AWS::EC2::Subnet', 'Tags'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
+  // An own-write capture omits undeclared tags whatever IAM holds (#8280).
+  ['AWS::IAM::User', 'Tags'],
 ];
 
 describe('keys read only sometimes are never declared (#8234)', () => {

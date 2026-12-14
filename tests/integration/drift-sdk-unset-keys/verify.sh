@@ -166,25 +166,37 @@ for row in "Queue:${Q_LISTED}" "Sub:${S_LISTED}" "Fn:${F_LISTED}"; do
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8234)"; exit 1; }
 done
 
-echo "[verify] step 6: cdkd drift --revert refuses all three (no provider resets these on removal)"
-expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
-for row in "Queue (AWS::SQS::Queue):RedriveAllowPolicy" "Sub (AWS::SNS::Subscription):FilterPolicy" "Fn (AWS::Lambda::Function):ReservedConcurrentExecutions"; do
-  res="${row%:*}"; key="${row##*:}"
-  grep -qF "⊘ ${res}: NOT reverted — ${key} was not set when cdkd recorded this resource" "${LOG}" \
-    || { echo "[verify] FAIL: no unset-key refusal for ${res}"; exit 1; }
+echo "[verify] step 6: cdkd drift --revert resets all three (each measured to reset on removal, #8280)"
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
+for res in "Queue (AWS::SQS::Queue)" "Sub (AWS::SNS::Subscription)" "Fn (AWS::Lambda::Function)"; do
+  grep -qF "provider.update on ${res}" "${LOG}" || { echo "[verify] FAIL: the plan did not revert ${res}"; exit 1; }
 done
-if grep -qE "provider.update on (Queue|Sub|Fn) " "${LOG}"; then
-  echo "[verify] FAIL: the plan announced an update for a refused resource"
+if grep -qF "NOT reverted" "${LOG}"; then
+  echo "[verify] FAIL: a resource was refused; every key here has a measured reset"
   exit 1
 fi
-LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)"
-[ "${LIVE_RAP}" != "None" ] || { echo "[verify] FAIL: RedriveAllowPolicy changed; nothing should have been sent"; exit 1; }
+# SQS attribute reads can lag a write: poll up to 60 s for the reset.
+for attempt in $(seq 1 13); do
+  [ "${attempt}" -gt 1 ] && sleep 5
+  LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)"
+  case "${LIVE_RAP}" in ""|None) break ;; esac
+done
+case "${LIVE_RAP}" in ""|None) ;; *) echo "[verify] FAIL: RedriveAllowPolicy not reset (${LIVE_RAP})"; exit 1 ;; esac
 LIVE_FP="$(aws sns get-subscription-attributes --subscription-arn "${SUB_ARN}" --region "${REGION}" --query Attributes.FilterPolicy --output text)"
-[ "${LIVE_FP}" != "None" ] || { echo "[verify] FAIL: FilterPolicy changed; nothing should have been sent"; exit 1; }
+case "${LIVE_FP}" in ""|None) ;; *) echo "[verify] FAIL: FilterPolicy not reset (${LIVE_FP})"; exit 1 ;; esac
 LIVE_RC="$(aws lambda get-function-concurrency --function-name "${FN}" --region "${REGION}" --query ReservedConcurrentExecutions --output text)"
-[ "${LIVE_RC}" = "1" ] || { echo "[verify] FAIL: reserved concurrency changed (${LIVE_RC}); nothing should have been sent"; exit 1; }
+case "${LIVE_RC}" in ""|None) ;; *) echo "[verify] FAIL: reserved concurrency not reset (${LIVE_RC})"; exit 1 ;; esac
+expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
-echo "[verify] step 7: cdkd drift --accept records the live values; drift is clean"
+echo "[verify] step 7: set one again; cdkd drift --accept records it; drift is clean"
+aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}" \
+  --attributes '{"RedriveAllowPolicy":"{\"redrivePermission\":\"denyAll\"}"}' </dev/null
+for _ in $(seq 1 12); do
+  [ "$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)" != None ] && break
+  sleep 5
+done
+expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
+grep -qF "RedriveAllowPolicy" "${LOG}" || { echo "[verify] FAIL: the second RedriveAllowPolicy was not reported"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --accept --yes
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 

@@ -565,6 +565,10 @@ async function readUndeclaredLoginProfile(
   }
 }
 
+// `Tags` is left out (go-to-k/cdkd#8280 review): a capture after cdkd's own
+// write omits them when the template declares none (`readbackUserTags`),
+// whatever IAM holds, so an absence there proves nothing, and a revert would
+// delete tags it never saw.
 const USER_READBACK_KEYS = [
   'Groups',
   'LoginProfile',
@@ -572,7 +576,6 @@ const USER_READBACK_KEYS = [
   'Path',
   'PermissionsBoundary',
   'Policies',
-  'Tags',
   'UserName',
 ] as const;
 const GROUP_READBACK_KEYS = ['GroupName', 'ManagedPolicyArns', 'Path', 'Policies'] as const;

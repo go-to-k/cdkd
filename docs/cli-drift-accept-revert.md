@@ -215,13 +215,22 @@ position. The cases are in
 
 Drift also reports a property your template does not declare that was not
 set when cdkd recorded the resource and is set in AWS now
-([cdkd drift](cli-drift.md#what-drift-compares)). To revert it, cdkd checks
-whether the update can clear the value.
+([cdkd drift](cli-drift.md#what-drift-compares)). To revert it, cdkd uses
+what was measured on AWS for that resource type and property: setting the
+value out of band, reverting, and reading it back.
 
-- When removing that property is known to clear it, the revert removes it: on
-  Cloud Control, where the type's removal was measured to clear it; through
-  cdkd's own SDK code, where that resource type resets the property when a
-  template removes it.
+- When removing the property was measured to clear it, the revert removes it.
+  Examples: an SQS queue's `RedriveAllowPolicy`, an SNS subscription's
+  `FilterPolicy`, a Lambda function's reserved concurrency, a schedule's or
+  an EventBridge rule's description, an ECR lifecycle policy, a security group's
+  tags, and the properties Cloud Control was measured to
+  reset on removal, such as an SNS topic's `DisplayName`.
+- When writing a specific value was measured to clear it, the revert writes
+  that value. A REST API's `Description` and `MinimumCompressionSize` are set
+  to an empty value, which API Gateway reads back as unset.
+- When AWS cannot represent the unset state, the revert refuses the resource
+  and says why. S3 cannot turn versioning off once it has been enabled; it can
+  only be suspended.
 - An SDK update can also restore a different setting that takes the place
   of the live one. For example, if you changed an EC2 route from a transit
   gateway to an internet gateway, `--revert` restores the transit gateway
@@ -230,7 +239,8 @@ whether the update can clear the value.
   CloudWatch alarm statistics, thresholds and metric queries. When EC2
   reports both an instance and its network interface for a route, cdkd
   restores the one the template specified if it matches the recorded value.
-- Otherwise the revert refuses the whole resource before any update, marks it
+- Any other such property has not been measured yet, and the revert refuses
+  the whole resource before any update. It marks it
   `⊘ ... NOT reverted` in the plan, names the property and reports it
   `update-not-supported`; the run exits 2. Declare the value you want in your
   template and deploy, or keep the live value with `cdkd drift --accept`.

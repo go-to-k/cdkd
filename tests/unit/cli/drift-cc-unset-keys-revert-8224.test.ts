@@ -287,6 +287,24 @@ describe('cdkd drift on a key unset at capture (go-to-k/cdkd#8224)', () => {
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
+  it('--revert refuses a key AWS cannot unset, naming why (S3 versioning, #8280)', async () => {
+    mockGetState.mockResolvedValue(
+      stack('AWS::S3::Bucket', { BucketName: 'b' }, ['VersioningConfiguration'])
+    );
+    mockCachedCreateOnly.mockReturnValue(Promise.resolve([['BucketName']]));
+    mockLiveCreateOnly.mockResolvedValue([['BucketName']]);
+    provider.readCurrentState.mockResolvedValue({
+      BucketName: 'b',
+      VersioningConfiguration: { Status: 'Enabled' },
+    });
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(stdout).toContain(
+      'VersioningConfiguration was not set when cdkd recorded this resource and cannot be unset again: S3 cannot turn versioning off'
+    );
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('--revert sends a key measured to reset on removal ABSENT', async () => {
     mockGetState.mockResolvedValue(stack(WORKGROUP, { Name: 'wg' }, ['Description']));
     mockCachedCreateOnly.mockReturnValue(Promise.resolve([['Name']]));

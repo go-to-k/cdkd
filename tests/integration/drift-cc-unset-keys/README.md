@@ -22,7 +22,8 @@ properties the read left out (`ccUnsetKeysAtCapture`), and drift compares them.
 5. `cdkd drift` reports all three (exit 1).
 6. `cdkd drift --revert --yes` exits 2. It resets the workgroup's `Description`
    and the topic's `DisplayName`. The plan refuses to reset bucket versioning
-   (`⊘ ... NOT reverted`), which stays enabled.
+   (`⊘ ... NOT reverted`), naming why: S3 cannot turn versioning off once
+   enabled (measured, #8280). Versioning stays enabled.
 7. Set the topic's display name again. `cdkd drift --accept --yes` records
    both the bucket and topic values. The next `cdkd drift` is clean.
 8. `cdkd destroy`; every resource and `state.json` are gone.
