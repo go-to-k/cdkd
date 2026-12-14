@@ -251,7 +251,10 @@ export async function localRunTaskCommand(
     await activateLocalAwsAndRoleArn(options);
     await ensureDockerAvailable();
     if (options.detach || options.keepRunning) {
-      const engine = await dockerEngine();
+      // A Docker-compatible wrapper may be named "docker" but reject the
+      // info template. Only launch can fall back to manual cleanup. Stop
+      // must always verify the engine before it touches a recorded task.
+      const engine = await dockerEngine().catch(() => undefined);
       if (engine) {
         identity = newTaskIdentity(target, options.detach ? 'detach' : 'keep-running', engine);
         state.taskId = identity.taskId;

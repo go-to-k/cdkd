@@ -394,10 +394,22 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     }
   });
 
-  it('rejects untracked JSON before starting a task', async () => {
+  it.each(['--detach', '--keep-running'])('preserves %s when a docker wrapper rejects the ID template', async (flag) => {
+    setEnv('HOME', credsDir);
+    setEnv('CDK_DOCKER', 'docker');
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+    await runTask([flag]);
+    expect(runEcsTaskMock).toHaveBeenCalledOnce();
+    const { taskIds } = await import('../../../src/local/ecs-task-runner/detached-record.js');
+    expect(taskIds()).toEqual([]);
+  });
+
+  it.each(['absent', 'rejected'])('rejects untracked JSON before starting a task (engine ID %s)', async (mode) => {
     const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
     const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
-    vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
+    if (mode === 'absent') vi.mocked(dockerEngine).mockResolvedValueOnce(undefined);
+    else vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
     const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
     await expect(
       cmd.parseAsync(['Stack/Task', '--detach', '--json'], { from: 'user' })

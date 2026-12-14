@@ -532,7 +532,8 @@ sidecar and network during teardown. Resources that remain in use can stay
 behind and be cleaned up later with `local stop-task`.
 
 Podman, nerdctl and finch retain the manual cleanup workflow. With these
-clients, cdkd warns that the task is untracked and rejects `--detach --json`
+clients, or if the Docker engine ID cannot be read at launch, cdkd warns
+that the task is untracked and rejects `--detach --json`
 before starting containers. Remove the containers, network, volumes and any
 temporary credentials file yourself after use.
 
