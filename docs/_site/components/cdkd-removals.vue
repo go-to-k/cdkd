@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import { filterRemovals, removalRows, type Removal } from '../removals.js';
 
 const rows = shallowRef<Removal[]>([]);
+const lookup = ref<HTMLElement>();
 const failed = ref(false);
 const query = ref('');
 const outcome = ref('');
@@ -14,8 +15,11 @@ watch([query, outcome], () => {
   limit.value = pageSize;
 });
 
-function showMore() {
+async function showMore() {
+  const firstNew = limit.value;
   limit.value += pageSize;
+  await nextTick();
+  lookup.value?.querySelectorAll('summary')[firstNew]?.focus();
 }
 
 function safeUrl(evidence: string) {
@@ -41,7 +45,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section aria-label="Cloud Control property lookup" class="removals">
+  <section ref="lookup" aria-label="Cloud Control property lookup" class="removals">
     <p v-if="failed" role="alert"
     >Could not load the reference. Reload the page or use the JSON link below.</p>
     <p v-else-if="rows.length === 0"
@@ -107,8 +111,9 @@ onMounted(async () => {
             <div v-if="row.measurement.nextStep">To proceed, {{ row.measurement.nextStep }}.</div>
             <div v-if="row.measurement.onlyViaCloudControl"
             >This refusal applies only on the Cloud Control route.</div>
-            <a :href="safeUrl(row.measurement.evidence)"
-            >Measurement evidence · {{ row.measurement.measuredOn }}</a>
+            <a v-if="safeUrl(row.measurement.evidence)" :href="safeUrl(row.measurement.evidence)"
+            >Measurement evidence</a>
+            <span v-else>{{ row.measurement.evidence }}</span>
           </template>
           <strong v-else
           >No measured outcome for this property. Verify the change in a disposable stack.</strong>

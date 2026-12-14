@@ -17,7 +17,7 @@ conditions, known CloudFormation differences and measurement evidence.
 <div data-ox-island="cdkd-removals"></div>
 
 [Download the full reference as JSON](https://raw.githubusercontent.com/go-to-k/cdkd/main/docs/_generated/property-removals.json).
-Each resource lists its properties. A `null` entry means unmeasured.
+Each measured entry includes its date and evidence. A `null` entry means unmeasured.
 
 ## How to read the results
 
@@ -32,8 +32,10 @@ Each resource lists its properties. A `null` entry means unmeasured.
 accepts the same update. For example, Cloud Control can clear the tags on
 an `AWS::IVSChat::Room` even when CloudFormation rejects an empty room update.
 
-A condition applies to the **new** template. For example, CloudFormation
-refuses to update an `AWS::Events::Archive` when you remove the last of
+Check which settings remain in the **new** template. If a condition requires
+unchanged membership, compare the old and new lists, ignoring order.
+
+CloudFormation refuses to update an `AWS::Events::Archive` when you remove the last of
 `Description`, `EventPattern` and `RetentionDays`. Keeping any one of them
 allows the update and preserves the omitted setting.
 
