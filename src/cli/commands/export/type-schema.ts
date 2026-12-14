@@ -312,7 +312,7 @@ export function physicalIdIsNotImportIdentifier(resourceType: string): string | 
  * snapshot cannot tell (it carries no `handlers`), so these are never
  * answered from it (go-to-k/cdkd#6411).
  */
-const MEASURED_WITHOUT_READ_HANDLER: ReadonlySet<string> = new Set([
+export const MEASURED_WITHOUT_READ_HANDLER: ReadonlySet<string> = new Set([
   'AWS::AppSync::GraphQLSchema',
   'AWS::EC2::NetworkAclEntry',
   'AWS::Glue::Table',

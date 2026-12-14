@@ -6,7 +6,10 @@
  * replacement refusals (`recorded-protection.ts`, issue
  * [#2610](https://github.com/go-to-k/cdkd/issues/2610)) — so a type cannot be
  * known to one and not the other. `remove-protection-types.test.ts` binds it
- * to every type `--remove-protection` covers.
+ * to every type `--remove-protection` covers, and
+ * `protection-flags-population-8241.test.ts` to every spec property that may
+ * keep AWS from deleting its resource (a row, a reviewed reason, or a
+ * shrink-only baseline line).
  */
 import { isTruthyCfnBoolean } from './data-delete-intent.js';
 import { extractAnyDeletionProtection } from './providers/dynamodb-globaltable-provider.js';

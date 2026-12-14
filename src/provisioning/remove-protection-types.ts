@@ -15,7 +15,8 @@ import { ccProtectionRegistryTypes } from './cc-protection-properties.js';
  * the provider tree in both directions: each type's registered provider reads
  * `removeProtection`, and each provider file that reads it registers at least
  * one type here. A new provider gaining the flip fails that test until its type
- * is added.
+ * is added. Which types the list should grow to is
+ * `protection-flags-population-8241.test.ts`'s population.
  */
 export const SDK_REMOVE_PROTECTION_TYPES: readonly string[] = [
   'AWS::Logs::LogGroup',

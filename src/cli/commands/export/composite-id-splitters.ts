@@ -27,7 +27,10 @@ import {
  * the call must succeed against `DescribeType` for those.
  *
  * Source: the `primaryIdentifier` field of each type's published
- * CloudFormation resource schema.
+ * CloudFormation resource schema. `export-composite-id-population-8241.test.ts`
+ * holds every row to the registry capture
+ * (`tests/fixtures/cfn-primary-identifiers.json`, refreshed daily), and every
+ * composite type of it to a splitter below or a baseline line.
  */
 export const PRIMARY_IDENTIFIER_FALLBACK: Record<string, string> = {
   'AWS::S3::Bucket': 'BucketName',
@@ -43,7 +46,7 @@ export const PRIMARY_IDENTIFIER_FALLBACK: Record<string, string> = {
   'AWS::Logs::LogGroup': 'LogGroupName',
   'AWS::EC2::VPC': 'VpcId',
   'AWS::EC2::Subnet': 'SubnetId',
-  'AWS::EC2::SecurityGroup': 'GroupId',
+  'AWS::EC2::SecurityGroup': 'Id',
   'AWS::EC2::InternetGateway': 'InternetGatewayId',
   'AWS::EC2::RouteTable': 'RouteTableId',
   'AWS::EC2::NatGateway': 'NatGatewayId',

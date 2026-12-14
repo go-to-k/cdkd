@@ -24,7 +24,9 @@ import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.ge
  * cannot be silently missing from {@link TAKEN_AWAY_MOVED_ATTRS}, which the
  * rollback replay and `cdkd drift --revert` read to find (and name) the
  * readers a move leaves behind. `tests/unit/deployment/moved-attr-lifetime-7673.test.ts`
- * fails on a row with no verdict.
+ * fails on a row with no verdict; `moved-attr-prefix-lifetime-8241.test.ts`
+ * holds the prefix family (`IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES`), which no
+ * row enumerates, to a reviewed verdict.
  */
 export type MovedAttrLifetime = 'taken-away' | 'stays-usable' | 'status';
 
