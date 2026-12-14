@@ -64,7 +64,7 @@ jobs:
     steps:
       # Full history: `git rev-list -1 <ref> -- <path>` needs the commits that
       # touched each owned file, which a shallow clone does not carry.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
