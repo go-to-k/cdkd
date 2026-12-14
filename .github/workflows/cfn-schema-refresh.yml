@@ -120,7 +120,7 @@ jobs:
       # unattended job holding `contents: write`.
       pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # `checkout` defaults to leaving the job's token in `.git/config`,
           # and this is the repo's first job to hold `contents: write`. The

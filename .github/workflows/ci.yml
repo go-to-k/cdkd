@@ -79,7 +79,7 @@ jobs:
       # (which needs `origin/main`; see unit-tests). Whether the generators and
       # audits below need full history was not re-measured when the suite
       # moved out, so the depth stays rather than being trimmed on a guess.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -346,7 +346,7 @@ jobs:
       # against `origin/main` cannot resolve that ref at the default depth 1,
       # and a case that returns before asserting is the same green as one that
       # passed.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -467,7 +467,7 @@ jobs:
         # by `tests/unit/scripts/node-floor-sync.test.ts`.
         node-version: ['22.12', '24', '26']
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -497,7 +497,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -563,7 +563,7 @@ jobs:
       # branch already merged into it, so every ancestry question below would
       # answer "yes" no matter how stale the branch actually is — a vacuous
       # pass, and the only way this job can be wrong in the unsafe direction.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
@@ -629,7 +629,7 @@ jobs:
       # The runner's 4 vCPUs; run.sh defaults to 2 for a developer's machine.
       TLC_WORKERS: 4
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -650,7 +650,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -685,7 +685,8 @@ jobs:
 
   # The only name THIS workflow contributes to the `main` branch ruleset's
   # required checks — the ruleset also names `pr-content`, `check`,
-  # `prefix-scope`, `English-only (pull request)` and docs-deploy's `build`,
+  # `prefix-scope`, `English-only (pull request)`, docs-deploy's `build` and
+  # `zizmor`,
   # which live in other workflows and cannot be reached from `needs:` here. It
   # exists instead of the ruleset naming this file's real jobs for two reasons:
   #
