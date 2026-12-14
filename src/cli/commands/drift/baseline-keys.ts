@@ -94,6 +94,12 @@ const UNDECLARED_UNCOMPARED_KEYS: Readonly<Record<string, readonly string[]>> = 
   'AWS::Events::EventBus': ['Policy'],
   'AWS::IAM::ManagedPolicy': ['Groups', 'Roles', 'Users'],
   'AWS::EC2::Instance': ['BlockDeviceMappings'],
+  // A DBCluster can join an empty global cluster as its primary. Cloud
+  // Control can then report that writer as the parent's creation source,
+  // including on a later capture of the parent (#8303).
+  'AWS::RDS::GlobalCluster': ['SourceDBClusterIdentifier'],
+  'AWS::DocDB::GlobalCluster': ['SourceDBClusterIdentifier'],
+  'AWS::Neptune::GlobalCluster': ['SourceDBClusterIdentifier'],
 };
 
 /**

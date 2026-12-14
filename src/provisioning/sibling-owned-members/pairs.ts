@@ -85,6 +85,14 @@ export const SIBLING_WRITE_PAIRS: readonly SiblingWritePair[] = [
     verdict: 'helper',
     evidence: 'sg-sibling-rules.ts (#6418)',
   })),
+  ...(['RDS', 'DocDB', 'Neptune'] as const).map((service): SiblingWritePair => ({
+    child: `AWS::${service}::DBCluster`,
+    parent: `AWS::${service}::GlobalCluster`,
+    key: 'SourceDBClusterIdentifier',
+    verdict: 'live-owned',
+    evidence:
+      'A DBCluster joins via GlobalClusterIdentifier. Drift leaves the undeclared primary to the member (#8303).',
+  })),
   // go-to-k/cdkd#8234: a sibling sets the parent's key after the parent's
   // capture; the unset-key comparison (`cc-unset-at-capture.ts`) leaves it,
   // whether or not the sibling is in this stack. Neither key is otherwise

@@ -43,7 +43,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
-const BASELINE_CEILING = 363;
+const BASELINE_CEILING = 360;
 const ASG = 'AWS::AutoScaling::AutoScalingGroup';
 
 /** Member names too common to say one type sets another's property. */
@@ -308,6 +308,18 @@ for (const pair of SIBLING_WRITE_PAIRS) {
  * hand: `<child> <parent> <path>` and why the child does not write it.
  */
 const REVIEWED_PATHS: Readonly<Record<string, string>> = {
+  'AWS::DocDB::DBCluster AWS::DocDB::GlobalCluster DeletionProtection':
+    "a member's deletion protection does not set the global cluster's protection",
+  'AWS::Neptune::DBCluster AWS::Neptune::GlobalCluster DeletionProtection':
+    "a member's deletion protection does not set the global cluster's protection",
+  'AWS::RDS::DBCluster AWS::RDS::GlobalCluster DeletionProtection':
+    "a member's deletion protection does not set the global cluster's protection",
+  'AWS::Neptune::DBCluster AWS::Neptune::GlobalCluster EngineVersion':
+    'a joining member must match the global version, it does not upgrade the global cluster',
+  'AWS::RDS::DBCluster AWS::RDS::GlobalCluster EngineVersion':
+    'a joining member must match the global version, it does not upgrade the global cluster',
+  'AWS::RDS::DBCluster AWS::RDS::GlobalCluster EngineLifecycleSupport':
+    'joining does not set the global extended support policy',
   'AWS::AutoScaling::ScalingPolicy AWS::AutoScaling::AutoScalingGroup Cooldown':
     "the policy's own Cooldown; the group's is never written by a policy",
   'AWS::EC2::SecurityGroupEgress AWS::EC2::SecurityGroup SecurityGroupIngress[]':

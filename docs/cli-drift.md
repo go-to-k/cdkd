@@ -209,6 +209,11 @@ An event bus's `Policy` is handled the same way. Unless your template sets
 another tool writes those statements. So `--revert` and `--accept` leave the
 live policy alone, and a console edit to it is not reported.
 
+An RDS, DocumentDB or Neptune global cluster can start empty and gain a
+primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
+only if the template sets it on the global cluster. Otherwise, a change of
+primary is not reported and `--revert` leaves the membership alone.
+
 An ECR repository's `RepositoryPolicyText` is compared only when your template
 sets it on the `AWS::ECR::Repository`. Lambda can write a repository policy
 itself when a function pulls its image from the repository, so drift does not
