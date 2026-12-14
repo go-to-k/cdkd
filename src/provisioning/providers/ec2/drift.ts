@@ -313,7 +313,7 @@ function ownWriteTagNote(
   if (
     context?.afterOwnWrite !== true ||
     !OWN_WRITE_TAG_TYPES.has(resourceType) ||
-    resourceType === 'AWS::EC2::SecurityGroup' // its reader takes every note itself
+    resourceType === 'AWS::EC2::SecurityGroup' // its notes (rules too) go to its reader whole
   ) {
     return undefined;
   }
