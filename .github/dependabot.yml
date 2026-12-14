@@ -8,8 +8,8 @@
 # and `ci(...)` produce no changelog entry, so they never open or advance the
 # standing release PR the way `feat` / `fix` / `perf` do — the only three
 # section headings CHANGELOG.md has ever grown. That is deliberate — runtime
-# deps use caret ranges, so users already pick up newer AWS SDK clients on
-# install, and a raised floor ships with the next release anyway. All prefixes
+# deps use caret ranges, so installs can pick up newer AWS SDK clients.
+# A raised floor ships with the next release. All prefixes
 # are in pr-title-check.yml's allowed types.
 version: 2
 updates:
@@ -26,10 +26,8 @@ updates:
       day: "monday"
       timezone: "Asia/Tokyo"
     open-pull-requests-limit: 10
-    # Raise the declared floor with the lockfile, not the lockfile alone: the
-    # code compiles against the LOCKED client, so a floor left behind lets a
-    # user's install resolve an older client missing a command cdkd imports
-    # (#5948).
+    # A lockfile-only update can leave a caret range unchanged. Keep the SDK
+    # floors aligned with the locked clients before merging (#5948).
     versioning-strategy: increase
     commit-message:
       prefix: "chore"
@@ -46,9 +44,9 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    # Actions supports one cooldown for all version updates. Keep the major-update hold.
     cooldown:
-      default-days: 7
-      semver-major-days: 14
+      default-days: 14
     schedule:
       interval: "weekly"
       day: "monday"
