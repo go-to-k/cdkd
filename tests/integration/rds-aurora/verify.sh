@@ -321,7 +321,12 @@ seed_tg_cc_api() {
 seed_aurora_cc_api() {
   local state seeded by
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
-  seeded=$(echo "${state}" | jq '.resources |= with_entries(if .value.resourceType == "AWS::RDS::DBCluster" and (.key | test("^AuroraCluster")) then .value.provisionedBy = "cc-api" else . end)') || return 1
+  # Simulate a record from before unset-key capture. Carrying the SDK read's
+  # omissions over to a Cloud Control read invents AllocatedStorage drift (#8303).
+  seeded=$(echo "${state}" | jq -e '.resources |= with_entries(
+    if .value.resourceType == "AWS::RDS::DBCluster" and (.key | test("^AuroraCluster"))
+    then .value.provisionedBy = "cc-api" | del(.value.ccUnsetKeysAtCapture)
+    else . end)') || return 1
   printf '%s\n' "${seeded}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null || return 1
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
   by=$(echo "${state}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::RDS::DBCluster" and (.key | test("^AuroraCluster"))) | .value.provisionedBy // "sdk"] | first // ""')
