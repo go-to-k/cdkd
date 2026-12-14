@@ -32,8 +32,7 @@ table cdkd's own S3-endpoint and region tables are compared against.
 install reuse an older client that lacks a command cdkd imports, and every
 command crashes at startup ([#5948](https://github.com/go-to-k/cdkd/issues/5948)).
 When code adopts a new SDK command or a lockfile bump lands, raise the floor to
-the locked version in the same change; Dependabot does this itself
-(`versioning-strategy: increase`).
+the locked version in the same change. Check lockfile-only Dependabot bumps too.
 
 ## Other dependencies worth knowing
 
