@@ -14,6 +14,7 @@ import type { StaleAttributeHealer } from '../../../deployment/stale-attribute-h
 import type { LiveDbInstanceZoneReader } from '../../../deployment/zoneless-db-instance-heal.js';
 import type { DestructiveChange } from '../../../analyzer/destructive-changes.js';
 import type { SecurityDiff } from '../../../analyzer/security-diff.js';
+import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 
@@ -46,6 +47,10 @@ export interface DiffTreeNode {
   region: string;
   /** Per-resource changes for this node (includes `NO_CHANGE` entries — filter with {@link nodeHasChanges}). */
   changes: Map<string, ResourceChange>;
+  /** Stack-qualified, display-safe CDK path for a changed resource. */
+  constructPath?: StackDiffResult['constructPath'];
+  /** Recheck the original changes without ever handing their values to the renderer. */
+  checkChanges?: StackDiffResult['checkChanges'];
   /**
    * {@link StackDiffResult.securityDiff}: `--fail-on=broadening` only. Every
    * node `buildDiffTree` makes carries it; optional only for hand-built nodes.
@@ -156,6 +161,19 @@ export type UnreadableContainer = 'resources' | 'orphans';
 export interface StackDiffResult {
   /** Per-resource changes, including `NO_CHANGE` entries. */
   changes: Map<string, ResourceChange>;
+  constructPath: (logicalId: string) => string | undefined;
+  /** Like securityDiff, use the original values, even when two values print identically. */
+  checkChanges: (
+    allowance: ChangeAllowance,
+    check: 'any-change' | 'destructive' | 'broadening'
+  ) => Promise<{
+    allowed: AllowedChange[];
+    hasResourceChanges: boolean;
+    outputsUncertain: boolean;
+    destructiveChanges: DestructiveChange[];
+    /** Absent when the original security diff can decide the check. */
+    broadening: boolean | undefined;
+  }>;
   /**
    * go-to-k/cdkd#6871: per nested-stack row, its child's effective stack tags
    * (`undefined` when its `Tags` could not be read), as the deploy computes them.

@@ -7,6 +7,7 @@ import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-e
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 
 const NESTED = 'AWS::CloudFormation::Stack';
 const rec = (resourceType = 'AWS::SQS::Queue'): ResourceState =>
@@ -78,6 +79,32 @@ describe('requireDeploymentApproval', () => {
     });
     const records = { Pol: { physicalId: 'p', resourceType: 'AWS::IAM::Policy', properties: before } as ResourceState };
 
+    it('derives security changes after excluding only the allowed policy', async () => {
+      const second = { ...policyUpdate(doc('s3:GetObject', 's3:DeleteObject')), logicalId: 'Other' };
+      const reportAllowed = vi.fn();
+      await requireDeploymentApproval({
+        options: {
+          requireApproval: 'broadening',
+          approveDeployment: approve,
+          allowChange: new ChangeAllowance(['broadening=S/Role/Policy']),
+        },
+        stackName: 'S',
+        changes: [policyUpdate(doc('s3:GetObject', 's3:PutObject')), second],
+        records: {
+          Pol: { ...records.Pol, constructPath: 'S/Role/Policy/Resource' },
+          Other: records.Pol,
+        },
+        template: { Resources: {} },
+        reportAllowed,
+      });
+      const request = approve.mock.calls[0]![0];
+      expect(request.securityChanges).toContain('s3:DeleteObject');
+      expect(request.securityChanges).not.toContain('s3:PutObject');
+      expect(request.allowedChanges).toContain('S/Role/Policy');
+      expect(request.allowedChanges).not.toContain('s3:PutObject');
+      expect(reportAllowed).not.toHaveBeenCalled();
+    });
+
     it('asks for a change that broadens a policy, handing the security table to the approver', async () => {
       await run('broadening', [policyUpdate(doc('s3:GetObject', 's3:PutObject'))], approve, { records });
       expect(approve).toHaveBeenCalledTimes(1);
@@ -97,6 +124,40 @@ describe('requireDeploymentApproval', () => {
   it('does not ask under destructive for a plain in-place update', async () => {
     await run('destructive', [change('Fn', 'UPDATE')], approve);
     expect(approve).not.toHaveBeenCalled();
+  });
+
+  it.each(['any-change', 'destructive'] as const)('under %s, a matching selector cannot excuse old copies', async (level) => {
+    const reportAllowed = vi.fn();
+    await requireDeploymentApproval({
+      options: {
+        requireApproval: level,
+        approveDeployment: Object.assign(approve, { autoApproves: true }),
+        allowChange: new ChangeAllowance(['AWS::SQS::Queue']),
+      },
+      stackName: 'S',
+      changes: [change('Q', 'DELETE')],
+      records: { Q: rec() },
+      supersededResources: [{ logicalId: 'Q', supersededAt: 1, state: { ...rec(), physicalId: 'old' } }],
+      template: { Resources: {} },
+      reportAllowed,
+    });
+    expect(approve.mock.calls[0]![0].destructiveChanges).toMatchObject([{ logicalId: 'Q', oldCopy: true }]);
+    expect(reportAllowed).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps approval for a deleted child whose contents have no engine to ask', async () => {
+    await requireDeploymentApproval({
+      options: {
+        requireApproval: 'destructive',
+        approveDeployment: approve,
+        allowChange: new ChangeAllowance([NESTED]),
+      },
+      stackName: 'S',
+      changes: [change('Child', 'DELETE', NESTED)],
+      records: { Child: rec(NESTED) },
+      template: { Resources: {} },
+    });
+    expect(approve.mock.calls[0]![0].destructiveChanges).toMatchObject([{ logicalId: 'Child' }]);
   });
 
   it('under any-change, leaves nested-stack updates to the child engines', async () => {
@@ -203,6 +264,22 @@ describe('approveLateReplacement (go-to-k/cdkd#4656)', () => {
     await expect(late('broadening', approve)).resolves.toBe(true);
     await expect(late('destructive')).resolves.toBe(true);
     expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('requires approval for a replacement unknown when the allowance was applied', async () => {
+    const options = {
+      requireApproval: 'destructive' as const,
+      allowChange: new ChangeAllowance(['AWS::SQS::Queue']),
+      approveDeployment: vi.fn(async () => false),
+    };
+    await expect(approveLateReplacement({
+      options,
+      stackName: 'S',
+      change: replacement,
+      records: { Q: rec() },
+      template: { Resources: {} },
+    })).resolves.toBe(false);
+    expect(options.approveDeployment).toHaveBeenCalledTimes(1);
   });
 
   it('names the replacement as a destructive change, and answers what the operator answered', async () => {

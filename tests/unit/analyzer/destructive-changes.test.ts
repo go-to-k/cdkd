@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import {
   findDestructiveChanges,
   formatDestructiveChange,
+  shortConstructPath,
   withConstructPath,
 } from '../../../src/analyzer/destructive-changes.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -106,7 +107,19 @@ describe('findDestructiveChanges', () => {
       template
     );
     expect(found?.constructPath).toBe('S/Data/Table/Resource');
-    expect(formatDestructiveChange(found!)).toBe('S: AWS::DynamoDB::Table Data/Table T will be replaced');
+    expect(formatDestructiveChange(found!)).toBe('S: AWS::DynamoDB::Table S/Data/Table T will be replaced');
+  });
+});
+
+describe('shortConstructPath', () => {
+  it.each([
+    ['/S/Queue/Resource', 'S/Queue'],
+    ['S/Queue/Default', 'S/Queue'],
+    ['/S/Resource', 'S/Resource'],
+    ['/S/Resource/Default', 'S/Resource'],
+    ['S/Nested/Queue/Policy', 'S/Nested/Queue/Policy'],
+  ])('shows %s as %s', (path, expected) => {
+    expect(shortConstructPath(path)).toBe(expected);
   });
 });
 
@@ -126,7 +139,7 @@ describe('formatDestructiveChange', () => {
         constructPath: 'S/Default',
         impact: 'MAY_REPLACE',
       })
-    ).toBe('S: AWS::SQS::Queue Default Q may be replaced');
+    ).toBe('S: AWS::SQS::Queue S/Default Q may be replaced');
   });
 
   it('cannot be forged onto a second line by a template value', () => {
@@ -146,7 +159,7 @@ describe('constructPath from state', () => {
     const [found] = findDestructiveChanges('S', [change], {
       T: rec({ deletionPolicy: 'Retain', constructPath: 'S/Data/Table/Resource' }),
     });
-    expect(formatDestructiveChange(found!)).toBe('S: AWS::DynamoDB::Table Data/Table T will be orphaned');
+    expect(formatDestructiveChange(found!)).toBe('S: AWS::DynamoDB::Table S/Data/Table T will be orphaned');
   });
 
   it('prefers the template path over a recorded one', () => {

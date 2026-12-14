@@ -14,8 +14,8 @@
 #   3. an added `s3:PutObject` statement broadens: `--fail-on=broadening` fails
 #      and prints the security table, `--fail-on=destructive` passes,
 #      `--security-only` prints only that table (#4827), the
-#      deploy refuses with the policy untouched, and `--require-approval=never`
-#      (the flag over cdk.json) deploys it;
+#      deploy refuses with the policy untouched, and `--allow-change`
+#      pre-approves only the policy document;
 #   4. a named queue with a resource policy on its ARN is added, then renamed
 #      (a replacement) while its policy widens to `sqs:*`: the security table's
 #      new-side rows name the queue's ARN as `${...}`, never the ARN of the queue
@@ -189,6 +189,11 @@ expect_rc 1 "diff --fail-on=broadening over an added statement"
 expect_log "Stack ${STACK} broadens permissions (--fail-on=broadening):"
 expect_log "IAM Statement Changes"
 expect_log "s3:PutObject"
+expect_log "Defined in"
+if ! grep -F 's3:PutObject' "${LOG}" | grep -F "${STACK}/Probe" >/dev/null; then
+  echo "FAIL: the added permission did not identify its defining construct" >&2
+  exit 1
+fi
 # The unchanged Fn::GetAtt statement is not reported as removed and re-added:
 # read only the security table, which follows the marker (the ordinary diff
 # above it shows the whole policy document).
@@ -214,9 +219,14 @@ expect_log "s3:PutObject"
 # Refused before any change.
 policy_document >"${LOG}"
 expect_no_log "s3:PutObject"
-# The flag wins over cdk.json.
-CDKD_TEST_UPDATE=broaden run_cdkd deploy "${STACK}" --require-approval=never
-expect_rc 0 "deploy --require-approval=never over cdk.json broadening"
+# Use the path shown in the table, including the stack name.
+CDKD_TEST_UPDATE=broaden run_cdkd diff "${STACK}" --fail-on=broadening \
+  --allow-change "broadening=${STACK}/Probe#PolicyDocument"
+expect_rc 0 "allow only the policy document"
+expect_log '1 change(s) allowed by --allow-change'
+CDKD_TEST_UPDATE=broaden run_cdkd deploy "${STACK}" --allow-change "${STACK}/Probe#PolicyDocument"
+expect_rc 0 "pre-approved IAM change under cdk.json broadening"
+expect_log '1 change(s) allowed by --allow-change'
 expect_no_log "requires approval"
 policy_document >"${LOG}"
 expect_log "s3:PutObject"

@@ -7,6 +7,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-engine/options.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { isSoftAbort } from '../../../src/utils/error-handler.js';
@@ -61,14 +63,17 @@ function record(extra: Partial<ResourceState> = {}): ResourceState {
 function arrange(
   mocks: { getState: ReturnType<typeof vi.fn>; calculateDiff: ReturnType<typeof vi.fn> },
   resources: Record<string, ResourceState>,
-  changes: ResourceChange[]
+  changes: ResourceChange[],
+  outputs: Record<string, string> = {},
+  exportNames?: string[]
 ): CloudFormationTemplate {
   const state: StackState = {
     version: STATE_SCHEMA_VERSION_CURRENT,
     region: 'us-east-1',
     stackName: STACK_NAME,
     resources,
-    outputs: {},
+    outputs,
+    ...(exportNames && { exportNames }),
     lastModified: 0,
   };
   mocks.getState.mockResolvedValue({ state, etag: 'etag-old' });
@@ -176,6 +181,168 @@ describe('DeployEngine --require-approval', () => {
   const mocks = () => ({
     getState: mockStateBackend.getState,
     calculateDiff: mockDiffCalculator.calculateDiff,
+  });
+
+  describe('--allow-change', () => {
+    const allowance = () => new ChangeAllowance(['MyStack/Kept#Marker']);
+
+    it('prints an allowed update once and executes it even with no prompt', async () => {
+      const template = arrange(mocks(), { Kept: record() }, [inPlaceUpdate], { Name: 'pid' });
+      const engine = makeEngine({ requireApproval: 'any-change', allowChange: allowance() });
+      vi.mocked(engine.resolver.resolve).mockImplementation(async (value) =>
+        (value as { Ref?: unknown } | null)?.Ref === 'Kept' ? 'pid' : value
+      );
+      await engine.deploy(
+        STACK_NAME, { ...template, Outputs: { Name: { Value: { Ref: 'Kept' } } } }
+      );
+      expect(approve).not.toHaveBeenCalled();
+      expect(provider.update).toHaveBeenCalled();
+      const receipts = vi.mocked(getLogger().info).mock.calls.filter(
+        ([line]) => String(line).includes('allowed by --allow-change')
+      );
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0]![0]).toContain('--require-approval=any-change');
+      expect(receipts[0]![0]).toContain('MyStack/Kept#Marker');
+    });
+
+    it('keeps the destructive-plan guard and the actual delete', async () => {
+      const guard = vi.fn(async () => undefined);
+      const template = arrange(mocks(), { Kept: record(), Gone: record({ physicalId: 'gone' }) }, [
+        inPlaceUpdate, deletion,
+      ]);
+      await makeEngine({
+        requireApproval: 'destructive',
+        allowChange: new ChangeAllowance(['AWS::SQS::Queue']),
+        onDestructivePlan: guard,
+      }).deploy(STACK_NAME, template);
+      expect(guard).toHaveBeenCalledWith(STACK_NAME, [expect.objectContaining({ logicalId: 'Gone' })]);
+      expect(approve).not.toHaveBeenCalled();
+      expect(provider.delete).toHaveBeenCalled();
+    });
+
+    async function expectOutputsApproval(
+      engine: DeployEngine,
+      template: CloudFormationTemplate,
+      selector: string
+    ): Promise<void> {
+      approve.mockResolvedValue(false);
+      await expect(engine.deploy(STACK_NAME, template)).rejects.toMatchObject({
+        code: 'DEPLOY_NOT_APPROVED',
+      });
+      expect(approve.mock.calls[0]![0]).toMatchObject({
+        outputsMayChange: true,
+        allowedChanges: expect.stringContaining(selector),
+      });
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(mockStateBackend.saveState).not.toHaveBeenCalled();
+    }
+
+    const dynamic = '{{resolve:secretsmanager:approval-test:SecretString:key}}';
+    it.each([
+      ['changed value', { Value: 'new-output-value' }, { Name: 'same' }],
+      ['changed export set', { Value: 'same', Export: { Name: 'Name' } }, { Name: 'same' }],
+      ['value known only after apply', { Value: { 'Fn::GetAtt': ['Kept', 'Marker'] } }, { Name: 'same' }],
+      // A failed preview produces an empty bag, equal to the old one.
+      ['unresolved new output', { Value: { Ref: 'Unknown' } }, {}],
+      ['unchanged dynamic reference', { Value: dynamic }, { Name: dynamic }],
+    ] as const)('any-change still asks about Outputs (%s)', async (_label, output, stored) => {
+      const template = arrange(mocks(), { Kept: record() }, [inPlaceUpdate], stored, []);
+      const engine = makeEngine({ requireApproval: 'any-change', allowChange: allowance() });
+      vi.mocked(engine.resolver.resolve).mockImplementation(async (value) => {
+        const expression = value as Record<string, unknown> | null;
+        if (expression?.['Ref'] === 'Unknown') throw new Error('unresolved-output-value');
+        return expression?.['Fn::GetAtt'] ? 'same' : value;
+      });
+      await expectOutputsApproval(engine, { ...template, Outputs: { Name: output } }, 'MyStack/Kept#Marker');
+      expect(JSON.stringify(approve.mock.calls)).not.toMatch(/new-output-value|unresolved-output-value|approval-test/);
+    });
+
+    it('asks when a NoEcho reference makes an existing export alias disappear', async () => {
+      const template = arrange(mocks(), { Kept: record() }, [inPlaceUpdate],
+        { Name: 'same', PublishedName: 'same' }, ['PublishedName']);
+      const engine = makeEngine({ requireApproval: 'any-change', allowChange: allowance() });
+      vi.mocked(engine.resolver.resolve).mockImplementation(async (value) =>
+        (value as { Ref?: string })?.Ref === 'PrivateName' ? 'PublishedName' : value);
+      await expectOutputsApproval(engine, {
+        ...template,
+        Parameters: { PrivateName: { Type: 'String', NoEcho: true, Default: 'PublishedName' } },
+        Outputs: { Name: { Value: 'same', Export: { Name: { Ref: 'PrivateName' } as unknown as string } } },
+      }, 'MyStack/Kept#Marker');
+    });
+
+    it('ignores an uncertain output whose condition is false', async () => {
+      const template = arrange(mocks(), { Kept: record() }, [inPlaceUpdate]);
+      const engine = makeEngine({ requireApproval: 'any-change', allowChange: allowance() });
+      vi.mocked(engine.resolver.evaluateConditions).mockResolvedValue({ Publish: false });
+      await engine.deploy(STACK_NAME, {
+        ...template,
+        Conditions: { Publish: { 'Fn::Equals': ['yes', 'no'] } },
+        Outputs: { Name: { Value: dynamic, Condition: 'Publish' } },
+      });
+      expect(approve).not.toHaveBeenCalled();
+      expect(provider.update).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a replacement', 'AWS::SQS::Queue', true],
+      ['an in-place custom resource update', 'Custom::Example', false],
+      ['an in-place CloudFormation custom resource update', 'AWS::CloudFormation::CustomResource', false],
+    ] as const)('does not trust the old Ref for %s', async (_label, resourceType, replacing) => {
+      const path = replacing ? 'QueueName' : 'Marker';
+      const stable = replacing ? {} : { ServiceToken: 'service-token' };
+      const currentProperties = { ...stable, [path]: 'old' };
+      const desiredProperties = { ...stable, [path]: 'new' };
+      const change: ResourceChange = {
+        ...inPlaceUpdate,
+        resourceType,
+        currentProperties,
+        desiredProperties,
+        propertyChanges: [{ path, oldValue: 'old', newValue: 'new', requiresReplacement: replacing }],
+      };
+      arrange(mocks(), { Kept: record({ resourceType, properties: currentProperties }) }, [change], { Name: 'pid' }, []);
+      const engine = makeEngine({
+        requireApproval: 'any-change',
+        allowChange: new ChangeAllowance([resourceType]),
+        forceStatefulRecreation: true,
+      });
+      vi.mocked(engine.resolver.resolve).mockImplementation(async (value) =>
+        (value as { Ref?: unknown } | null)?.Ref === 'Kept' ? 'pid' : value
+      );
+      await expectOutputsApproval(engine, {
+        Resources: { Kept: { Type: resourceType, Properties: desiredProperties } },
+        Outputs: { Name: { Value: { Ref: 'Kept' } } },
+      }, resourceType);
+    });
+
+    it.each(['PublicIp', { Ref: 'Attribute' }])('asks about an associated instance attribute (%j)', async (attribute) => {
+      const instance = 'AWS::EC2::Instance';
+      const association = 'AWS::EC2::EIPAssociation';
+      const ip = '192.0.2.1';
+      const properties = { InstanceId: { Ref: 'Instance' }, AllocationId: 'eipalloc-example' };
+      arrange(mocks(), {
+        Instance: record({ resourceType: instance, properties: {}, attributes: { PublicIp: ip } }),
+      }, [
+        { logicalId: 'Instance', resourceType: instance, changeType: 'NO_CHANGE' },
+        { logicalId: 'Binding', resourceType: association, changeType: 'CREATE', desiredProperties: properties },
+      ], { Address: ip }, []);
+      const engine = makeEngine({
+        requireApproval: 'any-change',
+        allowChange: new ChangeAllowance([association]),
+      });
+      vi.mocked(engine.resolver.resolve).mockImplementation(async (value) =>
+        (value as Record<string, unknown> | null)?.['Fn::GetAtt'] ? ip : value
+      );
+      await expectOutputsApproval(engine, {
+        Resources: {
+          Instance: { Type: instance },
+          Binding: { Type: association, Properties: properties },
+        },
+        Parameters: { Attribute: { Type: 'String', Default: 'PublicIp' } },
+        Outputs: { Address: { Value: { 'Fn::GetAtt': ['Instance', attribute] } } },
+      }, association);
+    });
   });
 
   it('destructive: does not ask for an in-place update', async () => {

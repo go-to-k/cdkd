@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import { requireDeploymentApproval } from '../../../src/deployment/deployment-approval.js';
 import { diffSecurity, securityDiffTemplates } from '../../../src/analyzer/security-diff.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -50,6 +52,84 @@ describe('diffSecurity (go-to-k/cdkd#4601)', () => {
     });
     expect(result.broadening).toBe(true);
     expect(result.rendered).toContain('s3:PutObject');
+    expect(result.rendered.replace(/\u001b\[[0-9;]*m/g, '')).toMatch(/s3:PutObject.*│ Pol +│/);
+  });
+
+  it('shows each defining resource with its stack but keeps references stack-relative', async () => {
+    const ingress = { GroupId: 'sg-1', CidrIp: '10.0.0.0/16', IpProtocol: '-1' };
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [
+        {
+          logicalId: 'Role',
+          changeType: 'CREATE',
+          resourceType: 'AWS::IAM::Role',
+          desiredProperties: { ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'] },
+        },
+        {
+          logicalId: 'Pol',
+          changeType: 'CREATE',
+          resourceType: 'AWS::IAM::Policy',
+          desiredProperties: { ...policyProps(policyDoc(allow('s3:GetObject'))), Roles: [{ Ref: 'Role' }] },
+        },
+        {
+          logicalId: 'Sg',
+          changeType: 'CREATE',
+          resourceType: 'AWS::EC2::SecurityGroup',
+          desiredProperties: { SecurityGroupEgress: [{ CidrIp: '10.1.0.0/16', IpProtocol: '-1' }] },
+        },
+        { logicalId: 'OldRule', changeType: 'DELETE', resourceType: 'AWS::EC2::SecurityGroupIngress' },
+      ],
+      records: {
+        OldRule: { ...record('AWS::EC2::SecurityGroupIngress', ingress), constructPath: '/S/OldRule/Default' },
+      },
+      template: {
+        Resources: {
+          Role: { Type: 'AWS::IAM::Role', Metadata: { 'aws:cdk:path': '/S/Fn/Role/Resource' } },
+          Pol: { Type: 'AWS::IAM::Policy', Metadata: { 'aws:cdk:path': 'S/Fn/Role/DefaultPolicy/Resource' } },
+          Sg: { Type: 'AWS::EC2::SecurityGroup', Metadata: { 'aws:cdk:path': 'S/Network/Resource' } },
+        },
+      },
+    });
+    const table = result.rendered.replace(/\u001b\[[0-9;]*m/g, '');
+    expect(table.match(/Defined in/g)).toHaveLength(3);
+    expect(table).toMatch(/s3:GetObject.*AWS:\$\{Fn\/Role\}.*│ S\/Fn\/Role\/DefaultPolicy +│/);
+    expect(table).toMatch(/\$\{Fn\/Role\}.*ReadOnlyAccess.*│ S\/Fn\/Role +│/);
+    expect(table).toMatch(/10\.1\.0\.0\/16.*│ S\/Network +│/);
+    expect(table).toMatch(/10\.0\.0\.0\/16.*│ S\/OldRule +│/);
+  });
+
+  it('does not classify moving the same statement to a different policy as a permission change', async () => {
+    const props = policyProps(policyDoc(allow('s3:GetObject')));
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [
+        { logicalId: 'Old', changeType: 'DELETE', resourceType: 'AWS::IAM::Policy' },
+        { logicalId: 'New', changeType: 'CREATE', resourceType: 'AWS::IAM::Policy', desiredProperties: props },
+      ],
+      records: { Old: record('AWS::IAM::Policy', props) },
+    });
+    expect(result).toEqual({ broadening: false, rendered: '' });
+  });
+
+  it('keeps literal reference syntax in the defining path and confines it to one line', async () => {
+    const result = await diffSecurity({
+      stackName: 'S',
+      changes: [{
+        logicalId: 'Pol',
+        changeType: 'CREATE',
+        resourceType: 'AWS::IAM::Policy',
+        desiredProperties: policyProps(policyDoc(allow('s3:GetObject'))),
+      }],
+      records: {},
+      template: {
+        Resources: {
+          Role: { Type: 'AWS::IAM::Role', Metadata: { 'aws:cdk:path': 'S/MyRole/Resource' } },
+          Pol: { Type: 'AWS::IAM::Policy', Metadata: { 'aws:cdk:path': 'S/${Role}\nPolicy/Resource' } },
+        },
+      },
+    });
+    expect(result.rendered).toContain('S/${Role} Policy');
   });
 
   it('an IAM policy losing a statement does not broaden', async () => {
@@ -504,6 +584,25 @@ describe('a statement resolved against a resource this deploy changes (go-to-k/c
     expect(result.rendered).not.toContain(OLD_PROVIDER);
     expect(result.rendered).toContain('Federated:${Gh}');
     expect(result.rendered).toContain('example.com/oidc2:sub');
+
+    // Approving the provider does not make its current ARN valid for the role.
+    let shown: string | undefined;
+    await requireDeploymentApproval({
+      options: {
+        requireApproval: 'broadening',
+        allowChange: new ChangeAllowance([providerReplaced.resourceType]),
+        approveDeployment: async (request) => {
+          shown = request.securityChanges;
+          return true;
+        },
+      },
+      stackName: 'S',
+      changes: [providerReplaced, role],
+      records: { Role: record('AWS::IAM::Role', before) },
+      template: { Resources: {} },
+    });
+    expect(shown).toContain('Federated:${Gh}');
+    expect(shown).not.toContain(OLD_PROVIDER);
   });
 
   it('keeps a mapping-resolved action resolved beside the pending queue ARN', async () => {

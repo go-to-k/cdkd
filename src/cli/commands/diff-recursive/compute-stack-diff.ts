@@ -47,7 +47,7 @@ import {
   parameterInputsFor,
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
-import { diffSecurity } from '../../../analyzer/security-diff.js';
+import { changeChecks } from './allow-change.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
@@ -955,14 +955,16 @@ export async function computeStackDiff(
   return {
     changes: shownChanges,
     childStackTags,
-    securityDiff: () =>
-      diffSecurity({
-        stackName,
-        changes: changes.values(),
-        records: stateForDiff.resources,
-        template: effectiveTemplate,
-        secretMask: () => printing.mask,
-      }),
+    ...changeChecks(
+      stackName,
+      changes,
+      stateForDiff,
+      effectiveTemplate,
+      printing.mask,
+      resolved,
+      knownConditions,
+      options.replaceResources
+    ),
     outputChanges: shownOutputChanges,
     adoptedOrphans,
     adoptedRecords,

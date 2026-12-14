@@ -180,7 +180,8 @@ export function renderChangeLines(
   ccApiRoutes?: Map<string, string[]>,
   adoptedOrphans?: readonly string[],
   refactorHints?: ReadonlyMap<string, MovedTo>,
-  orphaned?: ReadonlySet<string>
+  orphaned?: ReadonlySet<string>,
+  constructPath?: DiffTreeNode['constructPath']
 ): { create: number; update: number; delete: number; orphan: number } {
   let createCount = 0;
   let updateCount = 0;
@@ -206,19 +207,22 @@ export function renderChangeLines(
   };
 
   for (const [logicalId, change] of changes.entries()) {
+    if (change.changeType === 'NO_CHANGE') continue;
+    const path = constructPath?.(logicalId);
+    const pathLabel = path ? ` ${path}` : '';
     switch (change.changeType) {
       case 'CREATE':
         createCount++;
         logFn(
           `  [+] ${logicalId} (${change.resourceType})` +
-            `${annotateAdoption(logicalId)}${annotateRouting(logicalId)}`
+            `${annotateAdoption(logicalId)}${annotateRouting(logicalId)}${pathLabel}`
         );
         break;
       case 'UPDATE': {
         updateCount++;
         logFn(
           `  [~] ${logicalId} (${change.resourceType})` +
-            `${annotateAdoption(logicalId)}${annotateRouting(logicalId)}`
+            `${annotateAdoption(logicalId)}${annotateRouting(logicalId)}${pathLabel}`
         );
         // go-to-k/cdkd#6509: the provider re-creates the resource for this
         // update. The reason is one of the provider's fixed sentences.
@@ -355,7 +359,8 @@ export function renderChangeLines(
           logFn(
             `  [-] ${logicalId} (${change.resourceType})` +
               (orphan ? ' [orphan: its DeletionPolicy keeps it in AWS]' : '') +
-              (movedTo !== undefined ? movedToHint(movedTo) : '')
+              (movedTo !== undefined ? movedToHint(movedTo) : '') +
+              pathLabel
           );
         }
         break;
@@ -535,7 +540,8 @@ export function renderDiffTree(
       node.ccApiRoutes,
       node.adoptedOrphans,
       node.refactorHints,
-      orphanedLogicalIds(node.destructiveChanges)
+      orphanedLogicalIds(node.destructiveChanges),
+      node.constructPath
     );
     const outputs = renderOutputChangeLines(node.outputChanges, logFn);
     logFn(`\n${formatChangeCounts(counts)}`);

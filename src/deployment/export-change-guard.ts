@@ -1,4 +1,9 @@
 import {
+  siblingMovedOwners,
+  siblingMoversOf,
+} from '../analyzer/diff-calculator/sibling-moved-attrs.js';
+import { referencedLogicalIds } from '../analyzer/skipped-outputs.js';
+import {
   isMaskLeaf,
   mentionsMask,
   valueMentionsDynamicReference,
@@ -432,4 +437,76 @@ function holdsDynamicReference(value: unknown): boolean {
  */
 export function inRunStackKey(stackName: string, region: string): string {
   return producerRecordKey(stackName, canonicalizeRegion(region));
+}
+
+// As on the no-change path, a pre-v9 record only backfills its export list.
+export function exportNamesChanged(state: StackState, next: ReadonlySet<string>): boolean {
+  const previous = state.exportNames;
+  return (
+    previous !== undefined &&
+    (previous.length !== next.size || previous.some((name) => !next.has(name)))
+  );
+}
+
+// A computed GetAtt can read a different attribute than a literal GetAtt
+// of the same owner in this output. The static read set cannot prove stability.
+function hasComputedGetAtt(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const getAtt = (value as Record<string, unknown>)['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && (typeof getAtt[0] !== 'string' || typeof getAtt[1] !== 'string'))
+    return true;
+  return Object.values(value).some(hasComputedGetAtt);
+}
+
+/** Even if --allow-change covers the resources, it never covers their
+ * Outputs. An old Ref or GetAtt is not evidence that the output stays put. */
+export function outputsDependOnPendingChanges(
+  template: CloudFormationTemplate,
+  changes: ReadonlyMap<string, ResourceChange>,
+  state: StackState,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  recreateTargets?: ReadonlySet<string>
+): boolean {
+  const { resources } = state;
+  let movedOwners: string[] | undefined;
+  for (const output of Object.values(template.Outputs ?? {})) {
+    if (output.Condition !== undefined && conditions?.[output.Condition] === false) continue;
+    if (valueMentionsDynamicReference(output) || hasComputedGetAtt(output)) return true;
+    const references = extractGetAttRefs(output);
+    for (const id of referencedLogicalIds(output)) {
+      const change = changes.get(id);
+      const record = Object.hasOwn(resources, id) ? resources[id] : undefined;
+      const reads = references.get(id);
+      // An association can change a GetAtt even if its owner has no update.
+      if (
+        record &&
+        reads &&
+        [...reads].some((attr) => siblingMoversOf(record.resourceType, attr))
+      ) {
+        movedOwners ??= siblingMovedOwners(
+          template,
+          state,
+          new Set(
+            [...changes.values()]
+              .filter((c) => c.changeType !== 'NO_CHANGE')
+              .map((c) => c.logicalId)
+          )
+        );
+        if (movedOwners.includes(id)) return true;
+      }
+      if (!change || change.changeType === 'NO_CHANGE') continue;
+      if (
+        change.changeType !== 'UPDATE' ||
+        record?.resourceType !== change.resourceType ||
+        recreateTargets?.has(id) ||
+        change.providerReplacement !== undefined ||
+        change.propertyChanges?.some((pc) => pc.requiresReplacement) ||
+        isCustomResourceType(change.resourceType) ||
+        reads === undefined ||
+        inPlaceUpdateMayMove(change, reads, record.attributes) !== 'unchanged'
+      )
+        return true;
+    }
+  }
+  return false;
 }

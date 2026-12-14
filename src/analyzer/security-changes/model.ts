@@ -485,13 +485,25 @@ export class DiffableCollection<T extends Equatable<T>> {
   readonly removals: T[] = [];
   private readonly oldElements: T[] = [];
   private readonly newElements: T[] = [];
+  // The defining resource is for display only. Identical permissions still
+  // cancel out when their definition moves between resources.
+  private readonly sources = new WeakMap<T, string>();
 
-  addOld(...elements: T[]): void {
-    this.oldElements.push(...elements);
+  add(
+    change: PropertyChange | ResourceScrutinyChange,
+    read: (value: Json, logicalId: string) => T[]
+  ): void {
+    const { logicalId, oldValue, newValue } = change;
+    const before = read(oldValue, logicalId);
+    const after = read(newValue, logicalId);
+    for (const element of before) this.sources.set(element, logicalId);
+    for (const element of after) this.sources.set(element, logicalId);
+    this.oldElements.push(...before);
+    this.newElements.push(...after);
   }
 
-  addNew(...elements: T[]): void {
-    this.newElements.push(...elements);
+  sourceOf(element: T): string {
+    return this.sources.get(element)!;
   }
 
   calculateDiff(): void {
@@ -528,8 +540,8 @@ export interface PropertyChange {
 export interface ResourceScrutinyChange {
   logicalId: string;
   scrutiny: ResourceScrutiny;
-  oldProperties: Json;
-  newProperties: Json;
+  oldValue: Json;
+  newValue: Json;
 }
 
 /**

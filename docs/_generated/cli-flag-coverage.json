@@ -3760,6 +3760,7 @@
     "--all",
     "--allocation-id",
     "--allocation-ids",
+    "--allow-change",
     "--allow-force-delete",
     "--allow-unassociated-targets",
     "--analyzer-name",

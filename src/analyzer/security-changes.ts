@@ -122,14 +122,14 @@ export class SecurityChanges {
       const newType = newValue?.Type;
       const common = {
         logicalId,
-        oldProperties: oldValue?.Properties,
-        newProperties: newValue?.Properties,
+        oldValue: oldValue?.Properties,
+        newValue: newValue?.Properties,
       };
       if (oldType !== undefined && newType !== undefined && oldType !== newType) {
         const oldScrutiny = resourceScrutiny(oldType);
-        if (oldScrutiny) ret.push({ ...common, newProperties: undefined, scrutiny: oldScrutiny });
+        if (oldScrutiny) ret.push({ ...common, newValue: undefined, scrutiny: oldScrutiny });
         const newScrutiny = resourceScrutiny(newType);
-        if (newScrutiny) ret.push({ ...common, oldProperties: undefined, scrutiny: newScrutiny });
+        if (newScrutiny) ret.push({ ...common, oldValue: undefined, scrutiny: newScrutiny });
         continue;
       }
       const type = oldType ?? newType;
@@ -174,71 +174,53 @@ export class SecurityChanges {
   private readPropertyChange(change: PropertyChange): void {
     switch (change.scrutiny) {
       case 'InlineIdentityPolicies':
-        this.statements.addOld(...readIdentityPolicies(change.oldValue, change.logicalId));
-        this.statements.addNew(...readIdentityPolicies(change.newValue, change.logicalId));
+        this.statements.add(change, readIdentityPolicies);
         break;
       case 'InlineResourcePolicy':
-        if (change.resourceType === 'AWS::SSO::PermissionSet') {
-          this.statements.addOld(
-            ...readPermissionSetInlinePolicy(change.oldValue, change.logicalId)
-          );
-          this.statements.addNew(
-            ...readPermissionSetInlinePolicy(change.newValue, change.logicalId)
-          );
-        } else {
-          this.statements.addOld(...readResourceStatements(change.oldValue, change.logicalId));
-          this.statements.addNew(...readResourceStatements(change.newValue, change.logicalId));
-        }
+        this.statements.add(
+          change,
+          change.resourceType === 'AWS::SSO::PermissionSet'
+            ? readPermissionSetInlinePolicy
+            : readResourceStatements
+        );
         break;
       case 'ManagedPolicies':
-        this.managedPolicies.addOld(...readManagedPolicies(change.oldValue, change.logicalId));
-        this.managedPolicies.addNew(...readManagedPolicies(change.newValue, change.logicalId));
+        this.managedPolicies.add(change, readManagedPolicies);
         break;
       case 'IngressRules':
-        this.ingress.addOld(...readInlineRules(change.oldValue, change.logicalId));
-        this.ingress.addNew(...readInlineRules(change.newValue, change.logicalId));
+        this.ingress.add(change, readInlineRules);
         break;
       case 'EgressRules':
-        this.egress.addOld(...readInlineRules(change.oldValue, change.logicalId));
-        this.egress.addNew(...readInlineRules(change.newValue, change.logicalId));
+        this.egress.add(change, readInlineRules);
         break;
     }
   }
 
   private readResourceChange(change: ResourceScrutinyChange): void {
-    const id = change.logicalId;
     switch (change.scrutiny) {
       case 'IdentityPolicyResource':
-        this.statements.addOld(...readIdentityPolicyResource(change.oldProperties));
-        this.statements.addNew(...readIdentityPolicyResource(change.newProperties));
+        this.statements.add(change, readIdentityPolicyResource);
         break;
       case 'ResourcePolicyResource':
-        this.statements.addOld(...readResourcePolicyResource(change.oldProperties));
-        this.statements.addNew(...readResourcePolicyResource(change.newProperties));
+        this.statements.add(change, readResourcePolicyResource);
         break;
       case 'LambdaPermission':
-        this.statements.addOld(...readLambdaStatements(change.oldProperties));
-        this.statements.addNew(...readLambdaStatements(change.newProperties));
+        this.statements.add(change, readLambdaStatements);
         break;
       case 'SsoPermissionSet':
-        this.ssoPermissionSets.addOld(...readSso(change.oldProperties, id, permissionSetFields));
-        this.ssoPermissionSets.addNew(...readSso(change.newProperties, id, permissionSetFields));
+        this.ssoPermissionSets.add(change, (props, id) => readSso(props, id, permissionSetFields));
         break;
       case 'SsoAssignmentResource':
-        this.ssoAssignments.addOld(...readSso(change.oldProperties, id, assignmentFields));
-        this.ssoAssignments.addNew(...readSso(change.newProperties, id, assignmentFields));
+        this.ssoAssignments.add(change, (props, id) => readSso(props, id, assignmentFields));
         break;
       case 'SsoInstanceACAConfigResource':
-        this.ssoInstanceACAConfigs.addOld(...readSso(change.oldProperties, id, acaConfigFields));
-        this.ssoInstanceACAConfigs.addNew(...readSso(change.newProperties, id, acaConfigFields));
+        this.ssoInstanceACAConfigs.add(change, (props, id) => readSso(props, id, acaConfigFields));
         break;
       case 'IngressRuleResource':
-        this.ingress.addOld(...readRuleResource(change.oldProperties));
-        this.ingress.addNew(...readRuleResource(change.newProperties));
+        this.ingress.add(change, readRuleResource);
         break;
       case 'EgressRuleResource':
-        this.egress.addOld(...readRuleResource(change.oldProperties));
-        this.egress.addNew(...readRuleResource(change.newProperties));
+        this.egress.add(change, readRuleResource);
         break;
     }
   }

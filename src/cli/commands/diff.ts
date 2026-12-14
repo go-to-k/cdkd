@@ -1,5 +1,8 @@
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { findRefactorHints, withMovedTo } from '../../analyzer/refactor-hints.js';
+import { checkAllowedChanges } from './diff-recursive/allow-change.js';
+import { allowChangeOption, resolveAllowChange } from './allow-change.js';
+import { nodeHasOtherChanges } from './diff-recursive/tree.js';
 import { withPrintingSecrets } from '../../deployment/resource-secrets-scope.js';
 import { orphanRecordsPrintingBag } from '../../deployment/secret-name-needles.js';
 import {
@@ -252,6 +255,7 @@ async function runDiff(
     recursive?: boolean;
     fail?: boolean;
     failOn?: DiffFailOn;
+    allowChange?: string[];
     securityOnly?: boolean;
     json?: boolean;
     region?: string;
@@ -280,8 +284,19 @@ async function runDiff(
       'INCOMPATIBLE_OPTIONS'
     );
   }
-  const providerClasses = await loadProviderClasses();
   const logger = getLogger();
+  const configured = resolveAllowChange(options.allowChange);
+  const allowance = failOn !== 'never' && configured?.appliesTo(failOn) ? configured : undefined;
+  if (securityOnly && allowance) {
+    if (options.allowChange?.length) {
+      throw new CdkdError(
+        `--allow-change cannot be used with --security-only. Remove the rules for ${failOn} or omit --security-only.`,
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    logger.warn('"allowChange" in cdk.json is not applied to the diff with --security-only.');
+  }
+  const providerClasses = await loadProviderClasses();
   // go-to-k/cdkd#6886: the tags `cdkd deploy --tags` would apply, so the
   // preview matches that deploy; resolved before synth so a bad value fails fast.
   const stackTagsOverride = resolveStackTagsOverride(options.tags, (line) => logger.warn(line));
@@ -833,17 +848,35 @@ async function runDiff(
     if (blockingCount > 0) {
       throw new DeployRefusalPreviewError(blockingCount);
     }
+    // Check a copy only after rendering the complete diff and deciding refusals.
+    const checked =
+      allowance && !securityOnly && failOn !== 'never'
+        ? await checkAllowedChanges(trees.flatMap(treeNodes), allowance, failOn, options)
+        : undefined;
     if (
       failOn === 'any-change' &&
-      (securityOnly ? securityDifferences > 0 : trees.some(treeHasChanges))
+      (securityOnly
+        ? securityDifferences > 0
+        : checked
+          ? [...checked].some(
+              ([node, result]) =>
+                result.hasResourceChanges || result.outputsUncertain || nodeHasOtherChanges(node)
+            )
+          : trees.some(treeHasChanges))
     ) {
       throw new DiffDetectedError();
     }
     if (failOn === 'destructive') {
-      const destructive = trees.flatMap(treeDestructiveChanges);
+      const destructive = checked
+        ? [...checked].flatMap(([node, result]) => [
+            ...withMovedTo(result.destructiveChanges, node.refactorHints),
+            // An old copy is distinct from the current resource sharing its logical id.
+            ...node.destructiveChanges.filter((change) => change.oldCopy === true),
+          ])
+        : trees.flatMap(treeDestructiveChanges);
       if (destructive.length > 0) {
         // `error`, so it reaches stderr under `--json` too, where stdout is
-        // the payload (which carries the same list per node).
+        // the payload (which also lists allowed changes per node).
         // Each line is rendered through the display helpers already.
         const lines = destructive.map((change) => '  ' + formatDestructiveChange(change));
         logger.error(
@@ -864,12 +897,21 @@ async function runDiff(
       let broadening = 0;
       for (const node of trees.flatMap(treeNodes)) {
         const security = await securityDiffOf(node);
-        if (!security.broadening) continue;
+        if (!(checked?.get(node)?.broadening ?? security.broadening)) {
+          if (security.broadening && !options.json)
+            logTable(security.rendered, (row) => logger.info(row));
+          continue;
+        }
         broadening++;
         // `error`, so it reaches stderr under `--json` too.
         logger.error(
           safeMsg`\n❌  Stack ${node.displayName} broadens permissions (--fail-on=broadening):`
         );
+        if (!security.broadening) {
+          logger.error(
+            'After applying --allow-change, the remaining permission changes no longer cancel out.'
+          );
+        }
         logTable(security.rendered, (row) => logger.error(row));
       }
       if (broadening > 0) throw new DiffDetectedError();
@@ -903,6 +945,7 @@ export function createDiffCommand(): Command {
       'Exit with code 1 when any change is detected (matches cdk diff --fail). Alias for --fail-on=any-change.'
     )
     .option('--no-fail', 'Never exit with code 1 for a change. Alias for --fail-on=never.')
+    .addOption(allowChangeOption())
     .addOption(
       new Option(
         '--fail-on <kind>',

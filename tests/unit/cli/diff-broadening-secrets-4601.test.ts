@@ -37,6 +37,7 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -77,6 +78,29 @@ async function securityOf(state: StackState, template: CloudFormationTemplate) {
 }
 
 describe('cdkd diff --fail-on=broadening never prints a NoEcho value (go-to-k/cdkd#4601)', () => {
+  it('checks the original property leaves without returning either side of a secret rotation', async () => {
+    const before = 'previous-role-4601';
+    const state = stateOf({ Pol: record('AWS::IAM::Policy', { Roles: [before] }) });
+    const template = templateOf({
+      Pol: {
+        Type: 'AWS::IAM::Policy',
+        Metadata: { 'aws:cdk:path': `S/${NOECHO}/Resource` },
+        Properties: { Roles: [{ Ref: 'Secret' }] },
+      },
+    });
+    const diff = await computeStackDiff(state, template, 'us-east-1', 'S', backend, new DiffCalculator());
+    // The printed sides contain placeholders. Only identifiers may leave the check.
+    expect(diff.changes.get('Pol')?.propertyChanges).toContainEqual(
+      expect.objectContaining({ path: 'Roles', oldValue: ['(previous NoEcho value)'], newValue: ['***'] })
+    );
+    const check = await diff.checkChanges(new ChangeAllowance(['AWS::IAM::Policy#Roles.0']), 'any-change');
+    expect(check.hasResourceChanges).toBe(false);
+    expect(check.allowed).toHaveLength(1);
+    expect(diff.constructPath('Pol')).toBe('S/***');
+    expect(JSON.stringify(check)).not.toContain(NOECHO);
+    expect(JSON.stringify(check)).not.toContain(before);
+  });
+
   it('a secret-derived role name the policy reads stays out of the table', async () => {
     // A record written before the name was redacted: it holds the plaintext.
     const state = stateOf({

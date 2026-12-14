@@ -320,7 +320,7 @@ The output:
 ```text
 ...
 Destructive changes:
-  MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+  MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 
 Stack MyStack: 0 to create, 1 to update, 0 to delete, 1 to orphan.
 Stack includes destructive updates and "--require-approval" is set to 'destructive'.
@@ -329,6 +329,23 @@ Do you wish to deploy these changes? (y/n)
 
 If you answer no, that stack's deploy fails with nothing changed, and cdkd
 exits `1`.
+
+### `--allow-change`
+
+Use [the same selectors as diff](cli-diff.md#allow-change) to pre-approve
+expected changes. The full plan still runs and other safeguards still apply.
+
+```bash
+cdkd deploy MyStack --require-approval=any-change --allow-change 'AWS::Lambda::Function#Code'
+```
+
+cdkd checks its direct deployment plan. It creates no CloudFormation change
+set. If all resource changes are allowed, `any-change` still asks when Outputs
+or exports change or cdkd cannot prove they stay the same, including dynamic
+references and attributes that may change during deployment. Explicit
+recreation and replacements discovered during deployment keep their own checks.
+A rule cannot pre-approve removal or replacement of a nested stack under
+`destructive`, because its children would be deleted without a separate prompt.
 
 ### `broadening`
 
@@ -339,11 +356,11 @@ prints the same table before the question:
 
 ```text
 Security Group Changes
-┌───┬───────────────┬─────┬──────────┬─────────────────┐
-│   │ Group         │ Dir │ Protocol │ Peer            │
-├───┼───────────────┼─────┼──────────┼─────────────────┤
-│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │
-└───┴───────────────┴─────┴──────────┴─────────────────┘
+┌───┬───────────────┬─────┬──────────┬─────────────────┬────────────┐
+│   │ Group         │ Dir │ Protocol │ Peer            │ Defined in │
+├───┼───────────────┼─────┼──────────┼─────────────────┼────────────┤
+│ + │ ${Sg.GroupId} │ In  │ TCP 22   │ Everyone (IPv4) │ MyStack/Sg │
+└───┴───────────────┴─────┴──────────┴─────────────────┴────────────┘
 (NOTE: There may be security-related changes not in this list. See https://github.com/aws/aws-cdk/issues/1299)
 
 Stack MyStack: 1 to create, 0 to update, 0 to delete.

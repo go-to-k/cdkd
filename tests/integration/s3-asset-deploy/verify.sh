@@ -112,6 +112,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
+unset CDKD_TEST_UPDATE
 # --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -194,6 +195,29 @@ if [ -z "${CONFIG_BYTES}" ] || [ "${CONFIG_BYTES}" -le 0 ]; then
   exit 1
 fi
 echo "    OK: generic s3_assets.Asset downloaded at runtime (configBytes=${CONFIG_BYTES}) - upload reached AWS + bucket/key env wired"
+
+echo "==> Pre-approve a code-only asset update without a terminal"
+RC=0
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${OUT_FILE}" 2>&1 || RC=$?
+if [ "${RC}" -ne 1 ] || ! grep -qF 'Code' "${OUT_FILE}"; then
+  echo "FAIL: changing the Lambda asset should fail the unfiltered check" >&2
+  cat "${OUT_FILE}" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" diff "${STACK}" --fail-on=any-change \
+  --allow-change 'AWS::Lambda::Function#Code.S3Key' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null
+CDKD_TEST_UPDATE=code node "${LOCAL_DIST}" deploy "${STACK}" --require-approval=any-change \
+  --allow-change 'AWS::Lambda::Function#Code' \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null
+aws lambda wait function-updated-v2 --function-name "${FN_NAME}" --region "${REGION}"
+aws lambda invoke --function-name "${FN_NAME}" --region "${REGION}" \
+  --cli-binary-format raw-in-base64-out --payload '{}' "${OUT_FILE}" >/dev/null
+jq -e '.marker == "cdkd-s3-asset-deploy-marker-v2"' "${OUT_FILE}" >/dev/null || {
+  echo "FAIL: the pre-approved code update did not reach Lambda" >&2
+  exit 1
+}
 
 # --- Phase 2: destroy -----------------------------------------------------
 echo "==> Phase 2: destroy"

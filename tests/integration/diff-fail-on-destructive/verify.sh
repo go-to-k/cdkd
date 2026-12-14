@@ -153,10 +153,19 @@ echo "==> Phase 3: a replacement and an orphaning are destructive"
 CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive
 expect_rc 1 "diff --fail-on=destructive over a replacement + orphaning"
 expect_log "Found 2 destructive change(s) (--fail-on=destructive):"
-expect_log "${STACK}: AWS::SSM::Parameter Renamed Renamed9CF9602B will be replaced"
+expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Renamed Renamed9CF9602B will be replaced"
 # The template no longer declares it: the path comes from the state record
 # the baseline deploy stamped (#4607).
-expect_log "${STACK}: AWS::SSM::Parameter Kept Kept118DB03B will be orphaned"
+expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Kept Kept118DB03B will be orphaned"
+CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name'
+expect_rc 1 "property rule must not allow orphaning"
+expect_log "Found 1 destructive change(s)"
+expect_log "${STACK}/Kept Kept118DB03B will be orphaned"
+CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "destructive=${STACK}/Kept"
+expect_rc 0 "both destructive changes explicitly allowed"
+expect_log '2 change(s) allowed by --allow-change'
 # stdout alone is the --json payload; the error block goes to stderr.
 RC=0
 CDKD_TEST_UPDATE=destructive node "${LOCAL_DIST}" diff "${STACK}" --fail-on=destructive --json \
@@ -182,9 +191,11 @@ assert_gone "replacement ${P_RENAMED_B} was created by a refused deploy" \
 
 # cdkd's stateful-resource guard covers SSM parameters, so the replacement also
 # needs its own consent; --require-approval does not stand in for it.
-CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive --yes \
+CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept" \
   --force-stateful-recreation
-expect_rc 0 "deploy --require-approval=destructive --yes"
+expect_rc 0 "deploy with both destructive changes allowed without a terminal"
+expect_log '2 change(s) allowed by --allow-change'
 param_value "${P_RENAMED_B}" >/dev/null
 assert_gone "replaced ${P_RENAMED_A} survived the replacement" \
   aws ssm get-parameter --name "${P_RENAMED_A}" --region "${REGION}"

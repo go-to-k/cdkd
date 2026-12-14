@@ -71,6 +71,7 @@ export interface DeployStackContext {
   producerLookup: ProducerLookup;
   approveDeployment: DeploymentApprover | undefined;
   requireApproval: RequireApprovalLevel;
+  allowChange: DeployEngineOptions['allowChange'];
   dagBuilder: DagBuilder;
   diffCalculator: DiffCalculator;
   exportIndexStore: ExportIndexStore;
@@ -452,6 +453,7 @@ export async function deployStackInScope(
         resourceTimeoutByType: options.resourceTimeout.perTypeMs,
       }),
       ...(approveDeployment && { requireApproval, approveDeployment }),
+      ...(approveDeployment && ctx.allowChange && { allowChange: ctx.allowChange }),
       // go-to-k/cdkd#5238: recorded so `cdkd state destroy` can honor it.
       ...(stackInfo.terminationProtection === true && { terminationProtection: true }),
       // go-to-k/cdkd#6871: merged into every taggable resource.

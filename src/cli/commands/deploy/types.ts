@@ -57,5 +57,6 @@ export interface DeployCommandOptions {
   resourceWarnAfter?: ResourceTimeoutOption;
   resourceTimeout?: ResourceTimeoutOption;
   requireApproval?: RequireApprovalLevel;
+  allowChange?: string[];
   outputsFile?: string;
 }

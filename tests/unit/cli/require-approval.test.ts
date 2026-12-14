@@ -104,6 +104,19 @@ describe('createApprovalPrompter', () => {
 });
 
 describe('renderApprovalRequest', () => {
+  it('lists the changes already allowed before explaining an Outputs question', () => {
+    const text = renderApprovalRequest({
+      ...request('S'),
+      level: 'any-change',
+      counts: { create: 0, update: 0, delete: 0 },
+      destructiveChanges: [],
+      allowedChanges: 'Allowed changes\n  S/Q#Tags',
+      outputsMayChange: true,
+    });
+    expect(text).toContain('Allowed changes\n  S/Q#Tags\n\nStack S: its Outputs may change.');
+    expect(text).not.toContain('0 to update');
+  });
+
   it('names the stack, the counts and the level', () => {
     const text = renderApprovalRequest(request('S'));
     expect(text).toContain('Destructive changes:\n  S: AWS::DynamoDB::Table Table will be orphaned');

@@ -43,8 +43,8 @@ Both commands list each destructive change by stack, resource type, construct
 path and logical ID:
 
 ```text
-MyStack: AWS::S3::Bucket MyBucket MyBucketF68F3FF0 will be replaced
-MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+MyStack: AWS::S3::Bucket MyStack/MyBucket MyBucketF68F3FF0 will be replaced
+MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 ```
 
 Nested stacks are always checked. `AWS::CDK::Metadata` is never reported.
@@ -57,14 +57,15 @@ old resource held:
 ## Fail a CI check: `cdkd diff --fail-on=destructive`
 
 Run the diff as a pull-request check. It prints the full diff, lists the
-destructive changes, and exits `1` if there is at least one:
+destructive changes, and exits `1` if any remain after applying
+[`--allow-change`](cli-diff.md#allow-change) rules:
 
 ```console
 $ cdkd diff --all --fail-on=destructive
 ...
 ❌  Found 2 destructive change(s) (--fail-on=destructive):
-  MyStack: AWS::S3::Bucket MyBucket MyBucketF68F3FF0 will be replaced
-  MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+  MyStack: AWS::S3::Bucket MyStack/MyBucket MyBucketF68F3FF0 will be replaced
+  MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 ```
 
 When `cdkd deploy` would refuse to start, the diff exits `3` instead and
@@ -74,16 +75,16 @@ an authentication error; a failed command prints an error instead of the
 report.
 [`cdkd diff`](cli-diff.md#exit-codes) lists every exit code.
 
-Use `--fail-on=any-change` instead to fail on every difference.
+Use `--fail-on=any-change` instead to fail on every difference outside the allowed set.
 
 ## Ask before deploying: `cdkd deploy --require-approval=destructive`
 
-With this level, `cdkd deploy` stops before a stack with a destructive change,
-lists the changes, and asks:
+With this level, `cdkd deploy` stops before a stack with an unapproved destructive
+change, lists the changes, and asks:
 
 ```text
 Destructive changes:
-  MyStack: AWS::DynamoDB::Table MyTable MyTable794EDED1 will be orphaned
+  MyStack: AWS::DynamoDB::Table MyStack/MyTable MyTable794EDED1 will be orphaned
 
 Stack MyStack: 0 to create, 1 to update, 1 to delete.
 Stack includes destructive updates and "--require-approval" is set to 'destructive'.

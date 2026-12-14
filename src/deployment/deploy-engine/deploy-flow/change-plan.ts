@@ -25,6 +25,63 @@ import type { StackScope } from '../../../provisioning/resource-name.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import type { KeptInHistory } from '../../generated-name-guard.js';
 import { keptHistorySources } from './kept-history.js';
+import { noEchoPositionSources } from '../noecho.js';
+import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
+import { exportNamesChanged, outputsDependOnPendingChanges } from '../../export-change-guard.js';
+import { resolveTemplateOutputs } from '../../../analyzer/outputs-diff.js';
+import { outputMapsEqual } from '../../deploy-value-equality.js';
+
+/**
+ * A selector can excuse a resource, never an Output. Preview the latter only
+ * when that distinction could remove the question. An attribute the update
+ * may move still resolves to its OLD value, so it cannot prove equality. A
+ * stable Ref (e.g. a function name on a code update) can still be compared.
+ * Leave the real outputs pass (and its recorded cross-stack reads) untouched.
+ */
+async function outputsMayChange(
+  engine: DeployEngine,
+  state: StackState,
+  changes: ReadonlyMap<string, ResourceChange>,
+  context: ResolverContext,
+  recreateTargets: ReadonlySet<string>
+): Promise<boolean> {
+  const { template, conditions } = context;
+  if (outputsDependOnPendingChanges(template, changes, state, conditions, recreateTargets))
+    return true;
+  const preview: ResolverContext = {
+    ...context,
+    recordedImports: [],
+    recordedOutputReads: [],
+    crossStackReads: new Map(),
+  };
+  const sources = noEchoPositionSources(engine.noEchoRun, state.resources, template, conditions);
+  const resolved = await resolveTemplateOutputs(
+    template,
+    // The preview logs resolution errors. Never give it the raw exception.
+    (value) => engine.resolver.resolve(value, preview).catch(() => undefined),
+    conditions,
+    state.outputs,
+    undefined,
+    {
+      secrets: new Map(),
+      resolveInto: (bag) => (value) =>
+        engine.resolver
+          .resolve(value, { ...preview, recordedSecretValues: bag })
+          .catch(() => undefined),
+      noEchoParameterValues: noEchoParameterValueSeed(
+        template.Parameters,
+        context.parameters ?? {},
+        context.inheritedSecrets,
+        engine.options.parameters
+      ),
+      ...(sources && { noEchoNameSources: sources }),
+    }
+  );
+  if (resolved.resolutionFailed || !outputMapsEqual(state.outputs ?? {}, resolved.outputs)) {
+    return true;
+  }
+  return exportNamesChanged(state, resolved.exportNames);
+}
 
 /**
  * The change path between the plan and the DAG: the generated-name guard, the
@@ -164,6 +221,9 @@ export async function prepareChangeExecution(
   // provider call. The lock is released by the `finally`.
   const prompted = await requireDeploymentApproval({
     options: engine.options,
+    outputsMayChange: (targets) =>
+      outputsMayChange(engine, currentState, changes, diffResolverContext, targets),
+    reportAllowed: (message) => engine.logger.info(message),
     stackName,
     changes: changes.values(),
     records: currentState.resources,

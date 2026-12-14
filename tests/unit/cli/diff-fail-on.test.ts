@@ -96,7 +96,7 @@ import {
   parseFailOn,
   resolveFailOn,
 } from '../../../src/cli/commands/diff.js';
-import { resolveUpdatePolicy } from '../../../src/cli/config-loader.js';
+import { loadCdkJson, resolveUpdatePolicy } from '../../../src/cli/config-loader.js';
 
 async function runDiff(argv: string[]): Promise<{ code: number | undefined; said: string }> {
   let code: number | undefined;
@@ -109,7 +109,7 @@ async function runDiff(argv: string[]): Promise<{ code: number | undefined; said
   let usage = '';
   try {
     const cmd = createDiffCommand().exitOverride();
-    await cmd.parseAsync(argv, { from: 'user' });
+    await cmd.parseAsync(['node', 'cdkd', ...argv]);
   } catch (err) {
     if (!(err instanceof Error)) throw err;
     if (err.message !== '__process_exit__') {
@@ -145,14 +145,14 @@ function stateWith(resources: StackState['resources']): StackState {
   };
 }
 
-function synthTemplate(resources: Record<string, unknown>): void {
+function synthTemplate(resources: Record<string, unknown>, outputs?: Record<string, unknown>): void {
   mockSynthesize.mockResolvedValue({
     stacks: [
       {
         stackName: 'S',
         displayName: 'S',
         artifactId: 'S',
-        template: { Resources: resources },
+        template: { Resources: resources, ...(outputs && { Outputs: outputs }) },
         dependencyNames: [],
         assets: [],
       },
@@ -223,7 +223,7 @@ describe('cdkd diff --fail-on', () => {
     });
     const { code, said } = await runDiff(['S', '--fail-on', 'destructive']);
     expect(code).toBe(1);
-    expect(said).toContain('  S: AWS::SQS::Queue Queue Q will be replaced');
+    expect(said).toContain('  S: AWS::SQS::Queue S/Queue Q will be replaced');
   }, 30_000);
 
   it('walks nested stacks without --recursive, listing a removed child\'s resources', async () => {
@@ -254,6 +254,115 @@ describe('cdkd diff --fail-on', () => {
     expect(stateForDiff.reads).not.toContain('S~Child');
   }, 30_000);
 
+  describe('--allow-change', () => {
+    const printed = () => mockLoggerInfo.mock.calls.map(([line]) => String(line)).join('\n');
+    const warned = () => mockLoggerWarn.mock.calls.map(([line]) => String(line)).join('\n');
+
+    it('checks the full list of CLI rules instead of cdk.json and keeps the diff visible', async () => {
+      vi.mocked(loadCdkJson).mockReturnValue({ allowChange: ['AWS::SQS::Queue'] });
+      stateForDiff.value = stateWith({});
+      synthTemplate({ Q: QUEUE_TEMPLATE, R: { Type: 'AWS::SQS::Queue' } });
+      const result = await runDiff(['S', '--fail', '--allow-change', 'S/Queue', '--allow-change', 'Queue']);
+      expect(result.code).toBe(1);
+      expect(printed()).toContain('[+] Q (AWS::SQS::Queue) S/Queue');
+      expect(printed()).toContain('[+] R (AWS::SQS::Queue)');
+      expect(printed()).toContain('1 change(s) allowed by --allow-change (--fail-on=any-change)');
+      expect(printed()).toContain("S/Queue (allowed by 'S/Queue')");
+      expect(warned()).toContain("'Queue' does not select any resource");
+      expect(warned()).toContain('Construct paths start with the stack');
+      expect(warned()).not.toContain("'S/Queue' does not select");
+    }, 30_000);
+
+    it('counts an unchanged resource as selected and applies configured property rules', async () => {
+      vi.mocked(loadCdkJson).mockReturnValue({ allowChange: ['S/Queue#DelaySeconds', 'Other/Queue'] });
+      stateForDiff.value = stateWith({ Q: queue({ properties: { DelaySeconds: 1 } }) });
+      synthTemplate({ Q: { ...QUEUE_TEMPLATE, Properties: { DelaySeconds: 2 } } });
+      expect((await runDiff(['S', '--fail'])).code).toBeUndefined();
+      expect(printed()).toContain('S/Queue#DelaySeconds');
+      expect(warned()).not.toContain('Other/Queue');
+      synthTemplate({ Q: { ...QUEUE_TEMPLATE, Properties: { DelaySeconds: 1 } } });
+      await runDiff(['S', '--fail', '--allow-change', 'S/Queue', '--allow-change', 'Unknown']);
+      expect(warned()).toContain("'Unknown' does not select");
+      expect(warned()).not.toContain("'S/Queue' does not select");
+    }, 30_000);
+
+    it.each(['Q', 'Missing'])('keeps unresolved Outputs after allowing a create (Ref %s)', async (ref) => {
+      stateForDiff.value = stateWith({});
+      synthTemplate({ Q: QUEUE_TEMPLATE }, { Url: { Value: { Ref: ref } }, Literal: { Value: 'new' } });
+      expect((await runDiff(['S', '--fail', '--allow-change', 'S/Queue'])).code).toBe(1);
+      expect(printed()).toContain('1 change(s) allowed');
+    }, 30_000);
+
+    it('keeps an export-only change with the same output key and value', async () => {
+      stateForDiff.value = { ...stateWith({}), outputs: { Published: 'same' }, exportNames: [] };
+      synthTemplate({ Q: QUEUE_TEMPLATE }, { Published: { Value: 'same', Export: { Name: 'Published' } } });
+      expect((await runDiff(['S', '--fail', '--allow-change', 'S/Queue'])).code).toBe(1);
+    }, 30_000);
+
+    it('leaves an output removal in --fail even when every resource change is allowed', async () => {
+      stateForDiff.value = { ...stateWith({}), outputs: { Gone: 'old' } };
+      synthTemplate({ Q: QUEUE_TEMPLATE });
+      expect((await runDiff(['S', '--fail', '--allow-change', 'S/Queue'])).code).toBe(1);
+      expect(printed()).toContain('Gone');
+      expect(printed()).toContain('1 change(s) allowed');
+    }, 30_000);
+
+    it.each(['destructive', 'any-change'])('keeps old-copy deletes in %s for an allowed live resource', async (check) => {
+      stateForDiff.value = {
+        ...stateWith({ Q: queue({ constructPath: 'S/Queue/Resource' }) }),
+        supersededResources: [{ logicalId: 'Q', supersededAt: 1, state: queue({ physicalId: 'old' }) }],
+      };
+      synthTemplate({});
+      const result = await runDiff(['S', '--fail-on', check, '--allow-change', 'S/Queue']);
+      expect(result.code).toBe(1);
+      expect(printed()).toContain('1 change(s) allowed');
+      if (check === 'destructive') expect(result.said).toContain('the old copy');
+    }, 30_000);
+
+    it('matches a deleted child by its recorded path, independently of its parent', async () => {
+      stateForDiff.value = stateWith({
+        Child: queue({ physicalId: 'S~Child', resourceType: 'AWS::CloudFormation::Stack' }),
+      });
+      stateForDiff.byStack = {
+        'S~Child': { ...stateWith({ Inner: queue({ constructPath: 'S/Child/Q/Resource' }) }), stackName: 'S~Child' },
+      };
+      synthTemplate({});
+      const result = await runDiff(['S', '--fail-on=destructive', '--allow-change', 'S/Child/Q']);
+      expect(result.code).toBe(1);
+      expect(result.said).toContain('Found 1 destructive change(s)');
+      expect(result.said).toContain('Stack Child will be destroyed');
+      expect(result.said).not.toContain('Inner');
+      expect(printed()).toContain('[-] Inner (AWS::SQS::Queue) S/Child/Q');
+      expect(warned()).not.toContain('does not select');
+    }, 30_000);
+
+    it('preserves the complete --json payload while allowing the deletion', async () => {
+      stateForDiff.value = stateWith({ Gone: queue() });
+      synthTemplate({});
+      let payload = '';
+      const write = process.stdout.write;
+      process.stdout.write = (chunk) => { payload += String(chunk); return true; };
+      try {
+        const result = await runDiff(['S', '--json', '--fail-on=destructive', '--allow-change', 'AWS::SQS::Queue']);
+        expect(result.code).toBeUndefined();
+      } finally {
+        process.stdout.write = write;
+      }
+      expect(JSON.parse(payload)).toMatchObject([{
+        changes: [{ logicalId: 'Gone', changeType: 'DELETE' }],
+        destructiveChanges: [{ logicalId: 'Gone', impact: 'WILL_DESTROY' }],
+      }]);
+      expect(warned()).toContain('1 change(s) allowed');
+    }, 30_000);
+
+    it('refuses an applicable CLI rule with --security-only before synthesis', async () => {
+      const result = await runDiff(['S', '--security-only', '--fail', '--allow-change', 'S/Queue']);
+      expect(result.code).toBe(1);
+      expect(result.said).toContain('--allow-change cannot be used with --security-only');
+      expect(mockSynthesize).not.toHaveBeenCalled();
+    });
+  });
+
   describe('broadening (go-to-k/cdkd#4601)', () => {
     const SG = {
       Type: 'AWS::EC2::SecurityGroup',
@@ -272,11 +381,53 @@ describe('cdkd diff --fail-on', () => {
       expect(said).toContain('Everyone (IPv4)');
     }, 30_000);
 
+    it('checks only the remaining security changes, retaining the full diff', async () => {
+      stateForDiff.value = stateWith({});
+      synthTemplate({ Sg: SG });
+      const args = ['S', '--fail-on=broadening', '--allow-change', 'broadening=AWS::EC2::SecurityGroup'];
+      expect((await runDiff(args)).code).toBeUndefined();
+      const printed = mockLoggerInfo.mock.calls.map(([line]) => String(line)).join('\n');
+      expect(printed).toContain('[+] Sg (AWS::EC2::SecurityGroup)');
+      expect(printed).toContain('Everyone (IPv4)');
+      expect(printed).toContain('1 change(s) allowed');
+      expect((await runDiff([...args, '--security-only'])).code).toBe(1);
+    }, 30_000);
+
+    it('warns and ignores cdk.json rules for --security-only, ignoring unrelated CLI scopes silently', async () => {
+      vi.mocked(loadCdkJson).mockReturnValue({ allowChange: ['AWS::EC2::SecurityGroup'] });
+      stateForDiff.value = stateWith({});
+      synthTemplate({ Sg: SG });
+      const args = ['S', '--security-only', '--fail-on=broadening'];
+      expect((await runDiff(args)).code).toBe(1);
+      expect(mockLoggerWarn).toHaveBeenCalledWith(expect.stringContaining('"allowChange" in cdk.json is not applied'));
+      mockLoggerWarn.mockClear();
+      const scoped = await runDiff([...args, '--allow-change', 'destructive=AWS::EC2::SecurityGroup']);
+      expect(scoped.code).toBe(1);
+      expect(scoped.said).not.toContain('cannot be used');
+      expect(mockLoggerWarn).not.toHaveBeenCalledWith(expect.stringContaining('allowChange'));
+    }, 30_000);
+
     it('passes a change that broadens nothing, which any-change fails', async () => {
       stateForDiff.value = stateWith({ Q: queue() });
       synthTemplate({ Q: QUEUE_TEMPLATE, R: { Type: 'AWS::SQS::Queue' } });
       expect((await runDiff(['S', '--fail-on', 'broadening'])).code).toBeUndefined();
       expect((await runDiff(['S', '--fail-on', 'any-change'])).code).toBe(1);
+    }, 30_000);
+
+    it('explains a permission addition exposed by allowing the matching removal', async () => {
+      const properties = {
+        Roles: ['ExampleRole'],
+        PolicyName: 'Read',
+        PolicyDocument: { Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }] },
+      };
+      stateForDiff.value = stateWith({
+        Old: { physicalId: 'old', resourceType: 'AWS::IAM::Policy', properties, constructPath: 'S/Old/Resource' },
+      });
+      synthTemplate({ New: { Type: 'AWS::IAM::Policy', Properties: properties } });
+      expect((await runDiff(['S', '--fail-on=broadening'])).code).toBeUndefined();
+      const result = await runDiff(['S', '--fail-on=broadening', '--allow-change', 'S/Old']);
+      expect(result.code).toBe(1);
+      expect(result.said).toContain('no longer cancel out');
     }, 30_000);
 
     it('passes the removal of a security group, which destructive fails', async () => {
@@ -488,12 +639,12 @@ describe('cdkd diff --fail-on', () => {
     it('--update-policy previews the replacement, which --fail-on=destructive fails', async () => {
       const { code, said } = await runDiff(['S', '--update-policy', '--fail-on=destructive']);
       expect(code).toBe(1);
-      expect(said).toContain('AWS::AutoScaling::AutoScalingGroup Group/ASG Group will be replaced');
+      expect(said).toContain('AWS::AutoScaling::AutoScalingGroup S/Group/ASG Group will be replaced');
     }, 30_000);
 
     it('exits 3 when the deploy would create the new group through Cloud Control', async () => {
       mockGetProviderFor.mockReturnValueOnce({ provisionedBy: 'cc-api' });
-      const { code } = await runDiff(['S', '--update-policy']);
+      const { code } = await runDiff(['S', '--update-policy', '--fail', '--allow-change', 'S/Group/ASG']);
       expect(code).toBe(3);
       expect(mockGetProviderFor).toHaveBeenCalledWith(
         expect.objectContaining({ resourceType: 'AWS::AutoScaling::AutoScalingGroup' })

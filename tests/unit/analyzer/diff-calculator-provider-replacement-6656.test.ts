@@ -22,6 +22,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { findDestructiveChanges } from '../../../src/analyzer/destructive-changes.js';
 import {
@@ -95,6 +96,12 @@ describe('Route 53 record set rename through DiffCalculator (#6656)', () => {
     );
     expect(change.propertyChanges?.some((pc) => pc.requiresReplacement)).toBe(true);
     expect(change.providerReplacement).toBeUndefined();
+    const records = { Rec: recordOf({ Name: 'a.example.com' }) };
+    const filtered = new ChangeAllowance(['AWS::Route53::RecordSet#HostedZoneId']).filter({
+      check: 'destructive', changes: [change], records,
+    });
+    expect(findDestructiveChanges('S', filtered.changes, records)).toHaveLength(1);
+    expect(filtered.allowed).toEqual([]);
   });
 
   it('leaves a Cloud Control record, and a name behind a secret reference, alone', async () => {

@@ -11,6 +11,7 @@ import {
   refuseRemoteNestedStackRows,
 } from '../nested-template-preflight.js';
 import { createApprovalPrompter, resolveRequireApproval } from '../require-approval.js';
+import { resolveAllowChange } from '../allow-change.js';
 import {
   resolveOutputsFile,
   writeStackOutputsFile,
@@ -135,6 +136,7 @@ export async function deployCommand(
   // run never asks (the engine returns before the approval), so it needs no
   // prompter either.
   const requireApproval = resolveRequireApproval(options.requireApproval);
+  const allowChange = resolveAllowChange(options.allowChange);
   const approveDeployment =
     requireApproval !== 'never' && !options.dryRun
       ? createApprovalPrompter({ yes: options.yes ?? false })
@@ -792,6 +794,7 @@ export async function deployCommand(
       producerLookup,
       approveDeployment,
       requireApproval,
+      allowChange,
       dagBuilder,
       diffCalculator,
       exportIndexStore,

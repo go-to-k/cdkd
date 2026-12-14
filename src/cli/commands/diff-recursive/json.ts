@@ -140,8 +140,8 @@ export interface DiffNodeJson {
    */
   unreadableOrphans: Array<string | null>;
   /**
-   * The resources this node's changes replace, delete or orphan — what
-   * `--fail-on=destructive` fails on. Always present, empty when none.
+   * The resources this node's changes replace, delete or orphan, including
+   * ones allowed by `--allow-change`. Always present, empty when none.
    */
   destructiveChanges: DestructiveChangeJson[];
   children: DiffNodeJson[];

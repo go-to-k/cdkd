@@ -45,7 +45,9 @@ export class S3AssetDeployStack extends cdk.Stack {
     // Lambda whose code comes from a LOCAL multi-file directory asset.
     const fn = new lambda.Function(this, 'AssetHandler', {
       runtime: lambda.Runtime.PYTHON_3_12,
-      code: lambda.Code.fromAsset(path.join(__dirname, '../lambda')),
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, process.env['CDKD_TEST_UPDATE'] === 'code' ? '../lambda-v2' : '../lambda')
+      ),
       handler: 'index.handler',
       timeout: cdk.Duration.seconds(30),
       environment: {

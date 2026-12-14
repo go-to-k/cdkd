@@ -106,6 +106,7 @@ const AUDITED_MEMBERS = [
   'consumerAccount', // the parent's synthesized account, which a nested child shares
   'skipFinalSnapshot',
   'finalSnapshotClients',
+  'allowChange', // full paths and types apply independently to the child's own plan
   'requireApproval', // a run-wide level naming no stack: a child asks for its own changes
   'approveDeployment', // the CLI's prompt; the request it receives names the child stack
   'terminationProtection', // the ROOT stack's setting: a child engine ignores it (`parentStackInfo`)
