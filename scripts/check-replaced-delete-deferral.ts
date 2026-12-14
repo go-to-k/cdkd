@@ -407,6 +407,13 @@ export const EXCEPTIONS: readonly Exception[] = [
   // --- provider-own-delete -------------------------------------------------
   {
     shape: 'provider-own-delete',
+    key: 'src/provisioning/providers/rds-parameter-group-provider.ts:create',
+    count: 1,
+    kind: 'not-a-replacement',
+    reason: 'deletes only the new group returned by a successful create if applying its settings fails (#8291)',
+  },
+  {
+    shape: 'provider-own-delete',
     key: 'src/provisioning/providers/acm-certificate/update.ts:update',
     count: 1,
     kind: 'outside-a-deploy',
@@ -871,7 +878,7 @@ export const FLOORS: Readonly<Record<Shape, number>> = {
   'deferral-exit': 13,
   'gate-argument': 5,
   'provider-replace-in-update': 5,
-  'provider-own-delete': 5,
+  'provider-own-delete': 6,
 };
 
 /** Floor on replace-branch rows read and on `this.delete(` calls seen. */

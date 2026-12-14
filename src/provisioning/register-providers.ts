@@ -92,6 +92,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     ELBv2ListenerCertificateProvider,
     EC2VPNGatewayRoutePropagationProvider,
     RDSProvider,
+    EmulatorRDSParameterGroupProvider,
     RDSDBProxyProvider,
     RDSDBProxyEndpointProvider,
     RDSDBProxyTargetGroupProvider,
@@ -274,6 +275,12 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::RDS::DBSubnetGroup', rdsProvider);
   registry.register('AWS::RDS::DBCluster', rdsProvider);
   registry.register('AWS::RDS::DBInstance', rdsProvider);
+  // On AWS these remain Cloud Control types. The emulator's Cloud Control
+  // stores a separate object whose identifier RDS cannot resolve (#8291).
+  if (EmulatorRDSParameterGroupProvider.isActive()) {
+    const groups = new EmulatorRDSParameterGroupProvider(rdsProvider);
+    for (const type of groups.handledProperties.keys()) registry.register(type, groups);
+  }
   registry.register('AWS::RDS::DBProxy', new RDSDBProxyProvider());
   registry.register('AWS::RDS::DBProxyEndpoint', new RDSDBProxyEndpointProvider());
   registry.register('AWS::RDS::DBProxyTargetGroup', new RDSDBProxyTargetGroupProvider());

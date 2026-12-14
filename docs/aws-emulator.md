@@ -458,6 +458,7 @@ resource events run on your machine.
 | Rollback | `cdkd rollback` never reads the app. When a custom resource's handler fails in the emulator's runtime, the failed rollback does not tell you to re-run it, because a re-run fails the same way. It prints `cdkd deploy <stack>` instead: deploy forward from the app's directory, with the version you want to keep. |
 | Configuration | Environment variables, timeout and memory are the deployed function's. A destroy or rollback after the app changed runs the code of the app as it is now with the configuration that was deployed. |
 | Runtime image | Used from the local Docker cache, else pulled once per run. When it cannot be pulled, cdkd prints one warning and sends the event to the emulator. |
+| Loopback forwarder | When a handler needs the forwarder, cdkd pulls its image if missing. If that pull fails, the handler cannot start. |
 | Identity | The container gets the emulator's keys, endpoint and CA only, like a `cdkd local` container. |
 | Response | CDK's Node.js handlers send the response to port 443 whatever the URL says, so with an emulator on `127.0.0.1` the container gets a response URL signed for port 443 and forwards that port to the emulator. An emulator on another host keeps the URL as signed. |
 | Provider framework | A `cr.Provider`'s handlers run locally too. The framework function calls your `onEventHandler` and `isCompleteHandler` through `lambda:Invoke`, and with `isCompleteHandler` it starts a Step Functions waiter. Each container cdkd starts gets a local endpoint as its Lambda and Step Functions endpoint (`AWS_ENDPOINT_URL_LAMBDA`, `AWS_ENDPOINT_URL_SFN`). A synchronous invoke of a function that the calling function's environment names with `Fn::GetAtt` or `Ref` in the same stack runs that function locally, with the rules above, including the one-time warning when it falls back to the emulator (image unavailable, function not found in the assembly). The waiter state machine runs locally when it has the shape CDK synthesizes (Lambda `Task` states with `Retry` and `Catch`), each task in the runtime image. Every other call goes to the emulator: other functions, asynchronous or version-qualified invokes, other state machines, and every other Lambda or Step Functions API. |
@@ -526,6 +527,19 @@ that stack and deploy it again once.
 Changed in v0.343.0: cdkd creates REST APIs through the SDK provider. A REST
 API deployed into the emulator by an earlier release went through Cloud
 Control.
+
+### RDS cannot find a parameter group
+
+With `--aws-emulator`, cdkd creates both `AWS::RDS::DBClusterParameterGroup`
+and `AWS::RDS::DBParameterGroup` through the RDS API. A cluster or instance
+in the same stack can use the group's `Ref` as its parameter group name.
+On real AWS, these groups still use Cloud Control.
+
+An earlier deploy may have left a group in the emulator's Cloud Control
+store, especially with `--no-rollback`. RDS cannot find that group by its
+Cloud Control ID. If you still get `DBClusterParameterGroupNotFoundFault`
+or `DBParameterGroupNotFoundFault` for that ID, destroy the affected
+emulator stack and deploy it again, passing `--aws-emulator` both times.
 
 ### An EventBridge archive is missing, or a replay finds nothing
 

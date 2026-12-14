@@ -63,6 +63,7 @@ export { ELBv2Provider } from './providers/elbv2-provider.js';
 export { ELBv2ListenerCertificateProvider } from './providers/elbv2-listener-certificate-provider.js';
 export { EC2VPNGatewayRoutePropagationProvider } from './providers/ec2-vpn-gateway-route-propagation-provider.js';
 export { RDSProvider } from './providers/rds-provider.js';
+export { EmulatorRDSParameterGroupProvider } from './providers/rds-parameter-group-provider.js';
 export { RDSDBProxyProvider } from './providers/rds-dbproxy-provider.js';
 export { RDSDBProxyEndpointProvider } from './providers/rds-dbproxy-endpoint-provider.js';
 export { RDSDBProxyTargetGroupProvider } from './providers/rds-dbproxy-targetgroup-provider.js';

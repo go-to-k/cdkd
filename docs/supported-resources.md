@@ -16,6 +16,9 @@ of two ways:
 
 A small set of types that AWS marks as not provisionable is refused.
 
+On [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group), cdkd
+also uses the RDS SDK for DB cluster and DB instance parameter groups.
+
 ## Is my resource type supported?
 
 Search this page for the type, for example `AWS::Lambda::Function`.

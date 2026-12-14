@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import {
   ACCOUNT,
   createOnlyOf,
@@ -9,6 +9,7 @@ import {
   type Bag,
   type TypeCase,
 } from './sdk-wire-harness.js';
+import { EmulatorRDSParameterGroupProvider } from '../../../src/provisioning/providers/rds-parameter-group-provider.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 
@@ -1434,6 +1435,128 @@ const INSTANCE_CASE: TypeCase = {
 };
 
 export const CASES_19: TypeCase[] = [SUBNET_GROUP_CASE, CLUSTER_CASE, INSTANCE_CASE];
+
+export const RDS_PARAMETER_GROUP_CASES = [
+  {
+    resourceType: 'AWS::RDS::DBParameterGroup',
+    group: 'DBParameterGroup',
+    describeParameters: 'DescribeDBParametersCommand',
+    family: 'postgres15',
+    arnKind: 'pg',
+  },
+  {
+    resourceType: 'AWS::RDS::DBClusterParameterGroup',
+    group: 'DBClusterParameterGroup',
+    describeParameters: 'DescribeDBClusterParametersCommand',
+    family: 'aurora-postgresql15',
+    arnKind: 'cluster-pg',
+  },
+].map((entry) => ({
+  ...entry,
+  provider: () => new EmulatorRDSParameterGroupProvider(new RDSProvider()),
+}));
+
+/** Pin serialized requests for the emulator types, whose schema fixtures are absent. */
+export function describeRdsParameterGroupWire(cases: typeof RDS_PARAMETER_GROUP_CASES): void {
+  describe.each(cases)('$resourceType SDK wire', ({ provider, resourceType, group, describeParameters, family, arnKind }) => {
+    const name = 'wire-params';
+    const nameKey = `${group}Name`;
+    const arn = `arn:aws:rds:us-east-1:${ACCOUNT}:${arnKind}:${name}`;
+    const description = 'Wire parameters';
+    const live = { [nameKey]: name, [`${group}Arn`]: arn };
+    const create = `Create${group}Command`;
+
+    function arm(): void {
+      setOutputOverrides({
+        [create]: () => ({ [group]: live }),
+        [`Describe${group}sCommand`]: () => ({ [`${group}s`]: [live] }),
+        [describeParameters]: () => ({
+          Marker: undefined,
+          Parameters: [
+            { ParameterName: 'work_mem', ApplyType: 'dynamic' },
+            { ParameterName: 'shared_buffers', ApplyType: 'static' },
+          ],
+        }),
+      });
+    }
+
+    function requests(outcome: Outcome): Record<string, string>[] {
+      if (outcome.threw) throw new Error(outcome.message);
+      return outcome.wire.split('\n').filter(Boolean).map((line) => {
+        const request = JSON.parse(line) as string[];
+        const body = new URLSearchParams(request.at(-1));
+        body.delete('Version');
+        return Object.fromEntries(body);
+      });
+    }
+
+    afterEach(() => setOutputOverrides(undefined));
+
+    it('creates the named group with its family, description and tags, then sets its parameter', async () => {
+      arm();
+      const result = await record(() => provider().create('L', resourceType, {
+        [nameKey]: name,
+        Family: family,
+        Description: description,
+        Tags: [{ Key: 'environment', Value: 'wire' }],
+        Parameters: { work_mem: 123 },
+      }));
+      expect(requests(result)).toEqual([
+        {
+          Action: `Create${group}`,
+          [nameKey]: name,
+          DBParameterGroupFamily: family,
+          Description: description,
+          'Tags.Tag.1.Key': 'environment',
+          'Tags.Tag.1.Value': 'wire',
+        },
+        {
+          Action: `Modify${group}`,
+          [nameKey]: name,
+          'Parameters.Parameter.1.ParameterName': 'work_mem',
+          'Parameters.Parameter.1.ParameterValue': '123',
+          'Parameters.Parameter.1.ApplyMethod': 'immediate',
+        },
+      ]);
+    });
+
+    it('sets only the changed parameter, resets the removed parameter and reconciles tags by ARN', async () => {
+      arm();
+      const result = await record(() => provider().update(
+        'L', name, resourceType,
+        { Parameters: { work_mem: '456' }, Tags: [{ Key: 'environment', Value: 'wire' }] },
+        { Parameters: { work_mem: '123', shared_buffers: '64' }, Tags: [{ Key: 'old', Value: 'wire' }] }
+      ));
+      expect(requests(result)).toEqual([
+        {
+          Action: `Modify${group}`,
+          [nameKey]: name,
+          'Parameters.Parameter.1.ParameterName': 'work_mem',
+          'Parameters.Parameter.1.ParameterValue': '456',
+          'Parameters.Parameter.1.ApplyMethod': 'immediate',
+        },
+        {
+          Action: `Reset${group}`,
+          [nameKey]: name,
+          'Parameters.Parameter.1.ParameterName': 'shared_buffers',
+          'Parameters.Parameter.1.ApplyMethod': 'pending-reboot',
+        },
+        { Action: 'RemoveTagsFromResource', ResourceName: arn, 'TagKeys.member.1': 'old' },
+        {
+          Action: 'AddTagsToResource',
+          ResourceName: arn,
+          'Tags.Tag.1.Key': 'environment',
+          'Tags.Tag.1.Value': 'wire',
+        },
+      ]);
+    });
+
+    it('deletes the group by name', async () => {
+      const result = await record(() => provider().delete('L', name, resourceType));
+      expect(requests(result)).toEqual([{ Action: `Delete${group}`, [nameKey]: name }]);
+    });
+  });
+}
 
 /** Direct-call checks the bag probes cannot make. */
 export function describeRdsExtras(): void {

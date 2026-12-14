@@ -46,6 +46,7 @@ import {
 import { loadProviderClasses, registerAllProviders } from '../../../src/provisioning/register-providers.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
+import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 
 const providerClasses = await loadProviderClasses();
 
@@ -248,6 +249,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'EMRInstanceFleetConfigProvider',
       'EMRInstanceGroupConfigProvider',
       'ElastiCacheProvider',
+      'EmulatorRDSParameterGroupProvider',
       'EventBridgeArchiveProvider',
       'EventBridgeBusProvider',
       'EventBridgeRuleProvider',
@@ -335,6 +337,13 @@ describe('provider UpdateContext fence — the runtime witness', () => {
     },
   } as unknown as ProviderRegistry;
   registerAllProviders(recorder, providerClasses);
+  // Include providers registered only for the emulator (#8291).
+  setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
+  try {
+    registerAllProviders(recorder, providerClasses);
+  } finally {
+    setAwsEndpointOverrideSource(undefined);
+  }
 
   const staticVerdicts = new Map(report.classes.map((c) => [c.name, c.verdict]));
 

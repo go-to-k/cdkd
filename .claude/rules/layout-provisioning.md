@@ -10,7 +10,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 ## Important Files
 
-- **register-providers.ts** - Which types HAVE an SDK provider (`provider-registry.ts` decides which RUNS), from the classes **provider-classes.ts** re-exports, loaded on demand (#4521).
+- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts** runs only on AWS Emulator.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 

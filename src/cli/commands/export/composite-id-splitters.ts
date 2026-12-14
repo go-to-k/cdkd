@@ -41,6 +41,8 @@ export const PRIMARY_IDENTIFIER_FALLBACK: Record<string, string> = {
   'AWS::IAM::InstanceProfile': 'InstanceProfileName',
   'AWS::Lambda::Function': 'FunctionName',
   'AWS::DynamoDB::Table': 'TableName',
+  'AWS::RDS::DBClusterParameterGroup': 'DBClusterParameterGroupName',
+  'AWS::RDS::DBParameterGroup': 'DBParameterGroupName',
   'AWS::SQS::Queue': 'QueueUrl',
   'AWS::SNS::Topic': 'TopicArn',
   'AWS::Logs::LogGroup': 'LogGroupName',

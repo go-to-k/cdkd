@@ -42,7 +42,7 @@ import { CASES_16_EC2 } from './sdk-wire-cases-16-ec2.js';
 import { CASES_17 } from './sdk-wire-cases-17.js';
 import { CASES_18 } from './sdk-wire-cases-18.js';
 import { CASES_18_GLOBAL_TABLE } from './sdk-wire-cases-18-globaltable.js';
-import { CASES_19 } from './sdk-wire-cases-19.js';
+import { CASES_19, RDS_PARAMETER_GROUP_CASES, describeRdsParameterGroupWire } from './sdk-wire-cases-19.js';
 import { CASES_CLOUDMAP } from './sdk-wire-cases-cloudmap.js';
 import { CASES_LOGS_DELIVERY } from './sdk-wire-cases-logs-delivery.js';
 import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
@@ -83,6 +83,7 @@ vi.mock('@aws-sdk/client-sts', (orig) => wrap(orig, 'STSClient'));
 vi.mock('@aws-sdk/client-ssm', (orig) => wrap(orig, 'SSMClient'));
 vi.mock('@aws-sdk/client-eventbridge', (orig) => wrap(orig, 'EventBridgeClient'));
 vi.mock('@aws-sdk/client-cloudwatch', (orig) => wrap(orig, 'CloudWatchClient'));
+vi.mock('@aws-sdk/client-rds', (orig) => wrap(orig, 'RDSClient'));
 
 const clients = {
   sns: new SNSClient({}),
@@ -967,14 +968,26 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
   },
 ];
 const ALL_CASES: TypeCase[] = CASE_LISTS.flatMap((l) => l.cases);
+// The emulator-only RDS types have no committed CloudFormation schema fixtures.
+// Their runner pins the serialized SDK requests directly.
+const WIRE_CASE_LISTS = [
+  ...CASE_LISTS.map((list) => ({ ...list, runner: 'describeWireCases' })),
+  {
+    cases: RDS_PARAMETER_GROUP_CASES,
+    name: 'RDS_PARAMETER_GROUP_CASES',
+    file: 'sdk-wire-coverage.test.ts',
+    runner: 'describeRdsParameterGroupWire',
+  },
+];
+const ALL_WIRE_CASES = [...ALL_CASES, ...RDS_PARAMETER_GROUP_CASES];
 
 describe('SDK wire coverage ledger', () => {
-  it.each(CASE_LISTS)('$name is run by $file', ({ name, file }) => {
+  it.each(WIRE_CASE_LISTS)('$name is run by $file', ({ name, file, runner }) => {
     expect(file).toMatch(/\.test\.ts$/);
     const url = new URL(`./${file}`, import.meta.url);
     expect(existsSync(url), file).toBe(true);
     // Anchored to a line start, so a commented-out call does not count.
-    expect(readFileSync(url, 'utf8')).toMatch(new RegExp(`^\\s*describeWireCases\\(${name}\\);`, 'm'));
+    expect(readFileSync(url, 'utf8')).toMatch(new RegExp(`^\\s*${runner}\\(${name}\\);`, 'm'));
   });
 
   it('names every registered provider class exactly once: covered by a case, or not yet', async () => {
@@ -983,7 +996,7 @@ describe('SDK wire coverage ledger', () => {
       await import('../../../src/provisioning/provider-classes.js')
     ).filter(([, value]) => typeof value === 'function');
     expect(classes.length).toBeGreaterThan(80);
-    const covered = new Set(ALL_CASES.map((t) => t.provider().constructor.name));
+    const covered = new Set(ALL_WIRE_CASES.map((t) => t.provider().constructor.name));
     for (const [name] of classes) {
       expect(covered.has(name) !== NOT_YET_COVERED.has(name), name).toBe(true);
     }
@@ -995,8 +1008,8 @@ describe('SDK wire coverage ledger', () => {
   });
 
   it('covers every resource type a covered class handles', () => {
-    const cased = new Set(ALL_CASES.map((t) => t.resourceType));
-    for (const t of ALL_CASES) {
+    const cased = new Set(ALL_WIRE_CASES.map((t) => t.resourceType));
+    for (const t of ALL_WIRE_CASES) {
       for (const type of t.provider().handledProperties?.keys() ?? []) {
         expect(cased.has(type), `${t.provider().constructor.name}: ${type}`).toBe(true);
       }
@@ -1138,6 +1151,7 @@ describe('the removal-reset ledger (#7506)', () => {
 
 describe('SDK wire coverage', () => {
   describeWireCases(CASES);
+  describeRdsParameterGroupWire(RDS_PARAMETER_GROUP_CASES);
 });
 
 // A case's expectations are derived through its create-only set (a skipped
