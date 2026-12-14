@@ -2374,7 +2374,9 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'RoleName',
         'Tags',
       ]),
-      sdkUnwired: new Map<string, string>(),
+      sdkUnwired: new Map<string, string>([
+        ['MaxSigninSessionDuration', 'not yet implemented by cdkd'],
+      ]),
       createOnlyDrops: new Set<string>(),
       readOnly: new Set<string>(['Arn', 'RoleId']),
       primaryIdentifier: new Set<string>(['RoleName']),

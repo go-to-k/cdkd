@@ -4254,7 +4254,10 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::QuickSight::Topic', [['AwsAccountId'], ['FolderArns'], ['Tags'], ['TopicId']]],
   ['AWS::QuickSight::TopicV2', [['AwsAccountId'], ['FolderArns'], ['Tags'], ['TopicId']]],
   ['AWS::QuickSight::VPCConnection', [['AwsAccountId'], ['VPCConnectionId']]],
-  ['AWS::RAM::Permission', [['Name'], ['PolicyTemplate'], ['ResourceType']]],
+  [
+    'AWS::RAM::Permission',
+    [['Name'], ['PermissionTemplateParameters'], ['PolicyTemplate'], ['ResourceType']],
+  ],
   ['AWS::RAM::PermissionAssociation', [['PermissionArn'], ['ResourceShareArn']]],
   ['AWS::RAM::PrincipalAssociation', [['Principal'], ['ResourceShareArn']]],
   ['AWS::RAM::ResourceAssociation', [['ResourceArn'], ['ResourceShareArn']]],
@@ -5178,6 +5181,15 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::SSO::Instance', []],
   ['AWS::SSO::InstanceAccessControlAttributeConfiguration', [['InstanceArn']]],
   ['AWS::SSO::PermissionSet', [['InstanceArn'], ['Name']]],
+  [
+    'AWS::SSO::TrustedTokenIssuer',
+    [
+      ['InstanceArn'],
+      ['TrustedTokenIssuerConfiguration', 'OidcJwtConfiguration', 'IssuerUrl'],
+      ['TrustedTokenIssuerConfiguration', 'OidcJwtConfiguration', 'JwksRetrievalOption'],
+      ['TrustedTokenIssuerType'],
+    ],
+  ],
   ['AWS::StepFunctions::Activity', [['EncryptionConfiguration'], ['Name']]],
   ['AWS::StepFunctions::StateMachine', [['StateMachineName'], ['StateMachineType']]],
   ['AWS::StepFunctions::StateMachineAlias', [['Name']]],

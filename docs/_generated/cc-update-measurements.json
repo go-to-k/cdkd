@@ -1757,7 +1757,7 @@
     }
   ],
   "population": {
-    "types": 1859,
+    "types": 1860,
     "measured": 238,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
@@ -2016,7 +2016,6 @@
       "AWS::Personalize::Solution",
       "AWS::QBusiness::Permission",
       "AWS::QLDB::Stream",
-      "AWS::RAM::Permission",
       "AWS::RAM::PrincipalAssociation",
       "AWS::RAM::ResourceAssociation",
       "AWS::RAM::SourceAssociation",

@@ -6910,6 +6910,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::SSO::Instance', [['IdentityStoreId'], ['InstanceArn'], ['OwnerAccountId'], ['Status']]],
   ['AWS::SSO::InstanceAccessControlAttributeConfiguration', []],
   ['AWS::SSO::PermissionSet', [['PermissionSetArn']]],
+  ['AWS::SSO::TrustedTokenIssuer', [['TrustedTokenIssuerArn']]],
   ['AWS::StepFunctions::Activity', [['Arn']]],
   ['AWS::StepFunctions::StateMachine', [['Arn'], ['Name'], ['StateMachineRevisionId']]],
   ['AWS::StepFunctions::StateMachineAlias', [['Arn']]],

@@ -3696,10 +3696,23 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     'AWS::QuickSight::VPCConnection',
     ['DnsResolvers[]', 'NetworkInterfaces[]', 'SecurityGroupIds[]', 'SubnetIds[]', 'Tags[]'],
   ],
-  ['AWS::RAM::Permission', ['Tags[]']],
+  ['AWS::RAM::Permission', ['PermissionTemplateParameters[]', 'Tags[]']],
+  [
+    'AWS::RAM::PermissionAssociation',
+    ['PermissionTemplateParameters.Values[]', 'PermissionTemplateParameters[]'],
+  ],
   [
     'AWS::RAM::ResourceShare',
-    ['PermissionArns[]', 'Principals[]', 'ResourceArns[]', 'Sources[]', 'Tags[]'],
+    [
+      'PermissionArns[]',
+      'PermissionTemplateParameters.PermissionTemplateParameters.Values[]',
+      'PermissionTemplateParameters.PermissionTemplateParameters[]',
+      'PermissionTemplateParameters[]',
+      'Principals[]',
+      'ResourceArns[]',
+      'Sources[]',
+      'Tags[]',
+    ],
   ],
   ['AWS::Rbin::Rule', ['ExcludeResourceTags[]', 'ResourceTags[]', 'Tags[]']],
   ['AWS::RDS::ClusterSnapshot', ['AvailabilityZones[]', 'Tags[]']],
@@ -4338,6 +4351,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     ],
   ],
   ['AWS::SSO::PermissionSet', ['CustomerManagedPolicyReferences[]', 'ManagedPolicies[]', 'Tags[]']],
+  ['AWS::SSO::TrustedTokenIssuer', ['Tags[]']],
   ['AWS::StepFunctions::Activity', ['Tags[]']],
   ['AWS::StepFunctions::StateMachine', ['LoggingConfiguration.Destinations[]', 'Tags[]']],
   [
