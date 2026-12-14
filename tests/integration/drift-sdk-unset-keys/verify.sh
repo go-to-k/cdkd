@@ -104,7 +104,7 @@ wait_rap() { # usage: wait_rap set|unset
   local attempt
   for attempt in $(seq 1 19); do
     [ "${attempt}" -gt 1 ] && sleep 5
-    LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)"
+    LIVE_RAP="$(aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --attribute-names RedriveAllowPolicy --region "${REGION}" --query Attributes.RedriveAllowPolicy --output text)" || return 1
     case "$1:${LIVE_RAP}" in unset:|unset:None|set:*denyAll*) return 0 ;; esac
   done
   return 1
