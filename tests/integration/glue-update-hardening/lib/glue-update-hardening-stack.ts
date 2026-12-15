@@ -105,6 +105,14 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     // 16. CDKD_TEST_REMOVAL drops the optional Workflow / Trigger properties.
     const isRemoval = process.env.CDKD_TEST_REMOVAL === 'true';
 
+    // #8310: change only the write-only idempotency token on this resource.
+    const run = process.env.CDKD_TEST_RULESET_ID ?? 'local';
+    new glue.CfnDataQualityRuleset(this, 'QualityRules', {
+      name: `${this.stackName.toLowerCase()}-${run}`,
+      ruleset: 'Rules = [ RowCount > 1 ]',
+      clientToken: isUpdate ? undefined : run,
+    });
+
     const scriptBucket = new s3.Bucket(this, 'ScriptBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,

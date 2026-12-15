@@ -1,0 +1,1 @@
+- **Remove a Glue data quality ruleset’s `ClientToken` after creation ([#8310](https://github.com/go-to-k/cdkd/issues/8310)).** You can now omit the token on a Cloud Control update. For 16 other properties, `cdkd diff` and `cdkd deploy` explain why removal is blocked and what to set instead. For example, set Lambda `SnapStart.ApplyOn` to `None` to disable SnapStart.
