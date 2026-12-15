@@ -336,6 +336,11 @@ exits `1`.
 Use [the same selectors as diff](cli-diff.md#allow-change) to pre-approve
 expected changes. The full plan still runs and other safeguards still apply.
 
+The prompt counts each resource unless the allowed list covers its whole
+change. A move hint can still point to a pre-approved destination. If you
+move a permission and pre-approve only its removal, `broadening` asks about
+the addition and explains why the two changes no longer cancel out.
+
 ```bash
 cdkd deploy MyStack --require-approval=any-change --allow-change 'AWS::Lambda::Function#Code'
 ```

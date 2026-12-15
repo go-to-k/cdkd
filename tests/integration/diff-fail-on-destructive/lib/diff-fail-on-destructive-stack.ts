@@ -57,7 +57,9 @@ export class DiffFailOnDestructiveStack extends cdk.Stack {
         queueName: `${prefix}-${replace ? 'replaced' : 'original'}`,
       });
       if (mode !== 'queues-destructive' && mode !== 'queues-remove') {
-        new sqs.Queue(this, 'RemovedQueue', { queueName: `${prefix}-removed` });
+        new sqs.Queue(this, mode === 'queues-move' ? 'MovedQueue' : 'RemovedQueue', {
+          queueName: `${prefix}-removed`,
+        });
       }
     }
   }

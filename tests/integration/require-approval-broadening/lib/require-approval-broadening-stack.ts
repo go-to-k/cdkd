@@ -56,7 +56,7 @@ export class RequireApprovalBroadeningStack extends cdk.Stack {
     if (broadened) {
       statements.push(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [objects] }));
     }
-    new iam.Policy(this, 'Probe', {
+    new iam.Policy(this, modes.includes('move') ? 'MovedProbe' : 'Probe', {
       policyName: 'broadening-probe',
       roles: [role],
       statements,

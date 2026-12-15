@@ -10,7 +10,12 @@ import {
   rollbackOrphanIds,
   withMovedTo,
 } from '../analyzer/refactor-hints.js';
-import { diffSecurity, type SecurityDiff } from '../analyzer/security-diff.js';
+import {
+  diffSecurity,
+  PERMISSIONS_NO_LONGER_CANCEL,
+  permissionsCancelInPlan,
+  type SecurityDiff,
+} from '../analyzer/security-diff.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -191,17 +196,40 @@ export async function requireDeploymentApproval(args: {
               id: 'self',
               stackName: args.stackName,
               env: '',
-              ...hintSidesOf(changes, args.template, rollbackOrphanIds(args.orphans), args.records),
+              ...hintSidesOf(planned, args.template, rollbackOrphanIds(args.orphans), args.records),
             },
           ]).get('self')
         )
       : destructiveChanges;
 
+  // A selector can match a row irrelevant to this check. Only omit a
+  // resource from the totals if the allowed list accounts for it in full.
+  let counted = changes;
+  if (filtered && changes.length < planned.length) {
+    const omitted = new Set(filtered.allowed.map((c) => c.logicalId));
+    for (const change of changes) omitted.delete(change.logicalId);
+    counted = planned.filter((c) => !omitted.has(c.logicalId));
+  }
   const count = (type: ResourceChange['changeType']): number =>
-    changes.filter((c) => c.changeType === type).length;
+    counted.filter((c) => c.changeType === type).length;
   // go-to-k/cdkd#7005: a removal the recorded `DeletionPolicy` keeps is
   // orphaned, not deleted.
-  const orphan = orphanedLogicalIds(destructiveChanges).size;
+  const orphan = orphanedLogicalIds(
+    counted.length === changes.length
+      ? destructiveChanges
+      : findDestructiveChanges(
+          args.stackName,
+          counted,
+          args.records,
+          args.template,
+          recreateTargets
+        )
+  ).size;
+  const explainBroadening =
+    security?.broadening &&
+    filtered &&
+    !approve.autoApproves &&
+    permissionsCancelInPlan(planned, args.records);
   // Already timed out: a "yes" could not take effect, so do not ask.
   if (enclosingDeadlineExpired()) throw approvalAfterTimeout(args.stackName);
   let approved: boolean;
@@ -219,7 +247,11 @@ export async function requireDeploymentApproval(args: {
         destructiveChanges: shownChanges,
         ...(allowedChanges !== undefined && { allowedChanges }),
         ...(outputsMayChange && { outputsMayChange: true }),
-        ...(security !== undefined && { securityChanges: security.rendered }),
+        ...(security !== undefined && {
+          securityChanges: explainBroadening
+            ? `${PERMISSIONS_NO_LONGER_CANCEL}\n${security.rendered}`
+            : security.rendered,
+        }),
       })
     );
   } catch (error) {
