@@ -525,3 +525,51 @@ describe('RotationSchedule: a hosted rotation function alone, and drift --revert
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('fix round 2: survivor safeguards, hosted-only updates, revert of BlockPublicPolicy', () => {
+  const view = (properties: Record<string, unknown>, type: string, fresh = false): StackRecordsView => {
+    const records = [['Survivor', { resourceType: type, physicalId: ARN, properties }]] as const;
+    return {
+      live: () => records,
+      survivors: () => records,
+      ...(fresh && { writtenFreshThisRun: (id: string) => id === 'Survivor' }),
+    } as unknown as StackRecordsView;
+  };
+
+  it.each([
+    ['ResourcePolicy', POLICY_TYPE, { SecretId: ARN, ResourcePolicy: { Statement: [{ Principal: '{{resolve:secretsmanager:p}}' }] } }],
+    ['RotationSchedule', ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: '***' }],
+  ])('%s: a survivor holding a redacted or unresolved value is never sent; the slot is left, with a warning', async (_n, type, bag) => {
+    const warn = warnings();
+    const provider = type === POLICY_TYPE ? policyProvider() : rotationProvider();
+    await withStackRecords(view(bag, type), () => provider.delete('Old', ARN, type, { SecretId: ARN, RotationLambdaARN: LAMBDA, ResourcePolicy: POLICY }));
+    expect(send).not.toHaveBeenCalled();
+    expect(warn()).toMatch(/Old: Survivor still holds this secret's .*left as it is/);
+  });
+
+  it.each([POLICY_TYPE, ROTATION_TYPE])('%s: a survivor written by this deploy already holds the slot: nothing is sent', async (type) => {
+    const provider = type === POLICY_TYPE ? policyProvider() : rotationProvider();
+    await withStackRecords(view({ SecretId: ARN, RotationLambdaARN: LAMBDA, ResourcePolicy: POLICY }, type, true), () =>
+      provider.delete('Old', ARN, type, { SecretId: ARN, RotationLambdaARN: LAMBDA, ResourcePolicy: POLICY })
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("RotationSchedule: a hosted-only survivor over a deleted record that turned rotation on turns it off", async () => {
+    await withStackRecords(view({ SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } }, ROTATION_TYPE), () =>
+      rotationProvider().delete('Old', ARN, ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: LAMBDA })
+    );
+    expect(commands()).toEqual(['CancelRotateSecretCommand']);
+  });
+
+  it('RotationSchedule: a hosted-only to hosted-only update leaves rotation as it is', async () => {
+    const hosted = { SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } };
+    await rotationProvider().update('Rotation', ARN, ROTATION_TYPE, hosted, hosted);
+    expect(commands()).toEqual(['DescribeSecretCommand']);
+  });
+
+  it('ResourcePolicy: a revert from a readback (no BlockPublicPolicy) restores the policy as it was accepted', async () => {
+    await policyProvider().update('Policy', ARN, POLICY_TYPE, { SecretId: ARN, ResourcePolicy: POLICY }, {}, { desiredFromAwsReadback: true });
+    expect(input('PutResourcePolicyCommand')).toEqual({ SecretId: ARN, ResourcePolicy: JSON.stringify(POLICY) });
+  });
+});

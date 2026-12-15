@@ -29,9 +29,8 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
-import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
-import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
+import { secretGoneOrDeleting, secretSlotSurvivor } from './secretsmanager-secret-slot.js';
 
 const TYPE = 'AWS::SecretsManager::RotationSchedule';
 type Bag = Record<string, unknown>;
@@ -84,6 +83,11 @@ function externalMetadata(value: unknown): ExternalSecretRotationMetadataItem[] 
       Value: requireConfigString(entry['Value'], '', `ExternalSecretRotationMetadata[${i}].Value`),
     };
   });
+}
+
+/** A record with a hosted rotation function and no `RotationLambdaARN`: it turns no rotation on here. */
+function hostedOnly(bag: Bag | undefined): boolean {
+  return bag?.['HostedRotationLambda'] != null && bag['RotationLambdaARN'] == null;
 }
 
 /**
@@ -200,26 +204,28 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
   /**
    * Turns rotation on as declared and returns the secret ARN. A hosted
    * rotation function alone has no function to call: a create turns nothing
-   * on, and an update (or a delete restoring such a record) turns rotation
-   * off, so the secret never keeps an earlier function's schedule.
+   * on; an update from a record that turned rotation on (or a delete
+   * restoring such a survivor over one) turns rotation off, so the secret
+   * never keeps an earlier function's schedule, and otherwise changes nothing.
    */
   private async apply(
     logicalId: string,
     r: RotationRequest,
-    op: 'create' | 'update'
+    op: 'create' | 'update',
+    previousTurnedOn = true
   ): Promise<string> {
     const secretId = r.secretId;
     if (r.hosted) {
       const outcome = r.lambdaArn
         ? 'cdkd sets up rotation with RotationLambdaARN alone'
-        : op === 'create'
-          ? 'cdkd does not turn rotation on'
-          : 'cdkd turns rotation off for this secret';
+        : op === 'update' && previousTurnedOn
+          ? 'cdkd turns rotation off for this secret'
+          : 'cdkd does not turn rotation on';
       this.logger.warn(
         safeMsg`${logicalId}: AWS Emulator has no hosted rotation function (HostedRotationLambda, created on AWS by the AWS::SecretsManager-2024-09-16 transform), so ${outcome}. To test rotation in the emulator, deploy a rotation function in the stack and pass its ARN as RotationLambdaARN.`
       );
       if (!r.lambdaArn) {
-        if (op === 'update') {
+        if (op === 'update' && previousTurnedOn) {
           const out = await this.client().send(
             new CancelRotateSecretCommand({ SecretId: secretId })
           );
@@ -265,7 +271,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     physicalId: string,
     _type: string,
     p: Bag,
-    _previous: Bag,
+    previous: Bag,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     assertRegionMatch(
@@ -278,13 +284,14 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     );
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     // `SecretId` is create-only: the update addresses the recorded secret.
+    const previousTurnedOn = !hostedOnly(previous);
     const request = { ...this.read(logicalId, p, stateBorne), secretId: physicalId };
     // `drift --revert` restores the configuration from a readback, which
     // never holds the write-only `RotateImmediatelyOnUpdate`: it must not
     // rotate the secret as a side effect (go-to-k/cdkd#6498 on Cloud Control).
     if (context?.desiredFromAwsReadback === true) request.rotateImmediately = false;
     try {
-      await this.apply(logicalId, request, 'update');
+      await this.apply(logicalId, request, 'update', previousTurnedOn);
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);
@@ -320,23 +327,15 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     } catch (error) {
       throw markNotGone(error);
     }
-    const survivor = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
-    if (
-      !survivor &&
-      properties?.['HostedRotationLambda'] != null &&
-      properties['RotationLambdaARN'] == null
-    ) {
-      return;
-    }
+    // A hosted-only record turned nothing on, so its delete changes nothing.
+    if (hostedOnly(properties)) return;
+    const survivor = secretSlotSurvivor(TYPE, logicalId, physicalId, (m) => this.logger.warn(m));
+    if (survivor.kind === 'leave') return;
     try {
-      if (survivor) {
-        const [survivorId, record] = survivor;
-        const request = {
-          ...this.read(survivorId, record.properties ?? {}, true),
-          secretId: physicalId,
-        };
+      if (survivor.kind === 'restore') {
+        const request = { ...this.read(survivor.holder, survivor.bag, true), secretId: physicalId };
         request.rotateImmediately = false;
-        await this.apply(survivorId, request, 'update');
+        await this.apply(survivor.holder, request, 'update');
         return;
       }
       await this.client().send(new CancelRotateSecretCommand({ SecretId: physicalId }));

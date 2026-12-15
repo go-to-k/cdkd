@@ -34,9 +34,8 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
-import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
-import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
+import { secretGoneOrDeleting, secretSlotSurvivor } from './secretsmanager-secret-slot.js';
 
 const TYPE = 'AWS::SecretsManager::ResourcePolicy';
 type Bag = Record<string, unknown>;
@@ -103,17 +102,21 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
    * alone does not. A malformed one is refused on the template path; a
    * state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
    * editing the template, so there it is warned about and taken as `true`
-   * (fail closed).
+   * (fail closed). A `drift --revert` bag is a readback, which never holds the
+   * write-only key: there an absent one is left out, so the policy the
+   * stack's record held is restored as it was accepted.
    */
   private read(
     logicalId: string,
     p: Bag,
-    stateBorne = false
-  ): { secretId: string; blockPublicPolicy: boolean } {
+    stateBorne = false,
+    fromReadback = false
+  ): { secretId: string; blockPublicPolicy: boolean | undefined } {
     const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
     if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
     if (p['ResourcePolicy'] == null) throw new Error(`${TYPE} needs ResourcePolicy.`);
     const declared = p['BlockPublicPolicy'];
+    if (declared == null && fromReadback) return { secretId, blockPublicPolicy: undefined };
     const parsed = declared == null ? true : coerceCfnBoolean(declared);
     if (parsed === undefined) {
       if (!stateBorne) throw new Error(`BlockPublicPolicy must be true or false.`);
@@ -133,7 +136,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     logicalId: string,
     secretId: string,
     p: Bag,
-    blockPublicPolicy: boolean
+    blockPublicPolicy: boolean | undefined
   ): Promise<string> {
     const policy = serializeResourcePolicy(p['ResourcePolicy'], TYPE, logicalId);
     if (policy === undefined) {
@@ -144,7 +147,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       new PutResourcePolicyCommand({
         SecretId: secretId,
         ResourcePolicy: policy,
-        BlockPublicPolicy: blockPublicPolicy,
+        ...(blockPublicPolicy !== undefined && { BlockPublicPolicy: blockPublicPolicy }),
       })
     );
     return out.ARN ?? secretId;
@@ -188,7 +191,12 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       'pre-update'
     );
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
-    const { blockPublicPolicy } = this.read(logicalId, p, stateBorne);
+    const { blockPublicPolicy } = this.read(
+      logicalId,
+      p,
+      stateBorne,
+      context?.desiredFromAwsReadback === true
+    );
     try {
       await this.apply(logicalId, physicalId, p, blockPublicPolicy);
       return { physicalId, wasReplaced: false, attributes: {} };
@@ -203,7 +211,8 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
    * record's create runs first, then the old one's delete; a rollback deletes
    * the new one instead): while another record of the secret outlives the
    * operation, the delete puts THAT record's policy back rather than removing
-   * the secret's only policy (`specs/tla/secret-slot`).
+   * the secret's only policy (`specs/tla/secret-slot`; `secretSlotSurvivor`
+   * says when it leaves the slot instead).
    */
   async delete(
     logicalId: string,
@@ -224,13 +233,12 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     } catch (error) {
       throw markNotGone(error);
     }
-    const survivor = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
+    const survivor = secretSlotSurvivor(TYPE, logicalId, physicalId, (m) => this.logger.warn(m));
+    if (survivor.kind === 'leave') return;
     try {
-      if (survivor) {
-        const [survivorId, record] = survivor;
-        const bag = record.properties ?? {};
-        const { blockPublicPolicy } = this.read(survivorId, bag, true);
-        await this.apply(survivorId, physicalId, bag, blockPublicPolicy);
+      if (survivor.kind === 'restore') {
+        const { blockPublicPolicy } = this.read(survivor.holder, survivor.bag, true);
+        await this.apply(survivor.holder, physicalId, survivor.bag, blockPublicPolicy);
         return;
       }
       await this.client().send(new DeleteResourcePolicyCommand({ SecretId: physicalId }));

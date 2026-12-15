@@ -121,34 +121,54 @@ describe('secret-slot property twin (#8351)', () => {
     const provider = new EmulatorSecretRotationScheduleProvider();
     const type = 'AWS::SecretsManager::RotationSchedule';
     await fc.assert(
-      fc.asyncProperty(scenario, fc.integer({ min: 1, max: 30 }), fc.integer({ min: 1, max: 30 }), async (s, oldDays, newDays) => {
-        aws.rotation = undefined;
-        const bag = (fn: string, days: number) => ({
-          SecretId: ARN,
-          RotationLambdaARN: `arn:aws:lambda:us-east-1:000000000000:function:${fn}`,
-          RotationRules: { AutomaticallyAfterDays: days },
-        });
-        const oldBag = bag(`old${s.old}`, oldDays);
-        const newBag = bag(`new${s.renamed}`, newDays);
-        await provider.create('Old', type, oldBag);
-        await provider.create('New', type, newBag);
-        const [deleted, deletedBag, survivorId, survivorBag] = s.rollback
-          ? ['New', newBag, 'Old', oldBag]
-          : ['Old', oldBag, 'New', newBag];
-        // Unusable: the record lacks its required SecretId.
-        const { SecretId: _dropped, ...withoutSecretId } = survivorBag;
-        const recorded = s.unusableSurvivor ? withoutSecretId : survivorBag;
-        const run = withStackRecords(view(survivorId, type, recorded), () =>
-          provider.delete(deleted, ARN, type, deletedBag)
-        );
-        const expected = s.unusableSurvivor ? newBag : survivorBag;
-        if (s.unusableSurvivor) await expect(run).rejects.toThrow();
-        else await run;
-        expect(aws.rotation).toEqual({
-          lambda: expected.RotationLambdaARN,
-          days: expected.RotationRules.AutomaticallyAfterDays,
-        });
-      }),
+      fc.asyncProperty(
+        scenario,
+        fc.integer({ min: 1, max: 30 }),
+        fc.integer({ min: 1, max: 30 }),
+        fc.constantFrom('function', 'hosted-only'),
+        fc.constantFrom('function', 'hosted-only'),
+        async (s, oldDays, newDays, oldKind, newKind) => {
+          aws.rotation = undefined;
+          const bag = (fn: string, days: number, kind: string): Record<string, unknown> =>
+            kind === 'hosted-only'
+              ? { SecretId: ARN, HostedRotationLambda: { RotationType: fn }, RotationRules: { AutomaticallyAfterDays: days } }
+              : {
+                  SecretId: ARN,
+                  RotationLambdaARN: `arn:aws:lambda:us-east-1:000000000000:function:${fn}`,
+                  RotationRules: { AutomaticallyAfterDays: days },
+                };
+          const oldBag = bag(`old${s.old}`, oldDays, oldKind);
+          const newBag = bag(`new${s.renamed}`, newDays, newKind);
+          // The secret's rotation as a record turns it on: none for a hosted-only one.
+          const rotationOf = (b: Record<string, unknown>) =>
+            b['RotationLambdaARN'] === undefined
+              ? undefined
+              : { lambda: b['RotationLambdaARN'], days: (b['RotationRules'] as { AutomaticallyAfterDays: number }).AutomaticallyAfterDays };
+          await provider.create('Old', type, oldBag);
+          // The rename: the new record's create; a hosted-only one turns nothing on.
+          await provider.create('New', type, newBag);
+          const afterCreate = aws.rotation;
+          const [deleted, deletedBag, survivorId, survivorBag] = s.rollback
+            ? ['New', newBag, 'Old', oldBag]
+            : ['Old', oldBag, 'New', newBag];
+          // Unusable: the record lacks its required SecretId.
+          const { SecretId: _dropped, ...withoutSecretId } = survivorBag;
+          const recorded = s.unusableSurvivor ? withoutSecretId : survivorBag;
+          const run = withStackRecords(view(survivorId, type, recorded), () =>
+            provider.delete(deleted, ARN, type, deletedBag)
+          );
+          const deletedTurnedNothingOn = deletedBag['RotationLambdaARN'] === undefined;
+          if (s.unusableSurvivor && !deletedTurnedNothingOn) {
+            await expect(run).rejects.toThrow();
+            expect(aws.rotation).toEqual(afterCreate);
+          } else {
+            await run;
+            // A hosted-only record's delete changes nothing; otherwise the
+            // secret ends with the survivor's rotation (none for hosted-only).
+            expect(aws.rotation).toEqual(deletedTurnedNothingOn ? afterCreate : rotationOf(survivorBag));
+          }
+        }
+      ),
       { seed: SEED, numRuns: NUM_RUNS }
     );
   });
