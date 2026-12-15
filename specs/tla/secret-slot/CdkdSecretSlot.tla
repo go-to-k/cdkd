@@ -12,6 +12,7 @@
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/secretsmanager-resource-policy-provider.ts
      src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts
+     src/provisioning/providers/secretsmanager-secret-slot.ts
 
    Code map:
      Create  create(): the slot now holds the record's value

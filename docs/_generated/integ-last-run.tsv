@@ -346,7 +346,7 @@ kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, or
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; ImportSource removal refused as replacement; destroy 0 errors, 0 orphans; bucket purged
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-15T09:26:52Z	PASS	125	verify.sh	e509492ac rc ok, orph clean
+lambda	2026-12-15T10:57:47Z	PASS	130	verify.sh	2a3273056 (same src as 566c15639) rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -379,7 +379,7 @@ legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph cl
 lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 listener-cert-vgw-propagation	2026-12-15T05:55:59Z	PASS	421	verify.sh	915a62e9a actual AWS with OpenSSL 3.5.9; unsupported output and orphan dry-run refused, drift/revert and both updates correct; destroy 0 errors/0 orphans, dedicated bucket removed
-local-aws-emulator	2026-12-15T09:26:52Z	PASS	140	verify.sh	e509492ac AWS Emulator 1.0.1237; secret attachment create/move/rename/remove verified; destroy 0 errors, 0 orphans; Docker sweep clean
+local-aws-emulator	2026-12-15T10:57:47Z	PASS	126	verify.sh	566c15639 AWS Emulator 1.0.1237; rotation schedule + resource policy create/update/remove, no-op Activity warning; destroy 0 errors, 0 orphans; Docker sweep clean
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
