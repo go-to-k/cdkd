@@ -113,6 +113,13 @@ Everything cdkd resolves for the workload uses your own identity. It covers:
 - a Lambda layer given as a literal ARN;
 - everything `--from-cfn-stack` reads, including SecureString parameters.
 
+For example, say the deploy role can read the secret `prod/db-password` and
+you cannot. A function whose environment holds
+`{{resolve:secretsmanager:prod/db-password}}` would, if cdkd resolved it with
+the role, start with the password in a container you control. Resolved with
+your own identity, the lookup is refused and the command stops before any
+container starts.
+
 What cdkd does for itself still uses the role. That means synthesis, reading
 state with `--from-state`, and pulling the container image, which leaves an ECR
 login for the role's account in your Docker config.

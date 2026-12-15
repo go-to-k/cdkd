@@ -205,31 +205,50 @@ jobs:
       - run: ./test/integration.sh      # the assertions, calling npx cdkd local invoke
 ```
 
-> [!WARNING]
-> The job runs the pull request's code with a role that can read the shared
-> stack's secrets, so anyone who can push a branch can read them. Restrict the
-> role's trust policy to the branches or the GitHub environment you trust.
-> GitHub gives no OIDC token to pull requests from forks.
-
 The role needs only the reads in
 [Permissions in real AWS](#permissions-in-real-aws).
+
+### Code you do not trust
+
+The test runs the pull request's code: the CDK app when cdkd synthesizes it,
+and the handler. That code can use every permission the job has, so a pull
+request that reads the shared stack's secret can print it. Where the code runs
+does not change this; which role it runs with does. Split the runs by trust:
+
+| Code | The role | The test |
+| --- | --- | --- |
+| Not trusted, such as a pull request from someone outside the team | No AWS permissions | `--aws-emulator` without `"real-aws"` markers; a placeholder secret in the emulator |
+| Trusted, such as a protected branch or a GitHub environment | The read-only role above | Mixed mode, with the shared stack's values |
+
+Restrict the read-only role's trust policy to the branches or the GitHub
+environment you trust. GitHub gives no OIDC token to pull requests from forks.
 
 ## Run the tests in an AWS Lambda MicroVM
 
 A Lambda MicroVM is a VM you start with an image and an execution role, send
-commands to, and terminate. Running the tests there changes where the AWS
-permissions live:
+requests to, and terminate. Running the tests there keeps the role that reads
+the shared stack off GitHub: the CI job only starts the MicroVM, and the
+MicroVM's execution role does the reads.
 
 | | GitHub Actions runner | Lambda MicroVM |
 | --- | --- | --- |
 | Holds the test's AWS permissions | The job's role | The MicroVM's execution role |
-| Credentials on the CI runner | The job's session | Only the permissions to start, reach and stop the MicroVM |
+| The CI job's role can | Read the shared stack's secrets | Start, reach and stop the MicroVM |
+| Credentials on the CI runner, visible to every step and action in the job | The job's session | None that read the shared stack |
 | The same identity from your machine | A separate setup | Start the same MicroVM |
 
-This is not a stronger boundary: whoever starts the MicroVM chooses what it
-runs, so they can use everything its execution role allows. What changes is
-that the permissions live in one role, used the same way from CI and from
-your machine, and the test's credentials stay inside the VM.
+### The MicroVM must run only the tests
+
+The CI role is narrower only when the MicroVM accepts nothing but a test run,
+for example "run the tests of this commit". A MicroVM that runs any command it
+is sent lets the CI job use everything its execution role allows, which is the
+same as giving the job that role.
+
+With a test-only MicroVM, a leaked CI credential or a compromised step in the
+workflow can start a test run, but cannot read the secrets. The code under test
+still can: it runs inside the MicroVM with its role. So the gain applies to
+trusted code, and [code you do not trust](#code-you-do-not-trust) still runs
+with no AWS permissions.
 
 ### What the caller needs
 
@@ -241,11 +260,12 @@ your machine, and the test's credentials stay inside the VM.
 ### What the MicroVM image needs
 
 - Node.js, Docker and the AWS Emulator image, or steps that install them.
-- `AdditionalOsCapabilities: ['ALL']` on the `AWS::Lambda::MicrovmImage`:
-  the Docker daemon needs root capabilities inside the VM. They stay inside
-  the VM's isolation boundary.
+- `AdditionalOsCapabilities: ['ALL']` on the `AWS::Lambda::MicrovmImage`, for
+  the Docker daemon. Run the daemon alone with those capabilities and the tests
+  as an ordinary user; the capabilities stay inside the VM, which is discarded
+  after the run.
 - An egress connector, to reach AWS APIs and pull the Lambda base images, and
-  an ingress connector with a small server that runs the test command.
+  an ingress connector with a small server that starts a test run.
 
 ### Differences from your machine
 
