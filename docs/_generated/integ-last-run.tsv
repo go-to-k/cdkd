@@ -105,7 +105,7 @@ cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc
 codebuild-project	2026-12-05T05:53:38Z	PASS	170	verify.sh	PR #7732 sha 96875a7ef (#7729); rc=0, orph clean
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-codedeploy-lambda-deployment-group	2026-11-30T15:49:37Z	PASS	1439	verify.sh	rc ok, orph clean; #7412 Phase 1b (5 drift runs clean, alarm OOB drift + revert)
+codedeploy-lambda-deployment-group	2026-12-15T12:28:41Z	PASS	1343	verify.sh	67ae2269a rc ok, orph clean
 cognito	2026-12-15T10:13:50Z	PASS	270	verify.sh	rc ok, orph clean
 cognito-custom-attribute-add	2026-11-29T13:56:58Z	PASS	205	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -349,7 +349,7 @@ kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; Impo
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-15T10:57:47Z	PASS	130	verify.sh	2a3273056 (same src as 566c15639) rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
+lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-capacity-provider-default-name	2026-11-29T10:15:57Z	PASS	635	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-config-field-removal	2026-12-08T15:02:53Z	PASS	178	verify.sh	rc ok, DurableConfig RetentionPeriodInDays 7->14 reset arm pass at 05927541b (#7881), probe w/o withMemberResets stays 7, orph clean
@@ -369,7 +369,7 @@ lambda-reserved-concurrency	2026-11-29T12:58:08Z	PASS	47	verify.sh	rc ok, orph c
 lambda-runtime-config	2026-12-03T19:15:51Z	PASS	146	verify.sh	#7538 batch 11: 2b RuntimeConfig kept under custom; RED probe at 2b; destroy 0 errors, 0 orphans
 lambda-snapstart	2026-12-15T09:16:42Z	PASS	221	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
 lambda-url-authtype-replay	2026-12-02T05:27:28Z	PASS	201	verify.sh	rc ok, orph clean; 3c/3d refuse absent AuthType pre-flight (#7571)
-lambda-versioning	2026-11-29T12:54:06Z	PASS	57	standard	rc ok, orph clean; #7208 full sweep
+lambda-versioning	2026-12-15T12:28:41Z	PASS	60	standard	67ae2269a deploy + destroy 0 errors, orph clean
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-11-29T10:28:40Z	PASS	428	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -380,7 +380,7 @@ legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph cl
 lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 listener-cert-vgw-propagation	2026-12-15T05:55:59Z	PASS	421	verify.sh	915a62e9a actual AWS with OpenSSL 3.5.9; unsupported output and orphan dry-run refused, drift/revert and both updates correct; destroy 0 errors/0 orphans, dedicated bucket removed
-local-aws-emulator	2026-12-15T10:57:47Z	PASS	126	verify.sh	566c15639 AWS Emulator 1.0.1237; rotation schedule + resource policy create/update/remove, no-op Activity warning; destroy 0 errors, 0 orphans; Docker sweep clean
+local-aws-emulator	2026-12-15T12:28:41Z	PASS	120	verify.sh	67ae2269a AWS Emulator 1.0.1237; Lambda version + alias create/update/remove; destroy 0 errors, 0 orphans; Docker sweep clean
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
