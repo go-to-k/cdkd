@@ -312,6 +312,26 @@ describe('every DescribeType reader answers a stub as a registry miss (go-to-k/c
   );
 });
 
+describe('stack tags under the emulator (go-to-k/cdkd#8366)', () => {
+  it('names the emulator, not a missing permission, for a type the snapshot cannot answer', async () => {
+    setAwsEndpointOverrideSource(EMULATOR);
+    mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema('AWS::Events::Connection', false) });
+    const target = await getStackTagTarget('AWS::Events::Connection');
+    expect(target).toEqual({
+      kind: 'unknown',
+      reason: "AWS Emulator's CloudFormation registry has no full schema for it",
+    });
+  });
+
+  it('keeps the Grant remedy against real AWS', async () => {
+    mockCloudFormationSend.mockRejectedValue(
+      Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
+    );
+    const target = await getStackTagTarget('AWS::Events::Connection');
+    expect(JSON.stringify(target)).toContain('Grant cloudformation:DescribeType');
+  });
+});
+
 describe('DiffCalculator under the emulator (go-to-k/cdkd#8366)', () => {
   const state = (): StackState => ({
     version: 1,
