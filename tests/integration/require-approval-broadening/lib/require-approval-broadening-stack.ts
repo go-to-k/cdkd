@@ -37,10 +37,13 @@ export class RequireApprovalBroadeningStack extends cdk.Stack {
     const objects = 'arn:aws:s3:::cdkd-integ-4601-no-such-bucket/*';
 
     const roleName = 'cdkd-integ-4601-broadening';
+    const mixed = modes.includes('mixed');
     const role = new iam.Role(this, 'Role', {
       roleName,
-      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
-      description: described ? 'cdkd integ 4601 v2' : 'cdkd integ 4601 v1',
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com', mixed
+        ? { conditions: { StringEquals: { 'aws:RequestedRegion': 'us-east-1' } } }
+        : {}),
+      description: mixed ? 'mixed update' : described ? 'cdkd integ 4601 v2' : 'cdkd integ 4601 v1',
     });
 
     const read = new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [objects] });

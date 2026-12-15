@@ -1,4 +1,4 @@
-import { formatAllowedChanges } from '../analyzer/allow-change.js';
+import { formatAllowedChanges, type AllowedChange } from '../analyzer/allow-change.js';
 import {
   findDestructiveChanges,
   orphanedLogicalIds,
@@ -26,6 +26,30 @@ import { replaceResourceIdsFor } from './replace-resource-targets.js';
 import { markNonRetryable } from './retryable-errors.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
+
+/** A property selector can match more than the check reports. For example,
+ * broadening lists a role's managed policies but omits its description. */
+function unlistedChanges(
+  planned: ResourceChange[],
+  remaining: ResourceChange[],
+  allowed: AllowedChange[]
+): ResourceChange[] {
+  const listed = new Map<string, Set<string | undefined>>();
+  for (const { logicalId, property } of allowed) {
+    const paths = listed.get(logicalId);
+    if (paths) paths.add(property);
+    else listed.set(logicalId, new Set([property]));
+  }
+  // A resource with any outstanding change always counts, including an
+  // attribute-only change after all property updates were pre-approved.
+  for (const change of remaining) listed.delete(change.logicalId);
+  return planned.filter(({ logicalId, propertyChanges }) => {
+    const paths = listed.get(logicalId);
+    if (!paths) return true;
+    if (paths.has(undefined)) return false;
+    return !propertyChanges?.length || propertyChanges.some((pc) => !paths.has(pc.path));
+  });
+}
 
 /**
  * `--require-approval` (AWS CDK CLI parity, aws/aws-cdk-cli#2021): ask the
@@ -204,12 +228,10 @@ export async function requireDeploymentApproval(args: {
 
   // A selector can match a row irrelevant to this check. Only omit a
   // resource from the totals if the allowed list accounts for it in full.
-  let counted = changes;
-  if (filtered && changes.length < planned.length) {
-    const omitted = new Set(filtered.allowed.map((c) => c.logicalId));
-    for (const change of changes) omitted.delete(change.logicalId);
-    counted = planned.filter((c) => !omitted.has(c.logicalId));
-  }
+  const counted =
+    filtered && changes.length < planned.length
+      ? unlistedChanges(planned, changes, filtered.allowed)
+      : changes;
   const count = (type: ResourceChange['changeType']): number =>
     counted.filter((c) => c.changeType === type).length;
   // go-to-k/cdkd#7005: a removal the recorded `DeletionPolicy` keeps is

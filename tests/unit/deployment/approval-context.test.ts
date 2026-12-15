@@ -68,6 +68,27 @@ describe('approval context with --allow-change (#8319)', () => {
     );
   }
 
+  it.each([
+    ['whole role', ['S/Role'], 0],
+    ['all properties', ['S/Role#*'], 1],
+    ['separate rules', ['S/Role#ManagedPolicyArns', 'S/Role#Description'], 1],
+    ['only the grant', ['S/Role#ManagedPolicyArns'], 1],
+  ] as const)('counts a mixed role update unless fully listed: %s', async (_, rules, count) => {
+    const before = { ManagedPolicyArns: [], Description: 'before' };
+    const after = { ManagedPolicyArns: ['arn:aws:iam::aws:policy/ReadOnlyAccess'], Description: 'after' };
+    const role: ResourceChange = {
+      logicalId: 'Role', resourceType: 'AWS::IAM::Role', changeType: 'UPDATE',
+      currentProperties: before, desiredProperties: after,
+      propertyChanges: (['ManagedPolicyArns', 'Description'] as const).map(path => ({
+        path, oldValue: before[path], newValue: after[path], requiresReplacement: false,
+      })),
+    };
+    const text = await prompt('broadening', [role, policy('Added', 'CREATE')], ...rules);
+    expect(text).toContain(`${count} to update`);
+    expect(text).toContain(count ? 'S/Role#ManagedPolicyArns (allowed by' : 'S/Role (allowed by');
+    expect(text).not.toContain('S/Role#Description (allowed by');
+  });
+
   it('keeps retained deletions separate from actual deletes in the broadening summary', async () => {
     const text = await prompt('broadening', [
       policy('Added', 'CREATE'),

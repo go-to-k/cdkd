@@ -159,7 +159,7 @@ destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean;
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
-diff-fail-on-destructive	2026-12-15T00:41:45Z	PASS	156	verify.sh	Issue 8319: mixed SQS update and replacement approval summary; destroy and orphan scan clean
+diff-fail-on-destructive	2026-12-15T00:50:55Z	PASS	155	verify.sh	Issue 8319: mixed SQS update and replacement approval summary; destroy and orphan scan clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
@@ -523,7 +523,7 @@ replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, 
 replacement-fanout	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 replacement-immutable-name	2026-12-14T04:52:28Z	PASS	146	verify.sh	rc ok, orph clean; #8286 replacement refusal and opt-in, sha 238f7bbbd
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
-require-approval-broadening	2026-12-15T00:41:45Z	PASS	136	verify.sh	Issue 8319: IAM diff and deploy approval context verified; destroy and orphan scan clean
+require-approval-broadening	2026-12-15T00:50:55Z	PASS	140	verify.sh	Issue 8319: counted the role and inline policy, listed only the allowed trust change, destroy and orphan scan clean
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
 retain-orphan-secret	2026-12-02T13:26:52Z	PASS	100	verify.sh	rc ok, orph clean; #7602 kept-resolve mask, 0 surviving state versions
