@@ -375,14 +375,17 @@ const MINTED_ID_SHAPES: Readonly<Record<string, RegExp>> = {
 };
 
 /**
- * `minted` types whose provider's existence read does not look the resource
- * up by that id, so a resource found by it is not proven the recorded one.
+ * `minted` types whose id does not prove a found resource is the recorded
+ * one: the existence read does not look it up by that id, or the id is not
+ * known never to be handed out again.
  */
-const MINTED_ID_NOT_READ: Readonly<Record<string, string>> = {
+const MINTED_ID_UNPROVEN: Readonly<Record<string, string>> = {
   'AWS::RDS::DBProxyTargetGroup':
     'read by proxy and target group name from the record, not the ARN',
   'AWS::BedrockAgentCore::Browser': 'its read makes no AWS call',
   'AWS::BedrockAgentCore::CodeInterpreter': 'its read makes no AWS call',
+  'AWS::Lambda::WebFunctionRevision':
+    'unmeasured whether a re-created function of the same name reuses a revision id',
 };
 
 /**
@@ -391,7 +394,7 @@ const MINTED_ID_NOT_READ: Readonly<Record<string, string>> = {
  */
 export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string): boolean {
   if (physicalId === '' || !MINTED_SDK_TYPES.has(resourceType)) return false;
-  if (Object.hasOwn(MINTED_ID_NOT_READ, resourceType)) return false;
+  if (Object.hasOwn(MINTED_ID_UNPROVEN, resourceType)) return false;
   const shape = Object.hasOwn(MINTED_ID_SHAPES, resourceType)
     ? MINTED_ID_SHAPES[resourceType]
     : undefined;
