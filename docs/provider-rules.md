@@ -1774,8 +1774,12 @@ kept or refused stays in `CC_TOP_LEVEL_REMOVALS`. A rollback revert through
 Cloud Control keeps the forward record's value, or warns on
 `--revert-failed`, which cannot read a write-only value back.
 `cc-write-only-removals-population.test.ts` requires every write-only key of
-the Cloud Control types to be decided, an unmeasured one named in
+the Cloud Control types to be decided. Pending measurements are listed in
 `scripts/cc-write-only-removal-refused-baseline.txt`.
+`scripts/cc-write-only-removal-exclusions.ts` names removals outside the
+measurement scope and the missing prerequisite for each. Both groups remain
+refused. The [Cloud Control update report](_generated/cc-update-measurements.md)
+also counts excluded updates separately from measured and pending updates.
 
 **So is a removal of a key the read model omits though the schema does not
 mark it write-only (#8171).** The same finder refuses it by provenance: the

@@ -4,11 +4,12 @@
 # top-level property of a Cloud Control-routed type (go-to-k/cdkd#8241: tier 2, region-limited
 # types, and SDK-provider types a record can route through Cloud Control) is a delete parameter,
 # a measured row of CC_WRITE_ONLY_REMOVALS (src/provisioning/cc-write-only-removals.ts), a removal
-# the top-level required pre-flight decides (#8100), or a property here. The file holds exactly
+# the top-level required pre-flight decides (#8100), an exclusion listed in
+# scripts/cc-write-only-removal-exclusions.ts, or a property here. The file holds exactly
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 594
+# Ceiling: 586
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -59,7 +60,6 @@ AWS::BedrockAgentCore::OAuth2CredentialProvider Oauth2ProviderConfigInput
 AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
 AWS::BedrockAgentCore::Policy ValidationMode
 AWS::Cassandra::Keyspace ClientSideTimestampsEnabled ReplicationSpecification
-AWS::CertificateManager::Certificate ValidationMethod
 AWS::CloudExtensions::Profile ExtensionDefaults
 AWS::CloudExtensions::ProfileEntry Interfaces Settings
 AWS::CloudFormation::StackSet CallAs OperationPreferences StackInstancesGroup TemplateURL
@@ -120,14 +120,12 @@ AWS::DevOpsAgent::Service ServiceDetails
 AWS::DeviceFarm::TestGridProject VpcConfig
 AWS::DocDB::DBInstance CertificateRotationRestart
 AWS::DocDBElastic::Cluster AdminUserPassword
-AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes GlobalTableSourceArn WriteProvisionedThroughputSettings
+AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes WriteProvisionedThroughputSettings
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
-AWS::EC2::ClientVpnEndpoint DevicePostureOptions
 AWS::EC2::Instance AdditionalInfo BlockDeviceMappings PropagateTagsToVolumeOnCreation
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
-AWS::EC2::Subnet EnableLniAtDeviceIndex
 AWS::EC2::TransitGateway EncryptionSupport
 AWS::EC2::TransitGatewayPeeringAttachment Options
 AWS::EC2::TransitGatewayVpcAttachment AddSubnetIds RemoveSubnetIds
@@ -135,7 +133,7 @@ AWS::EC2::VPCEncryptionControl ApiGatewayV2ExclusionInput EgressOnlyInternetGate
 AWS::EC2::VPCEndpointService ContributorInsightsEnabled
 AWS::EC2::VPCPeeringConnection AssumeRoleRegion PeerRoleArn
 AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions
-AWS::EC2::Volume MultiAvailabilityZoneConfiguration OutpostArn
+AWS::EC2::Volume MultiAvailabilityZoneConfiguration
 AWS::ECS::Cluster ServiceConnectDefaults
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
@@ -166,7 +164,6 @@ AWS::GameLift::ContainerFleet DeploymentConfiguration GameServerContainerGroupDe
 AWS::GameLift::ContainerGroupDefinition SourceVersionNumber
 AWS::GameLift::Fleet ApplyCapacity
 AWS::GlobalAccelerator::CrossAccountAttachment Resources
-AWS::Glue::Catalog CatalogProperties OverwriteChildResourcePermissionsWithDefault
 AWS::Glue::CustomEntityType Tags
 AWS::Glue::Table OpenTableFormatInput
 AWS::GuardDuty::IPSet Activate
@@ -297,7 +294,6 @@ AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ReplaceProvisioningArt
 AWS::ServiceCatalog::LaunchNotificationConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchRoleConstraint AcceptLanguage
 AWS::ServiceCatalog::LaunchTemplateConstraint AcceptLanguage
-AWS::ServiceCatalog::PortfolioShare AcceptLanguage
 AWS::ServiceCatalog::ResourceUpdateConstraint AcceptLanguage
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::ServiceCatalog::StackSetConstraint AcceptLanguage

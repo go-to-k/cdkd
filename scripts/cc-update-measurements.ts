@@ -28,6 +28,8 @@
  *                           update handler (every change replaces), so nothing
  *                           to probe.
  *   - not-measured        — recorded but not yet probed.
+ *   - excluded            — outside the measurement scope. The note names
+ *                           the unavailable prerequisite. No probe is pending.
  */
 export type CcUpdateFix =
   | 'cc-read-back-empty-keys'
@@ -53,7 +55,7 @@ export interface CcUpdateMeasurement {
   readonly type: string;
   /** The property changed and the API that served it. */
   readonly probe: string;
-  readonly result: 'clean' | 'refuses' | 'no-mutable-property' | 'not-measured';
+  readonly result: 'clean' | 'refuses' | 'no-mutable-property' | 'not-measured' | 'excluded';
   readonly fix?: CcUpdateFix;
   /** Why a `refuses` row needs no helper. */
   readonly exemption?: string;
@@ -68,11 +70,6 @@ export interface CcUpdateMeasurement {
   readonly issue: number;
   /** YYYY-MM-DD, empty when no measurement was possible. */
   readonly measured: string;
-  /**
-   * What the probe lacks, recorded only on unmeasured rows: a separate subscription, or a type
-   * us-east-1 does not offer yet (measure it once it does).
-   */
-  readonly requiresSubscription?: 'Oracle Database@AWS' | 'not offered in us-east-1';
   readonly note?: string;
 }
 
@@ -334,6 +331,22 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 8310,
     measured: '2026-12-15',
+  },
+  {
+    type: 'AWS::AppSync::DomainName',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 7213,
+    measured: '',
+    note: 'AppSync requires a publicly trusted certificate. The test environment has no domain approved for issuance.',
+  },
+  {
+    type: 'AWS::AppSync::DomainNameApiAssociation',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 7213,
+    measured: '',
+    note: 'The association requires an AppSync domain with a publicly trusted certificate.',
   },
   {
     type: 'AWS::AppSync::FunctionConfiguration',
@@ -606,10 +619,10 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   {
     type: 'AWS::CertificateManager::Certificate',
     probe: 'CertificateTransparencyLoggingPreference (UpdateCertificateOptions)',
-    result: 'not-measured',
+    result: 'excluded',
     issue: 8310,
     measured: '',
-    note: 'ACM rejected the probe because the disposable certificate was not issued. A valid measurement needs a domain approved for validation. This row remains in the unmeasured baseline.',
+    note: 'ACM rejected the update on a pending certificate. Issuing a test certificate requires a domain approved for validation.',
   },
   {
     type: 'AWS::Chatbot::SlackChannelConfiguration',
@@ -1016,6 +1029,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'no-mutable-property',
     issue: 7213,
     measured: '2026-11-29',
+  },
+  {
+    type: 'AWS::EC2::ClientVpnEndpoint',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 7213,
+    measured: '',
+    note: 'KMS denied endpoint creation for the test principal, including from the AWS CLI. Changing account permissions is outside this test.',
   },
   {
     type: 'AWS::EC2::ClientVpnRoute',
@@ -1471,6 +1492,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-29',
   },
   {
+    type: 'AWS::Glue::Catalog',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 7213,
+    measured: '',
+    note: 'Glue rejected the native catalog from the L2 construct. The test environment has no Lake Formation and Redshift setup for a federated catalog.',
+  },
+  {
     type: 'AWS::Glue::Connection',
     probe: 'ConnectionInput.Description (UpdateConnection)',
     result: 'clean',
@@ -1908,8 +1937,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   {
     type: 'AWS::ODB::AutonomousDatabaseBackup',
     probe: 'RetentionPeriodInDays (UpdateAutonomousDatabaseBackup)',
-    result: 'not-measured',
-    requiresSubscription: 'Oracle Database@AWS',
+    result: 'excluded',
     issue: 8286,
     measured: '',
     note: 'Creating the source database requires an Oracle Database@AWS subscription.',
@@ -2211,12 +2239,11 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   {
     type: 'AWS::SSO::TrustedTokenIssuer',
     probe: 'Name (UpdateTrustedTokenIssuer)',
-    result: 'not-measured',
-    requiresSubscription: 'not offered in us-east-1',
+    result: 'excluded',
     issue: 8318,
     measured: '',
     note:
-      'us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one).',
+      'The type is unavailable in the test region, us-east-1. It also requires an IAM Identity Center account instance.',
   },
   {
     type: 'AWS::Scheduler::ScheduleGroup',
@@ -2302,6 +2329,14 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'no-mutable-property',
     issue: 7213,
     measured: '2026-11-29',
+  },
+  {
+    type: 'AWS::ServiceCatalog::PortfolioShare',
+    probe: 'none: prerequisite unavailable',
+    result: 'excluded',
+    issue: 7213,
+    measured: '',
+    note: 'Sharing the portfolio requires a recipient in a second account.',
   },
   {
     type: 'AWS::ServiceCatalog::ResourceUpdateConstraint',
@@ -2496,18 +2531,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
  * reviewer refuses it: a type a newer `aws-cdk-lib` adds to the population is
  * measured before the bump merges.
  */
-export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [
-  // #7213: CreateDomainName refuses a certificate imported into ACM (self-signed and private-CA both); needs a publicly trusted one.
-  'AWS::AppSync::DomainName',
-  // #7213: needs an AppSync::DomainName (above).
-  'AWS::AppSync::DomainNameApiAssociation',
-  // #7213: create refused for this account's principal (KMS AccessDeniedException), from the CLI too.
-  'AWS::EC2::ClientVpnEndpoint',
-  // #7213: the L2 default shape is refused ("Create glue native catalog is not supported"); a federated catalog needs Lake Formation / Redshift setup.
-  'AWS::Glue::Catalog',
-  // #7213: needs a second AWS account.
-  'AWS::ServiceCatalog::PortfolioShare',
-];
+export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [];
 
 /** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
-export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 5;
+export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 0;

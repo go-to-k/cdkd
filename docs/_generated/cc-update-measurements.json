@@ -1,10 +1,11 @@
 {
   "summary": {
-    "types": 331,
+    "types": 336,
     "clean": 259,
     "refuses": 26,
     "no-mutable-property": 43,
-    "not-measured": 3
+    "not-measured": 0,
+    "excluded": 8
   },
   "rows": [
     {
@@ -263,6 +264,22 @@
       "result": "clean",
       "issue": 8310,
       "measured": "2026-12-15"
+    },
+    {
+      "type": "AWS::AppSync::DomainName",
+      "probe": "none: prerequisite unavailable",
+      "result": "excluded",
+      "issue": 7213,
+      "measured": "",
+      "note": "AppSync requires a publicly trusted certificate. The test environment has no domain approved for issuance."
+    },
+    {
+      "type": "AWS::AppSync::DomainNameApiAssociation",
+      "probe": "none: prerequisite unavailable",
+      "result": "excluded",
+      "issue": 7213,
+      "measured": "",
+      "note": "The association requires an AppSync domain with a publicly trusted certificate."
     },
     {
       "type": "AWS::AppSync::FunctionConfiguration",
@@ -533,10 +550,10 @@
     {
       "type": "AWS::CertificateManager::Certificate",
       "probe": "CertificateTransparencyLoggingPreference (UpdateCertificateOptions)",
-      "result": "not-measured",
+      "result": "excluded",
       "issue": 8310,
       "measured": "",
-      "note": "ACM rejected the probe because the disposable certificate was not issued. A valid measurement needs a domain approved for validation. This row remains in the unmeasured baseline."
+      "note": "ACM rejected the update on a pending certificate. Issuing a test certificate requires a domain approved for validation."
     },
     {
       "type": "AWS::Chatbot::SlackChannelConfiguration",
@@ -943,6 +960,14 @@
       "result": "no-mutable-property",
       "issue": 7213,
       "measured": "2026-11-29"
+    },
+    {
+      "type": "AWS::EC2::ClientVpnEndpoint",
+      "probe": "none: prerequisite unavailable",
+      "result": "excluded",
+      "issue": 7213,
+      "measured": "",
+      "note": "KMS denied endpoint creation for the test principal, including from the AWS CLI. Changing account permissions is outside this test."
     },
     {
       "type": "AWS::EC2::ClientVpnRoute",
@@ -1398,6 +1423,14 @@
       "measured": "2026-11-29"
     },
     {
+      "type": "AWS::Glue::Catalog",
+      "probe": "none: prerequisite unavailable",
+      "result": "excluded",
+      "issue": 7213,
+      "measured": "",
+      "note": "Glue rejected the native catalog from the L2 construct. The test environment has no Lake Formation and Redshift setup for a federated catalog."
+    },
+    {
       "type": "AWS::Glue::Connection",
       "probe": "ConnectionInput.Description (UpdateConnection)",
       "result": "clean",
@@ -1835,8 +1868,7 @@
     {
       "type": "AWS::ODB::AutonomousDatabaseBackup",
       "probe": "RetentionPeriodInDays (UpdateAutonomousDatabaseBackup)",
-      "result": "not-measured",
-      "requiresSubscription": "Oracle Database@AWS",
+      "result": "excluded",
       "issue": 8286,
       "measured": "",
       "note": "Creating the source database requires an Oracle Database@AWS subscription."
@@ -2138,11 +2170,10 @@
     {
       "type": "AWS::SSO::TrustedTokenIssuer",
       "probe": "Name (UpdateTrustedTokenIssuer)",
-      "result": "not-measured",
-      "requiresSubscription": "not offered in us-east-1",
+      "result": "excluded",
       "issue": 8318,
       "measured": "",
-      "note": "us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one)."
+      "note": "The type is unavailable in the test region, us-east-1. It also requires an IAM Identity Center account instance."
     },
     {
       "type": "AWS::Scheduler::ScheduleGroup",
@@ -2228,6 +2259,14 @@
       "result": "no-mutable-property",
       "issue": 7213,
       "measured": "2026-11-29"
+    },
+    {
+      "type": "AWS::ServiceCatalog::PortfolioShare",
+      "probe": "none: prerequisite unavailable",
+      "result": "excluded",
+      "issue": 7213,
+      "measured": "",
+      "note": "Sharing the portfolio requires a recipient in a second account."
     },
     {
       "type": "AWS::ServiceCatalog::ResourceUpdateConstraint",
@@ -2755,13 +2794,7 @@
       "AWS::WorkspacesInstances::Volume",
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
-    "notYetMeasured": [
-      "AWS::AppSync::DomainName",
-      "AWS::AppSync::DomainNameApiAssociation",
-      "AWS::EC2::ClientVpnEndpoint",
-      "AWS::Glue::Catalog",
-      "AWS::ServiceCatalog::PortfolioShare"
-    ],
-    "unmeasuredBaseline": 1183
+    "notYetMeasured": [],
+    "unmeasuredBaseline": 1182
   }
 }

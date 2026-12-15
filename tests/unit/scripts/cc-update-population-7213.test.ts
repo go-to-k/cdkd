@@ -197,26 +197,47 @@ describe('findPopulationProblems (go-to-k/cdkd#7213, #8241)', () => {
     expect(findPopulationProblems(base)).toEqual([]);
   });
 
-  it('excludes only the named subscription probe without counting it as measured', () => {
-    const type = 'AWS::ODB::AutonomousDatabaseBackup';
-    const blocked = { ...row(type), result: 'not-measured' as const, measured: '', requiresSubscription: 'Oracle Database@AWS' as const };
+  it.each([
+    'AWS::AppSync::DomainName',
+    'AWS::AppSync::DomainNameApiAssociation',
+    'AWS::CertificateManager::Certificate',
+    'AWS::EC2::ClientVpnEndpoint',
+    'AWS::Glue::Catalog',
+    'AWS::ServiceCatalog::PortfolioShare',
+    'AWS::ODB::AutonomousDatabaseBackup',
+    'AWS::SSO::TrustedTokenIssuer',
+  ])('keeps %s separate from measurements and the backlog', (type) => {
+    const blocked = { ...row(type), result: 'excluded' as const, measured: '', note: 'Missing prerequisite' };
     const input = { ...base, population: [...population, type], rows: [...rows, blocked] };
     expect(findPopulationProblems(input)).toEqual([]);
-    expect(buildReport([blocked], [type]).population.measured).toBe(0);
+    const report = buildReport([blocked], [type]);
+    expect(report.population.measured).toBe(0);
+    expect(report.summary.excluded).toBe(1);
+    for (const result of ['clean', 'refuses'] as const) {
+      const undated = { ...blocked, result };
+      expect(findPopulationProblems({ ...input, rows: [...rows, undated] })).toContainEqual(
+        expect.stringContaining('requires a measurement date')
+      );
+      expect(buildReport([undated], [type]).population.measured).toBe(0);
+    }
+    expect(report.summary['not-measured']).toBe(0);
+    expect(report.population.notYetMeasured).toEqual([]);
+    expect(report.population.unmeasuredBaseline).toBe(0);
     expect(reconcileUnmeasuredBaseline({ ...input, baseline: [type] }).stale).toEqual([type]);
     expect(findPopulationProblems({ ...input, population: [...input.population, 'AWS::New::Type'] })).toEqual([
       expect.stringContaining('AWS::New::Type: routed through Cloud Control, but not measured'),
     ]);
     for (const changed of [
       { rows: [...rows, { ...blocked, measured: '2026-12-01' }] },
-      { rows: [...rows, { ...blocked, result: 'clean' as const }] },
+      { rows: [...rows, { ...blocked, note: ' ' }] },
+      { rows: [...rows, { ...blocked, exemption: 'No probe' }] },
       { rows: [...rows, { ...blocked, type: T1 }] },
       { population },
       { schemaNoMutable: [...DERIVED, type] },
       { frozen: [type], ceiling: 1 },
     ]) {
       expect(findPopulationProblems({ ...input, ...changed })).toContainEqual(
-        expect.stringContaining('invalid or stale subscription exclusion')
+        expect.stringContaining('invalid or stale measurement exclusion')
       );
     }
   });
