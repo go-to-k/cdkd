@@ -2,12 +2,14 @@ import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
@@ -62,6 +64,10 @@ exports.handler = async (event) => {
  * - A NestedStack holding a second table + function.
  * - An Aurora cluster and a PostgreSQL instance with custom parameter groups
  *   whose rds.force_ssl values change in place under CDKD_TEST_UPDATE=true.
+ * - A secret attached to the cluster, then to the instance under
+ *   CDKD_TEST_UPDATE=true: the attachment writes the target's connection
+ *   information into the secret (go-to-k/cdkd#8349); then renamed, then
+ *   removed, under CDKD_TEST_SECRET_ATTACHMENT.
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -75,6 +81,9 @@ exports.handler = async (event) => {
  * covers: AWS::RDS::DBParameterGroup
  * covers: AWS::RDS::DBCluster
  * covers: AWS::RDS::DBInstance
+ * covers: AWS::SecretsManager::Secret
+ * covers: AWS::SecretsManager::SecretTargetAttachment
+ * covers: AWS::DocDB::DBCluster
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -188,6 +197,47 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
       masterUsername: 'cdkd',
       masterUserPassword: dbPassword.valueAsString,
     });
+    // go-to-k/cdkd#8349: the attachment adds the target's engine, host, port
+    // and identifier to this secret; the update moves it to the instance.
+    const dbSecret = new secretsmanager.CfnSecret(this, 'DbSecret', {
+      secretString: cdk.Fn.join('', [
+        '{"username":"cdkd","password":"',
+        dbPassword.valueAsString,
+        '"}',
+      ]),
+    });
+    // CDKD_TEST_SECRET_ATTACHMENT=renamed gives the attachment a new logical
+    // id (created before the old one is deleted, both on one secret);
+    // =removed drops it, which removes its keys from the secret.
+    const attachmentMode = process.env.CDKD_TEST_SECRET_ATTACHMENT;
+    if (attachmentMode !== 'removed') {
+      const attachmentId = attachmentMode === 'renamed' ? 'DbSecretAttachmentRenamed' : 'DbSecretAttachment';
+      new secretsmanager.CfnSecretTargetAttachment(this, attachmentId, {
+        secretId: dbSecret.ref,
+        targetId: update ? instance.ref : cluster.ref,
+        targetType: update ? 'AWS::RDS::DBInstance' : 'AWS::RDS::DBCluster',
+      });
+    }
+    dbSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // A DocumentDB cluster's attachment writes `engine: mongo` (#8349).
+    const docSecret = new secretsmanager.CfnSecret(this, 'DocDbSecret', {
+      secretString: cdk.Fn.join('', [
+        '{"username":"cdkd","password":"',
+        dbPassword.valueAsString,
+        '"}',
+      ]),
+    });
+    const docCluster = new docdb.CfnDBCluster(this, 'DocDbCluster', {
+      masterUsername: 'cdkd',
+      masterUserPassword: dbPassword.valueAsString,
+    });
+    new secretsmanager.CfnSecretTargetAttachment(this, 'DocDbSecretAttachment', {
+      secretId: docSecret.ref,
+      targetId: docCluster.ref,
+      targetType: 'AWS::DocDB::DBCluster',
+    });
+    docSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    docCluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -199,6 +249,9 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'InstanceParameterGroupName', { value: instanceGroup.ref });
     new cdk.CfnOutput(this, 'DbClusterIdentifier', { value: cluster.ref });
     new cdk.CfnOutput(this, 'DbInstanceIdentifier', { value: instance.ref });
+    new cdk.CfnOutput(this, 'DbSecretArn', { value: dbSecret.ref });
+    new cdk.CfnOutput(this, 'DocDbSecretArn', { value: docSecret.ref });
+    new cdk.CfnOutput(this, 'DocDbClusterIdentifier', { value: docCluster.ref });
   }
 }
 

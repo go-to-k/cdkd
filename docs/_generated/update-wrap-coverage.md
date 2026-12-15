@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **105**
-- Wrapped: **97**
+- Provider classes with `update()`: **106**
+- Wrapped: **98**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -120,6 +120,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `S3VectorsProvider` | `s3-vectors-provider.ts` | wrapped |
 | `SchedulerScheduleProvider` | `scheduler-schedule-provider.ts` | wrapped |
 | `SecretsManagerSecretProvider` | `secretsmanager-secret-provider.ts` | wrapped |
+| `EmulatorSecretTargetAttachmentProvider` | `secretsmanager-secret-target-attachment-provider.ts` | wrapped |
 | `ServiceDiscoveryProvider` | `servicediscovery-provider.ts` | wrapped |
 | `SNSSubscriptionProvider` | `sns-subscription-provider.ts` | wrapped |
 | `SNSTopicPolicyProvider` | `sns-topic-policy-provider.ts` | wrapped |

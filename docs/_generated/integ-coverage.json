@@ -1698,7 +1698,8 @@
         "docdb-neptune",
         "docdb-restore",
         "getatt-rds-docdb-attributes",
-        "lambda-esm-documentdb"
+        "lambda-esm-documentdb",
+        "local-aws-emulator"
       ],
       "signals": {
         "docdb-fix-forward-orphan": [
@@ -1720,6 +1721,10 @@
           "literal"
         ],
         "lambda-esm-documentdb": [
+          "l1",
+          "literal"
+        ],
+        "local-aws-emulator": [
           "l1",
           "literal"
         ]
@@ -13733,6 +13738,7 @@
         "import-secret-observed",
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
+        "local-aws-emulator",
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
@@ -13824,6 +13830,10 @@
         ],
         "lambda-esm-self-managed-kafka": [
           "l2",
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-invoke-from-state": [
@@ -14294,6 +14304,7 @@
     "AWS::Scheduler::ScheduleGroup",
     "AWS::SecretsManager::ResourcePolicy",
     "AWS::SecretsManager::RotationSchedule",
+    "AWS::SecretsManager::SecretTargetAttachment",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
