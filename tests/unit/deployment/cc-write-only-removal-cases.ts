@@ -206,7 +206,7 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
       InstanceType: 't3.micro'
     },
     cause: 'removing BlockDeviceMappings requires replacing the instance and its root volume',
-    next: 'keep BlockDeviceMappings explicit or preview replacement with cdkd diff --replace-resource R for a top-level instance'
+    next: 'keep BlockDeviceMappings explicit or preview replacement using the diff command with --replace-resource R for a top-level instance'
   },
   {
     type: 'AWS::EC2::VPCEndpointService',
