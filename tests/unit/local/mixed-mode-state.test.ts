@@ -528,12 +528,9 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     // --from-state, emulator copy in CloudFormation: the generated name is unknown.
     loaderAnswers({ emulator: 'miss', real: 'hit' });
     cfn.emulator = cfnRecord('EmuCfn');
-    emuCfn.holds = true;
     const a = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
     await a.load(nested, 'us-east-1');
     expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBeUndefined();
-    // The probe asked the emulator for the top-level stack.
-    expect(emuCfn.asked).toEqual([{ stack: 'App', endpoint: EMULATOR_URL }]);
     // --from-cfn-stack (bare), emulator copy in cdkd's state: cdkd's record name.
     loaderAnswers({ emulator: 'hit', real: 'hit' });
     cfn.emulator = undefined;
@@ -545,27 +542,37 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     expect(withDeployedStackName({}, { fromCfnStack: 'Other' }, nested).stackName).toBeUndefined();
   });
 
-  it("no emulator copy anywhere keeps the flag's nested naming (cdkd's record name under --from-state)", async () => {
+  it("a nested child with no emulator copy keeps the flag's naming, whether or not its parent has one", async () => {
     SECRET_REAL();
     const nested = 'App~Ecs';
+    // The child's own read: no cdkd copy, no CloudFormation copy (cfn.emulator
+    // stands for the child's CloudFormation read), only the real cdkd record.
     loaderAnswers({ emulator: 'miss', real: 'hit' });
-    emuCfn.holds = false;
-    const p = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
-    await p.load(nested, 'us-east-1');
-    expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
-    // An undecidable probe (not "does not exist") also leaves the flag to decide.
-    emuCfn.holds = 'denied';
-    const q = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
+    for (const parentInEmulatorCfn of [true, false]) {
+      emuCfn.holds = parentInEmulatorCfn;
+      const p = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
+      await p.load(nested, 'us-east-1');
+      expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
+    }
+    // Decided from the record served, never by asking CloudFormation itself,
+    // so no region (a differing --stack-region included) can point it wrong.
+    const q = createLocalStateProvider({ ...OPTIONS, stackRegion: 'eu-west-2' } as never, nested, 'us-east-1')!;
     await q.load(nested, 'us-east-1');
-    expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
+    expect(emuCfn.asked).toEqual([]);
   });
 
-  it('a top-level miss asks no CloudFormation probe (only a nested name depends on the source)', async () => {
-    SECRET_REAL();
-    loaderAnswers({ emulator: 'miss', real: 'hit' });
-    const p = createLocalStateProvider(OPTIONS as never, 'TopOnly', 'us-east-1')!;
-    await p.load('TopOnly', 'us-east-1');
-    expect(emuCfn.asked).toEqual([]);
+  it('--aws-emulator alone: a nested child served from the emulator CloudFormation is unresolved, a missing one keeps the name', async () => {
+    setActiveWorkloadAwsWiring({ mode: 'emulator', dispose: () => {} } as never);
+    setAwsEndpointOverrideSource(() => OVERRIDE);
+    loaderAnswers({ emulator: 'miss', real: 'miss' });
+    cfn.real = cfnRecord('EmuCfn'); // without mixed mode the CloudFormation provider is the unlabelled one
+    const a = createLocalStateProvider(OPTIONS as never, 'App~One', 'us-east-1')!;
+    await a.load('App~One', 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~One').stackName).toBeUndefined();
+    cfn.real = undefined;
+    const b = createLocalStateProvider(OPTIONS as never, 'App~Two', 'us-east-1')!;
+    await b.load('App~Two', 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Two').stackName).toBe('App~Two');
   });
 
   it('a merged record names the logical IDs read from the real copy (realSideLogicalIds), excepted services only', async () => {
@@ -584,14 +591,16 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     mixed({ Parameters: { AWS_ENDPOINT_URL_IAM: 'real-aws', AWS_ENDPOINT_URL_LAMBDA: 'real-aws' } }, ['IAM', 'LAMBDA']);
     const excepting = createLocalStateProvider(OPTIONS as never, 'S16', 'us-east-1')!;
     const rec = await excepting.load('S16', 'us-east-1');
-    expect([...(rec?.realSideLogicalIds ?? [])].sort()).toEqual(['Fn', 'Role']);
+    expect(rec?.realSideLogicalIds).toBeDefined();
+    expect([...rec!.realSideLogicalIds!].sort()).toEqual(['Fn', 'Role']);
     expect(rec?.resources['Role']?.physicalId).toBe('real-role');
     expect(rec?.resources['Table']?.physicalId).toBe('Emu-Table');
     // A workload excepting nothing: every row is the emulator's, none listed.
     mixed({ FnA: { AWS_ENDPOINT_URL_IAM: 'real-aws' } }, ['IAM']);
     const none = createLocalStateProvider(OPTIONS as never, 'S17', 'us-east-1', { workload: UNNAMED_WORKLOAD })!;
     const emuOnly = await none.load('S17', 'us-east-1');
-    expect(emuOnly?.realSideLogicalIds ?? []).toEqual([]);
+    // Defined and empty: `undefined` would read as unknown provenance.
+    expect(emuOnly?.realSideLogicalIds).toEqual([]);
     expect(emuOnly?.resources['Role']?.physicalId).toBe('emulator-role');
   });
 

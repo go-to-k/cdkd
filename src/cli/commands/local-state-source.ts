@@ -33,7 +33,11 @@ import {
   resolveCfnStackName,
   withSideAwareStateProvider,
 } from 'cdk-local';
-import { createSideFromStateProvider, emulatorCopySource } from '../../local/mixed-mode-state.js';
+import {
+  createSideFromStateProvider,
+  emulatorCopySource,
+  settleEmulatorCopySource,
+} from '../../local/mixed-mode-state.js';
 import {
   S3LocalStateProvider,
   type S3LocalStateProviderOptions,
@@ -252,13 +256,23 @@ export function createLocalStateProvider(
   // closed-shape (so unknown property accesses are TS errors, not
   // `unknown` reads). The cast is semantically safe — cdkd's interface
   // has every base field cdk-local reads.
-  return createLocalStateProviderBase(
+  const provider = createLocalStateProviderBase(
     options as unknown as LocalStateSourceOptionsBase,
     cdkdStackName,
     synthRegion,
     cdkdExtraStateProviders,
     behavior
   );
+  if (!provider) return provider;
+  // The record the command receives settles where the emulator copy came
+  // from when cdkd's state missed it (`withDeployedStackName` reads it).
+  const load = provider.load.bind(provider);
+  provider.load = async (stackName, region) => {
+    const record = await load(stackName, region);
+    settleEmulatorCopySource(stackName, record);
+    return record;
+  };
+  return provider;
 }
 
 /**
