@@ -882,8 +882,7 @@ export async function replayFailedOperationsUnbound(
               unsettledItemsOf(prev)
             );
           }
-          // go-to-k/cdkd#4225, the `revert` arm's twin: its previous side is
-          // the failed attempt's bag.
+          // #4225: compare policies against the failed attempt's bag.
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(
               op.logicalId,
