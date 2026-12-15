@@ -32,7 +32,7 @@
  * alternative sibling (`Body` / `BodyS3Location`, see
  * `cc-write-only-alternatives.ts`) the same update declares with a new value,
  * which carries the whole new definition to the handler. A bare removal
- * still is.
+ * uses its own verdict.
  *
  * Which properties are write-only comes from cdkd's committed registry
  * snapshot (`write-only-snapshot.generated.ts`), the plan having no
@@ -79,7 +79,7 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly onlyWhileDeclared?: readonly string[];
     }
   | {
-      /** CloudFormation applies the removal and cdkd cannot: refused with this cause. */
+      /** The removal cannot be applied or recorded safely: refused with this cause. */
       readonly verdict: 'refuse';
       readonly measuredOn: string;
       readonly evidence: string;
@@ -110,15 +110,192 @@ const MEASURED_IN_8040 = {
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
 /**
+ * In-place removals measured in #8310. Both arms kept the REST API
+ * routes and applied the accompanying description change. The HTTP API
+ * import options were measured only with Body still present.
+ */
+const MEASURED_IN_8310 = {
+  verdict: 'no-op-cfn-parity',
+  measuredOn: '2026-12-15',
+  evidence: '#8310',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+// A bare removal kept the routes in both CloudFormation and Cloud Control.
+// Dropping their definition from the record could lose dependencies on a
+// VPC link or another integration target still in use. An actual switch
+// to BodyS3Location is handled by the supersession check before this row.
+const KEEP_IMPORTED_ROUTES = {
+  verdict: 'refuse',
+  measuredOn: '2026-12-15',
+  evidence: '#8310',
+  cause:
+    'API Gateway keeps the imported routes and cdkd could lose the dependencies of their integrations',
+  nextStep: 'keep Body declared or switch to a new definition with BodyS3Location',
+} as const satisfies CcWriteOnlyRemovalMeasurement;
+
+/**
  * The measured rows, by resource type then top-level property. A row moves
  * its property out of the refused baseline.
  *
- * cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081)
+ * cfn-verdict: cc-write-only-removal-rows (CloudFormation A/Bs in #8081, #8040, #8047 and #8310)
  */
 export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
+  [
+    'AWS::SSM::Parameter',
+    {
+      Policies: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'AWS keeps the policies when the key is omitted, so an expiration can still delete the parameter after cdkd loses the record of it',
+        nextStep: 'keep Policies declared and explicitly configure the policies you want',
+      },
+      AllowedPattern: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation keeps AllowedPattern and writes a new parameter version, while a Cloud Control update can skip the write entirely',
+        nextStep: 'keep AllowedPattern declared with the intended value',
+      },
+      Description: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation keeps Description and writes a new parameter version, while a Cloud Control update can skip the write entirely',
+        nextStep: 'keep Description declared with the intended value',
+      },
+      Tier: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation keeps Tier and writes a new parameter version, while a Cloud Control update can skip the write entirely',
+        nextStep: 'keep Tier declared with the intended value',
+      },
+    },
+  ],
+  [
+    'AWS::ApiGateway::RestApi',
+    {
+      Body: KEEP_IMPORTED_ROUTES,
+      FailOnWarnings: MEASURED_IN_8310,
+      Mode: MEASURED_IN_8310,
+      Parameters: MEASURED_IN_8310,
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Api',
+    {
+      Body: KEEP_IMPORTED_ROUTES,
+      // Both arms applied a description edit, but GetApi omitted the flag.
+      DisableSchemaValidation: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'API Gateway does not report the validation setting, so cdkd cannot verify that omitting it restores validation',
+        nextStep: 'keep DisableSchemaValidation declared with the intended value',
+      },
+      BasePath: {
+        verdict: 'no-op-cfn-parity',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        onlyWhileDeclared: ['Body'],
+      },
+      FailOnWarnings: {
+        verdict: 'no-op-cfn-parity',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        onlyWhileDeclared: ['Body'],
+      },
+    },
+  ],
+  [
+    'AWS::EC2::SecurityGroup',
+    {
+      SecurityGroupIngress: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation removes the declared ingress rules, while Cloud Control can leave them active',
+        nextStep: 'keep SecurityGroupIngress declared and explicitly set the list of allowed rules',
+      },
+    },
+  ],
+  [
+    'AWS::S3::Bucket',
+    {
+      LifecycleConfiguration: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation removes the lifecycle configuration, while Cloud Control can leave the rules active',
+        nextStep:
+          'keep LifecycleConfiguration declared and disable rules that should no longer run',
+      },
+    },
+  ],
+  [
+    'AWS::Cognito::UserPool',
+    {
+      // cfn-verdict: cc-write-only-removal-rows (#8310, optional MFA with only software tokens)
+      EnabledMfas: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-15',
+        evidence: '#8310',
+        cause:
+          'CloudFormation rejects the removal when MFA still requires an enabled method, while Cloud Control can leave the old methods enabled',
+        nextStep: 'keep EnabledMfas declared with the methods that the pool should support',
+      },
+    },
+  ],
+  [
+    'AWS::Backup::BackupVault',
+    {
+      LockConfiguration: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-11',
+        evidence: '#8081',
+        cause:
+          'CloudFormation removes a governance lock, while Cloud Control leaves the lock in place',
+        nextStep: 'keep LockConfiguration declared with the intended retention settings',
+      },
+    },
+  ],
+  [
+    'AWS::SES::ReceiptRule',
+    {
+      After: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-11',
+        evidence: '#8040',
+        cause:
+          'CloudFormation moves the rule to the head of the rule set, while Cloud Control keeps its position',
+        nextStep: 'keep After declared with the name of the preceding rule',
+      },
+    },
+  ],
+  [
+    'AWS::CloudFront::KeyValueStore',
+    {
+      ImportSource: {
+        verdict: 'refuse',
+        measuredOn: '2026-12-11',
+        evidence: '#8047',
+        cause:
+          'CloudFormation requires a replacement and cannot reuse the store name, while Cloud Control keeps the existing store',
+        nextStep: 'keep ImportSource declared, or use a new Name for a replacement store',
+      },
+    },
+  ],
   [
     'AWS::DMS::Endpoint',
     // Both arms end with the endpoint reading its credentials from the

@@ -691,6 +691,7 @@
         "appconfig",
         "backup",
         "cache-streaming",
+        "cc-api-fallback",
         "cc-final-snapshot-handlers",
         "cc-required-name-generation",
         "cc-to-sdk-reroute-cloudfront-distribution",
@@ -1487,6 +1488,7 @@
     {
       "flag": "--pin-cc-api",
       "integs": [
+        "cc-api-fallback",
         "cc-to-sdk-reroute",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
@@ -1540,6 +1542,7 @@
       "integs": [
         "alb",
         "app-autoscaling-recreate",
+        "cc-api-fallback",
         "cc-final-snapshot-handlers",
         "cc-required-name-generation",
         "cc-to-sdk-reroute",
