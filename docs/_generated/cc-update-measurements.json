@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 239,
-    "clean": 170,
+    "types": 241,
+    "clean": 171,
     "refuses": 26,
     "no-mutable-property": 42,
-    "not-measured": 1
+    "not-measured": 2
   },
   "rows": [
     {
@@ -1348,6 +1348,13 @@
       "note": "read-back AdvancedOptions.override_main_response_version \"false\" and AIMLOptions defaults"
     },
     {
+      "type": "AWS::RAM::Permission",
+      "probe": "Status (UpdatePermission)",
+      "result": "clean",
+      "issue": 8318,
+      "measured": "2026-12-15"
+    },
+    {
       "type": "AWS::RDS::DBClusterParameterGroup",
       "probe": "Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup)",
       "result": "clean",
@@ -1533,6 +1540,15 @@
       "result": "clean",
       "issue": 6676,
       "measured": "2026-11-20"
+    },
+    {
+      "type": "AWS::SSO::TrustedTokenIssuer",
+      "probe": "Name (UpdateTrustedTokenIssuer)",
+      "result": "not-measured",
+      "requiresSubscription": "IAM Identity Center",
+      "issue": 8318,
+      "measured": "",
+      "note": "An issuer is created inside an IAM Identity Center instance, which the probe account does not have; us-east-1 does not offer the type yet."
     },
     {
       "type": "AWS::Scheduler::ScheduleGroup",
@@ -1758,7 +1774,7 @@
   ],
   "population": {
     "types": 1860,
-    "measured": 238,
+    "measured": 239,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",

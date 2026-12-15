@@ -68,7 +68,7 @@ export interface CcUpdateMeasurement {
   /** YYYY-MM-DD, empty when no measurement was possible. */
   readonly measured: string;
   /** Separate subscription needed to run a probe, recorded only on unmeasured rows. */
-  readonly requiresSubscription?: 'Oracle Database@AWS';
+  readonly requiresSubscription?: 'Oracle Database@AWS' | 'IAM Identity Center';
   readonly note?: string;
 }
 
@@ -1417,6 +1417,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults',
   },
   {
+    type: 'AWS::RAM::Permission',
+    probe: 'Status (UpdatePermission)',
+    result: 'clean',
+    issue: 8318,
+    measured: '2026-12-15',
+  },
+  {
     type: 'AWS::RDS::DBClusterParameterGroup',
     probe: 'Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup)',
     result: 'clean',
@@ -1722,6 +1729,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'no-mutable-property',
     issue: 6676,
     measured: '2026-11-20',
+  },
+  {
+    type: 'AWS::SSO::TrustedTokenIssuer',
+    probe: 'Name (UpdateTrustedTokenIssuer)',
+    result: 'not-measured',
+    requiresSubscription: 'IAM Identity Center',
+    issue: 8318,
+    measured: '',
+    note: 'An issuer is created inside an IAM Identity Center instance, which the probe account does not have; us-east-1 does not offer the type yet.',
   },
   {
     type: 'AWS::StepFunctions::Activity',

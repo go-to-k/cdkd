@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1625**
-- Named on the readback path: **1473**
+- Handled properties classified: **1626**
+- Named on the readback path: **1474**
 - Declared unreadable by `getDriftUnknownPaths`: **128**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -153,7 +153,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::IAM::InstanceProfile` | `IAMInstanceProfileProvider` | InstanceProfileName, Path, Roles |  |
 | `AWS::IAM::ManagedPolicy` | `IAMManagedPolicyProvider` | Description, Groups, ManagedPolicyName, Path, PolicyDocument, Roles, Tags, Users |  |
 | `AWS::IAM::Policy` | `IAMPolicyProvider` | Groups, PolicyDocument, PolicyName, Roles, Users |  |
-| `AWS::IAM::Role` | `IAMRoleProvider` | AssumeRolePolicyDocument, Description, ManagedPolicyArns, MaxSessionDuration, Path, PermissionsBoundary, Policies, RoleName, Tags |  |
+| `AWS::IAM::Role` | `IAMRoleProvider` | AssumeRolePolicyDocument, Description, ManagedPolicyArns, MaxSessionDuration, MaxSigninSessionDuration, Path, PermissionsBoundary, Policies, RoleName, Tags |  |
 | `AWS::IAM::User` | `IAMUserGroupProvider` | Groups, LoginProfile, ManagedPolicyArns, Path, PermissionsBoundary, Policies, Tags, UserName |  |
 | `AWS::IAM::UserToGroupAddition` | `IAMUserGroupProvider` | GroupName, Users |  |
 | `AWS::Kinesis::Stream` | `KinesisStreamProvider` | DesiredShardLevelMetrics, MaxRecordSizeInKiB, Name, RecordDistributionStrategy, RetentionPeriodHours, ShardCount, StreamEncryption, StreamModeDetails, Tags |  |

@@ -344,11 +344,13 @@ export async function update(
       idOf: (response) => response.Role?.RoleId,
     });
 
-    // Update role properties (Description, MaxSessionDuration)
+    // Update role properties (Description, MaxSessionDuration, MaxSigninSessionDuration)
     const updateParams: {
       RoleName: string;
       Description?: string;
       MaxSessionDuration?: number;
+      MaxSigninSessionDuration?: number;
+      ResetMaxSigninSessionDuration?: boolean;
     } = {
       RoleName: physicalId,
     };
@@ -366,6 +368,16 @@ export async function update(
     const maxSessionDurationInput = properties['MaxSessionDuration'] as number | undefined;
     if (maxSessionDurationInput !== undefined) {
       updateParams.MaxSessionDuration = maxSessionDurationInput;
+    }
+    // Unlike MaxSessionDuration, CloudFormation RESETS a removed
+    // MaxSigninSessionDuration (A/B in go-to-k/cdkd#8318: 14400 -> 3600, the
+    // value GetRole reports for an unset role), so a removal sends the
+    // documented clear flag. The two members cannot share a request.
+    const maxSigninInput = properties['MaxSigninSessionDuration'] as number | undefined;
+    if (maxSigninInput !== undefined) {
+      updateParams.MaxSigninSessionDuration = maxSigninInput;
+    } else if (previousProperties['MaxSigninSessionDuration'] !== undefined) {
+      updateParams.ResetMaxSigninSessionDuration = true;
     }
 
     await this.iamClient.send(new UpdateRoleCommand(updateParams));

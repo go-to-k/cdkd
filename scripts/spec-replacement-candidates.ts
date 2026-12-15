@@ -82,7 +82,6 @@ export const SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA: ReadonlyMap<string, keyof typeo
   ['AWS::OpsWorks::UserProfile', 'no-registry-schema'],
   ['AWS::OpsWorks::Volume', 'no-registry-schema'],
   ['AWS::OpsWorksCM::Server', 'no-registry-schema'],
-  ['AWS::SSO::TrustedTokenIssuer', 'no-registry-schema'],
   ]);
 
 export interface SpecReplacementCandidate {

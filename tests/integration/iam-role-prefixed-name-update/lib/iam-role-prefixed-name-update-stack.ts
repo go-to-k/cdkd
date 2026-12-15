@@ -64,7 +64,7 @@ export class IamRolePrefixedNameUpdateStack extends cdk.Stack {
       );
     }
 
-    new iam.Role(this, 'Role', {
+    const role = new iam.Role(this, 'Role', {
       // User-supplied name that starts with the stack name on purpose.
       roleName: `${cdk.Stack.of(this).stackName}-role`,
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -78,6 +78,16 @@ export class IamRolePrefixedNameUpdateStack extends cdk.Stack {
             maxSessionDuration: cdk.Duration.hours(2),
           }),
     });
+    // go-to-k/cdkd#8318: MaxSigninSessionDuration through the SDK provider: 7200 on create,
+    // 14400 on the update, removed with the others (CloudFormation resets it, so cdkd sends
+    // ResetMaxSigninSessionDuration and IAM reports 3600). An override: aws-cdk-lib may not
+    // model the property yet.
+    if (!removal) {
+      (role.node.defaultChild as iam.CfnRole).addPropertyOverride(
+        'MaxSigninSessionDuration',
+        updating ? 14400 : 7200
+      );
+    }
 
     // No roleName: cdkd generates the name, which a Path change moves to the
     // next name generation.

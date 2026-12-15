@@ -1044,6 +1044,48 @@ describe('IAMRoleProvider', () => {
         expect(input.Description).toBe('kept-description');
         expect(input).not.toHaveProperty('MaxSessionDuration');
       });
+
+      // go-to-k/cdkd#8318: CloudFormation RESETS a removed
+      // MaxSigninSessionDuration (A/B: 14400 -> 3600, GetRole's unset value),
+      // unlike MaxSessionDuration above.
+      it('removal: MaxSigninSessionDuration sends the documented reset flag, not a value', async () => {
+        mockUpdateFlow();
+
+        await provider.update('L', 'my-role', 'AWS::IAM::Role', baseProps, {
+          ...baseProps,
+          MaxSigninSessionDuration: 14400,
+        });
+
+        const input = findUpdateInput() as Record<string, unknown>;
+        expect(input['ResetMaxSigninSessionDuration']).toBe(true);
+        expect(input).not.toHaveProperty('MaxSigninSessionDuration');
+      });
+
+      it('declared: MaxSigninSessionDuration is sent and no reset accompanies it', async () => {
+        mockUpdateFlow();
+
+        await provider.update(
+          'L',
+          'my-role',
+          'AWS::IAM::Role',
+          { ...baseProps, MaxSigninSessionDuration: 7200 },
+          { ...baseProps, MaxSigninSessionDuration: 14400 }
+        );
+
+        const input = findUpdateInput() as Record<string, unknown>;
+        expect(input['MaxSigninSessionDuration']).toBe(7200);
+        expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
+      });
+
+      it('never present: MaxSigninSessionDuration absent from both sides sends neither member', async () => {
+        mockUpdateFlow();
+
+        await provider.update('L', 'my-role', 'AWS::IAM::Role', baseProps, baseProps);
+
+        const input = findUpdateInput() as Record<string, unknown>;
+        expect(input).not.toHaveProperty('MaxSigninSessionDuration');
+        expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
+      });
     });
 
     it('round-trip: empty-string Description placeholder reaches UpdateRoleCommand (truthy-gate guard)', async () => {

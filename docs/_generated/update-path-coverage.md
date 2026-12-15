@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153**
-- Handled properties classified: **1616**
-- Read on the update path: **1180**
+- Handled properties classified: **1617**
+- Read on the update path: **1181**
 - Replacement: **415**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
@@ -145,7 +145,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::IAM::InstanceProfile` | `IAMInstanceProfileProvider` | Roles | InstanceProfileName, Path |
 | `AWS::IAM::ManagedPolicy` | `IAMManagedPolicyProvider` | Groups, PolicyDocument, Roles, Users | Description, ManagedPolicyName, Path |
 | `AWS::IAM::Policy` | `IAMPolicyProvider` | Groups, PolicyDocument, PolicyName, Roles, Users |  |
-| `AWS::IAM::Role` | `IAMRoleProvider` | AssumeRolePolicyDocument, Description, ManagedPolicyArns, MaxSessionDuration, Path, PermissionsBoundary, Policies, Tags | RoleName |
+| `AWS::IAM::Role` | `IAMRoleProvider` | AssumeRolePolicyDocument, Description, ManagedPolicyArns, MaxSessionDuration, MaxSigninSessionDuration, Path, PermissionsBoundary, Policies, Tags | RoleName |
 | `AWS::IAM::User` | `IAMUserGroupProvider` | Groups, LoginProfile, ManagedPolicyArns, Path, PermissionsBoundary, Policies, Tags | UserName |
 | `AWS::IAM::UserToGroupAddition` | `IAMUserGroupProvider` | GroupName, Users |  |
 | `AWS::Kinesis::Stream` | `KinesisStreamProvider` | DesiredShardLevelMetrics, MaxRecordSizeInKiB, RecordDistributionStrategy, RetentionPeriodHours, ShardCount, StreamEncryption, StreamModeDetails, Tags | Name |

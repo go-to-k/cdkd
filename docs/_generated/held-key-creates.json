@@ -6019,6 +6019,14 @@
       ]
     },
     {
+      "type": "AWS::SSO::TrustedTokenIssuer",
+      "verdict": "minted-id",
+      "evidence": "CreateTrustedTokenIssuer mints a new TrustedTokenIssuerArn per create under InstanceArn; many issuers per instance, no shared slot (documented); us-east-1 has no create-handler capture",
+      "writes": [
+        "(no create-handler capture)"
+      ]
+    },
+    {
       "type": "AWS::SupportAuthZ::SupportPermit",
       "verdict": "own-object",
       "evidence": "RegisterKey act on the SupportPermit its own create makes (inferred)",

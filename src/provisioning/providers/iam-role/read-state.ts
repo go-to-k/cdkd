@@ -170,8 +170,8 @@ export async function readRoleIdIfExists(
  * against state's already-parsed object.
  *
  * Coverage and shape decisions:
- *  - `RoleName`, `Description`, `MaxSessionDuration`, `Path` — straight
- *    from `Role.*`.
+ *  - `RoleName`, `Description`, `MaxSessionDuration`,
+ *    `MaxSigninSessionDuration`, `Path` — straight from `Role.*`.
  *  - `PermissionsBoundary` — emitted as `'' ` placeholder when AWS has
  *    none, so a console-side ADD on a role that was deployed without a
  *    boundary surfaces as drift. (The drift comparator's top-level walk
@@ -237,6 +237,9 @@ export async function readCurrentState(
   result['Description'] = role.Description ?? '';
   if (role.MaxSessionDuration !== undefined) {
     result['MaxSessionDuration'] = role.MaxSessionDuration;
+  }
+  if (role.MaxSigninSessionDuration !== undefined) {
+    result['MaxSigninSessionDuration'] = role.MaxSigninSessionDuration;
   }
   if (role.Path !== undefined) result['Path'] = role.Path;
   Object.assign(result, roleDocumentMembers(role));

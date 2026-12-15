@@ -8,7 +8,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 627
+# Ceiling: 629
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -259,8 +259,8 @@ AWS::QuickSight::Flow Permissions
 AWS::QuickSight::OAuthClientApplication ClientId ClientSecret
 AWS::QuickSight::Template Definition SourceEntity ValidationStrategy VersionDescription
 AWS::QuickSight::VPCConnection SubnetIds
-AWS::RAM::PermissionAssociation Replace
-AWS::RAM::ResourceShare PermissionArns Principals ResourceArns Sources
+AWS::RAM::PermissionAssociation PermissionTemplateParameters Replace
+AWS::RAM::ResourceShare PermissionArns PermissionTemplateParameters Principals ResourceArns Sources
 AWS::RDS::DBCluster DBInstanceParameterGroupName MasterUserAuthenticationType MasterUserPassword
 AWS::RDS::DBInstance ApplyImmediately AutomaticBackupReplicationKmsKeyId CertificateRotationRestart DBSnapshotIdentifier MasterUserAuthenticationType RestoreTime SourceDBInstanceAutomatedBackupsArn SourceDBInstanceIdentifier SourceDbiResourceId TdeCredentialPassword UseDefaultProcessorFeatures UseLatestRestorableTime
 AWS::RDS::DBShardGroup MinACU

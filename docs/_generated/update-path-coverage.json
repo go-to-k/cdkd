@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 153,
-    "properties": 1616,
-    "update": 1180,
+    "properties": 1617,
+    "update": 1181,
     "replacement": 415,
     "allowListed": 21,
     "gap": 0,
@@ -5062,6 +5062,10 @@
         },
         {
           "property": "MaxSessionDuration",
+          "status": "update"
+        },
+        {
+          "property": "MaxSigninSessionDuration",
           "status": "update"
         },
         {

@@ -12,19 +12,19 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **239**
-- clean: **170**
+- Types: **241**
+- clean: **171**
 - refuses: **26**
 - no-mutable-property: **42**
-- not-measured: **1**
+- not-measured: **2**
 
 ## Population
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1860**
-- Measured: **238**
-- Unmeasured because a separate subscription is required: **1**
+- Measured: **239**
+- Unmeasured because a separate subscription is required: **2**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **5**
 - Not yet measured (baseline): **1273**
@@ -574,6 +574,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::NeptuneGraph::Graph | clean | PublicConnectivity (UpdateGraph) |  | #6676 | 2026-11-20 |  |
 | AWS::ODB::AutonomousDatabaseBackup | not-measured | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
+| AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::RDS::OptionGroup | refuses | OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup) | `rds-option-group-patch` | #7238 | 2026-11-29 | drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones |
@@ -600,6 +601,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::SSM::MaintenanceWindow | clean | Duration (UpdateMaintenanceWindow) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTarget | clean | Targets values (UpdateMaintenanceWindowTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTask | clean | MaxConcurrency (UpdateMaintenanceWindowTask) |  | #6676 | 2026-11-20 |  |
+| AWS::SSO::TrustedTokenIssuer | not-measured | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | An issuer is created inside an IAM Identity Center instance, which the probe account does not have; us-east-1 does not offer the type yet. |
 | AWS::Scheduler::ScheduleGroup | no-mutable-property | none: Name createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::SecretsManager::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::SecretsManager::RotationSchedule | clean | RotationRules.ScheduleExpression (RotateSecret) |  | #7213 | 2026-11-29 | with RotateImmediatelyOnUpdate false |

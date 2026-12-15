@@ -1007,6 +1007,7 @@ export const CREATE_WRITE_SLOTS: Readonly<Record<string, CreateWriteRow>> = {
   'AWS::SSMContacts::Contact': ['own-object', 'AssociateContact act on the Contact its own create makes (inferred)', ['ssm-contacts:AssociateContact']],
   'AWS::SSMIncidents::ReplicationSet': ['own-object', 'UpdateDeletionProtection act on the ReplicationSet its own create makes (inferred)', ['ssm-incidents:UpdateDeletionProtection']],
   'AWS::SSO::InstanceAccessControlAttributeConfiguration': ['same-id', 'Id is InstanceArn; the instance holds one configuration (inferred)', ['sso:UpdateApplicationProfileForAWSAccountInstance']],
+  'AWS::SSO::TrustedTokenIssuer': ['minted-id', 'CreateTrustedTokenIssuer mints a new TrustedTokenIssuerArn per create under InstanceArn; many issuers per instance, no shared slot (documented); us-east-1 has no create-handler capture', ['(no create-handler capture)']],
   'AWS::SageMaker::ModelPackage': ['own-object', 'UpdateModelPackage act on the ModelPackage its own create makes (inferred)', ['sagemaker:UpdateModelPackage']],
   'AWS::SageMaker::ModelPackageGroup': ['own-object', 'PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred)', ['sagemaker:PutModelPackageGroupPolicy']],
   'AWS::SecurityAgent::AgentSpace': ['own-object', 'UpdateIntegratedResources act on the AgentSpace its own create makes (inferred)', ['securityagent:UpdateIntegratedResources']],

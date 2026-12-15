@@ -49,6 +49,7 @@ const ROLE_KEYS: readonly string[] = [
   'Description',
   'ManagedPolicyArns',
   'MaxSessionDuration',
+  'MaxSigninSessionDuration',
   'Path',
   'PermissionsBoundary',
   'Policies',
@@ -86,6 +87,7 @@ export class IAMRoleProvider implements ResourceProvider {
         'AssumeRolePolicyDocument',
         'Description',
         'MaxSessionDuration',
+        'MaxSigninSessionDuration',
         'Path',
         'PermissionsBoundary',
         'ManagedPolicyArns',
@@ -129,6 +131,9 @@ export class IAMRoleProvider implements ResourceProvider {
         // CFn keeps the live value on removal, and so does `update()`
         // (sends nothing; go-to-k/cdkd#5004 A/B).
         'MaxSessionDuration',
+        // CFn resets it; `update()` sends `ResetMaxSigninSessionDuration`
+        // (go-to-k/cdkd#8318 A/B).
+        'MaxSigninSessionDuration',
       ]),
     ],
   ]);

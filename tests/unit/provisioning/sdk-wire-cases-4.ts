@@ -266,6 +266,7 @@ export const CASES_4: TypeCase[] = [
           },
           Description: 'd',
           MaxSessionDuration: 7200,
+          MaxSigninSessionDuration: 14400,
           PermissionsBoundary: `arn:aws:iam::${ACCOUNT}:policy/boundary`,
           ManagedPolicyArns: [
             `arn:aws:iam::${ACCOUNT}:policy/m1`,

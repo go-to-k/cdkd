@@ -165,7 +165,10 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       `population: ${schemaNoMutable.length} types with no mutable property read from the registry captures, below the floor ${POPULATION_FLOORS.schemaNoMutable} (capture shape changed?)`
     );
   }
-  // Subscription exclusions stay visible as unmeasured in the report.
+  // Subscription exclusions stay visible as unmeasured in the report. The types are a
+  // reviewed list: ODB needs an Oracle Database\ subscription (#8286), a trusted token
+  // issuer an IAM Identity Center instance the probe account lacks (#8318).
+  const subscriptionTypes = new Set(['AWS::ODB::AutonomousDatabaseBackup', 'AWS::SSO::TrustedTokenIssuer']);
   const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
   const derived = new Set(schemaNoMutable);
   const inPopulation = new Set(population);
@@ -175,7 +178,7 @@ export function findPopulationProblems(input: PopulationInput): string[] {
   for (const row of rows) {
     if (!row.requiresSubscription) continue;
     if (row.result !== 'not-measured' || row.measured || !inPopulation.has(row.type) ||
-        derived.has(row.type) || frozenSet.has(row.type) || row.type !== 'AWS::ODB::AutonomousDatabaseBackup') {
+        derived.has(row.type) || frozenSet.has(row.type) || !subscriptionTypes.has(row.type)) {
       problems.push(`${row.type}: invalid or stale subscription exclusion`);
     } else {
       excluded.add(row.type);

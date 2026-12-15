@@ -961,7 +961,7 @@ cc-api AWS::IAM::InstanceProfile InstanceProfileName Path Roles
 cc-api AWS::IAM::ManagedPolicy Description Groups ManagedPolicyName Path PolicyDocument Roles Users
 cc-api AWS::IAM::OIDCProvider IdentityCenterInstanceArn ThumbprintList Url
 cc-api AWS::IAM::Policy Groups PolicyDocument PolicyName Roles Users
-cc-api AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration Path PermissionsBoundary Policies RoleName Tags
+cc-api AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration MaxSigninSessionDuration Path PermissionsBoundary Policies RoleName Tags
 cc-api AWS::IAM::RolePolicy PolicyDocument PolicyName RoleName
 cc-api AWS::IAM::SAMLProvider AssertionEncryptionMode IdentityCenterInstanceArn Name PrivateKeyList SamlMetadataDocument
 cc-api AWS::IAM::ServerCertificate Path ServerCertificateName
@@ -1488,7 +1488,7 @@ cc-api AWS::QuickSight::Theme AwsAccountId BaseThemeId Configuration Name Permis
 cc-api AWS::QuickSight::Topic AwsAccountId ConfigOptions CustomInstructions DataSets Description Name Tags TopicId UserExperienceVersion
 cc-api AWS::QuickSight::TopicV2 AwsAccountId CustomInstructions DataSetRelations DataSets Description Name Permissions Tags TopicId
 cc-api AWS::QuickSight::VPCConnection AvailabilityStatus AwsAccountId DnsResolvers Name RoleArn SecurityGroupIds Tags VPCConnectionId
-cc-api AWS::RAM::Permission Name PolicyTemplate ResourceType
+cc-api AWS::RAM::Permission Name PolicyTemplate ResourceType Status
 cc-api AWS::RAM::PermissionAssociation PermissionArn ResourceShareArn
 cc-api AWS::RAM::PrincipalAssociation Principal ResourceShareArn
 cc-api AWS::RAM::ResourceAssociation ResourceArn ResourceShareArn
@@ -1839,6 +1839,7 @@ cc-api AWS::SSO::Assignment InstanceArn PermissionSetArn PrincipalId PrincipalTy
 cc-api AWS::SSO::Instance Name Tags
 cc-api AWS::SSO::InstanceAccessControlAttributeConfiguration AccessControlAttributes InstanceAccessControlAttributeConfiguration InstanceArn
 cc-api AWS::SSO::PermissionSet CustomerManagedPolicyReferences Description InlinePolicy InstanceArn ManagedPolicies Name PermissionsBoundary RelayStateType SessionDuration Tags
+cc-api AWS::SSO::TrustedTokenIssuer InstanceArn Name Tags TrustedTokenIssuerConfiguration TrustedTokenIssuerType
 cc-api AWS::StepFunctions::Activity EncryptionConfiguration Name
 cc-api AWS::StepFunctions::StateMachine DefinitionString EncryptionConfiguration LoggingConfiguration RoleArn StateMachineName StateMachineType TracingConfiguration
 cc-api AWS::StepFunctions::StateMachineAlias Description Name RoutingConfiguration StateMachineArn
@@ -2056,7 +2057,7 @@ sdk AWS::IAM::Group GroupName ManagedPolicyArns Path Policies
 sdk AWS::IAM::InstanceProfile InstanceProfileName Path Roles
 sdk AWS::IAM::ManagedPolicy Description Groups ManagedPolicyName Path PolicyDocument Roles Users
 sdk AWS::IAM::Policy PolicyDocument PolicyName
-sdk AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration Path PermissionsBoundary Policies RoleName Tags
+sdk AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration MaxSigninSessionDuration Path PermissionsBoundary Policies RoleName Tags
 sdk AWS::IAM::User Groups LoginProfile ManagedPolicyArns Path PermissionsBoundary Policies UserName
 sdk AWS::Kinesis::Stream DesiredShardLevelMetrics MaxRecordSizeInKiB Name RecordDistributionStrategy RetentionPeriodHours ShardCount StreamEncryption StreamModeDetails Tags
 sdk AWS::Kinesis::StreamConsumer ConsumerName StreamARN Tags
