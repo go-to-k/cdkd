@@ -150,7 +150,10 @@ Both flags are off by default, and you cannot combine them.
 resource listing carries physical IDs but no attribute values, so cdkd can
 resolve an attribute only when the command has another way to read it back.
 Each command page says which attributes it recovers. The same limit applies to
-an `Fn::GetAtt` inside an `Fn::Sub` or `Fn::Join`.
+an `Fn::GetAtt` inside an `Fn::Sub` or `Fn::Join`. A Lambda function's own
+variables are read back from its deployed configuration with your own
+credentials, never the `--role-arn` role, and the read needs
+`lambda:GetFunctionConfiguration`.
 
 An SSM-typed parameter is a template parameter of type
 `AWS::SSM::Parameter::Value<String>` or

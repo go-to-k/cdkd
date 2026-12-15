@@ -45,6 +45,7 @@ import { resolveLambdaByLogicalId, type ResolvedStartApiImageLambda } from './la
 import { materializeInlineCode, getTemplateEnv, forwardAwsEnv } from './env.js';
 import { assumeLambdaExecutionRole } from './credentials.js';
 import { stateBundleKey, type StackStateBundle } from './state.js';
+import { applyDeployedEnvFill } from '../../../local/deployed-env-fill.js';
 
 /**
  * Build the per-Lambda container spec — code dir, env vars (template +
@@ -226,6 +227,8 @@ export async function buildContainerSpec(args: {
     })
   );
   let stateAudit: ReturnType<typeof substituteEnvVarsFromState>['audit'] | undefined;
+  // Keys filled from the deployed function's env: already plaintext.
+  const deployedFilledKeys = new Set<string>();
   if (stateBundle) {
     const context: SubstitutionContext = { resources: stateBundle.state.resources };
     if (stateBundle.pseudoParameters) {
@@ -237,11 +240,30 @@ export async function buildContainerSpec(args: {
     }
     const { env, audit } = substituteEnvVarsFromState(templateEnv, context);
     templateEnv = env;
-    stateAudit = audit;
     for (const key of audit.resolvedKeys) {
       getLogger().debug(`Lambda ${logicalId}: --from-state substituted env var ${key}`);
     }
-    for (const { key, reason } of audit.unresolved) {
+    // Keys static substitution dropped (an `Fn::GetAtt` the `--from-cfn-stack`
+    // record does not carry) are filled from the deployed function's env, read
+    // at state load (go-to-k/cdkd#8377), as cdk-local's `local start-api` does.
+    const fill = applyDeployedEnvFill(
+      templateEnv ?? {},
+      audit.unresolved,
+      stateBundle.deployedEnvByLambda?.get(logicalId),
+      getTemplateEnv(lambda.resource),
+      lambda.stack.template
+    );
+    if (fill.filled.length > 0) templateEnv = fill.env;
+    for (const key of fill.filled) {
+      deployedFilledKeys.add(key);
+      getLogger().debug(`Lambda ${logicalId}: filled env var ${key} from deployed function config`);
+    }
+    stateAudit = {
+      resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
+      unresolved: fill.stillUnresolved,
+      sensitiveKeys: [...audit.sensitiveKeys, ...fill.secretKeys],
+    };
+    for (const { key, reason } of stateAudit.unresolved) {
       getLogger().warn(
         `Lambda ${logicalId}: --from-state could not substitute env var ${key} (${reason}). ` +
           `Override it via --env-vars or it will be dropped.`
@@ -276,7 +298,12 @@ export async function buildContainerSpec(args: {
   // (the audit's `sensitiveKeys`) and `--env-vars` overrides are left as they
   // are; a failed lookup throws, naming the reference, and the server does
   // not start with the token in place of the value.
-  const plaintextKeys = new Set<string>(stateAudit?.sensitiveKeys ?? []);
+  // A value read back from the deployed function is what CloudFormation
+  // resolved at deploy time, so it is plaintext too.
+  const plaintextKeys = new Set<string>([
+    ...(stateAudit?.sensitiveKeys ?? []),
+    ...deployedFilledKeys,
+  ]);
   for (const key of keysNotFromTemplate(templateEnv, envResult.resolved)) plaintextKeys.add(key);
   const dynamicRefs = createCallerDynamicReferenceResolver(profile);
   let dynamic: Awaited<ReturnType<typeof resolveDynamicReferencesInEnv>>;

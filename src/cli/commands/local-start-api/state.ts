@@ -72,6 +72,14 @@ export interface StackStateBundle {
    */
   parameters?: Record<string, string>;
   sensitiveParameters?: ReadonlySet<string>;
+  /**
+   * Per reachable Lambda (logical id) of this record whose template env is
+   * intrinsic-valued, its deployed `Environment.Variables`, read while the
+   * provider is alive (`--from-cfn-stack` only; go-to-k/cdkd#8377).
+   * {@link buildContainerSpec} fills the keys static substitution left
+   * unresolved from it.
+   */
+  deployedEnvByLambda?: ReadonlyMap<string, Record<string, string>>;
 }
 
 /**
@@ -257,6 +265,29 @@ export async function loadStateForRoutedStacks(
         // by the provider for THIS load's workload, so mixed mode routes it by
         // that workload's exceptions.
         Object.assign(bundle, await templateSsmParameters(provider, stack.template));
+      }
+      // Deployed-env fallback source, as cdk-local's `local start-api` reads
+      // it: only the CFn provider implements `resolveDeployedFunctionEnv`
+      // (`--from-state` records carry attributes, so `Fn::GetAtt` resolves
+      // statically). One read per reachable Lambda of THIS record whose env
+      // is intrinsic-valued (go-to-k/cdkd#8377).
+      if (provider.resolveDeployedFunctionEnv) {
+        const deployedEnvByLambda = new Map<string, Record<string, string>>();
+        const read = new Set<string>();
+        for (const l of lambdas) {
+          const logicalId = l.workload.logicalId;
+          if (logicalId === undefined || read.has(logicalId)) continue;
+          if (l.stackName !== stackName || stateBundleKey(stackName, l.workload) !== key) continue;
+          const resource = stack.template.Resources?.[logicalId];
+          if (!resource || resource.Type !== 'AWS::Lambda::Function') continue;
+          if (!envHasIntrinsicValue(getTemplateEnv(resource))) continue;
+          const physicalId = loaded.resources[logicalId]?.physicalId;
+          if (!physicalId) continue;
+          read.add(logicalId);
+          const deployedEnv = await provider.resolveDeployedFunctionEnv(physicalId);
+          if (deployedEnv) deployedEnvByLambda.set(logicalId, deployedEnv);
+        }
+        if (deployedEnvByLambda.size > 0) bundle.deployedEnvByLambda = deployedEnvByLambda;
       }
       out.set(key, bundle);
       logger.debug(`${provider.label}: loaded state for ${stackName} (${loaded.region})`);

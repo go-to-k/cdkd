@@ -104,4 +104,38 @@ describe('applyRoleArnForLocal + createLocalStateProvider --from-cfn-stack', () 
       provider!.dispose?.();
     }
   });
+
+  it("reads the deployed function env (the GetAtt readback, go-to-k/cdkd#8377) on the caller's credentials", async () => {
+    createLocalCommand();
+    await applyRoleArnForLocal({
+      roleArn: 'arn:aws:iam::222222222222:role/deploy',
+      region: 'us-east-1',
+    });
+    expect(process.env['AWS_ACCESS_KEY_ID']).toBe(ROLE.AccessKeyId);
+
+    const provider = createLocalStateProvider(
+      { fromState: false, statePrefix: 'cdkd', fromCfnStack: 'DeployedStack', region: 'us-east-1' },
+      'Stack',
+      'us-east-1'
+    );
+    // The readback cdkd's `local invoke` / `local start-api` call.
+    expect(provider?.resolveDeployedFunctionEnv).toBeTypeOf('function');
+    try {
+      // `getLambdaClient` builds the client `resolveDeployedFunctionEnv` sends
+      // `GetFunctionConfiguration` through.
+      const client = (
+        provider as unknown as {
+          getLambdaClient(): { config: { credentials: () => Promise<Record<string, unknown>> } };
+        }
+      ).getLambdaClient();
+      const resolved = await client.config.credentials();
+      expect(resolved).toMatchObject({
+        accessKeyId: CALLER.accessKeyId,
+        secretAccessKey: CALLER.secretAccessKey,
+        sessionToken: CALLER.sessionToken,
+      });
+    } finally {
+      provider!.dispose?.();
+    }
+  });
 });

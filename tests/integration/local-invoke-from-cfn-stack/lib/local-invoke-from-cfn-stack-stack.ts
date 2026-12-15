@@ -5,6 +5,7 @@ import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as apigw from 'aws-cdk-lib/aws-apigateway';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -20,6 +21,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * `DescribeStackResources` and substituted, so the Lambda echoes the
  * literal physical table name back.
  *
+ * Issue #8377: `TABLE_ARN` is an `Fn::GetAtt`, which a CloudFormation
+ * resource listing does not carry. `local invoke` and `local start-api`
+ * (through `EchoApi`) read it back from the deployed function's own
+ * `Environment.Variables`.
+ *
  * Table carries `removalPolicy: DESTROY` so the integ teardown is
  * fully self-contained on `cdk destroy`.
  */
@@ -33,7 +39,7 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    new lambda.Function(this, 'EchoTableHandler', {
+    const handler = new lambda.Function(this, 'EchoTableHandler', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../lambda')),
@@ -42,12 +48,21 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
         // var. Without --from-cfn-stack it would be dropped (warn-and-drop).
         // With --from-cfn-stack, the deployed table name flows through.
         TABLE_NAME: table.tableName,
+        // Issue #8377: an `Fn::GetAtt`, filled from the deployed function's
+        // configuration rather than the stack's resource listing.
+        TABLE_ARN: table.tableArn,
         // A literal env var to confirm --from-cfn-stack doesn't break
         // normal-case behavior on its way through.
         STATIC_VALUE: 'always-the-same',
       },
       timeout: cdk.Duration.seconds(10),
     });
+
+    // Issue #8377: the same handler behind GET /echo, for the
+    // `local start-api --from-cfn-stack` arm. No CloudWatch role: it is an
+    // account-wide setting the teardown would have to undo.
+    const api = new apigw.RestApi(this, 'EchoApi', { cloudWatchRole: false });
+    api.root.addResource('echo').addMethod('GET', new apigw.LambdaIntegration(handler));
 
     // Issue #3240: a role with NO permissions, assumable from this account,
     // passed as `--role-arn`. `--from-cfn-stack` must read the stack with the

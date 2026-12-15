@@ -23,7 +23,12 @@
 #   5. issue #3240: the same invoke under a NO-permission --role-arn, with
 #      the caller's credentials as a static env triple — assert TABLE_NAME
 #      still resolves (the stack is read as the caller, not the role).
-#   6. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn)
+#      Issue #8377: steps 4, 5 and 7 also assert TABLE_ARN, an Fn::GetAtt
+#      read back from the deployed function's configuration (as the caller
+#      in step 7, where the role cannot read the function).
+#   6. issue #8377: cdkd local start-api --from-cfn-stack — assert GET /echo
+#      returns the same TABLE_ARN.
+#   7. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn)
 #
 # Run via `/run-integ local-invoke-from-cfn-stack` (recommended) or directly:
 #
@@ -72,8 +77,26 @@ docker pull "${IMAGE}"
 # and run `cdk destroy` on a stack we did NOT create, silently deleting
 # user resources. The sentinel is set only after `cdk deploy` succeeds.
 WE_CREATED_STACK=0
+SERVER_PID=""
+SERVER_LOG=""
+stop_server() {
+  if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+    kill -TERM "${SERVER_PID}" 2>/dev/null || true
+    for _ in $(seq 1 60); do
+      kill -0 "${SERVER_PID}" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "${SERVER_PID}" 2>/dev/null || true
+  fi
+  # The server removes its own containers on SIGTERM. No name-based sweep:
+  # another session's `cdkd local` containers share the prefix.
+  SERVER_PID=""
+  [ -z "${SERVER_LOG}" ] || rm -f "${SERVER_LOG}"
+  SERVER_LOG=""
+}
 cleanup() {
   rc=$?
+  stop_server
   if [ "${rc}" -ne 0 ] && [ "${WE_CREATED_STACK}" -eq 1 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting cdk destroy to clean up"
     (cd "${TEST_DIR}" && cdk destroy "${STACK}" --force --region "${REGION}" \
@@ -123,6 +146,13 @@ if [ -z "${DEPLOYED_TABLE}" ] || [ "${DEPLOYED_TABLE}" = "None" ]; then
   echo "[verify] FAIL: could not read deployed table name from CloudFormation"
   exit 1
 fi
+DEPLOYED_TABLE_ARN=$(aws dynamodb describe-table --table-name "${DEPLOYED_TABLE}" \
+  --region "${REGION}" --query 'Table.TableArn' --output text)
+echo "[verify]   deployed table ARN: ${DEPLOYED_TABLE_ARN}"
+case "${DEPLOYED_TABLE_ARN}" in
+  arn:aws*:dynamodb:*:table/*) ;;
+  *) echo "[verify] FAIL: could not read the deployed table ARN (got '${DEPLOYED_TABLE_ARN}')"; exit 1 ;;
+esac
 
 # Local invoke is flaky on cold dockers: the rie-client's TCP probe can
 # succeed before RIE has fully wired up its HTTP listener, producing a
@@ -162,6 +192,10 @@ grep -q '"tableName":"unset"' <<<"${RESULT_BASELINE}" || {
   echo "[verify] FAIL: expected TABLE_NAME to be dropped (default warn-and-drop), got: ${RESULT_BASELINE}"
   exit 1
 }
+grep -q '"tableArn":"unset"' <<<"${RESULT_BASELINE}" || {
+  echo "[verify] FAIL: expected TABLE_ARN to be dropped (default warn-and-drop), got: ${RESULT_BASELINE}"
+  exit 1
+}
 grep -q '"staticValue":"always-the-same"' <<<"${RESULT_BASELINE}" || {
   echo "[verify] FAIL: expected STATIC_VALUE=always-the-same in baseline response, got: ${RESULT_BASELINE}"
   exit 1
@@ -175,6 +209,11 @@ RESULT_FROM_CFN=$(invoke_with_retry "${STACK}/EchoTableHandler" --from-cfn-stack
 echo "[verify]   response: ${RESULT_FROM_CFN}"
 grep -q "\"tableName\":\"${DEPLOYED_TABLE}\"" <<<"${RESULT_FROM_CFN}" || {
   echo "[verify] FAIL: expected TABLE_NAME=${DEPLOYED_TABLE}, got: ${RESULT_FROM_CFN}"
+  exit 1
+}
+# Issue #8377: an Fn::GetAtt, read back from the deployed function's configuration.
+grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_FROM_CFN}" || {
+  echo "[verify] FAIL (#8377): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} (Fn::GetAtt read back from the deployed function), got: ${RESULT_FROM_CFN}"
   exit 1
 }
 grep -q '"staticValue":"always-the-same"' <<<"${RESULT_FROM_CFN}" || {
@@ -287,12 +326,54 @@ if ! awk -v arn="${ROLE_ARN}" 'index($0, "Assumed role ") && index($0, arn) { fo
   rm -f "${ROLE_ERR}"
   exit 1
 fi
+# Issue #8377: the deployed-function readback (lambda:GetFunctionConfiguration)
+# is a --from-cfn-stack read too, so it runs as the caller: the role has no
+# permission to read the function.
+if ! grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_ROLE}"; then
+  echo "[verify] FAIL (#8377): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} under --role-arn (the readback must run as the caller), got: ${RESULT_ROLE}"
+  tail -20 "${ROLE_ERR}"
+  rm -f "${ROLE_ERR}"
+  exit 1
+fi
 rm -f "${ROLE_ERR}"
 echo "[verify] step 7 ok: the stack was read as the caller under a no-permission --role-arn"
+
+echo "[verify] step 7b: cdkd local start-api --from-cfn-stack — expect GET /echo to carry TABLE_ARN (issue #8377)"
+SERVER_LOG="$(mktemp)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local start-api --from-cfn-stack --no-pull --port 3797 --container-host 127.0.0.1 \
+  >"${SERVER_LOG}" 2>&1 &
+SERVER_PID=$!
+READY=0
+for _ in $(seq 1 120); do
+  grep -q 'Server listening' "${SERVER_LOG}" 2>/dev/null && { READY=1; break; }
+  kill -0 "${SERVER_PID}" 2>/dev/null || break
+  sleep 1
+done
+if [ "${READY}" -ne 1 ]; then
+  echo "[verify] FAIL: local start-api did not come up; log tail:"
+  tail -30 "${SERVER_LOG}"
+  exit 1
+fi
+API_PORT=$(grep -E 'Server listening on http://' "${SERVER_LOG}" | sed -E 's|.*://[^:]+:([0-9]+).*|\1|' | head -1)
+RESULT_API=""
+for _ in 1 2 3 4 5; do
+  RESULT_API=$(curl -sf "http://127.0.0.1:${API_PORT}/echo" 2>/dev/null) && grep -q '"tableName":' <<<"${RESULT_API}" && break
+  sleep 2
+done
+echo "[verify]   response: ${RESULT_API}"
+if ! grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_API}" \
+  || ! grep -q "\"tableName\":\"${DEPLOYED_TABLE}\"" <<<"${RESULT_API}"; then
+  echo "[verify] FAIL (#8377): expected tableName=${DEPLOYED_TABLE} and tableArn=${DEPLOYED_TABLE_ARN} from local start-api, got: ${RESULT_API}; log tail:"
+  tail -30 "${SERVER_LOG}"
+  exit 1
+fi
+stop_server
+echo "[verify] step 7b ok: local start-api filled the Fn::GetAtt from the deployed function"
 
 echo "[verify] step 8: cdk destroy --force"
 cdk destroy "${STACK}" --force --region "${REGION}" \
   --no-version-reporting --no-asset-metadata --no-path-metadata
 
 echo ""
-echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME with the deployed table name."
+echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME and read TABLE_ARN back from the deployed function."

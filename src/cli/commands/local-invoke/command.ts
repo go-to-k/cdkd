@@ -70,6 +70,7 @@ import {
 } from 'cdk-local/internal';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
+import { fillFromDeployedFunctionEnv } from '../../../local/deployed-env-fill.js';
 import { applyLambdaCredentialEnv } from './credentials.js';
 import { readEvent } from './event.js';
 import { maybeSuggestAssumeRole, resolveBareAssumeRoleFromState } from './execution-role.js';
@@ -671,6 +672,8 @@ async function resolveInvokeTemplateEnvWith(
 ): Promise<InvokeTemplateEnvResult> {
   const logger = getLogger();
   let stateAudit: StateEnvSubstitutionAudit | undefined;
+  // Keys filled from the deployed function's env: already plaintext.
+  const deployedFilledKeys = new Set<string>();
   let stateForRoleHint: StackState | undefined;
   // Region of the stack that owns the env: the loaded state record's.
   let ownerRegion: string | undefined;
@@ -765,12 +768,31 @@ async function resolveInvokeTemplateEnvWith(
         // the audit's `sensitiveKeys` too (go-to-k/cdkd#6341).
         const { env, audit } = await substituteEnvVarsJudgedAsync(templateEnv, subContext);
         templateEnv = env;
-        stateAudit = audit;
         const label = stateProvider.label;
         for (const key of audit.resolvedKeys) {
           logger.debug(`${label}: substituted env var ${key}`);
         }
-        for (const { key, reason } of audit.unresolved) {
+        // Keys static substitution could not resolve (an `Fn::GetAtt` the
+        // `--from-cfn-stack` record does not carry) are read back from the
+        // deployed function's own `Environment.Variables`, as cdk-local's
+        // `local invoke` does (go-to-k/cdkd#8377).
+        const fill = await fillFromDeployedFunctionEnv(
+          stateProvider,
+          loaded.resources[lambda.logicalId]?.physicalId,
+          templateEnv,
+          audit.unresolved,
+          declaredEnv,
+          lambda.stack.template,
+          label
+        );
+        templateEnv = fill.env;
+        for (const key of fill.filled) deployedFilledKeys.add(key);
+        stateAudit = {
+          resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
+          unresolved: fill.stillUnresolved,
+          sensitiveKeys: [...audit.sensitiveKeys, ...fill.secretKeys],
+        };
+        for (const { key, reason } of stateAudit.unresolved) {
           logger.warn(
             `${label}: could not substitute env var ${key} (${reason}). ` +
               `Override it via --env-vars or it will be dropped.`
@@ -811,7 +833,12 @@ async function resolveInvokeTemplateEnvWith(
   // cross-stack boundary; scanning plaintext could quote a fragment of it in
   // an error) and keys that did not come from the template unchanged
   // (`--env-vars` overrides), which CloudFormation never sees.
-  const plaintextKeys = new Set<string>(stateAudit?.sensitiveKeys ?? []);
+  // A value read back from the deployed function is what CloudFormation
+  // resolved at deploy time, so it is plaintext too.
+  const plaintextKeys = new Set<string>([
+    ...(stateAudit?.sensitiveKeys ?? []),
+    ...deployedFilledKeys,
+  ]);
   for (const key of keysNotFromTemplate(templateEnv, envResult.resolved)) plaintextKeys.add(key);
   const dynamic = await resolveDynamicReferencesInEnv(envResult.resolved, {
     // Mixed mode: routed by THIS function's own "real-aws" exceptions (go-to-k/cdkd#6150).
