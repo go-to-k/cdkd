@@ -14,7 +14,7 @@ alb-listener-rule-update	2026-12-09T20:42:38Z	PASS	362	verify.sh	sha b4a9121a3, 
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
 apigatewayv2-update-removal	2026-12-12T05:20:51Z	PASS	235	verify.sh	#8092 PR #8112 sha cbd2d69fb; rc ok, orph clean
-apigw-cloudwatch-role-redeploy	2026-11-29T10:44:20Z	PASS	267	verify.sh	rc ok, orph clean; #7208 full sweep
+apigw-cloudwatch-role-redeploy	2026-12-15T08:36:31Z	PASS	352	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 apigw-gateway-response	2026-11-29T11:32:19Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 apigw-parallel-deployments	2026-12-06T06:42:44Z	PASS	70	verify.sh	final sha 6ea640986, rc ok, orph clean
 apigw-restapi-spec	2026-12-08T15:38:25Z	PASS	451	verify.sh	final sha 4e5c447e8, rc ok, orph clean
@@ -122,8 +122,8 @@ connect-instance	2026-12-09T00:46:43Z	PASS	301	verify.sh	rc ok, orph clean
 context-test	2026-11-29T13:02:14Z	PASS	29	standard	rc ok, orph clean; #7208 full sweep
 created-before-failure-revert	2026-12-05T09:41:38Z	PASS	210	verify.sh	rc ok, orph clean
 creation-policy-cfn-init	2026-11-29T09:46:48Z	PASS	335	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-backend-same-stack	2026-12-15T07:48:42Z	PASS	329	verify.sh	PR 8343, rc ok, orphans clean
-cross-backend-same-stack-migration	2026-12-15T07:48:42Z	PASS	247	verify.sh	PR 8343, rc ok, orphans clean
+cross-backend-same-stack	2026-12-15T08:36:31Z	PASS	328	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
+cross-backend-same-stack-migration	2026-12-15T08:36:31Z	PASS	249	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-region-state-bucket	2026-11-29T13:01:40Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-stack-cfn-fallback	2026-11-29T12:37:40Z	PASS	116	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -278,7 +278,7 @@ fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 fu
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-09T19:12:28Z	PASS	225	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 gc-custom-asset-names	2026-11-29T14:14:33Z	PASS	276	verify.sh	rc ok, orph clean; #7208 full sweep
-generated-name-lifecycle	2026-12-15T07:48:42Z	PASS	997	verify.sh	PR 8343, rc ok, orphans clean
+generated-name-lifecycle	2026-12-15T08:36:31Z	PASS	1023	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 generated-name-security-group	2026-11-29T12:48:48Z	PASS	103	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 getatt-asg-arn-rule-name	2026-11-29T12:31:40Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -534,8 +534,8 @@ replacement-immutable-name	2026-12-14T04:52:28Z	PASS	146	verify.sh	rc ok, orph c
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-15T00:50:55Z	PASS	140	verify.sh	Issue 8319: counted the role and inline policy, listed only the allowed trust change, destroy and orphan scan clean
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
-retain-orphan-redeploy	2026-12-15T07:48:42Z	PASS	268	verify.sh	PR 8343, rc ok, orphans clean
-retain-orphan-secret	2026-12-15T07:48:42Z	PASS	90	verify.sh	PR 8343, rc ok, orphans clean
+retain-orphan-redeploy	2026-12-15T08:36:31Z	PASS	323	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
+retain-orphan-secret	2026-12-15T08:36:31Z	PASS	88	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-11-29T17:44:20Z	PASS	70	verify.sh	rc ok, orph clean (#7298)
 rollback-command	2026-12-02T02:44:27Z	PASS	872	verify.sh	rc ok, orph clean, own bucket, us-east-2 (#7558 @81c01060a)
