@@ -228,8 +228,10 @@ export function isTransientPollFailure(error: unknown): boolean {
  * Matches service-worded "the resource is gone" failure messages, including
  * shapes whose wording lacks the canonical `not found` substring (CodeDeploy:
  * "No Deployment Group found for name: ..."). Deliberately scoped to the
- * failed-CREATE remnant-cleanup path, where a false positive only downgrades
- * a warning to an info — it is NOT used for the main DELETE idempotency
+ * failed-CREATE remnant-cleanup path, where a match stops delete re-sends
+ * and lowers a warning to info. Only a separate check of CodeDeploy's
+ * exact missing group permits a CREATE retry. No text match authorizes a
+ * companion sweep (#8375). It is NOT used for the main DELETE idempotency
  * decision, which reads only the structured `ErrorCode: NotFound` /
  * `ResourceNotFoundException` signals (issues #1252, #5225; see
  * {@link isCcDeleteGoneError}).

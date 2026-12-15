@@ -340,19 +340,19 @@ implementation. Three details are worth copying:
     re-requested by the next `cdkd deploy` — an orphan per attempt. Delete it
     in your own `catch`, best-effort, and re-throw the ORIGINAL error.
 
-    Three points that decide whether you get this right:
+    These checks keep the recovery safe:
 
-    - **Track the id from the API response, not from the name you computed.**
-      Set the local only once AWS has confirmed the resource exists, so a
-      failure BEFORE the call deletes nothing. Do NOT reuse
-      `ProvisioningError.physicalId` as this signal — 462 call sites across 75
-      provider files pass one, and on a create path it is usually the intended
-      name computed beforehand (`IAMRoleProvider.create` hands its catch the
-      `roleName` it derived, whether or not `CreateRole` ever ran).
+    - **Track the ID that AWS confirmed.** `ProvisioningError.physicalId`
+      can carry a name chosen before the call. For example, `IAMRoleProvider`
+      passes the intended role name to its catch even if `CreateRole` never ran.
     - **Never let the cleanup replace the diagnosis.** The create's own error
       is what the user needs; a cleanup that FAILED appends a line naming the
       survivor and the manual command to retire it, and a cleanup that threw
       must never surface instead of the original.
+    - **Stop automatic retries after unconfirmed cleanup.** Cloud Control
+      keeps the handler failure and request lookup together. A reusable
+      multi-location canary name alone cannot authorize a delete, including
+      a delete of its Lambda resources.
     - **Do not record the remnant in state as an alternative.** It looks like
       the tidier answer and it is a trap: the recorded properties ARE the
       template's, so the next deploy diffs the resource as `NO_CHANGE` and

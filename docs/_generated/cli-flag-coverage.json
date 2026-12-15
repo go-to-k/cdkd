@@ -3247,6 +3247,7 @@
         "stepfunctions-logging",
         "stepfunctions-removal-keep",
         "stepfunctions-sync-managed-rule",
+        "synthetics-canary",
         "tags-propagation",
         "throttle-wide-dag",
         "vpc-nat-gateway",
