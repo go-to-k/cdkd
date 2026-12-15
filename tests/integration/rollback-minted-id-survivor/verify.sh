@@ -111,7 +111,7 @@ if ! ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approva
 fi
 SG_ID="$(state_physical_id Sg)"
 TG_ARN="$(state_physical_id Tg)"
-TD_ARN="$(state_physical_id Td)"
+TD_ARN="$(state_physical_id Td52ADF663)"
 VPC_ID="$(state_physical_id Vpc8)"
 echo "[verify] sg=${SG_ID} tg=${TG_ARN} td=${TD_ARN}"
 
@@ -136,7 +136,7 @@ if grep -q 'cdkd could not prove' "${LOG_DIR}/deploy2.log"; then
   exit 1
 fi
 if [ "$(state_physical_id Sg)" != "${SG_ID}" ] || [ "$(state_physical_id Tg)" != "${TG_ARN}" ] \
-  || [ "$(state_physical_id Td)" != "${TD_ARN}" ]; then
+  || [ "$(state_physical_id Td52ADF663)" != "${TD_ARN}" ]; then
   echo "FAIL: state does not hold the original security group, target group and task definition" >&2
   exit 1
 fi
