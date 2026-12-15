@@ -1,6 +1,7 @@
 import {
   DeleteFunctionCommand,
   GetFunctionConfigurationCommand,
+  GetFunctionScalingConfigCommand,
   PublishVersionCommand,
   PutFunctionScalingConfigCommand,
   PutRuntimeManagementConfigCommand,
@@ -202,6 +203,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     const req = this.read(logicalId, p, context?.replayingState === true);
+    const mask = maskerOrIdentity(context?.maskSecrets);
     let physicalId = req.functionName;
     try {
       const out = await this.client().send(
@@ -215,7 +217,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
         throw new Error('PublishVersion returned no version ARN.');
       }
       physicalId = out.FunctionArn;
-      await waitForVersionSettled(this.client(), out.FunctionArn);
+      await waitForVersionSettled(this.client(), out.FunctionArn, mask);
       if (req.runtime !== undefined) {
         await this.client().send(
           new PutRuntimeManagementConfigCommand({
@@ -230,7 +232,8 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
           this.client(),
           req.functionName,
           out.Version,
-          req.concurrency
+          req.concurrency,
+          mask
         );
       }
       if (req.scaling !== undefined) {
@@ -241,7 +244,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
             FunctionScalingConfig: req.scaling,
           })
         );
-        await waitForVersionSettled(this.client(), out.FunctionArn);
+        await waitForVersionSettled(this.client(), out.FunctionArn, mask);
       }
       const effectiveProperties = recordedWithSkipped(p, req.skipped);
       return {
@@ -297,7 +300,11 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
         physicalId,
         wasReplaced: false,
         sentNothing: true,
-        effectiveProperties: recordedWithSkipped(p, ['FunctionScalingConfig'], previous)!,
+        effectiveProperties: recordedWithSkipped(
+          p,
+          ['FunctionScalingConfig'],
+          await this.keptScaling(split, previous['FunctionScalingConfig'])
+        )!,
       };
     }
     try {
@@ -308,10 +315,47 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
           FunctionScalingConfig: scaling,
         })
       );
-      await waitForVersionSettled(this.client(), physicalId);
+      await waitForVersionSettled(
+        this.client(),
+        physicalId,
+        maskerOrIdentity(context?.maskSecrets)
+      );
       return { physicalId, wasReplaced: false };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);
+    }
+  }
+
+  /**
+   * What the version still holds when a state-borne FunctionScalingConfig was
+   * skipped: the previous record's value when usable, else the live reading
+   * (`GetFunctionScalingConfig`; none when it cannot be read); an absent
+   * previous drops the key.
+   */
+  private async keptScaling(
+    split: { functionArn: string; qualifier: string },
+    prev: unknown
+  ): Promise<Bag> {
+    if (prev == null) return {};
+    try {
+      scalingConfig(prev);
+      return { FunctionScalingConfig: prev };
+    } catch {
+      try {
+        const out = await this.client().send(
+          new GetFunctionScalingConfigCommand({
+            FunctionName: split.functionArn,
+            Qualifier: split.qualifier,
+          })
+        );
+        const live = out.AppliedFunctionScalingConfig ?? out.RequestedFunctionScalingConfig;
+        return live === undefined ? {} : { FunctionScalingConfig: { ...live } };
+      } catch (error) {
+        this.logger.debug(
+          safeMsg`the live FunctionScalingConfig could not be read (${describeAwsFailure(error).summary}); the record leaves it out.`
+        );
+        return {};
+      }
     }
   }
 

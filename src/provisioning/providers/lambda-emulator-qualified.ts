@@ -6,6 +6,7 @@ import {
   type LambdaClient,
 } from '@aws-sdk/client-lambda';
 import { describeAwsStatusReason } from '../../utils/aws-failure-text.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
 import { getLogger } from '../../utils/logger.js';
@@ -93,11 +94,21 @@ export function provisionedConcurrency(value: unknown): number | undefined {
  * A failed status, AWS's reason at `debug` and its code plus the `--verbose`
  * pointer in the message (go-to-k/cdkd#2319: a thrown message is persisted).
  */
-function statusFailure(head: string, reason: string | undefined, code?: string): Error {
+function wrapStatusReasonError(
+  mask: Mask,
+  head: string,
+  reason: string | undefined,
+  code?: string
+): Error {
   const text = describeAwsStatusReason({ code, message: reason }, 'no reason given');
-  if (text.redacted) getLogger().debug(`${head}: ${text.detail}`);
-  return new Error(`${head}. ${text.summary}`);
+  if (text.redacted) getLogger().debug(mask(safeMsg`${head}: ${text.detail}`));
+  return new Error(mask(`${head}. ${text.summary}`));
 }
+
+/** The operation's `maskSecrets`: a qualifier or function name may be secret-derived. */
+export type Mask = (text: string) => string;
+const identity: Mask = (text) => text;
+const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** The poll interval while provisioned concurrency is allocated, or a version settles. */
 export const PROVISIONED_CONCURRENCY_POLL_MS = 1_000;
@@ -113,7 +124,8 @@ export async function putProvisionedConcurrency(
   functionName: string,
   qualifier: string,
   executions: number,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+  mask: Mask = identity,
+  sleep: (ms: number) => Promise<void> = defaultSleep
 ): Promise<void> {
   await client.send(
     new PutProvisionedConcurrencyConfigCommand({
@@ -122,7 +134,7 @@ export async function putProvisionedConcurrency(
       ProvisionedConcurrentExecutions: executions,
     })
   );
-  const watch = startInterruptWatch(`provisioned concurrency on ${qualifier}`);
+  const watch = startInterruptWatch(mask(`provisioned concurrency on ${qualifier}`));
   try {
     const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
     for (;;) {
@@ -134,12 +146,18 @@ export async function putProvisionedConcurrency(
       );
       if (out.Status === 'READY') return;
       if (out.Status === 'FAILED') {
-        throw statusFailure(`provisioned concurrency on ${qualifier} FAILED`, out.StatusReason);
+        throw wrapStatusReasonError(
+          mask,
+          `provisioned concurrency on ${qualifier} FAILED`,
+          out.StatusReason
+        );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (Date.now() >= deadline) {
         throw new Error(
-          `provisioned concurrency on ${qualifier} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+          mask(
+            `provisioned concurrency on ${qualifier} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+          )
         );
       }
       await sleep(PROVISIONED_CONCURRENCY_POLL_MS);
@@ -157,9 +175,10 @@ export async function putProvisionedConcurrency(
 export async function waitForVersionSettled(
   client: LambdaClient,
   versionArn: string,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+  mask: Mask = identity,
+  sleep: (ms: number) => Promise<void> = defaultSleep
 ): Promise<void> {
-  const watch = startInterruptWatch(`version ${versionArn}`);
+  const watch = startInterruptWatch(mask(`version ${versionArn}`));
   try {
     const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
     for (;;) {
@@ -167,7 +186,8 @@ export async function waitForVersionSettled(
         new GetFunctionConfigurationCommand({ FunctionName: versionArn })
       );
       if (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed') {
-        throw statusFailure(
+        throw wrapStatusReasonError(
+          mask,
           `version ${versionArn} is Failed`,
           cfg.State === 'Failed' ? cfg.StateReason : cfg.LastUpdateStatusReason,
           cfg.State === 'Failed' ? cfg.StateReasonCode : cfg.LastUpdateStatusReasonCode
@@ -177,7 +197,9 @@ export async function waitForVersionSettled(
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (Date.now() >= deadline) {
         throw new Error(
-          `version ${versionArn} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
+          mask(
+            `version ${versionArn} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
+          )
         );
       }
       await sleep(PROVISIONED_CONCURRENCY_POLL_MS);

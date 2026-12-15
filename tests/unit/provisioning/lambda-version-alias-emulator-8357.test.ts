@@ -651,3 +651,66 @@ describe('fix round 1 (#8357): replay create, regions and drift defaults', () =>
     expect(await versionProvider().import({ ...base, knownPhysicalId: VERSION_ARN })).toBeNull();
   });
 });
+
+describe('fix round 2 (#8357): unusable records on both sides, and masked poll output', () => {
+  const ALIAS = { FunctionName: 'f1', Name: 'live', FunctionVersion: '3' };
+
+  it('records the live routing when the previous record is unusable too, and drops it when the alias has none', async () => {
+    warnings();
+    responses['GetProvisionedConcurrencyConfigCommand'] = awsError('ProvisionedConcurrencyConfigNotFoundException', 'none');
+    responses['GetAliasCommand'] = {
+      AliasArn: ALIAS_ARN,
+      Name: 'live',
+      FunctionVersion: '3',
+      RoutingConfig: { AdditionalVersionWeights: { '2': 0.5 } },
+    };
+    const bothBad = await aliasProvider().update(
+      'A',
+      ALIAS_ARN,
+      ALIAS_TYPE,
+      { ...ALIAS, RoutingConfig: 'junk' },
+      { ...ALIAS, RoutingConfig: 'old junk' },
+      { replayingState: true }
+    );
+    expect(bothBad.effectiveProperties).toEqual({
+      ...ALIAS,
+      RoutingConfig: { AdditionalVersionWeights: [{ FunctionVersion: '2', FunctionWeight: 0.5 }] },
+    });
+    responses['GetAliasCommand'] = { AliasArn: ALIAS_ARN, Name: 'live', FunctionVersion: '3' };
+    const none = await aliasProvider().update(
+      'A',
+      ALIAS_ARN,
+      ALIAS_TYPE,
+      { ...ALIAS, RoutingConfig: 'junk' },
+      { ...ALIAS, RoutingConfig: 'old junk' },
+      { replayingState: true }
+    );
+    expect(none.effectiveProperties).toEqual(ALIAS);
+  });
+
+  it('records the live scaling when the previous FunctionScalingConfig is unusable too', async () => {
+    warnings();
+    responses['GetFunctionScalingConfigCommand'] = { AppliedFunctionScalingConfig: { MaxExecutionEnvironments: 3 } };
+    const result = await versionProvider().update(
+      'V',
+      VERSION_ARN,
+      VERSION_TYPE,
+      { FunctionName: 'f1', FunctionScalingConfig: 'junk' },
+      { FunctionName: 'f1', FunctionScalingConfig: 'old junk' },
+      { replayingState: true }
+    );
+    expect(result.effectiveProperties).toEqual({ FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 3 } });
+    expect(input('GetFunctionScalingConfigCommand')).toEqual({ FunctionName: FN, Qualifier: '3' });
+  });
+
+  it("masks the poll's debug line and message with the operation's maskSecrets", async () => {
+    const debug = vi.spyOn(ConsoleLogger.prototype, 'debug').mockImplementation(() => undefined);
+    responses['GetFunctionConfigurationCommand'] = { State: 'Failed', StateReason: 'reason text', StateReasonCode: 'X' };
+    const maskSecrets = (t: string) => t.replaceAll('f1', '***');
+    const error = await failure(versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }, { maskSecrets }));
+    const lines = debug.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('reason text'));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).not.toContain('f1');
+    expect(error.message).not.toContain('f1');
+  });
+});

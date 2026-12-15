@@ -254,7 +254,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
           this.client(),
           req.functionName,
           req.name,
-          req.concurrency.value
+          req.concurrency.value,
+          maskerOrIdentity(context?.maskSecrets)
         );
       }
       const effectiveProperties = recordedWithSkipped(p, req.skipped);
@@ -344,14 +345,19 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
             this.client(),
             split.functionArn,
             split.qualifier,
-            desired
+            desired,
+            mask
           );
         } else if (desired === undefined && previous['ProvisionedConcurrencyConfig'] != null) {
           await deleteProvisionedConcurrency(this.client(), split.functionArn, split.qualifier);
         }
       }
-      // A skipped block was not sent: the alias keeps the previous record's.
-      const effectiveProperties = recordedWithSkipped(p, req.skipped, previous);
+      // A skipped block was not sent: the alias keeps what it held.
+      const effectiveProperties = recordedWithSkipped(
+        p,
+        req.skipped,
+        await this.keptValues(physicalId, req.skipped, previous)
+      );
       return {
         physicalId,
         wasReplaced: false,
@@ -361,6 +367,41 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);
     }
+  }
+
+  /**
+   * What the alias still holds for each skipped key: the previous record's
+   * value when it is usable, else the live reading (a record whose own value
+   * is unusable would otherwise record the junk again); an absent previous
+   * drops the key.
+   */
+  private async keptValues(
+    physicalId: string,
+    skipped: readonly string[],
+    previous: Bag
+  ): Promise<Bag> {
+    const usable: Record<string, (v: unknown) => unknown> = {
+      Description: (v) => requireConfigString(v, '', 'Description'),
+      RoutingConfig: routingConfig,
+      ProvisionedConcurrencyConfig: provisionedConcurrency,
+    };
+    const kept: Bag = {};
+    let live: Bag | undefined;
+    for (const key of skipped) {
+      const prev = previous[key];
+      if (prev == null) continue;
+      try {
+        usable[key]?.(prev);
+        kept[key] = prev;
+      } catch {
+        if (live === undefined) {
+          const read = await this.readCurrentState(physicalId, '', TYPE, {});
+          live = read !== undefined && read !== RESOURCE_NOT_FOUND ? (read as Bag) : {};
+        }
+        if (live[key] !== undefined) kept[key] = live[key];
+      }
+    }
+    return kept;
   }
 
   /** `DeleteAlias`; an alias or function already gone is deleted. */
