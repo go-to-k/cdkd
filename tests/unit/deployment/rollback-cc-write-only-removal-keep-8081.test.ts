@@ -141,6 +141,33 @@ describe('completed op revert through Cloud Control (#8081)', () => {
   });
 });
 
+describe.each(['revert', 'revert-failed'] as const)('%s: versioned trust store (#8310)', (arm) => {
+  const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
+  const bucket = { CaCertificatesBundleS3Bucket: 'test-bucket' };
+  const key = { CaCertificatesBundleS3Key: 'False' };
+  const version = 'CaCertificatesBundleS3ObjectVersion';
+  const pinned = { ...bucket, ...key, [version]: 'pinned' };
+
+  it.each([
+    { restored: { ...bucket, ...key }, keep: false },
+    { restored: bucket, keep: true },
+    { restored: key, keep: true },
+  ])('checks the source on the restored side $restored', async ({ restored, keep }) => {
+    const run = await runArm(arm, {
+      type,
+      restored,
+      current: arm === 'revert' ? pinned : restored,
+      attempted: arm === 'revert-failed' ? pinned : undefined,
+    });
+    // #8040 also keeps a missing bucket or key on completed updates. A failed
+    // update has no confirmed write-only value to copy, so it warns instead.
+    const expected = keep && arm === 'revert' ? pinned : restored;
+    expect(run.warned.includes(version)).toBe(keep);
+    expect(run.update.mock.calls[0]![3]).toEqual(expected);
+    expect(run.record?.properties).toEqual(expected);
+  });
+});
+
 describe('completed op revert: what is not kept (#8081)', () => {
   it('a restored record holding the property is reverted to ITS value, not the forward one', async () => {
     const old = [{ Region: 'us-west-2', ReadCapacityUnits: 5 }];

@@ -874,6 +874,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-write-only-reapplied-inputs",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-secret-version",
       "annotated": false,
       "scenarios": []
@@ -4920,6 +4925,7 @@
     "cc-to-sdk-reroute-vpc-endpoint",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
+    "cc-write-only-reapplied-inputs",
     "cc-write-only-secret-version",
     "cdk-cross-account-lookup-role",
     "cloudtrail-trail",

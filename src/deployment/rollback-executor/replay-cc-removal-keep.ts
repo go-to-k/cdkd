@@ -212,9 +212,11 @@ export function classifyCcRemovals(
     if (restoredHolds(property)) continue;
     if (holdsNothing(removedFrom[property])) continue;
     if (superseded(property)) continue;
-    // A swap row is judged against the restored record, the revert's desired side.
-    const declared = (sibling: string): boolean => swapKeyDeclared(restored, sibling);
-    if (!decideCcWriteOnlyRemoval(resourceType, property, undefined, declared).refused) continue;
+    // Judge swaps and bundle sources against the restored record, the revert's desired side.
+    const decision = decideCcWriteOnlyRemoval(resourceType, property, undefined, (sibling, kind) =>
+      swapKeyDeclared(restored, sibling, kind)
+    );
+    if (!decision.refused) continue;
     sort(property);
   }
   // go-to-k/cdkd#8184: a key the type's read model omits, by #8171's

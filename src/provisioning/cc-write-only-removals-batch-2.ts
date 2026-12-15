@@ -15,6 +15,74 @@ function refuse(cause: string, nextStep: string): CcWriteOnlyRemovalMeasurement 
 
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
   [
+    'AWS::BedrockAgentCore::Memory',
+    {
+      MemoryStrategies: refuse(
+        'CloudFormation removed the memory strategy, while Cloud Control left it active',
+        'keep MemoryStrategies declared with the intended strategies'
+      ),
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::Policy',
+    {
+      ValidationMode: refuse(
+        'CloudFormation revalidated the policy and rejected the unrestricted denial, while Cloud Control left the policy active',
+        'keep ValidationMode explicit and review policy findings before changing it'
+      ),
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::ApiKeyCredentialProvider',
+    {
+      ApiKey: refuse(
+        'both paths required the API key for a managed secret',
+        'keep ApiKey declared for the managed secret'
+      ),
+      ApiKeySecretConfig: refuse(
+        'both paths required the secret configuration for an external secret',
+        'keep ApiKeySecretConfig declared for the external secret'
+      ),
+      ApiKeySecretSource: refuse(
+        'both paths kept the managed secret, but that does not establish what happens to an external secret',
+        'keep ApiKeySecretSource explicit to select the intended secret source'
+      ),
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::OAuth2CredentialProvider',
+    {
+      Oauth2ProviderConfigInput: refuse(
+        'both paths kept the provider and the same secret reference, but the read does not establish which credentials would be used',
+        'keep Oauth2ProviderConfigInput declared with the intended provider settings'
+      ),
+    },
+  ],
+  [
+    'AWS::Route53::RecordSet',
+    {
+      Comment: NO_OP,
+    },
+  ],
+  [
+    'AWS::CodeCommit::Repository',
+    {
+      Code: NO_OP,
+    },
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::TrustStore',
+    {
+      CaCertificatesBundleS3ObjectVersion: {
+        // Both paths loaded the latest version (two CAs instead of one).
+        // cdkd resends the unchanged bucket and key as write-only inputs.
+        ...measurement,
+        verdict: 'reapply-cfn-parity',
+        reapplyWith: ['CaCertificatesBundleS3Bucket', 'CaCertificatesBundleS3Key'],
+      },
+    },
+  ],
+  [
     'AWS::Batch::JobDefinition',
     {
       ResourceRetentionPolicy: refuse(

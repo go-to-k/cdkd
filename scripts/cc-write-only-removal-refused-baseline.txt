@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 511
+# Ceiling: 502
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -40,16 +40,12 @@ AWS::Bedrock::Agent ActionGroups AutoPrepare
 AWS::Bedrock::AutomatedReasoningPolicy PolicyDefinition
 AWS::Bedrock::Flow DefinitionS3Location DefinitionString DefinitionSubstitutions
 AWS::Bedrock::Prompt Variants
-AWS::BedrockAgentCore::ApiKeyCredentialProvider ApiKey ApiKeySecretConfig ApiKeySecretSource
 AWS::BedrockAgentCore::ConfigurationBundle BranchName CommitMessage CreatedBy
 AWS::BedrockAgentCore::Dataset SchemaType
 AWS::BedrockAgentCore::Gateway AuthorizerConfiguration
 AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint
 AWS::BedrockAgentCore::HarnessEndpoint TargetVersion
-AWS::BedrockAgentCore::Memory MemoryStrategies
-AWS::BedrockAgentCore::OAuth2CredentialProvider Oauth2ProviderConfigInput
 AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
-AWS::BedrockAgentCore::Policy ValidationMode
 AWS::Cassandra::Keyspace ClientSideTimestampsEnabled ReplicationSpecification
 AWS::CloudExtensions::Profile ExtensionDefaults
 AWS::CloudExtensions::ProfileEntry Interfaces Settings
@@ -60,7 +56,6 @@ AWS::CloudFront::ConnectionFunction AutoPublish
 AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
-AWS::CodeCommit::Repository Code
 AWS::CodePipeline::Webhook TargetPipelineVersion
 AWS::Cognito::ManagedLoginBranding ReturnMergedResources
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
@@ -131,7 +126,6 @@ AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType 
 AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
-AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
 AWS::Events::EventBusPolicy Condition
@@ -235,7 +229,6 @@ AWS::RedshiftServerless::Workgroup ConfigParameters RecoveryPointId SecurityGrou
 AWS::RefactorSpaces::Route DefaultRoute UriPathRoute
 AWS::RoboMaker::RobotApplication Sources
 AWS::RoboMaker::SimulationApplication RenderingEngine Sources
-AWS::Route53::RecordSet Comment
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains

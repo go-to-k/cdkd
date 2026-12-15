@@ -1550,6 +1550,7 @@
       "integs": [
         "cc-required-name-generation",
         "cc-to-sdk-reroute-common-types-10",
+        "cc-write-only-reapplied-inputs",
         "codecommit"
       ],
       "signals": {
@@ -1557,6 +1558,9 @@
           "literal"
         ],
         "cc-to-sdk-reroute-common-types-10": [
+          "literal"
+        ],
+        "cc-write-only-reapplied-inputs": [
           "literal"
         ],
         "codecommit": [
@@ -5534,6 +5538,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-write-only-reapplied-inputs",
         "codebuild-project",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
@@ -5725,6 +5730,9 @@
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
+        ],
+        "cc-write-only-reapplied-inputs": [
+          "l1"
         ],
         "codebuild-project": [
           "l1"
@@ -11080,6 +11088,7 @@
       "resourceType": "AWS::Route53::HostedZone",
       "integs": [
         "cc-to-sdk-reroute-hosted-zone",
+        "cc-write-only-reapplied-inputs",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
         "rollback-observed-baseline-refresh",
@@ -11092,6 +11101,9 @@
         "cc-to-sdk-reroute-hosted-zone": [
           "l1",
           "literal"
+        ],
+        "cc-write-only-reapplied-inputs": [
+          "l1"
         ],
         "drift-sibling-query-logging-archive-rule": [
           "l1",
@@ -11123,11 +11135,16 @@
     {
       "resourceType": "AWS::Route53::RecordSet",
       "integs": [
+        "cc-write-only-reapplied-inputs",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import"
       ],
       "signals": {
+        "cc-write-only-reapplied-inputs": [
+          "l1",
+          "literal"
+        ],
         "rollback-observed-baseline-refresh": [
           "l2"
         ],
