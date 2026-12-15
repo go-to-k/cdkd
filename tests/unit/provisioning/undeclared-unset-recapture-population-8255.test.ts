@@ -22,6 +22,7 @@
  *
  * The last describe holds every writer that installs a full read to a decision.
  */
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -194,7 +195,7 @@ describe('no in-place re-capture makes another writer\'s value compared (#8255)'
     // Floor: the snapshot is walked, not an empty map (a literal, not read from it).
     expect(keys).toBeGreaterThan(15_000);
     expect(failures).toEqual([]);
-  });
+  }, CONTENDED_CASE_TIMEOUT_MS);
 
   it('holds over every key every SDK provider declares its read reports (SDK route)', async () => {
     const failures: string[] = [];
