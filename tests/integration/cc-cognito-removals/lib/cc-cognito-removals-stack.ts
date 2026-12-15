@@ -15,6 +15,7 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
     const nested = phase === 'nested' && process.env.CDKD_TEST_REMOVAL !== 'true';
     const legacy = phase === 'legacy' || phase === 'siblings';
     const factor = phase === 'factor' || phase === 'rollback';
+    const preferred = phase === 'preferred' || phase === 'rollback-preferred';
     const pool = new cdk.CfnResource(this, 'Pool', {
       type: 'AWS::Cognito::UserPool',
       properties: {
@@ -33,14 +34,14 @@ export class CcCognitoRemovalsStack extends cdk.Stack {
         EmailVerificationSubject:
           phase === 'legacy' ? 'Legacy subject' : phase === 'rollback' ? 'Rollback subject' : undefined,
         SmsVerificationMessage: legacy ? 'SMS code {####}' : undefined,
-        WebAuthnUserVerification: nested ? 'required' : phase === 'preferred' ? 'preferred' : undefined,
+        WebAuthnUserVerification: nested ? 'required' : preferred ? 'preferred' : undefined,
         WebAuthnFactorConfiguration: factor ? 'SINGLE_FACTOR' : undefined,
       },
     });
     pool.overrideLogicalId('Pool');
     pool.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    if (phase === 'rollback') {
+    if (phase === 'rollback' || phase === 'rollback-preferred') {
       // The Ref forces the update to finish first. Cognito forbids spaces
       // in group names, so no group is created.
       new cdk.CfnResource(this, 'InvalidGroup', {

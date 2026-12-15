@@ -81,7 +81,7 @@ import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
-import { withCognitoMessageRemovals } from '../cc-cognito-removals.js';
+import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
@@ -204,6 +204,20 @@ export async function updateInIdLogScope(
       resourceType,
       withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
+
+    if (resourceType === 'AWS::Cognito::UserPool') {
+      restoreCognitoVerification(
+        previousProperties,
+        cleanProperties,
+        cleanPreviousProperties,
+        physicalId,
+        context,
+        () =>
+          idLog.warn(
+            `${logicalId}: rollback could not verify the prior WebAuthnUserVerification setting. Check the user pool and restore its verification requirement before retrying.`
+          )
+      );
+    }
 
     if (resourceType === NETWORK_INTERFACE_TYPE) {
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
@@ -487,12 +501,15 @@ export async function updateInIdLogScope(
     );
 
     if (resourceType === 'AWS::Cognito::UserPool') {
-      patch = await withCognitoMessageRemovals(
+      patch = await withCognitoRemovals(
         patch,
         cleanPreviousProperties,
         cleanProperties,
-        () => live.readRequired('clear both spellings of a verification message')
+        physicalId,
+        () => live.readRequired('identify the Cognito verification settings to remove', true),
+        context
       );
+      if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
     let keptAllocations: Map<string, unknown> | undefined;

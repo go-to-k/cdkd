@@ -1,5 +1,5 @@
 ------------------------- MODULE CdkdCognitoRemovals -------------------------
-(* One Cloud Control update to an AWS::Cognito::UserPool. Its three code
+(* Cloud Control updates to an AWS::Cognito::UserPool. Its three code
    verification text fields each have a nested and a legacy spelling. A
    read-back may show both, and the handler can preserve text through the
    spelling the patch left behind (#8325). Removing WebAuthnUserVerification
@@ -16,27 +16,41 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:257).
+                  pair (cloud-control/update.ts:271).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
-                  field when neither is declared on the desired side.
+                  field when neither is declared on the desired side
+                  (cc-cognito-removals.ts:119).
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:764,
-                  cc-top-level-removals-batch-8.ts:146).
+                  (cc-top-level-removals.ts:780,
+                  cc-top-level-removals-batch-8.ts:171).
+     AddFactor    If an earlier removal kept the value, adding
+                  WebAuthnFactorConfiguration: SINGLE_FACTOR clears the
+                  omitted setting when the live value still agrees with
+                  the earlier confirmed observation
+                  (cc-cognito-removals.ts:84).
+     Replay       If a failed update changed a setting an earlier removal
+                  kept, replay restores the value from that observation
+                  (cc-cognito-removals.ts:35).
 
-   ASSUMPTIONS: model an accepted patch, its immediate read-back, and one
-   update per execution. Each initial custom text can be read back through
+   ASSUMPTIONS: model an accepted patch and its immediate read-back. The
+   single-update cases and the retained-verification sequence are separate
+   executions. Each initial custom text can be read back through
    both spellings even when the previous side names only one. Unrelated
    leaves and the three logical text fields are independently writable.
    TextPatch treats edits to a nested object as edits to its leaves.
    The finite aliases, replacement values and MFA bags represent the
-   measured cases; errors and routing decisions are outside this model. *)
+   measured cases. The failed update arm models a write that reached AWS
+   before failure; other errors and routing decisions are outside this
+   model. *)
 
 CONSTANTS ClearAliases, KeepLastVerification
 
-VARIABLES done, last
+VARIABLES done, last, sequence
+
+vars == <<done, last, sequence>>
 
 Modes == {"forward", "rollback", "drift"}
 TextFields == {"EmailMessage", "EmailSubject", "SmsMessage"}
@@ -97,28 +111,84 @@ ApplyText(text) ==
         ELSE IF path \in patch.removals THEN "unset"
         ELSE before[path]]
 
-VerificationPatch(change, mfa) ==
-  IF change.prior = change.desired THEN "keep"
+ValidVerification(value) == value \in {"required", "preferred"}
+
+VerificationPatch(change, mfa, live, observed) ==
+  IF KeepLastVerification /\ change.prior = "unset" /\ change.desired = "unset"
+     /\ HasFactor(mfa) /\ ValidVerification(observed) /\ live = observed
+  THEN "unset"
+  ELSE IF change.prior = change.desired THEN "keep"
   ELSE IF KeepLastVerification /\ change.desired = "unset" /\ ~HasFactor(mfa)
        THEN "keep"
        ELSE change.desired
 
-ApplyVerification(change, mfa) ==
-  LET patch == VerificationPatch(change, mfa)
-  IN IF patch = "keep" THEN change.prior ELSE patch
+ApplyVerification(change, mfa, live, observed) ==
+  LET patch == VerificationPatch(change, mfa, live, observed)
+  IN IF patch = "keep" THEN live ELSE patch
 
-Init == /\ done = FALSE /\ last = <<>>
+Init ==
+  /\ done = FALSE /\ last = <<>>
+  /\ sequence = [stage |-> "declared", live |-> "required",
+                 saved |-> "unset", capture |-> "missing", before |-> "unset"]
 
 Update ==
   /\ ~done
+  /\ sequence.stage = "declared"
   /\ done' = TRUE
+  /\ UNCHANGED sequence
   /\ \E mode \in Modes, text \in [TextFields -> TextChanges],
         verification \in VerificationChanges, mfa \in MfaInputs :
        last' = [mode |-> mode, text |-> text, verification |-> verification,
                 mfa |-> mfa, textAfter |-> ApplyText(text),
-                verificationAfter |-> ApplyVerification(verification, mfa)]
+                verificationAfter |-> ApplyVerification(verification, mfa,
+                                                        verification.prior, "unset")]
 
-Spec == Init /\ [][Update]_<<done, last>>
+DropDeclaration ==
+  /\ sequence.stage = "declared"
+  /\ \E capture \in {"confirmed", "missing", "malformed"} :
+       LET change == [prior |-> "required", desired |-> "unset"]
+           result == ApplyVerification(change, "none", sequence.live, "unset")
+           saved == CASE capture = "confirmed" -> result
+                      [] capture = "malformed" -> "unusable"
+                      [] OTHER -> "unset"
+       IN sequence' = [sequence EXCEPT !.stage = "retained", !.live = result,
+                                       !.capture = capture, !.saved = saved]
+
+ExternalWrite ==
+  /\ sequence.stage = "retained"
+  /\ \E live \in {"preferred", "unset"} :
+       sequence' = [sequence EXCEPT !.stage = "external", !.live = live]
+
+AddFactor ==
+  /\ sequence.stage \in {"retained", "external"}
+  /\ LET change == [prior |-> "unset", desired |-> "unset"]
+         result == ApplyVerification(change, "WebAuthnFactorConfiguration",
+                                     sequence.live, sequence.saved)
+     IN sequence' = [sequence EXCEPT !.stage = "factor-added", !.live = result,
+                                     !.before = sequence.live]
+
+FailedUpdate ==
+  /\ sequence.stage \in {"retained", "external"}
+  /\ LET change == [prior |-> "unset", desired |-> "preferred"]
+         result == ApplyVerification(change, "none", sequence.live, sequence.saved)
+     IN sequence' = [sequence EXCEPT !.stage = "failed", !.live = result]
+
+Replay ==
+  /\ sequence.stage = "failed"
+  /\ LET desired == IF KeepLastVerification /\ ValidVerification(sequence.saved)
+                    THEN sequence.saved ELSE "unset"
+         change == [prior |-> "preferred", desired |-> desired]
+         result == ApplyVerification(change, "none", sequence.live, "unset")
+     IN sequence' = [sequence EXCEPT !.stage = "replayed", !.live = result]
+
+RetainedVerification ==
+  /\ ~done
+  /\ (DropDeclaration \/ ExternalWrite \/ AddFactor \/ FailedUpdate \/ Replay)
+  /\ UNCHANGED <<done, last>>
+
+Next == Update \/ RetainedVerification
+
+Spec == Init /\ [][Next]_vars
 
 NoStaleText ==
   IF ~done THEN TRUE
@@ -136,11 +206,26 @@ NoSiblingLoss ==
                 last.text[field].value = "old") =>
                  \A spelling \in Spellings : last.textAfter[<<field, spelling>>] = "old"
 
-VerificationParity ==
+SingleUpdateParity ==
   IF ~done THEN TRUE
   ELSE CASE last.verification.desired # "unset" ->
               last.verificationAfter = last.verification.desired
          [] last.mfa \in {"none", "MfaConfiguration=OFF", "SmsAuthenticationMessage", "Tags"} ->
               last.verificationAfter = last.verification.prior
          [] OTHER -> last.verificationAfter = "unset"
+
+VerificationParity ==
+  /\ SingleUpdateParity
+  /\ (sequence.capture = "confirmed" => sequence.saved = "required")
+  /\ CASE sequence.stage = "retained" -> sequence.live = "required"
+       [] sequence.stage = "factor-added" ->
+            IF sequence.before = "required" /\ sequence.capture = "confirmed"
+            THEN sequence.live = "unset"
+            ELSE sequence.live = sequence.before
+       [] sequence.stage = "failed" -> sequence.live = "preferred"
+       [] sequence.stage = "replayed" ->
+            IF sequence.capture = "confirmed"
+            THEN sequence.live = "required"
+            ELSE sequence.live = "preferred"
+       [] OTHER -> TRUE
 =============================================================================

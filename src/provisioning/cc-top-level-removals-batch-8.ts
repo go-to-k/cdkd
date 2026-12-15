@@ -11,6 +11,11 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 const BATCH_8 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_8, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_8, verdict: 'kept-cfn-parity' };
+export const VERIFICATION_COMPANIONS = [
+  'EnabledMfas',
+  'WebAuthnRelyingPartyID',
+  'WebAuthnFactorConfiguration',
+] as const;
 const MESSAGE_RESET: CcRemovalMeasurement = {
   verdict: 'reset',
   measuredOn: '2026-12-15',
@@ -167,13 +172,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
         verdict: 'kept-cfn-parity',
         measuredOn: '2026-12-15',
         evidence: '#8326',
-        onlyWhileUndeclared: [
-          'EnabledMfas',
-          'WebAuthnRelyingPartyID',
-          'WebAuthnFactorConfiguration',
-        ],
-        omitRemoval:
-          'Cloud Control clears the verification setting when CloudFormation leaves the last WebAuthn setting in place.',
+        onlyWhileUndeclared: VERIFICATION_COMPANIONS,
+        omitRemoval: 'Cloud Control would clear a verification setting that CloudFormation keeps',
       },
     },
   ],

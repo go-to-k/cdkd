@@ -3007,6 +3007,7 @@
       "flag": "--state-prefix",
       "integs": [
         "api-gateway-retained-references",
+        "cc-cognito-removals",
         "cdk-cross-account-lookup-role",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",

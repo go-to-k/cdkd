@@ -2,9 +2,11 @@
  * NoStaleText, NoSiblingLoss and VerificationParity in CdkdCognitoRemovals.tla
  * map to the actual patch delivered to Cloud Control (#8325, #8326).
  */
-import { withCognitoMessageRemovals } from '../../../src/provisioning/cc-cognito-removals.js';
+import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/read.js';
+import { withCognitoRemovals } from '../../../src/provisioning/cc-cognito-removals.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
+const warn = vi.fn();
 const mockCloudControlSend = vi.fn();
 const mockCloudFormationSend = vi.fn();
 
@@ -22,7 +24,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   const child = {
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: (...args: unknown[]) => warn(...args),
     error: vi.fn(),
     child: () => child,
   };
@@ -73,7 +75,11 @@ beforeEach(() => {
   clearWriteOnlyPropertiesCache();
   clearCreateOnlyPropertiesCache();
   mockCloudFormationSend.mockResolvedValue({
-    Schema: JSON.stringify({ properties: {}, writeOnlyProperties: [], readOnlyProperties: [] }),
+    Schema: JSON.stringify({
+      properties: {},
+      writeOnlyProperties: ['/properties/EnabledMfas'],
+      readOnlyProperties: [],
+    }),
   });
 
   provider = new CloudControlProvider();
@@ -98,10 +104,11 @@ describe('NoStaleText: both spellings of the same Cognito message (#8325)', () =
   it('refuses a partial removal when the model is unavailable', async () => {
     const previous = { EmailVerificationSubject: 'obsolete' };
     await expect(
-      withCognitoMessageRemovals(
+      withCognitoRemovals(
         [{ op: 'remove', path: '/EmailVerificationSubject' }],
         previous,
         {},
+        'p',
         async () => undefined
       )
     ).rejects.toThrow('Could not read the Cognito verification message aliases');
@@ -213,11 +220,119 @@ describe('VerificationParity: last WebAuthn user verification setting (#8326)', 
     { WebAuthnRelyingPartyID: 'example.com' },
   ])('sends the removal beside %o', async (sibling) => {
     const old = { ...required, ...sibling };
-    expect(await update(old, sibling, old)).toEqual([{ op: 'remove', path: '/' + key }]);
+    const patch = await update(old, sibling, old);
+    expect(patch).toContainEqual({ op: 'remove', path: '/' + key });
+    if ('EnabledMfas' in sibling)
+      expect(patch).toContainEqual({ op: 'add', path: '/EnabledMfas', value: sibling.EnabledMfas });
   });
   it('still updates an explicitly declared value', async () => {
     expect(await update(required, { [key]: 'preferred' }, required)).toEqual([
       { op: 'add', path: '/' + key, value: 'preferred' },
     ]);
   });
+});
+
+describe('UserPool read failures and repeated changes', () => {
+  const required = { WebAuthnUserVerification: 'required' };
+  const preferred = { WebAuthnUserVerification: 'preferred' };
+  const factor = { WebAuthnFactorConfiguration: 'SINGLE_FACTOR' };
+  const subject = { EmailVerificationSubject: 'old subject' };
+  it.each([
+    ['AccessDeniedException', 1],
+    ['ThrottlingException', 5],
+  ] as const)('fails before sending a partial patch on %s', async (name, attempts) => {
+    ccModelReadRetryDelays.sleep = () => Promise.resolve();
+    try {
+      mockCloudControlSend.mockRejectedValue(Object.assign(new Error('internal text'), { name }));
+      await expect(provider.update('Pool', 'p', type, {}, subject)).rejects.toThrow(
+        new RegExp(name + '.*Cognito verification settings.*nothing was sent')
+      );
+      expect(sent('GetResourceCommand')).toHaveLength(attempts);
+      expect(sent('UpdateResourceCommand')).toHaveLength(0);
+    } finally {
+      delete ccModelReadRetryDelays.sleep;
+    }
+  });
+  it('omits an already cleared path, keeping any cleanup of its surviving mirror', async () => {
+    const patch = await update(subject, {}, { [template]: { EmailSubject: 'old subject' } });
+    expect(patch).toEqual([{ op: 'remove', path: '/' + template + '/EmailSubject' }]);
+  });
+  it('sends nothing when both spellings already disappeared', async () => {
+    wireCloudControl('p', { UserPoolId: 'p' });
+    expect((await provider.update('Pool', 'p', type, {}, subject)).sentNothing).toBe(true);
+    expect(sent('UpdateResourceCommand')).toHaveLength(0);
+  });
+  it('does not drop verification beside an SMS authentication message', async () => {
+    const sms = { SmsAuthenticationMessage: 'Code {####}' };
+    expect(await update(required, sms, required)).toEqual([
+      { op: 'add', path: '/SmsAuthenticationMessage', value: sms.SmsAuthenticationMessage },
+    ]);
+  });
+  it.each([
+    ['required', true],
+    ['preferred', false],
+    [undefined, false],
+  ] as const)(
+    'checks the live observation before clearing a previously kept value (%s)',
+    async (value, remove) => {
+      wireCloudControl('p', { WebAuthnUserVerification: value });
+      await provider.update('Pool', 'p', type, factor, {}, { observedBeforeUpdate: required });
+      expect(
+        patchSent().some((op) => op.op === 'remove' && op.path === '/WebAuthnUserVerification')
+      ).toBe(remove);
+    }
+  );
+  it('does not clear an unrecorded live requirement', async () => {
+    expect(await update({}, factor, required)).toEqual([
+      { op: 'add', path: '/WebAuthnFactorConfiguration', value: 'SINGLE_FACTOR' },
+    ]);
+  });
+  it('ignores observations that identify a different pool', async () => {
+    const other = { UserPoolId: 'other', ...required };
+    wireCloudControl('p', required);
+    await provider.update('Pool', 'p', type, factor, {}, { observedBeforeUpdate: other });
+    expect(patchSent()).toEqual([
+      { op: 'add', path: '/WebAuthnFactorConfiguration', value: 'SINGLE_FACTOR' },
+    ]);
+    await provider.update('Pool', 'p', type, {}, preferred, {
+      replayingState: true,
+      restoredObservedProperties: other,
+    });
+    expect(sent('UpdateResourceCommand')).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not verify the prior WebAuthnUserVerification')
+    );
+  });
+  it('restores the confirmed requirement when rolling back a new preference', async () => {
+    wireCloudControl('p', preferred);
+    await provider.update('Pool', 'p', type, {}, preferred, {
+      replayingState: true,
+      restoredObservedProperties: required,
+    });
+    expect(patchSent()).toEqual([
+      { op: 'add', path: '/WebAuthnUserVerification', value: 'required' },
+    ]);
+  });
+  it('restores a known absence during replay', async () => {
+    wireCloudControl('p', preferred);
+    await provider.update('Pool', 'p', type, {}, preferred, {
+      replayingState: true,
+      restoredObservedProperties: { UserPoolId: 'p' },
+    });
+    expect(patchSent()).toEqual([{ op: 'remove', path: '/WebAuthnUserVerification' }]);
+  });
+  it.each([undefined, '***', 'bad'] as const)(
+    'never sends an invalid replay observation (%s)',
+    async (value) => {
+      wireCloudControl('p', preferred);
+      await provider.update('Pool', 'p', type, {}, preferred, {
+        replayingState: true,
+        restoredObservedProperties: { WebAuthnUserVerification: value },
+      });
+      expect(sent('UpdateResourceCommand')).toHaveLength(0);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('could not verify the prior WebAuthnUserVerification')
+      );
+    }
+  );
 });

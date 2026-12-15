@@ -36,10 +36,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 STACK="CdkdCcCognitoRemovalsExample"
 REGION="${AWS_REGION:-us-east-1}"
-STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
-JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
-RUN_LOCK="cdkd/${STACK}/${REGION}/fixture.lock"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 [ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
@@ -47,6 +43,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
 export CDKD_TEST_RUN_ID
 NAME="${STACK}-${CDKD_TEST_RUN_ID}"
+STATE_PREFIX="cdkd-8325-${CDKD_TEST_RUN_ID}"
+STATE_KEY="${STATE_PREFIX}/${STACK}/${REGION}/state.json"
+LOCK_KEY="${STATE_PREFIX}/${STACK}/${REGION}/lock.json"
+JOURNAL_KEY="${STATE_PREFIX}/${STACK}/${REGION}/rollback-journal.json"
 echo "==> Run ${NAME}"
 
 state() {
@@ -58,12 +58,6 @@ assert_no_state() {
     assert_gone "${key} exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}"
   done
 }
-release_lock() {
-  aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${RUN_LOCK}" --region "${REGION}" >/dev/null
-}
-# Drift uses the default state prefix. Serialize runs and never take over
-# an existing deployment, even if a previous run stopped before teardown.
-aws s3api put-object --bucket "${STATE_BUCKET}" --key "${RUN_LOCK}" --region "${REGION}" --if-none-match '*' >/dev/null
 STARTED=false
 cleanup() { (
   set +eu
@@ -74,7 +68,7 @@ cleanup() { (
     esac
     if state | jq -e --arg name "${NAME}" '.properties.UserPoolName == $name' >/dev/null; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-        --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+        --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
     # A failed creation can leave an unrecorded pool. Check the exact
     # per-run name against both the listing and the pool behind its ID.
@@ -95,21 +89,34 @@ cleanup() { (
       args=(--next-token "${token}")
     done
   fi
-  release_lock
 ) }
+# EXIT owns teardown even on interruption. The signal handler only reports it.
+interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
 trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
+trap '(exit 130); interrupted; exit 130' INT
+trap '(exit 143); interrupted; exit 143' TERM
 assert_no_state
 STARTED=true
 
 deploy() {
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes "$@"
 }
 update_pool() {
   local phase="$1"
   shift
   CDKD_TEST_UPDATE="${phase}" deploy --pin-cc-api Pool "$@"
+}
+fail_after_update() {
+  local out
+  if out="$(update_pool "$1" --no-rollback 2>&1)"; then
+    fail "invalid group unexpectedly succeeded: ${out}"
+  fi
+  grep -qF 'InvalidGroup' <<<"${out}" || fail "expected the dependent group to fail: ${out}"
+}
+rollback_pool() {
+  node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 }
 assert_pool() {
   local record
@@ -136,6 +143,12 @@ assert_webauthn() {
     jq -ce '.WebAuthnConfiguration | [.UserVerification, .FactorConfiguration]')" || return 1
   jq -e --argjson expected "$1" '. == $expected' <<<"${live}" >/dev/null || fail "expected WebAuthn $1, got ${live}"
 }
+assert_factor_only() {
+  assert_text after "${EMPTY}"
+  assert_webauthn '[null,"SINGLE_FACTOR"]'
+  state | jq -e '.properties | .WebAuthnFactorConfiguration == "SINGLE_FACTOR" and (has("WebAuthnUserVerification") | not)' \
+    >/dev/null || fail "unexpected WebAuthn state"
+}
 EMPTY='[null,null,null]'
 unset CDKD_TEST_UPDATE CDKD_TEST_REMOVAL
 echo "==> Create an empty pool and move it to Cloud Control"
@@ -154,6 +167,20 @@ assert_webauthn '["required","SINGLE_FACTOR"]'
 state | jq -e '.properties | (has("VerificationMessageTemplate") or has("WebAuthnUserVerification")) | not' \
   >/dev/null || fail "removed settings still declared"
 
+echo "==> Restore the retained required setting on rollback without declaring it"
+fail_after_update rollback-preferred
+assert_pool
+assert_webauthn '["preferred","SINGLE_FACTOR"]'
+rollback_pool
+assert_pool
+assert_webauthn '["required","SINGLE_FACTOR"]'
+state | jq -e '.properties | (has("WebAuthnUserVerification") or has("WebAuthnFactorConfiguration")) | not' \
+  >/dev/null || fail "rollback declared a retained WebAuthn setting"
+
+echo "==> Add only the factor setting and clear the previously retained user verification"
+update_pool factor
+assert_factor_only
+
 echo "==> Add all legacy aliases, remove only the subject, then clear the rest"
 update_pool legacy
 assert_text after '["Legacy subject","Legacy code {####}","SMS code {####}"]'
@@ -167,35 +194,31 @@ update_pool preferred
 assert_pool
 assert_webauthn '["preferred","SINGLE_FACTOR"]'
 update_pool factor
-assert_text after "${EMPTY}"
-assert_webauthn '[null,"SINGLE_FACTOR"]'
-state | jq -e '.properties | .WebAuthnFactorConfiguration == "SINGLE_FACTOR" and (has("WebAuthnUserVerification") | not)' \
-  >/dev/null || fail "unexpected WebAuthn state"
+assert_factor_only
 
 echo "==> Revert an out-of-band subject to the captured unset baseline"
 aws cognito-idp update-user-pool --user-pool-id "${POOL}" --region "${REGION}" --user-pool-tier ESSENTIALS \
   --admin-create-user-config AllowAdminCreateUserOnly=true --email-verification-subject 'Drift subject'
 assert_text after '["Drift subject",null,null]'
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --revert --yes
 assert_text after "${EMPTY}"
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}"
 
 echo "==> Fail a dependent group, observe the forward write, then roll back"
-if OUT="$(update_pool rollback --no-rollback 2>&1)"; then
-  fail "invalid group unexpectedly succeeded: ${OUT}"
-fi
-grep -qF 'InvalidGroup' <<<"${OUT}" || fail "expected the dependent group to fail: ${OUT}"
+fail_after_update rollback
 assert_text after '["Rollback subject",null,null]'
-node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+rollback_pool
 assert_text after "${EMPTY}"
 assert_webauthn '[null,"SINGLE_FACTOR"]'
 state | jq -e '.properties | (has("EmailVerificationSubject") or has("VerificationMessageTemplate")) | not' \
   >/dev/null || fail "rollback kept the verification subject in state"
 
 echo "==> Destroy the pool and verify cleanup"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
 assert_no_state
-release_lock
 trap - EXIT INT TERM
 echo "[verify] PASS — Cognito verification removals, drift revert, rollback and clean destroy"

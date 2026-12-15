@@ -1700,12 +1700,14 @@ recorded and stays in the baseline.
 A `refuse-cc-cannot` row is refused the same way where CloudFormation applies
 the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
 `refusedWhenEmptied` also refuses an emptied list (CodeBuild Fleet `Tags`,
-#8169). A `kept-cfn-parity` row with `omitRemoval` is one CloudFormation
-completes with the value kept while Cloud Control rejects the `remove` (a
-schema-required key such as SSM Association `Name`, or an EKS nodegroup block
-the handler sends as an empty call): the Cloud Control update leaves the key
-out of both sides of its patch, so AWS keeps it and the record follows the
-template (#8169).
+#8169). For a `kept-cfn-parity` row with `omitRemoval`, cdkd omits the key
+from both sides of the Cloud Control patch so AWS keeps it as CloudFormation
+does. Cloud Control may reject the removal (SSM Association `Name` or an
+EKS nodegroup block sent as an empty call, #8169) or clear the value.
+Cognito keeps `WebAuthnUserVerification` only when the template omits
+`EnabledMfas`, `WebAuthnFactorConfiguration` and `WebAuthnRelyingPartyID`.
+Declaring any of these, including an empty `EnabledMfas`, resets the removed
+value (#8326). The record follows the template.
 A rollback revert never refuses one (#8039): toward a record lacking the
 property, it keeps the value AWS holds (the forward record's, or a readback
 on `--revert-failed`), records it and warns

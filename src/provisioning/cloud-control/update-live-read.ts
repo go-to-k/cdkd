@@ -21,7 +21,8 @@
  * the cause, instead of sending a patch Cloud Control refuses with a message
  * that points at the template. Any other failed read (a missing resource, a
  * refused `GetResource`, no model) keeps the earlier behaviour, which
- * the #6294 tests pin: the patch goes as the generator wrote it, since that
+ * the #6294 tests pin unless a caller requires a model even on a permanent
+ * read failure (#8325). Otherwise the patch goes as generated, since that
  * failure will not clear on a re-run and AWS may not hold the member.
  *
  * The read-back empty-key / default removals (#6569, #6676, #7237) and the
@@ -43,9 +44,13 @@ export interface UpdateLiveModel {
   /**
    * The model for a correction that cannot be made without it: throws a
    * {@link ProvisioningError} naming `purpose` when the read was still
-   * throttled after its retries, so no incomplete patch is sent.
+   * throttled after its retries. Set requireModel when a missing model
+   * would risk sending a successful but incomplete patch.
    */
-  readRequired(purpose: string): Promise<Record<string, unknown> | undefined>;
+  readRequired(
+    purpose: string,
+    requireModel?: boolean
+  ): Promise<Record<string, unknown> | undefined>;
   /** Forget the shared read: something was written to AWS since. */
   invalidate(): void;
   /**
@@ -80,16 +85,18 @@ export function updateLiveModel(
       const result = await outcome();
       return 'model' in result ? result.model : undefined;
     },
-    readRequired: async (purpose) => {
+    readRequired: async (purpose, requireModel = false) => {
       const result = await outcome();
       if ('model' in result) return result.model;
-      if (!result.transient) return undefined;
+      if (!result.transient && !requireModel) return undefined;
+      const reason = result.transient ? ', still throttled after retries' : '';
+      const remedy = result.transient
+        ? 'Re-run the deploy once fewer Cloud Control calls run in this account and region'
+        : 'Check the resource and read permissions, then retry';
       throw new ProvisioningError(
         safeMsg`Failed to update resource ${ids.logicalId}: cdkd could not read the current ` +
-          safeMsg`${ids.resourceType} model from Cloud Control (${result.failure}, still ` +
-          safeMsg`throttled after retries), and the update needs it to ${purpose}. Without it ` +
-          `Cloud Control refuses the patch, so nothing was sent to Cloud Control. ` +
-          `Re-run the deploy once fewer Cloud Control calls run in this account and region ` +
+          safeMsg`${ids.resourceType} model from Cloud Control (${result.failure}${reason}), ` +
+          safeMsg`and the update needs it to ${purpose}, so nothing was sent to Cloud Control. ${remedy} ` +
           `(go-to-k/cdkd#8073).`,
         ids.resourceType,
         ids.logicalId,
