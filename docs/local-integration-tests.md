@@ -16,10 +16,8 @@ deployed.
 # deploy a test copy of the stack into AWS Emulator
 cdkd deploy MyStack --aws-emulator
 
-# run the handler: writes go to the emulator, the secret comes from the shared stack
-cdkd local invoke MyStack/Handler --from-state --aws-emulator --env-vars env.json --event event.json
-
-# assert on the handler's return value, the last line on stdout
+# run the handler (writes go to the emulator, the secret comes from the
+# shared stack) and assert on its return value, the last line on stdout
 cdkd local invoke MyStack/Handler --from-state --aws-emulator --env-vars env.json --event event.json | tail -1 | jq -e '.status == "ok"'
 ```
 
@@ -32,8 +30,10 @@ What you no longer maintain:
   resolves a `{{resolve:secretsmanager:...}}` reference when the container
   starts. cdkd never writes the value to a file, and the test needs only
   permission to read it.
-- **No real AWS resources created by the test.** Everything the test writes
-  lands in the emulator, which keeps nothing after it stops.
+- **No real AWS resources created by the test.** The test copy lives in the
+  emulator, which keeps nothing after it stops. Only calls to the services you
+  mark `"real-aws"` reach real AWS; see
+  [What reaches real AWS](#what-reaches-real-aws).
 
 ## Two copies of the stack
 
@@ -45,6 +45,11 @@ What you no longer maintain:
 The shared stack is the development environment you already work against.
 The test reads from it and never deploys to it, so the test needs no deploy
 permissions in real AWS.
+
+The two copies hold the same resources under different physical names: CDK
+generates a name such as `MyStack-TableCD117FA1-<suffix>` at each deploy. So
+`--from-state` reads both records, and gives each variable the name from the
+copy its service goes to.
 
 Deploy both copies from the same app, with the same stack name and CDK
 context, so the two records describe the same resources. The rules for
@@ -69,7 +74,9 @@ reading two copies are in
    }
    ```
 
-   The file holds markers, not values, so it can be committed.
+   The file holds markers, not values, so it can be committed. `Parameters`
+   applies to every function; a section named by a function's logical ID or
+   CDK path marks services for that function only.
 
 2. Start AWS Emulator and deploy the test copy
 
@@ -80,7 +87,10 @@ reading two copies are in
    cdkd deploy MyStack --aws-emulator
    ```
 
-   A fresh emulator is bootstrapped by this first deploy.
+   A fresh emulator is bootstrapped by this first deploy. A
+   `{{resolve:...}}` reference in a resource property is resolved against the
+   emulator at this deploy, so a secret or parameter the stack does not create
+   must exist in the emulator first.
 
 3. Run the handler and assert
 
@@ -89,9 +99,14 @@ reading two copies are in
      --env-vars env.json --event test/event.json | tail -1 | jq -e '.status == "ok"'
    ```
 
-   `--from-state` fills `SECRET_ARN` with the shared stack's secret and
-   `TABLE_NAME` with the test copy's table. The handler reads the real secret
-   and writes to the emulator's table.
+   The function declares `SECRET_ARN` and `TABLE_NAME` in its environment,
+   from the secret and the table. `--from-state` fills `SECRET_ARN` with the
+   shared stack's secret and `TABLE_NAME` with the test copy's table. The
+   handler reads the real secret and writes to the emulator's table.
+
+   When the shared stack's state cannot be read, cdkd warns and keeps the
+   emulator's names for the marked services, which then fail against real
+   AWS. Treat that warning as a failed setup.
 
 4. Read back what the handler changed
 
@@ -109,19 +124,24 @@ code change needs no redeploy of either copy. The exception is
 
 `cdkd local invoke` exits `0` whenever the function answered, including when
 the handler threw. A thrown handler answers with an error payload, as it does
-on AWS, so check the payload as well as the exit code:
+on AWS, so check the payload as well as the exit code. For a handler that
+returns a JSON object with a `status` field:
 
 ```bash
+set -euo pipefail   # a cdkd failure fails the pipeline
 result="$(cdkd local invoke MyStack/Handler --from-state --aws-emulator \
   --env-vars env.json --event test/event.json | tail -1)"
-echo "${result}" | jq -e 'has("errorType") | not' >/dev/null || { echo "handler failed: ${result}"; exit 1; }
+# print only the error type: the message can carry a value the handler read
+echo "${result}" | jq -e 'has("errorType") | not' >/dev/null \
+  || { echo "handler failed: $(echo "${result}" | jq -r .errorType)"; exit 1; }
 echo "${result}" | jq -e '.status == "ok"' >/dev/null
 ```
 
 Exit code `1` means cdkd itself failed, for example Docker is missing or the
 target was not found; see [`cdkd local invoke`](local-invoke.md#exit-codes).
 
-To test an API, start `cdkd local start-api` with the same flags in the
+To test an API, start
+`cdkd local start-api --from-state --aws-emulator --env-vars env.json` in the
 background and send requests to it; see
 [`cdkd local start-api`](local-start-api.md).
 
@@ -146,15 +166,14 @@ The test's identity needs only reads:
 
 | For | Permissions |
 | --- | --- |
-| Reading the shared stack's state | `s3:ListBucket`, `s3:GetObject` and `s3:GetBucketLocation` on cdkd's state bucket |
+| Reading the shared stack's state | `s3:ListBucket` and `s3:GetBucketLocation` on cdkd's state bucket, `s3:GetObject` on its objects, plus `kms:Decrypt` when a customer managed key encrypts the bucket |
 | A secret, with `SECRETS_MANAGER` marked | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
 | A `{{resolve:ssm:...}}` reference, with `SSM` marked | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
 | An SSM-typed template parameter, with `SSM` marked | `ssm:GetParameters` |
 
-A service you do not mark is read from the emulator, so it needs no
-permission in real AWS.
-
-The account and region lookup, `sts:GetCallerIdentity`, needs no permission.
+The handler's calls to a service you do not mark go to the emulator, so they
+need no permission in real AWS. The account lookup, `sts:GetCallerIdentity`,
+needs no permission either.
 
 ## Run the tests in GitHub Actions
 
@@ -183,8 +202,14 @@ jobs:
       # the Linux command from "Run the emulator", with -d, then wait for the port
       - run: ./test/start-emulator.sh
       - run: npx cdkd deploy MyStack --aws-emulator
-      - run: ./test/integration.sh      # the cdkd local invoke assertions
+      - run: ./test/integration.sh      # the assertions, calling npx cdkd local invoke
 ```
+
+> [!WARNING]
+> The job runs the pull request's code with a role that can read the shared
+> stack's secrets, so anyone who can push a branch can read them. Restrict the
+> role's trust policy to the branches or the GitHub environment you trust.
+> GitHub gives no OIDC token to pull requests from forks.
 
 The role needs only the reads in
 [Permissions in real AWS](#permissions-in-real-aws).
@@ -227,7 +252,7 @@ your machine, and the test's credentials stay inside the VM.
 | What | In a MicroVM |
 | --- | --- |
 | `docker run --memory` | Can fail to start the container: Docker cannot apply the limit in the VM's cgroup setup. Start the emulator without it. |
-| A function of the other architecture | Fails with `exec format error`: Docker in the VM cannot emulate another architecture. The function's `Architectures` must match the VM's; CDK's default is `x86_64`. |
+| A function of the other architecture | Fails with `exec format error`: Docker in the VM cannot emulate another architecture. The function's `Architectures` must match the MicroVM image's architecture; CDK's default is `x86_64`. |
 
 ## Related
 
