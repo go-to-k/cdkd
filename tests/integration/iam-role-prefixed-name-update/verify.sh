@@ -343,11 +343,11 @@ fi
 echo "    description + maxSessionDuration set (7200)"
 # go-to-k/cdkd#8318: MaxSigninSessionDuration reached CreateRole.
 SIGNIN_P1="$(aws iam get-role --role-name "${ROLE_NAME}" --query 'Role.MaxSigninSessionDuration' --output text)"
-if [ "${SIGNIN_P1}" != "7200" ]; then
-  echo "FAIL: expected MaxSigninSessionDuration=7200 after Phase 1, got '${SIGNIN_P1}'" >&2
+if [ "${SIGNIN_P1}" != "10800" ]; then
+  echo "FAIL: expected MaxSigninSessionDuration=10800 after Phase 1, got '${SIGNIN_P1}'" >&2
   exit 1
 fi
-echo "    maxSigninSessionDuration set (7200)"
+echo "    maxSigninSessionDuration set (10800)"
 STMTS_P1="$(aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name own \
   --query 'length(PolicyDocument.Statement)' --output text)"
 if [ "${STMTS_P1}" != "1" ]; then

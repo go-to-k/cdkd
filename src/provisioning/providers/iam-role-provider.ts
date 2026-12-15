@@ -49,7 +49,7 @@ const ROLE_KEYS: readonly string[] = [
   'Description',
   'ManagedPolicyArns',
   'MaxSessionDuration',
-  'MaxSigninSessionDuration',
+  // Not MaxSigninSessionDuration: read only where declared (read-state.ts, #8318).
   'Path',
   'PermissionsBoundary',
   'Policies',

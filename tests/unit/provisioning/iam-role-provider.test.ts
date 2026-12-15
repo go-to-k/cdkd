@@ -1077,22 +1077,22 @@ describe('IAMRoleProvider', () => {
         expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
       });
 
-      // An unset value follows MaxSessionDuration and GetRole reports it, so a
-      // `drift --revert` desired bag (built from the read-back) carries the
-      // live number; re-sending it would pin an unset role to that value.
-      it('unchanged: an equal MaxSigninSessionDuration on both sides is not re-sent', async () => {
+      // A declared value is re-sent even when the record already holds it, as
+      // MaxSessionDuration is, so an update also repairs a value changed out
+      // of band (the record cannot see that).
+      it('unchanged: a declared MaxSigninSessionDuration equal to the record is still sent', async () => {
         mockUpdateFlow();
 
         await provider.update(
           'L',
           'my-role',
           'AWS::IAM::Role',
-          { ...baseProps, MaxSigninSessionDuration: 3600 },
-          { ...baseProps, MaxSigninSessionDuration: 3600 }
+          { ...baseProps, MaxSigninSessionDuration: 7200 },
+          { ...baseProps, MaxSigninSessionDuration: 7200 }
         );
 
         const input = findUpdateInput() as Record<string, unknown>;
-        expect(input).not.toHaveProperty('MaxSigninSessionDuration');
+        expect(input['MaxSigninSessionDuration']).toBe(7200);
         expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
       });
 

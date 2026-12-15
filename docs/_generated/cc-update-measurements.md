@@ -24,7 +24,7 @@ Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resou
 
 - Population: **1860**
 - Measured: **239**
-- Unmeasured because a separate subscription is required: **2**
+- Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **2**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **5**
 - Not yet measured (baseline): **1273**

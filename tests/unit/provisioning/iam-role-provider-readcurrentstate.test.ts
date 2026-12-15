@@ -105,7 +105,8 @@ describe('IAMRoleProvider.readCurrentState', () => {
       RoleName: 'my-role',
       Description: 'a role',
       MaxSessionDuration: 3600,
-      MaxSigninSessionDuration: 7200,
+      // No MaxSigninSessionDuration although GetRole reports one: the template
+      // declares none, and an unset value reads back as MaxSessionDuration (#8318).
       Path: '/',
       PermissionsBoundary: 'arn:aws:iam::aws:policy/AdminBoundary',
       AssumeRolePolicyDocument: assumeDoc,

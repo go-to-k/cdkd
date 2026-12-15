@@ -522,7 +522,7 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     `- Population: **${report.population.types}**`,
     `- Measured: **${report.population.measured}**`,
-    `- Unmeasured because a separate subscription is required: **${report.rows.filter((r) => r.requiresSubscription).length}**`,
+    `- Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **${report.rows.filter((r) => r.requiresSubscription).length}**`,
     `- No mutable property, read from the schema (no row): **${report.population.schemaNoMutable.length}**`,
     `- Not yet measured, attempted (frozen): **${report.population.notYetMeasured.length}**`,
     `- Not yet measured (baseline): **${report.population.unmeasuredBaseline}**`,

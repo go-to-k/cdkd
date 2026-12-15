@@ -238,7 +238,15 @@ export async function readCurrentState(
   if (role.MaxSessionDuration !== undefined) {
     result['MaxSessionDuration'] = role.MaxSessionDuration;
   }
-  if (role.MaxSigninSessionDuration !== undefined) {
+  // go-to-k/cdkd#8318: an UNSET MaxSigninSessionDuration reads back as the
+  // current MaxSessionDuration, so GetRole cannot tell unset from set. Read
+  // only where the template declares it: on an undeclared role a
+  // MaxSessionDuration change would otherwise report a phantom drift whose
+  // revert pins the value. Hence it is not in `getDriftReadbackKeys` either.
+  if (
+    properties?.['MaxSigninSessionDuration'] !== undefined &&
+    role.MaxSigninSessionDuration !== undefined
+  ) {
     result['MaxSigninSessionDuration'] = role.MaxSigninSessionDuration;
   }
   if (role.Path !== undefined) result['Path'] = role.Path;
