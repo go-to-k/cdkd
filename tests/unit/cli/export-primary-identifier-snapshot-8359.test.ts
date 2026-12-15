@@ -26,6 +26,9 @@ import {
   getPrimaryIdentifierFields,
   toCloudControlIdentifier,
 } from '../../../src/provisioning/cc-import-identifier.js';
+import { ccIdentifierFromSdkRecord } from '../../../src/provisioning/cc-identifier-from-sdk.js';
+import { ccIdentifierIsUnique } from '../../../src/deployment/cc-pending-requests.js';
+import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { hasNoRegistrySchema } from '../../../src/provisioning/describe-type.js';
 import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../src/provisioning/primary-identifier-snapshot.generated.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
@@ -44,9 +47,19 @@ const schemaWithoutIdentifier = async (): Promise<unknown> => ({
 const client = (send: () => unknown): AwsClients['cloudFormation'] =>
   ({ send: async () => send() }) as unknown as AwsClients['cloudFormation'];
 
+/** A schema naming an EMPTY identifier list: no answer either. */
+const schemaWithEmptyIdentifier = async (): Promise<unknown> => ({
+  Schema: JSON.stringify({ typeName: 'X', primaryIdentifier: [], properties: {} }),
+  ProvisioningType: 'FULLY_MUTABLE',
+});
+/** A response carrying no schema at all. */
+const noSchema = async (): Promise<unknown> => ({ ProvisioningType: 'FULLY_MUTABLE' });
+
 const SHAPES: Array<[string, () => unknown]> = [
   ['TypeNotFoundException', typeNotFound],
   ['a schema without primaryIdentifier', schemaWithoutIdentifier],
+  ['a schema with an empty primaryIdentifier', schemaWithEmptyIdentifier],
+  ['no schema', noSchema],
 ];
 
 const TYPES = [...PRIMARY_IDENTIFIER_SNAPSHOT.keys()];
@@ -153,6 +166,37 @@ describe.each(SHAPES)('with DescribeType answering %s', (_label, answer) => {
     ).toBe('vpc-cidr-assoc-1|vpc-1');
   });
 
+  it('the SDK-to-Cloud-Control move composes the identifier the live schema would', async () => {
+    const record = {
+      resourceType: 'AWS::EC2::VPCCidrBlock',
+      physicalId: 'vpc-cidr-assoc-1',
+      properties: { VpcId: 'vpc-1' },
+      attributes: { Id: 'vpc-cidr-assoc-1' },
+    };
+    const offline = await ccIdentifierFromSdkRecord(record);
+    clearPrimaryIdentifierCache();
+    mockSend.mockImplementation(async () => ({
+      Schema: JSON.stringify({ primaryIdentifier: ['/properties/Id', '/properties/VpcId'] }),
+    }));
+    const live = await ccIdentifierFromSdkRecord(record);
+    expect(live).toBe('vpc-cidr-assoc-1|vpc-1');
+    expect(offline).toBe(live);
+  });
+
+  it('an abandoned create is still kept: uniqueness also needs the live read-only list', async () => {
+    clearReadOnlyPropertiesCache();
+    expect(
+      await ccIdentifierIsUnique({
+        resourceType: 'AWS::EC2::VPCCidrBlock',
+        identifier: 'vpc-cidr-assoc-0abc|vpc-1',
+        attemptedProperties: { VpcId: 'vpc-1' },
+        logicalId: 'Cidr',
+        stackName: 'S',
+        stackInstanceId: undefined,
+      })
+    ).toBe(false);
+  });
+
   it('export plans the stack the issue was blocked on', async () => {
     const state: StackState = {
       version: 8,
@@ -242,10 +286,13 @@ describe('renderPrimaryIdentifierSnapshot (#8359)', () => {
     expect(out).toContain('["AWS::Gone::One", ["/properties/Arn"]]');
   });
 
-  it('refuses a type set that differs from the create-only capture', () => {
+  it('refuses a type set that differs from the create-only capture, in either direction', () => {
     expect(() => renderPrimaryIdentifierSnapshot([], { 'AWS::A::B': [] }, {})).toThrow(
       'hold different types'
     );
+    expect(() =>
+      renderPrimaryIdentifierSnapshot([], {}, { 'AWS::A::B': ['/properties/Id'] })
+    ).toThrow('hold different types');
   });
 
   it('refuses a composite fixture-only type, whose order the fixture lost', () => {
