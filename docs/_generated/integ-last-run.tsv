@@ -306,7 +306,7 @@ iam-propagation-stress	2026-11-29T12:43:29Z	PASS	72	verify.sh	rc ok, orph clean;
 iam-recreate-reattach	2026-12-03T18:42:01Z	PASS	481	verify.sh	#7659 a4d70ecf0 Phase 3b OK; RED probe (hook call dropped in update-replace/recreate.ts) FAILs at Phase 3b profile not old copy; rc ok, orph clean
 iam-role-fix-forward-orphan	2026-11-29T12:39:17Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-role-policies-drift-clean	2026-11-29T10:08:15Z	PASS	684	verify.sh	rc ok, orph clean; #7208 full sweep
-iam-role-prefixed-name-update	2026-11-29T23:05:20Z	PASS	517	verify.sh	rc ok, orph clean (phase 7315)
+iam-role-prefixed-name-update	2026-12-15T03:39:09Z	PASS	457	verify.sh	rc ok, orph clean; MaxSigninSessionDuration 10800->14400->reset (#8318)
 iam-secret-derived-principals	2026-11-29T20:15:47Z	PASS	175	verify.sh	#7330 2e217ae71 rc ok, orph clean
 iam-sibling-managed-policy-drift	2026-11-29T10:02:14Z	PASS	663	verify.sh	rc ok, orph clean; #7208 full sweep
 iam-user-group-fix-forward-orphan	2026-11-29T12:30:18Z	PASS	193	verify.sh	rc ok, orph clean; #7208 full sweep
