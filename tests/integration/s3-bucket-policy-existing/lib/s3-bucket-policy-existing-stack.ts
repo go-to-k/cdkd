@@ -21,12 +21,14 @@ import * as iam from 'aws-cdk-lib/aws-iam';
  */
 export class S3BucketPolicyExistingStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
-    super(scope, id, props);
+    const runId = process.env.CDKD_INTEG_RUN_ID;
+    super(scope, runId ? `${id}-${runId}` : id, props);
 
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
+    const suffix = runId ?? `${this.account}-${this.region}`;
 
     const bucket = new s3.Bucket(this, 'Bucket', {
-      bucketName: `cdkd-integ-bp-existing-${this.account}-${this.region}`,
+      bucketName: `cdkd-integ-bp-existing-${suffix}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
@@ -51,6 +53,28 @@ export class S3BucketPolicyExistingStack extends cdk.Stack {
           resources: [bucket.bucketArn],
         })
       );
+    }
+
+    // #8310: Bucket is the policy's Cloud Control identifier. Moving it to
+    // the first bucket must refuse the forced recreate before the SDK delete.
+    if (modes.includes('second')) {
+      const second = new s3.CfnBucket(this, 'SecondBucket', {
+        bucketName: `cdkd-integ-8310-bp-${suffix}`,
+      });
+      const move = modes.includes('move');
+      new s3.CfnBucketPolicy(this, 'MovingPolicy', {
+        bucket: move ? bucket.bucketName : second.ref,
+        policyDocument: new iam.PolicyDocument({
+          statements: [
+            new iam.PolicyStatement({
+              sid: 'CdkdIntegMovingPolicy',
+              principals: [new iam.AccountRootPrincipal()],
+              actions: ['s3:ListBucket'],
+              resources: [move ? bucket.bucketArn : second.attrArn],
+            }),
+          ],
+        }).toJSON(),
+      });
     }
   }
 }

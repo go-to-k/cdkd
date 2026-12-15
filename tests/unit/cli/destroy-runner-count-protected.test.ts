@@ -426,6 +426,14 @@ describe('countProtectedResources', () => {
         },
       });
 
+    it('counts deletion protection independently of disassociation protection (#8334)', () => {
+      const properties = { Replicas: [{ Region: 'us-east-1', DeletionProtectionEnabled: true }] };
+      const observed = { Replicas: [{ Region: 'eu-west-1', DisassociationProtectionEnabled: true }] };
+      expect(countProtectedResources(table(properties, observed))).toBe(1);
+      expect(countProtectedResources(table(observed, properties))).toBe(1);
+      expect(countProtectedResources(table(observed))).toBe(0);
+    });
+
     it('counts the flag on the replica in the record region, with no observed baseline', () => {
       // What CDK synthesizes for `deletionProtection: true`. A deploy with the
       // observed capture off leaves nothing else to read.

@@ -1,4 +1,7 @@
-import { createRequire } from 'node:module';
+import {
+  ASG, BASELINE_FILE, type Candidate, loadSpec, deriveCandidates, asgReferrers, readBaseline,
+} from '../../../scripts/sibling-owned-candidates.js';
+import { UNREVIEWED_SIBLING_WRITERS } from '../../../src/provisioning/unreviewed-sibling-writers.generated.js';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,22 +21,6 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
  * to a population read from `@aws-cdk/aws-service-spec`, not to the pairs an
  * audit happened to examine. #7510 got past the hand-written table.
  *
- * A CANDIDATE pair (child C, parent P) is one where C names P — a
- * `relationshipRefs` entry at any depth, or, within P's service, a property spelled
- * `<P>`/`<P>s`/`<P>Id`/`<P>Name`/`<P>Arn`... or P's one primary identifier —
- * or C shares P's service, and one of these says C sets what P models:
- *  - shape: a struct reached from P's properties has at least two members,
- *    and at least half its members, that are C's own top-level properties
- *    (an `AWS::SNS::Subscription` against the topic's `Subscription[]`);
- *  - top (C names P): a top-level property of both, other than a create-only
- *    scalar of P, which nothing writes after P exists (`EIPAssociation`
- *    `InstanceId`);
- *  - name (C names P): a P property containing C's type name, less a
- *    trailing `Association` / `Attachment` / `Config` ... (`NetworkInterfaces`
- *    for `NetworkInterfaceAttachment`), or the rest of C's name after P's
- *    (`EventBusPolicy` -> `Policy`).
- * Generic members (`Tags`, `Name`, `Description` ...) never count.
- *
  * Every candidate carries a verdict: a `SIBLING_WRITE_PAIRS` entry, a
  * {@link REVIEWED} reason, a mechanical verdict ({@link mechanicalVerdict}),
  * or a line of {@link BASELINE_FILE}, which only shrinks. A spec bump that
@@ -42,196 +29,7 @@ import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-sn
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
-const BASELINE_FILE = 'scripts/sibling-owned-unreviewed-baseline.txt';
 const BASELINE_CEILING = 360;
-const ASG = 'AWS::AutoScaling::AutoScalingGroup';
-
-/** Member names too common to say one type sets another's property. */
-const GENERIC = new Set([
-  'Tags',
-  'Tag',
-  'TagSpecifications',
-  'Name',
-  'Description',
-  'Id',
-  'Arn',
-  'Type',
-  'Status',
-  'Enabled',
-  'Region',
-  'Mode',
-  'Version',
-]);
-
-interface SpecProperty {
-  readonly type: SpecType;
-  readonly causesReplacement?: string;
-  readonly relationshipRefs?: ReadonlyArray<{ readonly cloudFormationType: string }>;
-}
-type SpecType =
-  | { readonly type: 'array' | 'map'; readonly element: SpecType }
-  | { readonly type: 'union'; readonly types: readonly SpecType[] }
-  | { readonly type: 'ref'; readonly reference: { readonly $ref: string } }
-  | { readonly type: string };
-interface SpecResource {
-  readonly cloudFormationType: string;
-  readonly primaryIdentifier?: readonly string[];
-  readonly properties: Record<string, SpecProperty>;
-}
-interface SpecDb {
-  all(kind: 'resource'): readonly SpecResource[];
-  get(kind: 'typeDefinition', id: string): { readonly properties: Record<string, SpecProperty> };
-}
-
-function loadSpec(): SpecDb {
-  const require = createRequire(import.meta.url);
-  const { loadAwsServiceSpecSync } = require('@aws-cdk/aws-service-spec') as {
-    loadAwsServiceSpecSync: () => SpecDb;
-  };
-  return loadAwsServiceSpecSync();
-}
-
-const service = (type: string): string => type.split('::').slice(0, 2).join('::');
-const shortName = (type: string): string => type.split('::')[2] ?? '';
-const SCALAR = new Set(['string', 'number', 'integer', 'boolean', 'json', 'date-time']);
-const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
-const CHILD_SUFFIX = /(Associations?|Attachment|Configuration|Config|Addition|Specification)$/;
-
-/** A parent struct C's members may fill: its property path (`[]` an array item) and member names. */
-interface Shape {
-  readonly path: string;
-  readonly names: ReadonlySet<string>;
-}
-
-function shapesOf(spec: SpecDb, resource: SpecResource): Shape[] {
-  const out: Shape[] = [];
-  const visit = (props: Record<string, SpecProperty>, prefix: string, seen: ReadonlySet<string>): void => {
-    for (const [key, prop] of Object.entries(props)) {
-      const leaf = (t: SpecType, path: string): void => {
-        if ('element' in t) leaf(t.element, `${path}${t.type === 'array' ? '[]' : '{}'}`);
-        else if ('types' in t) for (const member of t.types) leaf(member, path);
-        else if ('reference' in t) {
-          const id = t.reference.$ref;
-          if (seen.has(id) || seen.size > 4) return;
-          const def = spec.get('typeDefinition', id).properties;
-          out.push({ path, names: new Set(Object.keys(def)) });
-          visit(def, path, new Set([...seen, id]));
-        }
-      };
-      leaf(prop.type, prefix ? `${prefix}.${key}` : key);
-    }
-  };
-  visit(resource.properties, '', new Set());
-  return out;
-}
-
-/** C's top-level properties that name P. */
-function linkProperties(child: SpecResource, parent: SpecResource): string[] {
-  const p = parent.cloudFormationType;
-  const s = shortName(p);
-  const ids = parent.primaryIdentifier ?? [];
-  return Object.entries(child.properties)
-    .filter(([key, prop]) => {
-      if ((prop.relationshipRefs ?? []).some((r) => r.cloudFormationType === p)) return true;
-      if (service(p) !== service(child.cloudFormationType)) return false;
-      return (
-        (key.startsWith(s) && REFERENCE_SUFFIX.test(key.slice(s.length))) ||
-        key === `${s}s` ||
-        (ids.length === 1 && ids[0] === key && !GENERIC.has(key))
-      );
-    })
-    .map(([key]) => key);
-}
-
-/** The types C names below its top level (a `relationshipRefs` entry inside a struct). */
-function nestedReferences(spec: SpecDb, resource: SpecResource): Set<string> {
-  const out = new Set<string>();
-  const visit = (props: Record<string, SpecProperty>, seen: ReadonlySet<string>, depth: number): void => {
-    for (const prop of Object.values(props)) {
-      if (depth > 0) for (const ref of prop.relationshipRefs ?? []) out.add(ref.cloudFormationType);
-      const leaf = (t: SpecType): void => {
-        if ('element' in t) leaf(t.element);
-        else if ('types' in t) t.types.forEach(leaf);
-        else if ('reference' in t && !seen.has(t.reference.$ref)) {
-          visit(spec.get('typeDefinition', t.reference.$ref).properties, new Set([...seen, t.reference.$ref]), depth + 1);
-        }
-      };
-      leaf(prop.type);
-    }
-  };
-  visit(resource.properties, new Set(), 0);
-  return out;
-}
-
-/** One candidate: its signals, and the parent paths they point at (for {@link mechanicalVerdict}). */
-interface Candidate {
-  readonly signals: string[];
-  readonly parentPaths: string[];
-}
-
-function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
-  const resources = spec.all('resource').filter((r) => !r.cloudFormationType.startsWith('AWS::Serverless::'));
-  const byType = new Map(resources.map((r) => [r.cloudFormationType, r]));
-  const byService = new Map<string, string[]>();
-  for (const r of resources) {
-    const list = byService.get(service(r.cloudFormationType)) ?? [];
-    list.push(r.cloudFormationType);
-    byService.set(service(r.cloudFormationType), list);
-  }
-  const shapeCache = new Map<string, Shape[]>();
-  const shapes = (type: string): Shape[] => {
-    let s = shapeCache.get(type);
-    if (s === undefined) shapeCache.set(type, (s = shapesOf(spec, byType.get(type)!)));
-    return s;
-  };
-  const out = new Map<string, Candidate>();
-  for (const child of resources) {
-    const c = child.cloudFormationType;
-    const parents = new Set(byService.get(service(c)) ?? []);
-    for (const prop of Object.values(child.properties)) {
-      for (const ref of prop.relationshipRefs ?? []) parents.add(ref.cloudFormationType);
-    }
-    const nested = nestedReferences(spec, child);
-    for (const t of nested) parents.add(t);
-    parents.delete(c);
-    for (const p of [...parents].sort()) {
-      const parent = byType.get(p);
-      if (parent === undefined) continue;
-      const links = linkProperties(child, parent);
-      const own = Object.keys(child.properties).filter((k) => !GENERIC.has(k) && !links.includes(k));
-      const signals: string[] = [];
-      const parentPaths: string[] = [];
-      for (const shape of shapes(p)) {
-        const overlap = own.filter((k) => shape.names.has(k));
-        if (overlap.length >= 2 && overlap.length * 2 >= shape.names.size) {
-          signals.push(`shape:${shape.path}`);
-          parentPaths.push(shape.path);
-        }
-      }
-      if (links.length > 0 || nested.has(p)) {
-        const pProps = parent.properties;
-        const mutable = (k: string): boolean =>
-          !(pProps[k]!.causesReplacement === 'yes' && SCALAR.has(pProps[k]!.type.type));
-        for (const k of own.filter((n) => n in pProps && mutable(n))) {
-          signals.push(`top:${k}`);
-          parentPaths.push(k);
-        }
-        const stem = shortName(c).replace(CHILD_SUFFIX, '').toLowerCase();
-        const rest = shortName(c).startsWith(shortName(p)) ? shortName(c).slice(shortName(p).length) : '';
-        for (const k of Object.keys(pProps)) {
-          const lower = k.toLowerCase();
-          if ((stem.length >= 4 && lower.includes(stem)) || (rest.length >= 4 && lower.startsWith(rest.toLowerCase()))) {
-            signals.push(`name:${k}`);
-            parentPaths.push(k);
-          }
-        }
-      }
-      if (signals.length > 0) out.set(`${c} ${p}`, { signals, parentPaths: [...new Set(parentPaths)] });
-    }
-  }
-  return out;
-}
-
 const COVERAGE = JSON.parse(readFileSync(resolve(REPO, 'docs/_generated/provider-coverage.json'), 'utf8')) as {
   readonly tier1: readonly string[];
 };
@@ -584,51 +382,6 @@ const UNDERIVED: Readonly<Record<string, string>> = {
   'AWS::ECS::CapacityProvider AWS::AutoScaling::AutoScalingGroup': 'writes DesiredCapacity through ECS-managed scaling (the ASG writer population below holds it)',
 };
 
-function readBaseline(): string[] {
-  return readFileSync(resolve(REPO, BASELINE_FILE), 'utf8')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l !== '' && !l.startsWith('#'));
-}
-
-/**
- * Every type that names an Auto Scaling group at any depth: a
- * `relationshipRefs` entry, or a key containing `AutoScalingGroup` (any
- * case), or `Asg` / `Asgs`. Each is an EC2 Auto Scaling writer, a table row,
- * an {@link ASG_NOT_A_WRITER} entry, or a baseline line.
- */
-function asgReferrers(spec: SpecDb): string[] {
-  const out: string[] = [];
-  for (const resource of spec.all('resource')) {
-    const type = resource.cloudFormationType;
-    if (type === ASG || type.startsWith('AWS::Serverless::')) continue;
-    let hit = false;
-    const visit = (props: Record<string, SpecProperty>, seen: ReadonlySet<string>): void => {
-      for (const [key, prop] of Object.entries(props)) {
-        if (hit) return;
-        if (
-          (prop.relationshipRefs ?? []).some((r) => r.cloudFormationType === ASG) ||
-          /AutoScalingGroup|^Asgs?$/i.test(key)
-        ) {
-          hit = true;
-          return;
-        }
-        const leaf = (t: SpecType): void => {
-          if ('element' in t) leaf(t.element);
-          else if ('types' in t) t.types.forEach(leaf);
-          else if ('reference' in t && !seen.has(t.reference.$ref)) {
-            visit(spec.get('typeDefinition', t.reference.$ref).properties, new Set([...seen, t.reference.$ref]));
-          }
-        };
-        leaf(prop.type);
-      }
-    };
-    visit(resource.properties, new Set());
-    if (hit) out.push(type);
-  }
-  return out.sort();
-}
-
 const ASG_NOT_A_WRITER: Readonly<Record<string, string>> = {
   'AWS::AutoScaling::WarmPool': 'sizes its own pool; the group read emits no warm pool',
   'AWS::ImageBuilder::InfrastructureConfiguration': 'names a group to launch build instances from; writes nothing into it',
@@ -731,6 +484,22 @@ describe('EC2 Auto Scaling writer population (#7510, #8241)', () => {
 describe(`${BASELINE_FILE} (#8241)`, () => {
   const baseline = readBaseline();
   const open = new Set([...OPEN_PAIRS, ...OPEN_REFERRERS]);
+
+  it('protects exactly the open sibling writers and their top-level keys on revert (#8310)', () => {
+    const expected = new Set<string>();
+    for (const entry of open) {
+      const [child, parent, path] = entry.split(' ');
+      const pair = `${child} ${parent}`;
+      if (OPEN_REFERRERS.includes(pair)) expected.add(`${pair} *`);
+      else for (const key of path ? [path] : CANDIDATES.get(pair)!.parentPaths) {
+        expected.add(`${pair} ${segmentsOf(key)[0]}`);
+      }
+    }
+    const actual = [...UNREVIEWED_SIBLING_WRITERS].flatMap(([parent, writers]) =>
+      writers.flatMap(({ child, keys }) => keys.map((key) => `${child} ${parent} ${key}`))
+    );
+    expect(actual.sort(), 'regenerate with vp run gen:unreviewed-safety').toEqual([...expected].sort());
+  });
 
   it('holds every entry with no verdict', () => {
     const lines = new Set(baseline);

@@ -125,6 +125,65 @@ const base = {
 };
 
 describe('resolvePendingCloudControlRequests (#3252)', () => {
+  it.each(['superseded', 'orphan', 'journal'] as const)('keeps a pending result off a %s holder (#8310)', async (kind) => {
+    const op = pendingOp('Same', 'token');
+    const state = { resourceType: op.resourceType, physicalId: 'occupied', properties: {} };
+    const holder = { logicalId: 'Same', state };
+    const journal = memoryJournal(journalOf(op, ...(kind === 'journal' ? [{
+      logicalId: 'Prior',
+      changeType: 'CREATE' as const,
+      resourceType: op.resourceType,
+      physicalId: state.physicalId,
+      physicalIdRecoveredFromError: true,
+    }] : [])));
+    const resume = vi.fn(() => true);
+    const identifierUnique = vi.fn(() => Promise.resolve(true));
+    await resolvePendingCloudControlRequests({
+      ...base, journal, loaded: journal.current(), logger: logger(),
+      reader: () => readerOf({ token: { status: 'succeeded', identifier: state.physicalId } }),
+      otherCopies: {
+        supersededResources: kind === 'superseded' ? [{ ...holder, supersededAt: 1, heldForConsumers: true }] : [],
+        orphans: kind === 'orphan' ? [{ ...holder, orphanedAt: 1 }] : [],
+      },
+      identifierUnique, resume,
+    });
+    expect(identifierUnique).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    const first = journal.current()!.segments[0]!.failedOperations![0]!;
+    expect(first.pendingCloudControlRequest).toBeUndefined();
+    expect(first.physicalIdRecoveredFromError).toBeUndefined();
+    expect(first.physicalId).toBeUndefined();
+  });
+
+  it.each([
+    { status: 'succeeded', identifier: 'held-id' },
+    { status: 'failed', remnant: 'held-id' },
+    { status: 'cancelled', remnant: 'held-id' },
+  ] as const)('a $status request cannot resume or orphan a sibling’s held key (#8310)', async (outcome) => {
+    const journal = memoryJournal(journalOf(pendingOp('Logs', 't1')));
+    const log = logger();
+    const resume = vi.fn(() => true);
+    const identifierUnique = vi.fn(() => Promise.resolve(true));
+    await resolvePendingCloudControlRequests({
+      ...base,
+      journal,
+      loaded: structuredClone(journal.current()),
+      reader: () => readerOf({ t1: outcome }),
+      logger: log,
+      stateResources: { Original: { resourceType: 'AWS::Logs::LogGroup', physicalId: 'held-id' } },
+      identifierUnique,
+      resume,
+    });
+    expect(identifierUnique).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    const [op] = journal.current()!.segments[0]!.failedOperations!;
+    expect(op!.pendingCloudControlRequest).toBeUndefined();
+    expect(op!.physicalId).toBeUndefined();
+    expect(op!.physicalIdRecoveredFromError).toBeUndefined();
+    expect(log.warn.mock.calls.join(' ')).toContain('held by Original');
+    expect(log.warn.mock.calls.join(' ')).not.toContain('held-id');
+  });
+
   it('turns a create that made its resource into a proven orphan and drops the token', async () => {
     const journal = memoryJournal(journalOf(pendingOp('Logs', 't1')));
     const log = logger();

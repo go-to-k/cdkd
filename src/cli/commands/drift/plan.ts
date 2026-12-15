@@ -378,7 +378,8 @@ export function printRevertPlan(
    * Drifted outcomes with keys unset at capture (go-to-k/cdkd#8224): one with
    * a `refused` key is refused by `runRevert`, so the plan announces no update.
    */
-  unsetKeys?: ReadonlyMap<DriftedOutcome, UnsetKeyRevert>
+  unsetKeys?: ReadonlyMap<DriftedOutcome, UnsetKeyRevert>,
+  siblingRefusals?: ReadonlyMap<DriftedOutcome, string>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -416,6 +417,11 @@ export function printRevertPlan(
               `Deploy a change to this resource first.`) +
             `\n`
         );
+        continue;
+      }
+      const siblingRefusal = siblingRefusals?.get(o);
+      if (siblingRefusal) {
+        out.write(safeMsg`  ⊘ ${reportResource(o)}: NOT reverted — ${siblingRefusal}` + '\n');
         continue;
       }
       if (writeOnlyUnknown?.has(o) === true) {

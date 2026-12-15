@@ -754,7 +754,7 @@ fi
 
 echo "[verify] step 5: ValidationMethod change as ${DENY_ROLE}: the engine replaces the certificate, defers the old one's delete, then Breaker fails the deploy"
 set +e
-as_deny_role env -u TARGET_SUFFIX CERT_MODE=email BREAK=true CDKD_NO_WAIT=true ${CLI} deploy "${STACK}" \
+as_deny_role env -u TARGET_SUFFIX CERT_MODE=email BREAK=true CDKD_NO_WAIT=true ${CLI} deploy --force-stateful-recreation "${STACK}" \
   --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy-cert.log" 2>&1
 DEPLOY_RC=$?
 set -e

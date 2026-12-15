@@ -35,6 +35,7 @@ import {
 import type { ProtectedEc2Instance } from './cloud-control/delete-guards.js';
 import { type IdLogSink, IdScrubLog, idLogScope } from './cloud-control/id-log.js';
 import { create, createInIdLogScope, cleanupFailedCreateRemnant } from './cloud-control/create.js';
+import { declaredCreateKey, refuseHeldCreateKey } from './cloud-control/create-held-key.js';
 import {
   update,
   updateInIdLogScope,
@@ -259,6 +260,16 @@ export class CloudControlProvider implements ResourceProvider {
     this.cloudControlClient = awsClients.cloudControl;
   }
 
+  /** Reserve the replacement's key before giving up its old copy (#8310). */
+  refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
+    refuseHeldCreateKey(
+      logicalId,
+      resourceType,
+      declaredCreateKey(resourceType, properties),
+      'beforeDelete'
+    );
+  }
+
   create(
     logicalId: string,
     resourceType: string,
@@ -323,9 +334,19 @@ export class CloudControlProvider implements ResourceProvider {
     resourceType: string,
     logicalId: string,
     // The create's masker, forwarded to the remnant's delete (go-to-k/cdkd#2007).
-    mask: MaskerFn
+    mask: MaskerFn,
+    properties?: Record<string, unknown>,
+    requestToken?: string
   ): Promise<void> {
-    return cleanupFailedCreateRemnant.call(this, error, resourceType, logicalId, mask);
+    return cleanupFailedCreateRemnant.call(
+      this,
+      error,
+      resourceType,
+      logicalId,
+      mask,
+      properties,
+      requestToken
+    );
   }
 
   update(

@@ -443,6 +443,10 @@ any tier and whether or not a signal fires, for a verdict: guarded, written
 off, or a line of `scripts/stateful-unreviewed-baseline.txt`, a list that only
 shrinks and may not hold a type a signal fires on (issue
 [#8241](https://github.com/go-to-k/cdkd/issues/8241)).
+The CLI checks the remaining types in a generated set. They require the
+same consent as a known stateful type, but the warning describes a possible
+loss. After classifying a type, run `vp run gen:unreviewed-safety` to remove
+it from that set.
 
 The rest are hand-curated, because no lower bound can see a delete that
 destroys data with **no opt-in at all**: `AWS::S3Tables::TableBucket` and

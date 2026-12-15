@@ -177,7 +177,7 @@ flag in this group, except `--skip-final-snapshot`, which is on
 | --- | --- | --- |
 | `--replace` | `false` | Replace a resource whose in-place update AWS rejects. |
 | `--replace-resource <logicalId>` | | Plan one resource's update as a replacement, for a property AWS will not update in place. |
-| `--force-stateful-recreation` | `false` | Confirm a data-losing replacement of a stateful resource. |
+| `--force-stateful-recreation` | `false` | Accept possible data loss when replacing a stateful resource or an unreviewed type with create-only properties. |
 | `--recreate-via-cc-api <logicalId>`, `--recreate-via-sdk-provider <logicalId>` | | Destroy and recreate one resource on the other provisioning route. |
 | `--pin-cc-api <logicalId>` | | Keep one resource on the Cloud Control route. |
 | `--prefer-sdk-route <entries>` | | Keep a resource on the SDK provider when a property would route it to Cloud Control. |

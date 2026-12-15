@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { getStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
   performRollback,
   settleJournalAfterCleanRollback,
+  settleJournalAfterSuccess,
 } from '../../../src/deployment/deploy-engine/rollback.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { buildProgram } from '../../../src/cli/program.js';
@@ -1793,7 +1795,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(provider.create).not.toHaveBeenCalled();
     });
 
-    it('an identifier another state record already holds is not taken over (no second owner)', async () => {
+    it('a held identifier is neither taken over nor turned into a deletable orphan (#8310)', async () => {
       const { engine, provider } = resumingEngine({}, 'bucket-made', {
         Other: {
           physicalId: 'bucket-made',
@@ -1805,10 +1807,43 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       await engine.deploy(stackName, template);
       expect(provider.resumeCreatedResource).not.toHaveBeenCalled();
       const op = pendingJournal().segments[0]!.failedOperations[0]!;
-      expect(rewrites().map((r) => r(op)).find((r) => r !== op)).toMatchObject({
-        physicalId: 'bucket-made',
-        physicalIdRecoveredFromError: true,
+      const dropped = rewrites().map((r) => r(op)).find((r) => r !== op);
+      expect(dropped).toBeDefined();
+      expect(dropped).not.toHaveProperty('pendingCloudControlRequest');
+      expect(dropped).not.toHaveProperty('physicalIdRecoveredFromError');
+      expect(dropped).not.toHaveProperty('physicalId');
+    });
+
+    it.each([true, false])('rechecks a held identifier after offering a resume, same bag=%s (#8310)', async (sameBag) => {
+      const { engine, provider } = resumingEngine({}, 'bucket-made', {
+        Other: { physicalId: 'bucket-made', resourceType: 'AWS::S3::Bucket', properties: {} },
       });
+      // Seed an offer made before Other took this key, bypassing the
+      // settlement guard above. Both takeover and final cleanup re-check it.
+      journal.loadRollbackJournal.mockImplementationOnce(async () => {
+        engine.resumedCreates.set('B', {
+          requestToken: 'tok-3252',
+          identifier: 'bucket-made',
+          resourceType: 'AWS::S3::Bucket',
+          attemptedProperties: sameBag ? {} : { p: 'changed' },
+        });
+        return null;
+      }).mockResolvedValue(null);
+      if (sameBag) {
+        await expect(engine.deploy(stackName, template)).rejects.toMatchObject({
+          cause: expect.objectContaining({ message: expect.stringContaining('Other holds the same identifier') }),
+        });
+        expect(provider.create).not.toHaveBeenCalled();
+      } else {
+        await engine.deploy(stackName, template);
+        expect(provider.create).toHaveBeenCalled();
+        const op = pendingJournal().segments[0]!.failedOperations[0]!;
+        const dropped = rewrites().map((r) => r(op)).find((r) => r !== op);
+        expect(dropped).toBeDefined();
+        expect(dropped).not.toHaveProperty('pendingCloudControlRequest');
+        expect(dropped).not.toHaveProperty('physicalIdRecoveredFromError');
+      }
+      expect(provider.resumeCreatedResource).not.toHaveBeenCalled();
     });
 
     it('a logical id whose type changed is not offered for takeover', async () => {
@@ -1893,6 +1928,67 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
         buildResumeCommand: vi.fn(),
       });
       await expect(engine.deploy(stackName, template)).resolves.toBeDefined();
+    });
+
+    it('an unreadable initial journal fails closed only for keys that need an ownership check (#8310)', async () => {
+      const { engine, provider } = resumingEngine({});
+      journal.loadRollbackJournal.mockRejectedValueOnce(new Error('S3 down')).mockResolvedValue(null);
+      const check = vi.fn(() => getStackRecords()!.ccCreateKeys!.holder('AWS::S3::Bucket', 'missing', 'B'));
+      provider.create.mockImplementation(async () => {
+        expect(getStackRecords()!.ccCreateKeys!.holder('AWS::Test::Skipped', 'other', 'B')).toBeUndefined();
+        expect(check).toThrow(/rollback journal could not be read/);
+        return { physicalId: 'fresh', attributes: {} };
+      });
+      await engine.deploy(stackName, template);
+      expect(check).toHaveBeenCalledOnce();
+    });
+
+    it('an untaken resume cannot become a deletable orphan of a replacement this deploy retained (#8310)', async () => {
+      const { engine } = resumingEngine({});
+      const resourceType = 'AWS::S3::Bucket';
+      engine.resumedCreates.set('B', {
+        requestToken: 'tok-3252', identifier: 'old', resourceType, attemptedProperties: {},
+      });
+      const previous = { resourceType, physicalId: 'old', attributes: {}, properties: {} };
+      const prev: StackState = { version: 8, stackName, region: 'us-east-1', resources: { A: previous }, outputs: {}, lastModified: 1 };
+      journal.loadRollbackJournal.mockResolvedValue(null);
+      await settleJournalAfterSuccess(engine.rollbackDeps(), stackName, [
+        { logicalId: 'A', changeType: 'UPDATE', resourceType, previousState: previous, oldResourceRetained: true, physicalId: 'new' },
+      ], prev, { A: { ...previous, physicalId: 'new' } }, false);
+      const op = pendingJournal().segments[0]!.failedOperations[0]!;
+      const dropped = rewrites().map(r => r(op)).find(r => r !== op);
+      expect(dropped).toBeDefined();
+      expect(dropped).not.toHaveProperty('physicalIdRecoveredFromError');
+      expect(dropped).not.toHaveProperty('pendingCloudControlRequest');
+    });
+
+    it('a failed re-read keeps both earlier and newly settled orphan keys (#8310)', async () => {
+      const { engine, provider } = resumingEngine({});
+      const j = pendingJournal();
+      Object.assign(j.segments[0]!.failedOperations[0]!, { logicalId: 'Abandoned' });
+      journal.rewriteRollbackJournalFailedOperations.mockImplementationOnce(async (_stack, _region, rewrite) => {
+        for (const op of j.segments[0]!.failedOperations) rewrite(op);
+      });
+      Object.assign(j.segments[0]!, { failedOperations: [
+        ...j.segments[0]!.failedOperations,
+        { logicalId: 'Earlier', resourceType: 'AWS::S3::Bucket', changeType: 'CREATE',
+          physicalIdRecoveredFromError: true, physicalId: 'earlier' },
+      ] });
+      journal.loadRollbackJournal.mockResolvedValueOnce(j).mockRejectedValueOnce(new Error('S3 down')).mockResolvedValue(null);
+      (
+        engine as unknown as { providerRegistry: { getCloudControlProvider: ReturnType<typeof vi.fn> } }
+      ).providerRegistry.getCloudControlProvider.mockReturnValue({
+        resumeAbandonedRequest: vi.fn().mockResolvedValue({ status: 'failed', remnant: 'settled' }),
+        buildResumeCommand: vi.fn(),
+      });
+      const holders: Array<string | undefined> = [];
+      provider.create.mockImplementation(async () => {
+        const keys = getStackRecords()!.ccCreateKeys!;
+        for (const id of ['earlier', 'settled', 'fresh']) holders.push(keys.holder('AWS::S3::Bucket', id, 'B'));
+        return { physicalId: 'fresh', attributes: {} };
+      });
+      await engine.deploy(stackName, template);
+      expect(holders).toEqual([expect.stringContaining('Earlier'), expect.stringContaining('Abandoned'), undefined]);
     });
 
     it('a journaled bag carrying a secret mask is never offered for takeover', async () => {
@@ -3722,7 +3818,7 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     it('names the replaced record by its own type across a Type change', async () => {
       const { engine } = replacingEngine(
         markCreatedBeforeFailure(new Error('x'), 'B', 'AWS::SQS::Queue', 'b-new'),
-        { prevType: 'AWS::SNS::Topic' }
+        { prevType: 'AWS::SNS::Topic', engineOptions: { forceStatefulRecreation: true } }
       );
       await expect(engine.deploy(stackName, replaceTemplate())).rejects.toThrow();
       const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<

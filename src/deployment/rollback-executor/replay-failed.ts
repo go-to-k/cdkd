@@ -1,5 +1,6 @@
 /** The failed-op replay, split out of `rollback-executor.ts` (go-to-k/cdkd#5835). */
 
+import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
@@ -468,10 +469,8 @@ export async function replayFailedOperationsUnbound(
             op.logicalId,
             stateResources
           );
-          // go-to-k/cdkd#4678: `cdkd destroy` / `cdkd rollback` (incl. `--revert-failed`)
-          // `--remove-protection` reach a protected resource here, and so does a nested
-          // child's replay under `cdkd rollback --remove-protection` (#4703); a deploy, its
-          // settle and its automatic rollback never set the flag. Only on a resource proven
+          // #4678, #4703: destroy and rollback (including nested) can clear
+          // protection, never a deploy. Only on a resource proven
           // to be the one the failed CREATE made: AWS's refusal is the last guard on a
           // name another resource reused. `deleteWithRollbackRetry` scopes each attempt.
           const removeProtection =
@@ -483,7 +482,8 @@ export async function replayFailedOperationsUnbound(
           const failedCreateDeleteProps = await convertDeleteBag(
             op.resourceType, // go-to-k/cdkd#8038: a schema-typed copy; the journal stays as written
             op.attemptedProperties,
-            [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)]
+            [secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
+            failedCreateRecord
           );
           const deleteFailedCreate = (): ReturnType<typeof provider.delete> =>
             withReplayDeletePrinting({ ctx, op, secrets }, () =>
@@ -881,6 +881,7 @@ export async function replayFailedOperationsUnbound(
               unsettledItemsOf(prev)
             );
           }
+          getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
           // #4225: compare policies against the failed attempt's bag.
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(

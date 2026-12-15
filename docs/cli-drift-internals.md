@@ -229,7 +229,7 @@ refusal is warned about by name, and the drift is still reported next run.
 WITHOUT `--accept` / `--revert` and read its exit code, or read `--json`'s
 `notCompared[].cause` and `notSupported`.
 
-**Exit `2` on `--revert`** (`PartialFailureError`) covers five shapes: a
+**Exit `2` on `--revert`** (`PartialFailureError`) covers a
 resource refused because it was deleted outside cdkd (see
 [Deleted resources](cli-drift-accept-revert.md#deleted-resources)), a
 `provider.update` call that failed, one that threw
@@ -242,7 +242,16 @@ recorded baseline holds only the redaction mask and AWS reports nothing to
 preserve there, and one refused because its baseline holds a raw
 CloudFormation intrinsic **object** (`Fn::Join` / `Ref`) cdkd cannot resolve
 outside a deploy — for both, no AWS call is made and the message names the
-remedy. The fifth is a revert AWS accepted without applying
+remedy.
+
+The `possible sibling writer` count covers updates that could undo another
+resource's write in the same stack. The plan checks drifted top-level keys
+and properties the update would send again, including write-only values
+absent from the live read. The final update repeats the check before sending. If cdkd
+cannot narrow a potential Auto Scaling group writer to specific keys, the
+guard covers the entire group.
+
+The command also exits `2` for a revert AWS accepted without applying
 (go-to-k/cdkd#7025): after the updates, each stack with a reverted resource is
 re-detected through the same `runDriftForStack`, after its lock is released,
 and a resource whose re-read still differs on a path its revert sent (the
@@ -723,18 +732,17 @@ into state or to revert the live resource to. Inspect the record with `cdkd stat
 
 ## How `--revert` builds the update
 
-Calls each drifted resource's `provider.update` to push state values back into
-AWS. The desired properties are built as the AWS-current snapshot — captured
+For each drifted resource that passes the checks, cdkd calls `provider.update`
+to push state values back into AWS. The desired properties start with the AWS-current snapshot — captured
 during the drift read, with no second AWS call — with the **drifted top-level
 subtrees overlaid from `observedProperties ?? properties`**, the same
 precedence the comparator uses. `previousProperties` is the AWS-current
 snapshot itself.
 
-Net effect: every drifted property is pushed back to its state-recorded value,
+For ordinary updates, each drifted property returns to its state-recorded value,
 while non-drifted properties carry their AWS-current values on both sides, so
 a diff-based `update()` (SNS, IAM Role) sees `newVal === oldVal` for them and
-does not touch AWS for those keys. `--revert` undoes exactly the delta
-`cdkd drift` reported and leaves non-drifted attributes alone.
+does not touch AWS for those keys.
 
 Some readbacks omit a top-level property while it is at its default, so a
 baseline captured then has no such key. A provider names those keys
@@ -747,10 +755,9 @@ out of band reports `SSESpecification`, and the revert returns every region to
 the AWS owned key.
 
 Per-resource failures are collected and surface as `PartialFailureError` at
-the end of the run; one resource's failure does not abort the rest. cdkd state's
-recorded properties are normally NOT modified — once `provider.update`
-succeeds, AWS matches state by definition, so a subsequent `cdkd drift` reports
-clean. The one exception is a provider-reported narrowing, below.
+the end of the run. One resource's failure does not abort the rest. A
+provider-reported narrowing can change the recorded properties, as described
+below. cdkd checks for remaining drift after the update.
 
 The record does take the attributes the update returned, merged key by key. A
 revert never replaces a resource: `UpdateContext.desiredFromAwsReadback` makes

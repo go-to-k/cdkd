@@ -55,6 +55,11 @@ import {
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
+import {
+  siblingRevertRefusal,
+  stackResourceTypes,
+  siblingRevertWarning,
+} from './revert-sibling.js';
 
 /**
  * The `provider.update` half of {@link revertDriftedOutcome}: send the revert
@@ -133,6 +138,17 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     const previousSent = await convertReplayedScalars(outcome.resourceType, revertPrevious, [
       secrets,
     ]);
+    // A write-only graft can replace a whole list outside the planned paths,
+    // and an unsettled key can have a newer previous value than detection saw.
+    const refusal = siblingRevertRefusal(outcome, args.stackTypes ?? stackResourceTypes(report), {
+      previous: previousSent,
+      desired: sentProperties,
+    });
+    if (refusal) {
+      tally.totalSiblingRefused++;
+      logger.warn(siblingRevertWarning(report, outcome, refusal));
+      return;
+    }
     const updateResult = await withRetry(
       () =>
         provider.update(

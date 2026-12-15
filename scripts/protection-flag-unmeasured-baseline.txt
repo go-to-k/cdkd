@@ -6,19 +6,15 @@
 # flip clears it, needs a check on AWS. This list only shrinks: decide an entry (a PROTECTION_PROPERTY_BY_TYPE row with
 # --remove-protection support, or a reviewed reason in the test), then drop its line and lower the test's ceiling.
 AWS::AgentRegistry::Registry AutoDetectionEnabled
-AWS::Backup::BackupVault LockConfiguration
-AWS::Backup::BackupVault LockConfiguration.ChangeableForDays
 AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration
 AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration.DeletionProtectionStatus
 AWS::Bedrock::DataSource DataSourceConfiguration.ManagedKnowledgeBaseConnectorConfiguration.DeletionProtectionConfiguration.DeletionProtectionThreshold
 AWS::CloudTrail::Dashboard TerminationProtectionEnabled
 AWS::CloudTrail::EventDataStore FederationEnabled
 AWS::CloudTrail::EventDataStore TerminationProtectionEnabled
-AWS::DynamoDB::GlobalTable Replicas.DisassociationProtectionEnabled
 AWS::ECS::Gateway DeletionProtection
 AWS::FSx::Volume OntapConfiguration.SnaplockConfiguration
 AWS::FSx::Volume OntapConfiguration.SnaplockConfiguration.SnaplockType
-AWS::GlobalAccelerator::Accelerator Enabled
 AWS::Neptune::GlobalCluster DeletionProtection
 AWS::NetworkFirewall::Firewall DeleteProtection
 AWS::OpenSearchServerless::Collection DeletionProtection

@@ -58,6 +58,7 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 
 /** What {@link applyRevertUpdate} reads from {@link revertDriftedOutcome}'s scope. */
 export interface ApplyRevertUpdateArgs {
+  stackTypes?: ReadonlySet<string>;
   logger: ConsoleLogger;
   tally: RevertTally;
   report: StackDriftReport;
@@ -767,6 +768,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   // "this is drift --revert".
   await withPrintingSecrets(secrets, () =>
     applyRevertUpdate({
+      stackTypes: args.stackTypes,
       logger,
       tally,
       report,

@@ -153,6 +153,20 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
     return deleteMock.mock.calls[0][4] as Record<string, unknown>;
   }
 
+  it('a template removal checks even a protection setting only in observed state (#8310)', async () => {
+    await expect(invokeDelete(makeEngine(), 'AWS::NetworkFirewall::Firewall', {
+      properties: { DeleteProtection: false },
+      observedProperties: { DeleteProtection: true },
+    })).rejects.toMatchObject({
+      code: 'PROVISIONING_ERROR',
+      cause: expect.objectContaining({
+        code: 'UNMEASURED_PROTECTION',
+        message: expect.stringContaining('DeleteProtection'),
+      }),
+    });
+    expect(deleteProvider.delete).not.toHaveBeenCalled();
+  });
+
   describe('DeletionPolicy: Retain on a template DELETE (#4305)', () => {
     // The DELETE arm's FIRST decision. Retain must leave the live resource
     // alone: no provider delete, no snapshot, the record dropped from state,
@@ -562,9 +576,10 @@ describe('UpdateReplacePolicy: Snapshot on the create-first cleanup delete (#135
   });
 
   it('a REFUSAL propagates and fails the resource (CFn parity: the update fails)', async () => {
-    // SNS Topic: not snapshot-capable AND not in STATEFUL_TYPES, so the
-    // snapshot refusal (not the stateful-recreation guard) is what surfaces.
-    await expect(invokeReplacement('AWS::SNS::Topic', 'Snapshot')).rejects.toMatchObject({
+    // Consent to replacing the unreviewed topic so the snapshot guard runs.
+    await expect(invokeReplacement('AWS::SNS::Topic', 'Snapshot', {
+      forceStatefulRecreation: true,
+    })).rejects.toMatchObject({
       code: 'PROVISIONING_ERROR',
       cause: expect.objectContaining({ code: 'FINAL_SNAPSHOT_UNSUPPORTED' }),
     });

@@ -164,6 +164,24 @@ describe('promptRecreateConfirm (#649)', () => {
     expect(warnLines).not.toContain('**DATA LOSS** OtherFn');
   });
 
+  it.each(['unreviewed', null] as const)('distinguishes an unreviewed replacement from measured loss or a skipped probe (%s)', async (statefulReason) => {
+    readlineQuestion.mockResolvedValueOnce('y');
+    await promptRecreateConfirm({
+      stackName: 'S',
+      targets: [target({ logicalId: 'Topic', resourceType: 'AWS::SNS::Topic', statefulReason })],
+      replacedReaders: [{
+        logicalId: 'Reader', resourceType: 'AWS::SNS::Subscription', reads: 'Topic',
+        properties: ['TopicArn'], statefulReason: 'unreviewed',
+      }],
+      yes: false,
+      forceStatefulRecreation: true,
+    });
+    const warnings = warnSpy.mock.calls.map((c) => c[0] as string).join('\n');
+    expect(warnings).toContain('recreating Topic may lose data');
+    expect(warnings).toContain('replacing Reader may lose data');
+    expect(warnings).not.toMatch(/skips the probe|will be lost/);
+  });
+
   describe('conditional types under --force-stateful-recreation (#2558)', () => {
     // `probeAndRevalidateStateful` returns EARLY under the force flag, so the
     // live emptiness probes never run and every target still carries the SYNC

@@ -173,8 +173,21 @@ recreate() { # usage: recreate <phase> <flag> <expected provisionedBy> <previous
   shown=$(topic_display_name) || { echo "FAIL: $1: get-topic-attributes failed" >&2; exit 1; }
   [ "${shown}" = "${MARKER}" ] || { echo "FAIL: $1 premise: the marker did not land on the topic" >&2; exit 1; }
   local out
+  # A rejected recreate must leave both the topic and its subscription intact.
+  if out=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    "$2" "${TOPIC_LOGICAL_ID}" --yes 2>&1); then
+    echo "FAIL: $1: recreated an unreviewed topic without consent" >&2
+    exit 1
+  fi
+  if ! grep -Fq -- '--force-stateful-recreation' <<<"${out}" || ! grep -Fq 'NamedTopic (AWS::SNS::Topic) — replacing this type may lose data' <<<"${out}"; then
+    printf 'FAIL: %s: expected the unreviewed topic refusal, got %s\n' "$1" "${out}" >&2
+    exit 1
+  fi
+  shown=$(topic_display_name) || { echo "FAIL: $1: cannot read refused topic" >&2; exit 1; }
+  [ "${shown}" = "${MARKER}" ] || { echo "FAIL: $1: refusal changed the topic" >&2; exit 1; }
+  assert_only_recorded "$1 refusal"
   out=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-    "$2" "${TOPIC_LOGICAL_ID}" --yes 2>&1) || {
+    "$2" "${TOPIC_LOGICAL_ID}" --force-stateful-recreation --yes 2>&1) || {
     printf '%s\n' "${out}" >&2
     echo "FAIL: $1: the $2 deploy failed" >&2
     exit 1

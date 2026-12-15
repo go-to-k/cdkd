@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import fc from 'fast-check';
+import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 
 const mockCloudControlSend = vi.fn();
 const mockLoggerWarn = vi.fn();
@@ -124,9 +125,10 @@ const refused = (message = STILL_CREATING, code = 'InvalidRequest'): Verdict => 
   message,
 });
 
-async function failedCreate(provider: CloudControlProvider): Promise<Error> {
+async function failedCreate(provider: CloudControlProvider, locked = false): Promise<Error> {
   const error = await provider
-    .create('LatticeTargetGroup', TYPE, { Type: 'IP', Config: { Port: 80 } })
+    .create('LatticeTargetGroup', locked ? 'AWS::CloudTrail::EventDataStore' : TYPE,
+      locked ? { TerminationProtectionEnabled: true } : { Type: 'IP', Config: { Port: 80 } })
     .then(
       () => undefined,
       (e: unknown) => e
@@ -309,24 +311,32 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     expect(total).toBeLessThanOrEqual(120_000);
   });
 
-  // Property twin of specs/tla/remnant-settle/CdkdRemnantSettle.tla:94
-  // (NoSettlingRemnantLeft): the remnant is left behind only when its delete
-  // is refused by something no wait clears, or for longer than the schedule.
-  it('property: a remnant still settling within the schedule is always deleted', async () => {
+  // Twins of SafeCleanup and NoSettlingRemnantLeft in CdkdRemnantSettle.tla.
+  it('property: only admitted remnants use the settling schedule', async () => {
     await fc.assert(
       fc.asyncProperty(
         fc.integer({ min: 0, max: REMNANT_DELETE_RETRY_DELAYS_MS.length + 2 }),
         fc.boolean(),
-        async (settlingRefusals, genuine) => {
+        fc.constantFrom('free', 'self', 'recorded', 'sibling', 'protected'),
+        async (settlingRefusals, genuine, owner) => {
           vi.clearAllMocks();
           resetUnsettledDeleteBudgetsForTests();
-        resetUnsettledDeleteBudgetsForTests();
           const cc = scriptCloudControl(
             genuine
               ? [refused('The target group is in use', 'ResourceConflict')]
               : [...Array.from({ length: settlingRefusals }, () => refused()), { status: 'SUCCESS' }]
           );
-          await failedCreate(provider);
+          const held = { Other: { resourceType: TYPE, physicalId: REMNANT, properties: {} } };
+          const records = owner === 'recorded' ? held : {};
+          const view = deployStackRecordsView(records, records, new Set(Object.keys(records)));
+          if (owner === 'sibling' || owner === 'self') {
+            view.ccCreateKeys?.holder(TYPE, REMNANT, owner === 'self' ? 'LatticeTargetGroup' : 'Other');
+          }
+          await withStackRecords(view, () => failedCreate(provider, owner === 'protected'));
+          if (owner !== 'free' && owner !== 'self') {
+            expect(cc.deleteCalls()).toBe(0);
+            return;
+          }
           const left = warnings().some((w) => w.includes('Failed to delete the remnant'));
           const sends = REMNANT_DELETE_RETRY_DELAYS_MS.length + 1;
           expect(left).toBe(genuine || settlingRefusals >= sends);

@@ -1758,7 +1758,7 @@ echo "    OK: cdkd diff masks the NoEcho value on its rows, its --json payload a
 # every stream under the prefix.
 echo "==> Phase 3: redeploy with NoEchoRenamed's TopicName embedding the NoEcho value"
 if ! DEPLOY_OUT_P3=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT \
-  node "${LOCAL_DIST}" deploy "${STACK}" \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --verbose \
@@ -1878,7 +1878,7 @@ echo "    OK: the create-only topic is not replaced, and state holds *** at its 
 # whichever resource the diff reaches first.
 echo "==> Phase 4: redeploy with NoEchoRenamed's literal TopicName"
 if ! DEPLOY_OUT_P4=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
-  node "${LOCAL_DIST}" deploy "${STACK}" \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --verbose \
@@ -2220,7 +2220,7 @@ echo "    OK: the string-declared value's literal copy is stored masked and name
 # --- Phase 4c: the value-named topic again, for the destroy -----------------
 echo "==> Phase 4c: redeploy with NoEchoRenamed's TopicName embedding the NoEcho value"
 if ! DEPLOY_OUT_P4C=$(CDKD_TEST_NOECHO_RENAME=true CDKD_TEST_NOECHO_WITNESS=true env -u CDKD_TEST_NOECHO_SNAPSHOT -u CDKD_TEST_NOECHO_REJECT \
-  node "${LOCAL_DIST}" deploy "${STACK}" \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes 2>&1); then

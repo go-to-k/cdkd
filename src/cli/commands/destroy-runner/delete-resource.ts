@@ -406,7 +406,8 @@ export async function deleteStackResource(
         const deleteProperties = await convertDeleteBag(
           resource.resourceType,
           resource.properties,
-          [printingBagOf(logicalId)]
+          [printingBagOf(logicalId)],
+          resource
         );
         let lastDeleteError: unknown;
         for (let attempt = 0; attempt <= maxAttempts; attempt++) {

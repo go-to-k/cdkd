@@ -1,4 +1,6 @@
+import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { namesSameResource } from '../superseded-resources.js';
@@ -285,6 +287,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
       return;
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
+    getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
     // go-to-k/cdkd#6713: the deploy sent this delete, so it is what took it.
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(
@@ -321,6 +324,11 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   ) {
     skipUnaddressableReplay(s, logger, op, 'reverse the replacement of');
     return;
+  }
+  // #8310: both delete orders need the NEW copy's protection checked
+  // before recreating its predecessor. A retained copy is never deleted.
+  if (!rollbackRetainsNewResource(current)) {
+    assertNoUnmeasuredProtection(op.resourceType, current.properties, current.observedProperties);
   }
   // Re-resolve the redacted secret expressions for the re-CREATE (GHSA
   // fix): the old resource must be re-created with the concrete secret,

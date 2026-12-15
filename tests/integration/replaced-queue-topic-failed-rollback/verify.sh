@@ -185,7 +185,7 @@ echo "    OK: queue ${QUEUE_A_URL} (created ${CREATED0}) subscribed to ${TOPIC_A
 
 echo "==> Phase 2: replace the queue and the topic while Breaker fails (the deploy must fail)"
 set +e
-FAIL_OUT=$(env CDKD_TEST_PHASE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
+FAIL_OUT=$(env CDKD_TEST_PHASE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes 2>&1)
 FAIL_RC=$?
 set -e
 printf '%s\n' "${FAIL_OUT}"

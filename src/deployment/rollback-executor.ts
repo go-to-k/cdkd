@@ -133,7 +133,10 @@ export async function replayRollback(
     // are the run's own holders of a role or group it deletes.
     () =>
       withStackRecords(
-        replayStackRecordsView(args[1], args[4]?.orphanLogicalIds, args[4]?.failedOperations),
+        replayStackRecordsView(args[1], args[4]?.orphanLogicalIds, args[4]?.failedOperations, {
+          completedOps: args[0],
+          ...args[3].ccCreateHistory,
+        }),
         () => replayRollbackUnbound(...args)
       )
   );
@@ -153,45 +156,48 @@ export async function replayFailedOperations(
     // (go-to-k/cdkd#6808) the failed ops replayed, whose attempted writes are
     // the run's own holders of a role or group it deletes.
     () =>
-      withStackRecords(replayStackRecordsView(args[1], undefined, args[0]), async () => {
-        // go-to-k/cdkd#6120: the ids a `--revert-failed` update moved off are
-        // deleted after the last op: by the caller's own replay when it hands
-        // a queue in (`cdkd rollback` runs it after the segment's completed
-        // ops), else here, inside this replay's event envelope.
-        const [ops, stateResources, stackName, ctx, options = {}] = args;
-        if (options.movedIdCleanups !== undefined) {
-          const result = await replayFailedOperationsUnbound(...args);
-          // Interrupted, the caller's next replay never runs: nothing is sent.
-          if (result.interrupted) {
-            await runMovedIdCleanups(options.movedIdCleanups, {
-              stateResources,
-              stackName,
-              ctx,
-              result,
-              afterOp: options.afterOp,
-              interrupted: true,
-            });
+      withStackRecords(
+        replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
+        async () => {
+          // go-to-k/cdkd#6120: the ids a `--revert-failed` update moved off are
+          // deleted after the last op: by the caller's own replay when it hands
+          // a queue in (`cdkd rollback` runs it after the segment's completed
+          // ops), else here, inside this replay's event envelope.
+          const [ops, stateResources, stackName, ctx, options = {}] = args;
+          if (options.movedIdCleanups !== undefined) {
+            const result = await replayFailedOperationsUnbound(...args);
+            // Interrupted, the caller's next replay never runs: nothing is sent.
+            if (result.interrupted) {
+              await runMovedIdCleanups(options.movedIdCleanups, {
+                stateResources,
+                stackName,
+                ctx,
+                result,
+                afterOp: options.afterOp,
+                interrupted: true,
+              });
+            }
+            return result;
           }
+          const movedIdCleanups = newMovedIdCleanupQueue(options);
+          const envelope = options.emitEnvelope === true && ops.length > 0;
+          if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
+          const result = await replayFailedOperationsUnbound(ops, stateResources, stackName, ctx, {
+            ...options,
+            emitEnvelope: false,
+            movedIdCleanups,
+          });
+          await runMovedIdCleanups(movedIdCleanups, {
+            stateResources,
+            stackName,
+            ctx,
+            result,
+            afterOp: options.afterOp,
+            interrupted: result.interrupted || options.isInterrupted?.() === true,
+          });
+          if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
           return result;
         }
-        const movedIdCleanups = newMovedIdCleanupQueue(options);
-        const envelope = options.emitEnvelope === true && ops.length > 0;
-        if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-        const result = await replayFailedOperationsUnbound(ops, stateResources, stackName, ctx, {
-          ...options,
-          emitEnvelope: false,
-          movedIdCleanups,
-        });
-        await runMovedIdCleanups(movedIdCleanups, {
-          stateResources,
-          stackName,
-          ctx,
-          result,
-          afterOp: options.afterOp,
-          interrupted: result.interrupted || options.isInterrupted?.() === true,
-        });
-        if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
-        return result;
-      })
+      )
   );
 }

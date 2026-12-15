@@ -169,8 +169,20 @@ export async function performRollback(
   // turn every rollback in the prefix into keep-everything.
   const crossPrefixHolder = deps.options.crossPrefixHolder;
   let crossPrefixAnswer: Promise<ForeignHolding> | undefined;
+  // go-to-k/cdkd#5064: a renamed reversal's new copy still to delete; the one
+  // save on this path is the caller's, which records what is left here.
+  const supersededHost: Pick<StackState, 'supersededResources'> = {};
   const ctx = {
     ...rollbackExecutorContext(deps, previousState, stackName),
+    ccCreateHistory: {
+      state: previousState,
+      segments: deps.ccCreateSegments?.(),
+      failedOps: failedOperations,
+      completedOps: completedOperations,
+      supersededHost,
+      retained: new Map(),
+      resumes: deps.resumedCreates(),
+    },
     // A `cdkd rollback` replays the journal the keep leaves, from the
     // top-level stack (a nested child's journal included).
     createdResourceRetryCommand: pasteableCommand(
@@ -190,9 +202,6 @@ export async function performRollback(
   };
   // go-to-k/cdkd#4225: one record of completed writes across both replays.
   const inlinePolicyWriters = new RollbackInlinePolicyWriters();
-  // go-to-k/cdkd#5064: a renamed reversal's new copy still to delete; the one
-  // save on this path is the caller's, which records what is left here.
-  const supersededHost: Pick<StackState, 'supersededResources'> = {};
   // go-to-k/cdkd#6120: one cleanup queue for the unsettled revert and the
   // completed-op replay, so an id a revert moved off is deleted after both.
   const cleanup = segmentCleanupOptions(true, supersededHost);

@@ -149,7 +149,7 @@ Q1_ARN="arn:aws:sqs:${REGION}:$(aws sts get-caller-identity --query Account --ou
 
 echo "[verify] step 2: deploy v2 (queue q2, mapping replaced) with the failure injected (expect FAILURE)"
 set +e
-ESM_ROLLBACK_QUEUE=2 ESM_ROLLBACK_FAIL=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never > "${LOG_DIR}/fail.log" 2>&1
+ESM_ROLLBACK_QUEUE=2 ESM_ROLLBACK_FAIL=true ${CLI} deploy --force-stateful-recreation "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never > "${LOG_DIR}/fail.log" 2>&1
 RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/fail.log"

@@ -910,8 +910,8 @@ export async function updateInPlace(
       observedBaselineRefusalReason: 'unverifiable-parameter' as const,
     }),
   };
-  // go-to-k/cdkd#5511: state now holds the resource, so no failure after
-  // this point journals it as an orphan.
+  engine.stackRecordsView?.ccCreateKeys?.record(logicalId, stateResources[logicalId]);
+  // State now holds the resource, so no later failure journals an orphan (#5511).
   clearCreatedReport();
   // 'update' even after the replacement fallback: a principal then
   // claims only on its own `Policies` change (the fewer claims).

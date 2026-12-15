@@ -336,7 +336,7 @@ describe('DeployEngine and the CloudFormation signal receiver (go-to-k/cdkd#6705
     it('a replacing UPDATE is armed and waits once the physical id changed', async () => {
       stateBackend['getState']!.mockResolvedValue({ state: existing(), etag: '"e0"' });
       stubDiff(true);
-      await makeEngine().deploy(STACK, updateTemplate());
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, updateTemplate());
       const receiver = asReceiver();
       expect(receiver.arm.mock.calls[0]![0]).toEqual(new Set(['A']));
       expect(receiver.awaitSignals).toHaveBeenCalledTimes(1);
@@ -357,7 +357,10 @@ describe('DeployEngine and the CloudFormation signal receiver (go-to-k/cdkd#6705
       // `--replace` deletes first, then the create returns the same id: the
       // record's physical id did not change, so no new resource will signal.
       provider['create']!.mockResolvedValue({ physicalId: 'phys-A-old' });
-      await makeEngine({ replace: true }).deploy(STACK, updateTemplate());
+      await makeEngine({ replace: true, forceStatefulRecreation: true }).deploy(
+        STACK,
+        updateTemplate()
+      );
       const receiver = asReceiver();
       expect(receiver.arm.mock.calls[0]![0]).toEqual(new Set(['A']));
       expect(receiver.awaitSignals).not.toHaveBeenCalled();

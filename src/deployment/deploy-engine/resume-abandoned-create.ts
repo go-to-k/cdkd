@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { refuseHeldCreateKey } from '../../provisioning/cloud-control/create-held-key.js';
 import type { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
 import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
@@ -65,6 +66,8 @@ export async function resumeAbandonedCreate(
     );
     return undefined;
   }
+  // A sibling may have taken the key since the journal was settled.
+  refuseHeldCreateKey(logicalId, resourceType, resumed.identifier, 'success');
   let result: Awaited<ReturnType<ResourceProvider['create']>>;
   try {
     // Through the engine's retry, like the create it stands in for: a

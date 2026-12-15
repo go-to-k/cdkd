@@ -99,6 +99,7 @@ describe('CI regenerates through gen:all-matrices (#1417)', () => {
         'gen:getatt-attributes',
         'gen:credential-attributes',
         'gen:held-key-creates',
+        'gen:unreviewed-safety',
         'gen:in-place-attr-coverage',
         'gen:nested-key-coverage',
         'gen:nested-required',

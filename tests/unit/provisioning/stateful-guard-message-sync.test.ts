@@ -254,6 +254,7 @@ const SHARED_PHRASES: readonly string[] = (() => {
 const PINNED_FIXTURES: ReadonlyArray<readonly [string, string]> = [
   ['loggroup-never-expire-guard', 'log group is not provably empty'],
   ['recreate-via-cc-api', 'S3 bucket is not provably empty'],
+  ['recreate-sns-topic-subscriptions', 'replacing this type may lose data'],
 ];
 
 const fixtureText = (name: string): string => {
@@ -272,10 +273,10 @@ const fixtureText = (name: string): string => {
 
 describe('a fixture sentinel still DISCRIMINATES one stateful reason (#2615)', () => {
   it('found every reason literal (floor, so every check below is non-vacuous)', () => {
-    // Five arms: always / has-objects / has-retention / has-log-events / null.
+    // Six arms: always / unreviewed / has-objects / has-retention / has-log-events / null.
     // An empty or truncated slice reds here first, before it can make the
     // scans below hold trivially.
-    expect(REASON_LITERALS).toHaveLength(5);
+    expect(REASON_LITERALS).toHaveLength(6);
   });
 
   it('two reasons DO share phrases, so the scan below has something to catch', () => {
@@ -295,7 +296,7 @@ describe('a fixture sentinel still DISCRIMINATES one stateful reason (#2615)', (
     // no failure — 13 tests silently become 11 when one entry is deleted.
     // Per-entry resolution is already checked (a renamed fixture reds on
     // `readFileSync`); this closes the cardinality half.
-    expect(PINNED_FIXTURES).toHaveLength(2);
+    expect(PINNED_FIXTURES).toHaveLength(3);
   });
 
   it.each(PINNED_FIXTURES)('%s greps the reason it is about, and only that one', (name, needle) => {

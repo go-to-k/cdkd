@@ -39,6 +39,8 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { KinesisStreamProvider } from '../../../src/provisioning/providers/kinesis-provider.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 import { recreateDestroyThenCreate } from '../../../src/deployment/deploy-engine/update-replace/recreate.js';
 import { replaceDeleteFirstAndRecreate } from '../../../src/deployment/deploy-engine/replacement/delete-first.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
@@ -92,6 +94,29 @@ describe('a destroy-then-create replacement refuses the create before the delete
       update: vi.fn(),
       delete: oldDelete,
     } as unknown as ResourceProvider;
+  });
+
+  it('--recreate-via-cc-api keeps the old SDK policy when a sibling holds the target (#8310)', async () => {
+    const { engine } = makeDeps();
+    const resourceType = 'AWS::S3::BucketPolicy';
+    const policy = (physicalId: string): ResourceState => ({
+      physicalId, resourceType, properties: { Bucket: physicalId }, provisionedBy: 'sdk',
+    });
+    const records = { A: policy('bucket-a'), B: policy('bucket-b') };
+    const provider = new CloudControlProvider();
+    const create = vi.spyOn(provider, 'create').mockRejectedValue(new Error('unexpected send'));
+    const replaceProps = records.B.properties;
+    await expect(withStackRecords(deployStackRecordsView(records, records, new Set()), () =>
+      recreateDestroyThenCreate(engine as never, {
+        currentResource: records.A, equalIdIsSameResource: true, logicalId: 'A',
+        oldDeleteProvider, oldDeleteRoute: { provider: oldDeleteProvider, provisionedBy: 'sdk' },
+        oldResourceType: resourceType, replaceDecision: { provider, provisionedBy: 'cc-api' },
+        replaceProps, replaceProvider: provider, resolvedProps: replaceProps,
+        resourceType, stackName: 'MyStack', updateSecrets: new Map(), recreateViaCcApi: true,
+      } as never)
+    )).rejects.toThrow('B holds the same identifier');
+    expect(oldDelete).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('--recreate-via-sdk-provider: refused, the old stream is never deleted', async () => {

@@ -292,10 +292,12 @@ export async function runMovedIdCleanups(
     try {
       // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
       // under the bags the delete prints under; the record stays as written.
-      const sentProperties = await convertDeleteBag(sent.resourceType, sent.properties, [
-        entry.secrets,
-        ctx.logOnlyNeedlesFor?.(logicalId),
-      ]);
+      const sentProperties = await convertDeleteBag(
+        sent.resourceType,
+        sent.properties,
+        [entry.secrets, ctx.logOnlyNeedlesFor?.(logicalId)],
+        sent
+      );
       // go-to-k/cdkd#7532: retried as the deploy's delete is.
       const sendOutcome = () =>
         withReplayDeletePrinting(

@@ -212,6 +212,7 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
     command: 'destroy',
     logger,
     stateResources: state.resources,
+    otherCopies: state,
     stackInstanceId: stackInstanceIdOf(state, displayStackName(stackName)),
     underLock: async (settle) => {
       const held = await acquireStackLock({

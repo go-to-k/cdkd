@@ -158,7 +158,8 @@ describe('the engine wires the sticky-CC re-route inputs (#2719)', () => {
       viaCcApi: ReadonlySet<string>;
       viaSdkProvider: ReadonlySet<string>;
     },
-    region = 'us-east-1'
+    region = 'us-east-1',
+    forceStatefulRecreation = false
   ) {
     const mockStateBackend = { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('etag') };
     const mockLockManager = {
@@ -189,7 +190,7 @@ describe('the engine wires the sticky-CC re-route inputs (#2719)', () => {
       mockDagBuilder as unknown as never,
       mockDiffCalculator as unknown as never,
       mockProviderRegistry as unknown as never,
-      { ...(pinCcApi ? { pinCcApi } : {}), ...(recreateTargets ? { recreateTargets } : {}) },
+      { forceStatefulRecreation, ...(pinCcApi ? { pinCcApi } : {}), ...(recreateTargets ? { recreateTargets } : {}) },
       region
     );
   }
@@ -420,7 +421,7 @@ describe('the engine wires the sticky-CC re-route inputs (#2719)', () => {
     const unsupported = () =>
       Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' });
     const failureOf = async (resourceType: string, physicalId: string): Promise<unknown> =>
-      runUpdate(makeEngine(), STACK, resourceType, physicalId).then(
+      runUpdate(makeEngine(undefined, undefined, 'us-east-1', true), STACK, resourceType, physicalId).then(
         () => undefined,
         (error: unknown) => error
       );
@@ -620,7 +621,7 @@ describe('the engine wires the sticky-CC re-route inputs (#2719)', () => {
         { path: 'TopicName', oldValue: 'old', newValue: 'new', requiresReplacement: true },
       ],
     } as unknown as ResourceChange;
-    const engine = makeEngine({ stackName: STACK, logicalIds: new Set([LOGICAL_ID]) });
+    const engine = makeEngine({ stackName: STACK, logicalIds: new Set([LOGICAL_ID]) }, undefined, 'us-east-1', true);
     await provisionOf(engine)(LOGICAL_ID, change, stateResources(), STACK, {
       Resources: { [LOGICAL_ID]: { Type: TYPE, Properties: { TopicName: 'new' } } },
     }).catch(() => undefined);

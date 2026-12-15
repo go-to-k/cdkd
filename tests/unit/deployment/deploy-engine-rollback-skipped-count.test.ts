@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { replayStackRecordsView } from '../../../src/deployment/stack-records-scope.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import {
   type RollbackDeps,
@@ -37,6 +38,7 @@ function engine(): RollbackDeps {
   return {
     options: { eventRecorder: { runId: 'run-1' } },
     recordedImports: () => [],
+    resumedCreates: () => new Map(),
     recordedOutputReads: () => [],
     crossStackReadKeyNormalizer: () => (name: string) => name,
   } as unknown as RollbackDeps;
@@ -73,4 +75,20 @@ describe('performRollback counts only its own skips (go-to-k/cdkd#3338)', () => 
     const result = await performRollback(engine(), [], {}, 'S', previousState);
     expect(result).toMatchObject({ warnings: 1, skipped: 1 });
   });
+});
+
+it('automatic rollback protects an SDK copy deferred before the first Cloud Control create (#8310)', async () => {
+  const type = 'AWS::Logs::LogGroup';
+  let held: string | undefined;
+  replayRollback.mockImplementation(async (_, records, _stack, ctx, options) => {
+    const keys = replayStackRecordsView(records, undefined, [], ctx.ccCreateHistory).ccCreateKeys!;
+    options.onSuperseded({
+      logicalId: 'Own', supersededAt: 1,
+      state: { resourceType: type, physicalId: 'held', properties: {}, attributes: {} },
+    });
+    held = keys.holder(type, 'held', 'Other');
+    return { failures: 0, warnings: 0, skipped: 0, interrupted: false, orphaned: [], rolledBackCreates: [] };
+  });
+  await performRollback(engine(), [], {}, 'S', previousState);
+  expect(held).toMatch(/superseded/);
 });

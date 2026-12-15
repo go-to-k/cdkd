@@ -863,6 +863,7 @@ async function runAuto(s: Scenario, v: Values): Promise<Run> {
     recordedOutputReads: () => [],
     crossStackReadKeyNormalizer: () => (name: string) => name,
     secretsRun: () => secretsRun,
+    resumedCreates: () => new Map(),
     userInterrupted: interrupted,
   } as unknown as RollbackDeps;
   const previous: StackState = {

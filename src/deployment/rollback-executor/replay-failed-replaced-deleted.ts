@@ -12,6 +12,7 @@
  *   deleted first returns under its name.
  */
 import { convertReplayedScalars } from '../scalar-coerce.js';
+import { getStackRecords } from '../stack-records-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { applyDefaultNameForFallback } from '../../provisioning/resource-name.js';
 import { acceptedCreateOnlyDropsEvidence } from '../../provisioning/property-coverage.js';
@@ -346,6 +347,7 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
   // go-to-k/cdkd#7725: its readers move onto the re-created id, before the
   // save that follows, as the completed-op reversal's (#7723).
   noteRecreatedOldMove(s);
+  getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await s.options.afterOp?.(op.logicalId);
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',

@@ -54,6 +54,8 @@ import * as logs from 'aws-cdk-lib/aws-logs';
  *
  * Phase env `CDKD_TEST_PHASE`, set by verify.sh:
  *   base      -- handled properties only; the resource must land on the SDK route
+ *   held      -- a second logical ID asks Cloud Control for that same log group
+ *   other     -- give that second ID a distinct SDK group before forcing a recreate
  *   drop      -- PLUS ResourcePolicyDocument, deployed with NO flag. THE ARM.
  *   rebase    -- back to handled properties only, so the resource is eligible
  *                for `--recreate-via-sdk-provider`. Control for the IDENTITY
@@ -149,10 +151,19 @@ export class SdkToCcAutorouteStack extends cdk.Stack {
       retentionInDays: RETENTION_BY_PHASE[phase] ?? 1,
     });
 
-    if (PHASES_WITH_DROP.has(phase)) {
+    if (phase === 'other') {
+      new logs.CfnLogGroup(this, 'OtherLogGroup', {
+        logGroupName: process.env.CDKD_TEST_OTHER_NAME!,
+        retentionInDays: 3,
+      });
+    }
+    if (PHASES_WITH_DROP.has(phase) || phase === 'held') {
+      const policyTarget = phase === 'held'
+        ? new logs.CfnLogGroup(this, 'OtherLogGroup', { logGroupName, retentionInDays: 3 })
+        : logGroup;
       // The whole point of the fixture: a top-level CFn property that IS in
       // the committed schema and IS in this type's sdkUnwired map.
-      logGroup.addPropertyOverride('ResourcePolicyDocument', {
+      policyTarget.addPropertyOverride('ResourcePolicyDocument', {
         Version: '2012-10-17',
         Statement: [
           {

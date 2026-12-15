@@ -1342,7 +1342,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
         Promise.resolve({ physicalId: `${logicalId}-new-arn`, attributes: {} })
       );
       stateBackend.getState.mockResolvedValue({ state: v10State(TOKEN, 'old-topic-name'), etag: 'etag-old' });
-      await makeEngine().deploy(STACK, template());
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template());
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(callsFor(provider.delete, 'Topic')).toHaveLength(1);
       // Maintainer decision (design §9 item 6): the replacement names its
@@ -1364,7 +1364,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       (tpl.Resources['Topic']!.Properties as Record<string, unknown>)['TopicName'] = {
         'Fn::Sub': 'b-${TopicName}',
       };
-      await makeEngine().deploy(STACK, tpl);
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, tpl);
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(lines(logger.warn).filter((l) => l.includes('Topic.TopicName'))).toEqual([
         'Topic.TopicName is a create-only property, and the value at its NoEcho position changed since the last deploy: Topic is replaced.',
@@ -1463,7 +1463,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
         };
         delete state.resources['Topic']!.noEchoLeaves;
         stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
-        await makeEngine().deploy(STACK, template());
+        await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template());
         expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
         expect(callsFor(provider.delete, 'Topic')).toHaveLength(1);
         expect(provider.create.mock.invocationCallOrder[0]!).toBeLessThan(
@@ -1485,7 +1485,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
           ? Promise.resolve({ outcome: 'skipped', reason: 'its delete address is redacted' })
           : Promise.resolve(undefined)
       );
-      const result = await makeEngine().deploy(STACK, template());
+      const result = await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template());
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(result.updatePartial).toBe(1);
     });
@@ -1853,7 +1853,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
 
     it('REPLACES a rotated value through the create-first path when the flag is set', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
-      await makeEngine().deploy(STACK, rotatedTemplate());
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, rotatedTemplate());
       const creates = callsFor(provider.create, 'Topic');
       expect(creates).toHaveLength(1);
       expect((creates[0]![2] as Record<string, unknown>)['TopicName']).toBe(ROTATED);
@@ -1882,14 +1882,17 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
               : { Name: '/app/p', Type: 'String', Value: TOKEN }
         )
       );
-      await makeEngine().deploy(STACK, rotatedTemplate());
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, rotatedTemplate());
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(lastSaved().resources['Topic']!.noEchoExactEchoLeaves).toBeUndefined();
     });
 
     it('replaces under --require-approval when nothing can be asked (no approver)', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
-      await makeEngine({ requireApproval: 'destructive' }).deploy(STACK, rotatedTemplate());
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+      }).deploy(STACK, rotatedTemplate());
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
     });
 
@@ -1980,7 +1983,10 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       it('asks onDestructivePlan with stage late, which the plan never called, then replaces', async () => {
         stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
         const onDestructivePlan = vi.fn(async (..._args: unknown[]) => undefined);
-        await makeEngine({ onDestructivePlan }).deploy(STACK, rotatedTemplate());
+        await makeEngine({
+          forceStatefulRecreation: true,
+          onDestructivePlan,
+        }).deploy(STACK, rotatedTemplate());
         // The plan saw a promotion only, so the ONE call is the late one.
         expect(onDestructivePlan).toHaveBeenCalledTimes(1);
         const [stackName, destructive, stage] = onDestructivePlan.mock.calls[0]!;
@@ -2047,6 +2053,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
         stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
         const denied = Object.assign(new Error('Access Denied'), { name: 'AccessDenied' });
         const result = await makeEngine({
+          forceStatefulRecreation: true,
           onDestructivePlan: gateOver({ kind: 'denied', error: denied, stage: 'list' }),
         }).deploy(STACK, rotatedTemplate());
         expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
@@ -2079,7 +2086,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
     it('asks nothing under --require-approval=never, even with an approver', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       const approveDeployment = vi.fn(async () => false);
-      await makeEngine({ requireApproval: 'never', approveDeployment }).deploy(
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'never',
+        approveDeployment,
+      }).deploy(
         STACK,
         rotatedTemplate()
       );
@@ -2170,7 +2181,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       const approveDeployment = vi.fn(async () => ++asked === 1);
       const tpl = rotatedTemplate();
       (tpl.Resources['Topic']!.Properties as Record<string, unknown>)['FifoTopic'] = true;
-      await makeEngine({ requireApproval: 'destructive', approveDeployment }).deploy(STACK, tpl);
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment,
+      }).deploy(STACK, tpl);
       expect(approveDeployment).toHaveBeenCalledTimes(1);
       const creates = callsFor(provider.create, 'Topic');
       expect(creates).toHaveLength(1);
@@ -2201,7 +2216,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       lostChildKnob.forType = 'AWS::SNS::Topic';
       const approveDeployment = vi.fn(async () => false);
-      await makeEngine({ requireApproval: 'destructive', approveDeployment }).deploy(
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment,
+      }).deploy(
         STACK,
         rotatedTemplate()
       );
@@ -2245,7 +2264,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       // Yes to the up-front prompt (it covers Dep's replacement), no after it.
       let asked = 0;
       const approveDeployment = vi.fn(async () => ++asked === 1);
-      await makeEngine({ requireApproval: 'destructive', approveDeployment }).deploy(STACK, tpl);
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment,
+      }).deploy(STACK, tpl);
       expect(approveDeployment).toHaveBeenCalledTimes(1);
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(lines(logger.warn).some((l) => l.includes('the replacement was not approved'))).toBe(
@@ -2256,7 +2279,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
     it('replaces once the late prompt approves (what --yes answers)', async () => {
       stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
       const approveDeployment = vi.fn(async () => true);
-      await makeEngine({ requireApproval: 'any-change', approveDeployment }).deploy(
+      await makeEngine({
+        forceStatefulRecreation: true,
+        requireApproval: 'any-change',
+        approveDeployment,
+      }).deploy(
         STACK,
         rotatedTemplate()
       );
@@ -2285,7 +2312,11 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       try {
         stateBackend.getState.mockResolvedValue({ state: exactState(), etag: 'etag-old' });
         const approveDeployment = vi.fn(async () => true);
-        await makeEngine({ requireApproval: 'any-change', approveDeployment }).deploy(
+        await makeEngine({
+          forceStatefulRecreation: true,
+          requireApproval: 'any-change',
+          approveDeployment,
+        }).deploy(
           STACK,
           rotatedTemplate()
         );
@@ -2353,7 +2384,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       );
       const tpl = template();
       (tpl.Resources['Topic']!.Properties as Record<string, unknown>)['FifoTopic'] = true;
-      await makeEngine().deploy(STACK, tpl);
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, tpl);
       expect(callsFor(provider.create, 'Topic')).toHaveLength(1);
       expect(topicRead).toBe(2);
       expect(lastSaved().resources['Topic']!.noEchoExactEchoLeaves).toBeUndefined();

@@ -62,6 +62,7 @@ import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
+import { assertNoUnmeasuredProtection } from '../../../provisioning/unmeasured-protection.js';
 import { refuseRestoreFromItself } from '../../../provisioning/restore-source-guard.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import { maskedInputSources } from '../resolver-context.js';
@@ -154,6 +155,14 @@ export async function replaceFallbackFor(
   // `DeletionPolicy` value CloudFormation rejects for
   // `UpdateReplacePolicy`, so it cannot reach here.
   const retainOldOnReplace = updateReplacePolicy === 'Retain';
+  if (!retainOldOnReplace) {
+    assertNoUnmeasuredProtection(
+      resourceType,
+      currentProps,
+      currentResource.properties,
+      currentResource.observedProperties
+    );
+  }
   // Stateful guard for BOTH triggers (issue #2514). A stateful
   // type (RDS / DynamoDB / EFS / etc.) must not be silently
   // DELETE+CREATEd — require --force-stateful-recreation.

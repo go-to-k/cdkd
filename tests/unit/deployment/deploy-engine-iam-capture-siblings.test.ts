@@ -148,14 +148,14 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
     };
   });
 
-  function makeEngine() {
+  function makeEngine(forceStatefulRecreation = false) {
     return new DeployEngine(
       mockStateBackend as never,
       mockLockManager as never,
       mockDagBuilder as never,
       mockDiffCalculator as never,
       mockProviderRegistry as never,
-      { dryRun: false },
+      { dryRun: false, forceStatefulRecreation },
       'us-east-1'
     );
   }
@@ -786,7 +786,7 @@ describe('DeployEngine - IAM principal observed-capture sibling context', () => 
     );
     mockDagBuilder.getExecutionLevels.mockReturnValue([['Topic']]);
 
-    await makeEngine().deploy(stackName, template);
+    await makeEngine(true).deploy(stackName, template);
 
     // The engine REPLACED it (create the new one), not an in-place update().
     expect(mockProvider.create).toHaveBeenCalledTimes(1);

@@ -309,7 +309,13 @@ async function executeDeploymentBody(
       engine.replacementRun.updateWasReplaced.get(logicalId) === true ||
       completedOperations.some((op) => op.logicalId === logicalId && op.changeType === 'CREATE'),
     // go-to-k/cdkd#7784: a detach drops the key from a pending readback too.
-    (logicalId, key) => dropPendingObservedKey(engine.observedCapture, logicalId, key)
+    (logicalId, key) => dropPendingObservedKey(engine.observedCapture, logicalId, key),
+    engine.replacementRun.oldDeletedBeforeCreate,
+    {
+      state: currentState,
+      segments: engine.replacementRun.ccCreateSegments,
+      resumes: engine.resumedCreates,
+    }
   );
   engine.replacementRun.deferredReplacedDeletes = new Map();
   // go-to-k/cdkd#5111: a deferred delete records its old resource here, so the

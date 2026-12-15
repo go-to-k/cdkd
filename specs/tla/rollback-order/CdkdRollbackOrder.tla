@@ -31,7 +31,7 @@
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts:117 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
-                  (replay-reverse-replacement.ts:224, replay-revert.ts:82;
+                  (replay-reverse-replacement.ts:254, replay-revert.ts:83;
                   every revert here succeeds, so the #7724 guard that keeps
                   the new copy for a reader whose revert failed never fires)
        "cfGone"   create-first replacement whose old copy was deleted inline;
@@ -73,7 +73,7 @@
 
    FORWARD.  The deploy completes changed resources in any order the DAG
    allows: a node waits for the nearest changed resources behind its NEW
-   template dependencies, through unchanged ones (execute.ts:402,
+   template dependencies, through unchanged ones (execute.ts:408,
    dependencies.ts:44).  It may fail at any point; completed = any
    downward-closed set in any topological order.
 

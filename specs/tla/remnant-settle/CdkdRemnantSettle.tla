@@ -14,17 +14,20 @@
      src/provisioning/cloud-control/handler-settle.ts
 
    Code map:
-     Fail     create.ts:239 the create's catch: cleanupFailedCreateRemnant
-     Send     create.ts:494 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:502 a handler refusal with a settling code
+     Fail     create.ts:251 the create's catch: cleanupFailedCreateRemnant
+     Check    create.ts:316-331 a sibling's key or an unmeasured protection
+              vetoes cleanup (#8310). A claim may precede the FAILED event.
+              A resumed event may also name a recorded sibling's key.
+     Send     create.ts:533 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:541 a handler refusal with a settling code
               (isSettlingDeleteRefusal, handler-settle.ts:72) other than
               not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:516 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:555 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
-     Not re-sent here: a NotStabilized refusal (create.ts:502's next line):
+     Not re-sent here: a NotStabilized refusal (create.ts:544):
               delete() spends the resource's shared re-send budget on it, so
               the two schedules never nest (handler-settle.ts:134).
-     Warn     create.ts:508 the schedule spent: the last refusal is thrown
+     Warn     create.ts:547 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
 
    AWS traits (per run):
@@ -43,20 +46,35 @@
    may also fire anywhere else (env). *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Budget
+CONSTANTS Bound, Budget, Guard
 
-VARIABLES pc, genuine, phase, sends, gone, result
+VARIABLES pc, genuine, phase, sends, gone, result, holder, protected
 
-vars == <<pc, genuine, phase, sends, gone, result>>
+vars == <<pc, genuine, phase, sends, gone, result, holder, protected>>
 
 Init ==
   /\ pc \in 0..Bound /\ genuine \in BOOLEAN
-  /\ phase = "delete" /\ sends = 0 /\ gone = FALSE /\ result = "none"
+  /\ holder \in {"free", "self", "recorded"} /\ protected \in BOOLEAN
+  /\ phase = "failed" /\ sends = 0 /\ gone = FALSE /\ result = "none"
+
+\* A parallel create reserves the identifier before the failure is handled.
+Claim ==
+  /\ phase = "failed" /\ holder = "free"
+  /\ holder' = "sibling"
+  /\ UNCHANGED <<pc, genuine, phase, sends, gone, result, protected>>
+
+Check ==
+  /\ phase = "failed"
+  /\ IF Guard /\ (holder \in {"recorded", "sibling"} \/ protected)
+       THEN /\ phase' = "done" /\ result' = "kept"
+            /\ UNCHANGED holder
+       ELSE /\ phase' = "delete" /\ holder' = holder /\ UNCHANGED result
+  /\ UNCHANGED <<pc, genuine, sends, gone, protected>>
 
 Tick ==
   /\ pc > 0
   /\ pc' = pc - 1
-  /\ UNCHANGED <<genuine, phase, sends, gone, result>>
+  /\ UNCHANGED <<genuine, phase, sends, gone, result, holder, protected>>
 
 \* One DeleteResource and its verdict.
 Send ==
@@ -69,26 +87,32 @@ Send ==
                    /\ UNCHANGED <<gone, result>>
               ELSE /\ phase' = "done" /\ result' = "warned"
                    /\ UNCHANGED <<gone, sends>>
-  /\ UNCHANGED <<pc, genuine>>
+  /\ UNCHANGED <<pc, genuine, holder, protected>>
 
 \* The delay before the re-send: at least one tick passes.
 Wait ==
   /\ phase = "wait"
   /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
   /\ phase' = "delete"
-  /\ UNCHANGED <<genuine, sends, gone, result>>
+  /\ UNCHANGED <<genuine, sends, gone, result, holder, protected>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == Tick \/ Send \/ Wait \/ Done
+Next == Tick \/ Claim \/ Check \/ Send \/ Wait \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ pc \in 0..Bound /\ genuine \in BOOLEAN
-  /\ phase \in {"delete", "wait", "done"}
+  /\ phase \in {"failed", "delete", "wait", "done"}
+  /\ holder \in {"free", "self", "recorded", "sibling"} /\ protected \in BOOLEAN
   /\ sends \in 0..Budget
-  /\ result \in {"none", "clean", "warned"}
+  /\ result \in {"none", "clean", "warned", "kept"}
+
+\* Veto even the first attempt, without suppressing cleanup for our own claim.
+SafeCleanup ==
+  IF holder \in {"free", "self"} /\ ~protected THEN result # "kept"
+  ELSE ~gone /\ sends = 0 /\ (phase = "failed" \/ result = "kept")
 
 \* A remnant only still in its own create is never left behind.
 NoSettlingRemnantLeft == result = "warned" => genuine

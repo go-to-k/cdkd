@@ -564,7 +564,8 @@ export async function deleteSupersededEntry(
     const deleteProperties = await convertDeleteBag(
       record.resourceType,
       record.properties,
-      input.secretCorpora
+      input.secretCorpora,
+      record
     );
     const send = (): Promise<void | ResourceDeleteResult> =>
       input.provider.delete(

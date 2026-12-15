@@ -548,7 +548,7 @@ echo "    OK: properties baseline shows no StreamSpecification drift"
 aws s3 cp "${MEMBERS_STATE_JSON}" "s3://${STATE_BUCKET}/${MEMBERS_STATE_KEY}" --region "${REGION}" >/dev/null
 
 echo "==> Phase M2: StreamViewType change -> a NEW stream arn carrying both members"
-CDKD_TEST_UPDATE=viewtype node "${LOCAL_DIST}" deploy "${MEMBERS_STACK}" \
+CDKD_TEST_UPDATE=viewtype node "${LOCAL_DIST}" deploy --force-stateful-recreation "${MEMBERS_STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 STREAM_ARN_2="$(members_stream_arn)"
 if [ -z "${STREAM_ARN_2}" ] || [ "${STREAM_ARN_2}" = "None" ] || [ "${STREAM_ARN_2}" = "${STREAM_ARN_1}" ]; then

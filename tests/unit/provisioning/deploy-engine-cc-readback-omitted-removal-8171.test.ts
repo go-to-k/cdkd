@@ -455,7 +455,7 @@ describe('the own-write read-back key list (ccReadModelOmittedKeys, #8171)', () 
     const b = backend({
       R: record(MFA, { ...MFA_BASE, Tags: TAGS }, { observedProperties: MFA_READBACK, ccReadModelOmittedKeys: ['Tags'] }),
     });
-    await makeEngine(p, b, { captureObservedState: true }).deploy(
+    await makeEngine(p, b, { captureObservedState: true, forceStatefulRecreation: true }).deploy(
       STACK,
       template(MFA, { ...MFA_BASE, VirtualMfaDeviceName: 'mfa2', Tags: TAGS })
     );

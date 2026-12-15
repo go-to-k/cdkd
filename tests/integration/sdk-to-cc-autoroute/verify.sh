@@ -13,6 +13,7 @@
 #
 # Phases:
 #   1 base      -- deploy on the SDK route
+#   1a held     -- a second logical ID asks Cloud Control to create that SDK record's key
 #   1b badpolicy -- an auto-routed update Cloud Control refuses: the failure
 #                  names both remedies (go-to-k/cdkd#4904).
 #   2 drop      -- add ResourcePolicyDocument with NO flag. THE ARM.
@@ -123,6 +124,7 @@ FIXTURE_TAG_VALUE="${STACK}"
 # The access point's template ClientToken: unique per run, so a token an
 # earlier run bound can never answer for this one.
 CLIENT_TOKEN="cdkd-autoroute-$(date +%s)-$$"
+OTHER_NAME="${CLIENT_TOKEN}-other"
 
 record() { # usage: record <jq-expression-over-the-resource-object>
   record_of "${LOGICAL_ID}" "$1"
@@ -223,6 +225,7 @@ cleanup() {
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   # Deleting the log group takes its log-group-scoped resource policy with it.
   aws logs delete-log-group --log-group-name "${LOG_GROUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws logs delete-log-group --log-group-name "${OTHER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   # The go-to-k/cdkd#2790 file system + access point, found by the tag lib/
   # puts on the file system.
   local fs_id ap_id
@@ -402,6 +405,67 @@ WITNESS_BEFORE=$(witness_count "${ARN0}")
 POLICY0=$(policy_statement_count "${ARN0}") || { echo "FAIL: could not read the log group's resource policies after phase 1" >&2; exit 1; }
 [ "${POLICY0}" = "0" ] || { echo "FAIL: the log group already holds a ${POLICY_SID} resource policy after the base deploy (${POLICY0}); a leftover from an earlier run would make phase 2b's readback pass vacuously" >&2; exit 1; }
 echo "    OK: identity witness attached (1 unmanaged tag), no resource policy yet"
+
+echo "==> Phase 1a: refuse a Cloud Control create on the SDK record's identifier (#8310)"
+if HELD_OUT=$(env CDKD_TEST_PHASE=held \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1); then
+  echo "FAIL: Cloud Control took over the existing log group" >&2
+  exit 1
+fi
+HELD_PLAIN=$(printf '%s' "${HELD_OUT}" | sed $'s/\033\[[0-9;]*m//g')
+OTHER_ID=$(jq -er --arg name "${LOG_GROUP_NAME}" --arg held "${LOGICAL_ID}" '
+  .Resources | to_entries[] | select(.key != $held and .value.Type == "AWS::Logs::LogGroup"
+    and .value.Properties.LogGroupName == $name and .value.Properties.ResourcePolicyDocument != null) | .key
+' "${TEMPLATE}") || { echo "FAIL: no second Cloud Control log group declaring the held name" >&2; exit 1; }
+grep -F -- "${OTHER_ID}" <<<"${HELD_PLAIN}" | grep -F -- "${LOGICAL_ID} holds the same identifier" | grep -F "The create was not sent." >/dev/null || {
+  printf '%s\n' "${HELD_PLAIN}" >&2
+  echo "FAIL: expected the held-key refusal before Cloud Control was called" >&2
+  exit 1
+}
+HELD_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+jq -e --arg holder "${LOGICAL_ID}" --arg other "${OTHER_ID}" --arg name "${LOG_GROUP_NAME}" '
+  .resources | .[$holder].physicalId == $name and .[$holder].provisionedBy == "sdk" and (has($other) | not)
+' <<<"${HELD_STATE}" >/dev/null || { echo "FAIL: the SDK record lost exclusive ownership" >&2; exit 1; }
+HELD_WITNESS=$(witness_count "${ARN0}")
+HELD_POLICY=$(policy_statement_count "${ARN0}")
+[ "${HELD_WITNESS}" = "1" ] && [ "${HELD_POLICY}" = "0" ] || {
+  echo "FAIL: the held log group was replaced or received the second record's policy" >&2
+  exit 1
+}
+
+echo "==> Phase 1a-2: a recreate targeting a held name must keep BOTH groups (#8310)"
+env CDKD_TEST_PHASE=other CDKD_TEST_OTHER_NAME="${OTHER_NAME}" \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+other_group() {
+  aws logs describe-log-groups --log-group-name-prefix "${OTHER_NAME}" --region "${REGION}" --output json \
+    | jq --arg n "${OTHER_NAME}" '[.logGroups[] | select(.logGroupName == $n)]'
+}
+OTHER_ARN=$(other_group | jq -er 'select(length == 1) | .[0].arn | sub(":\\*$"; "")')
+aws logs tag-resource --resource-arn "${OTHER_ARN}" --tags "cdkd-integ-witness=8310" --region "${REGION}"
+OTHER_BEFORE=$(witness_count "${OTHER_ARN}")
+[ "${OTHER_BEFORE}" = 1 ] || { echo "FAIL: missing second identity witness" >&2; exit 1; }
+if RECREATE_OUT=$(env CDKD_TEST_PHASE=held \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+    --recreate-via-cc-api "${OTHER_ID}" --force-stateful-recreation --yes 2>&1); then
+  echo "FAIL: the forced recreate took a sibling's key" >&2
+  exit 1
+fi
+grep -F "${LOGICAL_ID} holds the same identifier" <<<"${RECREATE_OUT}" | grep -F "The create was not sent." >/dev/null || {
+  printf '%s\n' "${RECREATE_OUT}" >&2
+  echo "FAIL: no held-key refusal before the forced recreate" >&2
+  exit 1
+}
+HELD_AFTER=$(witness_count "${ARN0}")
+OTHER_AFTER=$(witness_count "${OTHER_ARN}")
+[ "${HELD_AFTER}:${OTHER_AFTER}" = 1:1 ] || { echo "FAIL: the refused recreate lost a group" >&2; exit 1; }
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e \
+  --arg a "${LOGICAL_ID}" --arg b "${OTHER_ID}" --arg x "${LOG_GROUP_NAME}" --arg y "${OTHER_NAME}" '
+  .resources | .[$a].physicalId == $x and .[$b].physicalId == $y and .[$b].provisionedBy == "sdk"
+' >/dev/null || { echo "FAIL: the refused recreate changed SDK ownership" >&2; exit 1; }
+env CDKD_TEST_PHASE=base \
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+OTHER_LEFT=$(other_group | jq length)
+[ "${OTHER_LEFT}" = 0 ] || { echo "FAIL: extra log group survived removal" >&2; exit 1; }
 
 echo "==> Phase 1b: an auto-routed update that Cloud Control REFUSES names its remedies (#4904)"
 # The template gains a ResourcePolicyDocument that is an object (so cdkd's own

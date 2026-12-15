@@ -56,6 +56,10 @@ export async function settleJournalAtStart(
   } catch (error) {
     journalReadError = error ?? new Error('unreadable rollback journal');
   }
+  // The journal note below is advisory. A Cloud Control create must still
+  // know which ids are held, even if the re-read after settlement fails.
+  engine.replacementRun.ccCreateSegments =
+    journalReadError === undefined ? journalAtStart?.segments : null;
   if (
     !engine.options.dryRun &&
     (await resolvePendingCloudControlRequests({
@@ -67,6 +71,10 @@ export async function settleJournalAtStart(
       command: 'deploy',
       logger: engine.logger,
       stateResources: currentState.resources,
+      otherCopies: currentState,
+      onRewritten: (segments) => {
+        engine.replacementRun.ccCreateSegments = segments;
+      },
       // Before a first deploy's record exists, a re-run after a crash has
       // its id only in the write-ahead sibling: read there (never minted),
       // and only when a request is pending, so the earlier attempt's
@@ -115,11 +123,12 @@ export async function settleJournalAtStart(
   // 1b. If a rollback journal exists, a previous deploy failed / was
   // interrupted and has not yet been reverted (issue #1183). Note that
   // `cdkd rollback` can revert it; the deploy proceeds (fix-forward is
-  // still supported). Best-effort — a journal read failure must not
-  // block the deploy.
+  // still supported). The note is best-effort. An unreadable history
+  // still prevents a create that needs proof of key ownership.
   try {
     if (journalReadError !== undefined) throw journalReadError;
     const loaded = journalAtStart;
+    engine.replacementRun.ccCreateSegments = loaded?.segments;
     // go-to-k/cdkd#7524: what this deploy's success save names as superseded.
     // A body without a segment list is not known: the success keeps its stamp.
     // A nested child never stamps: a parent's older segment may still replay

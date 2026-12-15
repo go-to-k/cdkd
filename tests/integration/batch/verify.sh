@@ -140,7 +140,7 @@ echo "==> Phase 2: Type FARGATE -> FARGATE_SPOT (replace) and InstanceTypes -> m
 P2_LOG="$(mktemp)"
 set +e
 CDKD_TEST_UPDATE=true env -u CDKD_TEST_FARGATE_FALSE_TYPE node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P2_LOG}"
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes 2>&1 | tee "${P2_LOG}"
 P2_RC=${PIPESTATUS[0]}
 set -e
 if REFUSED="$(grep -E 'NotUpdatable|is not updatable with parameters provided' "${P2_LOG}")"; then

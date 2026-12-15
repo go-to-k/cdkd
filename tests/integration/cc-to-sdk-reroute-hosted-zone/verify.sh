@@ -133,7 +133,7 @@ echo "    OK: created on the SDK route (${P0})"
 echo "==> Phase 2: force the zone onto Cloud Control (--recreate-via-cc-api)"
 env CDKD_TEST_PHASE=seed \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-    --recreate-via-cc-api "${LOGICAL_ID}" --yes
+    --recreate-via-cc-api "${LOGICAL_ID}" --force-stateful-recreation --yes
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: after --recreate-via-cc-api the record says provisionedBy=${LAYER1}, expected cc-api. Every assertion below would be vacuous." >&2; exit 1; }

@@ -234,7 +234,7 @@ describe('DeployEngine - a Ref reader of a custom resource whose handler returns
     const { template, stateBackend } = setup('TopicName', 'd2');
     const p = provider('cr-2');
 
-    await makeEngine(p, stateBackend).deploy(STACK, template);
+    await makeEngine(p, stateBackend, { forceStatefulRecreation: true }).deploy(STACK, template);
 
     const creates = callsFor(p.create, 'Reader');
     expect(creates).toHaveLength(1);
@@ -244,7 +244,10 @@ describe('DeployEngine - a Ref reader of a custom resource whose handler returns
   it('replaces a reader holding the id in a create-only property only when the id moved', async () => {
     const moved = setup('TopicName');
     const movedProvider = provider('cr-2');
-    await makeEngine(movedProvider, moved.stateBackend).deploy(STACK, moved.template);
+    await makeEngine(movedProvider, moved.stateBackend, { forceStatefulRecreation: true }).deploy(
+      STACK,
+      moved.template
+    );
     const creates = callsFor(movedProvider.create, 'Reader');
     expect(creates).toHaveLength(1);
     expect((creates[0]![2] as Record<string, unknown>)['TopicName']).toBe('cr-2');
@@ -436,7 +439,10 @@ describe('DeployEngine - a nested child create-only reader of a NoEcho parameter
   const STACK = 'Parent~Child';
   const V2 = 'noecho-token-value-v2';
 
-  function run(live: Record<string, unknown>): Promise<Provider> {
+  function run(
+    live: Record<string, unknown>,
+    options: { forceStatefulRecreation?: boolean } = {}
+  ): Promise<Provider> {
     const reader = { TopicName: '***', DisplayName: 'd1' };
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -480,6 +486,7 @@ describe('DeployEngine - a nested child create-only reader of a NoEcho parameter
     const inherited: RecordedSecretValues = new Map();
     recordFreshNoEchoValuesIn(V2, inherited);
     return makeEngine(p, stateBackend, {
+      ...options,
       parameters: { Token: V2 },
       inheritedSecrets: inherited,
       captureObservedState: false,
@@ -502,7 +509,10 @@ describe('DeployEngine - a nested child create-only reader of a NoEcho parameter
   });
 
   it('replaces the reader when AWS holds a different value (the control)', async () => {
-    const provider = await run({ TopicName: 'noecho-token-value-v1', DisplayName: 'd1' });
+    const provider = await run(
+      { TopicName: 'noecho-token-value-v1', DisplayName: 'd1' },
+      { forceStatefulRecreation: true }
+    );
 
     const creates = callsFor(provider.create, 'Reader');
     expect(creates).toHaveLength(1);

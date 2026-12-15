@@ -54,7 +54,9 @@
  *     where no probe can run, it resolves to `has-log-events`.
  *
  * Both conditional checks live in {@link isStatefulRecreateTargetSync};
- * the bare {@link STATEFUL_TYPES} set is the type-only first-cut.
+ * the bare `STATEFUL_TYPES` set describes reviewed types only. Unreviewed
+ * create-only types require the same consent, without asserting that they
+ * hold data (in particular in the rollback advisory).
  *
  * **Lower bound, enforced by a test** (issue [#2514]'s review round):
  * every type in `final-snapshot.ts`'s `ATOMIC_FINAL_SNAPSHOT_TYPES` ∪
@@ -126,6 +128,7 @@
 // modules on a `scripts/` entrypoint's import closure. The target is a LEAF
 // (no imports of its own), so this closure ends here.
 import { toFiniteNumber } from './dynamodb-warm-throughput.ts';
+import { UNREVIEWED_STATEFUL_TYPES } from './unreviewed-safety.generated.ts';
 
 export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // Database / storage primaries (data-bearing core).
@@ -712,9 +715,17 @@ export const MULTI_REGION_RECREATE_BLOCKED_TYPES: ReadonlySet<string> = new Set(
  *    reason (`recreate-confirm-prompt.ts`) still uses its own wording:
  *    it knows something narrower, that the force flag SKIPPED the
  *    probe.
+ *  - `'unreviewed'` — the registry lists a create-only property and data
+ *    loss has not been ruled out. No live probe can clear this verdict.
  *  - `null` — not stateful for the purposes of this guard.
  */
-export type StatefulReason = 'always' | 'has-objects' | 'has-retention' | 'has-log-events' | null;
+export type StatefulReason =
+  | 'always'
+  | 'unreviewed'
+  | 'has-objects'
+  | 'has-retention'
+  | 'has-log-events'
+  | null;
 
 /**
  * Does either recorded bag prove this log group carries a POSITIVE
@@ -798,7 +809,9 @@ export function isStatefulRecreateTargetSync(
   recordedProperties: Record<string, unknown> | undefined,
   observedProperties: Record<string, unknown> | undefined
 ): StatefulReason {
-  if (!STATEFUL_TYPES.has(resourceType)) return null;
+  if (!STATEFUL_TYPES.has(resourceType)) {
+    return UNREVIEWED_STATEFUL_TYPES.has(resourceType) ? 'unreviewed' : null;
+  }
   if (resourceType === 'AWS::Logs::LogGroup') {
     if (logGroupHasPositiveRetention(recordedProperties, observedProperties)) {
       return 'has-retention';
@@ -897,6 +910,8 @@ export function renderStatefulReason(reason: StatefulReason): string {
   switch (reason) {
     case 'always':
       return 'destroy loses all data in the resource';
+    case 'unreviewed':
+      return 'replacing this type may lose data because its data retention has not been reviewed';
     case 'has-objects':
       // Hedged for the same reason `has-log-events` is (issue [#2615]): this
       // reason covers a probe that FOUND a version or delete-marker, a probe

@@ -299,7 +299,10 @@ describe('DeployEngine - NoEcho round 8', () => {
       attributes: {},
     });
     provider.delete!.mockResolvedValue({ outcome: 'skipped', reason: 'the delete address is redacted' });
-    const result = await makeEngine({ captureObservedState: false }).deploy(STACK, {
+    const result = await makeEngine({
+      captureObservedState: false,
+      forceStatefulRecreation: true,
+    }).deploy(STACK, {
       Resources: {
         ...renamed.Resources,
         Alias: { Type: 'AWS::SSM::Parameter', Properties: alias },
@@ -324,7 +327,10 @@ describe('DeployEngine - NoEcho round 8', () => {
       physicalId: 'arn:aws:sns:us-east-1:123456789012:new-name',
       attributes: {},
     });
-    await makeEngine({ captureObservedState: false }).deploy(STACK, renamed);
+    await makeEngine({ captureObservedState: false, forceStatefulRecreation: true }).deploy(
+      STACK,
+      renamed
+    );
     const del = provider.delete!.mock.calls.filter((c) => c[0] === 'Topic');
     expect(del).toHaveLength(1);
     expect(del[0]![4]).toHaveProperty('recordedNoEchoLeaves', [['DisplayName']]);
@@ -342,7 +348,10 @@ describe('DeployEngine - NoEcho round 8', () => {
       return { updatePartial: 'reason-A' };
     };
     try {
-      const result = await makeEngine({ captureObservedState: false }).deploy(STACK, renamed);
+      const result = await makeEngine({
+        captureObservedState: false,
+        forceStatefulRecreation: true,
+      }).deploy(STACK, renamed);
       expect(armed).toEqual(['Topic']);
       expect(result.updatePartial).toBe(1);
       const skipped = events.find(

@@ -1,5 +1,6 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import { ccBrokenReason } from '../../../provisioning/provider-registry.js';
+import { unmeasuredProtectionRefusal } from '../../../provisioning/unmeasured-protection.js';
 import {
   recordedProtectionEvidence,
   recordedProtectionNote,
@@ -146,6 +147,9 @@ export function refuseUnsafeReplacement(
         typeChanged,
       }
     );
+  } else if (updateReplacePolicy !== 'Retain') {
+    // A forced recreate does not go through the property-driven guard.
+    refuseProtectedReplacement(logicalId, oldResourceType, currentProps, currentResource);
   }
 
   // Issue #3899: `--recreate-via-cc-api` deletes the old resource FIRST
@@ -184,6 +188,26 @@ export function refuseUnsafeReplacement(
         )
       );
     }
+  }
+}
+
+// #8310: refuse before a create-first replacement can strand a second copy.
+function refuseProtectedReplacement(
+  logicalId: string,
+  type: string,
+  currentProps: Record<string, unknown>,
+  record: ResourceState
+): void {
+  const reason = unmeasuredProtectionRefusal(
+    type,
+    currentProps,
+    record.properties,
+    record.observedProperties
+  );
+  if (reason) {
+    throw markRefusedBeforeApplying(
+      markNonRetryable(new CdkdError(safeMsg`${logicalId}: ${reason}`, 'STATEFUL_REPLACE_BLOCKED'))
+    );
   }
 }
 
@@ -226,6 +250,7 @@ export function refuseStatefulPropertyReplacement(
     typeChanged: boolean;
   }
 ): void {
+  refuseProtectedReplacement(logicalId, oldResourceType, currentProps, currentResource);
   // Three arguments, not two (issue [#2521]): the guard's log-group arm
   // reads a positive `RetentionInDays` out of EITHER recorded bag, so
   // the observed one -- where an out-of-band `put-retention-policy`, or

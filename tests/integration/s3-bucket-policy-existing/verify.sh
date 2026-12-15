@@ -16,7 +16,8 @@
 # Phase 3: remove that policy and re-deploy: the create now succeeds and the
 #          bucket holds the template's statement (negative control: the guard
 #          does not refuse an ordinary create).
-# Phase 4: destroy; assert the bucket and state are gone.
+# Phase 3d: refuse a delete-first recreate onto a sibling's bucket (#8310).
+# Phase 4: destroy; assert both buckets and state are gone.
 
 set -euo pipefail
 
@@ -55,7 +56,9 @@ cd "$(dirname "$0")"
 . ../revert-identity.sh
 REVERT_WORK=""
 
-STACK="CdkdS3BucketPolicyExistingExample"
+RUN_ID="$(node -p 'require("node:crypto").randomBytes(8).toString("hex")')"
+export CDKD_INTEG_RUN_ID="${RUN_ID}"
+STACK="CdkdS3BucketPolicyExistingExample-${RUN_ID}"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
@@ -64,7 +67,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-BUCKET="cdkd-integ-bp-existing-${ACCOUNT}-${REGION}"
+BUCKET="cdkd-integ-bp-existing-${RUN_ID}"
+SECOND_BUCKET="cdkd-integ-8310-bp-${RUN_ID}"
 FOREIGN_SID="CdkdIntegForeignOwner"
 TEMPLATE_SID="CdkdIntegTemplateStatement"
 
@@ -72,9 +76,11 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  aws s3api delete-bucket-policy --bucket "${BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws s3api delete-object --bucket "${BUCKET}" --key cdkd-6609-marker >/dev/null 2>&1 || true
-  aws s3api delete-bucket --bucket "${BUCKET}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3api delete-object --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --key cdkd-6609-marker >/dev/null 2>&1 || true
+  for name in "${BUCKET}" "${SECOND_BUCKET}"; do
+    aws s3api delete-bucket-policy --bucket "${name}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" >/dev/null 2>&1 || true
+    aws s3api delete-bucket --bucket "${name}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
   if [ -n "${REVERT_WORK:-}" ]; then
     rm -f "${REVERT_WORK}/revert-ids-3c-before" "${REVERT_WORK}/revert-ids-3c-after" "${REVERT_WORK}/revert-3c.log"
     rmdir "${REVERT_WORK}" >/dev/null 2>&1
@@ -86,6 +92,10 @@ cleanup() {
   fi
   set -eu
 }
+# Arm cleanup only for new names. A failed probe must not adopt an existing bucket.
+for name in "${BUCKET}" "${SECOND_BUCKET}"; do
+  assert_gone "bucket ${name} already exists" aws s3api head-bucket --bucket "${name}" --region "${REGION}"
+done
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -93,7 +103,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
-echo "==> Pre-run cleanup"; cleanup
 REVERT_WORK="$(mktemp -d)"
 
 # go-to-k/cdkd#6609 (slice C): the baseline captured right after cdkd's own
@@ -152,7 +161,7 @@ check_member_baseline() { # usage: check_member_baseline <type> <key> <phase lab
 # Any other read failure fails the run.
 bucket_policy() {
   local out
-  if out="$(aws s3api get-bucket-policy --bucket "${BUCKET}" --region "${REGION}" --query Policy --output text 2>&1)"; then
+  if out="$(aws s3api get-bucket-policy --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --query Policy --output text 2>&1)"; then
     printf '%s' "${out}"
     return 0
   fi
@@ -174,7 +183,7 @@ echo "    OK: bucket holds no policy"
 
 echo "==> Phase 2: attach another owner's policy out of band, then deploy the template's BucketPolicy"
 FOREIGN_POLICY="{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"${FOREIGN_SID}\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::${ACCOUNT}:root\"},\"Action\":\"s3:ListBucket\",\"Resource\":\"arn:aws:s3:::${BUCKET}\"}]}"
-aws s3api put-bucket-policy --bucket "${BUCKET}" --region "${REGION}" --policy "${FOREIGN_POLICY}"
+aws s3api put-bucket-policy --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --policy "${FOREIGN_POLICY}"
 P2A="$(bucket_policy)" || exit 1
 grep -q "${FOREIGN_SID}" <<<"${P2A}" || { echo "FAIL: the out-of-band policy did not attach: ${P2A}" >&2; exit 1; }
 
@@ -215,7 +224,7 @@ fi
 echo "    OK: the other owner's policy survived the refused deploy untouched"
 
 echo "==> Phase 3: remove the other owner's policy and re-deploy"
-aws s3api delete-bucket-policy --bucket "${BUCKET}" --region "${REGION}"
+aws s3api delete-bucket-policy --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}"
 CDKD_TEST_UPDATE=policy node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 P3="$(bucket_policy)" || exit 1
 grep -q "${TEMPLATE_SID}" <<<"${P3}" || { echo "FAIL: the template's BucketPolicy is not on the bucket after phase 3: ${P3:-<no policy>}" >&2; exit 1; }
@@ -277,10 +286,10 @@ echo "==> Phase 3c: an out-of-band bucket policy is reverted in place (#6609)"
 # empty bucket.
 MARKER_BODY="$(mktemp)"
 printf 'cdkd-6609' >"${MARKER_BODY}"
-aws s3api put-object --bucket "${BUCKET}" --region "${REGION}" --key cdkd-6609-marker --body "${MARKER_BODY}" >/dev/null
+aws s3api put-object --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --key cdkd-6609-marker --body "${MARKER_BODY}" >/dev/null
 rm -f "${MARKER_BODY}"
 POLICY_PID_BEFORE="$(state_json | jq -r --arg l "${POLICY_LID}" '.resources[$l].physicalId')"
-aws s3api put-bucket-policy --bucket "${BUCKET}" --region "${REGION}" --policy "${FOREIGN_POLICY}"
+aws s3api put-bucket-policy --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --policy "${FOREIGN_POLICY}"
 DRIFT_3C="$(revert_drift_json CDKD_TEST_UPDATE=policy,policy2)" || exit 1
 assert_member_drifted "${DRIFT_3C}" AWS::S3::BucketPolicy PolicyDocument "an out-of-band put-bucket-policy"
 # go-to-k/cdkd#6639: the helpers run right after the revert returns, before any
@@ -298,16 +307,79 @@ P3C="$(bucket_policy)" || exit 1
 echo "    OK: the revert put the template's bucket policy back"
 assert_same "the BucketPolicy's state physical id" "${POLICY_PID_BEFORE}" \
   "$(state_json | jq -r --arg l "${POLICY_LID}" '.resources[$l].physicalId')"
-aws s3api head-object --bucket "${BUCKET}" --key cdkd-6609-marker >/dev/null \
+aws s3api head-object --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --key cdkd-6609-marker >/dev/null \
   || { echo "FAIL: the marker object is gone: the bucket was re-created by the revert (#6609)" >&2; exit 1; }
 echo "    OK: the bucket still holds its marker object (not re-created)"
-aws s3api delete-object --bucket "${BUCKET}" --key cdkd-6609-marker >/dev/null
+aws s3api delete-object --bucket "${BUCKET}" --expected-bucket-owner "${ACCOUNT}" --region "${REGION}" --key cdkd-6609-marker >/dev/null
 assert_drift_clean "the phase 3c revert" CDKD_TEST_UPDATE=policy,policy2
 
+echo "==> Phase 3d: refuse a delete-first recreate onto a sibling's bucket (#8310)"
+CDKD_TEST_UPDATE=policy,policy2,second node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+for name in "${BUCKET}" "${SECOND_BUCKET}"; do
+  COUNT="$(aws s3api list-objects-v2 --bucket "${name}" --expected-bucket-owner "${ACCOUNT}" \
+    --region "${REGION}" --max-keys 1 --no-paginate --query KeyCount --output text)"
+  [ "${COUNT}" = 0 ] || { echo "FAIL: expected an empty test bucket ${name}" >&2; exit 1; }
+done
+policy_records() {
+  state_json | jq -ceS --arg holder "${POLICY_LID}" --arg first "${BUCKET}" --arg second "${SECOND_BUCKET}" '
+    def sdk_policy($name):
+      select(.resourceType == "AWS::S3::BucketPolicy" and .provisionedBy == "sdk"
+        and .physicalId == $name and .properties.Bucket == $name)
+      | {resourceType, physicalId, provisionedBy, properties};
+    .resources | select(.SecondBucket.physicalId == $second and .SecondBucket.provisionedBy == "sdk")
+    | {holder: (.[$holder] | sdk_policy($first)), moving: (.MovingPolicy | sdk_policy($second))}'
+}
+POLICY_RECORDS="$(policy_records)" || { echo "FAIL: expected both SDK policy records" >&2; exit 1; }
+second_policy() {
+  aws s3api get-bucket-policy --bucket "${SECOND_BUCKET}" --region "${REGION}" \
+    --expected-bucket-owner "${ACCOUNT}" --query Policy --output text | jq -ceS .
+}
+# Leave a live-only Sid the old template could not restore. An SDK delete
+# followed by a rollback that re-creates the policy must fail this check too.
+WITNESS="$(second_policy | jq -ceS 'select(.Statement[0].Sid == "CdkdIntegMovingPolicy")
+  | .Statement[0].Sid = "CdkdIntegLiveOnly8310"')"
+aws s3api put-bucket-policy --bucket "${SECOND_BUCKET}" --region "${REGION}" \
+  --expected-bucket-owner "${ACCOUNT}" --policy "${WITNESS}"
+# A read just after PutBucketPolicy can still show the previous Sid (#6609).
+# Wait for the premise only. The first read after the refusal must match.
+for i in {1..15}; do
+  LIVE="$(second_policy)"
+  [ "${LIVE}" = "${WITNESS}" ] && break
+  sleep 2
+done
+check_both_policies() {
+  local first second
+  first="$(bucket_policy | jq -ceS .)" || return 1
+  second="$(second_policy)" || return 1
+  [ "${first}" = "$(jq -ceS . <<<"${P3C}")" ] && [ "${second}" = "${WITNESS}" ] || {
+    echo "FAIL: the phase 3c policy or the live-only Sid on the second bucket changed" >&2
+    return 1
+  }
+}
+check_both_policies
+if RECREATE_OUT="$(CDKD_TEST_UPDATE=policy,policy2,second,move node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --recreate-via-cc-api MovingPolicy \
+  --force-stateful-recreation --yes 2>&1)"; then
+  echo "FAIL: the recreate took a sibling policy's identifier" >&2
+  exit 1
+fi
+echo "${RECREATE_OUT}"
+if ! grep -Fq 'Replacing MovingPolicy (AWS::S3::BucketPolicy) - --recreate-via-cc-api' <<<"${RECREATE_OUT}" ||
+   ! grep -Fq "${POLICY_LID} holds the same identifier in this stack. The create was not sent." <<<"${RECREATE_OUT}" ||
+   grep -Eq 'Destroying old MovingPolicy .*before recreate' <<<"${RECREATE_OUT}"; then
+  echo "FAIL: expected a held-key refusal before deleting MovingPolicy" >&2
+  exit 1
+fi
+check_both_policies
+AFTER_RECORDS="$(policy_records)"
+[ "${AFTER_RECORDS}" = "${POLICY_RECORDS}" ] || { echo "FAIL: SDK policy records changed" >&2; exit 1; }
+
 echo "==> Phase 4: destroy"
-CDKD_TEST_UPDATE=policy,policy2 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+CDKD_TEST_UPDATE=policy,policy2,second node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "bucket ${BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
-echo "    OK: bucket gone"
+assert_gone "bucket ${SECOND_BUCKET} still exists after destroy" aws s3api head-bucket --bucket "${SECOND_BUCKET}" --region "${REGION}"
+echo "    OK: both buckets gone"
 assert_gone "state ${STATE_KEY} remains after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 

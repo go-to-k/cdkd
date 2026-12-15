@@ -13,7 +13,9 @@
 #      exit 1 — the negative control)
 #   4. change the ALERT rule to ALLOW out of band
 #                                          -> drift reports Rg / FirewallRules
-#   5. destroy                             -> group, lists and state gone
+#   4b. associate the group with a new VPC -> protected destroy refused (#8310)
+#   4c. disable mutation protection in place on the same association
+#   5. destroy                             -> association, VPC, group, lists and state gone
 
 set -euo pipefail
 
@@ -50,13 +52,14 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-STACK="CdkdDriftFirewallRuleGroupExample"
 # Per run, so this run's sweep never deletes a peer run's resources. The stack
 # reads the same id.
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
+STACK="CdkdDriftFirewallRuleGroupExample-${RUN_ID}"
 NAME_PREFIX="cdkd-integ-8077-"
 GROUP_NAME="${NAME_PREFIX}rg-${RUN_ID}"
+ASSOC_NAME="cdkd-integ-8310-assoc-${RUN_ID}"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -69,13 +72,60 @@ group_ids() {
 }
 list_ids() {
   aws route53resolver list-firewall-domain-lists --region "${REGION}" \
-    --query "FirewallDomainLists[?ends_with(Name, '-${RUN_ID}') && starts_with(Name, '${NAME_PREFIX}dl')].Id" \
+    --query "FirewallDomainLists[?Name=='${NAME_PREFIX}dl1-${RUN_ID}' || Name=='${NAME_PREFIX}dl2-${RUN_ID}'].Id" \
     --output text
+}
+vpc_ids() {
+  aws ec2 describe-vpcs --region "${REGION}" --filters "Name=tag:CdkdFirewallRun,Values=${RUN_ID}" \
+    --query 'Vpcs[].VpcId' --output text
+}
+associations() {
+  aws route53resolver list-firewall-rule-group-associations --region "${REGION}" \
+    --query "FirewallRuleGroupAssociations[?Name=='${ASSOC_NAME}']" --output json
+}
+
+# A failed protected deploy can leave no state record to drive destroy.
+# Only disassociate the exact run name on a VPC tagged by this same run.
+# Both the protection change and the disassociation are asynchronous.
+cleanup_vpc() {
+  local vpc="$1" rows id status protection i
+  case "${vpc}" in
+    vpc-?*) ;;
+    *) echo "WARN: teardown sweep refused: unexpected VPC id '${vpc}'" >&2; return 1 ;;
+  esac
+  for i in {1..30}; do
+    rows="$(associations | jq -r --arg vpc "${vpc}" '
+      .[] | select(.VpcId == $vpc) | [.Id, .Status, .MutationProtection] | @tsv')" || return 1
+    if [ -z "${rows}" ]; then
+      aws ec2 delete-vpc --vpc-id "${vpc}" --region "${REGION}" && return 0
+    else
+      while read -r id status protection; do
+        [ "${status}" = COMPLETE ] || continue
+        if [ "${protection}" = ENABLED ]; then
+          aws route53resolver update-firewall-rule-group-association --region "${REGION}" \
+            --firewall-rule-group-association-id "${id}" --mutation-protection DISABLED >/dev/null
+        elif [ "${protection}" = DISABLED ]; then
+          aws route53resolver disassociate-firewall-rule-group --region "${REGION}" \
+            --firewall-rule-group-association-id "${id}" >/dev/null
+        fi
+      done <<<"${rows}"
+    fi
+    sleep 4
+  done
+  return 1
 }
 
 cleanup() {
   echo "==> Cleanup"
   set +eu
+  case "${ASSOC_NAME}" in
+    cdkd-integ-8310-assoc-?*)
+      for vpc in $(vpc_ids); do
+        cleanup_vpc "${vpc}" || echo "WARN: could not remove this run's VPC ${vpc} and association" >&2
+      done
+      ;;
+    *) echo "WARN: teardown sweep refused: unexpected association name" >&2 ;;
+  esac
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   case "${GROUP_NAME}" in
     cdkd-integ-8077-rg-?*)
@@ -208,8 +258,57 @@ ALLOWED="$(jq -r --arg stack "${STACK}" --arg dl "${ALERT_LIST}" '
   || { echo "FAIL: Phase 4: the reported live rule for ${ALERT_LIST} has Action '${ALLOWED}', expected ALLOW" >&2; exit 1; }
 echo "    OK: the out-of-band Action change is reported as Rg:FirewallRules (live Action ALLOW)"
 
+assert_protection() {
+  local expected="$1"
+  if ! aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+    jq -e --arg id "${ASSOC_ID}" --arg group "${GROUP_ID}" --arg vpc "${VPC_ID}" --arg expected "${expected}" '
+      .resources | .Rg.physicalId == $group and .Vpc.physicalId == $vpc and
+      .Association.resourceType == "AWS::Route53Resolver::FirewallRuleGroupAssociation" and
+      .Association.provisionedBy == "cc-api" and .Association.physicalId == $id and
+      .Association.properties.MutationProtection == $expected' >/dev/null; then
+    echo "FAIL: expected the same group, VPC and association with MutationProtection=${expected} in state" >&2
+    exit 1
+  fi
+  if ! aws route53resolver get-firewall-rule-group-association --region "${REGION}" \
+    --firewall-rule-group-association-id "${ASSOC_ID}" --output json |
+    jq -e --arg id "${ASSOC_ID}" --arg name "${ASSOC_NAME}" --arg group "${GROUP_ID}" \
+      --arg vpc "${VPC_ID}" --arg expected "${expected}" '
+      .FirewallRuleGroupAssociation | .Id == $id and .Name == $name and
+      .FirewallRuleGroupId == $group and .VpcId == $vpc and
+      .MutationProtection == $expected and .Status == "COMPLETE"' >/dev/null; then
+    echo "FAIL: expected ${ASSOC_ID} with MutationProtection=${expected} in AWS" >&2
+    exit 1
+  fi
+}
+
+echo "==> Phase 4b: --remove-protection must not clear MutationProtection (#8310)"
+CDKD_TEST_UPDATE=association node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+ASSOC_ID="$(record_field Association physicalId)"
+VPC_ID="$(record_field Vpc physicalId)"
+assert_protection ENABLED
+PROTECTED_RC=0
+PROTECTED_OUT="$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --force --remove-protection 2>&1)" || PROTECTED_RC=$?
+echo "${PROTECTED_OUT}"
+if [ "${PROTECTED_RC}" != 2 ] || ! grep -Fq 'cdkd refused to delete AWS::Route53Resolver::FirewallRuleGroupAssociation because MutationProtection is set' <<<"${PROTECTED_OUT}"; then
+  echo "FAIL: expected cdkd's protection refusal (rc=${PROTECTED_RC}, #8310)" >&2
+  exit 1
+fi
+assert_protection ENABLED
+
+echo "==> Phase 4c: disable MutationProtection on the same association"
+CDKD_TEST_UPDATE=association,unprotect node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_protection DISABLED
+
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "association ${ASSOC_ID} remains" \
+  aws route53resolver get-firewall-rule-group-association --firewall-rule-group-association-id "${ASSOC_ID}" --region "${REGION}"
+assert_gone "VPC ${VPC_ID} remains" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
+LEFT="$(associations | jq -e 'length')"
+[ "${LEFT}" = 0 ] || { echo "FAIL: associations named ${ASSOC_NAME} remain" >&2; exit 1; }
+LEFT="$(vpc_ids)"
+[ -z "${LEFT}" ] || { echo "FAIL: VPCs of this run remain: ${LEFT}" >&2; exit 1; }
 assert_gone "rule group ${GROUP_ID} remains" \
   aws route53resolver get-firewall-rule-group --firewall-rule-group-id "${GROUP_ID}" --region "${REGION}"
 for lid in "${BLOCK_LIST}" "${ALERT_LIST}"; do
@@ -221,7 +320,7 @@ LEFT="$(list_ids)"
 [ -z "${LEFT}" ] || { echo "FAIL: domain lists of this run remain: ${LEFT}" >&2; exit 1; }
 LEFT="$(group_ids)"
 [ -z "${LEFT}" ] || { echo "FAIL: rule groups named ${GROUP_NAME} remain: ${LEFT}" >&2; exit 1; }
-echo "    OK: group, lists and state gone"
+echo "    OK: association, VPC, group, lists and state gone"
 trap - EXIT INT TERM
 echo ""
-echo "[verify] PASS — drift-firewall-rule-group: clean after deploy, an out-of-band rule Action reported"
+echo "[verify] PASS — drift-firewall-rule-group: drift detected, protected destroy refused, unprotected destroy clean"

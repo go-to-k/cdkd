@@ -152,7 +152,7 @@ echo "==> Phase 2: force the resource onto Cloud Control (--recreate-via-cc-api)
 # UNCHANGED template (go-to-k/cdkd#2651) is phase 5c's arm.
 env CDKD_TEST_PHASE=seed \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-    --recreate-via-cc-api "${LOGICAL_ID}" --yes
+    --recreate-via-cc-api "${LOGICAL_ID}" --force-stateful-recreation --yes
 
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
@@ -311,7 +311,7 @@ set -e
 echo "    OK: premise: the phase 5c template diffs to no changes"
 RECREATE_OUT=$(env CDKD_TEST_PHASE=removed \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-    --recreate-via-cc-api "${LOGICAL_ID}" --yes 2>&1) || {
+    --recreate-via-cc-api "${LOGICAL_ID}" --force-stateful-recreation --yes 2>&1) || {
   printf '%s\n' "${RECREATE_OUT}" >&2
   echo "FAIL: the unchanged-template --recreate-via-cc-api deploy failed" >&2
   exit 1

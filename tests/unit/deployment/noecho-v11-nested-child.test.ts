@@ -115,7 +115,8 @@ describe('DeployEngine - a nested child fed a parent NoEcho value (review round 
   function makeEngine(
     inherited: RecordedSecretValues,
     parameters: Record<string, unknown>,
-    crProvider?: CustomResourceProvider
+    crProvider?: CustomResourceProvider,
+    options: { forceStatefulRecreation?: boolean } = {}
   ): DeployEngine {
     const route = (type: string): Record<string, unknown> =>
       crProvider !== undefined && type.startsWith('Custom::') ? (crProvider as never) : provider;
@@ -138,6 +139,7 @@ describe('DeployEngine - a nested child fed a parent NoEcho value (review round 
         validateResourceProperties: vi.fn(),
       } as never,
       {
+        ...options,
         dryRun: false,
         captureObservedState: false,
         parameters,
@@ -312,7 +314,9 @@ describe('DeployEngine - a nested child fed a parent NoEcho value (review round 
     // The parent rotates the value it passes: the child replaces the topic.
     const ROTATED = `${TOKEN}-rotated`;
     stateBackend.getState!.mockResolvedValue({ state: created, etag: 'e2' });
-    await makeEngine(inheritedFor({ Token: ROTATED }), { Token: ROTATED }).deploy(STACK, child);
+    await makeEngine(inheritedFor({ Token: ROTATED }), { Token: ROTATED }, undefined, {
+      forceStatefulRecreation: true,
+    }).deploy(STACK, child);
     const creates = provider.create.mock.calls.filter((c) => c[0] === 'Topic');
     expect(creates).toHaveLength(2);
     expect((creates[1]![2] as Record<string, unknown>)['TopicName']).toBe(ROTATED);

@@ -380,7 +380,8 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
   it('still REPLACES the reader when the handler returned a different value (the control)', async () => {
     crReturns('topic-b');
 
-    await makeEngine().deploy(STACK, template('d2'));
+    // The unreviewed SNS topic needs consent when the ceiling stays a replacement.
+    await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template('d2'));
 
     const creates = callsFor(provider.create, 'Reader');
     expect(creates).toHaveLength(1);
@@ -468,7 +469,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
       stateBackend.getState.mockResolvedValue({ state: replacedUpstreamState(), etag: 'e' });
       upCreates('label-2');
 
-      await makeEngine().deploy(STACK, replacedUpstreamTemplate());
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, replacedUpstreamTemplate());
 
       const creates = callsFor(provider.create, 'Reader');
       expect(creates).toHaveLength(1);
@@ -834,8 +835,11 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
 
     // `captureObservedState: false` throughout: the post-update capture would
     // call `readCurrentState` too, and this read must not depend on that flag.
-    const deploy = (description: string): Promise<unknown> =>
-      makeEngine({ captureObservedState: false }).deploy(STACK, template(description));
+    const deploy = (
+      description: string,
+      options: { forceStatefulRecreation?: boolean } = {}
+    ): Promise<unknown> =>
+      makeEngine({ captureObservedState: false, ...options }).deploy(STACK, template(description));
 
     const debugLines = (): string[] => logger['debug']!.mock.calls.map((c) => String(c[0]));
     const everyLogArg = (): string =>
@@ -888,7 +892,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
     it('still REPLACES the reader when AWS holds a different value (the control)', async () => {
       provider.readCurrentState.mockResolvedValue({ TopicName: 'noecho-topic-old', DisplayName: 'd1' });
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expectReplaced('differs');
       expect(labelsFor('Reader')).toEqual([
@@ -901,8 +905,8 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
       // The embedding leaf is persisted as `***` whole, so the readback compares
       // the WHOLE resolved leaf with what AWS holds at that path.
       const embedded = { 'Fn::Join': ['', ['t-', { 'Fn::GetAtt': ['Cr', 'TopicName'] }]] };
-      const deployEmbedded = (): Promise<unknown> =>
-        makeEngine({ captureObservedState: false }).deploy(STACK, template('d2', embedded));
+      const deployEmbedded = (options: { forceStatefulRecreation?: boolean } = {}): Promise<unknown> =>
+        makeEngine({ captureObservedState: false, ...options }).deploy(STACK, template('d2', embedded));
 
       it('updates the reader IN PLACE when AWS already holds the whole embedding leaf', async () => {
         provider.readCurrentState.mockResolvedValue({ TopicName: `t-${SECRET}`, DisplayName: 'd1' });
@@ -921,7 +925,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
       it('still REPLACES the reader when AWS holds a different string (the control)', async () => {
         provider.readCurrentState.mockResolvedValue({ TopicName: 't-noecho-topic-old', DisplayName: 'd1' });
 
-        await deployEmbedded();
+        await deployEmbedded({ forceStatefulRecreation: true });
 
         const creates = callsFor(provider.create, 'Reader');
         expect(creates).toHaveLength(1);
@@ -938,7 +942,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
           Promise.resolve({ ...properties })
       );
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expect(provider.readCurrentState).toHaveBeenCalledTimes(1);
       expect(provider.readCurrentState.mock.calls[0]![3]).toEqual(RECORD);
@@ -952,7 +956,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
     ])('keeps the replacement when %s (not-readable)', async (_name, arrange) => {
       arrange();
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expectReplaced('not-readable');
     });
@@ -977,7 +981,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
     ])('keeps the replacement when the readback holds %s there (differs)', async (_name, live) => {
       provider.readCurrentState.mockResolvedValue(live);
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expectReplaced('differs');
     });
@@ -1017,7 +1021,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
     ])('keeps the replacement when the readback %s (read-failed), and logs no value', async (_name, arrange) => {
       arrange();
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expectReplaced('read-failed');
       expect(everyLogArg()).not.toContain(SECRET);
@@ -1049,7 +1053,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
     it('keeps the replacement when every readback attempt is throttled, logging no value', async () => {
       provider.readCurrentState.mockRejectedValue(throttle());
 
-      await deploy('d2');
+      await deploy('d2', { forceStatefulRecreation: true });
 
       expectReplaced('read-failed');
       expect(provider.readCurrentState).toHaveBeenCalledTimes(GUARD_READ_MAX_THROTTLE_RETRIES + 1);
@@ -1082,7 +1086,7 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
 
     it('keeps the replacement when the readback outlives its cap (read-failed)', async () => {
       provider.readCurrentState.mockImplementation(() => new Promise(() => undefined));
-      const engine = makeEngine({ captureObservedState: false });
+      const engine = makeEngine({ captureObservedState: false, forceStatefulRecreation: true });
       (engine as unknown as { noEchoCeilingReadbackTimeoutMs: number }).noEchoCeilingReadbackTimeoutMs = 20;
 
       await engine.deploy(STACK, template('d2'));
@@ -1319,7 +1323,10 @@ describe('DeployEngine - a synthetic replacement is a ceiling the resolved value
 describe('DeployEngine - a create-only consumer of a recovered NoEcho output', () => {
   const VALUE = 'recovered-token-value-3729';
 
-  function run(live: Record<string, unknown>): Promise<Record<string, ReturnType<typeof vi.fn>>> {
+  function run(
+    live: Record<string, unknown>,
+    options: { forceStatefulRecreation?: boolean } = {}
+  ): Promise<Record<string, ReturnType<typeof vi.fn>>> {
     clearRecoverableMaskedOutputs();
     recordRecoverableMaskedOutput(
       credentialFingerprint(ambientCredentialConfig()),
@@ -1395,7 +1402,7 @@ describe('DeployEngine - a create-only consumer of a recovered NoEcho output', (
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
       } as never,
-      { dryRun: false, captureObservedState: false },
+      { dryRun: false, captureObservedState: false, ...options },
       REGION,
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -1433,7 +1440,10 @@ describe('DeployEngine - a create-only consumer of a recovered NoEcho output', (
   });
 
   it('replaces the consumer when AWS holds a different value (the control)', async () => {
-    const provider = await run({ TopicName: 'recovered-token-value-old', DisplayName: 'd1' });
+    const provider = await run(
+      { TopicName: 'recovered-token-value-old', DisplayName: 'd1' },
+      { forceStatefulRecreation: true }
+    );
 
     const creates = callsFor(provider.create, 'Reader');
     expect(creates).toHaveLength(1);

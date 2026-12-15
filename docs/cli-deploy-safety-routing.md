@@ -94,6 +94,28 @@ the property and the reason. Remove the property, or pass
 without it. A property the schema does not know stays on the SDK provider with
 a warning, as listed below. The diagram leaves this case out.
 
+### When a create would reuse an identifier
+
+Some Cloud Control create handlers can change an existing resource. When
+cdkd cannot verify how a handler treats an existing identifier, it refuses
+to take over an identifier held by a resource of the same type in this stack.
+This includes resources created through the SDK, copies kept after replacement
+and orphans still tracked by the stack. A pending create can also reserve
+the identifier. If cdkd cannot read the rollback journal or the orphan
+records, it stops these creates even when AWS would pick the identifier.
+Restore access to the journal or repair the unreadable records before retrying.
+
+cdkd compares identifiers it can recover from stack records. It cannot
+resolve a mutable alias to a key ID or recover a missing parent ID from a
+name alone. If the template supplies all parts of the identifier, cdkd
+checks it before sending the create and before deleting the old resource
+for a recreate.
+When Cloud Control returns an identifier held by another
+record, cdkd leaves the resource in place even if the create failed. Check
+its settings in AWS because the handler may already have changed them.
+Keep the original logical ID to update the resource, or choose a distinct
+identifier for a second resource.
+
 ### Properties that do not change the route
 
 Three kinds of property leave the resource on its SDK provider. cdkd warns and

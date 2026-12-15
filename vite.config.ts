@@ -779,6 +779,14 @@ export default defineConfig({
         command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts',
         cache: false,
       },
+      'gen:unreviewed-safety': {
+        command: [
+          'node --experimental-strip-types scripts/gen-unreviewed-safety.ts',
+          'node --experimental-strip-types scripts/sibling-owned-candidates.ts',
+          'vp fmt src/provisioning/unreviewed-safety.generated.ts src/provisioning/unreviewed-sibling-writers.generated.ts',
+        ].join(' && '),
+        cache: false,
+      },
       'audit:held-key-creates:check': {
         command: 'node --experimental-strip-types scripts/gen-held-key-creates.ts --check',
         cache: false,
@@ -960,6 +968,7 @@ export default defineConfig({
           'vp run gen:provider-replace-branches',
           'vp run gen:rollback-outcomes',
           'vp run gen:held-key-creates',
+          'vp run gen:unreviewed-safety',
           'vp run gen:nested-key-coverage',
           'vp run gen:getatt-attributes',
           'vp run gen:credential-attributes',
