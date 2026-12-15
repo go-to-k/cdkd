@@ -3500,7 +3500,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ['AWS::ObservabilityAdmin::DatasetIntegration', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::ObservabilityAdmin::OrganizationCentralizationRule',
-    '{"Rule":{"$":["Destination","Source"],"Destination":{"$":["Account","DestinationLogsConfiguration","DestinationMetricsConfiguration","Region"],"DestinationLogsConfiguration":{"$":["BackupConfiguration","LogGroupDeletionProtection","LogGroupNameConfiguration","LogsEncryptionConfiguration","TagPropagationConfiguration"],"BackupConfiguration":{"$":["KmsKeyArn","Region"]},"LogGroupNameConfiguration":{"$":["LogGroupNamePattern"]},"LogsEncryptionConfiguration":{"$":["EncryptionConflictResolutionStrategy","EncryptionScope","EncryptionStrategy","KmsKeyArn"]},"TagPropagationConfiguration":{"$":["DestinationRoleArn","TagConflictResolutionStrategy"]}},"DestinationMetricsConfiguration":{"$":["BackupConfiguration"],"BackupConfiguration":{"$":["Region"]}}},"Source":{"$":["Regions","Scope","SourceLogsConfiguration","SourceMetricsConfiguration"],"SourceLogsConfiguration":{"$":["DataSourceSelectionCriteria","EncryptedLogGroupStrategy","LogGroupSelectionCriteria"]},"SourceMetricsConfiguration":{"$":["MetricsSelectionCriteria"]}}},"Tags":{"$":["Key","Value"]}}',
+    '{"Rule":{"$":["Destination","Source"],"Destination":{"$":["Account","DestinationLogsConfiguration","DestinationMetricsConfiguration","DestinationProfilesConfiguration","Region"],"DestinationLogsConfiguration":{"$":["BackupConfiguration","LogGroupDeletionProtection","LogGroupNameConfiguration","LogsEncryptionConfiguration","TagPropagationConfiguration"],"BackupConfiguration":{"$":["KmsKeyArn","Region"]},"LogGroupNameConfiguration":{"$":["LogGroupNamePattern"]},"LogsEncryptionConfiguration":{"$":["EncryptionConflictResolutionStrategy","EncryptionScope","EncryptionStrategy","KmsKeyArn"]},"TagPropagationConfiguration":{"$":["DestinationRoleArn","TagConflictResolutionStrategy"]}},"DestinationMetricsConfiguration":{"$":["BackupConfiguration"],"BackupConfiguration":{"$":["Region"]}},"DestinationProfilesConfiguration":{"$":["BackupConfiguration"],"BackupConfiguration":{"$":["Region"]}}},"Source":{"$":["Regions","Scope","SourceLogsConfiguration","SourceMetricsConfiguration","SourceProfilesConfiguration"],"SourceLogsConfiguration":{"$":["CentralizeWithDataProtection","DataSourceSelectionCriteria","EncryptedLogGroupStrategy","LogGroupSelectionCriteria"]},"SourceMetricsConfiguration":{"$":["MetricsSelectionCriteria"]},"SourceProfilesConfiguration":{"$":["ProfilesSelectionCriteria"]}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::ObservabilityAdmin::OrganizationTelemetryRule',
@@ -3791,10 +3791,14 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
     'AWS::QuickSight::VPCConnection',
     '{"NetworkInterfaces":{"$":["AvailabilityZone","ErrorMessage","NetworkInterfaceId","Status","SubnetId"]},"Tags":{"$":["Key","Value"]}}',
   ],
-  ['AWS::RAM::Permission', '{"Tags":{"$":["Key","Value"]}}'],
+  [
+    'AWS::RAM::Permission',
+    '{"PermissionTemplateParameters":{"$":["Description","Name","Type"]},"Tags":{"$":["Key","Value"]}}',
+  ],
+  ['AWS::RAM::PermissionAssociation', '{"PermissionTemplateParameters":{"$":["Name","Values"]}}'],
   [
     'AWS::RAM::ResourceShare',
-    '{"ResourceShareConfiguration":{"$":["ExclusiveAccountAccess","RetainSharingOnAccountLeaveOrganization"]},"Tags":{"$":["Key","Value"]}}',
+    '{"PermissionTemplateParameters":{"$":["PermissionArn","PermissionTemplateParameters"],"PermissionTemplateParameters":{"$":["Name","Values"]}},"ResourceShareConfiguration":{"$":["ExclusiveAccountAccess","RetainSharingOnAccountLeaveOrganization"]},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::Rbin::Rule',

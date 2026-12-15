@@ -485,6 +485,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   'AWS::IAM::Role': {
     Description: '#5004',
     ManagedPolicyArns: '#7538',
+    MaxSigninSessionDuration: '#8318',
     PermissionsBoundary: '#7506',
     Policies: '#7538',
     Tags: '#7538',

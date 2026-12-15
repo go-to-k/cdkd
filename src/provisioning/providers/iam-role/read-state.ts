@@ -170,8 +170,8 @@ export async function readRoleIdIfExists(
  * against state's already-parsed object.
  *
  * Coverage and shape decisions:
- *  - `RoleName`, `Description`, `MaxSessionDuration`, `Path` — straight
- *    from `Role.*`.
+ *  - `RoleName`, `Description`, `MaxSessionDuration`,
+ *    `MaxSigninSessionDuration`, `Path` — straight from `Role.*`.
  *  - `PermissionsBoundary` — emitted as `'' ` placeholder when AWS has
  *    none, so a console-side ADD on a role that was deployed without a
  *    boundary surfaces as drift. (The drift comparator's top-level walk
@@ -237,6 +237,17 @@ export async function readCurrentState(
   result['Description'] = role.Description ?? '';
   if (role.MaxSessionDuration !== undefined) {
     result['MaxSessionDuration'] = role.MaxSessionDuration;
+  }
+  // go-to-k/cdkd#8318: an UNSET MaxSigninSessionDuration reads back as the
+  // current MaxSessionDuration, so GetRole cannot tell unset from set. Read
+  // only where the template declares it: on an undeclared role a
+  // MaxSessionDuration change would otherwise report a phantom drift whose
+  // revert pins the value. Hence it is not in `getDriftReadbackKeys` either.
+  if (
+    properties?.['MaxSigninSessionDuration'] !== undefined &&
+    role.MaxSigninSessionDuration !== undefined
+  ) {
+    result['MaxSigninSessionDuration'] = role.MaxSigninSessionDuration;
   }
   if (role.Path !== undefined) result['Path'] = role.Path;
   Object.assign(result, roleDocumentMembers(role));
@@ -459,6 +470,21 @@ function roleOwnWriteMembers(
     const value = roleDocumentMembers(resp.Role)[key];
     return value === undefined ? 'failed' : { value };
   };
+  // go-to-k/cdkd#8318: a declared MaxSigninSessionDuration is settled too, so
+  // the baseline never keeps the value the UpdateRole just replaced.
+  const signin = properties['MaxSigninSessionDuration'];
+  if (typeof signin === 'number') {
+    members.push({
+      key: 'MaxSigninSessionDuration',
+      declared: signin,
+      matches: (value) => value === signin,
+      read: async (): Promise<MemberRead<unknown>> => {
+        const resp = await this.iamClient.send(new GetRoleCommand({ RoleName: physicalId }));
+        const value = resp.Role?.MaxSigninSessionDuration;
+        return value === undefined ? 'failed' : { value };
+      },
+    });
+  }
   const trust = declaredMemberDocument(properties['AssumeRolePolicyDocument']);
   if (trust !== undefined) {
     members.push({

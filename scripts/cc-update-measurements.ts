@@ -10,8 +10,9 @@
  *
  * A type whose registry schema leaves nothing but Tags to update needs no row:
  * `cc-update-population.ts` derives that verdict (go-to-k/cdkd#8241). Any
- * other type needs a measurement unless a separate service subscription
- * prevents the probe (#8286). A measurement requires a real update of
+ * other type needs a measurement unless the probe cannot reach the type: a
+ * separate service subscription (#8286), or a type the probe region does not
+ * offer yet (#8318). A measurement requires a real update of
  * ONE property served by the service's main update call, plus a
  * `drift --revert`, against real AWS. A `clean` row proves only that the probed
  * property's API accepted the read model — one probe cannot prove a type clean
@@ -67,8 +68,11 @@ export interface CcUpdateMeasurement {
   readonly issue: number;
   /** YYYY-MM-DD, empty when no measurement was possible. */
   readonly measured: string;
-  /** Separate subscription needed to run a probe, recorded only on unmeasured rows. */
-  readonly requiresSubscription?: 'Oracle Database@AWS';
+  /**
+   * What the probe lacks, recorded only on unmeasured rows: a separate subscription, or a type
+   * us-east-1 does not offer yet (measure it once it does).
+   */
+  readonly requiresSubscription?: 'Oracle Database@AWS' | 'not offered in us-east-1';
   readonly note?: string;
 }
 
@@ -1417,6 +1421,13 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults',
   },
   {
+    type: 'AWS::RAM::Permission',
+    probe: 'Status (UpdatePermission)',
+    result: 'clean',
+    issue: 8318,
+    measured: '2026-12-15',
+  },
+  {
     type: 'AWS::RDS::DBClusterParameterGroup',
     probe: 'Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup)',
     result: 'clean',
@@ -1722,6 +1733,16 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'no-mutable-property',
     issue: 6676,
     measured: '2026-11-20',
+  },
+  {
+    type: 'AWS::SSO::TrustedTokenIssuer',
+    probe: 'Name (UpdateTrustedTokenIssuer)',
+    result: 'not-measured',
+    requiresSubscription: 'not offered in us-east-1',
+    issue: 8318,
+    measured: '',
+    note:
+      'us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one).',
   },
   {
     type: 'AWS::StepFunctions::Activity',

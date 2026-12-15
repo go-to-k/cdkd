@@ -931,6 +931,7 @@ the create itself makes.
 | `AWS::SSMContacts::Contact` | own-object | AssociateContact act on the Contact its own create makes (inferred) | ssm-contacts:AssociateContact |
 | `AWS::SSMIncidents::ReplicationSet` | own-object | UpdateDeletionProtection act on the ReplicationSet its own create makes (inferred) | ssm-incidents:UpdateDeletionProtection |
 | `AWS::SSO::InstanceAccessControlAttributeConfiguration` | same-id | Id is InstanceArn; the instance holds one configuration (inferred) | sso:UpdateApplicationProfileForAWSAccountInstance |
+| `AWS::SSO::TrustedTokenIssuer` | minted-id | CreateTrustedTokenIssuer mints a new TrustedTokenIssuerArn per create under InstanceArn; many issuers per instance, no shared slot (documented); us-east-1 has no create-handler capture | (no create-handler capture) |
 | `AWS::SupportAuthZ::SupportPermit` | own-object | RegisterKey act on the SupportPermit its own create makes (inferred) | supportauthz:RegisterKey |
 | `AWS::Synthetics::Group` | member | AssociateResource adds canaries to the new group; a canary can be in several groups (inferred) | synthetics:AssociateResource |
 | `AWS::Transfer::User` | own-object | ImportSshPublicKey act on the User its own create makes (inferred) | transfer:ImportSshPublicKey |

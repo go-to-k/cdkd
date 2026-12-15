@@ -171,6 +171,21 @@ const names = (...PolicyNames: string[]) => () => ({ PolicyNames });
 
 const specs: Spec[] = [
   {
+    // go-to-k/cdkd#8318: UpdateRole's MaxSigninSessionDuration is settled like the documents.
+    name: 'AWS::IAM::Role MaxSigninSessionDuration',
+    key: 'MaxSigninSessionDuration',
+    read: (p, c) => role().readCurrentState('r', 'Role', 'AWS::IAM::Role', p, c),
+    properties: { MaxSigninSessionDuration: 7200 },
+    command: 'GetRoleCommand',
+    good: getRole({ MaxSigninSessionDuration: 7200 }),
+    absent: getRole({ MaxSigninSessionDuration: 14400 }),
+    other: getRole({ MaxSigninSessionDuration: 14400 }),
+    goodValue: 7200,
+    declaredValue: 14400,
+    otherValue: 14400,
+    absentValue: 14400,
+  },
+  {
     name: 'AWS::IAM::Role AssumeRolePolicyDocument',
     key: 'AssumeRolePolicyDocument',
     read: (p, c) => role().readCurrentState('r', 'Role', 'AWS::IAM::Role', p, c),

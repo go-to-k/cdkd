@@ -165,7 +165,10 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       `population: ${schemaNoMutable.length} types with no mutable property read from the registry captures, below the floor ${POPULATION_FLOORS.schemaNoMutable} (capture shape changed?)`
     );
   }
-  // Subscription exclusions stay visible as unmeasured in the report.
+  // Subscription exclusions stay visible as unmeasured in the report. The types are a
+  // reviewed list: ODB needs an Oracle Database@AWS subscription (#8286), a trusted token
+  // issuer is not offered in us-east-1 yet (#8318).
+  const subscriptionTypes = new Set(['AWS::ODB::AutonomousDatabaseBackup', 'AWS::SSO::TrustedTokenIssuer']);
   const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
   const derived = new Set(schemaNoMutable);
   const inPopulation = new Set(population);
@@ -175,7 +178,7 @@ export function findPopulationProblems(input: PopulationInput): string[] {
   for (const row of rows) {
     if (!row.requiresSubscription) continue;
     if (row.result !== 'not-measured' || row.measured || !inPopulation.has(row.type) ||
-        derived.has(row.type) || frozenSet.has(row.type) || row.type !== 'AWS::ODB::AutonomousDatabaseBackup') {
+        derived.has(row.type) || frozenSet.has(row.type) || !subscriptionTypes.has(row.type)) {
       problems.push(`${row.type}: invalid or stale subscription exclusion`);
     } else {
       excluded.add(row.type);
@@ -519,7 +522,7 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     `- Population: **${report.population.types}**`,
     `- Measured: **${report.population.measured}**`,
-    `- Unmeasured because a separate subscription is required: **${report.rows.filter((r) => r.requiresSubscription).length}**`,
+    `- Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **${report.rows.filter((r) => r.requiresSubscription).length}**`,
     `- No mutable property, read from the schema (no row): **${report.population.schemaNoMutable.length}**`,
     `- Not yet measured, attempted (frozen): **${report.population.notYetMeasured.length}**`,
     `- Not yet measured (baseline): **${report.population.unmeasuredBaseline}**`,

@@ -597,7 +597,7 @@ AWS::IAM::Group ManagedPolicyArns Path Policies
 AWS::IAM::GroupPolicy PolicyDocument
 AWS::IAM::ManagedPolicy Groups Roles Users
 AWS::IAM::OIDCProvider IdentityCenterInstanceArn
-AWS::IAM::Role Description ManagedPolicyArns MaxSessionDuration PermissionsBoundary Policies Tags
+AWS::IAM::Role Description ManagedPolicyArns MaxSessionDuration MaxSigninSessionDuration PermissionsBoundary Policies Tags
 AWS::IAM::RolePolicy PolicyDocument
 AWS::IAM::SAMLProvider IdentityCenterInstanceArn PrivateKeyList
 AWS::IAM::User Groups ManagedPolicyArns Path PermissionsBoundary Policies Tags
@@ -975,6 +975,7 @@ AWS::QuickSight::Theme Permissions Tags VersionDescription
 AWS::QuickSight::Topic ConfigOptions CustomInstructions DataSets Description Name UserExperienceVersion
 AWS::QuickSight::TopicV2 CustomInstructions DataSetRelations DataSets Description Name Permissions
 AWS::QuickSight::VPCConnection AvailabilityStatus DnsResolvers Name RoleArn SecurityGroupIds Tags
+AWS::RAM::Permission Status
 AWS::RAM::ResourceShare ResourceShareConfiguration
 AWS::RDS::CustomDBEngineVersion Description Status Tags
 AWS::RDS::DBCluster AllocatedStorage AssociatedRoles AutoMinorVersionUpgrade AvailabilityZones BacktrackWindow BackupRetentionPeriod CopyTagsToSnapshot DBClusterInstanceClass DBClusterParameterGroupName DatabaseInsightsMode DeletionProtection Domain DomainIAMRoleName EnableCloudwatchLogsExports EnableGlobalWriteForwarding EnableHttpEndpoint EnableIAMDatabaseAuthentication EnableLocalWriteForwarding Engine EngineLifecycleSupport EngineVersion GlobalClusterIdentifier Iops ManageMasterUserPassword MasterUserSecret MasterUsername MonitoringInterval MonitoringRoleArn NetworkType PerformanceInsightsEnabled PerformanceInsightsKmsKeyId PerformanceInsightsRetentionPeriod Port PreferredBackupWindow PreferredMaintenanceWindow ReplicationSourceIdentifier ScalingConfiguration ServerlessV2ScalingConfiguration StorageType Tags VpcSecurityGroupIds
@@ -1117,6 +1118,7 @@ AWS::SSO::Application Description PortalOptions Status Tags
 AWS::SSO::Instance Name Tags
 AWS::SSO::InstanceAccessControlAttributeConfiguration AccessControlAttributes InstanceAccessControlAttributeConfiguration
 AWS::SSO::PermissionSet CustomerManagedPolicyReferences Description InlinePolicy ManagedPolicies PermissionsBoundary RelayStateType SessionDuration Tags
+AWS::SSO::TrustedTokenIssuer Name Tags TrustedTokenIssuerConfiguration
 AWS::SageMaker::AIWorkloadConfig Tags
 AWS::SageMaker::Algorithm Tags
 AWS::SageMaker::App RecoveryMode Tags

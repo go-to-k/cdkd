@@ -103,6 +103,7 @@ export async function create(
       AssumeRolePolicyDocument: string;
       Description?: string;
       MaxSessionDuration?: number;
+      MaxSigninSessionDuration?: number;
       Path?: string;
       PermissionsBoundary?: string;
       Tags?: Array<{ Key: string; Value: string }>;
@@ -116,6 +117,9 @@ export async function create(
     }
     if (properties['MaxSessionDuration']) {
       createParams.MaxSessionDuration = properties['MaxSessionDuration'] as number;
+    }
+    if (properties['MaxSigninSessionDuration'] !== undefined) {
+      createParams.MaxSigninSessionDuration = properties['MaxSigninSessionDuration'] as number;
     }
     if (properties['Path']) {
       createParams.Path = properties['Path'] as string;

@@ -2782,11 +2782,20 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::QuickSight::Topic', [['FolderArns']]],
   ['AWS::QuickSight::TopicV2', [['FolderArns']]],
   ['AWS::QuickSight::VPCConnection', [['SubnetIds']]],
-  ['AWS::RAM::Permission', []],
-  ['AWS::RAM::PermissionAssociation', [['Replace']]],
+  ['AWS::RAM::Permission', [['PermissionTemplateParameters']]],
+  ['AWS::RAM::PermissionAssociation', [['PermissionTemplateParameters'], ['Replace']]],
   ['AWS::RAM::PrincipalAssociation', []],
   ['AWS::RAM::ResourceAssociation', []],
-  ['AWS::RAM::ResourceShare', [['PermissionArns'], ['Principals'], ['ResourceArns'], ['Sources']]],
+  [
+    'AWS::RAM::ResourceShare',
+    [
+      ['PermissionArns'],
+      ['PermissionTemplateParameters'],
+      ['Principals'],
+      ['ResourceArns'],
+      ['Sources'],
+    ],
+  ],
   ['AWS::RAM::SourceAssociation', []],
   [
     'AWS::Rbin::Rule',
@@ -3334,6 +3343,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::SSO::Instance', []],
   ['AWS::SSO::InstanceAccessControlAttributeConfiguration', []],
   ['AWS::SSO::PermissionSet', []],
+  ['AWS::SSO::TrustedTokenIssuer', []],
   ['AWS::StepFunctions::Activity', []],
   [
     'AWS::StepFunctions::StateMachine',
@@ -4029,6 +4039,7 @@ export const UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::QuickSight::Folder', [['ParentFolderArn']]],
   ['AWS::QuickSight::Topic', [['FolderArns']]],
   ['AWS::QuickSight::TopicV2', [['FolderArns']]],
+  ['AWS::RAM::Permission', [['PermissionTemplateParameters']]],
   [
     'AWS::RDS::CustomDBEngineVersion',
     [['Manifest'], ['SourceCustomDbEngineVersionIdentifier'], ['UseAwsProvidedLatestImage']],

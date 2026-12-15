@@ -3566,7 +3566,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::IAM::Role',
-    '{"Arn":"s","Description":"s","ManagedPolicyArns":{"[]":"s"},"MaxSessionDuration":"i","Path":"s","PermissionsBoundary":"s","Policies":{"[]":{"PolicyName":"s"}},"RoleId":"s","RoleName":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"Arn":"s","Description":"s","ManagedPolicyArns":{"[]":"s"},"MaxSessionDuration":"i","MaxSigninSessionDuration":"i","Path":"s","PermissionsBoundary":"s","Policies":{"[]":{"PolicyName":"s"}},"RoleId":"s","RoleName":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   ['AWS::IAM::RolePolicy', '{"PolicyName":"s","RoleName":"s"}'],
   [
@@ -5052,7 +5052,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::ObservabilityAdmin::OrganizationCentralizationRule',
-    '{"Rule":{"Destination":{"Account":"s","DestinationLogsConfiguration":{"BackupConfiguration":{"KmsKeyArn":"s","Region":"s"},"LogGroupDeletionProtection":"s","LogGroupNameConfiguration":{"LogGroupNamePattern":"s"},"LogsEncryptionConfiguration":{"EncryptionConflictResolutionStrategy":"s","EncryptionScope":"s","EncryptionStrategy":"s","KmsKeyArn":"s"},"TagPropagationConfiguration":{"DestinationRoleArn":"s","TagConflictResolutionStrategy":"s"}},"DestinationMetricsConfiguration":{"BackupConfiguration":{"Region":"s"}},"Region":"s"},"Source":{"Regions":{"[]":"s"},"Scope":"s","SourceLogsConfiguration":{"DataSourceSelectionCriteria":"s","EncryptedLogGroupStrategy":"s","LogGroupSelectionCriteria":"s"},"SourceMetricsConfiguration":{"MetricsSelectionCriteria":"s"}}},"RuleArn":"s","RuleName":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"Rule":{"Destination":{"Account":"s","DestinationLogsConfiguration":{"BackupConfiguration":{"KmsKeyArn":"s","Region":"s"},"LogGroupDeletionProtection":"s","LogGroupNameConfiguration":{"LogGroupNamePattern":"s"},"LogsEncryptionConfiguration":{"EncryptionConflictResolutionStrategy":"s","EncryptionScope":"s","EncryptionStrategy":"s","KmsKeyArn":"s"},"TagPropagationConfiguration":{"DestinationRoleArn":"s","TagConflictResolutionStrategy":"s"}},"DestinationMetricsConfiguration":{"BackupConfiguration":{"Region":"s"}},"DestinationProfilesConfiguration":{"BackupConfiguration":{"Region":"s"}},"Region":"s"},"Source":{"Regions":{"[]":"s"},"Scope":"s","SourceLogsConfiguration":{"CentralizeWithDataProtection":"s","DataSourceSelectionCriteria":"s","EncryptedLogGroupStrategy":"s","LogGroupSelectionCriteria":"s"},"SourceMetricsConfiguration":{"MetricsSelectionCriteria":"s"},"SourceProfilesConfiguration":{"ProfilesSelectionCriteria":"s"}}},"RuleArn":"s","RuleName":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::ObservabilityAdmin::OrganizationTelemetryRule',
@@ -5452,11 +5452,11 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::RAM::Permission',
-    '{"Arn":"s","IsResourceTypeDefault":"b","Name":"s","PermissionType":"s","ResourceType":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Version":"s"}',
+    '{"Arn":"s","IsResourceTypeDefault":"b","Name":"s","PermissionTemplateParameters":{"[]":{"Description":"s","Name":"s","Type":"s"}},"PermissionType":"s","ResourceType":"s","Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Version":"s"}',
   ],
   [
     'AWS::RAM::PermissionAssociation',
-    '{"AssociationStatus":"s","FeatureSet":"s","IsDefault":"b","LastUpdatedTime":"s","PermissionArn":"s","PermissionVersion":"s","Replace":"b","ResourceShareArn":"s","ResourceType":"s"}',
+    '{"AssociationStatus":"s","FeatureSet":"s","IsDefault":"b","LastUpdatedTime":"s","PermissionArn":"s","PermissionTemplateParameters":{"[]":{"Name":"s","Values":{"[]":"s"}}},"PermissionVersion":"s","Replace":"b","ResourceShareArn":"s","ResourceType":"s"}',
   ],
   [
     'AWS::RAM::PrincipalAssociation',
@@ -5468,7 +5468,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::RAM::ResourceShare',
-    '{"AllowExternalPrincipals":"b","Arn":"s","CreationTime":"s","FeatureSet":"s","LastUpdatedTime":"s","Name":"s","OwningAccountId":"s","PermissionArns":{"[]":"s"},"Principals":{"[]":"s"},"ResourceArns":{"[]":"s"},"ResourceShareConfiguration":{"ExclusiveAccountAccess":"b","RetainSharingOnAccountLeaveOrganization":"b"},"Sources":{"[]":"s"},"Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"AllowExternalPrincipals":"b","Arn":"s","CreationTime":"s","FeatureSet":"s","LastUpdatedTime":"s","Name":"s","OwningAccountId":"s","PermissionArns":{"[]":"s"},"PermissionTemplateParameters":{"[]":{"PermissionArn":"s","PermissionTemplateParameters":{"[]":{"Name":"s","Values":{"[]":"s"}}}}},"Principals":{"[]":"s"},"ResourceArns":{"[]":"s"},"ResourceShareConfiguration":{"ExclusiveAccountAccess":"b","RetainSharingOnAccountLeaveOrganization":"b"},"Sources":{"[]":"s"},"Status":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],
   [
     'AWS::RAM::SourceAssociation',
@@ -6301,6 +6301,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   [
     'AWS::SSO::PermissionSet',
     '{"CustomerManagedPolicyReferences":{"[]":{"Name":"s","Path":"s"}},"Description":"s","InstanceArn":"s","ManagedPolicies":{"[]":"s"},"Name":"s","PermissionSetArn":"s","PermissionsBoundary":{"CustomerManagedPolicyReference":{"Name":"s","Path":"s"},"ManagedPolicyArn":"s"},"RelayStateType":"s","SessionDuration":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+  ],
+  [
+    'AWS::SSO::TrustedTokenIssuer',
+    '{"InstanceArn":"s","Name":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TrustedTokenIssuerArn":"s","TrustedTokenIssuerConfiguration":{"OidcJwtConfiguration":{"ClaimAttributePath":"s","IdentityStoreAttributePath":"s","IssuerUrl":"s","JwksRetrievalOption":"s"}},"TrustedTokenIssuerType":"s"}',
   ],
   [
     'AWS::SageMaker::AIWorkloadConfig',

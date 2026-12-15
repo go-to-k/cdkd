@@ -2368,6 +2368,7 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
         'Description',
         'ManagedPolicyArns',
         'MaxSessionDuration',
+        'MaxSigninSessionDuration',
         'Path',
         'PermissionsBoundary',
         'Policies',

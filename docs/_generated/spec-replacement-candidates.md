@@ -538,4 +538,3 @@ They yield no candidate (`SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA`).
 | `AWS::OpsWorks::UserProfile` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorks::Volume` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
 | `AWS::OpsWorksCM::Server` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |
-| `AWS::SSO::TrustedTokenIssuer` | no public registry schema bundle the refresh reads (us-east-1 and its fallback regions) carries it; a retired service, or one the bundles do not publish |

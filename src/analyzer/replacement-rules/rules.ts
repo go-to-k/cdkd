@@ -284,6 +284,7 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
       'Description',
       'ManagedPolicyArns',
       'MaxSessionDuration',
+      'MaxSigninSessionDuration',
       'PermissionsBoundary',
       'Policies',
       'Tags',

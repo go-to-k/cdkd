@@ -2,8 +2,8 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1625,
-    "read": 1473,
+    "properties": 1626,
+    "read": 1474,
     "unknown": 128,
     "baseline": 24,
     "gap": 0,
@@ -4812,6 +4812,10 @@
         },
         {
           "property": "MaxSessionDuration",
+          "status": "read"
+        },
+        {
+          "property": "MaxSigninSessionDuration",
           "status": "read"
         },
         {

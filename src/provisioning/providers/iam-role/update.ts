@@ -344,11 +344,13 @@ export async function update(
       idOf: (response) => response.Role?.RoleId,
     });
 
-    // Update role properties (Description, MaxSessionDuration)
+    // Update role properties (Description, MaxSessionDuration, MaxSigninSessionDuration)
     const updateParams: {
       RoleName: string;
       Description?: string;
       MaxSessionDuration?: number;
+      MaxSigninSessionDuration?: number;
+      ResetMaxSigninSessionDuration?: boolean;
     } = {
       RoleName: physicalId,
     };
@@ -366,6 +368,20 @@ export async function update(
     const maxSessionDurationInput = properties['MaxSessionDuration'] as number | undefined;
     if (maxSessionDurationInput !== undefined) {
       updateParams.MaxSessionDuration = maxSessionDurationInput;
+    }
+    // Unlike MaxSessionDuration, CloudFormation RESETS a removed
+    // MaxSigninSessionDuration (A/B in go-to-k/cdkd#8318), so a removal sends
+    // the documented clear flag; the two members cannot share a request.
+    // A declared value is sent on every update, as MaxSessionDuration is, so
+    // an update also repairs a live value changed out of band. An UNSET value
+    // reads back as MaxSessionDuration, so `readCurrentState` reports the key
+    // only where the template declares it, and a `drift --revert` bag never
+    // carries an undeclared one to pin here.
+    const maxSigninInput = properties['MaxSigninSessionDuration'] as number | undefined;
+    if (maxSigninInput !== undefined) {
+      updateParams.MaxSigninSessionDuration = maxSigninInput;
+    } else if (previousProperties['MaxSigninSessionDuration'] !== undefined) {
+      updateParams.ResetMaxSigninSessionDuration = true;
     }
 
     await this.iamClient.send(new UpdateRoleCommand(updateParams));

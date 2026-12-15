@@ -117,8 +117,10 @@ describe('top-level required population (#8082)', () => {
     const withOther = Object.entries(measured)
       .filter(([, row]) => row.other !== undefined)
       .map(([type, row]) => [type, row.other!.map((m) => m.split(':')[0])] as const);
-    // AWS Config resources need a configuration recorder before deployment.
-    expect(withOther).toEqual([['AWS::Config::ConfigRule', ['CONFIG_RECORDER_VALIDATION']]]);
+    // None today: AWS stopped returning `AWS::Config::ConfigRule`'s
+    // CONFIG_RECORDER_VALIDATION in the #8318 measurement (the account has no
+    // recorder). An AWS-side change that may come back: review it then.
+    expect(withOther).toEqual([]);
     for (const [, row] of Object.entries(measured)) {
       for (const m of row.other ?? []) expect(m).not.toMatch(/required/i);
     }

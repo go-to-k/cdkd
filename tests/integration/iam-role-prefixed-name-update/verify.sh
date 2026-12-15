@@ -341,6 +341,13 @@ if [ "${DESC_P1}" != "cdkd f1160 removal-reset probe" ] || [ "${MAX_P1}" != "720
   exit 1
 fi
 echo "    description + maxSessionDuration set (7200)"
+# go-to-k/cdkd#8318: MaxSigninSessionDuration reached CreateRole.
+SIGNIN_P1="$(aws iam get-role --role-name "${ROLE_NAME}" --query 'Role.MaxSigninSessionDuration' --output text)"
+if [ "${SIGNIN_P1}" != "10800" ]; then
+  echo "FAIL: expected MaxSigninSessionDuration=10800 after Phase 1, got '${SIGNIN_P1}'" >&2
+  exit 1
+fi
+echo "    maxSigninSessionDuration set (10800)"
 STMTS_P1="$(aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name own \
   --query 'length(PolicyDocument.Statement)' --output text)"
 if [ "${STMTS_P1}" != "1" ]; then
@@ -413,6 +420,12 @@ if [ "${STMTS_P2}" != "2" ]; then
   exit 1
 fi
 echo "    in-place UPDATE reached AWS (inline policy now has 2 statements), no migration prompt"
+SIGNIN_P2="$(aws iam get-role --role-name "${ROLE_NAME}" --query 'Role.MaxSigninSessionDuration' --output text)"
+if [ "${SIGNIN_P2}" != "14400" ]; then
+  echo "FAIL: expected MaxSigninSessionDuration=14400 after the Phase 2 update, got '${SIGNIN_P2}'" >&2
+  exit 1
+fi
+echo "    maxSigninSessionDuration updated (14400)"
 
 # --- Phase 3: removal-reset (issue #1160 iam-role batch) ----------------
 echo "==> Phase 3: re-deploy dropping description + maxSessionDuration (description reset, maxSessionDuration retained)"
@@ -434,6 +447,15 @@ if { [ "${DESC_P3}" != "None" ] && [ -n "${DESC_P3}" ]; } || [ "${MAX_P3}" != "7
   exit 1
 fi
 echo "    removal reset reached AWS (description cleared, maxSessionDuration retained at 7200), role identity preserved"
+# go-to-k/cdkd#8318: unlike MaxSessionDuration, CloudFormation RESETS a removed
+# MaxSigninSessionDuration. An unset value follows MaxSessionDuration (still 7200 here), so
+# the reset reads back as MAX_P3; a missing reset leaves the phase-2 14400.
+SIGNIN_P3="$(aws iam get-role --role-name "${ROLE_NAME}" --query 'Role.MaxSigninSessionDuration' --output text)"
+if [ "${SIGNIN_P3}" != "${MAX_P3}" ]; then
+  echo "FAIL: expected MaxSigninSessionDuration reset (following MaxSessionDuration '${MAX_P3}') after the removal redeploy, got '${SIGNIN_P3}'" >&2
+  exit 1
+fi
+echo "    maxSigninSessionDuration removal reset (follows maxSessionDuration: ${SIGNIN_P3})"
 
 # --- Phase 4: Path change replaces PathRole create-first, under a new name --
 # Issues #4739 and go-to-k/cdkd#5064 phase 2. The replacement's name is

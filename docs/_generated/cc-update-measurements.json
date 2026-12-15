@@ -1,10 +1,10 @@
 {
   "summary": {
-    "types": 239,
-    "clean": 170,
+    "types": 241,
+    "clean": 171,
     "refuses": 26,
     "no-mutable-property": 42,
-    "not-measured": 1
+    "not-measured": 2
   },
   "rows": [
     {
@@ -1348,6 +1348,13 @@
       "note": "read-back AdvancedOptions.override_main_response_version \"false\" and AIMLOptions defaults"
     },
     {
+      "type": "AWS::RAM::Permission",
+      "probe": "Status (UpdatePermission)",
+      "result": "clean",
+      "issue": 8318,
+      "measured": "2026-12-15"
+    },
+    {
       "type": "AWS::RDS::DBClusterParameterGroup",
       "probe": "Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup)",
       "result": "clean",
@@ -1533,6 +1540,15 @@
       "result": "clean",
       "issue": 6676,
       "measured": "2026-11-20"
+    },
+    {
+      "type": "AWS::SSO::TrustedTokenIssuer",
+      "probe": "Name (UpdateTrustedTokenIssuer)",
+      "result": "not-measured",
+      "requiresSubscription": "not offered in us-east-1",
+      "issue": 8318,
+      "measured": "",
+      "note": "us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one)."
     },
     {
       "type": "AWS::Scheduler::ScheduleGroup",
@@ -1757,8 +1773,8 @@
     }
   ],
   "population": {
-    "types": 1859,
-    "measured": 238,
+    "types": 1860,
+    "measured": 239,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2016,7 +2032,6 @@
       "AWS::Personalize::Solution",
       "AWS::QBusiness::Permission",
       "AWS::QLDB::Stream",
-      "AWS::RAM::Permission",
       "AWS::RAM::PrincipalAssociation",
       "AWS::RAM::ResourceAssociation",
       "AWS::RAM::SourceAssociation",
