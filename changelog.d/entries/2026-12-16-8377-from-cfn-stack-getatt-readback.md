@@ -7,10 +7,9 @@
   credentials, never the `--role-arn` role) and fill the keys static
   substitution left unresolved, as cdk-local's copies of the commands do;
   `start-api` reads once per served function at boot and on each `--watch`
-  reload. A filled value the template says may be a secret (an access key's
-  `SecretAccessKey`, an IVS stream key or any attribute cdkd's credential
-  table names, a custom resource attribute, a `NoEcho` parameter) is kept off
-  the `docker run` argv. A key an `--env-vars` override replaces is no longer
+  reload. Every filled value is kept off the `docker run` argv, since nothing
+  proves a deployed value is not a secret; under `CDK_DOCKER=finch` on macOS
+  or Windows the run is refused unless `CDKD_ALLOW_SECRETS_ON_ARGV=1`. A key an `--env-vars` override replaces is no longer
   substituted by `start-api`, as `invoke` already did. A WebSocket API's Lambda
   in a stack no HTTP route reaches now reads deployed state too (its
   intrinsic values were dropped under either flag). `src/local/deployed-env-fill.ts`, the two command paths,

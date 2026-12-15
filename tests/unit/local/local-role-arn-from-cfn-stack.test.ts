@@ -105,7 +105,7 @@ describe('applyRoleArnForLocal + createLocalStateProvider --from-cfn-stack', () 
     }
   });
 
-  it("reads the deployed function env (the GetAtt readback, go-to-k/cdkd#8377) on the caller's credentials", async () => {
+  it("reads the deployed function env and the deployed roles (go-to-k/cdkd#8377, #8382) on the caller's credentials", async () => {
     createLocalCommand();
     await applyRoleArnForLocal({
       roleArn: 'arn:aws:iam::222222222222:role/deploy',
@@ -118,22 +118,26 @@ describe('applyRoleArnForLocal + createLocalStateProvider --from-cfn-stack', () 
       'Stack',
       'us-east-1'
     );
-    // The readback cdkd's `local invoke` / `local start-api` call.
+    // The readbacks cdkd's `local invoke` / `local start-api` /
+    // `local invoke-agentcore` call (go-to-k/cdkd#8377, #8382).
     expect(provider?.resolveDeployedFunctionEnv).toBeTypeOf('function');
+    expect(provider?.resolveLambdaExecutionRoleArn).toBeTypeOf('function');
+    expect(provider?.resolveAgentCoreRuntimeRoleArn).toBeTypeOf('function');
     try {
-      // `getLambdaClient` builds the client `resolveDeployedFunctionEnv` sends
-      // `GetFunctionConfiguration` through.
-      const client = (
-        provider as unknown as {
-          getLambdaClient(): { config: { credentials: () => Promise<Record<string, unknown>> } };
-        }
-      ).getLambdaClient();
-      const resolved = await client.config.credentials();
-      expect(resolved).toMatchObject({
-        accessKeyId: CALLER.accessKeyId,
-        secretAccessKey: CALLER.secretAccessKey,
-        sessionToken: CALLER.sessionToken,
-      });
+      type Client = { config: { credentials: () => Promise<Record<string, unknown>> } };
+      const p = provider as unknown as {
+        getLambdaClient(): Client;
+        getAgentCoreControlClient(): Client;
+      };
+      // `getLambdaClient` serves `GetFunctionConfiguration` (env and role);
+      // `getAgentCoreControlClient` serves `GetAgentRuntime`.
+      for (const client of [p.getLambdaClient(), p.getAgentCoreControlClient()]) {
+        expect(await client.config.credentials()).toMatchObject({
+          accessKeyId: CALLER.accessKeyId,
+          secretAccessKey: CALLER.secretAccessKey,
+          sessionToken: CALLER.sessionToken,
+        });
+      }
     } finally {
       provider!.dispose?.();
     }

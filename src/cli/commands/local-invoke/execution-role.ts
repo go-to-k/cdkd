@@ -3,7 +3,15 @@ import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/
 import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
 import type { StackState } from '../../../types/state.js';
-import { stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
+import { mixedModeActive, stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
+
+/**
+ * Why a mixed-mode miss reads no deployed role (go-to-k/cdkd#8382): the role is
+ * assumed in real AWS and the read may come from the emulator, so it is not made.
+ */
+export const MIXED_MODE_NO_DEPLOYED_ROLE_READ =
+  'In AWS Emulator mixed mode cdkd does not read the role from the deployed resource, ' +
+  'since it cannot tell an emulator role from a real one. ';
 
 /**
  * When `--from-state` is set but `--assume-role` was NOT passed (not even
@@ -147,8 +155,6 @@ export function resolveBareAssumeRoleFromState(
     return deployedRoleArn!;
   };
   if (stateRoleRecordIsEmulatorSide()) {
-    // cdk-local's mixed-mode provider reads the REAL function's role.
-    if (deployedRoleArn !== undefined) return fromDeployed();
     logger.warn(mixedModeEmulatorRoleWarning("--assume-role '<arn>'"));
     return undefined;
   }
@@ -162,6 +168,7 @@ export function resolveBareAssumeRoleFromState(
   if (deployedRoleArn !== undefined) return fromDeployed();
   logger.warn(
     safeMsg`--assume-role: could not resolve the execution role ARN from the deployed stack for ${quotedOrDescribed(logicalId, 'logical id')}. ` +
+      (mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : '') +
       "Pass the ARN explicitly: --assume-role '<arn>'. Falling back to the developer's shell credentials."
   );
   return undefined;

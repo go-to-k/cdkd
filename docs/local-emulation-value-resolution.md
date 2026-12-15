@@ -151,12 +151,14 @@ resource listing carries physical IDs but no attribute values, so cdkd can
 resolve an attribute only when the command has another way to read it back.
 Each command page says which attributes it recovers. The same limit applies to
 an `Fn::GetAtt` inside an `Fn::Sub` or `Fn::Join`. Under `--from-cfn-stack`,
-where a command reads a function's own `Fn::GetAtt` variables back from its
+where a command reads a function's own unresolved variables back from its
 deployed configuration, the read uses your own credentials, never the
-`--role-arn` role, and needs `lambda:GetFunctionConfiguration`. A value that
-may be a secret (an access key's secret, a stream key, a custom resource
-attribute) reaches the container without appearing on the `docker run`
-command line.
+`--role-arn` role, and needs `lambda:GetFunctionConfiguration`. The values are
+what the last deploy put there, and every one reaches the container without
+appearing on the `docker run` command line, since nothing shows which are
+secrets. Under `CDK_DOCKER=finch` on macOS or Windows, which puts such values
+on its own command line, cdkd refuses the run unless you set
+`CDKD_ALLOW_SECRETS_ON_ARGV=1`.
 
 An SSM-typed parameter is a template parameter of type
 `AWS::SSM::Parameter::Value<String>` or

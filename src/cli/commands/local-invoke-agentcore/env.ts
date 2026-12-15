@@ -8,7 +8,10 @@ import {
   stateRoleRecordIsEmulatorSide,
   warnAwsEmulatorStateSourceHint,
 } from '../../../local/local-aws-wiring.js';
-import { mixedModeEmulatorRoleWarning } from '../local-invoke/execution-role.js';
+import {
+  MIXED_MODE_NO_DEPLOYED_ROLE_READ,
+  mixedModeEmulatorRoleWarning,
+} from '../local-invoke/execution-role.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/display-safe.js';
 import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
@@ -454,9 +457,13 @@ const deployedRuntimeRoleArn = new WeakMap<ResolvedAgentCoreRuntime, string>();
  * `resolveAgentCoreRuntimeRoleArn` (`bedrock-agentcore-control:GetAgentRuntime`),
  * as cdk-local's `local invoke-agentcore` does (go-to-k/cdkd#8382). The read
  * is a `--from-cfn-stack` read, so cdk-local's provider makes it as the
- * CALLER, never the `--role-arn` role; in AWS Emulator mixed mode its merged
- * provider reads the real runtime. Only the CFn provider implements it.
+ * CALLER, never the `--role-arn` role. Only the CFn provider implements it.
  * Called before every container boot; a no-op unless the lookup will miss.
+ *
+ * Never in AWS Emulator mixed mode: the role is assumed in REAL AWS, and the
+ * provider may be the emulator's alone (cdk-local hands it back when only
+ * another workload has an exception), so the ARN read may name an emulator
+ * role. Without a real-side provenance check no read is made.
  */
 export async function primeDeployedRuntimeRoleArn(
   options: LocalInvokeAgentCoreOptions,
@@ -467,14 +474,10 @@ export async function primeDeployedRuntimeRoleArn(
   if (options.assumeRole !== true || !loaded || !stateProvider?.resolveAgentCoreRuntimeRoleArn) {
     return;
   }
+  if (mixedModeActive()) return;
   if (deployedRuntimeRoleArn.has(resolved)) return;
   if (resolved.roleArn !== undefined && isIamRoleArn(resolved.roleArn)) return;
-  if (
-    !stateRoleRecordIsEmulatorSide() &&
-    resolveExecutionRoleArnFromState(loaded, resolved.logicalId, 'RoleArn')
-  ) {
-    return;
-  }
+  if (resolveExecutionRoleArnFromState(loaded, resolved.logicalId, 'RoleArn')) return;
   const physicalId = Object.hasOwn(loaded.resources, resolved.logicalId)
     ? loaded.resources[resolved.logicalId]?.physicalId
     : undefined;
@@ -555,6 +558,7 @@ function resolveAssumeRoleArnUncached(
         (loaded
           ? 'and could not be resolved from the deployed stack state. '
           : 'and no --from-state or --from-cfn-stack state is available to resolve it. ') +
+        (loaded && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : '') +
         "Pass the ARN explicitly: --assume-role '<arn>'. " +
         "Falling back to the developer's shell credentials."
     );

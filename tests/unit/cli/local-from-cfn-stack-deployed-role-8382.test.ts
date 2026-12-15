@@ -39,6 +39,7 @@ import { bootAgentCoreContainer } from '../../../src/cli/commands/local-invoke-a
 import { resolveInvokeTemplateEnv } from '../../../src/cli/commands/local-invoke/command.js';
 import { resolveBareAssumeRoleFromState } from '../../../src/cli/commands/local-invoke/execution-role.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { setActiveWorkloadAwsWiring, setAwsEmulatorServiceRouting } from 'cdk-local/internal';
 import type { StackState } from '../../../src/types/state.js';
 
 const LIVE = 'arn:aws:iam::111111111111:role/S-RuntimeRole-8382';
@@ -54,6 +55,8 @@ beforeEach(() => {
   vi.spyOn(getLogger(), 'debug').mockImplementation(() => undefined);
 });
 afterEach(() => {
+  setActiveWorkloadAwsWiring(undefined);
+  setAwsEmulatorServiceRouting(undefined);
   vi.restoreAllMocks();
   stateSource.createLocalStateProvider.mockReset();
   image.resolveFromS3BucketIntrinsic.mockReset();
@@ -173,6 +176,25 @@ describe('local invoke bare --assume-role (#8382)', () => {
     expect(text(info)).toContain('GetFunctionConfiguration');
   });
 
+  it('a record that names the role ARN needs no read', async () => {
+    const p = provider(LIVE);
+    p.load.mockResolvedValue({
+      ...FN_STATE,
+      resources: {
+        Fn: { ...FN_STATE.resources.Fn, properties: { Role: LITERAL } },
+      },
+    } as never);
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    expect((await invoke(true)).deployedRoleArn).toBeUndefined();
+    expect(p.resolveLambdaExecutionRoleArn).not.toHaveBeenCalled();
+  });
+
+  it('a read value that is not an IAM role ARN is ignored with a warning', async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider('arn:aws:s3:::not-a-role'));
+    expect((await invoke(true)).deployedRoleArn).toBeUndefined();
+    expect(text(warn)).toContain('not a well-formed IAM role ARN');
+  });
+
   it('no read without a bare --assume-role', async () => {
     const p = provider(LIVE);
     stateSource.createLocalStateProvider.mockReturnValue(p);
@@ -198,5 +220,92 @@ describe('local invoke bare --assume-role (#8382)', () => {
       resolveBareAssumeRoleFromState(FN_STATE as unknown as StackState, 'Fn', undefined)
     ).toBeUndefined();
     expect(text(warn)).toContain("Falling back to the developer's shell credentials");
+  });
+});
+
+/** AWS Emulator mixed mode with `realServices` excepted (as local-assume-role-mixed-mode.test.ts). */
+function mixedWiring(realServices: string[]): Parameters<typeof setActiveWorkloadAwsWiring>[0] {
+  const url = 'https://127.0.0.1:9297';
+  setAwsEmulatorServiceRouting({
+    realServices,
+    override: { endpoint: url },
+    envOverrides: undefined,
+  } as unknown as Parameters<typeof setAwsEmulatorServiceRouting>[0]);
+  return {
+    mode: 'forward',
+    env: { AWS_ENDPOINT_URL: 'https://127.0.0.1:47297' },
+    scrubEnvKeys: [],
+    mounts: [],
+    loopbackPorts: [9297, 47297],
+    probeHealth: true,
+    mixed: {
+      realServices,
+      emulatorEndpoint: { url, hostname: '127.0.0.1', port: 9297, loopback: true },
+      resignPort: 47297,
+      resignEndpoint: 'https://127.0.0.1:47297',
+      emulatorCredentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+      region: 'us-east-1',
+      resignConfigHostPath: '/tmp/cdkd-unit-resign/resign.json',
+      emulatorClientOverride: {
+        endpoint: url,
+        credentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+      },
+    },
+    dispose: () => {},
+  } as unknown as Parameters<typeof setActiveWorkloadAwsWiring>[0];
+}
+
+/**
+ * In mixed mode the role is assumed in REAL AWS, but the provider may be the
+ * emulator's alone (cdk-local hands it back when only another workload has an
+ * exception), so a role it reads may be an emulator ARN. No provenance check
+ * exists, so no read is made, whichever services are excepted.
+ */
+describe.each([
+  ['IAM on the emulator side', ['DYNAMODB']],
+  ['IAM excepted under Parameters', ['DYNAMODB', 'IAM']],
+])('AWS Emulator mixed mode, %s: no deployed role is read (#8382)', (_name, services) => {
+  const EMULATOR_ARN = 'arn:aws:iam::000000000000:role/S-RuntimeRole-emu';
+  beforeEach(() => {
+    setActiveWorkloadAwsWiring(mixedWiring(services));
+  });
+
+  it('local invoke-agentcore', async () => {
+    const r = { logicalId: 'Runtime', roleArn: undefined } as never;
+    const provider = { resolveAgentCoreRuntimeRoleArn: vi.fn(async () => EMULATOR_ARN) };
+    await primeDeployedRuntimeRoleArn({ assumeRole: true } as never, r, AGENT_STATE as never, provider);
+    expect(provider.resolveAgentCoreRuntimeRoleArn).not.toHaveBeenCalled();
+    expect(resolveAssumeRoleArn({ assumeRole: true } as never, r, AGENT_STATE as never)).toBeUndefined();
+    expect(text(warn)).toContain('mixed mode');
+    expect(text(warn)).toContain("Falling back to the developer's shell credentials");
+  });
+
+  it('local invoke', async () => {
+    const resolveLambdaExecutionRoleArn = vi.fn(async () => EMULATOR_ARN);
+    stateSource.createLocalStateProvider.mockReturnValue({
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({
+        region: 'us-east-1',
+        outputs: {},
+        resources: {
+          Fn: { physicalId: 'S-Fn-emu', resourceType: 'AWS::Lambda::Function', properties: {} },
+        },
+      })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+      resolveLambdaExecutionRoleArn,
+    });
+    const out = await resolveInvokeTemplateEnv(
+      {
+        logicalId: 'Fn',
+        resource: { Type: 'AWS::Lambda::Function', Properties: {} },
+        stack: { stackName: 'S', displayName: 'S', region: 'us-east-1', template: { Resources: {} } },
+      } as never,
+      { fromState: false, fromCfnStack: true, statePrefix: 'cdkd', assumeRole: true } as never
+    );
+    expect(resolveLambdaExecutionRoleArn).not.toHaveBeenCalled();
+    expect(out.deployedRoleArn).toBeUndefined();
+    expect(resolveBareAssumeRoleFromState(out.stateForRoleHint!, 'Fn', out.deployedRoleArn)).toBeUndefined();
+    expect(text(warn)).toContain('mixed mode');
   });
 });

@@ -9,7 +9,7 @@ import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable
 import {
   activateLocalAwsAndRoleArn,
   profileCredentialsForWorkload,
-  stateRoleRecordIsEmulatorSide,
+  mixedModeActive,
   warnAwsEmulatorStateSourceHint,
 } from '../../../local/local-aws-wiring.js';
 import {
@@ -808,15 +808,13 @@ async function resolveInvokeTemplateEnvWith(
         // Keys static substitution could not resolve (an `Fn::GetAtt` the
         // `--from-cfn-stack` record does not carry) are read back from the
         // deployed function's own `Environment.Variables`, as cdk-local's
-        // `local invoke` does (go-to-k/cdkd#8377).
+        // `local invoke` does (go-to-k/cdkd#8377). Every filled value stays off
+        // the `docker run` argv: nothing proves a deployed value is not a secret.
         const fill = await fillFromDeployedFunctionEnv(
           stateProvider,
           loaded.resources[lambda.logicalId]?.physicalId,
           templateEnv,
           audit.unresolved,
-          declaredEnv,
-          lambda.stack.template,
-          loaded.resources,
           label
         );
         templateEnv = fill.env;
@@ -824,7 +822,7 @@ async function resolveInvokeTemplateEnvWith(
         stateAudit = {
           resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
           unresolved: fill.stillUnresolved,
-          sensitiveKeys: [...audit.sensitiveKeys, ...fill.secretKeys],
+          sensitiveKeys: [...audit.sensitiveKeys, ...fill.filled],
         };
         for (const { key, reason } of stateAudit.unresolved) {
           logger.warn(
@@ -900,8 +898,13 @@ async function resolveInvokeTemplateEnvWith(
 /**
  * The deployed function's execution role for a bare `--assume-role`, read
  * through the provider's `resolveLambdaExecutionRoleArn` only when the state
- * record cannot answer (no ARN in it, or a mixed-mode record whose roles are
- * the emulator's). Only the CFn provider implements the read.
+ * record names no ARN. Only the CFn provider implements the read.
+ *
+ * Never in AWS Emulator mixed mode: the role is assumed in REAL AWS, and the
+ * provider may be the emulator's alone (cdk-local hands back the emulator
+ * provider when only another workload has an exception), so the ARN it reads
+ * may name an emulator role. Without a real-side provenance check no read is
+ * made and the miss is warned about.
  */
 async function deployedExecutionRoleArn(
   options: LocalInvokeOptions,
@@ -910,12 +913,8 @@ async function deployedExecutionRoleArn(
   logicalId: string
 ): Promise<string | undefined> {
   if (options.assumeRole !== true || !stateProvider.resolveLambdaExecutionRoleArn) return undefined;
-  if (
-    !stateRoleRecordIsEmulatorSide() &&
-    classifyExecutionRoleArnFromState(state, logicalId).kind !== 'miss'
-  ) {
-    return undefined;
-  }
+  if (mixedModeActive()) return undefined;
+  if (classifyExecutionRoleArnFromState(state, logicalId).kind !== 'miss') return undefined;
   const physicalId = Object.hasOwn(state.resources, logicalId)
     ? state.resources[logicalId]?.physicalId
     : undefined;

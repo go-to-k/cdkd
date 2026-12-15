@@ -45,6 +45,38 @@
 
 set -euo pipefail
 
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
 STACK="CdkdLocalInvokeFromCfnStackFixture"
@@ -82,7 +114,15 @@ docker pull "${IMAGE}"
 WE_CREATED_STACK=0
 SERVER_PID=""
 SERVER_LOG=""
+SERVER_LEFT=""
+# Stop the start-api server and remove what it left. The pool names its
+# containers cdkd-local-<logicalId>-<server pid>-<n>; a forced stop (SIGKILL
+# after 60 s) skips its own cleanup, so the containers of THIS server (and no
+# other session's: the pid scopes them) are removed here on every path, the
+# failure and interrupt traps included. SERVER_LEFT names what had to be
+# removed, which the step under test treats as a failure.
 stop_server() {
+  local pid="${SERVER_PID}"
   if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
     kill -TERM "${SERVER_PID}" 2>/dev/null || true
     for _ in $(seq 1 60); do
@@ -91,8 +131,11 @@ stop_server() {
     done
     kill -KILL "${SERVER_PID}" 2>/dev/null || true
   fi
-  # The server removes its own containers on SIGTERM. No name-based sweep:
-  # another session's `cdkd local` containers share the prefix.
+  SERVER_LEFT=""
+  if [ -n "${pid}" ]; then
+    SERVER_LEFT=$(docker ps -a --format '{{.Names}}' | grep -E "^cdkd-local-.*-${pid}-[0-9]+$" || true)
+    [ -z "${SERVER_LEFT}" ] || echo "${SERVER_LEFT}" | xargs docker rm -f >/dev/null 2>&1 || true
+  fi
   SERVER_PID=""
   [ -z "${SERVER_LOG}" ] || rm -f "${SERVER_LOG}"
   SERVER_LOG=""
@@ -387,14 +430,9 @@ if ! grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_API}" \
   tail -30 "${SERVER_LOG}"
   exit 1
 fi
-STOPPED_PID="${SERVER_PID}"
 stop_server
-# The pool names its containers cdkd-local-<logicalId>-<server pid>-<n>; a
-# forced stop (SIGKILL after 60 s) skips the pool's own cleanup, so check.
-LEFT=$(docker ps -a --format '{{.Names}}' | grep -E "^cdkd-local-.*-${STOPPED_PID}-[0-9]+$" || true)
-if [ -n "${LEFT}" ]; then
-  echo "[verify] FAIL: local start-api left its containers behind: ${LEFT}"
-  echo "${LEFT}" | xargs docker rm -f >/dev/null 2>&1 || true
+if [ -n "${SERVER_LEFT}" ]; then
+  echo "[verify] FAIL: local start-api left its containers behind (removed): ${SERVER_LEFT}"
   exit 1
 fi
 echo "[verify] step 8 ok: local start-api filled the Fn::GetAtt from the deployed function"
@@ -442,38 +480,36 @@ for g in $(aws logs describe-log-groups --region "${REGION}" \
 done
 
 echo "[verify] step 10b: everything the run created is gone"
-GONE_FAIL=0
-assert_gone() {
-  if [ -n "$2" ] && [ "$2" != "None" ]; then
-    echo "[verify] FAIL: $1 still exists after destroy: $2"
-    GONE_FAIL=1
-  fi
-}
-assert_gone "stack" "$(aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
-  --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
-assert_gone "function" "$(aws lambda get-function --function-name "${DEPLOYED_FUNCTION}" --region "${REGION}" \
-  --query 'Configuration.FunctionName' --output text 2>/dev/null || true)"
-assert_gone "table" "$(aws dynamodb describe-table --table-name "${DEPLOYED_TABLE}" --region "${REGION}" \
-  --query 'Table.TableStatus' --output text 2>/dev/null || true)"
-assert_gone "REST API EchoApi" "$(aws apigateway get-rest-api --rest-api-id "${REST_API_ID}" --region "${REGION}" \
-  --query 'name' --output text 2>/dev/null || true)"
+assert_gone "stack ${STACK} still exists after destroy" \
+  aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
+assert_gone "function ${DEPLOYED_FUNCTION} still exists after destroy" \
+  aws lambda get-function --function-name "${DEPLOYED_FUNCTION}" --region "${REGION}"
+assert_gone "table ${DEPLOYED_TABLE} still exists after destroy" \
+  aws dynamodb describe-table --table-name "${DEPLOYED_TABLE}" --region "${REGION}"
+assert_gone "REST API EchoApi (${REST_API_ID}) still exists after destroy" \
+  aws apigateway get-rest-api --rest-api-id "${REST_API_ID}" --region "${REGION}"
 # A runtime can read DELETING for a while after the stack delete returns.
-RUNTIME_LEFT=""
 for _ in $(seq 1 24); do
-  RUNTIME_LEFT=$(aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" \
-    --region "${REGION}" --query 'status' --output text 2>/dev/null || true)
-  [ -z "${RUNTIME_LEFT}" ] && break
+  if gone_probe aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" \
+    --region "${REGION}"; then
+    break
+  fi
   sleep 5
 done
-assert_gone "AgentCore runtime" "${RUNTIME_LEFT}"
+assert_gone "AgentCore runtime ${RUNTIME_ID} still exists after destroy" \
+  aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" --region "${REGION}"
 for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${ROLE_ARN}"; do
-  assert_gone "IAM role" "$(aws iam get-role --role-name "${ROLE##*/}" --query 'Role.RoleName' --output text 2>/dev/null || true)"
+  assert_gone "IAM role ${ROLE##*/} still exists after destroy" aws iam get-role --role-name "${ROLE##*/}"
 done
-assert_gone "log groups" "$(aws logs describe-log-groups --region "${REGION}" \
-  --log-group-name-prefix "/aws/lambda/${DEPLOYED_FUNCTION}" --query 'logGroups[].logGroupName' --output text)"
-assert_gone "AgentCore log groups" "$(aws logs describe-log-groups --region "${REGION}" \
+# A list that comes back empty is gone; a failed list fails the run (set -e).
+LEFT_LOGS=$(aws logs describe-log-groups --region "${REGION}" \
+  --log-group-name-prefix "/aws/lambda/${DEPLOYED_FUNCTION}" --query 'logGroups[].logGroupName' --output text)
+LEFT_LOGS="${LEFT_LOGS}$(aws logs describe-log-groups --region "${REGION}" \
   --log-group-name-prefix "/aws/bedrock-agentcore/runtimes/${RUNTIME_ID}" --query 'logGroups[].logGroupName' --output text)"
-[ "${GONE_FAIL}" -eq 0 ] || exit 1
+if [ -n "${LEFT_LOGS}" ]; then
+  echo "[verify] FAIL: log groups still exist after destroy: ${LEFT_LOGS}"
+  exit 1
+fi
 
 echo ""
 echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME, read TABLE_ARN back from the deployed function, and resolved both deployed roles for a bare --assume-role."

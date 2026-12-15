@@ -3,9 +3,10 @@
  * `--from-cfn-stack` env value static substitution cannot resolve (an
  * `Fn::GetAtt`: `ListStackResources` returns no attributes) from the deployed
  * function's own `Environment.Variables`, as cdk-local's copies of the two
- * commands do. A filled value the template says may be a secret stays off the
- * `docker run` argv; every filled value is plaintext, never re-scanned for a
- * `{{resolve:...}}` token.
+ * commands do. EVERY filled value stays off the `docker run` argv (nothing
+ * proves a deployed value is not a secret: the template judged would be
+ * today's, not the deployed one's), and every filled value is plaintext,
+ * never re-scanned for a `{{resolve:...}}` token.
  *
  * The provider is a fake standing for `--from-cfn-stack` (its readback is
  * `resolveDeployedFunctionEnv`); the substitution, the env resolver and
@@ -147,15 +148,15 @@ describe('local invoke --from-cfn-stack (#8377)', () => {
     );
   };
 
-  it('fills an Fn::GetAtt env value from the deployed function, inline on the argv', async () => {
+  it('fills an Fn::GetAtt env value from the deployed function, off the argv like every fill', async () => {
     const p = provider({ TABLE_NAME: 'S-Table-8377', TABLE_ARN: TABLE_ARN, GREETING: 'hi' });
     stateSource.createLocalStateProvider.mockReturnValue(p);
     const out = await invoke();
     expect(out.env).toEqual({ TABLE_NAME: 'S-Table-8377', TABLE_ARN: TABLE_ARN, GREETING: 'hi' });
     // The function's own physical ID, from the state record.
     expect(p.resolveDeployedFunctionEnv).toHaveBeenCalledExactlyOnceWith(FN_PHYSICAL_ID);
-    // An ARN is configuration: not a sensitive key.
-    expect([...out.sensitiveEnvKeys]).toEqual([]);
+    // Even an ARN: what the deployed key holds is not provable from today's template.
+    expect([...out.sensitiveEnvKeys]).toEqual(['TABLE_ARN']);
   });
 
   it('a filled value that may be a secret is kept off the docker argv', async () => {
@@ -203,10 +204,12 @@ describe('local invoke --from-cfn-stack (#8377)', () => {
     expect([...out.sensitiveEnvKeys]).toEqual(['STREAM_KEY']);
   });
 
-  it('a credential attribute inside Fn::Sub is judged too', async () => {
-    stateSource.createLocalStateProvider.mockReturnValue(provider({ STREAM_URL: `rtmps://x/${SECRET}` }));
-    const out = await invoke({ STREAM_URL: { 'Fn::Sub': 'rtmps://x/${StreamKey.Value}' } });
-    expect([...out.sensitiveEnvKeys]).toEqual(['STREAM_URL']);
+  it('a reused key: a secret deployed under a key the template now declares harmless stays off the argv', async () => {
+    // Deployed when CONFIG read the access key's secret; today's template reads a table ARN.
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ CONFIG: SECRET }));
+    const out = await invoke({ CONFIG: { 'Fn::GetAtt': ['Table', 'Arn'] } });
+    expect(out.env).toEqual({ CONFIG: SECRET });
+    expect([...out.sensitiveEnvKeys]).toEqual(['CONFIG']);
   });
 
   it('a key an --env-vars override replaces is neither read back nor sensitive', async () => {
@@ -287,7 +290,7 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     return { bundles, built };
   };
 
-  it('the bundle carries the deployed env, and the container spec fills the GetAtt inline', async () => {
+  it('the bundle carries the deployed env, and the container spec fills the GetAtt off the argv', async () => {
     const p = provider({ TABLE_ARN: TABLE_ARN });
     stateSource.createLocalStateProvider.mockReturnValue(p);
     const { bundles, built } = await spec();
@@ -295,7 +298,8 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     expect(bundles.get('S')?.deployedEnvByLambda?.get('Fn')).toEqual({ TABLE_ARN: TABLE_ARN });
     expect(built.env['TABLE_ARN']).toBe(TABLE_ARN);
     expect(built.env['TABLE_NAME']).toBe('S-Table-8377');
-    expect(built.sensitiveEnvKeys).toBeUndefined();
+    // A statically resolved Ref stays inline; the fill does not.
+    expect([...(built.sensitiveEnvKeys ?? [])]).toEqual(['TABLE_ARN']);
   });
 
   it('a filled value that may be a secret is kept off the docker argv', async () => {

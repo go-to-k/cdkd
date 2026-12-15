@@ -262,19 +262,16 @@ export async function buildContainerSpec(args: {
       templateEnv ?? {},
       audit.unresolved,
       stateBundle.deployedEnvByLambda?.get(logicalId),
-      declaredEnv,
-      lambda.stack.template,
-      stateBundle.state.resources
+      `Lambda ${logicalId}`
     );
     if (fill.filled.length > 0) templateEnv = fill.env;
-    for (const key of fill.filled) {
-      deployedFilledKeys.add(key);
-      getLogger().debug(`Lambda ${logicalId}: filled env var ${key} from deployed function config`);
-    }
+    for (const key of fill.filled) deployedFilledKeys.add(key);
     stateAudit = {
       resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
       unresolved: fill.stillUnresolved,
-      sensitiveKeys: [...audit.sensitiveKeys, ...fill.secretKeys],
+      // Every filled value stays off the `docker run` argv: nothing proves a
+      // deployed value is not a secret.
+      sensitiveKeys: [...audit.sensitiveKeys, ...fill.filled],
     };
     for (const { key, reason } of stateAudit.unresolved) {
       getLogger().warn(
