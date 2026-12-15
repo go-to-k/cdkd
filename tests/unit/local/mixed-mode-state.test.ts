@@ -575,6 +575,25 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Two').stackName).toBe('App~Two');
   });
 
+  it('a CloudFormation child whose rows are all excepted, or none, is still a served copy: unresolved', async () => {
+    // A Lambda-only nested child with LAMBDA excepted: every merged row is real.
+    mixed({ Parameters: { AWS_ENDPOINT_URL_LAMBDA: 'real-aws' } }, ['LAMBDA']);
+    loaderAnswers({ emulator: 'miss', real: 'hit' });
+    cfn.emulator = { resources: { Fn: { physicalId: 'EmuCfn-Fn', resourceType: 'AWS::Lambda::Function', properties: {} } }, outputs: {}, region: 'us-east-1' };
+    const a = createLocalStateProvider(OPTIONS as never, 'App~Fns', 'us-east-1')!;
+    await a.load('App~Fns', 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Fns').stackName).toBeUndefined();
+    // --aws-emulator alone: a CloudFormation read with no resources at all.
+    setActiveWorkloadAwsWiring({ mode: 'emulator', dispose: () => {} } as never);
+    setAwsEmulatorServiceRouting(undefined);
+    setAwsEndpointOverrideSource(() => OVERRIDE);
+    loaderAnswers({ emulator: 'miss', real: 'miss' });
+    cfn.real = { resources: {}, outputs: {}, region: 'us-east-1' };
+    const b = createLocalStateProvider(OPTIONS as never, 'App~Empty', 'us-east-1')!;
+    await b.load('App~Empty', 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Empty').stackName).toBeUndefined();
+  });
+
   it('a merged record names the logical IDs read from the real copy (realSideLogicalIds), excepted services only', async () => {
     // What a mixed-mode role lookup trusts (go-to-k/cdkd#8381): a role read
     // from state counts as real only when its logical ID is listed here.

@@ -264,12 +264,12 @@ export function createLocalStateProvider(
     behavior
   );
   if (!provider) return provider;
-  // The record the command receives settles where the emulator copy came
-  // from when cdkd's state missed it (`withDeployedStackName` reads it).
+  // What the provider reports settles where the emulator copy came from when
+  // cdkd's state missed it (`withDeployedStackName` reads it).
   const load = provider.load.bind(provider);
   provider.load = async (stackName, region) => {
     const record = await load(stackName, region);
-    settleEmulatorCopySource(stackName, record);
+    settleEmulatorCopySource(stackName, record, provider.getLastLoadError?.());
     return record;
   };
   return provider;

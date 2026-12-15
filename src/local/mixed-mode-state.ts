@@ -79,10 +79,10 @@ export type EmulatorCopySource = 'cdkd' | 'cloudformation' | 'absent';
 /**
  * Per stack name, where the emulator copy was read from. The emulator side
  * records `cdkd` on a hit (cdk-local refuses a stack two sources hold, so a hit
- * means the copy IS cdkd's) and `miss` otherwise; the miss is settled from the
- * record the command actually received ({@link settleEmulatorCopySource}): an
- * emulator row in it means AWS Emulator's CloudFormation served the copy, none
- * that no copy exists. Read by `withDeployedStackName`: a nested stack's
+ * means the copy IS cdkd's) and `miss` otherwise; the miss is settled from what
+ * the provider the command used reported ({@link settleEmulatorCopySource}):
+ * a successful read means AWS Emulator's CloudFormation served the copy, a
+ * reported miss that no copy exists. Read by `withDeployedStackName`: a nested stack's
  * `AWS::StackName` follows the source the copy was read from, and an absent
  * copy keeps the flag's naming (go-to-k/cdkd#8374).
  */
@@ -100,23 +100,21 @@ export function emulatorCopySource(stackName: string): EmulatorCopySource | unde
 }
 
 /**
- * Settle a miss of cdkd's emulator copy from the record the state provider
- * returned for `stackName`. In mixed mode a row is the emulator's unless
- * cdk-local lists it in `realSideLogicalIds`; with no such list (AWS Emulator
- * alone) every row is the emulator's. A record with no emulator row means no
- * emulator copy was read. Corner: a stack whose every row belongs to a
- * `"real-aws"` service reads as absent, which keeps the flag's naming.
+ * Settle a miss of cdkd's emulator copy from what the state provider reported
+ * for `stackName`. cdk-local's detection sets `getLastLoadError` exactly when
+ * no source held the emulator copy (`lastLoadError`); a successful read clears
+ * it, even one whose rows are all `"real-aws"` services or none at all. So an
+ * error (or no record) means no emulator copy, and the flag's naming stands;
+ * otherwise AWS Emulator's CloudFormation served it.
  */
 export function settleEmulatorCopySource(
   stackName: string,
-  record: LocalStateRecord | undefined
+  record: LocalStateRecord | undefined,
+  lastLoadError: string | undefined
 ): void {
   if (emulatorCopySources.get(stackName) !== 'miss') return;
-  const real = record?.realSideLogicalIds;
-  const emulatorRow =
-    record !== undefined &&
-    Object.keys(record.resources).some((id) => real === undefined || !real.includes(id));
-  emulatorCopySources.set(stackName, emulatorRow ? 'cloudformation' : 'absent');
+  const served = record !== undefined && lastLoadError === undefined;
+  emulatorCopySources.set(stackName, served ? 'cloudformation' : 'absent');
 }
 
 /** Test hook: forget every {@link emulatorCopySource} answer. */
