@@ -576,3 +576,14 @@ describe('fix round 2: survivor safeguards, hosted-only updates, revert of Block
     expect(input('PutResourcePolicyCommand')).toEqual({ SecretId: ARN, ResourcePolicy: JSON.stringify(POLICY) });
   });
 });
+
+describe('RotationSchedule: a hosted-only create on a secret that is gone', () => {
+  it('fails the create, naming the resource, rather than recording a missing secret', async () => {
+    warnings();
+    responses['DescribeSecretCommand'] = awsError('ResourceNotFoundException', 'Secrets Manager cannot find the specified secret.');
+    const error = await failure(
+      rotationProvider().create('Rotation', ROTATION_TYPE, { SecretId: 'db', HostedRotationLambda: { RotationType: 'x' } })
+    );
+    expect(error.message).toMatch(/Failed to create Rotation: .*cannot find the specified secret/);
+  });
+});
