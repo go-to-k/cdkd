@@ -61,25 +61,41 @@ assert_empty() {
     jq -e --arg zone "${NAME}.invalid." 'all(.HostedZones[]; .Name != $zone)'
 }
 
+# Only the random, run-specific inputs. These can exist before the first deploy.
+purge_inputs() {
+  s3_purge_prefix_versions "${STATE_BUCKET}" "${INPUTS}" all
+}
+
 cleanup() {
   trap - EXIT INT TERM
   set +eu
   rm -rf "${WORK_DIR:?}"
-  if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
-    echo "WARN: lock present or unreadable, preserving ${NAME} at ${STATE_PREFIX}" >&2
-    return
-  fi
   local destroy_rc=0
-  if [ "${STACK_ACTIVE}" = true ]; then
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
-    destroy_rc=$?
+  if [ "${STACK_PHASE}" != before ]; then
+    if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
+      echo "WARN: lock present or unreadable, preserving ${NAME} at ${STATE_PREFIX}" >&2
+      return
+    fi
+    if [ "${STACK_PHASE}" = active ]; then
+      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+      destroy_rc=$?
+    fi
+    # Even a successful destroy must leave no current state or lock.
+    if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}") ||
+       ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
+      echo "WARN: state or lock present or unreadable, preserving ${STATE_PREFIX} and ${INPUTS}" >&2
+      return
+    fi
+    # A failed first deploy can leave history but no current state. Preserve
+    # any remaining rollback journal when state destroy did not complete.
+    if [ "${destroy_rc}" -eq 0 ] || (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"); then
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+    else
+      echo "WARN: destroy failed and rollback journal present or unreadable, preserving ${STATE_PREFIX} and ${INPUTS}" >&2
+      return
+    fi
   fi
-  if [ "${destroy_rc}" -eq 0 ] || (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"); then
-    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
-    s3_purge_prefix_versions "${STATE_BUCKET}" "${INPUTS}" all
-  else
-    echo "WARN: destroy failed, keeping the bundle under ${INPUTS} for recovery" >&2
-  fi
+  purge_inputs
 }
 
 deploy() {
@@ -116,7 +132,7 @@ check_live() {
 assert_empty
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "state before deploy"
 s3_assert_versions_swept "${STATE_BUCKET}" "${INPUTS}" "seed inputs"
-STACK_ACTIVE=false
+STACK_PHASE=before
 WORK_DIR="$(mktemp -d)"
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -138,7 +154,7 @@ aws s3api put-object --region "${REGION}" --bucket "${STATE_BUCKET}" --key "${IN
 
 echo "==> Create and move both SDK resources to Cloud Control"
 unset CDKD_TEST_REMOVAL
-STACK_ACTIVE=true
+STACK_PHASE=active
 deploy
 deploy --recreate-via-cc-api Record --recreate-via-cc-api Repository --force-stateful-recreation
 BEFORE="$(inspect true)"
@@ -155,14 +171,14 @@ AFTER="$(inspect false)"
 check_live 2
 
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-STACK_ACTIVE=false
+STACK_PHASE=destroyed
 assert_gone "private zone still present" aws route53 get-hosted-zone --id "${ZONE}"
 assert_gone "VPC still present" aws ec2 describe-vpcs --vpc-ids "${VPC}" --region "${REGION}"
-s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
-s3_purge_prefix_versions "${STATE_BUCKET}" "${INPUTS}" all
 assert_empty
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
+purge_inputs
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${INPUTS}" "seed inputs"
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "state teardown"
 echo "PASS: cc-write-only-reapplied-inputs"
