@@ -535,7 +535,7 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     '<details><summary>No mutable property, read from the schema</summary>',
     '',
-    'Every top-level property but `Tags` is create-only or read-only in the committed registry ' +
+    'Every top-level property except the tag list (`AccessPointTags` on EFS access points, `Tags` elsewhere) is create-only or read-only in the committed registry ' +
       'captures, so there is no update to probe.',
     '',
     ...report.population.schemaNoMutable.map((t) => `- ${t}`),

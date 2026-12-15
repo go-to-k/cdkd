@@ -143,6 +143,16 @@ describe('the Cloud Control-routed population (go-to-k/cdkd#8241)', () => {
     ).toEqual(['AWS::A::NoProps', 'AWS::A::OnlyTags']);
   });
 
+  it('recognizes AccessPointTags only on an EFS access point and still checks its other properties', () => {
+    const accessPoint = 'AWS::EFS::AccessPoint';
+    const sibling = 'AWS::EFS::FileSystem';
+    const props = { [accessPoint]: [['AccessPointTags']], [sibling]: [['AccessPointTags']] };
+    expect(schemaNoMutableTypes([accessPoint, sibling], props, {}, {})).toEqual([accessPoint]);
+    expect(
+      schemaNoMutableTypes([accessPoint], { [accessPoint]: [['AccessPointTags'], ['Name']] }, {}, {})
+    ).toEqual([]);
+  });
+
   it('round-trips the baseline file and refuses a line that is not a type', () => {
     const text = renderUnmeasuredBaseline(['AWS::B::T', 'AWS::A::T', 'AWS::A::T'], 2);
     expect(text.startsWith('# GENERATED')).toBe(true);
