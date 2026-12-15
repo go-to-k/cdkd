@@ -8119,6 +8119,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],

@@ -193,7 +193,11 @@ expect_no_log "s3:ListBucket"
 
 # The old and new grants cancel until the removal alone is pre-approved.
 CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening
-expect_rc 0 "moving an unchanged policy does not broaden permissions"
+expect_rc 0 "moving an unchanged grant does not broaden permissions"
+CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening \
+  --allow-change "broadening=${STACK}/Probe"
+expect_rc 1 "diff flags the remaining grant"
+expect_log "remaining permission changes no longer cancel out"
 CDKD_TEST_UPDATE=describe,move run_cdkd deploy "${STACK}" --allow-change "broadening=${STACK}/Probe"
 expect_rc 1 "pre-approving just the removal exposes the added grant"
 expect_log "${REFUSAL}"
