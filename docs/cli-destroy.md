@@ -211,15 +211,12 @@ that list.
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list
 (`{"retainedVersion":1,"resources":[]}`), and an existing one stays as it is.
-The file is never deleted: its presence tells the next deploy that this cdkd
-destroyed the stack, so the deploy does not fall back to the older-cdkd history
-below. Leave the file alone;
+The file is never deleted. Leave the file alone;
 [One stack name per account and region, internals](state-store-internals.md)
 has the full rules.
 
-A destroy by an older cdkd wrote no `retained.json`; the next deploy then finds
-what it kept in the stack's earlier `state.json` versions and deployment
-history, and creates beside it in the same way.
+A destroy by an older cdkd wrote no `retained.json`; the next deploy creates
+beside what it kept in the same way.
 
 If S3 denies access to the marker, the destroy warns and falls back to
 listing the bucket's prefixes.

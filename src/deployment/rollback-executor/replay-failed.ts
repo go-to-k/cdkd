@@ -303,13 +303,9 @@ export async function replayFailedOperationsUnbound(
           }
           // go-to-k/cdkd#4438: as on the `orphan-retain` arm.
           await noteRetainedResource(op.resourceType, op.logicalId);
-          // As on the `orphan-retain` arm: the id names what is left.
-          const keptAs = op.physicalId
-            ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}`
-            : '';
           logger.info(
             `  Rollback: leaving partially-created ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
-              `(DeletionPolicy: Retain)${keptAs}` +
+              `(DeletionPolicy: Retain)${op.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}` : ''}` +
               (failedCreateRecord ? ' — removed from state' : ' — it was never in state')
           );
           await options.afterOp?.(op.logicalId);

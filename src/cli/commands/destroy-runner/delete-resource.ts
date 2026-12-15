@@ -169,10 +169,12 @@ export async function deleteStackResource(
   // resource in state" behavior for users who haven't redeployed yet.
   if (shouldRetainResource(resource.deletionPolicy)) {
     // The physical id names what is left in AWS: nothing else lists it
-    // (the next deploy creates beside it silently).
+    // (the next deploy creates beside it silently). Masked on its own by the
+    // resource's printing bag: the sink's masker skips a short needle, and a
+    // name derived from a secret can be one.
     const keptAs =
       typeof resource.physicalId === 'string' && resource.physicalId !== ''
-        ? safeMsg` as ${displayPhysicalId(resource.resourceType, resource.physicalId)}`
+        ? safeMsg` as ${createUnionSecretMasker([printingBagOf(logicalId)])(String(displayPhysicalId(resource.resourceType, resource.physicalId)))}`
         : '';
     logger.info(
       `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained${keptAs} — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`
@@ -180,8 +182,8 @@ export async function deleteStackResource(
     result.retainedCount++;
     // go-to-k/cdkd#4705: a kept resource a later create of this stack
     // takes back by its generated name is recorded for that create;
-    // go-to-k/cdkd#5064: every kept generated-name resource is, so the
-    // next lifetime's first deploy can name `cdkd import` for it.
+    // go-to-k/cdkd#5064: every kept generated-name resource is, for the
+    // generated-name guard.
     if (keptForRetainedRecord(resource)) {
       retainedForReadoption.push({
         logicalId,

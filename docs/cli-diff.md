@@ -210,8 +210,8 @@ line is an update and not a create.
 Only a stack first deployed before generated names carried a suffix adopts a
 rollback orphan this way. On any other stack, nothing that left the stack is
 taken back implicitly, as in CloudFormation: the row stays a create, the deploy
-warns about the kept resource, and
-[`cdkd import`](import.md) adopts it if you want it back.
+creates a new resource under a new name beside the kept one, and
+[`cdkd import`](import.md) adopts the kept one if you want it back.
 
 When the adopted resource needs no property change, it has no line of its
 own. The totals name it instead:

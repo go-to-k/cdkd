@@ -698,6 +698,23 @@ describe('replayRollback', () => {
     );
   });
 
+  it("masks a physical id's secret segment on the kept line (an AppSync API key)", async () => {
+    const { ctx } = makeCtx({ delete: vi.fn() });
+    const id = 'api123|da2-abcdefghijklmnop';
+    const ops: CompletedOperation[] = [
+      { logicalId: 'K', changeType: 'CREATE', resourceType: 'AWS::AppSync::ApiKey', physicalId: id },
+    ];
+    const state = {
+      K: res({ physicalId: id, resourceType: 'AWS::AppSync::ApiKey', deletionPolicy: 'Retain' as const }),
+    };
+    const info = vi.fn();
+    ctx.logger = { ...ctx.logger, info };
+    await replayRollback(ops, state, 'S', ctx);
+    const line = info.mock.calls.map((c) => String(c[0])).find((l) => l.includes('Rollback: Leaving K'));
+    expect(line).toContain('as api123|****mnop');
+    expect(line).not.toContain('da2-abcdefghijklmnop');
+  });
+
   it('--orphan on a CREATE leaves the resource, drops it from state', async () => {
     const del = vi.fn();
     const { ctx, events } = makeCtx({ delete: del });

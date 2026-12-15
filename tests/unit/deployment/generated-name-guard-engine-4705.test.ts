@@ -740,6 +740,9 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
       expect(stateBackend.saveRetainedResources).toHaveBeenCalledTimes(1);
       const written = (stateBackend.saveRetainedResources.mock.calls[0] as unknown as [string, string, Array<{ logicalId: string }>])[2];
       expect(written.map((e) => e.logicalId).sort()).toEqual(['K1', 'K2']);
+      // Each kept resource's line names what is left in AWS.
+      const infos = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+      expect(infos).toContain(`Retaining K1 (${QUEUE}) as ${urlOf('App-K1')} - DeletionPolicy: Retain`);
     });
 
     it('P4: a first deploy\'s registry claim overlaps the diff, and a refusal still stops it before any lookup or create', async () => {

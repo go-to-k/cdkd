@@ -713,7 +713,7 @@ describe('DeployEngine and per-resource name generations (go-to-k/cdkd#5064 phas
     });
   }
 
-  it('a rollback-left Retain orphan is not taken back on an id stack: a new name, a warning naming cdkd import', async () => {
+  it('a rollback-left Retain orphan is not taken back on an id stack: a new name, and no warning', async () => {
     const orphan = tableRecord(genName('Kept', 0), 'pk', { deletionPolicy: 'Retain' });
     load(
       stateOf(
@@ -735,7 +735,8 @@ describe('DeployEngine and per-resource name generations (go-to-k/cdkd#5064 phas
     expect(events).toEqual([`create ${genName('Kept', 1)}`]);
     expect(held.has(genName('Kept', 0))).toBe(true);
     const warned = logger['warn']!.mock.calls.map((c) => String(c[0]));
-    expect(warned.some((w) => w.includes('Kept') && w.includes('adopt it with: cdkd import'))).toBe(true);
+    // Nothing collides, and the rollback that kept it listed it.
+    expect(warned.filter((w) => w.includes('Kept'))).toEqual([]);
   });
 
   describe('a legacy stack (no stack instance id) is unchanged', () => {

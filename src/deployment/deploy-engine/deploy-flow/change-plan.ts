@@ -6,7 +6,8 @@ import { getAccountInfo } from '../../intrinsic-function-resolver.js';
 import { GeneratedNameGuard, type GeneratedNameGuardInput } from '../../generated-name-guard.js';
 import { withStackScope } from '../../../provisioning/resource-name.js';
 import { nextNameGeneration } from '../../../state/name-generation.js';
-import { loadKeptInHistory } from '../../kept-in-history.js';
+import { loadKeptInHistory, type KeptInHistorySources } from '../../kept-in-history.js';
+import { DeploymentEventsReader } from '../../../state/deployment-events-store.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   checkDestructivePlan,
@@ -21,7 +22,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
-import { keptHistorySources } from './kept-history.js';
 import { noEchoPositionSources } from '../noecho.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { exportNamesChanged, outputsDependOnPendingChanges } from '../../export-change-guard.js';
@@ -287,4 +287,14 @@ function planHookAsked(hook: unknown, stackName: string): boolean {
   if (typeof hook !== 'function') return false;
   const asked = (hook as { asked?: unknown }).asked;
   return typeof asked === 'function' && (asked as (name: string) => unknown)(stackName) === true;
+}
+
+/** What `loadKeptInHistory` reads, from the engine. */
+function keptHistorySources(engine: DeployEngine): KeptInHistorySources {
+  const reader = new DeploymentEventsReader(engine.stateBackend);
+  return {
+    earlierStateResources: (s, r) => engine.stateBackend.earlierStateResources(s, r),
+    listRuns: (s, r) => reader.listRuns(s, r),
+    readRunEvents: (s, r, id) => reader.readRunEvents(s, r, id),
+  };
 }

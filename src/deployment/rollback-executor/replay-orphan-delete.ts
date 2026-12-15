@@ -149,14 +149,9 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   // go-to-k/cdkd#4438: the kept resource still holds this stack's create
   // token, so the stack's next create of it must not send it again.
   await noteRetainedResource(op.resourceType, op.logicalId);
-  // The physical id names what is left: nothing else lists it (the next
-  // deploy creates beside it silently).
-  const keptAs = record?.physicalId
-    ? safeMsg` as ${mask(String(displayPhysicalId(record.resourceType, record.physicalId)))}`
-    : '';
   logger.info(
     `  Rollback: Leaving ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
-      `(DeletionPolicy: Retain)${keptAs} — removed from state`
+      `(DeletionPolicy: Retain)${record?.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(record.resourceType, record.physicalId)))}` : ''} — removed from state`
   );
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({
