@@ -456,7 +456,7 @@ async function identityVerdict(
   'exists' | 'gone' | 'foreign' | 'identity-unverified' | 'identity-uncompared' | 'identity-unread'
 > {
   // go-to-k/cdkd#7378: the id the existence read found IS the identity.
-  if (physicalIdIsIdentity(oldType, physicalId)) return 'exists';
+  if (physicalIdIsIdentity(oldType, physicalId, s.op.previousState?.provisionedBy)) return 'exists';
   const held = recordedIdentityValue(oldType, s.op.previousState?.attributes);
   if (held.kind === 'no-attribute' || held.kind === 'not-recorded') return 'identity-unverified';
   // A masked or secret-reference value is no id (`recordedIdentityId`, the

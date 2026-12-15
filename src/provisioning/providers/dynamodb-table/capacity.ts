@@ -122,7 +122,8 @@ export function narrowOnDemandCeilings(declared: unknown): {
  * (issue #3135, table on `toCfnInteger` in `../dynamodb-warm-throughput.ts`):
  * padded, hex, exponent and decimal-point strings are rejected. `null` and
  * booleans were measured rejected on `AWS::Logs::LogGroup`'s Integer, and an
- * array or object fails the schema's `integer` type outright.
+ * array or object fails the schema's `integer` type outright. PR #8327
+ * re-measured every refused shape on `OnDemandThroughput` itself: each fails.
  *
  * NOT refused, and still dropped with the warning, because CloudFormation may
  * ACCEPT them:

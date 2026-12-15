@@ -205,6 +205,30 @@ export function securityDiffTemplates(
   };
 }
 
+export const PERMISSIONS_NO_LONGER_CANCEL =
+  'After applying --allow-change, the remaining permission changes no longer cancel out.';
+
+function classify({ oldTemplate, newTemplate, maskedChanges }: SecurityDiffTemplates) {
+  // A masked security property that changed cannot be judged, so it counts
+  // as broadening. The classifier normalizes both templates in place.
+  const unjudged = maskedChanges.filter((c) => isScrutinizedProperty(c.resourceType, c.path));
+  const diff = new SecurityChanges(structuredClone(oldTemplate), structuredClone(newTemplate));
+  return { diff, unjudged, broadening: diff.permissionsBroadened || unjudged.length > 0 };
+}
+
+/** Compare the original verdict without ever rendering pre-approved values. */
+export function permissionsCancelInPlan(
+  planned: readonly ResourceChange[],
+  records: Readonly<Record<string, ResourceState>>
+): boolean {
+  try {
+    return !classify(securityDiffTemplates(planned, records)).broadening;
+  } catch {
+    // Unknown context cannot explain a prompt. The remaining changes still require approval.
+    return false;
+  }
+}
+
 /**
  * The security diff of one stack's changes. `template` (the new template) only
  * names resources by their `aws:cdk:path` in the table; records do for a
@@ -240,15 +264,7 @@ export async function diffSecurity(args: {
     return { broadening: false, rendered: '' };
   }
   try {
-    // A masked security property that changed cannot be judged, so it counts
-    // as broadening: a gate that cannot decide must not pass. Only its
-    // location is printed, never a value.
-    const unjudged = templates.maskedChanges.filter((c) =>
-      isScrutinizedProperty(c.resourceType, c.path)
-    );
-    // The classifier normalizes both templates IN PLACE; these are our own copies.
-    const diff = new SecurityChanges(structuredClone(oldTemplate), structuredClone(newTemplate));
-    const broadening = diff.permissionsBroadened || unjudged.length > 0;
+    const { diff, unjudged, broadening } = classify(templates);
     const unjudgedNote =
       unjudged.length === 0
         ? ''

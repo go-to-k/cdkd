@@ -191,7 +191,29 @@ DESCRIPTION="$(aws iam get-role --role-name "${ROLE}" --query 'Role.Description'
 policy_document >"${LOG}"
 expect_no_log "s3:ListBucket"
 
+# The old and new grants cancel until the removal alone is pre-approved.
+CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening
+expect_rc 0 "moving an unchanged grant does not broaden permissions"
+CDKD_TEST_UPDATE=describe,move run_cdkd diff "${STACK}" --fail-on=broadening \
+  --allow-change "broadening=${STACK}/Probe"
+expect_rc 1 "diff flags the remaining grant"
+expect_log "remaining permission changes no longer cancel out"
+CDKD_TEST_UPDATE=describe,move run_cdkd deploy "${STACK}" --allow-change "broadening=${STACK}/Probe"
+expect_rc 1 "pre-approving just the removal exposes the added grant"
+expect_log "${REFUSAL}"
+expect_log "remaining permission changes no longer cancel out"
+expect_log "${STACK}/MovedProbe"
+
 echo "==> Phase 3: an added statement broadens"
+# The selector covers both role properties. Only the trust policy belongs
+# in the permission list, so the summary must still count the description.
+CDKD_TEST_UPDATE=broaden,mixed run_cdkd deploy "${STACK}" --allow-change "broadening=${STACK}/Role#*"
+expect_rc 1 "the unapproved inline policy still requires approval"
+expect_log "${REFUSAL}"
+expect_log "${STACK}/Role#AssumeRolePolicyDocument (allowed by"
+expect_no_log "${STACK}/Role#Description (allowed by"
+expect_log "0 to create, 2 to update, 0 to delete"
+
 CDKD_TEST_UPDATE=broaden run_cdkd diff "${STACK}" --fail-on=broadening
 expect_rc 1 "diff --fail-on=broadening over an added statement"
 expect_log "Stack ${STACK} broadens permissions (--fail-on=broadening):"

@@ -1,6 +1,7 @@
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { holdsSecretDerivedEntry } from '../provisioning/iam-policy-targets.js';
 import { isoTimestampAttribute } from '../provisioning/attribute-timestamp.js';
+import { sdkPhysicalIdIsMinted } from './physical-id-classes.js';
 
 /**
  * go-to-k/cdkd#6393 / #6655: per type, the recorded attribute holding the
@@ -100,12 +101,22 @@ export const PHYSICAL_ID_IS_IDENTITY_TYPES: Readonly<Record<string, string>> = {
   'AWS::ElasticLoadBalancingV2::ListenerRule': 'arn:',
 };
 
-/** Whether `physicalId` is the AWS-minted id of a type in {@link PHYSICAL_ID_IS_IDENTITY_TYPES}. */
-export function physicalIdIsIdentity(resourceType: string, physicalId: string): boolean {
+/**
+ * Whether `physicalId` is an AWS-minted id: on any route, by the prefix
+ * {@link PHYSICAL_ID_IS_IDENTITY_TYPES} lists; on a record an SDK provider
+ * created, by the type's reviewed `minted` class (go-to-k/cdkd#8320). A
+ * Cloud Control record of another type is not covered by that review.
+ */
+export function physicalIdIsIdentity(
+  resourceType: string,
+  physicalId: string,
+  provisionedBy: 'sdk' | 'cc-api' | undefined
+): boolean {
   const prefix = Object.hasOwn(PHYSICAL_ID_IS_IDENTITY_TYPES, resourceType)
     ? PHYSICAL_ID_IS_IDENTITY_TYPES[resourceType]
     : undefined;
-  return prefix !== undefined && physicalId.startsWith(prefix);
+  if (prefix !== undefined) return physicalId.startsWith(prefix);
+  return provisionedBy === 'sdk' && sdkPhysicalIdIsMinted(resourceType, physicalId);
 }
 
 /**

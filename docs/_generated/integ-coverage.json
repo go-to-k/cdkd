@@ -6868,6 +6868,7 @@
         "local-start-alb-from-state",
         "local-start-service",
         "local-start-service-watch-fast",
+        "rollback-minted-id-survivor",
         "secret-derived-immutable-names",
         "secrets-array-nested"
       ],
@@ -6943,6 +6944,9 @@
           "l1"
         ],
         "local-start-service-watch-fast": [
+          "l2"
+        ],
+        "rollback-minted-id-survivor": [
           "l2"
         ],
         "secret-derived-immutable-names": [
@@ -8119,6 +8123,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],

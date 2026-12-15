@@ -80,7 +80,7 @@ import { createReadOnlyAttributeHealerFactory } from '../../deployment/read-only
 import { readDbInstanceAvailabilityZone } from '../../provisioning/providers/rds/live-zone.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import type { ChangeAllowance } from '../../analyzer/allow-change.js';
-import type { SecurityDiff } from '../../analyzer/security-diff.js';
+import { PERMISSIONS_NO_LONGER_CANCEL, type SecurityDiff } from '../../analyzer/security-diff.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import {
   buildDiffTree,
@@ -913,9 +913,7 @@ async function runDiff(
           safeMsg`\n❌  Stack ${node.displayName} broadens permissions (--fail-on=broadening):`
         );
         if (!security.broadening) {
-          logger.error(
-            'After applying --allow-change, the remaining permission changes no longer cancel out.'
-          );
+          logger.error(PERMISSIONS_NO_LONGER_CANCEL);
         }
         logTable(remaining.rendered, (row) => logger.error(row));
       }

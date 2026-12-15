@@ -16,7 +16,8 @@ import type { Construct } from 'constructs';
  *   statement on the role's own ARN (`Fn::GetAtt`), so this phase also proves
  *   the unchanged statement compares as equal: the recorded ARN against the
  *   diff's resolved one, not against the intrinsic.
- * - `broaden`: the same, plus the policy gains an `s3:PutObject` statement.
+ * - `describe,move`: move the read grant to a second policy on the same role.
+ * - `broaden`: the same as describe, plus an `s3:PutObject` statement.
  * - `,queue` added: a named queue whose resource policy grants the account
  *   `sqs:SendMessage` on the queue's ARN (`Fn::GetAtt`).
  * - `,queue2` added after it: the queue is renamed (a replacement) and its
@@ -35,14 +36,29 @@ export class RequireApprovalBroadeningStack extends cdk.Stack {
     const broadened = modes.includes('broaden');
     const objects = 'arn:aws:s3:::cdkd-integ-4601-no-such-bucket/*';
 
+    const roleName = 'cdkd-integ-4601-broadening';
+    const mixed = modes.includes('mixed');
     const role = new iam.Role(this, 'Role', {
-      roleName: 'cdkd-integ-4601-broadening',
-      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
-      description: described ? 'cdkd integ 4601 v2' : 'cdkd integ 4601 v1',
+      roleName,
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com', mixed
+        ? { conditions: { StringEquals: { 'aws:RequestedRegion': 'us-east-1' } } }
+        : {}),
+      description: mixed ? 'mixed update' : described ? 'cdkd integ 4601 v2' : 'cdkd integ 4601 v1',
     });
 
+    const read = new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [objects] });
+    const move = modes.includes('move');
+    if (move) {
+      // A CREATE keeps Ref tokens. Use the fixed name so this grant matches
+      // the resolved principal on the existing policy exactly.
+      new iam.CfnPolicy(this, 'MovedProbe', {
+        policyName: 'moved-read',
+        roles: [roleName],
+        policyDocument: new iam.PolicyDocument({ statements: [read] }).toJSON(),
+      }).node.addDependency(role);
+    }
     const statements = [
-      new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [objects] }),
+      ...(move ? [] : [read]),
       new iam.PolicyStatement({ actions: ['iam:GetRole'], resources: [role.roleArn] }),
     ];
     if (!described) {

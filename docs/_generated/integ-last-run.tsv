@@ -159,7 +159,7 @@ destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean;
 destroy-nested-cross-region	2026-11-29T14:29:31Z	PASS	206	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-network-gaps	2026-11-29T16:06:45Z	PASS	414	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
-diff-fail-on-destructive	2026-12-14T16:27:50Z	PASS	145	verify.sh	PR 8314: SQS update, replacement, and deletion approvals verified; destroy and orphan scan clean
+diff-fail-on-destructive	2026-12-15T00:50:55Z	PASS	155	verify.sh	Issue 8319: mixed SQS update and replacement approval summary; destroy and orphan scan clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-11-29T12:56:04Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad165cc (#7851); rc=0, orph clean
@@ -345,7 +345,7 @@ kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, or
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kvs-import-source-replace	2026-12-11T13:29:22Z	PASS	85	verify.sh	rc ok, orph clean (#8054)
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-14T16:13:00Z	PASS	125	verify.sh	PR 8314, destroy 0 errors, 0 orphans
+lambda	2026-12-15T01:09:46Z	PASS	130	verify.sh	PR 8322, destroy 0 errors, 0 orphans
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-11-29T11:05:09Z	PASS	253	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -439,7 +439,7 @@ multi-stack-deps	2026-12-14T16:12:59Z	PASS	95	standard	PR 8314, destroy 0 errors
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-approval-order	2026-12-14T16:15:56Z	PASS	120	verify.sh	PR 8314, parent attribute approval verified, destroy 0 errors, 0 orphans, dedicated bucket removed
+nested-approval-order	2026-12-15T00:41:45Z	PASS	121	verify.sh	Issue 8319: nested approval and rollback regression verified; destroy clean and dedicated bucket removed
 nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-cleanup-at-root	2026-11-29T11:31:19Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -523,7 +523,7 @@ replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, 
 replacement-fanout	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 replacement-immutable-name	2026-12-14T04:52:28Z	PASS	146	verify.sh	rc ok, orph clean; #8286 replacement refusal and opt-in, sha 238f7bbbd
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
-require-approval-broadening	2026-12-14T16:24:09Z	PASS	121	verify.sh	PR 8314: IAM source column and scoped broadening approval verified; destroy and orphan scan clean
+require-approval-broadening	2026-12-15T00:50:55Z	PASS	140	verify.sh	Issue 8319: counted the role and inline policy, listed only the allowed trust change, destroy and orphan scan clean
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
 retain-orphan-redeploy	2026-11-29T11:27:30Z	PASS	208	verify.sh	rc ok, orph clean; #7208 full sweep
 retain-orphan-secret	2026-12-02T13:26:52Z	PASS	100	verify.sh	rc ok, orph clean; #7602 kept-resolve mask, 0 surviving state versions
@@ -536,7 +536,7 @@ rollback-explicit-name-rewrite	2026-11-29T18:56:20Z	PASS	201	verify.sh	PR7326 de
 rollback-failure-injection	2026-12-02T02:44:27Z	PASS	391	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-inplace-revert-order	2026-12-04T13:00:09Z	PASS	256	verify.sh	rc ok, orph clean; own state bucket
 rollback-lost-copy-settle	2026-12-05T09:53:29Z	PASS	166	verify.sh	rc ok, settle warning + 2nd rollback exit 1 asserted, orph clean
-rollback-minted-id-survivor	2026-11-30T12:24:12Z	PASS	65	verify.sh	rc ok, orph clean
+rollback-minted-id-survivor	2026-12-15T01:09:46Z	PASS	60	verify.sh	PR 8322, destroy 0 errors, 0 orphans
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
@@ -550,7 +550,7 @@ route53	2026-12-14T00:18:28Z	PASS	921	verify.sh	PR 8277 sha 25c19ba6f: rc ok, or
 route53-drift-import	2026-12-13T19:59:21Z	PASS	100	verify.sh	rc ok, orph clean
 route53resolver-rule	2026-11-29T12:45:48Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-analytics-inventory	2026-12-03T15:02:26Z	PASS	145	verify.sh	rc ok, orph clean (#7649 bucket preflight)
-s3-asset-deploy	2026-12-14T16:24:09Z	PASS	121	verify.sh	PR 8314: Code approval and masked sibling refusal verified; destroy and orphan scan clean
+s3-asset-deploy	2026-12-15T00:41:45Z	PASS	105	verify.sh	Issue 8319: Lambda asset approval and masked sibling refusal; destroy clean and dedicated bucket removed
 s3-autodelete-objects-disable	2026-11-28T19:28:43Z	PASS	118	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 s3-bucket-policy-existing	2026-11-29T14:33:06Z	PASS	125	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-cloudfront	2026-12-09T01:25:25Z	PASS	381	verify.sh	rc ok, orph clean

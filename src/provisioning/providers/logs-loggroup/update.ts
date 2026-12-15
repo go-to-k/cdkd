@@ -366,6 +366,11 @@ export async function applyUpdate(
   // the template and cdkd must not delete a live retention on its behalf.
   // cfn-verdict: logs-retention-in-days-shape-update (dated in scripts/cfn-verdicts.ts, #8006)
   //
+  // `[]` and `{}` are the exception to "CloudFormation rejects the template"
+  // (#8327): its UPDATE accepts them and removes the retention, but stores a
+  // model its own delete handler refuses, so the stack never deletes again.
+  // That is not a success to match, and they stay refused here.
+  //
   // Decided per site, as `.claude/rules/provider-replay-and-refusals.md`
   // asks of an update-path refusal. Issue [#2699] left an ACCEPTED RESIDUAL
   // here and issue [#3141] CLOSES it: the rollback executor's revert arms
