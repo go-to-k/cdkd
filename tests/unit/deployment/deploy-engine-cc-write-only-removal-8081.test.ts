@@ -19,6 +19,7 @@ import {
   keptRemovalWarning,
 } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { allowed, refused } from './cc-write-only-removal-cases.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -205,6 +206,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   });
 
   const measuredRemovals = [
+    ...refused,
     {
       type: 'AWS::ApiGateway::RestApi',
       key: 'BodyS3Location',
@@ -693,6 +695,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   );
 
   it.each([
+    ...allowed,
     {
       type: 'AWS::ECS::Service',
       key: 'ForceNewDeployment',

@@ -1,0 +1,1 @@
+- **Cloud Control updates** can now omit the request language on Service Catalog products and constraints, the product option `ReplaceProvisioningArtifacts` and an SNS subscription's `Region`. For Batch job definitions, DynamoDB global tables and KMS keys, refused removals now explain why the setting must stay explicit. ([#8310](https://github.com/go-to-k/cdkd/issues/8310))

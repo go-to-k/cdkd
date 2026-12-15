@@ -1765,6 +1765,21 @@ resources. Omitting SSM parameter `Policies` is also refused because an
 expiration can remain in effect. HTTP API `BasePath` and `FailOnWarnings`
 may be omitted while the inline `Body` stays declared.
 The Glue data quality ruleset `ClientToken` can be omitted after creation.
+A Service Catalog product or constraint can drop its request language
+(`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.
+For each product option, adding v2 during removal preserved the v1 artifact ID.
+Omitting `Region` from an SNS subscription kept the subscription with both
+a local topic and a topic in a different region.
+
+For a DynamoDB global table, removing `GlobalSecondaryIndexes` from the
+template deleted the indexes in both regions on CloudFormation. Cloud Control
+kept them. Keep the index list declared. A provisioned global table also
+requires `WriteProvisionedThroughputSettings`. To restore a KMS key's default
+rotation period, set `RotationPeriodInDays` to 365 explicitly. Omitting the
+period on Cloud Control can leave a shorter period in effect. Keep
+`BypassPolicyLockoutSafetyCheck` set to false. For a Batch job definition,
+keep `ResourceRetentionPolicy` explicit. Dropping it registered a new
+revision on CloudFormation and left the current revision active on Cloud Control.
 On an ECS service, omitting `ForceNewDeployment` leaves the running
 deployment in place. If another resource then fails and rollback restores
 the enabled trigger, ECS starts another rollout, as on CloudFormation.

@@ -170,7 +170,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(population.length - refusedUnmeasured.size - Object.keys(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS).length).toBeGreaterThanOrEqual(126);
+    expect(population.length - refusedUnmeasured.size - Object.keys(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS).length).toBeGreaterThanOrEqual(158);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {

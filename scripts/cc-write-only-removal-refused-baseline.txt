@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 567
+# Ceiling: 554
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -39,7 +39,6 @@ AWS::AuditManager::Assessment Delegations Description Name Scope
 AWS::AutoScaling::AutoScalingGroup SkipZonalShiftValidation
 AWS::BackupGateway::Hypervisor LogGroupArn Name Password Username
 AWS::Batch::ComputeEnvironment ReplaceComputeEnvironment UpdatePolicy
-AWS::Batch::JobDefinition ResourceRetentionPolicy
 AWS::Bedrock::Agent ActionGroups AutoPrepare
 AWS::Bedrock::AutomatedReasoningPolicy PolicyDefinition
 AWS::Bedrock::Flow DefinitionS3Location DefinitionString DefinitionSubstitutions
@@ -115,7 +114,6 @@ AWS::DevOpsAgent::Service ServiceDetails
 AWS::DeviceFarm::TestGridProject VpcConfig
 AWS::DocDB::DBInstance CertificateRotationRestart
 AWS::DocDBElastic::Cluster AdminUserPassword
-AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes WriteProvisionedThroughputSettings
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
 AWS::EC2::Instance AdditionalInfo BlockDeviceMappings PropagateTagsToVolumeOnCreation
@@ -178,7 +176,6 @@ AWS::IoTFleetWise::DecoderManifest DefaultForUnmappedSignals
 AWS::IoTFleetWise::Vehicle AssociationBehavior
 AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelProperties
 AWS::IoTWireless::PartnerAccount Sidewalk SidewalkUpdate
-AWS::KMS::Key BypassPolicyLockoutSafetyCheck RotationPeriodInDays
 AWS::Kendra::FeaturedResultsSet FeaturedDocuments
 AWS::Kinesis::Stream WarmThroughputMiBps
 AWS::KinesisAnalyticsV2::Application RunConfiguration
@@ -262,7 +259,6 @@ AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
 AWS::S3::Bucket MetadataConfiguration ReplicationConfiguration
 AWS::SES::EmailIdentity DkimSigningAttributes
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
-AWS::SNS::Subscription Region
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod
 AWS::SSMContacts::Contact Plan
@@ -284,13 +280,7 @@ AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards
 AWS::SecurityLake::DataLake MetaStoreManagerRoleArn
 AWS::ServerlessRepo::Application ReadmeBody
-AWS::ServiceCatalog::CloudFormationProduct AcceptLanguage ReplaceProvisioningArtifacts
-AWS::ServiceCatalog::LaunchNotificationConstraint AcceptLanguage
-AWS::ServiceCatalog::LaunchRoleConstraint AcceptLanguage
-AWS::ServiceCatalog::LaunchTemplateConstraint AcceptLanguage
-AWS::ServiceCatalog::ResourceUpdateConstraint AcceptLanguage
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
-AWS::ServiceCatalog::StackSetConstraint AcceptLanguage
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
 AWS::Synthetics::Canary DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags VisualReference VisualReferences
