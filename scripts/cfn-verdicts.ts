@@ -246,6 +246,17 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'per row, deploy the type with the property set, then UPDATE removing it (a swap row adding its new key); compare the AWS end state with a Cloud Control deploy',
   },
   {
+    id: 'cc-write-only-removal-rows-2',
+    file: 'src/provisioning/cc-write-only-removals-batch-2.ts',
+    subject:
+      '`CC_WRITE_ONLY_REMOVALS` batch 2: a write-only top-level property removed on a Cloud Control update, refused or allowed as CloudFormation measured',
+    kind: 'plan-time',
+    measuredOn: '2026-12-15',
+    evidence: '#8310',
+    remeasure:
+      'per row, deploy the type with the property set, then UPDATE removing it (a swap row adding its new key); compare the AWS end state with a Cloud Control deploy',
+  },
+  {
     id: 'property-shape',
     file: 'src/provisioning/property-shape.ts',
     subject: 'a list where the schema admits only an object, or the reverse',

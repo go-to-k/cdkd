@@ -160,6 +160,21 @@ state_physical_id() { # usage: state_physical_id <logicalId>
   printf '%s' "${state}" | jq -r --arg l "$1" '.resources[$l].physicalId // empty'
 }
 
+# Ensure the update tests removal on the Cloud Control route.
+check_product_options() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e --arg phase "$1" '
+    .resources.Product |
+    .provisionedBy == "cc-api" and
+    (.properties | if $phase == "create" then
+      .AcceptLanguage == "jp" and .ReplaceProvisioningArtifacts == true
+    else
+      (has("AcceptLanguage") or has("ReplaceProvisioningArtifacts")) | not
+    end)' >/dev/null || {
+      echo "FAIL: unexpected Product route or request options after $1" >&2
+      exit 1
+    }
+}
+
 # The provisioning artifact id named `<name>` (empty when absent).
 artifact_id() { # usage: artifact_id <productId> <name>
   aws servicecatalog list-provisioning-artifacts --product-id "$1" --region "${REGION}" \
@@ -202,6 +217,7 @@ echo "==> Phase 1: deploy (product with version v1 from a ProductStack)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
+check_product_options create
 PRODUCT_ID="$(state_physical_id Product)"
 PORTFOLIO_ID="$(state_physical_id Portfolio)"
 if [ -z "${PRODUCT_ID}" ] || [ -z "${PORTFOLIO_ID}" ]; then
@@ -234,6 +250,7 @@ echo "==> Phase 2: redeploy adding version v2 (CDKD_TEST_UPDATE=true)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
+check_product_options update
 UPDATED_ID="$(state_physical_id Product)"
 if [ "${UPDATED_ID}" != "${PRODUCT_ID}" ]; then
   echo "FAIL: the product's recorded id changed (${PRODUCT_ID} -> ${UPDATED_ID}) — replaced, not updated in place" >&2

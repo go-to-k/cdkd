@@ -61,7 +61,13 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
       owner: 'cdkd-integ',
       productVersions: versions,
     });
-    (product.node.defaultChild as cdk.CfnResource).overrideLogicalId('Product');
+    const cfnProduct = product.node.defaultChild as cdk.CfnResource;
+    cfnProduct.overrideLogicalId('Product');
+    // #8310: omit both request options when adding the second version.
+    if (!update) {
+      cfnProduct.addPropertyOverride('AcceptLanguage', 'jp');
+      cfnProduct.addPropertyOverride('ReplaceProvisioningArtifacts', true);
+    }
 
     portfolio.addProduct(product);
 

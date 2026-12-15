@@ -57,6 +57,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import { BATCH_2 } from './cc-write-only-removals-batch-2.js';
 import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
   ccReadbackOmittedRemovalText,
@@ -174,6 +175,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
+  ...BATCH_2,
   [
     'AWS::ECS::Cluster',
     {
