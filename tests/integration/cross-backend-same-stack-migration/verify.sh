@@ -528,8 +528,7 @@ assert_gone "the registry marker ${MARKER_P} still exists after the destroy" \
 # retained.json. This build's redeploy under the SAME prefix is a new stack
 # lifetime (go-to-k/cdkd#5064): it does NOT take the kept log group back but
 # creates a new one under its lifetime's name, leaving the kept one untouched,
-# and -- with no retained.json to read -- says so from the prefix's own earlier
-# record / event history (go-to-k/cdkd#5760). This build's destroy then records
+# without a warning about it. This build's destroy then records
 # the NEW log group in retained.json.
 DEPLOYED_R=1
 run_logged "(c)1 the previous release deploys ${RETAIN} under ${PREFIX_R}" "${OLD_BIN}" deploy "${RETAIN}" \
@@ -562,19 +561,13 @@ esac
 LG_KEPT="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_R}" --region "${REGION}" \
   --query "length(logGroups[?logGroupName=='${LOG_GROUP_R}'])" --output text)"
 [ "${LG_KEPT}" = "1" ] || { echo "FAIL: the kept log group ${LOG_GROUP_R} is gone after the redeploy (count '${LG_KEPT}')" >&2; exit 1; }
-# go-to-k/cdkd#5760: the warning, with the count the history names. The
-# second needle is a sentinel on the same line: present while the count is
-# not means the wording drifted, not that nothing was said.
-if ! grep -qF "kept 1 resource(s) here (DeletionPolicy: Retain)" "${RUN_LOG}"; then
-  if grep -qF "An earlier deployment of" "${RUN_LOG}"; then
-    echo "FAIL: the kept-resource warning's wording drifted (sentinel present, count needle absent; output above)" >&2
-  else
-    echo "FAIL: the redeploy did not say the previous release kept ${LOG_GROUP_R} (go-to-k/cdkd#5760)" >&2
-  fi
+# The kept log group is not announced: its new name is free, and the destroy
+# that kept it listed it.
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${RUN_LOG}"; then
+  echo "FAIL: the redeploy warned about the kept log group ${LOG_GROUP_R}; it creates beside it silently" >&2
   exit 1
 fi
-grep -qF "adopt it with: cdkd import" "${RUN_LOG}" || { echo "FAIL: the kept-resource warning does not name cdkd import" >&2; exit 1; }
-echo "    OK: (c)3 a new lifetime: ${LOG_GROUP_R2} created, ${LOG_GROUP_R} kept and named in the warning"
+echo "    OK: (c)3 a new lifetime: ${LOG_GROUP_R2} created, ${LOG_GROUP_R} kept, no warning"
 run_logged "(c)4 this build destroys ${RETAIN}: retained.json lists the log group" "${LOCAL_DIST}" destroy "${RETAIN}" \
   --region "${REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX_R}" --force
 [ "${CMD_RC}" -eq 0 ] || { echo "FAIL: this build's destroy of ${RETAIN} failed (output above)" >&2; exit 1; }
@@ -600,4 +593,4 @@ sweep_prefix "${PREFIX_B}" "${STATE_KEY_B}" "${JOURNAL_KEY_B}"
 sweep_prefix "${PREFIX_R}" "${STATE_KEY_R}" "${JOURNAL_KEY_R}"
 rescan
 rm -rf "${OLD_TMPDIR}"
-echo "[verify] PASS — stacks the previous release (${OLD_CDKD_VERSION}) deployed redeploy and destroy under this build; a pre-fix pair's destroy and rollback under the second prefix are refused and keep the first deployment's queue; a log group the previous release kept is left alone by this build's redeploy, which creates its own and says so (#5064, #5760)"
+echo "[verify] PASS — stacks the previous release (${OLD_CDKD_VERSION}) deployed redeploy and destroy under this build; a pre-fix pair's destroy and rollback under the second prefix are refused and keep the first deployment's queue; a log group the previous release kept is left alone by this build's redeploy, which creates its own without a warning (#5064)"

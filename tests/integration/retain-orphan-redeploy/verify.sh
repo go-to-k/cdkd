@@ -479,8 +479,8 @@ SQUAT_ROLE_NAME=""
 # record. #2934 re-adopted that orphan automatically; on a stack with a stack
 # instance id (go-to-k/cdkd#5064, CloudFormation parity) the rollback retires
 # the orphan's name generation instead, and the redeploy creates a NEW role
-# under the next generation's name, leaves the orphan alone, and warns once
-# naming `cdkd import`. The fixture then deletes the orphan itself.
+# under the next generation's name and leaves the orphan alone without a
+# warning. The fixture then deletes the orphan itself.
 # ---------------------------------------------------------------------------
 
 echo ""
@@ -509,7 +509,7 @@ let raw = ""; process.stdin.on("data", (c) => (raw += c)).on("end", () => {
 EOF
 if [ -z "${ADOPT_ORPHAN_NAME}" ]; then
   echo "FAIL: the rollback wrote no orphan record to ${ADOPT_STATE_KEY}."
-  echo "      Without it the redeploy has nothing to warn about, so a missing"
+  echo "      Without it the redeploy has no orphan to step around, so a missing"
   echo "      record means the feature is not wired."
   printf '%s\n' "${ADOPT_STATE}" | head -40
   tail -40 "${ADOPT_LOG}"
@@ -556,7 +556,7 @@ let raw = ""; process.stdin.on("data", (c) => (raw += c)).on("end", () => {
 });')"
 if [ "${ORPHAN_COUNT}" != "1" ]; then
   echo "FAIL: expected exactly 1 orphan record in ${ADOPT_STATE_KEY}, got ${ORPHAN_COUNT}."
-  echo "      Without the record the redeploy below has nothing to warn about"
+  echo "      Without the record the redeploy below has no orphan to step around"
   echo "      — so a 0 here means the feature is not wired."
   printf '%s\n' "${ADOPT_STATE}" | head -40
   exit 1
@@ -615,17 +615,10 @@ CDKD_TEST_ADOPT=fixed node "${LOCAL_DIST}" deploy "${ADOPT_STACK}" \
   tail -40 "${ADOPT_LOG}"
   exit 1
 }
-# The warning: the sentinel is its `cdkd import` remedy clause, the markers
-# are the "does not take it back" statement and the orphan's name, all on the
-# warning's one line.
-if ! grep -qF "adopt it with: cdkd import" "${ADOPT_LOG}"; then
-  echo "FAIL: the redeploy did not warn that the rollback's orphan is not taken back (no 'cdkd import' remedy line)"
-  tail -40 "${ADOPT_LOG}"
-  exit 1
-fi
-if ! grep -F "adopt it with: cdkd import" "${ADOPT_LOG}" | grep -F "This deploy does not take it back" | grep -qF "${ADOPT_ORPHAN_NAME}"; then
-  echo "FAIL: a 'cdkd import' remedy line is present but is not the orphan warning naming ${ADOPT_ORPHAN_NAME} (wording drifted?):"
-  grep -F "adopt it with: cdkd import" "${ADOPT_LOG}" | sed 's/^/  /'
+# Its new name is free, so the redeploy says nothing about the orphan.
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${ADOPT_LOG}"; then
+  echo "FAIL: the redeploy warned about the rollback's orphan; it creates beside it silently"
+  grep -F -e "adopt it with: cdkd import" -e "This deploy does not take" "${ADOPT_LOG}" | sed 's/^/  /'
   exit 1
 fi
 if grep -q "Adopting ${ADOPT_LOGICAL_ID}" "${ADOPT_LOG}"; then
@@ -633,7 +626,7 @@ if grep -q "Adopting ${ADOPT_LOGICAL_ID}" "${ADOPT_LOG}"; then
   tail -40 "${ADOPT_LOG}"
   exit 1
 fi
-echo "    OK: redeploy succeeded, warned about the orphan, adopted nothing"
+echo "    OK: redeploy succeeded, said nothing about the orphan, adopted nothing"
 
 echo "==> Phase 10: a new role under the generation-1 name; the orphan is untouched"
 ADOPT_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${ADOPT_STATE_KEY}" -)"
@@ -685,10 +678,9 @@ echo "    OK: adoption-arm state file is gone"
 # redeploy is a FIRST deploy of a new lifetime: a new id, so new generated
 # names. Before #5064 it asked for the kept topic's name and took the topic
 # back (#4705's retained license). Now it must create a NEW topic and role
-# beside the kept ones, leave those untouched, and say once that an earlier
-# deployment kept a resource, naming `cdkd import`.
+# beside the kept ones and leave those untouched, without a warning.
 echo "==> Phase 11b: redeploy the destroyed adoption stack (a new lifetime)"
-# The kept list the warning counts, read rather than assumed: exactly the
+# The kept list the destroy recorded, read rather than assumed: exactly the
 # kept role and topic, by physical id.
 ADOPT_RETAINED="$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${ADOPT_STACK}/${REGION}/retained.json" -)" || {
   echo "FAIL: phase 11's destroy wrote no retained.json for ${ADOPT_STACK}"
@@ -712,17 +704,11 @@ CDKD_TEST_ADOPT=fixed node "${LOCAL_DIST}" deploy "${ADOPT_STACK}" \
   tail -40 "${ADOPT_LOG}"
   exit 1
 }
-# Sentinel + marker on the same warning: the marker carries the count, the
-# sentinel is the independent `cdkd import` remedy clause.
-if ! grep -qF "adopt it with: cdkd import" "${ADOPT_LOG}"; then
-  echo "FAIL: the first deploy of a new lifetime did not warn about the kept topic (no 'cdkd import' remedy line)"
-  tail -40 "${ADOPT_LOG}"
-  exit 1
-fi
-WARN_LINES="$(grep -F "adopt it with: cdkd import" "${ADOPT_LOG}")"
-if ! grep -qF "kept ${KEPT_COUNT} resource(s) here" <<<"${WARN_LINES}"; then
-  echo "FAIL: the kept-resources warning is present but does not say exactly ${KEPT_COUNT} resource(s) were kept (wording drifted?):"
-  grep -F "adopt it with: cdkd import" "${ADOPT_LOG}" | sed 's/^/  /'
+# The kept role and topic are not announced: their new names are free, and
+# the destroy that kept them listed them.
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${ADOPT_LOG}"; then
+  echo "FAIL: the first deploy of a new lifetime warned about what the destroy kept; it creates beside it silently"
+  grep -F -e "adopt it with: cdkd import" -e "This deploy does not take" "${ADOPT_LOG}" | sed 's/^/  /'
   exit 1
 fi
 if grep -q "Adopting ${ADOPT_LOGICAL_ID}" "${ADOPT_LOG}"; then
@@ -762,7 +748,7 @@ if [ "$(aws iam get-role --role-name "${ADOPT_ROLE_NAME}" --query 'Role.CreateDa
   exit 1
 fi
 aws iam get-role --role-name "${ADOPT_ROLE_NAME_2}" >/dev/null
-echo "    OK: new role and topic beside the untouched kept ${ADOPT_ROLE_NAME} / ${KEPT_TOPIC_ARN}, with the kept-resource warning"
+echo "    OK: new role and topic beside the untouched kept ${ADOPT_ROLE_NAME} / ${KEPT_TOPIC_ARN}, without a kept-resource warning"
 
 echo "==> Phase 11c: destroy the second lifetime (roles and topics are RETAIN; the cleanup deletes all four)"
 node "${LOCAL_DIST}" destroy "${ADOPT_STACK}" \

@@ -504,4 +504,31 @@ describe('cdkd destroy masks a secret-derived name on journaled-orphan deletes a
     expect(skipped[0]!.reason!.includes(NAME)).toBe(false);
     expect(skipped[0]!.physicalId).toBe(URL);
   });
+
+  it.each([
+    ['a secret-named parameter, shorter than the sink masker scans for', REF, false],
+    ['negative control, an ordinary name', 'ab', true],
+  ])("masks a retained resource's physical id on its line: %s", async (_l, name, shown) => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
+    info.mockClear();
+    await runDestroyForStack(
+      'TestStack',
+      stateOf({
+        Param: {
+          physicalId: 'ab',
+          resourceType: 'AWS::SSM::Parameter',
+          properties: { Name: name },
+          attributes: {},
+          dependencies: [],
+          deletionPolicy: 'Retain',
+        },
+      }),
+      ctx()
+    );
+    const line = info.mock.calls.map((c) => String(c[0])).find((l) => l.includes('Param (AWS::SSM::Parameter) retained'));
+    // Premise: the line was printed.
+    expect(line).toBeDefined();
+    expect(line!.includes('retained as ab ')).toBe(shown);
+  });
 });

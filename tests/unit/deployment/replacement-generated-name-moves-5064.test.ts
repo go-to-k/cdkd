@@ -190,32 +190,15 @@ describe('planOrphanAdoption on a stack with an instance id', () => {
     };
   };
 
-  it('takes nothing back, reads nothing from AWS, keeps the record and warns naming cdkd import', async () => {
+  it('takes nothing back, reads nothing from AWS, and keeps the record without a warning', async () => {
+    // Its create asks for a new name, so nothing collides; the rollback that
+    // kept it listed it.
     const { provider, result } = plan(true);
     const outcome = await result;
     expect(outcome.adopted).toEqual({});
     expect(outcome.remaining).toEqual([record]);
-    expect(outcome.warnings).toHaveLength(1);
-    expect(outcome.warnings[0]).toMatch(/does not take it back.*adopt it with: cdkd import$/);
+    expect(outcome.warnings).toEqual([]);
     expect(provider.import).not.toHaveBeenCalled();
-  });
-
-  it("under --aws-emulator the import remedy carries the run's flag (go-to-k/cdkd#6245)", async () => {
-    const { buildProgram } = await import('../../../src/cli/program.js');
-    const { setPasteableRunFlags, setPasteableVerbFlags } = await import(
-      '../../../src/utils/pasteable-run-context.js'
-    );
-    buildProgram();
-    setPasteableRunFlags({ awsEmulator: 'https://127.0.0.1:9493' });
-    try {
-      const outcome = await plan(true).result;
-      expect(outcome.warnings[0]).toMatch(
-        /adopt it with: cdkd import --aws-emulator=https:\/\/127\.0\.0\.1:9493$/
-      );
-    } finally {
-      setPasteableRunFlags({});
-      setPasteableVerbFlags(undefined);
-    }
   });
 
   it('drops the record once its logical id is managed again, silently', async () => {
@@ -224,7 +207,7 @@ describe('planOrphanAdoption on a stack with an instance id', () => {
     expect(outcome.warnings).toEqual([]);
   });
 
-  it('warns only for a record the template declares again with the same type', async () => {
+  it('keeps the record, silently, whether or not the template declares it again', async () => {
     const run = async (resources: Record<string, unknown>) => {
       const outcome = await planOrphanAdoption({
         records: [record],

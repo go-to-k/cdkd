@@ -645,6 +645,51 @@ describe('DeployEngine — a resource named from a secret (go-to-k/cdkd#3869)', 
     expect(providerLine).not.toContain(ROLE_ID);
   });
 
+  it.each([
+    ['a secret-named role, shorter than the sink masker scans for', REF, false],
+    ['negative control, an ordinary name', 'ab', true],
+  ])("a template removal's Retaining line masks the kept physical id: %s", async (_label, name, shown) => {
+    stateBackend.getState!.mockResolvedValue({
+      state: {
+        version: 8,
+        stackName,
+        region: 'us-east-1',
+        resources: {
+          Kept: {
+            physicalId: 'ab',
+            resourceType: 'AWS::IAM::Role',
+            properties: { RoleName: name },
+            deletionPolicy: 'Retain',
+          },
+        },
+        outputs: {},
+        lastModified: 1,
+      },
+      etag: 'etag-old',
+    });
+    diffCalculator.calculateDiff!.mockResolvedValue(
+      new Map<string, ResourceChange>([
+        [
+          'Kept',
+          {
+            logicalId: 'Kept',
+            changeType: 'DELETE',
+            resourceType: 'AWS::IAM::Role',
+            currentProperties: { RoleName: name },
+          },
+        ],
+      ])
+    );
+
+    await makeEngine().deploy(stackName, { Resources: {} });
+
+    const line = logLines.find((l) => l.includes('Retaining Kept (AWS::IAM::Role)'));
+    // Premise: the line was printed, and nothing was deleted.
+    expect(line).toBeDefined();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(line!.includes(' as ab ')).toBe(shown);
+  });
+
   it('the masked-input fingerprint pass and the outputs pass record reads into a print-only bag', async () => {
     // Both passes print `resolved to` lines, and both bags DECIDE from their
     // log-only needles (keep-as-written, export-name refusal), so the reads

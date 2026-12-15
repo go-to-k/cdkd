@@ -4,6 +4,7 @@
  */
 import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { readsNoEchoDeleteValues } from '../../../deployment/noecho-delete-reresolution.js';
 import { formatResourceLine } from '../../../utils/resource-line.js';
 import {
@@ -52,6 +53,7 @@ import {
   withStackRecords,
 } from '../../../deployment/stack-records-scope.js';
 import { createUnionSecretMasker } from '../../../deployment/secret-redaction.js';
+import { boundPrintingBags } from '../../../deployment/resource-secrets-scope.js';
 import { convertDeleteBag } from '../../../deployment/scalar-coerce.js';
 import type { DestroyPrintingBags } from './under-lock-steps.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
@@ -167,14 +169,22 @@ export async function deleteStackResource(
   // is a no-op on legacy state — preserves the pre-PR "delete every
   // resource in state" behavior for users who haven't redeployed yet.
   if (shouldRetainResource(resource.deletionPolicy)) {
+    // The physical id names what is left in AWS: nothing else lists it
+    // (the next deploy creates beside it silently). Masked on its own by every
+    // bound printing bag (the sink's set): the sink skips a short needle, and a
+    // name derived from a secret can be one.
+    const keptAs =
+      typeof resource.physicalId === 'string' && resource.physicalId !== ''
+        ? safeMsg` as ${createUnionSecretMasker(boundPrintingBags())(String(displayPhysicalId(resource.resourceType, resource.physicalId)))}`
+        : '';
     logger.info(
-      `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`
+      `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained${keptAs} — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`
     );
     result.retainedCount++;
     // go-to-k/cdkd#4705: a kept resource a later create of this stack
     // takes back by its generated name is recorded for that create;
-    // go-to-k/cdkd#5064: every kept generated-name resource is, so the
-    // next lifetime's first deploy can name `cdkd import` for it.
+    // go-to-k/cdkd#5064: every kept generated-name resource is, for the
+    // generated-name guard.
     if (keptForRetainedRecord(resource)) {
       retainedForReadoption.push({
         logicalId,

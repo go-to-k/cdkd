@@ -283,8 +283,8 @@ Four of these fields change what a command does:
   nothing.
 - `orphans` lists resources a rollback kept because their `Retain` policy told
   it to. On a stack without a `stackInstanceId`, a later deploy adopts them
-  again; on a stack with one, a later deploy only warns about them and creates
-  new resources under new names, and `cdkd import` adopts one.
+  again; on a stack with one, a later deploy creates new resources under new
+  names beside them, and `cdkd import` adopts one.
 - `supersededResources` lists the old copy of every create-first replacement
   from its replacement until the deploy's cleanup pass deletes it. A deploy
   that fails first never sends that delete, and its rollback adopts the old

@@ -340,17 +340,10 @@ CDKD_TEST_SECRET_ORPHAN=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   tail -40 "${LOG}"
   exit 1
 }
-# The warning: the sentinel is its `cdkd import` remedy clause, the markers are
-# the "does not take it back" statement and the orphan's name, all on the
-# warning's one line.
-if ! grep -qF "adopt it with: cdkd import" "${LOG}"; then
-  echo "FAIL: the redeploy did not warn that the rollback's orphan is not taken back (no 'cdkd import' remedy line)"
-  tail -40 "${LOG}"
-  exit 1
-fi
-if ! grep -F "adopt it with: cdkd import" "${LOG}" | grep -F "This deploy does not take it back" | grep -qF "${PARAM_NAME}"; then
-  echo "FAIL: a 'cdkd import' remedy line is present but is not the orphan warning naming ${PARAM_NAME} (wording drifted?):"
-  grep -F "adopt it with: cdkd import" "${LOG}" | sed 's/^/  /'
+# Its new name is free, so the redeploy says nothing about the orphan.
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${LOG}"; then
+  echo "FAIL: the redeploy warned about the rollback's orphan; it creates beside it silently"
+  grep -F -e "adopt it with: cdkd import" -e "This deploy does not take" "${LOG}" | sed 's/^/  /'
   exit 1
 fi
 if grep -q "Adopting " "${LOG}"; then
@@ -376,7 +369,7 @@ if [ "$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}" \
   echo "FAIL: the redeploy wrote to the orphan ${PARAM_NAME} — it must leave it alone"
   exit 1
 fi
-echo "    OK: ${PARAM_NAME_2} created beside the untouched orphan ${PARAM_NAME}, with the warning"
+echo "    OK: ${PARAM_NAME_2} created beside the untouched orphan ${PARAM_NAME}, without a warning"
 
 echo "==> Phase 6: the REDEPLOY's writes must not leak either"
 # The redeploy re-persists the carried orphan record and writes the new

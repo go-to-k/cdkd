@@ -52,7 +52,7 @@
 #   F3 OrphanQ (Retain) is created beside a failing sibling: the rollback
 #      leaves it in AWS and retires its generation.
 #   F4 OrphanQ re-deployed: a NEW queue at generation 1, the orphan left alone,
-#      the warning naming `cdkd import`.
+#      with no warning about the orphan.
 #   G  destroy and a fresh deploy (a new lifetime): every name differs.
 #   H  teardown; what Retain kept is deleted directly; state versions swept.
 #
@@ -761,6 +761,8 @@ deploy_local fail "F3 failing deploy (automatic rollback)"
 ORPHAN_GEN0_URL="$(queue_url "${ORPHAN_GEN0_NAME}")"
 KEPT_QUEUE_URLS+=("${ORPHAN_GEN0_URL}")
 pass "F3: the Retain queue the rollback left is in AWS"
+# The rollback's line is the one place that names what it left in AWS.
+assert_log_has "F3" "Leaving OrphanQ (AWS::SQS::Queue) in AWS (DeletionPolicy: Retain) as ${ORPHAN_GEN0_URL}" "Rollback: Leaving OrphanQ"
 fetch_state "F3"
 assert_eq "F3: the record has no OrphanQ" "$(state_field '.resources | has("OrphanQ")')" "false"
 assert_eq "F3: OrphanQ retired at generation 0" "$(state_field '.retiredNameGenerations.OrphanQ // ""')" "0"
@@ -772,8 +774,11 @@ export GNL_FAIL=0
 deploy_local ok "F4 redeploy"
 fetch_state "F4"
 KEPT_QUEUE_URLS+=("$(physical OrphanQ)")
-assert_log_has "F4" "This deploy does not take it back" "adopt it with: cdkd import"
-assert_log_has "F4" "adopt it with: cdkd import" "This deploy does not take it back"
+# Its new name is free, so the deploy says nothing about the orphan.
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${DEPLOY_LOG}"; then
+  fail "F4: the redeploy warned about the rollback's orphan; it creates beside it silently"
+fi
+pass "F4: no warning about the orphan"
 assert_named "F4" OrphanQ 1 queue
 assert_ne "F4: OrphanQ is a new queue" "$(physical OrphanQ)" "${ORPHAN_GEN0_URL}"
 assert_eq "F4: the orphan is untouched" \

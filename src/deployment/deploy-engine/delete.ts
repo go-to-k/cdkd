@@ -1,5 +1,6 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
+import { boundPrintingBags } from '../resource-secrets-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
 import { prepareFinalSnapshotForDelete, type ReplacementDeps } from './replacement.js';
@@ -106,8 +107,15 @@ export async function provisionDelete(
   const deletionPolicy =
     currentResource.deletionPolicy ?? template?.Resources?.[logicalId]?.DeletionPolicy;
   if (shouldRetainResource(deletionPolicy)) {
+    // The physical id names what is left in AWS: nothing else lists it.
+    // Masked on its own by every bound printing bag (the sink's set): the sink
+    // skips a short needle, and a name derived from a secret can be one.
+    const keptAs =
+      typeof currentResource.physicalId === 'string' && currentResource.physicalId !== ''
+        ? safeMsg` as ${createUnionSecretMasker(boundPrintingBags())(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)))}`
+        : '';
     deps.logger.info(
-      safeMsg`Retaining ${logicalId} (${resourceType}) - DeletionPolicy: ${deletionPolicy}`
+      safeMsg`Retaining ${logicalId} (${resourceType})${keptAs} - DeletionPolicy: ${deletionPolicy}`
     );
     delete stateResources[logicalId];
     // go-to-k/cdkd#4438: the kept resource still holds this stack's create
@@ -116,8 +124,8 @@ export async function provisionDelete(
     // go-to-k/cdkd#4705: and a later deploy that adds it back takes it back
     // by its generated name rather than refusing that name. go-to-k/cdkd#5064:
     // on a stack with an instance id, every kept generated-name resource is
-    // recorded, as a destroy records it, so a later lifetime's first deploy
-    // names `cdkd import` for it. A legacy stack keeps the #4705 list: a
+    // recorded, as a destroy records it, for the generated-name guard. A
+    // legacy stack keeps the #4705 list: a
     // record it never wrote would end the guard's history fallback.
     const recorded =
       getCurrentStackInstanceId() !== undefined

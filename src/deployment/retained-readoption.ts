@@ -34,12 +34,12 @@ function keptUnderGeneratedName(resource: ResourceState): resource is ResourceSt
 
 /**
  * go-to-k/cdkd#5064: whether a destroy records a kept resource in
- * `retained.json`. The next deploy starts a new lifetime whose names differ,
- * creates beside every kept generated-name resource and names `cdkd import`
- * for it. An entry licenses its holder by type and physical id alone (the
- * generated-name guard reads no route), so a name-adopting type is recorded
- * only when {@link keptForReadoption} would take it back; a type no create
- * adopts by name can license nothing and only feeds that warning.
+ * `retained.json`. The next deploy starts a new lifetime whose names differ
+ * and creates beside every kept generated-name resource. An entry licenses
+ * its holder by type and physical id alone (the generated-name guard reads no
+ * route), so a name-adopting type is recorded only when
+ * {@link keptForReadoption} would take it back; a type no create adopts by
+ * name is listed as kept and licenses nothing.
  */
 export function keptForRetainedRecord(resource: ResourceState): resource is ResourceState & {
   physicalId: string;
@@ -117,7 +117,7 @@ export async function recordRetainedForReadoption(
     logger.warn(
       safeMsg`Could not record the ${String(kept.length)} kept resource(s) of ${displayStackName(stackName)} ` +
         safeMsg`(${describeAwsFailure(error).summary}). A later deploy may refuse to create one over ` +
-        safeMsg`its kept copy, or not name them; adopt a kept one with ${proseQuoted(cdkdRemedy('cdkd import'))}.`
+        safeMsg`its kept copy; adopt a kept one with ${proseQuoted(cdkdRemedy('cdkd import'))}.`
     );
   }
 }

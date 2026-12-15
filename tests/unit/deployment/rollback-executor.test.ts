@@ -687,9 +687,32 @@ describe('replayRollback', () => {
       { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'phys-B' },
     ];
     const state = { B: res({ physicalId: 'phys-B', deletionPolicy: 'Retain' as const }) };
+    const info = vi.fn();
+    ctx.logger = { ...ctx.logger, info };
     await replayRollback(ops, state, 'S', ctx);
     expect(del).not.toHaveBeenCalled();
     expect(state.B).toBeUndefined();
+    // The line names what is left in AWS: nothing else lists it.
+    expect(info.mock.calls.map((c) => String(c[0]))).toContain(
+      '  Rollback: Leaving B (AWS::S3::Bucket) in AWS (DeletionPolicy: Retain) as phys-B — removed from state'
+    );
+  });
+
+  it("masks a physical id's secret segment on the kept line (an AppSync API key)", async () => {
+    const { ctx } = makeCtx({ delete: vi.fn() });
+    const id = 'api123|da2-abcdefghijklmnop';
+    const ops: CompletedOperation[] = [
+      { logicalId: 'K', changeType: 'CREATE', resourceType: 'AWS::AppSync::ApiKey', physicalId: id },
+    ];
+    const state = {
+      K: res({ physicalId: id, resourceType: 'AWS::AppSync::ApiKey', deletionPolicy: 'Retain' as const }),
+    };
+    const info = vi.fn();
+    ctx.logger = { ...ctx.logger, info };
+    await replayRollback(ops, state, 'S', ctx);
+    const line = info.mock.calls.map((c) => String(c[0])).find((l) => l.includes('Rollback: Leaving K'));
+    expect(line).toContain('as api123|****mnop');
+    expect(line).not.toContain('da2-abcdefghijklmnop');
   });
 
   it('--orphan on a CREATE leaves the resource, drops it from state', async () => {

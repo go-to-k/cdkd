@@ -523,9 +523,6 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
     });
     await expect(viaHistory.engine.deploy(STACK, template)).rejects.toThrow(/Q2/);
     expect(viaHistory.provider.create.mock.calls.map((c) => c[0])).not.toContain('Q2');
-    // Read once, for the first deploy's warning only (#5760): it licenses
-    // nothing, so the holder is still refused above.
-    expect(viaHistory.stateBackend.earlierStateResources).toHaveBeenCalledTimes(1);
   });
 
   it('a lookup that FAILS refuses every create it was asked about: nothing is created (fail closed)', async () => {
@@ -743,6 +740,9 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
       expect(stateBackend.saveRetainedResources).toHaveBeenCalledTimes(1);
       const written = (stateBackend.saveRetainedResources.mock.calls[0] as unknown as [string, string, Array<{ logicalId: string }>])[2];
       expect(written.map((e) => e.logicalId).sort()).toEqual(['K1', 'K2']);
+      // Each kept resource's line names what is left in AWS.
+      const infos = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+      expect(infos).toContain(`Retaining K1 (${QUEUE}) as ${urlOf('App-K1')} - DeletionPolicy: Retain`);
     });
 
     it('P4: a first deploy\'s registry claim overlaps the diff, and a refusal still stops it before any lookup or create', async () => {
@@ -846,18 +846,15 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
       await engine.deploy(STACK, templateOf(levels));
       // One lookup; the ledger read once; two ledger writes (the intent, and
       // the success cleanup run beside the post-save writes); no evidence
-      // read (nothing held), no re-read. retained.json is read ONCE, beside
-      // the diff: a first deploy says what an earlier lifetime kept
-      // (go-to-k/cdkd#5064), and the guard would share that read. Absent, the
-      // warning reads the prefix's history once instead (#5760): the earlier
-      // versions, and the event index (no runs here, so no run read).
+      // read (nothing held), no re-read: neither retained.json nor the
+      // prefix's history is read when no name is held.
       expect(provider.lookupNames).toHaveBeenCalledTimes(1);
       expect(stateBackend.loadCreateTokenLedger).toHaveBeenCalledTimes(1);
       expect(stateBackend.saveCreateTokenLedger).toHaveBeenCalledTimes(2);
-      expect(stateBackend.loadRetainedRecord).toHaveBeenCalledTimes(1);
+      expect(stateBackend.loadRetainedRecord).not.toHaveBeenCalled();
       expect(stateBackend.saveRetainedResources).not.toHaveBeenCalled();
-      expect(stateBackend.earlierStateResources).toHaveBeenCalledTimes(1);
-      expect(stateBackend.getRawObject).toHaveBeenCalledTimes(1);
+      expect(stateBackend.earlierStateResources).not.toHaveBeenCalled();
+      expect(stateBackend.getRawObject).not.toHaveBeenCalled();
     });
   });
 
@@ -928,135 +925,23 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
       expect(legacyScopes[0]).toBe('Q1:undefined');
     });
 
-    it('a recreated stack does not take back what its earlier lifetime kept, and says so once', async () => {
-      // The earlier lifetime (legacy names) kept Q1; AWS still holds it.
+    it('a recreated stack does not take back what its earlier lifetime kept, and says nothing about it', async () => {
+      // The earlier lifetime (legacy names) kept Q1; AWS still holds it. Its
+      // new name is free, and the destroy that kept it listed it.
       const kept = { logicalId: 'Q1', resourceType: QUEUE, physicalId: urlOf('App-Q1') };
-      const { engine, provider } = buildEngine({
+      const { engine, provider, stateBackend } = buildEngine({
         retained: [kept],
         holders: { 'App-Q1': urlOf('App-Q1') },
       });
       deriving(provider);
       const before = warned().length;
       await engine.deploy(STACK, template);
-      // Its new name is free: a new queue is created, the kept one untouched.
       expect(provider.create.mock.calls.map((c) => c[0])).toEqual(['Q1', 'Q2', 'Q3']);
       expect(events.some((e) => e.includes('App-Q1,') || e.endsWith('App-Q1'))).toBe(false);
-      const notes = warned()
-        .slice(before)
-        .filter((w) => w.includes('kept 1 resource(s)'));
-      expect(notes).toHaveLength(1);
-      expect(notes[0]).toContain("adopt it with: cdkd import");
-    });
-
-    it("under --aws-emulator the kept-resource import remedy carries the run's flag (go-to-k/cdkd#6245)", async () => {
-      buildProgram();
-      setPasteableRunFlags({ awsEmulator: 'https://127.0.0.1:9493' });
-      try {
-        const kept = { logicalId: 'KeptRole', resourceType: 'AWS::IAM::Role', physicalId: 'App-KeptRole' };
-        const { engine, provider } = buildEngine({ retained: [kept] });
-        deriving(provider);
-        const before = warned().length;
-        await engine.deploy(STACK, template);
-        const notes = warned()
-          .slice(before)
-          .filter((w) => w.includes('kept 1 resource(s)'));
-        expect(notes).toHaveLength(1);
-        expect(notes[0]).toMatch(/adopt it with: cdkd import --aws-emulator=https:\/\/127\.0\.0\.1:9493$/);
-      } finally {
-        setPasteableRunFlags({});
-        setPasteableVerbFlags(undefined);
-      }
-    });
-
-    it('names cdkd import for a kept resource of a type no create adopts (an IAM role)', async () => {
-      const kept = { logicalId: 'KeptRole', resourceType: 'AWS::IAM::Role', physicalId: 'App-KeptRole' };
-      const { engine, provider } = buildEngine({ retained: [kept] });
-      deriving(provider);
-      const before = warned().length;
-      await engine.deploy(STACK, template);
-      const notes = warned()
-        .slice(before)
-        .filter((w) => w.includes('kept 1 resource(s)'));
-      expect(notes).toHaveLength(1);
-      expect(notes[0]).toContain("adopt it with: cdkd import");
-    });
-
-    it('with no retained.json (an older destroy), warns from what the earlier records kept (#5760)', async () => {
-      // Two earlier versions name the same kept queue: one resource, said once.
-      const keptQ1 = { resourceType: QUEUE, physicalId: urlOf('App-Q1'), deletionPolicy: 'Retain' };
-      const { engine, provider, stateBackend } = buildEngine({
-        earlierRecords: [
-          { resources: { Q1: keptQ1, Q2: { resourceType: QUEUE, physicalId: urlOf('App-Q2') } }, writtenAt: 2 },
-          { resources: { Q1: keptQ1 }, writtenAt: 1 },
-        ],
-      });
-      deriving(provider);
-      const before = warned().length;
-      await engine.deploy(STACK, template);
-      expect(stateBackend.loadRetainedRecord).toHaveBeenCalledTimes(1);
-      expect(stateBackend.earlierStateResources).toHaveBeenCalledTimes(1);
-      // Still not taken back: the new lifetime creates all three.
-      expect(provider.create.mock.calls.map((c) => c[0])).toEqual(['Q1', 'Q2', 'Q3']);
-      const notes = warned()
-        .slice(before)
-        .filter((w) => w.includes('resource(s) here'));
-      expect(notes).toHaveLength(1);
-      expect(notes[0]).toContain('kept 1 resource(s)');
-      expect(notes[0]).toContain("adopt it with: cdkd import");
-    });
-
-    it('an empty retained.json (this cdkd kept nothing) reads no history and warns nothing (#5760)', async () => {
-      const { engine, provider, stateBackend } = buildEngine({
-        retained: [],
-        earlierRecords: [
-          { resources: { Q1: { resourceType: QUEUE, physicalId: urlOf('App-Q1'), deletionPolicy: 'Retain' } } },
-        ],
-      });
-      deriving(provider);
-      const before = warned().length;
-      await engine.deploy(STACK, template);
+      expect(warned().slice(before).filter((w) => /kept|cdkd import/.test(w))).toEqual([]);
+      // Nothing held its new names, so nothing read what was kept.
+      expect(stateBackend.loadRetainedRecord).not.toHaveBeenCalled();
       expect(stateBackend.earlierStateResources).not.toHaveBeenCalled();
-      expect(warned().slice(before).filter((w) => w.includes('resource(s) here'))).toEqual([]);
-    });
-
-    it('an unreadable history warns nothing and does not fail the first deploy (#5760)', async () => {
-      const { engine, provider, stateBackend } = buildEngine({});
-      // A synchronous throw escapes `loadKeptForWarning`'s per-source catches:
-      // the warning's own outer catch is what keeps the deploy going.
-      stateBackend.earlierStateResources.mockImplementation(() => {
-        throw new Error('AccessDenied: ListObjectVersions');
-      });
-      deriving(provider);
-      const before = warned().length;
-      await engine.deploy(STACK, template);
-      expect(provider.create).toHaveBeenCalledTimes(3);
-      expect(warned().slice(before).some((w) => w.includes('resource(s) here'))).toBe(false);
-    });
-
-    it('warns about nothing kept: an empty record, or a stack that has one', async () => {
-      const before = warned().length;
-      const empty = buildEngine({ retained: [] });
-      await empty.engine.deploy(STACK, template);
-      const existing = buildEngine({
-        records: {},
-        retained: [{ logicalId: 'Q1', resourceType: QUEUE, physicalId: urlOf('App-Q1') }],
-      });
-      await existing.engine.deploy(STACK, template);
-      expect(warned().slice(before).filter((w) => w.includes('resource(s) here'))).toEqual([]);
-    });
-
-    it('a first deploy whose retained.json read fails warns nothing and does not fail the deploy', async () => {
-      // go-to-k/cdkd#5064: `retainedForWarning` catches the read's failure so
-      // the kept-resources warning degrades to "nothing kept" rather than
-      // failing the whole deploy over an advisory note (the guard's OWN read
-      // of the same evidence is what refuses on unreadable evidence, not this
-      // one).
-      const { engine, provider, stateBackend } = buildEngine({});
-      stateBackend.loadRetainedRecord.mockRejectedValue(new Error('S3 read error'));
-      deriving(provider);
-      const before = warned().length;
-      await engine.deploy(STACK, template);
-      expect(warned().slice(before).some((w) => w.includes('resource(s) here'))).toBe(false);
     });
 
     it('a dry run of a first deploy derives no name and asks for no id', async () => {

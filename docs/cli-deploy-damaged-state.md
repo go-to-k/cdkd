@@ -51,8 +51,9 @@ and what it refuses in each.
 The `orphans` list records the `DeletionPolicy: Retain` resources that a
 rollback left standing. On a stack first deployed before generated names
 carried a suffix, the next deploy adopts them back; on any other stack it
-leaves them in AWS, warns, and creates new resources under new names, and only
-[`cdkd import`](import.md) adopts one.
+leaves them in AWS and creates new resources under new names, and only
+[`cdkd import`](import.md) adopts one. The rollback that kept each one printed
+its physical id.
 
 ## Why cdkd refuses and does not repair
 

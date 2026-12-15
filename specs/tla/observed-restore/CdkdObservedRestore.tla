@@ -58,13 +58,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:480) is drained on the
-              success path (deploy-flow.ts:792, observed-capture.ts:245-302),
+              success path (deploy-flow.ts:767, observed-capture.ts:245-302),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:89, :455).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:420, observed-capture.ts:393) and drained on
+              (deploy-flow.ts:397, observed-capture.ts:393) and drained on
               success only.
        UPDATE  (update-in-place.ts:428) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -123,7 +123,7 @@
           Cloud Control, so that write is modelled in late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
-                    (deploy-flow.ts:790).
+                    (deploy-flow.ts:765).
           failRb    R completed, a later resource fails, automatic rollback
                     (rollback-after-failure.ts:203) reverts R's completed op.
           failNoRb  R completed, a later resource fails, `--no-rollback`: the
@@ -446,7 +446,7 @@ Deploy(t, touched, out, applied, lagged) ==
              IN
              CASE out = "ok" ->
                     /\ live' = mid
-                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:790
+                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:765
                     /\ drift' = Captured(built, mid)
                     /\ preAttempt' = IF stillUns THEN preAttempt ELSE None
                     /\ seg' = NoSeg

@@ -151,7 +151,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   await noteRetainedResource(op.resourceType, op.logicalId);
   logger.info(
     `  Rollback: Leaving ${safe(op.logicalId)} (${safe(op.resourceType)}) in AWS ` +
-      `(DeletionPolicy: Retain) — removed from state`
+      `(DeletionPolicy: Retain)${record?.physicalId ? safeMsg` as ${mask(String(displayPhysicalId(record.resourceType, record.physicalId)))}` : ''} — removed from state`
   );
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({

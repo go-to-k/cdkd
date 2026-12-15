@@ -104,7 +104,8 @@ export function withPrintingSecrets<T>(secrets: RecordedSecretValues, fn: () => 
 /**
  * Every bag bound on the current async chain (go-to-k/cdkd#7077), for the
  * resolver's display-taint test, which asks only whether one HOLDS a value
- * (`has`). Like {@link getCurrentResourceSecrets}, a reader MUST NOT
+ * (`has`), and for a line masking a value on its own with the sink's set
+ * (a short needle the sink skips). Like {@link getCurrentResourceSecrets}, a reader MUST NOT
  * enumerate or log the keys: they are secret plaintext.
  */
 export function boundPrintingBags(): readonly RecordedSecretValues[] {

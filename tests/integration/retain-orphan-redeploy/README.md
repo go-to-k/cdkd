@@ -92,7 +92,7 @@ the next deploy; on a stack with a stack instance id
 | 7 failed deploy | the Retain role survives the rollback under its generation-0 name, and the rollback retires generation 0 |
 | 8 | exactly one orphan record |
 | 8b diff | previews NO adoption (the summary line is the sentinel that a preview rendered) |
-| 9 redeploy | succeeds, warns that the orphan is not taken back (naming `cdkd import`), adopts nothing |
+| 9 redeploy | succeeds without a warning about the orphan, adopts nothing |
 | 10 | the role is managed under the generation-1 name, the orphan is untouched and its record kept; the fixture then deletes the orphan |
 
 ## A new lifetime leaves kept resources alone
@@ -104,7 +104,7 @@ type, so the destroy records it in the stack's `retained.json`.
 | Phase | Assertion |
 |---|---|
 | 11 destroy | the role and topic are kept (RETAIN), the record and its instance id are gone |
-| 11b redeploy | succeeds, warns once that 1 kept resource is not taken back (naming `cdkd import`), adopts nothing, and creates a new role and topic under new suffixed names; the kept role (same `CreateDate`) and topic are untouched |
+| 11b redeploy | succeeds without a warning about the kept resources, adopts nothing, and creates a new role and topic under new suffixed names; the kept role (same `CreateDate`) and topic are untouched |
 | 11c destroy | the second lifetime's record is gone; the teardown deletes the four kept resources (two roles, two topics) |
 
 ## Run

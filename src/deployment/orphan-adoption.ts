@@ -237,17 +237,9 @@ export async function planOrphanAdoption(params: {
   if (params.newScheme === true) {
     for (const record of params.records) {
       if (params.managedLogicalIds.has(record.logicalId)) continue;
+      // Kept silently: its create asks for a new name, so nothing collides,
+      // and the rollback that kept it listed it.
       outcome.remaining.push(record);
-      const declared = params.template.Resources?.[record.logicalId];
-      if (declared?.Type !== record.state.resourceType) continue;
-      outcome.warnings.push(
-        `${displayIdent(record.logicalId)} (${displayIdent(record.state.resourceType)}) was ` +
-          `left in AWS by an earlier rollback as ${displaySafe(displayPhysicalId(record.state.resourceType, record.state.physicalId))} ` +
-          '(DeletionPolicy: Retain). This deploy does not take it back: it creates a new ' +
-          'resource under a new name, as CloudFormation does. To manage the kept resource ' +
-          // With the run's flags, `--aws-emulator` included (go-to-k/cdkd#6245).
-          `again, adopt it with: ${cdkdRemedy('cdkd import')}`
-      );
     }
     return outcome;
   }
