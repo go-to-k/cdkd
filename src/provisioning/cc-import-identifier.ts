@@ -17,11 +17,10 @@
  *
  * ## The rule — schema-driven, not a per-type table
  *
- * The composite types that reach this path are exactly the ones with no SDK
- * provider, and the committed schema fixtures (`tests/fixtures/cfn-schemas/`)
- * cover SDK-provider types only, so no committed source enumerates them. The
- * registry schema is read at run time instead (`cloudformation:DescribeType`,
- * one call per type, cached), and a bare id is completed from the template:
+ * The registry schema's `primaryIdentifier` is read at run time
+ * (`cloudformation:DescribeType`, one call per type, cached), or from the
+ * committed every-type snapshot when that cannot answer (go-to-k/cdkd#8359),
+ * and a bare id is completed from the template:
  *
  * - every identifier field the template declares as a literal string — after
  *   `cdkd import`'s `Ref` pre-substitution, so `VpcId: {Ref: Vpc}` arrives as
@@ -44,7 +43,7 @@
  * an unresolved intrinsic, an object, a blank string — counts as unknown.
  *
  * An id that already carries the full arity, a single-field type, and a type
- * whose schema cannot be read are passed through UNCHANGED — the behaviour
+ * neither the schema nor the snapshot identifies are passed through UNCHANGED — the behaviour
  * before this module existed.
  */
 
@@ -80,9 +79,11 @@ export function clearPrimaryIdentifierCache(): void {
  * The type's schema `primaryIdentifier` as top-level property names, in schema
  * order — the order Cloud Control joins them in.
  *
- * `undefined` when the schema could not be read, declares no identifier, or
- * names a NESTED pointer (`/properties/A/B`), which no template property maps
- * onto. Never throws.
+ * The live `DescribeType` schema wins; when it fails or declares no identifier,
+ * cdkd's committed snapshot of every registry type answers, in the same order
+ * (go-to-k/cdkd#8359). `undefined` when neither names one, or it is a NESTED
+ * pointer (`/properties/A/B`), which no template property maps onto. Never
+ * throws.
  */
 export function getPrimaryIdentifierFields(
   resourceType: string
@@ -112,10 +113,53 @@ export function getPrimaryIdentifierFields(
 async function fetchPrimaryIdentifierFields(
   resourceType: string
 ): Promise<readonly string[] | undefined> {
-  const response = await describeTypeWithThrottleRetry(resourceType);
-  if (!response.Schema) return undefined;
+  let response: Awaited<ReturnType<typeof describeTypeWithThrottleRetry>>;
+  try {
+    response = await describeTypeWithThrottleRetry(resourceType);
+  } catch (error) {
+    // A failed lookup answers from the committed snapshot (go-to-k/cdkd#8359),
+    // which keeps the schema's ORDER; a type it lacks keeps the old
+    // "unknown" (the caller's debug note, then the id unchanged).
+    // Not cached, as a failure is not: a later call asks the live registry again.
+    const snapshot = await snapshotPrimaryIdentifierFields(resourceType);
+    if (snapshot === undefined) throw error;
+    primaryIdentifierCache.delete(resourceType);
+    getLogger()
+      .child('CcImportIdentifier')
+      .debug(
+        `cloudformation:DescribeType failed for ${displaySafe(resourceType, { asciiOnly: true })} ` +
+          `(${describeAwsFailure(error).detail}); using cdkd's committed primary identifier.`
+      );
+    return snapshot;
+  }
+  if (!response.Schema) return snapshotPrimaryIdentifierFields(resourceType);
   const parsed = JSON.parse(response.Schema) as { primaryIdentifier?: unknown };
-  const primary = parsed.primaryIdentifier;
+  // A schema naming no identifier (AWS Emulator's registry for Lambda Version /
+  // Alias, go-to-k/cdkd#8359) is no answer: the snapshot's is.
+  if (!Array.isArray(parsed.primaryIdentifier) || parsed.primaryIdentifier.length === 0) {
+    return snapshotPrimaryIdentifierFields(resourceType);
+  }
+  return primaryIdentifierFields(parsed.primaryIdentifier);
+}
+
+/**
+ * The committed snapshot's identifier for the type, through the live parse.
+ * Loaded lazily: an ordinary deploy, whose lookups succeed, never pays for it.
+ */
+async function snapshotPrimaryIdentifierFields(
+  resourceType: string
+): Promise<readonly string[] | undefined> {
+  const { PRIMARY_IDENTIFIER_SNAPSHOT } =
+    await import('./primary-identifier-snapshot.generated.js');
+  return primaryIdentifierFields(PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType));
+}
+
+/**
+ * `primaryIdentifier` pointers as top-level property names, in order;
+ * `undefined` for none, a non-string, or a NESTED pointer. One parse for the
+ * live schema and the snapshot.
+ */
+function primaryIdentifierFields(primary: unknown): readonly string[] | undefined {
   if (!Array.isArray(primary) || primary.length === 0) return undefined;
   const fields: string[] = [];
   for (const pointer of primary) {

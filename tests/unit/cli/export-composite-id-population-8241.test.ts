@@ -17,19 +17,13 @@
  *   splitter's output, on a sample physical id, must be the identifier the
  *   sample expects; each expected identifier is written with the registry's
  *   members in the registry's order, so a registry change to either fails.
- * - `PRIMARY_IDENTIFIER_FALLBACK` (used when `DescribeType` fails): each row is
- *   the registry's one identifier member, and the committed snapshot's where it
- *   has the type, so the fallback builds the identifier the success path builds.
  */
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
-import {
-  COMPOSITE_ID_SPLITTERS,
-  PRIMARY_IDENTIFIER_FALLBACK,
-} from '../../../src/cli/commands/export/composite-id-splitters.js';
+import { COMPOSITE_ID_SPLITTERS } from '../../../src/cli/commands/export/composite-id-splitters.js';
 import {
   cfnRefusesImportDespiteRegistry,
   MEASURED_WITHOUT_READ_HANDLER,
@@ -37,7 +31,6 @@ import {
 } from '../../../src/cli/commands/export/type-schema.js';
 import { IMPORT_UNSUPPORTED_RECREATABLE_TYPES } from '../../../src/cli/commands/export/plan-types.js';
 import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.js';
-import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
@@ -269,36 +262,5 @@ describe('export composite-id splitters build the registry identifier (#8241)', 
         expected
       );
     }
-  });
-});
-
-describe('export PRIMARY_IDENTIFIER_FALLBACK agrees with the registry (#8241)', () => {
-  it('holds the table it reads, and no row for a type export cannot import', () => {
-    // A literal floor, not read from the table it guards.
-    expect(Object.keys(PRIMARY_IDENTIFIER_FALLBACK).length).toBeGreaterThanOrEqual(30);
-    expect(
-      Object.keys(PRIMARY_IDENTIFIER_FALLBACK).filter((t) => mechanicalVerdict(t) !== undefined),
-      'a fallback row would answer before the refusal of a type CloudFormation cannot import'
-    ).toEqual([]);
-  });
-
-  it('every row is the registry identifier', () => {
-    const wrong = Object.entries(PRIMARY_IDENTIFIER_FALLBACK)
-      .filter(([type, field]) => {
-        const ids = REGISTRY[type];
-        return ids === undefined || ids.length !== 1 || ids[0] !== field;
-      })
-      .map(([type, field]) => `${type}: ${field} vs ${JSON.stringify(REGISTRY[type])}`);
-    expect(wrong).toEqual([]);
-  });
-
-  it("every row is the committed snapshot's identifier where it holds the type", () => {
-    const wrong = Object.entries(PRIMARY_IDENTIFIER_FALLBACK)
-      .filter(([type, field]) => {
-        const snapshot = PROPERTY_COVERAGE_BY_TYPE.get(type)?.primaryIdentifier;
-        return snapshot !== undefined && (snapshot.size !== 1 || !snapshot.has(field));
-      })
-      .map(([type, field]) => `${type}: ${field}`);
-    expect(wrong).toEqual([]);
   });
 });

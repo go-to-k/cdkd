@@ -924,7 +924,7 @@ describe('buildImportPlan — IMPORT read-handler pre-flight (issue #1659)', () 
   it('reports the fallback-less unresolvable type as an identifier failure, not as unsupported', async () => {
     // The `catch` around the shared lookup must keep `fetchPrimaryIdentifier`'s
     // own remediation message. Every other DescribeType-fails fixture uses a
-    // type that IS in PRIMARY_IDENTIFIER_FALLBACK, so this is the only case
+    // registry type the committed snapshot answers, so this is the only case
     // that reaches the throw-through.
     const state = stateWith({
       Thing: { resourceType: 'AWS::Some::Thing', physicalId: 'thing-1' },

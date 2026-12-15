@@ -17,63 +17,6 @@ import {
 } from './composite-id-shapes.js';
 
 /**
- * Hardcoded fallback map for the per-resource-type primary identifier
- * property name. Used only when `DescribeType` fails (e.g. permissions
- * gap, throttling, or an obscure type that has no public registry entry).
- *
- * The string value is the SINGLE property name CFn expects in
- * `ResourcesToImport[].ResourceIdentifier`. For composite-identifier
- * types (`primaryIdentifier` length > 1) we do not have a fallback —
- * the call must succeed against `DescribeType` for those.
- *
- * Source: the `primaryIdentifier` field of each type's published
- * CloudFormation resource schema. `export-composite-id-population-8241.test.ts`
- * holds every row to the registry capture
- * (`tests/fixtures/cfn-primary-identifiers.json`, refreshed daily), and every
- * composite type of it to a splitter below or a baseline line.
- */
-export const PRIMARY_IDENTIFIER_FALLBACK: Record<string, string> = {
-  'AWS::S3::Bucket': 'BucketName',
-  'AWS::IAM::Role': 'RoleName',
-  'AWS::IAM::ManagedPolicy': 'PolicyArn',
-  'AWS::IAM::User': 'UserName',
-  'AWS::IAM::Group': 'GroupName',
-  'AWS::IAM::InstanceProfile': 'InstanceProfileName',
-  'AWS::Lambda::Function': 'FunctionName',
-  'AWS::Lambda::Alias': 'AliasArn',
-  'AWS::Lambda::Version': 'FunctionArn',
-  'AWS::DynamoDB::Table': 'TableName',
-  'AWS::RDS::DBClusterParameterGroup': 'DBClusterParameterGroupName',
-  'AWS::RDS::DBParameterGroup': 'DBParameterGroupName',
-  'AWS::SecretsManager::ResourcePolicy': 'Id',
-  'AWS::SecretsManager::RotationSchedule': 'Id',
-  'AWS::SecretsManager::SecretTargetAttachment': 'Id',
-  'AWS::SQS::Queue': 'QueueUrl',
-  'AWS::SNS::Topic': 'TopicArn',
-  'AWS::Logs::LogGroup': 'LogGroupName',
-  'AWS::EC2::VPC': 'VpcId',
-  'AWS::EC2::Subnet': 'SubnetId',
-  'AWS::EC2::SecurityGroup': 'Id',
-  'AWS::EC2::InternetGateway': 'InternetGatewayId',
-  'AWS::EC2::RouteTable': 'RouteTableId',
-  'AWS::EC2::NatGateway': 'NatGatewayId',
-  'AWS::CloudFront::Distribution': 'Id',
-  'AWS::CloudFront::CloudFrontOriginAccessIdentity': 'Id',
-  'AWS::Route53::HostedZone': 'Id',
-  'AWS::SecretsManager::Secret': 'Id',
-  'AWS::Events::Rule': 'Arn',
-  'AWS::Events::EventBus': 'Name',
-  'AWS::ApiGateway::RestApi': 'RestApiId',
-  'AWS::ApiGatewayV2::Api': 'ApiId',
-  'AWS::CloudWatch::Alarm': 'AlarmName',
-  'AWS::Kinesis::Stream': 'Name',
-  'AWS::SSM::Parameter': 'Name',
-  'AWS::StepFunctions::StateMachine': 'Arn',
-  'AWS::Cognito::UserPool': 'UserPoolId',
-  'AWS::ECR::Repository': 'RepositoryName',
-};
-
-/**
  * Per-type splitter for composite primary identifiers — CloudFormation
  * resource types whose `primaryIdentifier` has more than one field.
  *

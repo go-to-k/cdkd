@@ -50,6 +50,12 @@
  * (go-to-k/cdkd#8171): per type, each top-level property's schema `default`
  * ({@link extractTopLevelDefaults}), the source of TOP_LEVEL_DEFAULTS: a
  * recorded value equal to it is one a read model may leave out.
+ *
+ * And `tests/fixtures/cfn-registry-primary-identifiers.json`
+ * (go-to-k/cdkd#8359): per type, its schema `primaryIdentifier` pointers as
+ * published, in schema order ({@link extractPrimaryIdentifierPointers}), the
+ * offline answer of a failed or identifier-less `DescribeType` in the export
+ * and import identifier lookups.
  */
 
 import { createHash } from 'node:crypto';
@@ -103,6 +109,10 @@ export const CLOSED_OBJECTS_SNAPSHOT_PATH = resolve(
 export const TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-top-level-defaults.json'
+);
+export const PRIMARY_IDENTIFIERS_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-primary-identifiers.json'
 );
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
@@ -362,6 +372,36 @@ export function buildClosedObjectsSnapshot(
   );
 }
 
+/**
+ * A schema's `primaryIdentifier` JSON pointers exactly as published, in schema
+ * order (Cloud Control joins a composite identifier in that order), `[]` when
+ * the schema declares none. Not parsed: each reader applies the parse it
+ * applies to a live `DescribeType` schema, so the snapshot cannot answer what
+ * the live schema would not (go-to-k/cdkd#8359).
+ */
+export function extractPrimaryIdentifierPointers(schemaJson: string): string[] {
+  const primary = (JSON.parse(schemaJson) as { primaryIdentifier?: unknown }).primaryIdentifier;
+  // A non-string member makes the whole list unusable, as the live parse
+  // treats it: dropping it would turn a composite into a shorter identifier.
+  if (!Array.isArray(primary) || !primary.every((p) => typeof p === 'string')) return [];
+  return primary as string[];
+}
+
+/** The primary-identifier twin of {@link buildSnapshot} (go-to-k/cdkd#8359). */
+export function buildPrimaryIdentifiersSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<readonly string[]> {
+  return buildCapture(entries, fallbacks, extractPrimaryIdentifierPointers, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with its primaryIdentifier pointers as`,
+    'published, in schema order ([] for none). The source of PRIMARY_IDENTIFIER_SNAPSHOT',
+    "(scripts/gen-property-coverage.ts), the offline answer of the export and import identifier",
+    'lookups when DescribeType fails or returns no identifier (go-to-k/cdkd#8359). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
 /** The property-shape twin of {@link buildSnapshot} (go-to-k/cdkd#8099). */
 export function buildPropertyShapesSnapshot(
   entries: ReadonlyMap<string, string>,
@@ -448,6 +488,7 @@ async function main(): Promise<void> {
     [CLOSED_OBJECTS_SNAPSHOT_PATH, buildClosedObjectsSnapshot(entries, fallbacks)],
     [PROPERTY_SHAPES_SNAPSHOT_PATH, buildPropertyShapesSnapshot(entries, fallbacks)],
     [TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, buildTopLevelDefaultsSnapshot(entries, fallbacks)],
+    [PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, buildPrimaryIdentifiersSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
     const tmp = `${path}.tmp`;
@@ -456,7 +497,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape and top-level default captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default and primary-identifier captures)\n`
   );
 }
 

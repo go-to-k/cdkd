@@ -310,11 +310,10 @@ to do.
 
 cdkd reads the identifier's property names from the type's CloudFormation
 registry schema, through `cloudformation:DescribeType`. When that call cannot
-answer (the permission is missing, or AWS Emulator's registry lacks the
-type), cdkd falls back to a built-in table of about thirty common
-single-field types, then to the schemas it ships for the types it covers. A
-type neither holds blocks the export, as does, from the shipped schemas, a
-type CloudFormation cannot import.
+answer (the permission is missing, or AWS Emulator's registry lacks the type
+or returns a schema without an identifier), cdkd uses the identifier from the
+copy of every registry type's schema it ships. Only a type that copy lacks
+blocks the export, as does a type cdkd knows CloudFormation cannot import.
 
 ### Composite identifiers
 

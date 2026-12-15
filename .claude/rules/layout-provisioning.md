@@ -138,7 +138,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **read-only-properties.ts** + **getatt-attributes.generated.ts** - Import attribute narrowing. **Certify `getTopLevelAttributeNames`, never `readOnlyProperties` alone**: `Fn::GetAtt` also reads the table's writable properties (#3735). `undefined` is "could not find out", an empty set "none" (`new Set()` on failure re-opens disclosure). Only `getReadOnlyPropertyPaths` answers a FAILED lookup from the lazy `read-only-snapshot.generated.ts` (#8009).
 
-- **cc-import-identifier.ts** - Completes the bare CFn id `CloudControlProvider.import()` receives into the `|`-joined CC identifier for a COMPOSITE `primaryIdentifier`, read from the live schema (#3672). RECORDED; it REFUSES rather than guesses when the template cannot supply exactly the other fields.
+- **cc-import-identifier.ts** - Fills `CloudControlProvider.import()`'s CFn id into the `|`-joined CC id of a COMPOSITE `primaryIdentifier` (live schema, else ordered `primary-identifier-snapshot.generated.ts`; #3672, #8359). RECORDED; refused when the template cannot supply exactly the other fields.
 
 - **cc-autoroute-update-remedy.ts** - The note appended to an UPDATE this deploy moved from the SDK provider to CC (#4904). It names the cause CONDITIONALLY and must carry no phrase `isNotFoundMessage` or the retryable table matches.
 
