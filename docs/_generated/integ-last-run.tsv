@@ -200,11 +200,11 @@ dsql	2026-11-29T11:35:48Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-15T14:01:51Z	PASS	130	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
-dynamodb-globaltable	2026-12-15T14:38:48Z	PASS	2815	verify.sh	us-east-1/eu-west-1; CDKD_INTEG_MULTI_REGION=1; replica updates, drift revert and rollback passed after rebase; destroy 13 deleted/0 errors, 0 orphans; dedicated state bucket removed
+dynamodb-globaltable	2026-12-15T16:35:41Z	PASS	2920	verify.sh	us-east-1/eu-west-1; CDKD_INTEG_MULTI_REGION=1; step 13k rollback and replica tags passed; destroy 13 deleted/0 errors, 0 orphans; dedicated state bucket removed
 dynamodb-globaltable-implied-stream	2026-12-15T14:07:24Z	PASS	276	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; us-west-2 replica checked
-dynamodb-globaltable-replica-settings	2026-12-01T02:14:36Z	PASS	4081	verify.sh	rc ok, orph clean (#7464 pre-rebase sha)
+dynamodb-globaltable-replica-settings	2026-12-15T17:00:02Z	PASS	4243	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; us-west-2 resources absent; five fixture KMS keys pending deletion
 dynamodb-globaltable-unsettled-index-insights	2026-12-15T14:10:07Z	PASS	100	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
-dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T14:21:23Z	PASS	591	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; us-west-2 replica checked
+dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T15:58:17Z	PASS	656	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; us-west-2 replica and scalable targets absent
 dynamodb-gsi-update	2026-12-15T15:20:43Z	PASS	5521	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; malformed VectorIndexes name refused and active vec2 preserved
 dynamodb-ondemand	2026-12-15T13:58:40Z	PASS	606	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged; fixture KMS key pending deletion
 dynamodb-sse	2026-12-15T14:23:30Z	PASS	61	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
@@ -291,7 +291,7 @@ global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok,
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-globaltable-stream-view-type	2026-12-02T15:07:59Z	PASS	717	verify.sh	rc ok, destroy 7 deleted 0 errors, orph clean (ddb us-east-1/us-west-2/eu-west-1, S3, IAM)
+globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 globaltable-template-baseline-drift	2026-11-29T12:43:12Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-15T09:09:01Z	PASS	371	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
