@@ -115,9 +115,7 @@ export async function provisionDelete(
         ? safeMsg` as ${createUnionSecretMasker(boundPrintingBags())(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)))}`
         : '';
     deps.logger.info(
-      safeMsg`Retaining ${logicalId} (${resourceType})` +
-        keptAs +
-        safeMsg` - DeletionPolicy: ${deletionPolicy}`
+      safeMsg`Retaining ${logicalId} (${resourceType})${keptAs} - DeletionPolicy: ${deletionPolicy}`
     );
     delete stateResources[logicalId];
     // go-to-k/cdkd#4438: the kept resource still holds this stack's create
