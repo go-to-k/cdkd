@@ -38,14 +38,20 @@ cd "$(dirname "$0")"
 
 STACK="CdkdCcNotificationRuleRemovalsExample"
 REGION="${AWS_REGION:-us-east-1}"
-STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
+# Independent invocations must never clean up one another after a failed deploy.
+CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+export CDKD_TEST_RUN_ID
+NAME="${STACK}-${CDKD_TEST_RUN_ID}"
+STATE_PREFIX="cdkd-8310-${CDKD_TEST_RUN_ID}"
+echo "==> Testing ${NAME} with state prefix ${STATE_PREFIX}"
+STATE_KEY="${STATE_PREFIX}/${STACK}/${REGION}/state.json"
+LOCK_KEY="${STATE_PREFIX}/${STACK}/${REGION}/lock.json"
 LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 : "${STATE_BUCKET:?Set STATE_BUCKET to the integration state bucket}"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-PROJECT="arn:aws:codebuild:${REGION}:${ACCOUNT}:project/${STACK}"
-TOPIC="arn:aws:sns:${REGION}:${ACCOUNT}:${STACK}"
-ROLE="${STACK}-${REGION}"
+PROJECT="arn:aws:codebuild:${REGION}:${ACCOUNT}:project/${NAME}"
+TOPIC="arn:aws:sns:${REGION}:${ACCOUNT}:${NAME}"
+ROLE="${NAME}"
 
 rules() {
   aws codestar-notifications list-notification-rules --region "${REGION}" \
@@ -60,34 +66,37 @@ assert_empty() {
     assert_gone "topic ${suffix} still present" aws sns get-topic-attributes \
       --topic-arn "${TOPIC}-${suffix}" --region "${REGION}"
   done
-  aws codebuild batch-get-projects --region "${REGION}" --names "${STACK}" --output json |
-    jq -e --arg name "${STACK}" '.projects == [] and .projectsNotFound == [$name]'
+  aws codebuild batch-get-projects --region "${REGION}" --names "${NAME}" --output json |
+    jq -e --arg name "${NAME}" '.projects == [] and .projectsNotFound == [$name]'
   rules | jq -e '.NotificationRules == []'
 }
 
 cleanup() {
   trap - EXIT INT TERM
   set +eu
-  case "${STACK}" in
-    CdkdCcNotificationRuleRemovals?*) ;;
-    *) echo "WARN: teardown sweep refused for ${STACK}" >&2; return ;;
+  case "${NAME}" in
+    CdkdCcNotificationRuleRemovalsExample-?*) ;;
+    *) echo "WARN: teardown sweep refused for ${NAME}" >&2; return ;;
   esac
-  node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
+  if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
+    echo "WARN: lock present or unreadable, preserving ${NAME} for inspection" >&2
+    return
+  fi
+  node "${LOCAL_DIST}" state destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
   # A failed create may not have recorded the generated ARN. Check the name
   # and the exact source ARN before deleting a rule from the filtered list.
   for arn in $(rules | jq -r '.NotificationRules[].Arn'); do
     if aws codestar-notifications describe-notification-rule --arn "${arn}" --region "${REGION}" --output json |
-      jq -e --arg name "${STACK}" --arg src "${PROJECT}" '.Name == $name and .Resource == $src'; then
+      jq -e --arg name "${NAME}" --arg src "${PROJECT}" '.Name == $name and .Resource == $src'; then
       aws codestar-notifications delete-notification-rule --arn "${arn}" --region "${REGION}"
     fi
   done
-  aws codebuild delete-project --name "${STACK}" --region "${REGION}"
+  aws codebuild delete-project --name "${NAME}" --region "${REGION}"
   for suffix in listed other; do
     aws sns delete-topic --topic-arn "${TOPIC}-${suffix}" --region "${REGION}"
   done
   aws iam delete-role --role-name "${ROLE}"
   aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-  aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"
 }
 
 state() {
@@ -109,21 +118,21 @@ trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
 echo "==> Deploy conflicting singular and list values"
-env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 BEFORE="$(state)"
 RULE="$(jq -er '.physicalId' <<<"${BEFORE}")"
 jq -e '.properties | has("EventTypeId") and has("TargetAddress")' <<<"${BEFORE}"
 check_rule
 
 echo "==> Omit both singular values, retaining the lists"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 state | jq -e --arg arn "${RULE}" '
   .physicalId == $arn and (.properties |
     (has("EventTypeId") or has("TargetAddress") | not) and has("EventTypeIds") and has("Targets"))'
 check_rule
 
 echo "==> Destroy and verify all resources are gone"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "notification rule still present" aws codestar-notifications describe-notification-rule \
   --arn "${RULE}" --region "${REGION}"
 assert_empty

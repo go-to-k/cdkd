@@ -145,6 +145,8 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       }
     }
     expect(undecided).toEqual([]);
+    // Count decisions before separating exclusions from the pending baseline.
+    const decided = population.length - refusedUnmeasured.size;
     // Each exclusion must still be an owned, refused, unmeasured removal.
     // Subtracting it before the exact comparison rejects baseline overlap.
     for (const [key, reason] of Object.entries(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS)) {
@@ -170,7 +172,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(population.length - refusedUnmeasured.size - Object.keys(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS).length).toBeGreaterThanOrEqual(176);
+    expect(decided).toBeGreaterThanOrEqual(176);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {

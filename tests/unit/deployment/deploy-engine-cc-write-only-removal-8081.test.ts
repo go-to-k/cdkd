@@ -682,7 +682,8 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
 
   // Both removals plan replacement before the in-place check (#8047, #8310).
   // Iceberg's required CatalogConfiguration is create-only.
-  it.each(measuredRemovals.filter((r) => !['ImportSource', 'IcebergDestinationConfiguration'].includes(r.key)))(
+  const replacements = new Set(['ImportSource', 'IcebergDestinationConfiguration']);
+  it.each(measuredRemovals.filter((r) => !replacements.has(r.key)))(
     'refuses $type $key before the update (#8310)',
     async ({ type, key, val, base, cause, next }) => {
       const p = provider();
