@@ -230,9 +230,12 @@ Drop the record with: ${dropCommand}`
   const inlinePolicyClaimed = deps.inlinePolicyClaimedFor(resourceType, logicalId, stateResources);
   // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy under
   // the delete's own masker bag (below); the record stays as written.
-  const deleteProperties = await convertDeleteBag(resourceType, currentResource.properties, [
-    secretNameBagFor(deps.secretsRun(), logicalId),
-  ]);
+  const deleteProperties = await convertDeleteBag(
+    resourceType,
+    currentResource.properties,
+    [secretNameBagFor(deps.secretsRun(), logicalId)],
+    currentResource
+  );
   try {
     deleteResult = await deps.withRetry(
       () =>

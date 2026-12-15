@@ -231,7 +231,7 @@ echo "    ${REQUIRES_SDK} is live with Requires dropped by AWS"
 # --- Phase 1b: move DocRequires onto Cloud Control ---------------------------
 echo "==> Phase 1b: --recreate-via-cc-api ${REQUIRES_LOGICAL} (the record every pre-#8052 document has)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  --recreate-via-cc-api "${REQUIRES_LOGICAL}" --yes
+  --recreate-via-cc-api "${REQUIRES_LOGICAL}" --force-stateful-recreation --yes
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 REQUIRES_CC="$(read_state "s['resources']['${REQUIRES_LOGICAL}']['physicalId']")"
 REQUIRES_ROUTE="$(read_state "s['resources']['${REQUIRES_LOGICAL}'].get('provisionedBy', '')")"
@@ -280,7 +280,7 @@ echo "    diff marks ${UNNAMED_LOGICAL} Content [requires replacement], ${NAMED_
 
 # --- Phase 4: UPDATE --------------------------------------------------------
 echo "==> Phase 4: update (both commands v1 -> v2)"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 UNNAMED_V2="$(read_state "s['resources']['${UNNAMED_LOGICAL}']['physicalId']")"

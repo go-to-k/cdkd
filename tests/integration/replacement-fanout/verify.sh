@@ -258,7 +258,7 @@ echo "==> Phase b: redeploy with -c phase=b (forces base topic replacement)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  -c phase=b \
+  -c phase=b --force-stateful-recreation \
   --yes
 
 STATE_B=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)

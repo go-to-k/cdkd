@@ -100,11 +100,11 @@ vi.mock('../../../src/deployment/deploy-engine/rollback.js', async (importOrigin
 
 const STACK_NAME = 'MyStack';
 const LOGICAL_ID = 'Thing';
-const OLD_TYPE = 'AWS::SNS::Topic';
+// Keep the old type unguarded so these routing cases need no replacement consent.
+const OLD_TYPE = 'AWS::IAM::Role';
 const NEW_TYPE = 'AWS::SQS::Queue';
-/** In `STATEFUL_TYPES`; `AWS::SNS::Topic` and `AWS::SQS::Queue` are not. */
 const STATEFUL_TYPE = 'AWS::SSM::Parameter';
-const OLD_PHYSICAL_ID = 'arn:aws:sns:us-east-1:111122223333:old-topic';
+const OLD_PHYSICAL_ID = 'old-role';
 const NEW_PHYSICAL_ID = 'https://sqs.us-east-1.amazonaws.com/111122223333/new-queue';
 
 type ProviderDouble = {
@@ -256,7 +256,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
       properties: { ...recordedProps },
       // Create-time attributes of the OLD resource: they must not survive onto
       // the new record.
-      attributes: { Arn: 'attr-of-the-OLD-resource', TopicName: 'old-topic' },
+      attributes: { Arn: 'attr-of-the-OLD-resource', RoleId: 'old-role-id' },
       dependencies: [],
       ...(a.provisionedBy && { provisionedBy: a.provisionedBy }),
     } as unknown as ResourceState;
@@ -374,7 +374,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
     expect(record?.resourceType).toBe(NEW_TYPE);
     expect(record?.physicalId).toBe(NEW_PHYSICAL_ID);
     expect(record?.attributes).toEqual({ Arn: `attr-of-${NEW_PHYSICAL_ID}` });
-    expect(record?.attributes).not.toHaveProperty('TopicName');
+    expect(record?.attributes).not.toHaveProperty('RoleId');
   });
 
   describe('#3036: the no-op skip must not swallow a Type change', () => {
@@ -765,7 +765,9 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
       // the user; the old user has to go, through its own type.
       const shared = shareOneProvider();
       const template = arrange({ recordedType: 'AWS::IAM::User', templateType: 'AWS::IAM::Group' });
-      expect(await deployAndCatch(makeEngine(), template)).toBeUndefined();
+      // Consent to replacing the unreviewed IAM user so the namespace check runs.
+      const err = await deployAndCatch(makeEngine({ forceStatefulRecreation: true }), template);
+      expect(err).toBeUndefined();
       expect(shared.delete).toHaveBeenCalledTimes(1);
       expect(shared.delete.mock.calls[0]![1]).toBe(OLD_PHYSICAL_ID);
       expect(shared.delete.mock.calls[0]![2]).toBe('AWS::IAM::User');
@@ -822,7 +824,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
   });
 
   it('under --replace, a collision across two types sharing no name space deletes NOTHING (#3979)', async () => {
-    // A topic cannot hold a queue's name: deleting it first would free
+    // A role cannot hold a queue's name: deleting it first would free
     // nothing and collide again.
     providerFor(NEW_TYPE).create.mockRejectedValue(
       ccAlreadyExistsError(`CREATE failed for ${LOGICAL_ID}: Resource of type '${NEW_TYPE}' with identifier 'x' already exists.`)
@@ -853,7 +855,7 @@ describe('DeployEngine routes each half of a Type-change replacement on its own 
   });
 
   it('UpdateReplacePolicy: Snapshot takes the final snapshot of the OLD type', async () => {
-    // `AWS::RDS::DBInstance` is an atomic-final-snapshot type; the topic
+    // `AWS::RDS::DBInstance` is an atomic-final-snapshot type; the role
     // replacing it is not. Keyed on the template's type the old instance was
     // deleted with NO snapshot identifier (or refused as unsupported).
     const RDS = 'AWS::RDS::DBInstance';

@@ -114,14 +114,14 @@ describe('findReplacedReadersOfRecreateTargets (go-to-k/cdkd#4383)', () => {
         resourceType: 'AWS::SNS::Topic',
         reads: 'Key',
         properties: ['TopicName'],
-        statefulReason: null,
+        statefulReason: 'unreviewed',
       },
       {
         logicalId: 'NamedByParam',
         resourceType: 'AWS::SNS::Topic',
         reads: 'NamedByKey',
         properties: ['TopicName'],
-        statefulReason: null,
+        statefulReason: 'unreviewed',
       },
     ]);
   });
@@ -725,7 +725,7 @@ describe('refuseStatefulReplacedReaders (go-to-k/cdkd#4383)', () => {
       forceStatefulRecreation,
     });
 
-  it('refuses a stateful replaced reader without --force-stateful-recreation, naming only it', async () => {
+  it('refuses known and unreviewed readers without consent, including transitive readers', async () => {
     const error = (await refuse(TEMPLATE).catch((e: unknown) => e)) as {
       code?: string;
       message?: string;
@@ -736,21 +736,30 @@ describe('refuseStatefulReplacedReaders (go-to-k/cdkd#4383)', () => {
     expect(error.message?.split('\n')).toContain(
       '  - Volume (AWS::EC2::Volume) reads Key via KmsKeyId'
     );
-    expect(error.message).not.toContain('NamedByKey');
+    expect(error.message).toContain('NamedByKey (AWS::SNS::Topic) reads Key via TopicName');
+    expect(error.message).toContain('NamedByParam (AWS::SNS::Topic) reads NamedByKey via TopicName');
+    expect(error.message).not.toContain('ValueReader');
   });
 
   it('passes under --force-stateful-recreation', async () => {
     await expect(refuse(TEMPLATE, {}, true)).resolves.toBeUndefined();
   });
 
-  it('passes when no replaced reader is stateful', async () => {
+  function retainTopics(): CloudFormationTemplate {
     const template = structuredClone(TEMPLATE);
+    template.Resources['NamedByKey']!.UpdateReplacePolicy = 'Retain';
+    template.Resources['NamedByParam']!.UpdateReplacePolicy = 'Retain';
+    return template;
+  }
+
+  it('passes when the only unreviewed readers are retained', async () => {
+    const template = retainTopics();
     delete template.Resources['Volume'];
     await expect(refuse(template)).resolves.toBeUndefined();
   });
 
   it('passes a stateful reader whose Condition is false: the deploy deletes it', async () => {
-    const template = structuredClone(TEMPLATE);
+    const template = retainTopics();
     template.Resources['Volume']!.Condition = 'WithVolume';
     await expect(refuse(template, { WithVolume: false })).resolves.toBeUndefined();
     // ...and refuses it when the condition holds.
@@ -760,7 +769,7 @@ describe('refuseStatefulReplacedReaders (go-to-k/cdkd#4383)', () => {
   });
 
   it('reads only the taken Fn::If arm of a create-only reference', async () => {
-    const template = structuredClone(TEMPLATE);
+    const template = retainTopics();
     template.Resources['Volume']!.Properties!['KmsKeyId'] = {
       'Fn::If': ['UseKey', { 'Fn::GetAtt': ['Key', 'Arn'] }, 'alias/aws/ebs'],
     };

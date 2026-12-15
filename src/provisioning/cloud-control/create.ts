@@ -27,6 +27,8 @@ import {
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { captureRemnantCompanions, sweepRemnantCompanions } from './remnant-companions.js';
+import { unmeasuredProtectionPath } from '../unmeasured-protection.js';
+import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
 import {
   isSettlingDeleteRefusal,
   isUnsettledDeleteFailure,
@@ -35,6 +37,7 @@ import {
 } from './handler-settle.js';
 import { confirmManagedStackAfterCreate } from './managed-stack-settle.js';
 import { recoverFailedCreateIdentifier } from './failed-create-recovery.js';
+import { declaredCreateKey, refuseHeldCreateKey } from './create-held-key.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
 
@@ -54,6 +57,12 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
+  refuseHeldCreateKey(
+    logicalId,
+    resourceType,
+    declaredCreateKey(resourceType, properties),
+    'before'
+  );
   // go-to-k/cdkd#6962: a create AWS refuses until a --no-wait target is ready.
   await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
   const mask = maskerOrIdentity(context?.maskSecrets);
@@ -76,6 +85,7 @@ export async function createInIdLogScope(
   // (issue #2925) runs alongside the create rather than after it. Never
   // rejects, so an early return or a throw below leaves nothing unhandled.
   const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
+  let requestToken: string | undefined;
 
   try {
     // Start resource creation
@@ -119,6 +129,7 @@ export async function createInIdLogScope(
     this.logger.debug(
       `Create request submitted for ${logicalId}, token: ${createResponse.ProgressEvent.RequestToken}`
     );
+    requestToken = createResponse.ProgressEvent.RequestToken;
 
     // Wait for creation to complete
     let progressEvent: {
@@ -161,6 +172,7 @@ export async function createInIdLogScope(
     }
 
     idLog.addId(progressEvent.Identifier);
+    refuseHeldCreateKey(logicalId, resourceType, progressEvent.Identifier, 'success');
 
     // go-to-k/cdkd#8173: the handler's SUCCESS is not CloudFormation's
     // verdict when the service's own stack behind the resource failed.
@@ -236,7 +248,14 @@ export async function createInIdLogScope(
     // cancellation or an abandoned wait can carry the identifier the
     // handler materialized, and the status text can quote it.
     idLog.addId(identifierCarriedBy(error));
-    await this.cleanupFailedCreateRemnant(error, resourceType, logicalId, mask);
+    await this.cleanupFailedCreateRemnant(
+      error,
+      resourceType,
+      logicalId,
+      mask,
+      properties,
+      requestToken
+    );
     this.handleError(error, 'CREATE', resourceType, logicalId);
   }
 }
@@ -283,7 +302,9 @@ export async function cleanupFailedCreateRemnant(
   resourceType: string,
   logicalId: string,
   // The create's masker, forwarded to the remnant's delete (go-to-k/cdkd#2007).
-  mask: MaskerFn
+  mask: MaskerFn,
+  properties?: Record<string, unknown>,
+  requestToken?: string
 ): Promise<void> {
   if (!(error instanceof CloudControlOperationFailedError)) return;
   if (error.ccOperation !== 'CREATE' || !error.physicalId) return;
@@ -292,7 +313,25 @@ export async function cleanupFailedCreateRemnant(
   // operation — the identifier may name a resource this request did not
   // materialize, so deleting it is not ours to do either.
   if (error.ccErrorCode === 'ResourceConflict') return;
+  refuseHeldCreateKey(logicalId, resourceType, error.physicalId, 'failure');
 
+  // This compensating delete has no state record or delete bag.
+  const protection = unmeasuredProtectionPath(resourceType, properties);
+  if (protection) {
+    // An identifier on FAILED is not proof of ownership. Do not hand it
+    // to rollback as a deletable orphan or retry into a second resource.
+    const check = requestToken
+      ? `Inspect the failed request with:\n  ${await this.buildResumeCommand(requestToken)}`
+      : 'Inspect the failed Cloud Control request in AWS.';
+    const message =
+      safeMsg`Cloud Control CREATE of ${logicalId} (${resourceType}) failed. ${protection} may protect a resource left in AWS. ` +
+      'cdkd did not delete it. Verify ownership and reconcile it in AWS before retrying. ' +
+      check;
+    this.logger.warn(message);
+    throw markNonRetryable(
+      new ProvisioningError(message, resourceType, logicalId, undefined, error)
+    );
+  }
   this.logger.info(
     `CREATE of ${logicalId} failed after materializing ${error.physicalId}; deleting the remnant so a retry can re-create it`
   );

@@ -137,6 +137,46 @@ describe('the deploy engine binds the stack records around each provider call (#
     );
   }
 
+  it.each(['create', 'update', 'replacement'] as const)('indexes a %s after the first key lookup (#8310)', async (kind) => {
+    const engine = makeEngine();
+    let keys: NonNullable<ReturnType<typeof getStackRecords>>['ccCreateKeys'];
+    const mint = async () => {
+      keys = getStackRecords()!.ccCreateKeys!;
+      keys.holder(TYPE, 'prime', 'Other');
+      return { physicalId: 'minted', attributes: {}, wasReplaced: false };
+    };
+    provider.create = vi.fn(mint);
+    provider.update = vi.fn(mint);
+    const creating = kind === 'create';
+    const replacing = kind === 'replacement';
+    const properties = { ...RULE, Description: 'changed' };
+    const template = {
+      Resources: { Own: { Type: TYPE, Properties: properties, UpdateReplacePolicy: 'Retain' } },
+    } as unknown as CloudFormationTemplate;
+    const current = {
+      version: 10,
+      stackName: 'MyStack',
+      region: 'us-east-1',
+      resources: creating ? {} : { Own: record() },
+      outputs: {},
+      lastModified: 0,
+      orphans: [{ logicalId: 'Lost', state: { ...record(), physicalId: 'lost' }, orphanedAt: 1 }],
+    } as unknown as StackState;
+    const change = {
+      logicalId: 'Own',
+      changeType: creating ? 'CREATE' : 'UPDATE',
+      resourceType: TYPE,
+      currentProperties: creating ? undefined : RULE,
+      desiredProperties: properties,
+      propertyChanges: [{ path: 'Description', oldValue: undefined, newValue: 'changed', requiresReplacement: replacing }],
+    } as unknown as ResourceChange;
+    await executeDeployment(engine, template, current, new Map([['Own', change]]), {} as never, [['Own']], 'MyStack', template);
+    expect(provider.create).toHaveBeenCalledTimes(kind === 'update' ? 0 : 1);
+    expect(provider.update).toHaveBeenCalledTimes(kind === 'update' ? 1 : 0);
+    expect(keys!.holder(TYPE, 'minted', 'Other')).toBe('Own');
+    expect(keys!.holder(TYPE, 'lost', 'Other')).toMatch(/orphan/);
+  });
+
   it('a CREATE sees the live records; DELETEs see as survivors only what the DELETE phase keeps or retains', async () => {
     const template = {
       Resources: {

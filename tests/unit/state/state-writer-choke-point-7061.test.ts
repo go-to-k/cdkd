@@ -144,8 +144,8 @@ const SITES: Record<string, Site> = {
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,
   },
-  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:de85a816ee>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
-  ['src/deployment/cc-pending-requests.ts#settlePending#<callback:b57dbcdd81>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:3435be4db7>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  ['src/deployment/cc-pending-requests.ts#settlePending#<callback:304e43f56b>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
 
   // `cdkd scrub`: the whole point of the command; the save helper is handed
   // states its rewrite pass rebuilt.

@@ -147,7 +147,7 @@ echo "==> Phase 2: rename the group without --replace (must fail and roll back)"
 P2_LOG="$(mktemp -t cdkd-sgrr-p2.XXXXXX)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P2_LOG}" 2>&1
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes >"${P2_LOG}" 2>&1
 P2_RC=$?
 set -e
 cat "${P2_LOG}"
@@ -195,7 +195,7 @@ echo "==> Phase 2b: rename with --replace while a later resource fails (must rol
 P2B_LOG="$(mktemp -t cdkd-sgrr-p2b.XXXXXX)"
 set +e
 CDKD_TEST_UPDATE=true CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --replace >"${P2B_LOG}" 2>&1
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes --replace >"${P2B_LOG}" 2>&1
 P2B_RC=$?
 set -e
 cat "${P2B_LOG}"
@@ -230,7 +230,7 @@ rm -f "${P2B_LOG}"
 # --- Phase 3: rename with --replace --------------------------------------
 echo "==> Phase 3: rename the group with --replace"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --replace
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes --replace
 if [ "$(schedule_group_of "${G2}")" != "${G2}" ]; then
   echo "FAIL: schedule ${SCHEDULE} not found in ${G2} after Phase 3" >&2
   exit 1

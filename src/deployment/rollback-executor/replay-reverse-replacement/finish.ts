@@ -1,4 +1,5 @@
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
+import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
@@ -331,6 +332,9 @@ export async function finishReverseReplacement(
   // go-to-k/cdkd#5064: a delete deferred past this save leaves the new
   // resource in no record until it runs, so it is reported as superseded
   // first; a run killed in between leaves it for the next deploy to delete.
+  const retained =
+    !deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current);
+  if (retained) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
   const deferral =
     s.deferral !== undefined &&
     !deletedNewFirst &&
@@ -360,6 +364,7 @@ export async function finishReverseReplacement(
   // claim, so a role qualifies. Anything else keeps the in-memory deferral.
   const recordSuperseded = deferral?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   if (recordSuperseded) deferral?.onSuperseded?.(superseded);
+  getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
   // The delete of the new resource and the closing line and event. A
@@ -374,7 +379,7 @@ export async function finishReverseReplacement(
     let survivorReason: string | undefined;
     // go-to-k/cdkd#4628: the record's id may be unaddressable here.
     const survivorId = retainedSurvivorId(current, op);
-    if (!deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current)) {
+    if (retained) {
       // Issue #2598: the ordinary create-first path — the old resource is
       // already re-created and state already points at it, so honouring
       // `UpdateReplacePolicy: Retain` on the new copy costs nothing and

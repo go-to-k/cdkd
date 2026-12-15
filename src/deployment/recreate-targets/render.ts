@@ -122,7 +122,9 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
     lines.push(
       `${FLAG_UMBRELLA} would destroy + recreate ` +
         `${validation.blockedStatefulTargets.length} stateful resource(s). ` +
-        `Recreate loses ALL data — no automatic data migration. Re-run with ` +
+        (validation.blockedStatefulTargets.some((t) => t.statefulReason === 'unreviewed')
+          ? `Recreate can lose data — no automatic data migration. Re-run with `
+          : `Recreate loses ALL data — no automatic data migration. Re-run with `) +
         `--force-stateful-recreation to acknowledge the data-loss footgun.` +
         (validation.blockedStatefulTargets.some((t) => t.protectionEvidence !== undefined)
           ? ` A resource carrying deletion protection needs more than that flag: see ` +

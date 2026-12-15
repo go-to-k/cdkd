@@ -6,6 +6,7 @@
 import { movesRecord } from '../../rollback-executor/revision-readers.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
+import { CcCreateKeys } from '../../cc-create-keys.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -157,7 +158,13 @@ export async function settleJournalAfterSuccess(
   const stripOnFailure = new Map<string, () => Promise<void>>();
   const [ownLeft] = await Promise.all([
     (async (): Promise<number> => {
-      await orphanUntakenResumes(deps, stackName, finalResources);
+      await orphanUntakenResumes(
+        deps,
+        stackName,
+        finalResources,
+        previousState,
+        completedOperations
+      );
       // The deploy read no journal under this lock, and nothing wrote one
       // since: no orphan to act on and nothing to delete. The key's leftover
       // versions were purged from the start of the deploy (step 1b).
@@ -461,10 +468,17 @@ export async function settleNestedChildrenAfterCleanRollback(
 async function orphanUntakenResumes(
   deps: RollbackDeps,
   stackName: string,
-  finalResources: Record<string, ResourceState>
+  finalResources: Record<string, ResourceState>,
+  previousState: StackState,
+  completedOps: readonly CompletedOperation[]
 ): Promise<void> {
   if (deps.resumedCreates().size === 0) return;
   const untaken = new Map([...deps.resumedCreates().values()].map((r) => [r.requestToken, r]));
+  const keys = new CcCreateKeys(finalResources, undefined, {
+    state: previousState,
+    segments: deps.ccCreateSegments?.(),
+    completedOps,
+  });
   deps.resetResumedCreates();
   try {
     await deps.stateBackend.rewriteRollbackJournalFailedOperations(
@@ -476,7 +490,12 @@ async function orphanUntakenResumes(
             ? undefined
             : untaken.get(op.pendingCloudControlRequest.requestToken);
         if (resumed === undefined) return op;
-        if (resumed.gone || finalResources[op.logicalId]?.physicalId === resumed.identifier) {
+        if (
+          resumed.gone ||
+          finalResources[op.logicalId]?.physicalId === resumed.identifier ||
+          // A sibling can have taken this key during the deploy (#8310).
+          keys.holder(op.resourceType, resumed.identifier, op.logicalId) !== undefined
+        ) {
           return withoutPendingRequest(op);
         }
         // Offered only when its identifier was proven unique (cc-pending-requests.ts).

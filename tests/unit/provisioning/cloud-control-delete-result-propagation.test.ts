@@ -18,6 +18,8 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
  * the provider's own delete.
  */
 
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+
 const mockCloudControlSend = vi.hoisted(() => vi.fn());
 const mockAsgDelete = vi.hoisted(() => vi.fn());
 const warnSpy = vi.hoisted(() => vi.fn());
@@ -149,7 +151,10 @@ describe('CloudControlProvider failed-create remnant cleanup reports a skipped s
    * `cleanupFailedCreateRemnant`: the CreateResource returns a token, the
    * status poll reports FAILED carrying the materialized identifier.
    */
-  async function runFailedCreate(): Promise<unknown> {
+  async function runFailedCreate(
+    type = RESOURCE_TYPE,
+    properties: Record<string, unknown> = { Name: REMNANT }
+  ): Promise<unknown> {
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       const name = cmd.constructor.name;
       if (name === 'CreateResourceCommand') {
@@ -161,7 +166,7 @@ describe('CloudControlProvider failed-create remnant cleanup reports a skipped s
             OperationStatus: 'FAILED',
             StatusMessage: 'Resource stabilization failed',
             ErrorCode: 'GeneralServiceException',
-            TypeName: RESOURCE_TYPE,
+            TypeName: type,
             Identifier: REMNANT,
           },
         });
@@ -169,11 +174,35 @@ describe('CloudControlProvider failed-create remnant cleanup reports a skipped s
       return Promise.resolve({});
     });
 
-    return provider.create('MyCanary', RESOURCE_TYPE, { Name: REMNANT }).then(
+    return provider.create('MyCanary', type, properties).then(
       () => undefined,
       (err: unknown) => err
     );
   }
+
+  it('keeps a failed create with a protection setting before the bag-less cleanup (#8310)', async () => {
+    const del = vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
+    const error = await runFailedCreate('AWS::CloudTrail::EventDataStore', {
+      Name: REMNANT,
+      TerminationProtectionEnabled: true,
+    });
+    expect(error).toBeInstanceOf(Error);
+    expect(del).not.toHaveBeenCalled();
+    expect(isMarkedNonRetryable(error)).toBe(true);
+    expect(String(error)).toContain('TerminationProtectionEnabled');
+    expect(String(error)).toContain('get-resource-request-status');
+    expect(String(error)).toContain('tok-1');
+    expect(String(error)).toContain('us-east-1');
+    expect(String(error)).not.toContain(REMNANT);
+    expect(warnings().join(' ')).toContain('TerminationProtectionEnabled');
+  });
+
+  it('does not submit a protected Cloud Control delete even with --remove-protection (#8310)', async () => {
+    await expect(provider.delete('Store', 'store', 'AWS::CloudTrail::EventDataStore',
+      { TerminationProtectionEnabled: true }, { removeProtection: true }
+    )).rejects.toThrow('TerminationProtectionEnabled');
+    expect(mockCloudControlSend).not.toHaveBeenCalled();
+  });
 
   it('warns that the remnant is still there instead of claiming it was removed', async () => {
     const deleteSpy = vi

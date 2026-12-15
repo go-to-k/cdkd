@@ -106,6 +106,17 @@ describe('DynamoDBGlobalTableProvider create() created-before-failure mark (#458
     mockSend.mockReset();
   });
 
+  it('cleans up a failed create when only disassociation protection is set (#8334)', async () => {
+    route({ UpdateTimeToLiveCommand: accessDenied('UpdateTimeToLive') });
+    const error = await createError({
+      ...PROPS,
+      Replicas: [{ Region: 'us-east-1', DisassociationProtectionEnabled: true }],
+    });
+    expect(sentNames()).toContain('UpdateTimeToLiveCommand');
+    expect(sentNames()).toContain('DeleteTableCommand');
+    expect(createdBeforeFailure(error, LOGICAL_ID, RESOURCE_TYPE)).toBeUndefined();
+  });
+
   it('marks the table name when a post-create step fails and the cleanup DeleteTable fails', async () => {
     route({
       UpdateTimeToLiveCommand: accessDenied('UpdateTimeToLive'),

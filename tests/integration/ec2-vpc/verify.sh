@@ -447,7 +447,7 @@ set +e
 env -u CDKD_TEST_ENI_UNASSIGN CDKD_SDK_CALL_LOG="${P2_CALLS}" CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes 2>&1 | tee "${P2_LOG}"
+  --force-stateful-recreation --yes 2>&1 | tee "${P2_LOG}"
 P2_RC=${PIPESTATUS[0]}
 set -e
 if [ "${P2_RC}" -ne 0 ]; then

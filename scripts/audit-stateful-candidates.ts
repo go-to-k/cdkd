@@ -400,6 +400,760 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   // unprovable emptiness must not read as empty. The cost of being wrong in
   // that direction is one `--force-stateful-recreation` flag; the cost of
   // being wrong in the other is the user's data.
+  // Replacement fixtures and L2 types (#8310), checked against the registry property,
+  // create-only and read-only captures. Keep ambiguous cases guarded.
+  [
+    'AWS::EC2::DHCPOptions',
+    '(a) DomainName, DNS, NetBIOS, NTP and lease settings define the options. The association and VPC are separate.',
+  ],
+  [
+    'AWS::EC2::VPCDHCPOptionsAssociation',
+    '(b) DhcpOptionsId and VpcId identify an existing options set and VPC. Both outlive the association.',
+  ],
+  [
+    'AWS::IAM::GroupPolicy',
+    '(a) PolicyDocument describes the inline policy on GroupName. Group membership is independent.',
+  ],
+  [
+    'AWS::IoT::ThingType',
+    '(a) ThingTypeProperties and DeprecateThingType describe the type. Things are separate resources.',
+  ],
+  [
+    'AWS::Route53::RecordSetGroup',
+    '(a) RecordSets declares the complete batch of records for a separate hosted zone.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverRule',
+    '(a) DomainName, RuleType, TargetIps and ResolverEndpointId define DNS routing. No query data is stored.',
+  ],
+  [
+    'AWS::ApiGateway::Authorizer',
+    '(a) AuthorizerUri, provider ARNs and identity settings define the authorizer. Only cached results expire.',
+  ],
+  [
+    'AWS::ApiGateway::BasePathMapping',
+    '(b) BasePath and DomainName route to a separate RestApiId and Stage.',
+  ],
+  [
+    'AWS::ApiGateway::DomainName',
+    '(b) The custom domain references ACM certificate ARNs. Both certificates and API resources are independent.',
+  ],
+  [
+    'AWS::ApiGateway::GatewayResponse',
+    '(a) ResponseType, StatusCode, ResponseTemplates and ResponseParameters describe the error response.',
+  ],
+  [
+    'AWS::ApiGateway::Method',
+    '(a) HttpMethod, integration, authorization and responses define one method. The integration target survives.',
+  ],
+  [
+    'AWS::ApiGateway::Model',
+    '(a) Schema and ContentType fully describe the model on RestApiId.',
+  ],
+  [
+    'AWS::ApiGateway::RequestValidator',
+    '(a) ValidateRequestBody and ValidateRequestParameters declare the validation rules.',
+  ],
+  [
+    'AWS::ApiGateway::Resource',
+    '(a) ParentId and PathPart define the path. Methods are separate resources.',
+  ],
+  [
+    'AWS::ApiGateway::UsagePlanKey',
+    '(b) Associates KeyId with UsagePlanId. Neither the API key nor the plan belongs to the association.',
+  ],
+  [
+    'AWS::ApiGateway::VpcLink',
+    '(b) TargetArns point to independent load balancers. The link holds no requests.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Api',
+    '(a) Body or BodyS3Location supplies the API definition. Quick-create uses Target and RouteKey, otherwise routes and integrations are separate resources.',
+  ],
+  [
+    'AWS::ApiGatewayV2::ApiMapping',
+    '(b) ApiId and Stage select an independent API behind a custom DomainName.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Authorizer',
+    '(a) AuthorizerUri, JwtConfiguration and identity settings define the authorizer. Cached decisions are derived.',
+  ],
+  [
+    'AWS::ApiGatewayV2::DomainName',
+    '(b) DomainNameConfigurations reference independent certificates. The API mappings are separate resources.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Integration',
+    '(a) IntegrationUri, templates and parameter mappings configure calls to an independent backend.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Route',
+    '(a) RouteKey, Target and authorization settings define the route. The integration survives.',
+  ],
+  [
+    'AWS::ApiGatewayV2::RouteResponse',
+    '(a) RouteResponseKey, models and parameters declare the response for RouteId.',
+  ],
+  [
+    'AWS::ApiGatewayV2::VpcLink',
+    '(a) SecurityGroupIds and SubnetIds define network access to separate targets.',
+  ],
+  [
+    'AWS::AppConfig::Deployment',
+    '(b) ConfigurationVersion selects a separate configuration. DeploymentNumber and State track rollout.',
+  ],
+  [
+    'AWS::AppConfig::DeploymentStrategy',
+    '(a) GrowthFactor, GrowthType and deployment and bake times describe the rollout strategy.',
+  ],
+  [
+    'AWS::AppConfig::ExtensionAssociation',
+    '(b) Links a version of ExtensionIdentifier to ResourceIdentifier with declared parameters.',
+  ],
+  [
+    'AWS::AppConfig::HostedConfigurationVersion',
+    '(a) Content and ContentType supply the complete payload of this one hosted version.',
+  ],
+  [
+    'AWS::AppMesh::GatewayRoute',
+    '(a) Spec supplies the gateway route on the named virtual gateway.',
+  ],
+  [
+    'AWS::AppMesh::Mesh',
+    '(a) Spec configures the mesh. Its virtual nodes, services and routes are separate resources.',
+  ],
+  [
+    'AWS::AppMesh::Route',
+    '(a) Spec supplies route matching and forwarding on VirtualRouterName.',
+  ],
+  [
+    'AWS::AppMesh::VirtualGateway',
+    '(a) Spec declares the gateway listeners and backends. Routes are separate resources.',
+  ],
+  [
+    'AWS::AppMesh::VirtualNode',
+    '(a) Spec defines the virtual node and service discovery settings. The workload runs elsewhere.',
+  ],
+  [
+    'AWS::AppMesh::VirtualRouter',
+    '(a) Spec declares listeners. Routes on the virtual router are separate resources.',
+  ],
+  [
+    'AWS::AppMesh::VirtualService',
+    '(a) Spec identifies the service provider. The workloads it routes to are independent.',
+  ],
+  [
+    'AWS::AppSync::ChannelNamespace',
+    '(a) HandlerConfigs, code or CodeS3Location and auth modes define the namespace. Published events are transient.',
+  ],
+  [
+    'AWS::AppSync::DataSource',
+    '(b) The data source config points at an independent backend such as a DynamoDB table or Lambda function.',
+  ],
+  [
+    'AWS::AppSync::DomainName',
+    '(b) DomainName selects a certificate by CertificateArn. The certificate and API survive.',
+  ],
+  [
+    'AWS::AppSync::DomainNameApiAssociation',
+    '(b) Associates DomainName and ApiId without owning either.',
+  ],
+  [
+    'AWS::AppSync::FunctionConfiguration',
+    '(a) Code, mapping templates or their S3 locations and DataSourceName define the function.',
+  ],
+  [
+    'AWS::AppSync::SourceApiAssociation',
+    '(b) Links SourceApiIdentifier to MergedApiIdentifier. Merge status and timestamps are derived.',
+  ],
+  [
+    'AWS::AutoScaling::LaunchConfiguration',
+    '(a) ImageId, UserData and block device mappings describe launches. Existing instances are separate.',
+  ],
+  [
+    'AWS::AutoScaling::LifecycleHook',
+    '(a) LifecycleTransition, notification target and timeout define the hook. Pending transitions are in flight.',
+  ],
+  [
+    'AWS::AutoScaling::ScalingPolicy',
+    '(a) Target tracking, scaling steps and adjustment settings configure the separate AutoScalingGroupName.',
+  ],
+  [
+    'AWS::AutoScaling::ScheduledAction',
+    '(a) Recurrence, time bounds and desired capacity define an action on a separate Auto Scaling group.',
+  ],
+  [
+    'AWS::Backup::BackupSelection',
+    '(b) BackupSelection identifies resources for BackupPlanId. Recovery points belong to vaults.',
+  ],
+  [
+    'AWS::Batch::JobDefinition',
+    '(a) ContainerProperties, EcsProperties, EksProperties or NodeProperties and parameters define a job revision. Job input and output live elsewhere.',
+  ],
+  [
+    'AWS::Batch::SchedulingPolicy',
+    '(a) FairsharePolicy and QuotaSharePolicy define scheduling rules for separate queues.',
+  ],
+  [
+    'AWS::BedrockAgentCore::Policy',
+    '(a) Definition, EnforcementMode and ValidationMode declare a policy in PolicyEngineId.',
+  ],
+  [
+    'AWS::BedrockAgentCore::RuntimeEndpoint',
+    '(b) AgentRuntimeId and AgentRuntimeVersion select the runtime. LiveVersion and TargetVersion describe routing.',
+  ],
+  [
+    'AWS::Chatbot::SlackChannelConfiguration',
+    '(b) SlackWorkspaceId, SlackChannelId and SnsTopicArns link independent channels and topics.',
+  ],
+  [
+    'AWS::CloudFront::Function',
+    '(a) FunctionCode and FunctionConfig supply the edge function. AutoPublish controls publication.',
+  ],
+  [
+    'AWS::CloudFront::MonitoringSubscription',
+    '(a) MonitoringSubscription declares monitoring on DistributionId. It holds no metric samples.',
+  ],
+  [
+    'AWS::CloudFront::RealtimeLogConfig',
+    '(b) Fields and SamplingRate select records sent to separate EndPoints.',
+  ],
+  [
+    'AWS::CloudTrail::Trail',
+    '(b) Trail selectors send events to S3BucketName and optionally CloudWatchLogsLogGroupArn. Both destinations outlive the trail.',
+  ],
+  [
+    'AWS::CloudWatch::AlarmMuteRule',
+    '(a) MuteTargets, Rule and dates describe muting. The alarms remain independent.',
+  ],
+  [
+    'AWS::CloudWatch::Dashboard',
+    '(a) DashboardBody describes the whole dashboard. Metrics are separate.',
+  ],
+  [
+    'AWS::CodeBuild::Fleet',
+    '(c) ComputeConfiguration and BaseCapacity specify build capacity. Workers are transient.',
+  ],
+  [
+    'AWS::CodeBuild::Project',
+    '(b) Source, Artifacts, LogsConfig and FileSystemLocations use independent storage. DeleteProject explicitly preserves builds.',
+  ],
+  [
+    'AWS::CodeDeploy::DeploymentConfig',
+    '(a) MinimumHealthyHosts, TrafficRoutingConfig and ZonalConfig describe deployment settings.',
+  ],
+  [
+    'AWS::CodePipeline::CustomActionType',
+    '(a) Provider, Version, configuration properties and artifact details declare an action type.',
+  ],
+  [
+    'AWS::CodePipeline::Webhook',
+    '(a) AuthenticationConfiguration, filters and pipeline target define a webhook. Deliveries are transient.',
+  ],
+  [
+    'AWS::CodeStarNotifications::NotificationRule',
+    '(b) EventTypeIds route notifications from Resource to separate Targets.',
+  ],
+  [
+    'AWS::Cognito::IdentityPoolRoleAttachment',
+    '(b) RoleMappings select independent IAM roles for IdentityPoolId.',
+  ],
+  [
+    'AWS::Cognito::UserPoolResourceServer',
+    '(a) Identifier and Scopes declare the resource server. The user pool owns the users.',
+  ],
+  [
+    'AWS::DocDB::DBClusterParameterGroup',
+    '(a) Family and Parameters configure separate DocumentDB clusters.',
+  ],
+  [
+    'AWS::DocDB::DBSubnetGroup',
+    '(b) SubnetIds name independent subnets. The subnet group holds no database content.',
+  ],
+  [
+    'AWS::EC2::ClientVpnAuthorizationRule',
+    '(a) TargetNetworkCidr and group access settings declare one authorization rule.',
+  ],
+  [
+    'AWS::EC2::ClientVpnEndpoint',
+    '(c) AuthenticationOptions, routes and network settings govern connections. Session logs go to the ConnectionLogOptions destination.',
+  ],
+  [
+    'AWS::EC2::ClientVpnRoute',
+    '(a) DestinationCidrBlock and TargetVpcSubnetId declare a route on ClientVpnEndpointId.',
+  ],
+  [
+    'AWS::EC2::ClientVpnTargetNetworkAssociation',
+    '(b) Associates a subnet or availability zone with ClientVpnEndpointId. The endpoint survives.',
+  ],
+  [
+    'AWS::EC2::CustomerGateway',
+    '(a) IpAddress, BGP ASN and certificate reference describe the remote VPN device.',
+  ],
+  [
+    'AWS::EC2::EgressOnlyInternetGateway',
+    '(c) An outbound gateway for VpcId. It holds only connections in flight.',
+  ],
+  [
+    'AWS::EC2::FlowLog',
+    '(b) LogDestination or LogGroupName identifies a separate destination for the captured traffic.',
+  ],
+  [
+    'AWS::EC2::NatGateway',
+    '(c) Address allocations and network settings configure translation. Active connections are transient.',
+  ],
+  [
+    'AWS::EC2::NetworkAcl',
+    '(a) VpcId selects the network. Rules and subnet associations are separate resources.',
+  ],
+  [
+    'AWS::EC2::NetworkAclEntry',
+    '(a) RuleNumber, protocol, CIDR, port range and action declare one ACL rule.',
+  ],
+  [
+    'AWS::EC2::PlacementGroup',
+    '(a) Strategy, partition count and spread settings define placement. Instances are independent.',
+  ],
+  [
+    'AWS::EC2::SecurityGroup',
+    '(a) SecurityGroupIngress and SecurityGroupEgress declare the rules inline or as sibling resources. Interfaces are independent.',
+  ],
+  [
+    'AWS::EC2::SecurityGroupEgress',
+    '(a) Protocol, ports and destination define a single outbound rule on GroupId.',
+  ],
+  [
+    'AWS::EC2::VPC',
+    '(a) CIDR, DNS and tenancy settings configure a network. Subnets, route tables and workloads are separate resources.',
+  ],
+  [
+    'AWS::EC2::VPCCidrBlock',
+    '(a) CIDR or IPAM selection declares an address range on VpcId.',
+  ],
+  [
+    'AWS::EC2::VPCEndpoint',
+    '(b) Network and policy settings connect VpcId to an independent service or resource. DNS entries and interfaces are derived.',
+  ],
+  [
+    'AWS::EC2::VPCEndpointServicePermissions',
+    '(a) AllowedPrincipals and transit gateway permissions define access to a separate ServiceId.',
+  ],
+  [
+    'AWS::EC2::VPNConnectionRoute',
+    '(a) DestinationCidrBlock declares a route over VpnConnectionId.',
+  ],
+  [
+    'AWS::EC2::VPNGateway',
+    '(c) Type and AmazonSideAsn define a VPN gateway. Connections and routes are separate resources.',
+  ],
+  [
+    'AWS::ECS::CapacityProvider',
+    '(c) AutoScalingGroupProvider or ManagedInstancesProvider supplies task capacity. Running tasks are separate.',
+  ],
+  [
+    'AWS::ECS::ClusterCapacityProviderAssociations',
+    '(b) CapacityProviders and the default strategy link separate providers to Cluster.',
+  ],
+  [
+    'AWS::EFS::MountTarget',
+    '(b) FileSystemId selects the independent file system. The mount target supplies network access to its files.',
+  ],
+  [
+    'AWS::EKS::AccessEntry',
+    '(a) AccessPolicies, KubernetesGroups and PrincipalArn describe cluster access. Neither principal nor cluster is owned.',
+  ],
+  [
+    'AWS::EKS::FargateProfile',
+    '(a) Selectors, Subnets and PodExecutionRoleArn configure pod placement on a separate cluster.',
+  ],
+  [
+    'AWS::EKS::PodIdentityAssociation',
+    '(b) Maps a cluster, Namespace and ServiceAccount to RoleArn. Both identities remain independent.',
+  ],
+  [
+    'AWS::ElasticLoadBalancing::LoadBalancer',
+    '(c) Listeners and health checks route connections to separate Instances. AccessLoggingPolicy selects external storage.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::ListenerCertificate',
+    '(b) Attaches Certificates to ListenerArn. The listener and certificates are separate resources.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::TrustStore',
+    '(b) CaCertificatesBundleS3Bucket and key reference an independent object. Certificate count is derived.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
+    '(b) RevocationContents references external revocation lists for TrustStoreArn.',
+  ],
+  [
+    'AWS::Events::ApiDestination',
+    '(a) InvocationEndpoint, HttpMethod, ConnectionArn and rate limit define the destination. Calls are transient.',
+  ],
+  [
+    'AWS::Events::EventBus',
+    '(c) Events are in flight. DeadLetterConfig, log destinations and archives point to separate resources.',
+  ],
+  [
+    'AWS::Events::EventBusPolicy',
+    '(a) Statement or Action, Condition and Principal define one grant on EventBusName.',
+  ],
+  [
+    'AWS::GlobalAccelerator::EndpointGroup',
+    '(b) EndpointConfigurations identify separate endpoints. Health checks and traffic settings only route requests.',
+  ],
+  [
+    'AWS::GlobalAccelerator::Listener',
+    '(a) PortRanges, Protocol and ClientAffinity declare a listener on AcceleratorArn.',
+  ],
+  [
+    'AWS::Glue::DataCatalogEncryptionSettings',
+    '(a) DataCatalogEncryptionSettings defines encryption for CatalogId. The catalog and its metadata are separate.',
+  ],
+  [
+    'AWS::Glue::DataQualityRuleset',
+    '(a) Ruleset describes checks against TargetTable. The table and data are independent.',
+  ],
+  [
+    'AWS::Glue::Trigger',
+    '(a) Schedule, Predicate and Actions define a trigger. Jobs are separate.',
+  ],
+  [
+    'AWS::IAM::Group',
+    '(a) Policies and ManagedPolicyArns configure the group. Sibling resources declare membership and foreign members block deletion (#6808).',
+  ],
+  [
+    'AWS::IAM::OIDCProvider',
+    '(a) Url, ClientIdList and ThumbprintList register an independent identity provider.',
+  ],
+  [
+    'AWS::Kinesis::ResourcePolicy',
+    '(a) ResourcePolicy declares access on ResourceArn. The stream and records are independent.',
+  ],
+  [
+    'AWS::Kinesis::StreamConsumer',
+    '(b) ConsumerName registers a reader on StreamARN. The stream holds the records.',
+  ],
+  [
+    'AWS::Lambda::Alias',
+    '(b) FunctionName and FunctionVersion select a separate version. RoutingConfig only divides traffic.',
+  ],
+  [
+    'AWS::Lambda::LayerVersionPermission',
+    '(a) Action, Principal and OrganizationId declare one permission on LayerVersionArn.',
+  ],
+  [
+    'AWS::Lambda::ResourcePolicy',
+    '(a) PolicyDocument defines access on a separate ResourceArn.',
+  ],
+  [
+    'AWS::Lambda::Url',
+    '(b) TargetFunctionArn and Qualifier identify the independent function behind the URL.',
+  ],
+  [
+    'AWS::Lambda::WebFunctionEndpoint',
+    '(b) FunctionName and RevisionWeights select independent function revisions. Scaling and throttling affect traffic.',
+  ],
+  [
+    'AWS::Logs::DeliveryDestination',
+    '(b) DestinationResourceArn identifies external log storage. The destination sets format and access policy.',
+  ],
+  [
+    'AWS::Logs::Destination',
+    '(b) TargetArn identifies a separate log target. RoleArn and DestinationPolicy govern access.',
+  ],
+  [
+    'AWS::Logs::MetricFilter',
+    '(a) FilterPattern and MetricTransformations configure extraction from an independent LogGroupName.',
+  ],
+  [
+    'AWS::Logs::ResourcePolicy',
+    '(a) PolicyDocument declares the complete access policy. Log groups are independent.',
+  ],
+  [
+    'AWS::Logs::SubscriptionFilter',
+    '(b) FilterPattern selects records from LogGroupName for DestinationArn. Both endpoints are separate.',
+  ],
+  [
+    'AWS::Logs::Transformer',
+    '(a) TransformerConfig defines transformations for a separate LogGroupIdentifier.',
+  ],
+  [
+    'AWS::RDS::DBClusterParameterGroup',
+    '(a) Family and Parameters describe settings. Database content belongs to separate clusters.',
+  ],
+  [
+    'AWS::RDS::DBParameterGroup',
+    '(a) Family and Parameters describe settings for independent DB instances.',
+  ],
+  [
+    'AWS::RDS::DBProxy',
+    '(b) Auth and network settings configure database connections. Target groups refer to databases that outlive the proxy.',
+  ],
+  [
+    'AWS::RDS::DBProxyEndpoint',
+    '(b) DBProxyName and TargetRole direct connections to an independent proxy. Databases are separate.',
+  ],
+  [
+    'AWS::RDS::DBProxyTargetGroup',
+    '(b) DBClusterIdentifiers and DBInstanceIdentifiers name independent databases behind DBProxyName.',
+  ],
+  [
+    'AWS::RDS::DBSubnetGroup',
+    '(b) SubnetIds group existing subnets. Database content remains on separate databases.',
+  ],
+  [
+    'AWS::RDS::OptionGroup',
+    '(a) OptionConfigurations declare engine options. The group stores no database content.',
+  ],
+  [
+    'AWS::Route53::DNSSEC',
+    '(a) HostedZoneId selects where to enable signing. Zone records and signing keys are separate resources.',
+  ],
+  [
+    'AWS::Route53::HealthCheck',
+    '(c) HealthCheckConfig specifies the probe. Health is derived from observations of independent endpoints.',
+  ],
+  [
+    'AWS::Route53::KeySigningKey',
+    '(b) KeyManagementServiceArn references an independent KMS key for signing HostedZoneId.',
+  ],
+  [
+    'AWS::Route53::RecordSet',
+    '(a) ResourceRecords or AliasTarget, TTL and routing settings declare one record set on a separate zone.',
+  ],
+  [
+    'AWS::S3::BucketPolicy',
+    '(a) PolicyDocument defines access for Bucket. Its objects remain in the independent bucket.',
+  ],
+  [
+    'AWS::SES::ConfigurationSetEventDestination',
+    '(b) EventDestination identifies an independent target for events from ConfigurationSetName.',
+  ],
+  [
+    'AWS::SES::ReceiptFilter',
+    '(a) Filter declares the IP range and receipt policy.',
+  ],
+  [
+    'AWS::SES::ReceiptRule',
+    '(a) Rule and After declare the actions and position in RuleSetName. Mail destinations are independent.',
+  ],
+  [
+    'AWS::SES::ReceiptRuleSet',
+    '(a) RuleSetName declares the set. Receipt rules are separate resources, and the set holds no mail.',
+  ],
+  [
+    'AWS::SecretsManager::ResourcePolicy',
+    '(a) ResourcePolicy and BlockPublicPolicy declare access to a separate SecretId.',
+  ],
+  [
+    'AWS::SecretsManager::RotationSchedule',
+    '(b) RotationRules and rotation function references configure rotation. Secret versions belong to SecretId.',
+  ],
+  [
+    'AWS::ServiceCatalog::LaunchNotificationConstraint',
+    '(a) NotificationArns declare notification targets for PortfolioId and ProductId.',
+  ],
+  [
+    'AWS::ServiceCatalog::LaunchRoleConstraint',
+    '(a) RoleArn or LocalRoleName designates a separate role for the portfolio product.',
+  ],
+  [
+    'AWS::ServiceCatalog::LaunchTemplateConstraint',
+    '(a) The Rules property declares template constraints on the named portfolio product.',
+  ],
+  [
+    'AWS::ServiceCatalog::PortfolioPrincipalAssociation',
+    '(b) Associates PrincipalARN with PortfolioId without owning either.',
+  ],
+  [
+    'AWS::ServiceCatalog::PortfolioProductAssociation',
+    '(b) Associates ProductId with PortfolioId. Both resources are independent.',
+  ],
+  [
+    'AWS::ServiceCatalog::PortfolioShare',
+    '(b) Shares PortfolioId with AccountId. The portfolio and its products remain independent.',
+  ],
+  [
+    'AWS::ServiceCatalog::ResourceUpdateConstraint',
+    '(a) TagUpdateOnProvisionedProduct sets the update constraint for the portfolio product.',
+  ],
+  [
+    'AWS::ServiceCatalog::StackSetConstraint',
+    '(a) AccountList, RegionList, roles and StackInstanceControl declare the stack set constraint.',
+  ],
+  [
+    'AWS::ServiceCatalog::TagOption',
+    '(a) Key, Value and Active describe the tag option. Associations are separate resources.',
+  ],
+  [
+    'AWS::ServiceCatalog::TagOptionAssociation',
+    '(b) Links TagOptionId to ResourceId without owning the option or the target.',
+  ],
+  [
+    'AWS::ServiceDiscovery::HttpNamespace',
+    '(a) Name declares the HTTP namespace. Services and registrations are separate resources.',
+  ],
+  [
+    'AWS::ServiceDiscovery::Instance',
+    '(a) InstanceId and InstanceAttributes declare the registration under ServiceId. The workload is independent.',
+  ],
+  [
+    'AWS::Synthetics::Group',
+    '(b) ResourceArns group independent canaries. Their runs and artifacts are separate.',
+  ],
+  [
+    'AWS::XRay::ResourcePolicy',
+    '(a) PolicyDocument declares access. The traces are held outside the policy.',
+  ],
+  [
+    'AWS::ApiGateway::Stage',
+    '(a) DeploymentId and stage variables configure the API. The optional response cache is derived from requests.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Stage',
+    '(a) Stage variables, deployment and route settings configure the API. Logs go to the separate access-log destination.',
+  ],
+  [
+    'AWS::AppSync::Resolver',
+    '(a) Field mapping, templates, pipeline and code are declared or sourced from S3. Responses are cached, data lives at the data source.',
+  ],
+  [
+    'AWS::ApplicationAutoScaling::ScalableTarget',
+    '(b) The scalable dimension, capacity limits and scheduled actions reference a separate ResourceId that outlives registration.',
+  ],
+  [
+    'AWS::ApplicationAutoScaling::ScalingPolicy',
+    '(a) The scaling criteria and target are declared. The scalable resource and its data survive the policy.',
+  ],
+  [
+    'AWS::BedrockAgentCore::Evaluator',
+    '(a) EvaluatorConfig and the evaluation level define the evaluator. The rest is identity, status, timestamps or metadata.',
+  ],
+  [
+    'AWS::CloudWatch::Alarm',
+    '(c) Alarm state is derived from metrics and the declared evaluation criteria. Deleting the alarm does not delete the metrics.',
+  ],
+  [
+    'AWS::CloudWatch::CompositeAlarm',
+    '(c) AlarmRule derives state from other alarms. They outlive the composite alarm.',
+  ],
+  [
+    'AWS::DataSync::LocationS3',
+    '(b) S3BucketArn and Subdirectory point at data in a separate bucket that outlives the location.',
+  ],
+  [
+    'AWS::EC2::EIPAssociation',
+    '(b) Links an address allocation to an interface or instance without owning either.',
+  ],
+  [
+    'AWS::EC2::Route',
+    '(a) A destination and a target in a separate route table, both supplied by the template.',
+  ],
+  [
+    'AWS::EC2::SecurityGroupIngress',
+    '(a) The source, protocol and port range define a single rule on a separate group.',
+  ],
+  [
+    'AWS::EC2::Subnet',
+    '(c) An address range and network settings. Interfaces using the subnet must be removed separately.',
+  ],
+  [
+    'AWS::EC2::SubnetNetworkAclAssociation',
+    '(b) Selects a network ACL for a subnet. Both outlive the association.',
+  ],
+  [
+    'AWS::EC2::SubnetRouteTableAssociation',
+    '(b) Selects a route table for a subnet. Its routes live on the table.',
+  ],
+  [
+    'AWS::EC2::VPCGatewayAttachment',
+    '(b) Attaches a gateway to a VPC. It stores neither routes nor gateway data.',
+  ],
+  [
+    'AWS::ECS::TaskDefinition',
+    '(a) A revision declares containers, resource limits, roles and volume references. It owns neither running tasks nor their volumes.',
+  ],
+  [
+    'AWS::EFS::AccessPoint',
+    '(b) FileSystemId and RootDirectory name a directory on an independent file system. Its files survive.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::Listener',
+    '(a) Protocol, port, certificates and actions configure a load balancer. The listener owns no target data.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::ListenerRule',
+    '(a) Priority, conditions, transforms and actions describe a routing rule on a separate listener.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    '(c) Routes connections to independent targets. Connections are transient and access logs are stored elsewhere.',
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::TargetGroup',
+    '(b) Health checks and routing settings refer to targets that outlive registration.',
+  ],
+  [
+    'AWS::Events::Rule',
+    '(a) Event patterns, schedules and target bindings define routing. A rule does not own an event archive.',
+  ],
+  [
+    'AWS::IAM::InstanceProfile',
+    '(b) A named container for separately provisioned roles. Removing the association leaves the roles intact.',
+  ],
+  [
+    'AWS::IAM::ManagedPolicy',
+    '(a) PolicyDocument and attachment references restore the declared policy. The principals exist independently.',
+  ],
+  [
+    'AWS::IAM::RolePolicy',
+    '(a) The inline PolicyDocument and its role and policy names are declared in full.',
+  ],
+  [
+    'AWS::IAM::UserPolicy',
+    '(a) The inline PolicyDocument and its user and policy names are declared in full.',
+  ],
+  [
+    'AWS::Lambda::CapacityProvider',
+    '(a) Scaling, permissions, network and instance requirements configure compute capacity. Workers are ephemeral.',
+  ],
+  [
+    'AWS::Lambda::EventInvokeConfig',
+    '(a) Retry limits, event age and destinations are settings on a function or qualifier. They hold no events.',
+  ],
+  [
+    'AWS::Lambda::LayerVersion',
+    '(b) Content points at the published artifact in S3. Replacing the layer version leaves that artifact alone.',
+  ],
+  [
+    'AWS::Lambda::Permission',
+    '(a) One function policy statement specified by action, principal and source restrictions.',
+  ],
+  [
+    'AWS::Lambda::WebFunctionRevision',
+    '(a) BuildConfig and ServiceConfig describe the revision of a separate function. The rest is status, identity and metadata.',
+  ],
+  [
+    'AWS::Logs::Delivery',
+    '(b) Routes selected fields from a delivery source to a separate destination that retains the logs.',
+  ],
+  [
+    'AWS::Logs::DeliverySource',
+    '(b) Names the source resource and log type. Stored logs belong to the destination.',
+  ],
+  [
+    'AWS::Pipes::Pipe',
+    '(b) Source, enrichment and target parameters configure a conduit. Source storage and destination data outlive the pipe.',
+  ],
+  [
+    'AWS::Scheduler::Schedule',
+    '(a) ScheduleExpression, window, dates and target define invocations. No invocation output is stored in the schedule.',
+  ],
+  [
+    'AWS::SNS::Subscription',
+    '(b) Links a topic and endpoint. Neither the topic archive nor the endpoint queue is part of the subscription.',
+  ],
   [
     'AWS::AppSync::ApiCache',
     '(c) A response CACHE in front of a GraphQL API: everything it holds is derived ' +
@@ -1167,7 +1921,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** The ratchet's ceiling, a literal: lowered when a baseline line leaves. */
-export const MAX_UNREVIEWED_BASELINE = 1539;
+export const MAX_UNREVIEWED_BASELINE = 1351;
 
 /** Floor on the population, a literal the derivation does not read. */
 export const MIN_REGISTRY_POPULATION = 1700;

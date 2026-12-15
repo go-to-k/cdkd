@@ -44,6 +44,11 @@ import {
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
+import {
+  siblingRevertRefusal,
+  stackResourceTypes,
+  siblingRevertWarning,
+} from './revert-sibling.js';
 import { type UnsetKeyRevert, unsetKeyRevertSplit } from './revert-unset-keys.js';
 import {
   type RevertRedetect,
@@ -68,7 +73,7 @@ import {
 /**
  * `--revert`: AWS ← state.
  *
- * For each drifted resource, call `provider.update(logicalId, physicalId,
+ * For each drifted resource that passes the checks, call `provider.update(logicalId, physicalId,
  * resourceType, properties /*new*\/, previousProperties /*old*\/)` with:
  *   - `properties` = `buildRevertNewProperties(...)` — the AWS-current
  *     snapshot with the drifted top-level subtrees overlaid by the
@@ -81,10 +86,8 @@ import {
  *     truth, captured during the drift read so we don't re-issue it).
  *
  * Per-resource failures are collected and surface as `PartialFailureError`
- * (exit 2) at the end. State is otherwise NOT updated by `--revert` — once the
- * update succeeds, AWS values match state by definition. The ONE exception is
- * a provider-reported NARROWING (issue #1644): see
- * {@link collectNarrowedTopLevelKeys}.
+ * (exit 2) at the end. The run records provider-reported narrowings
+ * ({@link collectNarrowedTopLevelKeys}, #1644) and checks for remaining drift.
  *
  * The per-stack lock is acquired before any update so a concurrent
  * `cdkd deploy` cannot race the in-flight property changes.
@@ -136,6 +139,8 @@ export async function runRevert(
   // DescribeType throttle storm) or re-add a key readback-shaped. Refused
   // before any update, in the plan and in the run.
   const writeOnlyUnknown = new Set<DriftedOutcome>();
+  const siblingRefusals = new Map<DriftedOutcome, string>();
+  const typesByReport = new Map(reports.map((report) => [report, stackResourceTypes(report)]));
   const writeOnlyLookups = new Map<string, Map<string, Promise<ReadonlySet<string> | undefined>>>();
   await Promise.all(
     reports.flatMap((report) =>
@@ -143,6 +148,14 @@ export async function runRevert(
         if (o.kind !== 'drifted') return [];
         const record = report.state.resources[o.logicalId];
         if (!record) return [];
+        const refuseSiblingWrite = (writeOnlyResend: readonly string[]) => {
+          if (record.observedBaselineRefused) return false;
+          const refusal = siblingRevertRefusal(o, typesByReport.get(report)!, { writeOnlyResend });
+          if (!refusal) return false;
+          siblingRefusals.set(o, refusal);
+          return true;
+        };
+        if (refuseSiblingWrite([])) return [];
         const scope = regionScope(report.region);
         const { provisionedBy } = scope.registry.getProviderFor({
           resourceType: o.resourceType,
@@ -196,7 +209,7 @@ export async function runRevert(
               writeOnlyNames,
               o
             );
-            if (names.length > 0) writeOnlyResend.set(o, names);
+            if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
           }),
         ];
       })
@@ -213,7 +226,7 @@ export async function runRevert(
   await Promise.all(
     reports.flatMap((report) =>
       report.outcomes.flatMap((o) => {
-        if (o.kind !== 'drifted' || writeOnlyUnknown.has(o)) return [];
+        if (o.kind !== 'drifted' || writeOnlyUnknown.has(o) || siblingRefusals.has(o)) return [];
         const record = report.state.resources[o.logicalId];
         // Refused before this arm in the plan and the run, so not looked up.
         if (!record || record.observedBaselineRefused === true) return [];
@@ -240,7 +253,13 @@ export async function runRevert(
   const unsetKeys = new Map<DriftedOutcome, UnsetKeyRevert>();
   for (const report of reports) {
     for (const o of report.outcomes) {
-      if (o.kind !== 'drifted' || writeOnlyUnknown.has(o) || createOnlyDrift.has(o)) continue;
+      if (
+        o.kind !== 'drifted' ||
+        writeOnlyUnknown.has(o) ||
+        createOnlyDrift.has(o) ||
+        siblingRefusals.has(o)
+      )
+        continue;
       const record = report.state.resources[o.logicalId];
       if (!record || record.observedBaselineRefused === true) continue;
       const { provider, provisionedBy } = regionScope(report.region).registry.getProviderFor({
@@ -275,7 +294,8 @@ export async function runRevert(
     writeOnlyResend,
     writeOnlyUnknown,
     createOnlyDrift,
-    unsetKeys
+    unsetKeys,
+    siblingRefusals
   );
 
   if (options.dryRun) {
@@ -300,6 +320,7 @@ export async function runRevert(
 
   const tally: RevertTally = {
     totalFailed: 0,
+    totalSiblingRefused: 0,
     totalUnsupported: 0,
     totalSucceeded: 0,
     // Issue #1914 (minor): counted apart from `totalFailed`, whose summary line
@@ -318,7 +339,14 @@ export async function runRevert(
     // stakes are higher here, since this is the arm that WRITES to AWS.
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
-        drifted: (d) => [d],
+        drifted: (d) => {
+          // No write-ahead attestation change for a refused resource.
+          const refusal = siblingRefusals.get(d);
+          if (!refusal) return [d];
+          tally.totalSiblingRefused++;
+          logger.warn(siblingRevertWarning(report, d, refusal));
+          return [];
+        },
         // Only a drifted outcome has a state value worth pushing back. A
         // `notCompared` one must never be swept in with `clean`: cdkd could not
         // resolve what its state records, so it does not know what to write —
@@ -435,6 +463,7 @@ export async function runRevert(
                   logger,
                   tally,
                   report,
+                  stackTypes: typesByReport.get(report)!,
                   scope,
                   revertSecretResolvers,
                   revertProducerRegions,
@@ -713,11 +742,14 @@ export async function runRevert(
     totalUnverified += verified.unverified;
   }
 
-  const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable } = tally;
+  const { totalFailed, totalUnsupported, totalSucceeded, totalUnresolvable, totalSiblingRefused } =
+    tally;
+  const resourceErrors = totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused;
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
   if (totalUnverified > 0) summaryParts.push(`${totalUnverified} not verified`);
   if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
+  if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
   if (totalUnresolvable > 0) summaryParts.push(`${totalUnresolvable} reference-unresolvable`);
   if (totalFailed > 0) summaryParts.push(`${totalFailed} failed`);
   if (writeAheadFailedStacks.length > 0) {
@@ -741,8 +773,8 @@ export async function runRevert(
         `before sending secret values, so no AWS update ran there (the cause is logged above). ` +
         `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} ` +
         `once state writes succeed.` +
-        (totalFailed + totalUnsupported + totalUnresolvable > 0
-          ? ` Other stacks also reported ${totalFailed + totalUnsupported + totalUnresolvable} resource error(s) above.`
+        (resourceErrors > 0
+          ? ` Other stacks also reported ${resourceErrors} resource error(s) above.`
           : '') +
         (notAppliedSentence ? ` ${notAppliedSentence}` : '')
     );
@@ -757,11 +789,11 @@ export async function runRevert(
     );
   }
 
-  if (totalFailed > 0 || totalUnsupported > 0 || totalUnresolvable > 0) {
+  if (resourceErrors > 0) {
     throw new PartialFailureError(
-      `Revert completed with ${totalFailed + totalUnsupported + totalUnresolvable} resource ` +
+      `Revert completed with ${resourceErrors} resource ` +
         `error(s) (${totalFailed} AWS update failure(s), ${totalUnsupported} ` +
-        `update-not-supported, ${totalUnresolvable} refused or unresolvable — those never ` +
+        `update-not-supported, ${totalUnresolvable + totalSiblingRefused} refused or unresolvable — those never ` +
         `reached provider.update; each per-resource message above names its cause and remedy, ` +
         `e.g. missing secretsmanager:GetSecretValue / ssm:GetParameter grants for an ` +
         `unresolvable reference). ` +
@@ -818,6 +850,7 @@ export async function runRevert(
 /** The per-run counters {@link runRevert} prints its summary from. */
 export interface RevertTally {
   totalFailed: number;
+  totalSiblingRefused: number;
   totalUnsupported: number;
   totalSucceeded: number;
   totalUnresolvable: number;
@@ -830,6 +863,7 @@ export interface RevertTally {
 
 /** What one drifted resource's revert reads from {@link runRevert}'s scope. */
 export interface RevertDriftedOutcomeArgs {
+  stackTypes: ReadonlySet<string>;
   logger: ConsoleLogger;
   tally: RevertTally;
   report: StackDriftReport;

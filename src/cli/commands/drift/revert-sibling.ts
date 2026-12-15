@@ -1,0 +1,65 @@
+import { isDeepStrictEqual } from 'node:util';
+import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
+import { ownValue } from '../../../utils/own-keys.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import type { DriftedOutcome, StackDriftReport } from './outcome.js';
+import { reportHeading, reportResource } from './report.js';
+
+/** One type index per report. Write-ahead state updates only clear attestations. */
+export function stackResourceTypes(report: StackDriftReport): ReadonlySet<string> {
+  return new Set(Object.values(report.state.resources).map((r) => r.resourceType));
+}
+
+/**
+ * #8310: an unclassified writer has no reliable parent-id or member matcher.
+ * Presence in the same stack suffices, even when its target is masked. Refuse
+ * the whole update if it touches a candidate key: a provider can rewrite the
+ * whole collection and we cannot safely splice an unidentified member back.
+ * Only generated names enter the message, never properties or readback paths.
+ */
+export function siblingRevertRefusal(
+  outcome: Pick<DriftedOutcome, 'resourceType' | 'changes'>,
+  types: ReadonlySet<string>,
+  write?:
+    | { writeOnlyResend: readonly string[] }
+    | { previous: Record<string, unknown>; desired: Record<string, unknown> }
+): string | undefined {
+  const candidates = UNREVIEWED_SIBLING_WRITERS.get(outcome.resourceType);
+  if (!candidates) return undefined;
+  // diffAt reports arrays as a whole and descends into objects with dots,
+  // just as buildRevertNewProperties reads them. Only spec paths use [].
+  const changed = new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]));
+  // Cloud Control can add a declared write-only key even if it was absent
+  // from the readback and only an unrelated property drifted.
+  if (write && 'writeOnlyResend' in write) {
+    for (const key of write.writeOnlyResend) changed.add(key);
+  }
+  for (const { child, keys } of candidates) {
+    if (!types.has(child)) continue;
+    for (const key of keys) {
+      if (
+        key === '*' ||
+        changed.has(key) ||
+        (write &&
+          'previous' in write &&
+          (Object.hasOwn(write.previous, key) !== Object.hasOwn(write.desired, key) ||
+            !isDeepStrictEqual(ownValue(write.previous, key), ownValue(write.desired, key))))
+      ) {
+        const target = key === '*' ? 'this resource' : key;
+        return (
+          `possible sibling writer ${child} in this stack may manage ${target}. ` +
+          'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+        );
+      }
+    }
+  }
+  return undefined;
+}
+
+export function siblingRevertWarning(
+  report: StackDriftReport,
+  outcome: DriftedOutcome,
+  refusal: string
+): string {
+  return safeMsg`  ⊘ ${reportHeading(report)} ${reportResource(outcome)}: could not revert — ${refusal}`;
+}

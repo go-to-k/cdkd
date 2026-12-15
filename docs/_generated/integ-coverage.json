@@ -5548,6 +5548,7 @@
         "docdb-global-cluster",
         "docdb-neptune",
         "docdb-restore",
+        "drift-firewall-rule-group",
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
@@ -5761,6 +5762,10 @@
         ],
         "docdb-restore": [
           "l2"
+        ],
+        "drift-firewall-rule-group": [
+          "l1",
+          "literal"
         ],
         "drift-revert-arrays": [
           "l2"
@@ -11509,6 +11514,7 @@
           "l2"
         ],
         "s3-bucket-policy-existing": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -11610,6 +11616,7 @@
           "l1"
         ],
         "s3-bucket-policy-existing": [
+          "l1",
           "literal"
         ],
         "s3-replication-and-filter": [
@@ -14315,6 +14322,7 @@
     "AWS::Route53::QueryLoggingConfig",
     "AWS::Route53Resolver::FirewallDomainList",
     "AWS::Route53Resolver::FirewallRuleGroup",
+    "AWS::Route53Resolver::FirewallRuleGroupAssociation",
     "AWS::Route53Resolver::ResolverRule",
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",

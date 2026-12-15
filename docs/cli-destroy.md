@@ -147,6 +147,7 @@ says what to do.
 | Another stack imports one of its outputs | `STACK_HAS_ACTIVE_IMPORTS` | [Use Another Stack's Outputs](cross-stack-references.md) |
 | A bucket or ECR repository that still holds data | That resource fails, exit `2` | [Non-empty buckets and repositories](cli-destroy-guards.md#non-empty-s3-buckets-and-ecr-repositories) |
 | Deletion protection on a resource | That resource fails with the AWS error, exit `2` | [`--remove-protection`](#remove-protection-bypass-deletion-protection-on-destroy) |
+| A recorded setting that may protect a resource | cdkd refuses that delete, exit `2` | [Clear the setting before retrying](cli-destroy-protection.md#settings-cdkd-cannot-clear) |
 | An Auto Scaling group with an instance protected from scale in, in `Standby` or retained | That group fails, exit `2` | [Auto Scaling groups with running instances](cli-destroy-protection.md#auto-scaling-groups-with-running-instances) |
 | An Aurora cluster created with express configuration that still has an instance you added | That cluster is refused, exit `2` | [Aurora clusters created with express configuration](cli-destroy-guards.md#aurora-clusters-created-with-express-configuration) |
 | A `Snapshot` resource cdkd cannot snapshot | That resource is refused, exit `2` | [When cdkd refuses to delete](cli-destroy-guards.md#when-cdkd-refuses-to-delete) |
@@ -374,10 +375,11 @@ lock behind.
 
 ## `--remove-protection`: bypass deletion protection on destroy
 
-Without this flag, cdkd sends the delete as it is and AWS rejects it for a
+For the supported settings below, cdkd normally sends the delete as it is and AWS rejects it for a
 resource that has deletion protection on. With the flag, cdkd turns the
 protection off on each resource and then deletes it. You do not need to edit
-the CDK code, redeploy, or use the console.
+the CDK code, redeploy, or use the console. The flag cannot override
+[a setting that cdkd cannot safely clear](cli-destroy-protection.md#settings-cdkd-cannot-clear).
 
 ```bash
 cdkd destroy MyStack --remove-protection

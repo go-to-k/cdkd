@@ -229,7 +229,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
       state: state('AWS::SNS::Topic'),
       etag: 'etag-old',
     });
-    await makeEngine().deploy(
+    await makeEngine({ forceStatefulRecreation: true }).deploy(
       STACK,
       templateOf(
         { TopicName: 'new-name', DisplayName: { Ref: 'Secret' } },
@@ -370,7 +370,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
         state: state('AWS::SNS::Topic'),
         etag: 'etag-old',
       });
-      await makeEngine().deploy(
+      await makeEngine({ forceStatefulRecreation: true }).deploy(
         STACK,
         templateOf(
           { TopicName: 'new-name', KmsMasterKeyId: { Ref: 'KeySecret' } },
@@ -390,7 +390,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
         physicalId: 'arn:aws:sns:us-east-1:123456789012:old-name',
         attributes: {},
       });
-      await makeEngine({ replace: true }).deploy(
+      await makeEngine({ replace: true, forceStatefulRecreation: true }).deploy(
         STACK,
         templateOf(
           { TopicName: 'old-name', FifoTopic: true, KmsMasterKeyId: { Ref: 'KeySecret' } },
@@ -437,7 +437,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
             state: rotatedRecord('AWS::SNS::Topic'),
             etag: 'etag-old',
           });
-          await makeEngine().deploy(
+          await makeEngine({ forceStatefulRecreation: true }).deploy(
             STACK,
             templateOf({ TopicName: 'new-name' }, params, 'AWS::SNS::Topic')
           );
@@ -451,7 +451,7 @@ describe('DeployEngine: NoEcho values on a replacement delete (go-to-k/cdkd#4682
             etag: 'etag-old',
           });
           provider.create!.mockResolvedValue({ physicalId: ROTATED_ARN, attributes: {} });
-          await makeEngine({ replace: true }).deploy(
+          await makeEngine({ replace: true, forceStatefulRecreation: true }).deploy(
             STACK,
             templateOf({ TopicName: 'new-name', FifoTopic: true }, params, 'AWS::SNS::Topic')
           );

@@ -171,7 +171,7 @@ P2_LOG="$(mktemp -t cdkd-ncar-p2.XXXXXX)"
 set +e
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P2_LOG}" 2>&1
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes >"${P2_LOG}" 2>&1
 P2_RC=$?
 set -e
 cat "${P2_LOG}"
@@ -225,7 +225,7 @@ P3_LOG="$(mktemp -t cdkd-ncar-p3.XXXXXX)"
 set +e
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true \
   node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --replace >"${P3_LOG}" 2>&1
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes --replace >"${P3_LOG}" 2>&1
 P3_RC=$?
 set -e
 cat "${P3_LOG}"

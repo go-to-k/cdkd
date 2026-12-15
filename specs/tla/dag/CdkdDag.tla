@@ -59,7 +59,7 @@ CONSTANTS
   C,            \* --concurrency
   Reports,      \* provider reports its create to the sink (A3)
   Window,       \* awaits exist between "record in newResources + clear sink"
-                \* and completedOperations.push (create.ts:450-474)
+                \* (create.ts:450) and completedOperations.push (provision-node.ts:444)
   PostFail,     \* a node can fail AFTER completedOperations.push without
                 \* setting engine.interrupted (provision-node.ts:538-554)
   BudgetExit,   \* A6
@@ -199,7 +199,7 @@ Record(n) ==
   /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* provision-node.ts:449 completedOperations.push, :533 saveStateAfterResource,
+\* provision-node.ts:444 completedOperations.push, :533 saveStateAfterResource,
 \* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
@@ -260,9 +260,9 @@ Drain ==
 
 Succeeded == ~interrupted /\ ~AnyFailed
 
-\* execute.ts:455-459 await saveChain; then on failure/interrupt the
-\* pre-rollback save of newResources (execute.ts:522-563), takeOver
-\* (execute.ts:569) and the journal write (rollback-after-failure.ts:150-183),
+\* execute.ts:461-465 await saveChain; then on failure/interrupt the
+\* pre-rollback save of newResources (execute.ts:528-569), takeOver
+\* (execute.ts:575) and the journal write (rollback-after-failure.ts:150-183),
 \* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
@@ -281,7 +281,7 @@ EngineFinish ==
   /\ exitKind' = "engine"
 
 
-\* SuccessTail: the success path past the DAG (execute.ts:714-757, the outputs resolved).
+\* SuccessTail: the success path past the DAG (execute.ts:720-763, the outputs resolved).
 \* GuardStateBehind (#7700's fix): with a record the last save left out, one
 \* more save of the live records runs while the flush is still registered;
 \* without it (main before #7700), takeOver unregisters the flush at once.
@@ -444,7 +444,7 @@ ConcurrencyBound == Cardinality(Running) <= C
 \* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:5-12 / execute.ts:522-525: at exit, every
+\* P3b force-quit-journal.ts:5-12 / execute.ts:528-531: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).

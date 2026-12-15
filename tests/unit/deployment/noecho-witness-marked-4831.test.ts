@@ -125,7 +125,7 @@ describe('DeployEngine - the migration witness on a MARKED record (go-to-k/cdkd#
     } as never;
   });
 
-  function makeEngine(): DeployEngine {
+  function makeEngine(options: { forceStatefulRecreation?: boolean } = {}): DeployEngine {
     return new DeployEngine(
       stateBackend as never,
       {
@@ -142,7 +142,7 @@ describe('DeployEngine - the migration witness on a MARKED record (go-to-k/cdkd#
         validateResourceProperties: vi.fn(),
         ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
       } as never,
-      { dryRun: false, captureObservedState: false },
+      { dryRun: false, captureObservedState: false, ...options },
       REGION,
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -208,7 +208,7 @@ describe('DeployEngine - the migration witness on a MARKED record (go-to-k/cdkd#
 
   it('a value that DIFFERS from the stored plaintext is still a create-only change (replaced)', async () => {
     stateBackend.getState.mockResolvedValue({ state: before(), etag: 'etag-old' });
-    await makeEngine().deploy(STACK, template('topic-4831-renamed'));
+    await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template('topic-4831-renamed'));
     expect(topicCalls(provider.create)).toBe(1);
     expect(topicCalls(provider.delete)).toBe(1);
   });

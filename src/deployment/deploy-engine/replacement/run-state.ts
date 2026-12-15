@@ -4,6 +4,7 @@
  * Moved out of `deploy-engine/replacement.ts` (go-to-k/cdkd#5835), which
  * re-exports every symbol it exported, so no importer changes.
  */
+import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
@@ -20,6 +21,8 @@ import type { DeferredReplacedDelete } from './deferred-deletes.js';
  * a previous deploy's verdicts.
  */
 export class ReplacementRunState {
+  /** Journaled holders, including a nested stack whose parent still owns the journal. */
+  ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   /**
    * go-to-k/cdkd#4043 (review MEDIUM-3): per logical id, why a create-first
    * replacement's delete of the OLD resource was skipped (its delete address

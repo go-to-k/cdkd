@@ -110,6 +110,7 @@ the resource:
 | `not verified` | The re-read could not compare the resource. Also counted in `reverted`; does not change the exit code. |
 | `failed` | The AWS update call failed. |
 | `update-not-supported` | The type cannot be updated in place. |
+| `possible sibling writer` | Another resource in this stack may manage a property the update would change. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
 
 What to do for each:
@@ -132,6 +133,10 @@ What to do for each:
   without it and then with it again (anything that references it has to come
   out with it), or by destroying and re-deploying the stack, which deletes
   every resource in the stack along with its data.
+- **`possible sibling writer`** names the other resource type. Check which
+  resource manages the property before correcting it manually. If the live
+  values are right, preview `cdkd drift --accept --dry-run` before accepting
+  all reported changes.
 - **`reference-unresolvable`** means a secret reference in state could not be
   resolved again, or a masked value could not be matched to the live one. cdkd
   made no AWS call for that resource. Grant `secretsmanager:GetSecretValue` or
@@ -249,6 +254,18 @@ value out of band, reverting, and reading it back.
   `update-not-supported`; the run exits 2. Declare the value you want in your
   template and deploy, or keep the live value with `cdkd drift --accept`.
   Other resources in the run are still reverted.
+
+### When another resource may manage a property
+
+For example, a stack with an ECS capacity provider can also contain a cluster
+whose list of providers has changed. If cdkd cannot tell which resource owns
+the list, it reports drift and skips the cluster update. The warning names
+`AWS::ECS::CapacityProvider` even if the provider targets another cluster.
+Changing only an unrelated cluster setting can still be reverted.
+
+The plan marks a conflicting change `NOT reverted`. A conflict that only
+appears while building the final update also stops that resource. Other
+resources can still be reverted. The run exits `2`.
 
 ### A revert never replaces a resource
 

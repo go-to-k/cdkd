@@ -128,6 +128,9 @@ remove what a plain destroy keeps.
 Add it when a resource in the stack has deletion protection or termination
 protection, such as an RDS instance, a DynamoDB table or an EC2 instance.
 Without the flag, those resources survive the job.
+The flag only clears [supported settings](cli-destroy-protection.md).
+If cdkd cannot safely clear a protection setting, teardown stops for that
+resource even with the flag.
 
 ### `--skip-final-snapshot`
 

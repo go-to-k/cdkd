@@ -3537,6 +3537,7 @@ describe('the user-facing text', () => {
  * them to disagree (go-to-k/cdkd#3500).
  */
 const ORPHAN_READER_FILES = [
+  'src/deployment/cc-create-keys.ts',
   'src/deployment/deploy-engine/deploy-flow.ts',
   'src/cli/commands/destroy-runner.ts',
   'src/cli/commands/rollback.ts',
@@ -3578,6 +3579,7 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
     // orphans its replay minted.
     'src/deployment/nested-child-journal.ts': 'orphansAfterRollback(',
     'src/deployment/rollback-executor/journaled-orphans/foreign-holder-scan.ts': 'state.orphans ?? []',
+    'src/deployment/cc-create-keys.ts': 'state?.orphans',
     'src/cli/commands/refactor.ts': 'Array.isArray(state.orphans)',
   };
   const SPELLINGS = [
@@ -4022,6 +4024,7 @@ describe('the orphans ROW guard DOMINATES each row walk (go-to-k/cdkd#3500)', ()
     'src/deployment/nested-child-journal.ts': 'orphansAfterRollback(',
     // The success deploy's scan, which dereferences each row's `state`.
     'src/deployment/rollback-executor/journaled-orphans/foreign-holder-scan.ts': 'state.orphans ?? []',
+    'src/deployment/cc-create-keys.ts': 'state?.orphans',
     // The plan's id set, which dereferences each row's `logicalId`.
     'src/cli/commands/refactor.ts': 'Array.isArray(state.orphans)',
   };

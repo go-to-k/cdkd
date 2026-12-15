@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
+import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
@@ -130,17 +131,26 @@ export async function convertReplayedScalars(
  * The bag every `provider.delete(...)` outside the providers receives
  * (go-to-k/cdkd#8038): the record converted as a replayed bag, so a record an
  * older cdkd wrote as the template spelled it (`'False'`) reaches the delete
- * readers as the boolean CloudFormation would have sent. Never refused; a
+ * readers as the boolean CloudFormation would have sent. The conversion is a
  * copy wherever a leaf changes (the record itself when none does), so the
  * record stays as written, and the caller records and logs nothing from it.
  * `secretCorpora` are the bags the delete's masker reads, so no text a
  * masker finds a secret by is retyped. A bag-less delete stays bag-less.
+ * Check protection before conversion on every route (#8310), including when
+ * a journal's delete bag differs from the record of the same resource.
  */
 export async function convertDeleteBag(
   resourceType: string,
   properties: Record<string, unknown> | undefined,
-  secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>
+  secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>,
+  record?: { properties?: unknown; observedProperties?: unknown }
 ): Promise<Record<string, unknown> | undefined> {
+  assertNoUnmeasuredProtection(
+    resourceType,
+    properties,
+    record?.properties === properties ? undefined : record?.properties,
+    record?.observedProperties
+  );
   return properties === undefined
     ? undefined
     : convertReplayedScalars(resourceType, properties, secretCorpora);

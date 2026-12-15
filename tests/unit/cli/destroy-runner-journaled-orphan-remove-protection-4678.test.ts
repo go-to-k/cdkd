@@ -278,6 +278,17 @@ describe('countProtectedJournaledOrphans (go-to-k/cdkd#4678)', () => {
     expect(countProtectedJournaledOrphans(orphansOf([orphanOp, instance()]), REGION)).toBe(2);
   });
 
+  it.each([true, false])('counts only deletion protection on a failed global table create (%s, #8334)', (enabled) => {
+    const op = table({
+      resourceType: 'AWS::DynamoDB::GlobalTable',
+      createdResourceIdentity: 'tok',
+      attemptedProperties: {
+        Replicas: [{ Region: REGION, DeletionProtectionEnabled: enabled, DisassociationProtectionEnabled: true }],
+      },
+    });
+    expect(countProtectedJournaledOrphans(orphansOf([op]), REGION)).toBe(enabled ? 1 : 0);
+  });
+
   it('counts a name-keyed orphan only with a journaled identity to prove', () => {
     expect(countProtectedJournaledOrphans(orphansOf([table()]), REGION)).toBe(0);
     expect(

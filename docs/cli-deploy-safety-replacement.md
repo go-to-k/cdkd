@@ -26,7 +26,7 @@ cdkd deploy MyStack --replace --force-stateful-recreation
 | Any property, on a type AWS has no update call for | Fails; [`--replace`](#replace-deploy) replaces |
 | The resource's `Type`, under the same logical ID | [Replaces without a flag](#type-changes-on-an-existing-logical-id) |
 
-When the resource being replaced holds data, the
+When the resource being replaced holds data or cdkd has yet to rule out data loss, the
 [stateful-resource guard](cli-deploy-safety.md#stateful-resource-guard)
 refuses the deploy until you pass `--force-stateful-recreation`. This page is
 part of [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md).
@@ -72,8 +72,9 @@ instead.
   `--force-stateful-recreation`, and that flag covers every replacement in the
   run. See
   [An update the route cannot apply in place](cli-deploy-safety.md#an-update-the-route-cannot-apply-in-place).
-  A type that is not stateful, such as a layer version, a Glue security
-  configuration or a task definition, is replaced with `--replace` alone.
+  A reviewed type that holds no data, such as a Glue security configuration,
+  is replaced with `--replace` alone. An unreviewed type needs the data-loss
+  flag too.
 - **A short outage when the name is kept.** See
   [Same-name replacement](#same-name-replacement-delete-first-ordering).
 
@@ -115,8 +116,8 @@ refused because the name is taken, as CloudFormation refuses it. Split
 it into two deploys: rename one resource away, then give its old name to the
 other.
 
-A type that is not stateful is replaced with no further flag. A stateful
-type is refused with `STATEFUL_REPLACE_BLOCKED`. See
+A reviewed type that holds no data is replaced with no further flag. For a
+stateful or unreviewed type, cdkd refuses with `STATEFUL_REPLACE_BLOCKED`. See
 [Property-driven replacement and `STATEFUL_REPLACE_BLOCKED`](cli-deploy-safety.md#property-driven-replacement-and-stateful-replace-blocked).
 
 ## Same-name replacement: delete-first ordering

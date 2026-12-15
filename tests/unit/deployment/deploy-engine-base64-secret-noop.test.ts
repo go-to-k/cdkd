@@ -612,7 +612,12 @@ describe('DeployEngine - a resolved input behind unchanged template text is sent
         },
       },
     });
-    const h = harness({ levels: [['A'], ['R']], deps: { R: ['A'] }, physicalIdFromName: true });
+    const h = harness({
+      levels: [['A'], ['R']],
+      deps: { R: ['A'] },
+      physicalIdFromName: true,
+      engineOptions: { forceStatefulRecreation: true },
+    });
     // No other resource holds the topic names this test creates.
     h.provider.import.mockResolvedValue(null);
     await h.deployTemplate(template('a-one'));
@@ -693,6 +698,7 @@ describe('DeployEngine - a resolved input behind unchanged template text is sent
       harness({
         ...extra,
         engineOptions: {
+          ...extra.engineOptions,
           parameters: { P: supplied },
           parentStackInfo: PARENT,
           ...(classes && { passedParameterClasses: classes }),
@@ -825,7 +831,10 @@ describe('DeployEngine - a resolved input behind unchanged template text is sent
       const h1 = child('topic-one', CLEAN, shape);
       h1.provider.import.mockResolvedValue(null);
       const first = await h1.deployTemplate(template);
-      const h2 = child('topic-two', CLEAN, shape);
+      const h2 = child('topic-two', CLEAN, {
+        ...shape,
+        engineOptions: { forceStatefulRecreation: true },
+      });
       h2.provider.import.mockResolvedValue(null);
       h2.setState(first);
       await h2.deployTemplate(template);

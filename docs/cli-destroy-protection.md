@@ -5,7 +5,7 @@ description: "How cdkd destroy --remove-protection turns deletion protection off
 
 # cdkd destroy: deletion protection
 
-A resource with deletion protection on cannot be deleted until the protection
+For supported settings, a resource with deletion protection on cannot be deleted until the protection
 is turned off. `cdkd destroy` leaves protection alone by default, so AWS
 rejects the delete and the destroy exits `2`. With `--remove-protection`, cdkd
 turns the protection off and then deletes the resource.
@@ -20,9 +20,36 @@ The types the flag covers are listed in
 This page covers how the flag behaves and how the protection is put back after
 a failed delete.
 
+## Settings cdkd cannot clear
+
+Some settings may protect a resource even though cdkd has no verified way to
+turn them off. For example, when a CloudTrail event data store has
+`TerminationProtectionEnabled` turned on, cdkd refuses the delete even with
+`--remove-protection`. The error names the property. A destroy keeps the
+record and exits `2`.
+
+For a DynamoDB global table, each replica has its own
+`DeletionProtectionEnabled` setting. A replica's
+`DisassociationProtectionEnabled` controls whether it can become a standalone
+table. It does not block table deletion.
+
+The check uses the recorded properties and the last stored AWS read, with no
+fresh lookup. A rollback also checks the properties the deploy tried to set.
+If a failed Cloud Control create reports an identifier while a protection
+setting is active, cdkd skips cleanup and stops retrying. Use the request
+status command in the error to check whether the request created a resource.
+Confirm its ownership in AWS before taking action.
+It applies to deletes during replacement, template removal and rollback too.
+An out-of-band change alone does not clear protection in the record.
+
+Review the setting before clearing it. Where the service allows an update,
+deploy that change separately before retrying the delete. If you need to
+manage the resource outside cdkd, [drop its record](cli-destroy.md#resources-deleted-by-name)
+only after confirming which resource you will keep or have already removed.
+
 ## What you see without the flag
 
-cdkd sends the delete unchanged and reports the error AWS returns. For RDS and
+For supported settings, cdkd sends the delete unchanged and reports the error AWS returns. For RDS and
 Cognito that error is `InvalidParameterCombination` or
 `InvalidParameterException`. When AWS says the refusal is for deletion
 protection, cdkd adds a line under the failure saying so and naming

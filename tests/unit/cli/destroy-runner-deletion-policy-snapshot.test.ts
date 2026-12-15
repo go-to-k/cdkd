@@ -163,6 +163,29 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     mockDescribeDBInstanceInRegion.mockResolvedValue({});
   });
 
+  it.each([false, true])('keeps a resource with protection only in the last AWS read (removeProtection=%s, #8310)', async (removeProtection) => {
+    const state = makeState({
+      Dashboard: res({
+        resourceType: 'AWS::CloudTrail::Dashboard',
+        provisionedBy: 'cc-api',
+        properties: { TerminationProtectionEnabled: false },
+        observedProperties: { TerminationProtectionEnabled: true },
+      }),
+    });
+    const record = vi.fn();
+    const result = await runDestroyForStack('TestStack', state, makeCtx({
+      removeProtection, eventRecorder: { record },
+    }));
+    expect(result.errorCount).toBe(1);
+    expect(result.deletedCount).toBe(0);
+    expect(mockProviderDelete).not.toHaveBeenCalled();
+    expect(mockDeleteState).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'RESOURCE_FAILED',
+      error: expect.objectContaining({ message: expect.stringContaining('TerminationProtectionEnabled') }),
+    }));
+  });
+
   // go-to-k/cdkd#6770: neither a destroy nor a deploy's teardown of a removed
   // nested child (the same runner, without `stackDestroy`) tells a role or
   // group delete the stack still holds it, so both refuse an out-of-stack

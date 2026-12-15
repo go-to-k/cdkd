@@ -168,7 +168,7 @@ expect_eq "QURL after phase 1" "$(fn_qurl)" "${Q1_URL}"
 
 echo "==> Step 2: deploy both, phase 2 with the consumer failing"
 RC=0
-OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_FAIL=true ${CDKD} deploy --all --region "${AWS_REGION}" \
+OUT=$(CDKD_TEST_UPDATE=true CDKD_TEST_FAIL=true ${CDKD} deploy --force-stateful-recreation --all --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" 2>&1) || RC=$?
 echo "${OUT}"
 if [ "${RC}" = "0" ]; then
@@ -223,7 +223,7 @@ fi
 expect_eq "QURL after the producer-alone deploy" "$(fn_qurl)" "${Q1_URL}"
 
 echo "==> Step 3: deploy both, phase 2 without the failure"
-env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" \
+env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy --force-stateful-recreation --all --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}"
 Q2_URL=$(queue_url "${Q2}")
 expect_eq "QURL after phase 2" "$(fn_qurl)" "${Q2_URL}"

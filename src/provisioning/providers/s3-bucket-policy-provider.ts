@@ -88,7 +88,7 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
  * AWS S3 Bucket Policy Provider
  *
  * Implements resource provisioning for AWS::S3::BucketPolicy using the S3 SDK.
- * This is required because S3 Bucket Policy is not supported by Cloud Control API.
+ * This is the default route. An explicit recreation can select Cloud Control.
  */
 export class S3BucketPolicyProvider implements ResourceProvider {
   private s3Client: S3Client;

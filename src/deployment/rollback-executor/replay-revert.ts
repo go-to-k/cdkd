@@ -1,3 +1,4 @@
+import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { ccIdentifierFromSdkRecord } from '../../provisioning/cc-identifier-from-sdk.js';
@@ -284,6 +285,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
+    getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     // On the classifier's route (`reverse-replacement-readopt`) this is
     // the always-case (review of issue #2598): `oldResourceRetained` is
     // set only when the TEMPLATE being applied declared
@@ -339,10 +341,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
     // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
     // under the op's masker bags; the record stays as written.
-    const readoptDeleteProps = await convertDeleteBag(op.resourceType, current.properties, [
-      s.secrets,
-      ctx.logOnlyNeedlesFor?.(op.logicalId),
-    ]);
+    const readoptDeleteProps = await convertDeleteBag(
+      op.resourceType,
+      current.properties,
+      [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
+      current
+    );
     // go-to-k/cdkd#7532: retried as the deploy's delete is.
     const sendReadoptDelete = () =>
       withReplayDeletePrinting(s, () =>
@@ -402,6 +406,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   // go-to-k/cdkd#5064 phase 2: the copy this re-adopt drops held the
   // generation the replacement reached, so the next one goes past it.
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
+  getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   logger.info(`  Rollback: ${safe(op.logicalId)} restored to the ${oldKind} old resource`);
   await afterOp?.(op.logicalId);
   // The SURVIVOR's routing layer, which is NOT the op's. Follow-up to
@@ -839,6 +844,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // go-to-k/cdkd#6120: the provider moved the resource off the id the update
   // was sent to and left that id live: it is deleted once the rollback
   // completes, as CloudFormation's rollback cleanup phase deletes it.
+  getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
     provider,
     provisionedBy: revertVia,

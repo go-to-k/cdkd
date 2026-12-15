@@ -1,3 +1,4 @@
+import { getStackRecords } from '../../stack-records-scope.js';
 import {
   refuseCreateAfterReadsBeforeDelete,
   refuseCreateBeforeDelete,
@@ -154,6 +155,7 @@ export async function recreateOldResource(
     );
     // Persist the intermediate truth (resource currently absent) so an
     // interrupted re-run doesn't chase a deleted physical id.
+    getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
     await afterOp?.(op.logicalId);
     // go-to-k/cdkd#5131: the old resource is re-created under the name this
@@ -278,6 +280,18 @@ export async function recreateOldResource(
   // live new resource (the ordinary case for a replacement that kept the
   // generated name, which the proof accepts through the new resource's
   // physical id) or with anything else (refused).
+  const preflightCreate = () =>
+    inOriginalPrefix(() =>
+      withCurrentResourceSecrets(secrets, () =>
+        refuseCreateBeforeDelete(
+          createProvider,
+          op.logicalId,
+          oldType,
+          replayCreateProps(),
+          replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId)
+        )
+      )
+    );
   let deletedNewFirst = false;
   // Typed as the full provider contract (issue #1682): the narrower
   // local shape this used to declare hid `effectiveProperties`, so the
@@ -296,17 +310,7 @@ export async function recreateOldResource(
     // go-to-k/cdkd#7627: the re-create's own pre-flight, before the new
     // resource is deleted, so a record the create refuses keeps it. In the
     // create's own scopes, so a generated name and its masking match.
-    inOriginalPrefix(() =>
-      withCurrentResourceSecrets(secrets, () =>
-        refuseCreateBeforeDelete(
-          createProvider,
-          op.logicalId,
-          oldType,
-          replayCreateProps(),
-          replayingStateCreateContext(secrets, prev.typedPayloadLeaves, prev.customResourceStackId)
-        )
-      )
-    );
+    preflightCreate();
     // go-to-k/cdkd#7632: and its refusals made after an AWS read, in the same
     // scopes; the new resource it deletes next is this stack's own copy.
     await inOriginalPrefix(() =>
@@ -668,6 +672,9 @@ export async function recreateOldResource(
               `${safe(oldType)}, which share a name space)`
             : '')
       );
+      // The failed create could have collided with its own row. Check
+      // sibling holders again and reserve the CC key before giving it up.
+      if (createProvisionedBy === 'cc-api') preflightCreate();
       await deleteNewResourceFirst(
         'while clearing the new resource so the old one could be re-created'
       );

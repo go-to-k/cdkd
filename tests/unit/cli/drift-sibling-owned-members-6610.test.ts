@@ -15,14 +15,17 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const mockSnsSend = vi.hoisted(() => vi.fn());
 const mockStsSend = vi.hoisted(() => vi.fn());
+const warn = vi.hoisted(() => vi.fn());
+const info = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/utils/logger.js', () => ({
   reserveStdoutForPayload: vi.fn(),
   getLogger: () => ({
     setLevel: vi.fn(),
     debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
+    info,
+    warn,
+    getLevel: () => 'info',
     error: vi.fn(),
     child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
   }),
@@ -60,9 +63,10 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   })),
 }));
 
+const acquireLock = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
-    acquireLock: vi.fn(async () => true),
+    acquireLock,
     releaseLock: vi.fn(async () => undefined),
   })),
 }));
@@ -71,9 +75,9 @@ const mockRegistryGetProvider = vi.fn<(resourceType: string) => unknown>();
 vi.mock('../../../src/provisioning/provider-registry.js', () => ({
   ProviderRegistry: vi.fn(() => ({
     getProvider: mockRegistryGetProvider,
-    getProviderFor: (input: { resourceType: string }) => ({
+    getProviderFor: (input: { resourceType: string; provisionedBy?: string }) => ({
       provider: mockRegistryGetProvider(input.resourceType),
-      provisionedBy: 'sdk',
+      provisionedBy: input.provisionedBy ?? 'sdk',
     }),
     shouldSkipResource: () => false,
     setCustomResourceResponseBucket: vi.fn(),
@@ -90,6 +94,18 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
     readCurrentState: vi.fn(async () => undefined),
   })),
 }));
+
+vi.mock('../../../src/provisioning/read-only-properties.js', () => ({
+  getReadOnlyPropertyPaths: vi.fn(async () => []),
+}));
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../../src/provisioning/write-only-properties.js')>();
+  return {
+    ...original,
+    tryGetLiveTopLevelWriteOnlyProperties: async (type: string) =>
+      original.getSnapshotTopLevelWriteOnlyProperties(type),
+  };
+});
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { SNSTopicProvider } from '../../../src/provisioning/providers/sns-topic-provider.js';
@@ -258,12 +274,17 @@ const associationRecord: ResourceState = {
 } as ResourceState;
 
 let exitSpy: ReturnType<typeof vi.spyOn>;
+let stdout: string;
 
 /** Run `cdkd drift TestStack [...flags]`; returns the exit code it asked for, if any. */
 async function runDrift(flags: string[]): Promise<number | undefined> {
   exitSpy.mockClear();
   const original = process.stdout.write.bind(process.stdout);
-  process.stdout.write = (() => true) as typeof process.stdout.write;
+  stdout = '';
+  process.stdout.write = ((chunk: string) => {
+    stdout += chunk;
+    return true;
+  }) as typeof process.stdout.write;
   try {
     const cmd = createDriftCommand();
     cmd.exitOverride();
@@ -375,7 +396,83 @@ describe('cdkd drift on a parent a sibling resource writes into (go-to-k/cdkd#66
     });
   });
 
+  it.each([
+    ['AutoBranchCreationConfig', { AutoBranchCreationPatterns: ['hidden-pattern'] }],
+    ['BasicAuthConfig', { Username: 'hidden-user', Password: 'hidden-password' }],
+  ] as const)('refuses the write-only resend of %s on a Description-only revert (#8310)', async (key, value) => {
+    const observed = { Name: 'app', Description: 'recorded' };
+    const branch = { AppId: 'app-id', BranchName: 'main' };
+    const update = vi.fn();
+    mockRegistryGetProvider.mockImplementation((type) => ({
+      readCurrentState: async () => type === 'AWS::Amplify::App'
+        ? { ...observed, Description: 'live' }
+        : branch,
+      update,
+    }));
+    mockGetState.mockResolvedValue(stack({
+      App: {
+        resourceType: 'AWS::Amplify::App', physicalId: 'app-id', provisionedBy: 'cc-api',
+        properties: { ...observed, [key]: value }, observedProperties: observed,
+      },
+      Branch: {
+        resourceType: 'AWS::Amplify::Branch', physicalId: 'app-id|main', provisionedBy: 'cc-api',
+        properties: branch, observedProperties: branch,
+      },
+    }));
+    const refusal = `possible sibling writer AWS::Amplify::Branch in this stack may manage ${key}`;
+    expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
+    expect(stdout).toContain(`NOT reverted — ${refusal}`);
+    expect(stdout).not.toContain('provider.update on App');
+    expect(stdout).not.toContain('hidden-');
+    expect(await runDrift(['--revert', '--yes'])).toBe(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(refusal));
+    expect([stdout, ...warn.mock.calls.flat(), ...info.mock.calls.flat()].join(' ')).not.toContain('hidden-');
+    expect(acquireLock).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   describe('ECS cluster <- ClusterCapacityProviderAssociations', () => {
+    const possibleWriter: ResourceState = {
+      resourceType: 'AWS::ECS::CapacityProvider',
+      physicalId: 'custom-provider',
+      properties: { ClusterName: CLUSTER },
+    };
+
+    it('warns about a possible writer in the plan and refuses a list removal (#8310)', async () => {
+      liveProviders = ['FARGATE', 'FARGATE_SPOT'];
+      const cluster = await clusterRecord(['FARGATE']);
+      mockGetState.mockResolvedValue(stack({ Cluster: cluster, Provider: possibleWriter }));
+      expect(await runDrift([])).toBe(1);
+      expect((await runDrift(['--revert', '--dry-run'])) ?? 0).toBe(0);
+      expect(stdout).toContain('NOT reverted — possible sibling writer AWS::ECS::CapacityProvider');
+      expect(stdout).not.toContain('provider.update on Cluster');
+      expect(await runDrift(['--revert', '--yes'])).toBe(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('possible sibling writer AWS::ECS::CapacityProvider'));
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('0 reverted, 1 possible sibling writer'));
+      expect(acquireLock).not.toHaveBeenCalled();
+      expect(capacityPuts).toEqual([]);
+      expect(liveProviders).toEqual(['FARGATE', 'FARGATE_SPOT']);
+    });
+
+    it('reverts an unrelated setting despite the possible writer (#8310)', async () => {
+      liveProviders = ['FARGATE'];
+      liveInsights = 'enabled';
+      mockGetState.mockResolvedValue(stack({ Cluster: await clusterRecord(['FARGATE']), Provider: possibleWriter }));
+      await runDrift(['--revert', '--yes']);
+      expect(liveInsights).toBe('disabled');
+      expect(acquireLock).toHaveBeenCalledTimes(1);
+      expect(capacityPuts).toEqual([]);
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('possible sibling writer'));
+    });
+
+    it('still removes the same member without a possible writer (#8310)', async () => {
+      liveProviders = ['FARGATE', 'FARGATE_SPOT'];
+      mockGetState.mockResolvedValue(stack({ Cluster: await clusterRecord(['FARGATE']) }));
+      await runDrift(['--revert', '--yes']);
+      expect(capacityPuts).toEqual([['FARGATE']]);
+      expect(liveProviders).toEqual(['FARGATE']);
+    });
+
     it('a baseline captured before the association changed reports no drift', async () => {
       liveProviders = ['FARGATE', 'FARGATE_SPOT'];
       mockGetState.mockResolvedValue(

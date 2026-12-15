@@ -751,7 +751,7 @@ fi
 # its EventSourceArn is create-only). Same env as step 2's deploy.
 STEP6I_DEPLOY_LOG="$(mktemp)"
 set +e
-CDKD_PREFIX_USER_SUPPLIED_NAMES=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee -i "${STEP6I_DEPLOY_LOG}"
+CDKD_PREFIX_USER_SUPPLIED_NAMES=true ${CLI} deploy --force-stateful-recreation "${STACK}" --state-bucket "${STATE_BUCKET}" 2>&1 | tee -i "${STEP6I_DEPLOY_LOG}"
 deploy_rc=${PIPESTATUS[0]}
 set -e
 if [ "${deploy_rc}" -ne 0 ]; then

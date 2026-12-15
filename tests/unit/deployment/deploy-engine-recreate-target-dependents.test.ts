@@ -237,7 +237,7 @@ describe('DeployEngine - readers of a --recreate-via-* target (go-to-k/cdkd#4383
   it('sends nothing to the readers of a target the recreate gives back the SAME id, a create-only reader included', async () => {
     // The commonest `--recreate-via-*` target is addressed by name (a fixed
     // function name), so the recreate keeps its id. Every reader is promoted
-    // all the same; `NamedBySg` (a topic, not stateful) reads it through the
+    // all the same. `NamedBySg` (an unreviewed topic) reads it through the
     // create-only `TopicName`, so its promotion asks for a replacement. The
     // engine resolves each one, finds the record unchanged, lowers the
     // ceiling and skips the provider.
@@ -267,11 +267,11 @@ describe('DeployEngine - readers of a --recreate-via-* target (go-to-k/cdkd#4383
     // PREMISE: the readers really are promoted (the target and its three
     // readers plan as updates), so what follows is the engine's skip of a
     // promoted reader and not a reader the diff never sent.
-    const plan = await makeEngine({ dryRun: true }).deploy(STACK, template);
+    const plan = await makeEngine({ dryRun: true, forceStatefulRecreation: true }).deploy(STACK, template);
     expect(plan.updated).toBe(4);
     expect(plan.unchanged).toBe(1);
 
-    await makeEngine().deploy(STACK, template);
+    await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, template);
 
     // The target itself is still recreated.
     expect(callsFor(sdk.delete, 'Sg')).toHaveLength(1);

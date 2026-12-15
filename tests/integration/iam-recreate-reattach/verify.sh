@@ -341,7 +341,7 @@ set -e
 echo "==> Phase 3: THE ARM -- recreate the role, the group and the user under their names"
 OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --recreate-via-cc-api "${ROLE_ID}" --recreate-via-cc-api "${GROUP_ID}" \
-  --recreate-via-cc-api "${RUSER_ID}" --yes 2>&1) || {
+  --recreate-via-cc-api "${RUSER_ID}" --force-stateful-recreation --yes 2>&1) || {
   printf '%s\n' "${OUT}" >&2
   echo "FAIL: the --recreate-via-cc-api deploy failed" >&2
   exit 1

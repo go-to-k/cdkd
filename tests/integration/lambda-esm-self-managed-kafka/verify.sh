@@ -714,7 +714,7 @@ echo "    OK: the kept Queue declared again deployed in place"
 echo "==> Phase 2f: Queue -> Stream with a StartingPosition collides and keeps the mapping"
 COLLIDE_LOG="$(mktemp)"
 COLLIDE_RC=0
-deploy_mode stream-sp >"${COLLIDE_LOG}" 2>&1 || COLLIDE_RC=$?
+deploy_mode stream-sp --force-stateful-recreation >"${COLLIDE_LOG}" 2>&1 || COLLIDE_RC=$?
 if [ "${COLLIDE_RC}" = "0" ] || ! grep -qF 'the create-first attempt collided' "${COLLIDE_LOG}"; then
   echo "FAIL: expected the create-first collision, got exit ${COLLIDE_RC} (issue #3850)" >&2
   tail -n 40 "${COLLIDE_LOG}" >&2
@@ -730,7 +730,7 @@ echo "    OK: the collision left the Queue mapping in place"
 
 # The refusal's own advice: a mode change alone, opted into a delete + create.
 echo "==> Phase 2g: Queue -> Stream with --replace recreates the mapping"
-deploy_mode stream --replace
+deploy_mode stream --force-stateful-recreation --replace
 QUEUE_UUID_LAST="$(queue_esm_uuid)"
 if [ -z "${QUEUE_UUID_LAST}" ] || [ "${QUEUE_UUID_LAST}" = "None" ] || [ "${QUEUE_UUID_LAST}" = "${QUEUE_UUID_P1}" ]; then
   echo "FAIL: expected a new mapping replacing ${QUEUE_UUID_P1}, found '${QUEUE_UUID_LAST}' (issue #3850)" >&2

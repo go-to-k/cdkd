@@ -570,9 +570,9 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
   }
 
   it('does NOT refuse an ordinary Type change between two non-nested types', async () => {
-    // The width control: every other Type change is replaced, not refused. The
-    // per-half routing is pinned in `deploy-engine-type-change-routing.test.ts`.
-    const template = arrange('AWS::SNS::Topic', 'AWS::SQS::Queue');
+    // Use an unguarded old type to isolate the nested-stack check. The per-half
+    // routing is pinned in `deploy-engine-type-change-routing.test.ts`.
+    const template = arrange('AWS::IAM::Role', 'AWS::SQS::Queue');
     const err = await deployAndCatch(makeEngine(), template);
     expect(err).toBeUndefined();
     expect(mockStateBackend.saveState).toHaveBeenCalled();

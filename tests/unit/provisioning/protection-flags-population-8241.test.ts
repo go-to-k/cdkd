@@ -41,7 +41,7 @@ import { isNonProvisionable } from '../../../src/provisioning/unsupported-types.
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../../..');
 const BASELINE_FILE = 'scripts/protection-flag-unmeasured-baseline.txt';
-const BASELINE_CEILING = 24;
+const BASELINE_CEILING = 20;
 
 /**
  * A member name that says deletion or termination protection, a protection
@@ -196,6 +196,11 @@ const REVIEWED: Readonly<Record<string, string>> = {
     'a write-only per-call override of the ACCOUNT-level protection; AppConfigEnvironmentProvider forwards it on DeleteEnvironment (#5875)',
   'AWS::Athena::SystemTables KmsKeyArn': NOT_THIS_RESOURCE,
   'AWS::AutoScaling::AutoScalingGroup NewInstancesProtectedFromScaleIn': SCALE_IN,
+  // https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html
+  'AWS::Backup::BackupVault LockConfiguration':
+    'protects recovery points. The backup fixture deletes the empty governance-locked vault (#8081).',
+  'AWS::Backup::BackupVault LockConfiguration.ChangeableForDays':
+    'selects compliance mode and the lock grace period. Even an immutable lock permits deletion of an empty vault.',
   'AWS::CleanRoomsML::TrainingDataset Tags': RESERVED_TAGS,
   'AWS::CloudFormation::GuardHook Options.InputParams.VersionId': NOT_THIS_RESOURCE,
   'AWS::CloudFormation::GuardHook RuleLocation.VersionId': NOT_THIS_RESOURCE,
@@ -206,6 +211,8 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::DataSync::LocationObjectStorage AgentArns': NOT_THIS_RESOURCE,
   'AWS::DirectoryService::MicrosoftAD CreateAlias': NOT_THIS_RESOURCE,
   'AWS::DirectoryService::SimpleAD CreateAlias': NOT_THIS_RESOURCE,
+  'AWS::DynamoDB::GlobalTable Replicas.DisassociationProtectionEnabled':
+    'protects a replica from becoming a standalone table. Cloud Control deleted both replicas with this on and deletion protection off (#8334).',
   'AWS::DynamoDB::GlobalTable Replicas':
     'the stack-region replica cannot be removed from the list; the table delete is the Replicas.DeletionProtectionEnabled row',
   'AWS::EC2::LaunchTemplate LaunchTemplateData.DisableApiTermination':
@@ -222,6 +229,8 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::GameLift::Fleet NewGameSessionProtectionPolicy':
     'protects active game sessions from scale-down, not the fleet',
   'AWS::GameLift::GameServerGroup GameServerProtectionPolicy': SCALE_IN,
+  'AWS::GlobalAccelerator::Accelerator Enabled':
+    'traffic switch, on by default. DeleteAccelerator requires disabling traffic first, a teardown step like removing listeners (API_DeleteAccelerator).',
   'AWS::Invoicing::InvoiceUnit Description': NOT_THIS_RESOURCE,
   'AWS::Kendra::Index DocumentMetadataConfigurations': NOT_THIS_RESOURCE,
   'AWS::KMS::Key KeySpec': 'the text advises an UpdateReplacePolicy; nothing blocks the delete',

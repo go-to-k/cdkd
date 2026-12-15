@@ -228,6 +228,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         command: 'rollback',
         logger,
         stateResources: stateData?.state.resources,
+        otherCopies: stateData?.state,
         // No record yet (a first deploy that saved nothing): its id is
         // only in the write-ahead sibling, read without minting so a
         // generated name the abandoned create made reads as a name.
@@ -371,25 +372,19 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     journal = await setAsideSuperseded(setup, stackName, region, journal, record.state);
     if (journal.segments.length === 0 && orphanedPending === 0) return;
     const stateResources: Record<string, ResourceState> = { ...baseState.resources };
-    // Resources THIS command's replays leave in AWS under `DeletionPolicy:
-    // Retain` (issue #2934). Read inside the state literal, not captured, so
-    // each `saveState` persists the set as both replay sites left it.
+    // Each save and replay sees earlier replays’ DeletionPolicy: Retain rows.
     const mintedOrphans: StackOrphanRecord[] = [];
-    // go-to-k/cdkd#5064: the CREATEs the replay took back, read by every save as
-    // it stands (as `mintedOrphans`), so each retires its generation.
+    // Each save retires the generation of every CREATE taken back (#5064).
     const rolledBackCreates: RolledBackCreate[] = [];
     // go-to-k/cdkd#7704: how many of them the create-token ledger has let go.
     let ledgerLetGo = 0;
     // go-to-k/cdkd#7292: read by every save, so the recorded outputs follow it.
     const revisionMoves: RevisionMoves = new Map();
-    // go-to-k/cdkd#5064: the new resources a renamed reversal's deferred
-    // delete has yet to remove, kept in every save meanwhile.
+    // Keep renamed copies until their deferred delete succeeds (#5064).
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     const orphanLogicalIds = new Set(options.orphan ?? []);
 
-    // Informational role-arn note (issue #1183): the newest segment recorded
-    // a role, but --role-arn was not passed this run.
-    // Absent when the journal held only orphaned nested records (issue #3754).
+    // Role hint (#1183). Only orphaned nested records can leave no segment (#3754).
     const newestSegment = journal.segments[journal.segments.length - 1];
     if (newestSegment?.roleArn && !options.roleArn) {
       // `safe()`'s 255-code-point default is the WRONG cap for an ARN, and
@@ -520,6 +515,13 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     const ctx: RollbackExecutorContext = {
       providerRegistry,
       supersededResources: supersededResourcesOf(baseState),
+      ccCreateHistory: {
+        state: baseState,
+        segments: journal.segments,
+        mintedOrphans,
+        supersededHost,
+        retained: new Map(),
+      },
       region,
       logger: logger.child('rollback'),
       // go-to-k/cdkd#3869: masked by the printing bags bound where the event

@@ -224,7 +224,7 @@ export const recreateViaCcApiOption = new Option(
     'provider does not write reaches AWS via CC. Repeatable — pass the flag once ' +
     'per resource. Per-resource opt-in (no bulk / no per-stack shortcut) so the ' +
     'destroy-and-recreate cost is acknowledged for each target. Stateful resource ' +
-    'types (RDS, DynamoDB, S3, EFS, ...) refuse unless --force-stateful-recreation ' +
+    'types (RDS, DynamoDB, S3, EFS, ...) and unreviewed types refuse unless --force-stateful-recreation ' +
     'is ALSO passed (two-flag protection). Cannot be combined with ' +
     '--prefer-sdk-route on the same resource type and property. Refused, with ' +
     'no bypass, for a type Cloud Control cannot create (NON_PROVISIONABLE).'
@@ -310,7 +310,7 @@ export const recreateViaSdkProviderOption = new Option(
     'provisionedBy: cc-api flips back to provisionedBy: sdk. Used after a ' +
     'release adds SDK coverage for a type the user originally needed CC ' +
     'for (e.g. Lambda LoggingConfig). Repeatable — pass the flag once per resource. ' +
-    'Per-resource opt-in. Stateful resource types refuse unless ' +
+    'Per-resource opt-in. Stateful and unreviewed resource types refuse unless ' +
     '--force-stateful-recreation is ALSO passed.'
 ).argParser(cliArgParser(parseRecreateViaSdkProviderToken));
 
@@ -341,7 +341,7 @@ export const replaceResourceOption = new Option(
     'its readers updated or replaced, created first where its name changes. For a ' +
     'property AWS refuses to update in place that cdkd does not yet know replaces ' +
     '(Cloud Control NotUpdatable). Repeatable — pass the flag once per resource. ' +
-    'Applies only to a resource this deploy updates. Stateful resource types refuse ' +
+    'Applies only to a resource this deploy updates. Stateful and unreviewed resource types refuse ' +
     'unless --force-stateful-recreation is ALSO passed.'
 ).argParser(cliArgParser(parseReplaceResourceToken));
 

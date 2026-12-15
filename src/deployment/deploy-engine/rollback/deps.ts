@@ -29,6 +29,7 @@ export interface RollbackDeps {
   outputsRun: () => DeployEngine['outputsRun'];
   recordedImports: () => DeployEngine['recordedImports'];
   recordedOutputReads: () => DeployEngine['recordedOutputReads'];
+  ccCreateSegments?: () => DeployEngine['replacementRun']['ccCreateSegments'];
   resumedCreates: () => DeployEngine['resumedCreates'];
   /** Replaces the engine's `resumedCreates` with an empty map (never cleared in place). */
   resetResumedCreates: () => void;

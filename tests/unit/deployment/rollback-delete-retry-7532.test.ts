@@ -24,6 +24,11 @@ import {
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceUpdateResult } from '../../../src/types/resource.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import {
+  newMovedIdCleanupQueue,
+  queueMovedIdCleanup,
+  runMovedIdCleanups,
+} from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
@@ -123,6 +128,66 @@ const rollbackFailed = (): string[] => printed.warn.filter((l) => l.includes('Ro
 beforeEach(() => {
   sleeps.length = 0;
   printed.warn.length = 0;
+});
+
+describe('unmeasured protection on rollback (#8310)', () => {
+  const resourceType = 'AWS::CloudTrail::Dashboard';
+  const observedProperties = { TerminationProtectionEnabled: true };
+  const op = { logicalId: 'B', physicalId: 'new-b', resourceType };
+  const current = () => ({ B: res('new-b', { resourceType, observedProperties }) });
+
+  it('the deferred cleanup checks the record of the id it moved off', async () => {
+    const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn() };
+    const { ctx } = ctxFor(provider);
+    const stateResources = { B: res('old-b', { resourceType }) };
+    const result = {
+      failures: 0, warnings: 0, skipped: 0, interrupted: false, orphaned: [], rolledBackCreates: [],
+    };
+    const settled = vi.fn();
+    const queued = vi.fn();
+    const queue = newMovedIdCleanupQueue({ onSuperseded: queued, onSupersededSettled: settled });
+    queueMovedIdCleanup(queue, { ctx, result, stateResources, mask: (s) => s },
+      op, current().B, { oldPhysicalIdLeftForCleanup: true },
+      { provider, provisionedBy: 'cc-api', secrets: new Map() });
+    await runMovedIdCleanups(queue, {
+      ctx, result, stateResources, stackName: 'S', afterOp: undefined, interrupted: false,
+    });
+    expect(queued).toHaveBeenCalledOnce();
+    expect(settled).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(printed.warn.join(' ')).toContain('TerminationProtectionEnabled');
+  });
+
+  it.each(['completed', 'failed'] as const)('checks the record of a %s CREATE even with an empty journal bag', async (kind) => {
+    const del = vi.fn();
+    const { ctx } = ctxFor({ delete: del });
+    ctx.removeProtection = true;
+    const state = current();
+    const result = kind === 'completed'
+      ? await replayRollback([{ ...op, changeType: 'CREATE', properties: {} }], state, 'S', ctx)
+      : await replayFailedOperations([{ ...op, changeType: 'CREATE', attemptedProperties: {} }], state, 'S', ctx, {});
+    expect(result.failures).toBe(1);
+    expect(rollbackFailed().join(' ')).toContain('TerminationProtectionEnabled');
+    expect(del).not.toHaveBeenCalled();
+    expect(state.B.physicalId).toBe('new-b');
+  });
+
+  it.each(['retained', 'create-first', 'delete-first'])('checks the new copy before reversing a %s replacement', async (order) => {
+    const provider = { delete: vi.fn(), create: vi.fn() };
+    const { ctx } = ctxFor(provider);
+    const state = current();
+    const result = await replayRollback([{
+      ...op, changeType: 'UPDATE',
+      previousState: res('old-b', { resourceType, properties: { Name: 'old' } }),
+      ...(order === 'delete-first' && { oldDeletedBeforeCreate: true }),
+      ...(order === 'retained' && { oldResourceRetained: true }),
+    }], state, 'S', ctx);
+    expect(result.failures).toBe(1);
+    expect(rollbackFailed().join(' ')).toContain('TerminationProtectionEnabled');
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(state.B.physicalId).toBe('new-b');
+  });
 });
 
 describe('rollback of a completed CREATE (replay-orphan-delete)', () => {

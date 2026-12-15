@@ -66,7 +66,11 @@ import {
   type RegistrySchema,
   type StatefulCandidateReport,
 } from '../../../scripts/audit-stateful-candidates.ts';
-import { STATEFUL_TYPES } from '../../../src/provisioning/stateful-types.js';
+import {
+  isStatefulRecreateTargetForReplace,
+  isStatefulRecreateTargetSync,
+  STATEFUL_TYPES,
+} from '../../../src/provisioning/stateful-types.js';
 
 const REPO_ROOT = join(import.meta.dirname, '../../..');
 const REPORT_JSON = join(REPO_ROOT, 'docs/_generated/stateful-candidates.json');
@@ -1071,6 +1075,17 @@ describe('every registry type with a create-only property has a verdict (#8241)'
 
   it('the committed population, baseline and verdicts agree', () => {
     expect(populationViolations(population, baseline)).toEqual([]);
+  });
+
+  it('allows reviewed configuration on both replacement paths and keeps uncertain storage guarded', () => {
+    for (const type of NOT_GUARDED.keys()) {
+      expect(isStatefulRecreateTargetSync(type, {}, undefined), type).toBeNull();
+      expect(isStatefulRecreateTargetForReplace(type, undefined, {}), type).toBeNull();
+    }
+    for (const type of ['AWS::SNS::Topic', 'AWS::IAM::User', 'AWS::Logs::LogStream']) {
+      expect(isStatefulRecreateTargetSync(type, {}, undefined), type).not.toBeNull();
+      expect(isStatefulRecreateTargetForReplace(type, undefined, {}), type).not.toBeNull();
+    }
   });
 
   it('the population is the whole capture, not a subset (literal floors)', () => {

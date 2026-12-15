@@ -1,4 +1,5 @@
 import type { CloudControlProvider } from '../cloud-control-provider.js';
+import { assertNoUnmeasuredProtection } from '../unmeasured-protection.js';
 import { DeleteResourceCommand } from '@aws-sdk/client-cloudcontrol';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -101,15 +102,14 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
+  assertNoUnmeasuredProtection(resourceType, properties);
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
   idLog.addId(physicalId);
   const result = await inIdLogScope(idLog, () =>
     this.deleteInIdLogScope(logicalId, physicalId, resourceType, properties, context)
   );
-  // A guard's `reason` can name the id (`s3:GetBucketLocation on <id> ...`),
-  // and the destroy runner persists it as an event and prints it.
-  // A skipped result's `reason` can name it too.
+  // A guard or skip reason can name the id and is both printed and persisted.
   if (!idLog.withheld || !result) return result;
   return {
     ...result,

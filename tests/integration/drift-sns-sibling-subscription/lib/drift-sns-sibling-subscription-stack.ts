@@ -27,8 +27,11 @@ export class DriftSnsSiblingSubscriptionStack extends cdk.Stack {
     super(scope, id, props);
 
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
-    const queueA = new sqs.CfnQueue(this, 'QueueA');
-    const queueB = new sqs.CfnQueue(this, 'QueueB');
+    const queueA = new sqs.CfnQueue(this, 'QueueA', { visibilityTimeout: 30 });
+    // #8310: declare the policy so an out-of-band change to it is compared.
+    const queueB = new sqs.CfnQueue(this, 'QueueB', {
+      redrivePolicy: { deadLetterTargetArn: queueA.attrArn, maxReceiveCount: 5 },
+    });
     const queueC = new sqs.CfnQueue(this, 'QueueC');
 
     const topic = new sns.CfnTopic(this, 'Topic', {

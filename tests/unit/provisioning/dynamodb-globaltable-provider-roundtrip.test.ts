@@ -2237,9 +2237,9 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       ).rejects.toBeInstanceOf(ProvisioningError);
     });
 
-    it('--remove-protection: issues UpdateTable to clear DeletionProtectionEnabled first', async () => {
+    it.each([false, true])('--remove-protection: clears only deletion protection (disassociation protection=%s)', async (disassociation) => {
       mockSend.mockResolvedValueOnce({
-        Table: { TableName: TABLE_NAME, DeletionProtectionEnabled: true },
+        Table: { TableName: TABLE_NAME, DeletionProtectionEnabled: true, DisassociationProtectionEnabled: disassociation },
       }); // pre-flip OBSERVATION DescribeTable (issue #1978)
       mockSend.mockResolvedValueOnce({}); // UpdateTable (flip-off)
       mockSend.mockResolvedValueOnce({
@@ -2251,7 +2251,9 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       mockSend.mockResolvedValueOnce({}); // DeleteTable
       mockSend.mockRejectedValueOnce(newRnf()); // waitForTableGone -> RNF
 
-      await provider.delete('X', TABLE_NAME, RESOURCE_TYPE, undefined, {
+      await provider.delete('X', TABLE_NAME, RESOURCE_TYPE, {
+        Replicas: [{ Region: 'us-east-1', DeletionProtectionEnabled: true, DisassociationProtectionEnabled: disassociation }],
+      }, {
         expectedRegion: 'us-east-1',
         removeProtection: true,
       });
@@ -2260,6 +2262,8 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       const flipCall = mockSend.mock.calls[1]?.[0] as UpdateTableCommand;
       expect(flipCall).toBeInstanceOf(UpdateTableCommand);
       expect(flipCall.input.DeletionProtectionEnabled).toBe(false);
+      expect(flipCall.input).not.toHaveProperty('DisassociationProtectionEnabled');
+      expect(mockSend.mock.calls[4]?.[0]).toBeInstanceOf(DeleteTableCommand);
     });
 
     it('--remove-protection: RNF on the flip-off UpdateTable is swallowed and delete continues (Issue #389)', async () => {

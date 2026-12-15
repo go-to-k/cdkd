@@ -1,3 +1,4 @@
+import { getStackRecords } from '../stack-records-scope.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { prepareCreateRollbackFinalSnapshot } from './names.js';
@@ -56,6 +57,7 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     // `DeletionPolicy`, so re-adopting it on the next deploy would
     // contradict the instruction. The two Retain arms are the only
     // minters.
+    if (record) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     delete stateResources[op.logicalId];
     // go-to-k/cdkd#5064: the resource keeps its name in AWS, so the next
     // create of the logical id asks for the next generation's. A re-run that
@@ -137,6 +139,7 @@ export async function replayOrphanRetain(s: ReplayOpScope): Promise<void> {
   // over an already-reverted segment finds nothing here, and pushing an
   // `undefined` state would mint a record no consumer can act on.
   if (record) {
+    getStackRecords()?.ccCreateKeys?.retain(op.logicalId, record);
     const orphaned = { logicalId: op.logicalId, orphanedAt: Date.now(), state: record };
     result.orphaned.push(orphaned);
     // BEFORE the `afterOp` below, which SAVES. Reading `result.orphaned`
@@ -337,10 +340,12 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   const physicalId = op.physicalId;
   // go-to-k/cdkd#8038: the journal's bag in its schema's scalar types, a copy
   // under the op's masker bags; the journal stays as written.
-  const createdDeleteProps = await convertDeleteBag(op.resourceType, op.properties, [
-    s.secrets,
-    ctx.logOnlyNeedlesFor?.(op.logicalId),
-  ]);
+  const createdDeleteProps = await convertDeleteBag(
+    op.resourceType,
+    op.properties,
+    [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
+    stateResources[op.logicalId]
+  );
   const deleteCreated = (): ReturnType<typeof provider.delete> =>
     withReplayDeletePrinting(s, () =>
       provider.delete(op.logicalId, physicalId, op.resourceType, createdDeleteProps, {

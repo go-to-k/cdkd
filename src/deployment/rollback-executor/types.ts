@@ -1,3 +1,4 @@
+import type { CcCreateHistory } from '../cc-create-keys.js';
 import type { RolledBackCreate } from '../../state/name-generation.js';
 import type { ForeignHolding } from './journaled-orphans.js';
 import type { DeploymentEvent } from '../../types/deployment-events.js';
@@ -46,8 +47,8 @@ export interface CompletedOperation {
    * (issue [#2603](https://github.com/go-to-k/cdkd/issues/2603)).
    *
    * Stamped on EVERY completed UPDATE, not only a replacement: a plain
-   * in-place update records `false`, which is both true and inert, because the
-   * only reader is `classifyRollbackOp`'s replacement arm. Recording it
+   * in-place update records `false`, leaving no old copy for the rollback
+   * classifier to re-adopt or for Cloud Control to protect. Recording it
    * unconditionally is what keeps ABSENT meaning "written by a binary that
    * predates this field" and nothing else.
    *
@@ -341,6 +342,8 @@ export interface FailedOperation {
 
 /** Collaborators the executor needs (no synth-side dependencies). */
 export interface RollbackExecutorContext {
+  /** Copies outside the live resources map that a CC re-create must leave alone. */
+  ccCreateHistory?: CcCreateHistory;
   providerRegistry: ProviderRegistry;
   /**
    * go-to-k/cdkd#6399: the state's `supersededResources` when the replay

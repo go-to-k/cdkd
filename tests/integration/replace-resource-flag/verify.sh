@@ -203,7 +203,7 @@ for needle in "Topic will be replaced" "Sub (will|may) be replaced"; do
 done
 echo "    OK: cdkd diff previews Topic and Sub replaced"
 OUT=$(env CDKD_TEST_PHASE=display node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  --replace-resource Topic --yes 2>&1) || {
+  --replace-resource Topic --force-stateful-recreation --yes 2>&1) || {
   printf '%s\n' "${OUT}" >&2
   echo "FAIL: the --replace-resource deploy failed" >&2
   exit 1

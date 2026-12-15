@@ -1680,7 +1680,8 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     const topicArn = 'arn:aws:sns:us-east-1:123456789012:x';
     h.importResult = { physicalId: THEIRS.replace('their-queue', 'x') };
 
-    const err = await provision(makeEngine(h), {
+    // Consent to replacing the old topic so preflight runs the name check.
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: QUEUE,
       nameProperty: 'QueueName',
       oldType: 'AWS::SNS::Topic',
@@ -1698,7 +1699,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     // Two namespaces: an equal id across two types is two resources.
     h.importResult = { physicalId: OLD_URL };
 
-    const err = await provision(makeEngine(h), {
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: QUEUE,
       nameProperty: 'QueueName',
       oldType: 'AWS::SNS::Topic',
@@ -1760,7 +1761,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
   it('refuses a Type change onto Step Functions whose old ARN is in another region', async () => {
     h = makeHarness('AWS::StepFunctions::StateMachine');
 
-    const err = await provision(makeEngine(h), {
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: 'AWS::StepFunctions::StateMachine',
       nameProperty: 'StateMachineName',
       oldType: 'AWS::SNS::Topic',
@@ -1779,7 +1780,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     h.importResult = null;
     h.createIds = [THEIRS.replace('their-queue', 'x')];
 
-    const err = await provision(makeEngine(h), {
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: QUEUE,
       nameProperty: 'QueueName',
       oldType: 'AWS::SNS::Topic',
@@ -1811,7 +1812,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
   });
 
   it('does not probe a Type change whose name is an unresolved reference', async () => {
-    const err = await provision(makeEngine(h), {
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: QUEUE,
       nameProperty: 'QueueName',
       oldType: 'AWS::SNS::Topic',
@@ -1830,7 +1831,7 @@ describe('DeployEngine — a rename onto a name a name-adopting create would tak
     h.importResult = null;
     h.createIds = ['arn:aws:states:us-east-1:123456789012:stateMachine:x'];
 
-    const err = await provision(makeEngine(h), {
+    const err = await provision(makeEngine(h, { forceStatefulRecreation: true }), {
       type: 'AWS::StepFunctions::StateMachine',
       nameProperty: 'StateMachineName',
       oldType: 'AWS::SNS::Topic',

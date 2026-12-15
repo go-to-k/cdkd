@@ -826,6 +826,13 @@ export async function revertNestedChildFromJournal(args: {
       providerRegistry: ctx.providerRegistry,
       // go-to-k/cdkd#6399: a later deploy may have deleted a deferred old resource.
       supersededResources: supersededResourcesOf(base),
+      ccCreateHistory: {
+        state: base,
+        segments: journal?.segments,
+        mintedOrphans,
+        supersededHost,
+        retained: new Map(),
+      },
       region,
       logger,
       ...(ctx.options?.eventRecorder && {

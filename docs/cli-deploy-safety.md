@@ -115,6 +115,12 @@ delete destroys and that AWS does not copy to the new resource: rows in a
 DynamoDB table, objects in a bucket, lines in a log group, images in an ECR
 repository. [Always-stateful types](#always-stateful-types) lists them.
 
+The guard also covers [unreviewed types](https://github.com/go-to-k/cdkd/blob/main/scripts/stateful-unreviewed-baseline.txt)
+with create-only properties. For these types, cdkd warns that replacement
+may lose data. Check what the resource holds before you pass
+`--force-stateful-recreation`. Neither `--replace` nor `--yes` grants that
+consent. An in-place update needs no extra flag.
+
 This is how cdkd decides when a template change or a rejected update makes it
 replace a resource:
 

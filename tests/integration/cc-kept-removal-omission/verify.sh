@@ -388,7 +388,7 @@ jq -e '
   [.[].destructiveChanges[] | [.logicalId, .impact]] | sort ==
     [["CardPackage", "WILL_REPLACE"], ["SourcePackage", "WILL_REPLACE"]]
 ' <<<"${PLAN}" >/dev/null || { echo "${PLAN}"; echo "FAIL: unexpected replacement plan" >&2; exit 1; }
-KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+KRM_PHASE=allowed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 AFTER=$(audit_state)
 assert_segment_tags '{"Probe8242":"updated","Add8242":"new","External8242":"keep"}'
 assert_segment_state "${AFTER}" '{"Probe8242":"updated","Add8242":"new"}'
@@ -433,7 +433,7 @@ assert_live 321 2 "" MULTI_PERIOD EMT_DEFAULT
 assert_packages "${AFTER}" false
 
 echo "==> Replace the second app and remove its still-associated policy (#8260)"
-KRM_PHASE=allowed KRM_MOVE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+KRM_PHASE=allowed KRM_MOVE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 NEW_APP=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -er '.resources.MoveApp.physicalId')
 [ "${NEW_APP}" != "${OLD_APP}" ] || { echo "FAIL: app not replaced" >&2; exit 1; }
 assert_gone "Old app still exists" aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ResilienceHub::App --identifier "${OLD_APP}"
@@ -451,7 +451,7 @@ assert_segment
 
 echo "==> Leave a replaced app attached to a current policy across levels (#8260)"
 if OUT=$(KRM_PHASE=allowed KRM_MOVE=true KRM_BREAK=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback 2>&1); then
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes --no-rollback 2>&1); then
   echo "FAIL: invalid queue was accepted" >&2; exit 1
 fi
 grep -q 'Bad' <<<"${OUT}" || { echo "${OUT}"; exit 1; }

@@ -75,6 +75,24 @@ describe('convertDeleteBag (go-to-k/cdkd#8038)', () => {
 });
 
 describe('a call site hands the provider the converted record (go-to-k/cdkd#8038)', () => {
+  it('a superseded copy keeps its own observed protection (#8310)', async () => {
+    const del = vi.fn();
+    const outcome = await deleteSupersededEntry({
+      logicalId: 'Old',
+      supersededAt: 1,
+      state: {
+        physicalId: 'old', resourceType: 'AWS::ECS::Gateway', properties: {},
+        observedProperties: { DeletionProtection: true }, attributes: {}, dependencies: [],
+      },
+    }, {
+      provider: { delete: del } as unknown as ResourceProvider,
+      region: 'us-east-1', maskSecrets: (t: string) => t, secretCorpora: [],
+      stop: () => false, once: true,
+    });
+    expect(outcome).toMatchObject({ kind: 'failed', error: { code: 'UNMEASURED_PROTECTION' } });
+    expect(del).not.toHaveBeenCalled();
+  });
+
   it("the superseded sweep's delete receives false for a recorded 'False'", async () => {
     const del = vi.fn(async (..._args: unknown[]) => undefined);
     const provider = { delete: del } as unknown as ResourceProvider;

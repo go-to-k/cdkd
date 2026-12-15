@@ -468,18 +468,20 @@ describe('validateRecreateTargets (#615)', () => {
         },
         // Declared but never deployed → missingFromState
         FreshResource: { Type: 'AWS::ApiGatewayV2::Api', Properties: {} },
+        Topic: { Type: 'AWS::SNS::Topic', Properties: {} },
         MyGlobalTable: { Type: 'AWS::DynamoDB::GlobalTable', Properties: {} },
       },
     };
     const state = st('S', {
       MyDB: res('AWS::RDS::DBInstance'),
       MyApi: res('AWS::ApiGatewayV2::Api'),
+      Topic: res('AWS::SNS::Topic'),
       MyGlobalTable: res('AWS::DynamoDB::GlobalTable'),
     });
     const v = validateRecreateTargets({
       template,
       state,
-      recreateViaCcApi: ['MyDB', 'MyApi', 'NotInTemplate', 'FreshResource', 'MyGlobalTable'],
+      recreateViaCcApi: ['MyDB', 'MyApi', 'NotInTemplate', 'FreshResource', 'MyGlobalTable', 'Topic'],
       allowUnsupportedProperties: new Set(['AWS::ApiGatewayV2::Api:Body']),
       forceStatefulRecreation: false,
     });
@@ -488,6 +490,7 @@ describe('validateRecreateTargets (#615)', () => {
     expect(v.blockedStatefulTargets.map((t) => t.logicalId).sort()).toEqual([
       'MyDB',
       'MyGlobalTable',
+      'Topic',
     ]);
     expect(v.blockedMultiRegionTargets.map((t) => t.logicalId)).toEqual(['MyGlobalTable']);
     expect(v.ambiguousIntent.map((a) => a.logicalId)).toEqual(['MyApi']);
@@ -495,6 +498,8 @@ describe('validateRecreateTargets (#615)', () => {
     expect(error).toContain('not present in the synth template');
     expect(error).toContain('fresh CREATEs on the next deploy');
     expect(error).toContain('Ambiguous intent');
+    expect(error).toContain('Recreate can lose data');
+    expect(error).not.toContain('Recreate loses ALL data');
     expect(error).toContain('--force-stateful-recreation');
     expect(error).toContain('multi-region resource');
   });

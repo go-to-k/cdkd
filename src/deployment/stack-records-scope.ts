@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import { shouldRetainResource, type ResourceState } from '../types/state.js';
 
 /**
@@ -51,6 +52,8 @@ import { shouldRetainResource, type ResourceState } from '../types/state.js';
  * its IAM principal records alone ({@link revertStackRecordsView}).
  */
 export interface StackRecordsView {
+  /** Per-run held identifiers, shared by creates and replacement creates. */
+  readonly ccCreateKeys?: CcCreateKeys;
   /** Only the current create-first call may match this unsettled holder (#8236). */
   readonly replacing?: readonly [string, ResourceState];
   /**
@@ -151,7 +154,8 @@ export interface StackRecordsView {
 
 /** {@link StackRecordsView.recordMovedId} over `records`. */
 function movedIdWriter(
-  records: Record<string, ResourceState>
+  records: Record<string, ResourceState>,
+  keys: CcCreateKeys
 ): NonNullable<StackRecordsView['recordMovedId']> {
   return (logicalId, physicalId, attributes) => {
     if (!Object.hasOwn(records, logicalId)) return false;
@@ -161,6 +165,7 @@ function movedIdWriter(
       physicalId,
       attributes: { ...record.attributes, ...attributes },
     };
+    keys.record(logicalId, records[logicalId]);
     return true;
   };
 }
@@ -356,17 +361,21 @@ export function deployStackRecordsView(
   unsettled: (logicalId: string) => boolean = () => false,
   inFlight?: () => Iterable<InFlightWrite>,
   writtenFresh?: (logicalId: string) => boolean,
-  pendingObservedKeyDropped?: (logicalId: string, key: string) => void
+  pendingObservedKeyDropped?: (logicalId: string, key: string) => void,
+  deletedBeforeCreate?: ReadonlySet<string>,
+  history?: CcCreateHistory
 ): StackRecordsView {
   const settled = (): Array<[string, ResourceState]> =>
     Object.entries(records).filter(([lid]) => !unsettled(lid));
+  const ccCreateKeys = new CcCreateKeys(records, deletedBeforeCreate, history, before);
   return {
+    ccCreateKeys,
     ...(inFlight && { inFlight, waiting: new Set<string>() }),
     ...(writtenFresh && { writtenFreshThisRun: writtenFresh }),
     // Its own key, not the bag: the deploy's auto-rollback replays over the
     // SAME bag, and must not inherit the deploy's matches (it re-reads).
     runKey: {},
-    recordMovedId: movedIdWriter(records),
+    recordMovedId: movedIdWriter(records, ccCreateKeys),
     recordObservedDropped: observedDropper(records, pendingObservedKeyDropped),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: settled,
@@ -413,11 +422,15 @@ export function replayStackRecordsView(
   /** The replayed journal's failed ops ({@link StackRecordsView.journaledWrites}). */
   failedOps: ReadonlyArray<{
     resourceType: string;
+    logicalId?: string;
+    oldDeletedBeforeCreate?: boolean | undefined;
+    previousState?: Pick<ResourceState, 'resourceType'> | undefined;
     physicalId?: string | undefined;
     attemptedProperties?: Record<string, unknown> | undefined;
     physicalIdRecoveredFromError?: boolean | undefined;
     createdResourceIdentity?: string | undefined;
-  }> = []
+  }> = [],
+  history?: CcCreateHistory
 ): StackRecordsView {
   // `=== 'Retain'`, not `shouldRetainResource`: the replay keeps a rolled-back
   // CREATE only under `Retain` (`rollback-executor/plan.ts`), deleting it under
@@ -425,9 +438,29 @@ export function replayStackRecordsView(
   const kept = Object.entries(records).filter(
     ([lid, record]) => record.deletionPolicy === 'Retain' || orphanLogicalIds.has(lid)
   );
+  // A failed delete-first replacement leaves the dead record in the bag.
+  const deleted = new Set<string>();
+  for (const op of failedOps) {
+    if (!op.oldDeletedBeforeCreate || op.logicalId === undefined) continue;
+    const current = records[op.logicalId];
+    if (
+      current &&
+      current.physicalId === op.physicalId &&
+      current.resourceType === op.previousState?.resourceType
+    )
+      deleted.add(op.logicalId);
+  }
+  const ccCreateKeys = new CcCreateKeys(
+    records,
+    deleted,
+    { failedOps, ...history },
+    undefined,
+    kept
+  );
   return {
+    ccCreateKeys,
     runKey: records,
-    recordMovedId: movedIdWriter(records),
+    recordMovedId: movedIdWriter(records, ccCreateKeys),
     recordObservedDropped: observedDropper(records),
     recordObservedEntriesDropped: observedEntriesDropper(records),
     live: () => Object.entries(records),

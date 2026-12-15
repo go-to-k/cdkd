@@ -36,6 +36,7 @@
  */
 
 import type { FailedOperation } from './rollback-executor.js';
+import { type CcCreateHistory, CcCreateKeys } from './cc-create-keys.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { AbandonedRequestOutcome } from '../provisioning/cloud-control-provider.js';
 import { logicalIdShown, resourceTypeShown } from '../provisioning/composite-id.js';
@@ -118,11 +119,17 @@ export async function resolvePendingCloudControlRequests(params: {
    * before the journal was cleared) is dropped, never turned into an orphan
    * of a resource state owns.
    */
+  otherCopies?: CcCreateHistory['state'];
   stateResources?:
     | Readonly<
         Record<
           string,
-          { physicalId?: unknown; nameGeneration?: unknown; nameGenerationHigh?: unknown }
+          {
+            resourceType?: unknown;
+            physicalId?: unknown;
+            nameGeneration?: unknown;
+            nameGenerationHigh?: unknown;
+          }
         >
       >
     | undefined;
@@ -141,6 +148,8 @@ export async function resolvePendingCloudControlRequests(params: {
    * then drops the token. `false` turns it into a proven orphan.
    */
   resume?: (op: FailedOperation, identifier: string) => boolean;
+  /** Keep settled holders even if the deploy's journal re-read fails. */
+  onRewritten?: (segments: RollbackJournalSegment[]) => void;
   /** Test seam for {@link ccIdentifierIsUnique}. */
   identifierUnique?: IdentifierUniqueness;
   /**
@@ -178,7 +187,11 @@ export async function resolvePendingCloudControlRequests(params: {
       }
     }
     const pending = pendingRequests(current);
-    if (pending.size > 0) await settlePending(params, pending);
+    if (pending.size > 0)
+      await settlePending(params, pending, {
+        state: params.otherCopies,
+        segments: current?.segments,
+      });
     // Under the lock the caller's read is stale whatever happened here.
     return params.underLock !== undefined || pending.size > 0;
   };
@@ -210,15 +223,22 @@ async function settlePending(
       | Readonly<
           Record<
             string,
-            { physicalId?: unknown; nameGeneration?: unknown; nameGenerationHigh?: unknown }
+            {
+              resourceType?: unknown;
+              physicalId?: unknown;
+              nameGeneration?: unknown;
+              nameGenerationHigh?: unknown;
+            }
           >
         >
       | undefined;
     stackInstanceId: StackInstanceIdSource;
     resume?: (op: FailedOperation, identifier: string) => boolean;
     identifierUnique?: IdentifierUniqueness;
+    onRewritten?: (segments: RollbackJournalSegment[]) => void;
   },
-  pending: Map<string, PendingOp>
+  pending: Map<string, PendingOp>,
+  history: CcCreateHistory
 ): Promise<void> {
   const { journal, stackName, region, command, logger } = params;
   const reader = params.reader();
@@ -229,6 +249,7 @@ async function settlePending(
   const stackInstanceId = (): Promise<string | undefined> =>
     (resolvedId ??= typeof source === 'function' ? source() : Promise.resolve(source));
   const settlements = new Map<string, Settlement>();
+  const keys = new CcCreateKeys(params.stateResources ?? {}, undefined, history);
   const unresolved: string[] = [];
   for (const [token, op] of pending) {
     const named = `${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)})`;
@@ -258,6 +279,17 @@ async function settlePending(
         if (held !== undefined && held.physicalId === made) {
           logger.info(
             safeMsg`The CREATE of ${named} made ${madeShown}, which state already records.`
+          );
+          settlements.set(token, { kind: 'drop' });
+          break;
+        }
+        const holder = keys.holder(op.resourceType, made, op.logicalId);
+        if (holder !== undefined) {
+          // An id the handler returned, even a minted one, does not prove
+          // ownership if another record already holds it (#8310).
+          logger.warn(
+            safeMsg`The Cloud Control CREATE of ${named} returned an identifier held by ${logicalIdShown(holder)}. ` +
+              'cdkd cannot prove this request created it. It was left in place. Check the existing resource in AWS.'
           );
           settlements.set(token, { kind: 'drop' });
           break;
@@ -344,19 +376,34 @@ async function settlePending(
   }
 
   if ([...settlements.values()].some((s) => s.kind === 'orphan' || s.kind === 'drop')) {
+    const rewritten = new Map<string, FailedOperation>();
     await journal.rewriteRollbackJournalFailedOperations(stackName, region, (op) => {
       if (!hasPendingCloudControlRequest(op)) return op;
       const settlement = settlements.get(op.pendingCloudControlRequest.requestToken);
       if (settlement?.kind === 'drop') return withoutPendingRequest(op);
       if (settlement?.kind !== 'orphan') return op;
-      return {
+      const orphan: FailedOperation = {
         ...withoutPendingRequest(op),
         provisionedBy: 'cc-api',
         physicalId: settlement.physicalId,
         physicalIdRecoveredFromError: true,
         ...(settlement.unique && { createdIdentifierUnique: true }),
       };
+      rewritten.set(op.pendingCloudControlRequest.requestToken, orphan);
+      return orphan;
     });
+    params.onRewritten?.(
+      (history.segments ?? []).map((segment) => ({
+        ...segment,
+        ...(segment.failedOperations && {
+          failedOperations: segment.failedOperations.map((op) =>
+            hasPendingCloudControlRequest(op)
+              ? (rewritten.get(op.pendingCloudControlRequest.requestToken) ?? op)
+              : op
+          ),
+        }),
+      }))
+    );
   }
 
   if (unresolved.length > 0) {
