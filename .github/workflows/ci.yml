@@ -359,7 +359,11 @@ jobs:
       # apt's exit code last.
       - name: start installing zsh in the background
         run: |
-          ( { sudo apt-get update -qq && sudo apt-get install -y -qq zsh; } > /tmp/zsh-apt.log 2>&1
+          # `set +e`: the step's `bash -e` would otherwise end the subshell on a
+          # failed install before it writes the code, and the wait below would
+          # never reach the Homebrew fallback.
+          ( set +e
+            { sudo apt-get update -qq && sudo apt-get install -y -qq zsh; } > /tmp/zsh-apt.log 2>&1
             echo $? > /tmp/zsh-apt.rc ) < /dev/null > /dev/null 2>&1 &
 
       - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1
@@ -387,9 +391,12 @@ jobs:
       - name: install zsh for the paste harness
         timeout-minutes: 12
         run: |
-          # Waits for the background apt started after checkout.
-          while [ ! -s /tmp/zsh-apt.rc ]; do sleep 1; done
-          if [ "$(cat /tmp/zsh-apt.rc)" != 0 ]; then
+          # Waits for the background apt started after checkout, at most 360 s
+          # (a passing apt took up to 331 s); past that, or on a failed apt,
+          # Homebrew installs zsh (it takes no dpkg lock, so a stuck apt does
+          # not block it).
+          for _ in $(seq 360); do [ -s /tmp/zsh-apt.rc ] && break; sleep 1; done
+          if [ "$(cat /tmp/zsh-apt.rc 2>/dev/null)" != 0 ]; then
             cat /tmp/zsh-apt.log
             echo "::warning::apt could not install zsh; falling back to Homebrew"
             /home/linuxbrew/.linuxbrew/bin/brew install zsh
