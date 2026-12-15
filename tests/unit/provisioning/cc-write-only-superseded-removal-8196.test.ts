@@ -561,7 +561,19 @@ describe('the alternative population (#8196)', () => {
             member === 'Body' &&
             group.length === 2 &&
             group.includes('BodyS3Location');
-          if (!replacesRoutes && CC_WRITE_ONLY_REMOVALS.get(type)?.[member]?.verdict === 'refuse') {
+          // #8310: a new DefinitionString supersedes Definition. A new
+          // S3 location still competes with the read-back DefinitionString.
+          const replacesStates =
+            type === 'AWS::StepFunctions::StateMachine' &&
+            member === 'Definition' &&
+            group.length === 3 &&
+            group.includes('DefinitionString') &&
+            group.includes('DefinitionS3Location');
+          if (
+            !replacesRoutes &&
+            !replacesStates &&
+            CC_WRITE_ONLY_REMOVALS.get(type)?.[member]?.verdict === 'refuse'
+          ) {
             bad.push(`${type}.${member} (measured refusal)`);
           }
         }

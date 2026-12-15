@@ -112,13 +112,22 @@ const MEASURED_IN_8040 = {
 /**
  * In-place removals measured in #8310. Both arms kept the REST API
  * routes and applied the accompanying description change. The HTTP API
- * import options were measured only with Body still present.
+ * import options were measured only with Body still present. Glue kept
+ * the ruleset after dropping its idempotency token.
  */
 const MEASURED_IN_8310 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-15',
   evidence: '#8310',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
+
+// The measured removal either differs from CloudFormation, leaves a live
+// dependency or setting behind, or loses a setting the service cannot verify.
+const OMISSION_8310 = {
+  verdict: 'refuse',
+  measuredOn: '2026-12-15',
+  evidence: '#8310',
+} as const;
 
 // A bare removal kept the routes in both CloudFormation and Cloud Control.
 // Dropping their definition from the record could lose dependencies on a
@@ -143,6 +152,142 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   string,
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
+  [
+    'AWS::ApiGatewayV2::Authorizer',
+    {
+      AuthorizerCredentialsArn: {
+        ...OMISSION_8310,
+        cause:
+          'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
+        nextStep: 'keep AuthorizerCredentialsArn declared with the intended role',
+      },
+      AuthorizerPayloadFormatVersion: {
+        ...OMISSION_8310,
+        cause:
+          'the authorizer keeps its payload format, which determines how the function interprets requests',
+        nextStep: 'set AuthorizerPayloadFormatVersion explicitly',
+      },
+      AuthorizerResultTtlInSeconds: {
+        ...OMISSION_8310,
+        cause: 'the authorizer keeps the cache lifetime and can still reuse a cached decision',
+        nextStep: 'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching',
+      },
+      AuthorizerUri: {
+        ...OMISSION_8310,
+        cause:
+          'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
+        nextStep: 'keep AuthorizerUri declared with the intended target',
+      },
+      EnableSimpleResponses: {
+        ...OMISSION_8310,
+        cause: 'the authorizer keeps the response format used to decide access',
+        nextStep: 'set EnableSimpleResponses explicitly',
+      },
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Route',
+    {
+      AuthorizerId: {
+        ...OMISSION_8310,
+        cause:
+          'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
+        nextStep: 'keep AuthorizerId declared while the route uses that authorizer',
+      },
+      RequestParameters: {
+        ...OMISSION_8310,
+        cause:
+          'the route keeps the required request parameters and may still reject requests without them',
+        nextStep: 'declare the intended RequestParameters explicitly',
+      },
+    },
+  ],
+  [
+    'AWS::Glue::Table',
+    {
+      TableInput: {
+        ...OMISSION_8310,
+        cause:
+          'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
+        nextStep: 'keep TableInput declared with the intended table metadata',
+      },
+    },
+  ],
+  [
+    'AWS::Glue::Trigger',
+    {
+      StartOnCreation: {
+        ...OMISSION_8310,
+        cause:
+          'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
+        nextStep:
+          'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs',
+      },
+    },
+  ],
+  [
+    'AWS::Logs::DeliverySource',
+    {
+      ResourceArn: {
+        ...OMISSION_8310,
+        cause:
+          'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
+        nextStep: 'keep ResourceArn declared with the intended source',
+      },
+    },
+  ],
+  [
+    'AWS::StepFunctions::StateMachine',
+    {
+      Definition: {
+        ...OMISSION_8310,
+        cause:
+          'the state machine keeps its definition and can still invoke resources referenced by its states',
+        nextStep: 'keep Definition declared or supply a new DefinitionString',
+      },
+      DefinitionSubstitutions: {
+        ...OMISSION_8310,
+        cause:
+          'removing substitutions can leave literal placeholders in the state machine definition',
+        nextStep:
+          'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match',
+      },
+    },
+  ],
+  [
+    'AWS::Lambda::Function',
+    {
+      SnapStart: {
+        ...OMISSION_8310,
+        cause:
+          'removing SnapStart alone resets ApplyOn in CloudFormation, while Cloud Control can keep PublishedVersions unless another property changes',
+        nextStep: 'set SnapStart.ApplyOn to None to disable it and keep that setting declared',
+      },
+    },
+  ],
+  [
+    'AWS::EC2::NatGateway',
+    {
+      MaxDrainDurationSeconds: {
+        ...OMISSION_8310,
+        cause:
+          'the gateway status does not confirm the drain interval used when an address is removed',
+        nextStep: 'keep MaxDrainDurationSeconds declared with the intended interval',
+      },
+    },
+  ],
+  [
+    'AWS::EFS::FileSystem',
+    {
+      BypassPolicyLockoutSafetyCheck: {
+        ...OMISSION_8310,
+        cause:
+          'the file system read does not confirm how omitting the lockout check option affects later policy updates',
+        nextStep: 'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check',
+      },
+    },
+  ],
+  ['AWS::Glue::DataQualityRuleset', { ClientToken: MEASURED_IN_8310 }],
   [
     'AWS::SSM::Parameter',
     {
@@ -185,6 +330,12 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     {
       Body: KEEP_IMPORTED_ROUTES,
       FailOnWarnings: MEASURED_IN_8310,
+      CloneFrom: {
+        ...OMISSION_8310,
+        cause:
+          'CloudFormation rejects changes to CloneFrom, while Cloud Control can apply other changes and lose the source from the record',
+        nextStep: 'keep CloneFrom declared for the cloned API',
+      },
       Mode: MEASURED_IN_8310,
       Parameters: MEASURED_IN_8310,
     },

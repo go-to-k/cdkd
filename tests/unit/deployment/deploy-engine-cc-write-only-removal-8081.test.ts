@@ -205,6 +205,179 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   });
 
   const measuredRemovals = [
+    {
+      type: 'AWS::ApiGateway::RestApi',
+      key: 'CloneFrom',
+      val: 'source-api',
+      base: { Name: 'example' },
+      cause: 'rejects changes to CloneFrom',
+      next: 'keep CloneFrom declared',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key: 'AuthorizerCredentialsArn',
+      val: 'arn:aws:iam::example:role/example',
+      base: {
+        ApiId: 'api',
+        AuthorizerType: 'REQUEST',
+        Name: 'auth',
+        IdentitySource: ['$request.header.Authorization'],
+        AuthorizerUri: 'https://example.invalid/authorizer',
+        AuthorizerPayloadFormatVersion: '2.0',
+      },
+      cause: 'keeps its invocation role',
+      next: 'keep AuthorizerCredentialsArn declared',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key: 'AuthorizerPayloadFormatVersion',
+      val: '2.0',
+      base: {
+        ApiId: 'api',
+        AuthorizerType: 'REQUEST',
+        Name: 'auth',
+        IdentitySource: ['$request.header.Authorization'],
+        AuthorizerUri: 'https://example.invalid/authorizer',
+      },
+      cause: 'keeps its payload format',
+      next: 'set AuthorizerPayloadFormatVersion explicitly',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key: 'AuthorizerResultTtlInSeconds',
+      val: 42,
+      base: {
+        ApiId: 'api',
+        AuthorizerType: 'REQUEST',
+        Name: 'auth',
+        IdentitySource: ['$request.header.Authorization'],
+        AuthorizerUri: 'https://example.invalid/authorizer',
+        AuthorizerPayloadFormatVersion: '2.0',
+      },
+      cause: 'keeps the cache lifetime',
+      next: 'zero to disable caching',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key: 'AuthorizerUri',
+      val: 'https://example.invalid/authorizer',
+      base: {
+        ApiId: 'api',
+        AuthorizerType: 'REQUEST',
+        Name: 'auth',
+        IdentitySource: ['$request.header.Authorization'],
+        AuthorizerPayloadFormatVersion: '2.0',
+      },
+      cause: 'keeps invoking the configured function',
+      next: 'keep AuthorizerUri declared',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Authorizer',
+      key: 'EnableSimpleResponses',
+      val: true,
+      base: {
+        ApiId: 'api',
+        AuthorizerType: 'REQUEST',
+        Name: 'auth',
+        IdentitySource: ['$request.header.Authorization'],
+        AuthorizerUri: 'https://example.invalid/authorizer',
+        AuthorizerPayloadFormatVersion: '2.0',
+      },
+      cause: 'keeps the response format',
+      next: 'set EnableSimpleResponses explicitly',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Route',
+      key: 'AuthorizerId',
+      val: 'auth',
+      base: { ApiId: 'api', RouteKey: 'GET /test', AuthorizationType: 'CUSTOM' },
+      cause: 'route keeps its authorizer',
+      next: 'keep AuthorizerId declared',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Route',
+      key: 'RequestParameters',
+      val: { 'route.request.querystring.test': { Required: true } },
+      base: { ApiId: 'api', RouteKey: '$connect' },
+      cause: 'keeps the required request parameters',
+      next: 'declare the intended RequestParameters',
+    },
+    {
+      type: 'AWS::Glue::Table',
+      key: 'TableInput',
+      val: { Name: 'example', TableType: 'EXTERNAL_TABLE' },
+      base: { CatalogId: 'example', DatabaseName: 'db' },
+      cause: 'CloudFormation requires table metadata',
+      next: 'keep TableInput declared',
+    },
+    {
+      type: 'AWS::Glue::Trigger',
+      key: 'StartOnCreation',
+      val: true,
+      base: { Type: 'SCHEDULED', Actions: [{ JobName: 'job' }], Schedule: 'cron(0 4 1 1 ? 2099)' },
+      cause: 'scheduled trigger stays active',
+      next: 'keep StartOnCreation declared',
+    },
+    {
+      type: 'AWS::Logs::DeliverySource',
+      key: 'ResourceArn',
+      val: 'arn:aws:events:us-east-1:example:event-bus/test',
+      base: { Name: 'example', LogType: 'INFO_LOGS' },
+      cause: 'CloudFormation requires the source ARN',
+      next: 'keep ResourceArn declared',
+    },
+    {
+      type: 'AWS::StepFunctions::StateMachine',
+      key: 'Definition',
+      val: { StartAt: 'Done', States: { Done: { Type: 'Succeed' } } },
+      base: { RoleArn: 'arn:aws:iam::example:role/example' },
+      cause: 'state machine keeps its definition',
+      next: 'keep Definition declared or supply a new DefinitionString',
+    },
+    {
+      type: 'AWS::Lambda::Function',
+      key: 'SnapStart',
+      val: { ApplyOn: 'PublishedVersions' },
+      base: {
+        Runtime: 'python3.13',
+        Role: 'example-role',
+        Handler: 'index.handler',
+        Code: { ZipFile: 'def handler(event, context): return 0' },
+      },
+      cause: 'removing SnapStart alone resets ApplyOn',
+      next: 'set SnapStart.ApplyOn to None',
+    },
+    {
+      type: 'AWS::EC2::NatGateway',
+      key: 'MaxDrainDurationSeconds',
+      val: 8,
+      base: { ConnectivityType: 'private', SubnetId: 'subnet-12345678' },
+      cause: 'does not confirm the drain interval',
+      next: 'keep MaxDrainDurationSeconds declared',
+    },
+    {
+      type: 'AWS::EFS::FileSystem',
+      key: 'BypassPolicyLockoutSafetyCheck',
+      val: false,
+      base: { Encrypted: true },
+      cause: 'omitting the lockout check option',
+      next: 'keep BypassPolicyLockoutSafetyCheck explicitly false',
+    },
+    {
+      type: 'AWS::StepFunctions::StateMachine',
+      key: 'DefinitionSubstitutions',
+      val: { description: 'before' },
+      base: {
+        RoleArn: 'example-role',
+        Definition: {
+          StartAt: 'Done',
+          States: { Done: { Type: 'Succeed' } },
+          Comment: '${description}',
+        },
+      },
+      cause: 'leave literal placeholders',
+      next: 'keep DefinitionSubstitutions declared',
+    },
     ...['AWS::ApiGateway::RestApi', 'AWS::ApiGatewayV2::Api'].map((type) => ({
       type,
       key: 'Body',
@@ -272,7 +445,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   ];
 
   it.each(measuredRemovals)(
-    'explains $type.$key in preview and rollback (#8310)',
+    'explains $type $key in preview and rollback (#8310)',
     ({ type, key, val, base, cause, next }) => {
       const before = { ...base, [key]: val };
       const change: ResourceChange = {
@@ -302,7 +475,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
 
   // ImportSource removal plans a replacement before the in-place check (#8047).
   it.each(measuredRemovals.filter((r) => r.key !== 'ImportSource'))(
-    'refuses $type.$key before the update (#8310)',
+    'refuses $type $key before the update (#8310)',
     async ({ type, key, val, base, cause, next }) => {
       const p = provider();
       const { engine } = makeEngine(p, backend({ R: record(type, { ...base, [key]: val }) }));
@@ -315,6 +488,12 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   );
 
   it.each([
+    {
+      type: 'AWS::Glue::DataQualityRuleset',
+      key: 'ClientToken',
+      val: 'create-token',
+      base: { Name: 'example', Ruleset: 'Rules = [ RowCount > 1 ]' },
+    },
     ...[
       { key: 'Mode', val: 'merge' },
       { key: 'FailOnWarnings', val: true },
@@ -333,7 +512,7 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       base: { Body: { openapi: '3.0.1' } },
     },
   ])(
-    'permits the measured $type.$key omission on the CC route (#8310)',
+    'permits the measured $type $key omission on the CC route (#8310)',
     async ({ type, key, val, base }) => {
       const p = provider();
       const before = { ...base, [key]: val };

@@ -1764,6 +1764,10 @@ is refused because the imported routes remain live and may depend on other
 resources. Omitting SSM parameter `Policies` is also refused because an
 expiration can remain in effect. HTTP API `BasePath` and `FailOnWarnings`
 may be omitted while the inline `Body` stays declared.
+The Glue data quality ruleset `ClientToken` can be omitted after creation.
+Removing only Lambda `SnapStart` leaves it enabled on Cloud Control, so set
+`SnapStart.ApplyOn` to `None` explicitly. As with imported routes, a bare
+Step Functions `Definition` removal can leave references in use.
 Nor is a SUPERSEDED removal refused (#8196): one whose documented alternative
 (`Body` / `BodyS3Location`, a group of `CC_WRITE_ONLY_ALTERNATIVES` in
 `src/provisioning/cc-write-only-alternatives.ts`) the same update sends with
