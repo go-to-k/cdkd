@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 554
+# Ceiling: 525
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -24,7 +24,6 @@ AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
 AWS::AmplifyGen3::IntegrationConfiguration EnvironmentVariables
 AWS::ApiGateway::Deployment StageDescription StageName
-AWS::AppConfig::Extension LatestVersionNumber
 AWS::AppFabric::AppAuthorization Credential
 AWS::AppFlow::ConnectorProfile ConnectorProfileConfig KMSArn
 AWS::AppRunner::Service AutoScalingConfigurationArn
@@ -32,13 +31,11 @@ AWS::AppStream::AppBlockBuilder AppBlockArns
 AWS::AppStream::Application AttributesToDelete
 AWS::AppStream::Fleet AttributesToDelete
 AWS::AppStream::Stack AttributesToDelete DeleteStorageConnectors
-AWS::ApplicationAutoScaling::ScalableTarget RoleARN
 AWS::ApplicationInsights::Application AttachMissingPermission ComponentMonitoringSettings CustomComponents LogPatternSets OpsItemSNSTopicArn SNSNotificationArn
 AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
 AWS::AuditManager::Assessment Delegations Description Name Scope
 AWS::AutoScaling::AutoScalingGroup SkipZonalShiftValidation
 AWS::BackupGateway::Hypervisor LogGroupArn Name Password Username
-AWS::Batch::ComputeEnvironment ReplaceComputeEnvironment UpdatePolicy
 AWS::Bedrock::Agent ActionGroups AutoPrepare
 AWS::Bedrock::AutomatedReasoningPolicy PolicyDefinition
 AWS::Bedrock::Flow DefinitionS3Location DefinitionString DefinitionSubstitutions
@@ -63,12 +60,8 @@ AWS::CloudFront::ConnectionFunction AutoPublish
 AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
-AWS::CodeBuild::Project Triggers
-AWS::CodeBuild::SourceCredential Username
 AWS::CodeCommit::Repository Code
-AWS::CodePipeline::Webhook RegisterWithThirdParty TargetPipelineVersion
-AWS::CodeStarNotifications::NotificationRule EventTypeId TargetAddress
-AWS::Cognito::IdentityPool CognitoEvents CognitoStreams PushSync
+AWS::CodePipeline::Webhook TargetPipelineVersion
 AWS::Cognito::ManagedLoginBranding ReturnMergedResources
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
 AWS::Config::OrganizationConformancePack TemplateBody TemplateS3Uri
@@ -130,7 +123,6 @@ AWS::EC2::Volume MultiAvailabilityZoneConfiguration
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
 AWS::ECS::Service GatewayConnectors VolumeConfigurations
-AWS::ECS::TaskDefinition TrustedExecutionConfiguration
 AWS::EFS::FileSystem ReplicationConfiguration
 AWS::EKS::Addon PodIdentityAssociations ResolveConflicts
 AWS::EKS::Cluster AccessConfig ActiveCertificateAuthorityId Force RollbackConfig
@@ -147,7 +139,6 @@ AWS::ElasticLoadBalancingV2::LoadBalancer EnableCapacityReservationProvisionStab
 AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
-AWS::Events::EventBus EventSourceName
 AWS::Events::EventBusPolicy Condition
 AWS::EventsV2::Subscriber ResumePosition
 AWS::FSx::StorageVirtualMachine ActiveDirectoryConfiguration SvmAdminPassword
@@ -157,7 +148,6 @@ AWS::GameLift::ContainerGroupDefinition SourceVersionNumber
 AWS::GameLift::Fleet ApplyCapacity
 AWS::GlobalAccelerator::CrossAccountAttachment Resources
 AWS::Glue::CustomEntityType Tags
-AWS::Glue::Table OpenTableFormatInput
 AWS::GuardDuty::IPSet Activate
 AWS::GuardDuty::Member DisableEmailNotification Message
 AWS::GuardDuty::ThreatEntitySet Activate
@@ -177,9 +167,8 @@ AWS::IoTFleetWise::Vehicle AssociationBehavior
 AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelProperties
 AWS::IoTWireless::PartnerAccount Sidewalk SidewalkUpdate
 AWS::Kendra::FeaturedResultsSet FeaturedDocuments
-AWS::Kinesis::Stream WarmThroughputMiBps
 AWS::KinesisAnalyticsV2::Application RunConfiguration
-AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration AmazonopensearchserviceDestinationConfiguration ElasticsearchDestinationConfiguration ExtendedS3DestinationConfiguration HttpEndpointDestinationConfiguration IcebergDestinationConfiguration RedshiftDestinationConfiguration S3DestinationConfiguration SnowflakeDestinationConfiguration SplunkDestinationConfiguration
+AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration AmazonopensearchserviceDestinationConfiguration ElasticsearchDestinationConfiguration
 AWS::LakeFormation::DataLakeSettings MutationType
 AWS::Lambda::Function PublishToLatestPublished
 AWS::Lambda::MicrovmImage AdditionalOsCapabilities BaseImageArn BaseImageVersion BuildRoleArn CodeArtifact CpuConfigurations Description EgressNetworkConnectors EnvironmentVariables Hooks KmsKeyIdentifier Logging Resources
@@ -189,7 +178,6 @@ AWS::LicenseManager::Grant AllowedOperations Principals Status
 AWS::Lightsail::Database MasterUserPassword RelationalDatabaseParameters RotateMasterUserPassword
 AWS::Lightsail::Instance UserData
 AWS::Location::APIKey ForceUpdate NoExpiry
-AWS::Logs::DeliveryDestination DeliveryDestinationPolicy
 AWS::Logs::LogAnomalyDetector AccountId
 AWS::M2::Application Definition
 AWS::MSK::Cluster ZookeeperAccess
@@ -240,7 +228,7 @@ AWS::QuickSight::VPCConnection SubnetIds
 AWS::RAM::PermissionAssociation PermissionTemplateParameters Replace
 AWS::RAM::ResourceShare PermissionArns PermissionTemplateParameters Principals ResourceArns Sources
 AWS::RDS::DBCluster DBInstanceParameterGroupName MasterUserAuthenticationType MasterUserPassword
-AWS::RDS::DBInstance ApplyImmediately AutomaticBackupReplicationKmsKeyId CertificateRotationRestart DBSnapshotIdentifier MasterUserAuthenticationType RestoreTime SourceDBInstanceAutomatedBackupsArn SourceDBInstanceIdentifier SourceDbiResourceId TdeCredentialPassword UseDefaultProcessorFeatures UseLatestRestorableTime
+AWS::RDS::DBInstance ApplyImmediately AutomaticBackupReplicationKmsKeyId CertificateRotationRestart DBSnapshotIdentifier MasterUserAuthenticationType RestoreTime SourceDBInstanceAutomatedBackupsArn SourceDBInstanceIdentifier SourceDbiResourceId UseDefaultProcessorFeatures UseLatestRestorableTime
 AWS::RDS::DBShardGroup MinACU
 AWS::RTBFabric::Link HttpResponderAllowed ModuleConfigurationList
 AWS::Rbin::Rule LockConfiguration
@@ -257,7 +245,6 @@ AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
 AWS::S3::Bucket MetadataConfiguration ReplicationConfiguration
-AWS::SES::EmailIdentity DkimSigningAttributes
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod
@@ -272,9 +259,7 @@ AWS::SageMaker::ModelPackage AdditionalInferenceSpecificationsToAdd
 AWS::SageMaker::PartnerApp ClientToken
 AWS::SageMaker::Space SpaceSettings
 AWS::SageMaker::Workforce OidcConfig
-AWS::SecretsManager::ResourcePolicy BlockPublicPolicy
 AWS::SecretsManager::RotationSchedule HostedRotationLambda
-AWS::SecretsManager::Secret GenerateSecretString SecretString
 AWS::SecurityAgent::Pentest CiCdConfiguration ReportDestination ReportFilters
 AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards

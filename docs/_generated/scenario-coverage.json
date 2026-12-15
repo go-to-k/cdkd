@@ -729,6 +729,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-notification-rule-removals",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-patch-absent-key",
       "annotated": false,
       "scenarios": []
@@ -4888,6 +4893,7 @@
     "cc-late-apply-rollback",
     "cc-model-dependent-deletes",
     "cc-nested-create-only-update",
+    "cc-notification-rule-removals",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
     "cc-read-back-empty-lists",

@@ -1,0 +1,1 @@
+- **CodeStar Notifications rules on Cloud Control** can drop `EventTypeId` or `TargetAddress` when the corresponding list stays declared. Errors for other removals now explain which settings can remain active, including Firehose destinations and Logs delivery permissions. ([#8310](https://github.com/go-to-k/cdkd/issues/8310))

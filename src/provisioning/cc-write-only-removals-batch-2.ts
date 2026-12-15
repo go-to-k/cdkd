@@ -92,4 +92,111 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       AcceptLanguage: NO_OP,
     },
   ],
+  [
+    'AWS::AppConfig::Extension',
+    {
+      LatestVersionNumber: refuse(
+        'both paths kept the current version, but the read cannot confirm a version check on the next update',
+        'specify the current LatestVersionNumber when creating another version'
+      ),
+    },
+  ],
+  [
+    'AWS::ApplicationAutoScaling::ScalableTarget',
+    {
+      RoleARN: refuse(
+        'the target used its service-linked role on both paths, so this update cannot verify removal of a custom role',
+        'keep RoleARN declared with the intended role'
+      ),
+    },
+  ],
+  [
+    'AWS::Batch::ComputeEnvironment',
+    {
+      ReplaceComputeEnvironment: refuse(
+        'the environment stayed in place, but its read does not show whether a later change will replace it',
+        'keep ReplaceComputeEnvironment explicit to control replacement'
+      ),
+      UpdatePolicy: refuse(
+        'neither read showed the update policy, so omitting it cannot confirm how running jobs will be treated',
+        'keep UpdatePolicy declared with the intended job termination settings'
+      ),
+    },
+  ],
+  [
+    'AWS::CodeStarNotifications::NotificationRule',
+    {
+      EventTypeId: { ...NO_OP, onlyWhileDeclared: ['EventTypeIds'] },
+      TargetAddress: { ...NO_OP, onlyWhileDeclared: ['Targets'] },
+    },
+  ],
+  [
+    'AWS::ECS::TaskDefinition',
+    {
+      TrustedExecutionConfiguration: refuse(
+        'the active task definition kept the same isolation mode and revision on both paths',
+        'keep TrustedExecutionConfiguration declared or register a new revision with the intended isolation mode'
+      ),
+    },
+  ],
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    {
+      S3DestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
+        'keep S3DestinationConfiguration declared with the intended bucket and role'
+      ),
+      ExtendedS3DestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
+        'keep ExtendedS3DestinationConfiguration declared with the intended bucket and role'
+      ),
+      RedshiftDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep RedshiftDestinationConfiguration declared with the intended settings'
+      ),
+      HttpEndpointDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep HttpEndpointDestinationConfiguration declared with the intended settings'
+      ),
+      SplunkDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep SplunkDestinationConfiguration declared with the intended settings'
+      ),
+      IcebergDestinationConfiguration: refuse(
+        'removing the Iceberg catalog requires replacement, and both CloudFormation and cdkd rejected a stream with no destination',
+        'keep IcebergDestinationConfiguration declared with the intended settings'
+      ),
+    },
+  ],
+  [
+    'AWS::Logs::DeliveryDestination',
+    {
+      DeliveryDestinationPolicy: refuse(
+        'CloudFormation removed the destination policy, while Cloud Control kept the existing permissions',
+        'declare the intended DeliveryDestinationPolicy explicitly'
+      ),
+    },
+  ],
+  [
+    'AWS::SecretsManager::ResourcePolicy',
+    {
+      BlockPublicPolicy: refuse(
+        'the policy stayed in effect and the policy read does not report whether later edits will reject public access',
+        'keep BlockPublicPolicy set to true when updating the policy'
+      ),
+    },
+  ],
+  [
+    'AWS::SecretsManager::Secret',
+    {
+      GenerateSecretString: refuse(
+        'both update paths kept the previous secret version after the generator was removed',
+        'keep GenerateSecretString declared or use SecretString to set a new value'
+      ),
+      SecretString: refuse(
+        'both update paths kept the previous secret version after the value was omitted',
+        'keep SecretString declared or use GenerateSecretString to generate a new value'
+      ),
+    },
+  ],
 ];
