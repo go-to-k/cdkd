@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
+
+cd "$(dirname "$0")"
+STACK="CdkdCcCognitoRemovalsExample"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
+RUN_LOCK="cdkd/${STACK}/${REGION}/fixture.lock"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
+[ -f "${LOCAL_DIST}" ] || fail "build dist first"
+CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+export CDKD_TEST_RUN_ID
+NAME="${STACK}-${CDKD_TEST_RUN_ID}"
+echo "==> Run ${NAME}"
+
+state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce '.resources.Pool'
+}
+assert_no_state() {
+  local key
+  for key in "${STATE_KEY}" "${LOCK_KEY}" "${JOURNAL_KEY}"; do
+    assert_gone "${key} exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}"
+  done
+}
+release_lock() {
+  aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${RUN_LOCK}" --region "${REGION}" >/dev/null
+}
+# Drift uses the default state prefix. Serialize runs and never take over
+# an existing deployment, even if a previous run stopped before teardown.
+aws s3api put-object --bucket "${STATE_BUCKET}" --key "${RUN_LOCK}" --region "${REGION}" --if-none-match '*' >/dev/null
+STARTED=false
+cleanup() { (
+  set +eu
+  if [ "${STARTED}" = true ]; then
+    case "${NAME}" in
+      CdkdCcCognitoRemovalsExample-?*) ;;
+      *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
+    esac
+    if state | jq -e --arg name "${NAME}" '.properties.UserPoolName == $name' >/dev/null; then
+      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+        --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+    fi
+    # A failed creation can leave an unrecorded pool. Check the exact
+    # per-run name against both the listing and the pool behind its ID.
+    local page token="" id
+    local -a args=()
+    while :; do
+      page="$(aws cognito-idp list-user-pools --region "${REGION}" --max-results 60 \
+        --no-paginate "${args[@]}" --output json)" || break
+      jq -r --arg name "${NAME}" '.UserPools[] | select(.Name == $name) | .Id' <<<"${page}" |
+        while read -r id; do
+          if aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${id}" --output json |
+            jq -e --arg name "${NAME}" --arg id "${id}" '.UserPool | .Id == $id and .Name == $name' >/dev/null; then
+            aws cognito-idp delete-user-pool --region "${REGION}" --user-pool-id "${id}"
+          fi
+        done
+      token="$(jq -r '.NextToken // empty' <<<"${page}")"
+      [ -n "${token}" ] || break
+      args=(--next-token "${token}")
+    done
+  fi
+  release_lock
+) }
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+assert_no_state
+STARTED=true
+
+deploy() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+update_pool() {
+  local phase="$1"
+  shift
+  CDKD_TEST_UPDATE="${phase}" deploy --pin-cc-api Pool "$@"
+}
+assert_pool() {
+  local record
+  record="$(state)" || return 1
+  jq -e --arg id "${POOL}" --arg name "${NAME}" '
+    .physicalId == $id and .properties.UserPoolName == $name and .provisionedBy == "cc-api"
+  ' <<<"${record}" >/dev/null || fail "pool was replaced or left Cloud Control"
+}
+# Cognito mirrors the legacy keys inside VerificationMessageTemplate. Both
+# surfaces must match, including nulls when a member has been removed.
+assert_text() { # tag, [email subject, email body, SMS body]
+  local live
+  assert_pool
+  live="$(aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}" --output json |
+    jq -ce --arg name "${NAME}" '.UserPool | select(.Name == $name and .AdminCreateUserConfig.AllowAdminCreateUserOnly) |
+      {tag: .UserPoolTags.Probe, legacy: [.EmailVerificationSubject, .EmailVerificationMessage, .SmsVerificationMessage],
+       nested: (.VerificationMessageTemplate | [.EmailSubject, .EmailMessage, .SmsMessage])}')" || fail "unexpected pool or admin settings"
+  jq -e --arg tag "$1" --argjson want "$2" '.tag == $tag and .legacy == $want and .nested == $want' \
+    <<<"${live}" >/dev/null || fail "expected $1 and $2, got ${live}"
+}
+assert_webauthn() {
+  local live
+  live="$(aws cognito-idp get-user-pool-mfa-config --user-pool-id "${POOL}" --region "${REGION}" --output json |
+    jq -ce '.WebAuthnConfiguration | [.UserVerification, .FactorConfiguration]')" || return 1
+  jq -e --argjson expected "$1" '. == $expected' <<<"${live}" >/dev/null || fail "expected WebAuthn $1, got ${live}"
+}
+EMPTY='[null,null,null]'
+unset CDKD_TEST_UPDATE CDKD_TEST_REMOVAL
+echo "==> Create an empty pool and move it to Cloud Control"
+deploy
+SDK_POOL="$(state | jq -er --arg name "${NAME}" 'select(.properties.UserPoolName == $name) | .physicalId')"
+deploy --recreate-via-cc-api Pool --force-stateful-recreation
+POOL="$(state | jq -er '.physicalId')"
+assert_gone "SDK pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${SDK_POOL}" --region "${REGION}"
+assert_text before '["Nested subject","Nested code {####}",null]'
+assert_webauthn '["required","SINGLE_FACTOR"]'
+
+echo "==> Drop the template and user verification while updating the tag"
+CDKD_TEST_REMOVAL=true update_pool nested
+assert_text after "${EMPTY}"
+assert_webauthn '["required","SINGLE_FACTOR"]'
+state | jq -e '.properties | (has("VerificationMessageTemplate") or has("WebAuthnUserVerification")) | not' \
+  >/dev/null || fail "removed settings still declared"
+
+echo "==> Add all legacy aliases, remove only the subject, then clear the rest"
+update_pool legacy
+assert_text after '["Legacy subject","Legacy code {####}","SMS code {####}"]'
+update_pool siblings
+assert_text after '[null,"Legacy code {####}","SMS code {####}"]'
+update_pool clear
+assert_text after "${EMPTY}"
+
+echo "==> Explicit preferred, then removal with a companion WebAuthn setting"
+update_pool preferred
+assert_pool
+assert_webauthn '["preferred","SINGLE_FACTOR"]'
+update_pool factor
+assert_text after "${EMPTY}"
+assert_webauthn '[null,"SINGLE_FACTOR"]'
+state | jq -e '.properties | .WebAuthnFactorConfiguration == "SINGLE_FACTOR" and (has("WebAuthnUserVerification") | not)' \
+  >/dev/null || fail "unexpected WebAuthn state"
+
+echo "==> Revert an out-of-band subject to the captured unset baseline"
+aws cognito-idp update-user-pool --user-pool-id "${POOL}" --region "${REGION}" --user-pool-tier ESSENTIALS \
+  --admin-create-user-config AllowAdminCreateUserOnly=true --email-verification-subject 'Drift subject'
+assert_text after '["Drift subject",null,null]'
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+assert_text after "${EMPTY}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
+echo "==> Fail a dependent group, observe the forward write, then roll back"
+if OUT="$(update_pool rollback --no-rollback 2>&1)"; then
+  fail "invalid group unexpectedly succeeded: ${OUT}"
+fi
+grep -qF 'InvalidGroup' <<<"${OUT}" || fail "expected the dependent group to fail: ${OUT}"
+assert_text after '["Rollback subject",null,null]'
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_text after "${EMPTY}"
+assert_webauthn '[null,"SINGLE_FACTOR"]'
+state | jq -e '.properties | (has("EmailVerificationSubject") or has("VerificationMessageTemplate")) | not' \
+  >/dev/null || fail "rollback kept the verification subject in state"
+
+echo "==> Destroy the pool and verify cleanup"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
+assert_no_state
+release_lock
+trap - EXIT INT TERM
+echo "[verify] PASS — Cognito verification removals, drift revert, rollback and clean destroy"

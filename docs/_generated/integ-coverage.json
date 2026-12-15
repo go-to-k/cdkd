@@ -1571,6 +1571,7 @@
         "apigateway",
         "appsync",
         "bedrock-agentcore",
+        "cc-cognito-removals",
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
         "cognito",
@@ -1601,6 +1602,9 @@
         ],
         "bedrock-agentcore": [
           "l2"
+        ],
+        "cc-cognito-removals": [
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-2": [
           "l1",

@@ -11,6 +11,11 @@ import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 const BATCH_8 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_8, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_8, verdict: 'kept-cfn-parity' };
+const MESSAGE_RESET: CcRemovalMeasurement = {
+  verdict: 'reset',
+  measuredOn: '2026-12-15',
+  evidence: '#8325',
+};
 
 export function requiredInBatch8(property: string): CcRemovalMeasurement {
   return {
@@ -149,11 +154,27 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       AccountRecoverySetting: KEPT_9,
       AdminCreateUserConfig: RESET_9,
       DeviceConfiguration: RESET_9,
+      EmailVerificationMessage: MESSAGE_RESET,
+      EmailVerificationSubject: MESSAGE_RESET,
       Policies: KEPT_9,
       SmsAuthenticationMessage: RESET_9,
+      SmsVerificationMessage: MESSAGE_RESET,
       UserAttributeUpdateSettings: KEPT_9,
       UserPoolTags: RESET_9,
+      VerificationMessageTemplate: MESSAGE_RESET,
       WebAuthnFactorConfiguration: RESET_9,
+      WebAuthnUserVerification: {
+        verdict: 'kept-cfn-parity',
+        measuredOn: '2026-12-15',
+        evidence: '#8326',
+        onlyWhileUndeclared: [
+          'EnabledMfas',
+          'WebAuthnRelyingPartyID',
+          'WebAuthnFactorConfiguration',
+        ],
+        omitRemoval:
+          'Cloud Control clears the verification setting when CloudFormation leaves the last WebAuthn setting in place.',
+      },
     },
   ],
   ['AWS::DAX::ParameterGroup', { ParameterNameValues: KEPT }],
