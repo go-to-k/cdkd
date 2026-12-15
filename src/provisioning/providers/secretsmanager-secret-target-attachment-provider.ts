@@ -40,7 +40,8 @@ import {
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
-import { describeAwsFailure, VERBOSE_POINTER } from '../../utils/aws-failure-text.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { redactedAwsCause } from '../../utils/local-aws-failure.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
@@ -152,21 +153,15 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
 const EXPLICIT_DENY_PHRASE = 'with an explicit deny';
 
 /**
- * `error` without its message: the class and the fields retries read, plus
- * any of cdkd's own retryable phrases the message held (fixed text, so a
- * transient failure stays retryable), nothing else AWS wrote.
+ * The text a withheld cause keeps: the error class plus any of cdkd's own
+ * retryable phrases the message held (fixed text, so a transient failure
+ * stays retryable, and the explicit-deny wording its veto reads, #4969),
+ * nothing else AWS wrote.
  */
-function withheldCause(error: Error): Error {
+function withheldText(error: Error): string {
   const phrases = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((p) => error.message.includes(p));
-  // The veto on those phrases (#4969) reads this one; keep it with them.
   if (isExplicitDenyError(error.message)) phrases.push(EXPLICIT_DENY_PHRASE);
-  const copy = new Error([error.name, ...phrases].join(': '));
-  copy.name = error.name;
-  const source = error as unknown as Record<string, unknown>;
-  for (const key of ['$metadata', '$fault', '$retryable', '$service', 'Code', 'code']) {
-    if (source[key] !== undefined) (copy as unknown as Record<string, unknown>)[key] = source[key];
-  }
-  return copy;
+  return [error.name, ...phrases].join(': ');
 }
 
 /** One operation's record of whether it read the secret, so a failure after that logs no AWS text. */
@@ -252,13 +247,15 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       const wrapped = build(m(failure.summary));
       return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
     }
-    const summary = `${failure.summary.replace(VERBOSE_POINTER, '').trim()} (AWS's message is withheld: this operation read the secret)`;
+    const name = error instanceof Error ? error.name : 'Error';
+    const summary = `${name} (AWS's message is withheld: this operation read the secret)`;
     const wrapped = new ProvisioningError(
       `Failed to ${op} ${logicalId}: ${m(summary)}`,
       TYPE,
       logicalId,
       physicalId,
-      error instanceof Error ? withheldCause(error) : undefined
+      // A redacted copy keeping the classification fields, never AWS's text.
+      redactedAwsCause(error, error instanceof Error ? withheldText(error) : name)
     );
     // The retry classifiers read the cause chain only behind this mark.
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
