@@ -1,191 +1,236 @@
 ---
 title: Run Integration Tests with cdkd local
-description: "Test your handlers against the resources you deployed: deploy the stack once, run the code with cdkd local and --from-state, and assert on what it returns, in CI or in an AWS Lambda MicroVM."
+description: "Test your handlers in AWS Emulator with the values and secrets of your shared development stack, resolved at run time: no .env file, no secret values in your repository or CI, in GitHub Actions or an AWS Lambda MicroVM."
 ---
 
 # Run Integration Tests with cdkd local
 
-An integration test of a handler runs your code against real resources: the
-table it writes to, the secret it reads, the queue it sends to. With
-`cdkd local` you deploy the stack once and run the handler on your own machine
-or a CI runner, against the deployed resources. A code change needs no
-redeploy, and no `.env` file lists the resource names.
+An integration test runs your handler against real services: the table it
+writes to, the secret it reads. With `cdkd local` the test deploys a copy of
+your stack into [AWS Emulator](aws-emulator.md), runs the handler against
+that copy, and takes the values the emulator cannot provide, such as a real
+API key in Secrets Manager, from the development stack your team already
+deployed.
 
 ```bash
-# deploy the resources once
-cdkd deploy MyStack
+# deploy a test copy of the stack into AWS Emulator
+cdkd deploy MyStack --aws-emulator
 
-# run the handler against them, with the deployed names filled in
-cdkd local invoke MyStack/Handler --from-state --event event.json
+# run the handler: writes go to the emulator, the secret comes from the shared stack
+cdkd local invoke MyStack/Handler --from-state --aws-emulator --env-vars env.json --event event.json
 
 # assert on the handler's return value, the last line on stdout
-cdkd local invoke MyStack/Handler --from-state --event event.json | tail -1 | jq -e '.status == "ok"'
+cdkd local invoke MyStack/Handler --from-state --aws-emulator --env-vars env.json --event event.json | tail -1 | jq -e '.status == "ok"'
 ```
 
-## How a test run works
+What you no longer maintain:
+
+- **No `.env` file.** Table names, queue URLs and ARNs come from the
+  deployed stacks.
+- **No secret values in your files or your CI settings.** A secret is read
+  from the shared stack when the handler runs and handed to the container.
+  It is never written to a file, and the test needs only permission to read
+  it.
+- **No real AWS resources created by the test.** Everything the test writes
+  lands in the emulator, which keeps nothing after it stops.
+
+## Two copies of the stack
+
+| Copy | Where | Deployed by | The test uses it for |
+| --- | --- | --- | --- |
+| Shared stack | Real AWS | Your team, with `cdkd deploy`, before any test runs | The values of the services you mark `"real-aws"`, such as secrets |
+| Test copy | AWS Emulator | The test run, with `cdkd deploy --aws-emulator` | Everything else: the handler's tables, queues and buckets |
+
+The shared stack is the development environment you already work against.
+The test reads from it and never deploys to it, so the test needs no deploy
+permissions in real AWS.
+
+Deploy both copies from the same app, with the same stack name and CDK
+context, so the two records describe the same resources. The rules for
+reading two copies are in
+[Deploy to both sides first](aws-emulator.md#deploy-to-both-sides-first).
+
+## Write the test
 
 ::: steps
 
-1. Deploy the stack
+1. Mark the services that stay on real AWS
 
-   `cdkd deploy` creates the resources and records their names and ARNs in
-   cdkd's state. With the AWS CDK CLI, `cdk deploy` and `--from-cfn-stack`
-   play the same part.
+   In an `--env-vars` file, set `AWS_ENDPOINT_URL_<SERVICE>` to `"real-aws"`
+   for each service whose values come from the shared stack. Every other
+   service goes to the emulator.
 
-2. Run the handler locally
+   ```json
+   {
+     "Parameters": {
+       "AWS_ENDPOINT_URL_SECRETS_MANAGER": "real-aws"
+     }
+   }
+   ```
 
-   `cdkd local invoke --from-state` synthesizes your app, reads the state and
-   replaces each `Ref` or `Fn::GetAtt` in the function's environment with the
-   deployed value. A `{{resolve:secretsmanager:...}}` or `{{resolve:ssm:...}}`
-   reference is resolved too. The handler runs in a Lambda container and
-   calls the real resources.
+   The file holds markers, not values, so it can be committed.
 
-3. Assert on the result
+2. Start AWS Emulator and deploy the test copy
 
-   The handler's return value is the last line on stdout. Check it, then read
-   back what the handler changed, such as the item it wrote.
+   Start the emulator as in [Run the emulator](aws-emulator.md#run-the-emulator),
+   then deploy:
 
-4. Change the code and run again
+   ```bash
+   cdkd deploy MyStack --aws-emulator
+   ```
 
-   The handler's code comes from your working tree on every run, so steps 2
-   and 3 repeat without a deploy. Deploy again only when the stack's resources
-   change.
+   A fresh emulator is bootstrapped by this first deploy.
+
+3. Run the handler and assert
+
+   ```bash
+   cdkd local invoke MyStack/Handler --from-state --aws-emulator \
+     --env-vars env.json --event test/event.json | tail -1 | jq -e '.status == "ok"'
+   ```
+
+   `--from-state` fills `SECRET_ARN` with the shared stack's secret and
+   `TABLE_NAME` with the test copy's table. The handler reads the real secret
+   and writes to the emulator's table.
+
+4. Read back what the handler changed
+
+   Query the emulator for what the handler wrote, such as the table item,
+   with an AWS client pointed at its endpoint, or invoke a second handler
+   that reads it back.
 
 :::
 
-What `--from-state` and `--from-cfn-stack` can resolve, and what happens
-to a value they cannot, is in
-[Value resolution in local execution](local-emulation-value-resolution.md#from-state-and-from-cfn-stack-resolving-deployed-values).
+The handler's code is synthesized from your working tree on every run, so a
+code change needs no redeploy of either copy. The exception is
+`-a <pre-synthesized cdk.out>`, which runs what that directory holds.
 
 ## Assert on the handler's result
 
 `cdkd local invoke` exits `0` whenever the function answered, including when
 the handler threw. A thrown handler answers with an error payload, as it does
-on AWS. Check the payload, not only the exit code:
+on AWS, so check the payload as well as the exit code:
 
 ```bash
-result="$(cdkd local invoke MyStack/Handler --from-state --event event.json | tail -1)"
+result="$(cdkd local invoke MyStack/Handler --from-state --aws-emulator \
+  --env-vars env.json --event test/event.json | tail -1)"
 echo "${result}" | jq -e 'has("errorType") | not' >/dev/null || { echo "handler failed: ${result}"; exit 1; }
 echo "${result}" | jq -e '.status == "ok"' >/dev/null
 ```
 
-Exit code `1` means cdkd itself failed: Docker is missing, the image could not
-be pulled, or the target was not found. See
-[`cdkd local invoke` exit codes](local-invoke.md#exit-codes).
+Exit code `1` means cdkd itself failed, for example Docker is missing or the
+target was not found; see [`cdkd local invoke`](local-invoke.md#exit-codes).
 
-The same pattern works for the other local commands. A test of an API starts
-`cdkd local start-api --from-state` in the background and sends requests to
-it; see [`cdkd local start-api`](local-start-api.md).
+To test an API, start `cdkd local start-api` with the same flags in the
+background and send requests to it; see
+[`cdkd local start-api`](local-start-api.md).
 
-## Keep writes out of real AWS
+## What reaches real AWS
 
-A test that writes to a shared table or bucket leaves data behind. With
-[AWS Emulator](aws-emulator.md) mixed mode, the handler reads the services you
-choose from real AWS and sends everything else to the emulator:
+| Call | Goes to |
+| --- | --- |
+| cdkd reading the shared stack's state | Real AWS, read only |
+| The handler calling a service marked `"real-aws"` | Real AWS, with real credentials, writes included |
+| The handler calling any other service | The emulator |
+| `cdkd deploy --aws-emulator` | The emulator |
 
-```json
-{
-  "Parameters": {
-    "AWS_ENDPOINT_URL_SECRETS_MANAGER": "real-aws"
-  }
-}
-```
+Mark only services the handler reads from. A write to a marked service, such
+as `PutSecretValue`, changes the shared stack's resource. An SDK too old to
+read `AWS_ENDPOINT_URL` sends unmarked calls to real AWS as well; see the
+[mixed mode limits](local-emulation.md#limits).
 
-```bash
-cdkd deploy MyStack --aws-emulator   # the emulator copy
-cdkd deploy MyStack                  # the real copy
-cdkd local invoke MyStack/Handler --from-state --env-vars env.json --aws-emulator --event event.json
-```
+## Permissions in real AWS
 
-Here the handler reads the real secret, and its DynamoDB writes go to the
-emulator's table. The `"real-aws"` entries are the only lines the file needs;
-the names still come from state. A service you do not list stays on the
-emulator, so a forgotten entry never reaches your account. The rules are in
-[Mixed mode](aws-emulator.md#mixed-mode).
-
-## Run the tests in GitHub Actions
-
-GitHub's Ubuntu runners have Docker, so the commands above run as they are.
-The job's credentials are the ones the handler uses, so the job's role needs:
+The test's identity needs only reads:
 
 | For | Permissions |
 | --- | --- |
-| `--from-state` | `s3:ListBucket` and `s3:GetObject` on cdkd's state bucket, and `sts:GetCallerIdentity` |
-| `--from-cfn-stack` | `cloudformation:ListStackResources` and `cloudformation:DescribeStacks` on the stack, and `cloudformation:ListExports` for `Fn::ImportValue` |
-| SSM-typed template parameters | `ssm:GetParameters` on the named parameters |
-| `{{resolve:...}}` references | `secretsmanager:GetSecretValue` or `ssm:GetParameter(s)` on the referenced values |
-| The handler's own calls | Whatever the handler calls, such as `dynamodb:PutItem` on the table |
+| Reading the shared stack's state | `s3:ListBucket`, `s3:GetObject` and `s3:GetBucketLocation` on cdkd's state bucket |
+| A secret the handler reads | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
+| A `{{resolve:ssm:...}}` reference | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
+| An SSM-typed template parameter | `ssm:GetParameters` |
 
-To run the handler under its deployed execution role instead, and catch a
-permission the role lacks, add `--assume-role`; see
-[Credentials inside the container](local-emulation.md#credentials-inside-the-container).
+The account and region lookup, `sts:GetCallerIdentity`, needs no permission.
+
+## Run the tests in GitHub Actions
+
+GitHub's Ubuntu runners have Docker. The job builds the emulator image, starts
+it, deploys the test copy and runs the tests:
 
 ```yaml
 on: pull_request
-permissions: { id-token: write, contents: read }
+permissions: {}
 jobs:
   integration:
     runs-on: ubuntu-latest
+    permissions: { id-token: write, contents: read }
     steps:
       - uses: actions/checkout@v7
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::123456789012:role/integration-tests
+          role-to-assume: arn:aws:iam::123456789012:role/integration-tests-read
           aws-region: us-east-1
-      - run: npx cdkd local invoke MyStack/Handler --from-state --event test/event.json | tail -1 | jq -e '.status == "ok"'
+      # test/emulator/Dockerfile is the one from the emulator's Docker guide
+      - run: docker build -t aws-emulator test/emulator
+      - run: ./test/start-emulator.sh   # the Linux command from "Run the emulator"
+      - run: npx cdkd deploy MyStack --aws-emulator
+      - run: ./test/integration.sh      # the cdkd local invoke assertions
 ```
 
-The stack is deployed beforehand, by a deploy job or a
-[per-PR environment](ci-per-pr.md).
+The role needs only the reads in
+[Permissions in real AWS](#permissions-in-real-aws).
 
 ## Run the tests in an AWS Lambda MicroVM
 
-A Lambda MicroVM is a short-lived VM that runs your command and is then
-discarded. Running the tests there moves the AWS permissions off the CI
-runner:
+A Lambda MicroVM is a VM you start with an image and an execution role, send
+commands to, and terminate. Running the tests there changes where the AWS
+permissions live:
 
 | | GitHub Actions runner | Lambda MicroVM |
 | --- | --- | --- |
-| Holds the AWS permissions | The job's role | The MicroVM's execution role |
-| The caller needs | Every permission the tests use | `lambda:RunMicrovm` on the image and `iam:PassRole` on the execution role |
-| Credentials on the CI runner | The job's session | None for the tests |
+| Holds the test's AWS permissions | The job's role | The MicroVM's execution role |
+| Credentials on the CI runner | The job's session | Only the permission to start the MicroVM |
+| The same identity from your machine | A separate setup | Start the same MicroVM |
 
-The caller still decides which command the MicroVM runs, so it can do whatever
-the execution role allows. The gain is that the permissions live in one role,
-used the same way from CI and from your machine, and never reach the runner.
+This is not a stronger boundary: whoever starts the MicroVM chooses what it
+runs, so they can use everything its execution role allows. What changes is
+that the permissions live in one role, used the same way from CI and from
+your machine, and the test's credentials stay inside the VM.
+
+### What the caller needs
+
+- `lambda:RunMicrovm` on the image, and `iam:PassRole` on the execution role
+- `lambda:PassNetworkConnector` on the ingress and egress connectors
+- `lambda:CreateMicrovmAuthToken`, to reach the MicroVM's ingress port
+- `lambda:TerminateMicrovm`, to stop it when the run ends
 
 ### What the MicroVM image needs
 
-- Node.js, Docker and your app's dependencies, or a step that installs them.
-- `AdditionalOsCapabilities: ['ALL']` on the `AWS::Lambda::MicrovmImage`.
-  The Docker daemon needs root capabilities inside the VM; they stay inside
+- Node.js, Docker and the AWS Emulator image, or steps that install them.
+- `AdditionalOsCapabilities: ['ALL']` on the `AWS::Lambda::MicrovmImage`:
+  the Docker daemon needs root capabilities inside the VM. They stay inside
   the VM's isolation boundary.
-- A way to send the command in and read its output, such as a small HTTP
-  server on an ingress port.
-
-The MicroVM's execution role is the identity cdkd and the handler use. It
-needs the permissions in the GitHub Actions table above, plus deploy
-permissions if the MicroVM also runs `cdkd deploy`.
+- An egress connector, to reach AWS APIs and pull the Lambda base images, and
+  an ingress connector with a small server that runs the test command.
 
 ### Differences from your machine
 
 | What | In a MicroVM |
 | --- | --- |
-| `docker run --memory` | Can fail to start the container, because Docker cannot apply the limit in the VM's cgroup setup. Leave the flag out, for example when you start AWS Emulator. |
-| A function of the other architecture | Fails with `exec format error`: Docker in the VM cannot emulate another architecture. A function's `Architectures` must match the VM's, and CDK's default is `x86_64`. |
-| AWS Emulator | No prebuilt image exists, so build it in the MicroVM image, or at the start of the run. Start it as in [Run the emulator: Linux](aws-emulator.md#linux). |
+| `docker run --memory` | Can fail to start the container: Docker cannot apply the limit in the VM's cgroup setup. Start the emulator without it. |
+| A function of the other architecture | Fails with `exec format error`: Docker in the VM cannot emulate another architecture. The function's `Architectures` must match the VM's; CDK's default is `x86_64`. |
 
 ## Related
 
-- [Local Execution](local-emulation.md): every `cdkd local` command
-- [Value resolution in local execution](local-emulation-value-resolution.md):
-  what `--from-state` and `--from-cfn-stack` fill in
 - [Develop Locally with AWS Emulator](aws-emulator.md): the emulator and
   mixed mode
-- [Create Per-PR Environments in CI](ci-per-pr.md): a stack per pull request
-  to test against
+- [Value resolution in local execution](local-emulation-value-resolution.md):
+  what `--from-state` and `--from-cfn-stack` fill in
+- [Local Execution](local-emulation.md): every `cdkd local` command
+- [Create Per-PR Environments in CI](ci-per-pr.md): deploying a stack per
+  pull request with cdkd
 - [`cdkd local start-microvm`](local-start-microvm.md): the opposite
   direction, running a MicroVM image from your app on your machine
