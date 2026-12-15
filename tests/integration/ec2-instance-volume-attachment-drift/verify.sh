@@ -290,18 +290,18 @@ if [ "${REGION}" = us-east-1 ]; then
   }
   # A second, readable change proves the handler ran on each removal.
   check_phase_tags() {
-    aws ec2 describe-tags --region "${REGION}" --filters \
+    aws ec2 describe-tags --region "${REGION}" --output json --filters \
       "Name=resource-id,Values=${INSTANCE},${VOLUME}" "Name=key,Values=Phase" |
       jq -e --arg iid "${INSTANCE}" --arg vol "${VOLUME}" --arg it "$1" --arg vt "$2" '
         (.Tags | map({key: .ResourceId, value: .Value}) | from_entries) == {($iid): $it, ($vol): $vt}'
   }
   root_volume() {
-    aws ec2 describe-volumes --region "${REGION}" \
+    aws ec2 describe-volumes --output json --region "${REGION}" \
       --filters "Name=attachment.instance-id,Values=${INSTANCE}" "Name=tag:Name,Values=${STACK}" |
       jq -er '.Volumes | select(length == 1) | .[0].VolumeId'
   }
   check_standby() {
-    aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Volume \
+    aws cloudcontrol get-resource --output json --region "${REGION}" --type-name AWS::EC2::Volume \
       --identifier "${VOLUME}" | jq -e --arg zone "${CDKD_TEST_STANDBY_AZ}" '
         .ResourceDescription.Properties | fromjson | .MultiAvailabilityZoneConfiguration |
         .ConfigurationType == "multi-az-1" and [.StandbyAvailabilityZones[].AvailabilityZone] == [$zone]'
