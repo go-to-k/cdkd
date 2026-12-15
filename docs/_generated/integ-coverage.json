@@ -4143,6 +4143,7 @@
         "bench-cdk-sample",
         "cache-streaming",
         "cc-final-snapshot-handlers",
+        "cc-rds-omissions",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4229,6 +4230,9 @@
         ],
         "cc-final-snapshot-handlers": [
           "l2"
+        ],
+        "cc-rds-omissions": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -4521,6 +4525,7 @@
         "cc-handler-default-name",
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
+        "cc-rds-omissions",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
@@ -4688,6 +4693,9 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-rds-omissions": [
+          "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -5571,6 +5579,7 @@
         "cc-handler-default-name",
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
+        "cc-rds-omissions",
         "cc-scheduled-action-rhp-revert",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -5750,6 +5759,9 @@
         ],
         "cc-protection-flip-eks": [
           "l2"
+        ],
+        "cc-rds-omissions": [
+          "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
@@ -10924,6 +10936,7 @@
       "resourceType": "AWS::RDS::DBCluster",
       "integs": [
         "cc-final-snapshot-handlers",
+        "cc-rds-omissions",
         "getatt-rds-docdb-attributes",
         "global-cluster-and-force-options",
         "import-attribute-readback-final",
@@ -10938,6 +10951,9 @@
       "signals": {
         "cc-final-snapshot-handlers": [
           "l1",
+          "literal"
+        ],
+        "cc-rds-omissions": [
           "literal"
         ],
         "getatt-rds-docdb-attributes": [
@@ -11099,6 +11115,7 @@
       "resourceType": "AWS::RDS::DBSubnetGroup",
       "integs": [
         "cc-final-snapshot-handlers",
+        "cc-rds-omissions",
         "getatt-rds-docdb-attributes",
         "import-attribute-readback-final",
         "list-parameters",
@@ -11121,6 +11138,9 @@
       "signals": {
         "cc-final-snapshot-handlers": [
           "l1"
+        ],
+        "cc-rds-omissions": [
+          "literal"
         ],
         "getatt-rds-docdb-attributes": [
           "l1"
@@ -13850,6 +13870,7 @@
       "integs": [
         "apigw-stage-props",
         "cc-final-snapshot-handlers",
+        "cc-rds-omissions",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -13895,6 +13916,9 @@
           "literal"
         ],
         "cc-final-snapshot-handlers": [
+          "l2"
+        ],
+        "cc-rds-omissions": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [

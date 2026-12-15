@@ -6,6 +6,8 @@ interface RemovalCase {
   key: string;
   val: unknown;
   base: Record<string, unknown>;
+  // For swaps or bundles, the other fields in the original record.
+  previousBase?: Record<string, unknown>;
 }
 
 export const refused: (RemovalCase & { cause: string; next: string })[] = [

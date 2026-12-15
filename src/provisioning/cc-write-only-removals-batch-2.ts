@@ -13,7 +13,105 @@ function refuse(cause: string, nextStep: string): CcWriteOnlyRemovalMeasurement 
   return { ...measurement, verdict: 'refuse', cause, nextStep };
 }
 
+// A point-in-time restore uses a source and a time. Only allow dropping
+// the entire selection, never a partial edit of the restore request.
+const DROP_RESTORE = {
+  ...NO_OP,
+  onlyWhileUndeclared: [
+    'SourceDBInstanceIdentifier',
+    'SourceDbiResourceId',
+    'SourceDBInstanceAutomatedBackupsArn',
+    'UseLatestRestorableTime',
+    'RestoreTime',
+  ],
+};
+// RDS asked for a password on both routes when the explicit auth mode remained.
+const WITHOUT_AUTH_MODE = { ...NO_OP, onlyWhileUndeclared: ['MasterUserAuthenticationType'] };
+
+export const RDS_INSTANCE_OMISSIONS = {
+  ApplyImmediately: WITHOUT_AUTH_MODE,
+  CertificateRotationRestart: WITHOUT_AUTH_MODE,
+  MasterUserAuthenticationType: NO_OP,
+  DBSnapshotIdentifier: NO_OP,
+  UseDefaultProcessorFeatures: { ...NO_OP, onlyWhileUndeclared: ['ProcessorFeatures'] },
+  SourceDBInstanceIdentifier: refuse(
+    'CloudFormation promotes a read replica when the source is removed, while Cloud Control can leave the replica attached to its source',
+    'keep SourceDBInstanceIdentifier declared while the instance remains a replica and plan the promotion through RDS'
+  ),
+  SourceDbiResourceId: DROP_RESTORE,
+  SourceDBInstanceAutomatedBackupsArn: DROP_RESTORE,
+  RestoreTime: DROP_RESTORE,
+  UseLatestRestorableTime: DROP_RESTORE,
+  AutomaticBackupReplicationKmsKeyId: refuse(
+    'CloudFormation rejects removal of the destination key while an encrypted instance still replicates its backups',
+    'keep AutomaticBackupReplicationKmsKeyId declared for the destination region'
+  ),
+} satisfies Record<string, CcWriteOnlyRemovalMeasurement>;
+
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
+  [
+    'AWS::OpenSearchService::Domain',
+    {
+      AdvancedSecurityOptions: refuse(
+        'CloudFormation requires a replacement to remove advanced security, while Cloud Control can leave it enabled on the same domain',
+        'keep AdvancedSecurityOptions declared or plan a migration to a new domain with the intended settings'
+      ),
+      AcceptedWarnings: NO_OP,
+    },
+  ],
+  [
+    'AWS::Elasticsearch::Domain',
+    {
+      AdvancedSecurityOptions: refuse(
+        'CloudFormation requires a replacement to remove advanced security, while Cloud Control can leave it enabled on the same domain',
+        'keep AdvancedSecurityOptions declared or plan a migration to a new domain with the intended settings'
+      ),
+    },
+  ],
+  [
+    'AWS::RDS::DBCluster',
+    {
+      MasterUserAuthenticationType: NO_OP,
+      DBInstanceParameterGroupName: refuse(
+        'both paths kept the cluster, but a cluster read cannot confirm which parameter group applies to each instance during a major version upgrade',
+        'keep DBInstanceParameterGroupName declared with the intended instance parameter group for the upgrade'
+      ),
+      MasterUserPassword: { ...NO_OP, onlyWhileDeclared: ['ManageMasterUserPassword'] },
+    },
+  ],
+  [
+    'AWS::CodePipeline::Webhook',
+    {
+      TargetPipelineVersion: refuse(
+        'both paths kept the webhook, but the service does not report which pipeline version the webhook targets',
+        'keep TargetPipelineVersion declared with the intended pipeline version'
+      ),
+    },
+  ],
+  [
+    'AWS::XRay::ResourcePolicy',
+    {
+      BypassPolicyLockoutCheck: refuse(
+        'both paths kept the policy document, but the read does not show whether future updates will check for a lockout',
+        'keep BypassPolicyLockoutCheck declared and set it to false to check for lockout'
+      ),
+    },
+  ],
+  [
+    'AWS::IAM::User',
+    {
+      LoginProfile: refuse(
+        'CloudFormation deletes the login profile, while Cloud Control can leave the console password active',
+        'keep LoginProfile declared until you delete the login profile through IAM and verify the user no longer has console access'
+      ),
+    },
+  ],
+  [
+    'AWS::DocDB::DBInstance',
+    {
+      CertificateRotationRestart: NO_OP,
+    },
+  ],
   [
     'AWS::ECS::Service',
     {
@@ -287,6 +385,18 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
   [
     'AWS::KinesisFirehose::DeliveryStream',
     {
+      AmazonopensearchserviceDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep AmazonopensearchserviceDestinationConfiguration declared with the intended settings'
+      ),
+      ElasticsearchDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep ElasticsearchDestinationConfiguration declared with the intended settings'
+      ),
+      AmazonOpenSearchServerlessDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep AmazonOpenSearchServerlessDestinationConfiguration declared with the intended settings'
+      ),
       S3DestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
         'keep S3DestinationConfiguration declared with the intended bucket and role'

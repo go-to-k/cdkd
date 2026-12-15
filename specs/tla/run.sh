@@ -46,6 +46,8 @@ BUG_CONFIGS="$BUG_CONFIGS cognito-removals/R-prefix:NoUnrelatedRestore"
 # observed-restore/CdkdObservedRestore.tla (README.md, "Configs").
 CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/LL"
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
+CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
+BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
@@ -109,6 +111,7 @@ module_for() {
     rollback-order) echo CdkdRollbackOrder.tla ;;
     observed-restore) echo CdkdObservedRestore.tla ;;
     create-settle) echo CdkdCreateSettle.tla ;;
+    cc-create-budget) echo CdkdCcCreateBudget.tla ;;
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
     global-table-capacity) echo CdkdGlobalTableCapacity.tla ;;

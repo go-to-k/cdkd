@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 490
+# Ceiling: 461
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -41,7 +41,6 @@ AWS::Bedrock::Flow DefinitionS3Location DefinitionString DefinitionSubstitutions
 AWS::Bedrock::Prompt Variants
 AWS::BedrockAgentCore::ConfigurationBundle BranchName CommitMessage CreatedBy
 AWS::BedrockAgentCore::Dataset SchemaType
-AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint
 AWS::BedrockAgentCore::HarnessEndpoint TargetVersion
 AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
 AWS::Cassandra::Keyspace ClientSideTimestampsEnabled ReplicationSpecification
@@ -54,7 +53,6 @@ AWS::CloudFront::ConnectionFunction AutoPublish
 AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
-AWS::CodePipeline::Webhook TargetPipelineVersion
 AWS::Cognito::ManagedLoginBranding ReturnMergedResources
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
 AWS::Config::OrganizationConformancePack TemplateBody TemplateS3Uri
@@ -98,7 +96,6 @@ AWS::DevOpsAgent::Association LinkedAssociationIds
 AWS::DevOpsAgent::PrivateConnection Certificate
 AWS::DevOpsAgent::Service ServiceDetails
 AWS::DeviceFarm::TestGridProject VpcConfig
-AWS::DocDB::DBInstance CertificateRotationRestart
 AWS::DocDBElastic::Cluster AdminUserPassword
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
@@ -119,9 +116,7 @@ AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType 
 AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
-AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
-AWS::Events::EventBusPolicy Condition
 AWS::EventsV2::Subscriber ResumePosition
 AWS::FSx::StorageVirtualMachine ActiveDirectoryConfiguration SvmAdminPassword
 AWS::FSx::Volume OntapConfiguration OpenZFSConfiguration
@@ -135,7 +130,6 @@ AWS::GuardDuty::Member DisableEmailNotification Message
 AWS::GuardDuty::ThreatEntitySet Activate
 AWS::GuardDuty::ThreatIntelSet Activate
 AWS::GuardDuty::TrustedEntitySet Activate
-AWS::IAM::User LoginProfile
 AWS::ImageBuilder::Image ImagePipelineExecutionSettings
 AWS::InspectorV2::CodeSecurityIntegration UpdateIntegrationDetails
 AWS::Interconnect::Connection RemoteOwnerAccount
@@ -150,9 +144,7 @@ AWS::IoTSiteWise::AssetModel AssetModelCompositeModels AssetModelProperties
 AWS::IoTWireless::PartnerAccount Sidewalk SidewalkUpdate
 AWS::Kendra::FeaturedResultsSet FeaturedDocuments
 AWS::KinesisAnalyticsV2::Application RunConfiguration
-AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration AmazonopensearchserviceDestinationConfiguration ElasticsearchDestinationConfiguration
 AWS::LakeFormation::DataLakeSettings MutationType
-AWS::Lambda::Function PublishToLatestPublished
 AWS::Lambda::MicrovmImage AdditionalOsCapabilities BaseImageArn BaseImageVersion BuildRoleArn CodeArtifact CpuConfigurations Description EgressNetworkConnectors EnvironmentVariables Hooks KmsKeyIdentifier Logging Resources
 AWS::LaunchWizard::Deployment Specifications
 AWS::Lex::Bot AutoBuildBotLocales BotFileS3Location BotLocales BotMembers Replication TestBotAliasSettings TestBotAliasTags
@@ -190,7 +182,6 @@ AWS::OSIS::Pipeline VpcOptions
 AWS::Omics::Workflow readmeMarkdown
 AWS::Omics::WorkflowVersion readmeMarkdown
 AWS::OpenSearchServerless::Index Settings
-AWS::OpenSearchService::Domain AcceptedWarnings AdvancedSecurityOptions
 AWS::Organizations::Account RoleName
 AWS::PCAConnectorAD::Template ReenrollAllCertificateHolders
 AWS::Panorama::PackageVersion UpdatedLatestPatchVersion
@@ -209,8 +200,6 @@ AWS::QuickSight::Template Definition SourceEntity ValidationStrategy VersionDesc
 AWS::QuickSight::VPCConnection SubnetIds
 AWS::RAM::PermissionAssociation PermissionTemplateParameters Replace
 AWS::RAM::ResourceShare PermissionArns PermissionTemplateParameters Principals ResourceArns Sources
-AWS::RDS::DBCluster DBInstanceParameterGroupName MasterUserAuthenticationType MasterUserPassword
-AWS::RDS::DBInstance ApplyImmediately AutomaticBackupReplicationKmsKeyId CertificateRotationRestart DBSnapshotIdentifier MasterUserAuthenticationType RestoreTime SourceDBInstanceAutomatedBackupsArn SourceDBInstanceIdentifier SourceDbiResourceId UseDefaultProcessorFeatures UseLatestRestorableTime
 AWS::RDS::DBShardGroup MinACU
 AWS::RTBFabric::Link HttpResponderAllowed ModuleConfigurationList
 AWS::Rbin::Rule LockConfiguration
@@ -225,7 +214,6 @@ AWS::RoboMaker::SimulationApplication RenderingEngine Sources
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
-AWS::S3::Bucket MetadataConfiguration
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod
@@ -240,7 +228,6 @@ AWS::SageMaker::ModelPackage AdditionalInferenceSpecificationsToAdd
 AWS::SageMaker::PartnerApp ClientToken
 AWS::SageMaker::Space SpaceSettings
 AWS::SageMaker::Workforce OidcConfig
-AWS::SecretsManager::RotationSchedule HostedRotationLambda
 AWS::SecurityAgent::Pentest CiCdConfiguration ReportDestination ReportFilters
 AWS::SecurityAgent::PrivateConnection Certificate
 AWS::SecurityHub::Hub EnableDefaultStandards
@@ -262,4 +249,3 @@ AWS::VpcLattice::ResourceConfiguration ResourceConfigurationGroupId
 AWS::Wisdom::Content UploadId
 AWS::Wisdom::MessageTemplate MessageTemplateAttachments
 AWS::WorkSpacesWeb::UserSettings BrandingConfiguration
-AWS::XRay::ResourcePolicy BypassPolicyLockoutCheck

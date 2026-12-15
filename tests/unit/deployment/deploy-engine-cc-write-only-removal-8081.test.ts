@@ -673,7 +673,11 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       expect(blocking).toHaveLength(1);
       expect(blocking[0]).toContain(cause);
       expect(blocking[0]).toContain(next);
-      expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([key]);
+      const rollback = classifyCcRemovals(type, base, before, undefined, [], true);
+      // LoginProfile contains a password reference. Rollback must never copy it.
+      const secret = key === 'LoginProfile';
+      expect(rollback.keep).toEqual(secret ? [] : [key]);
+      expect(rollback.secret).toEqual(secret ? [key] : []);
       expect(classifyCcRemovals(type, base, before).keep).toEqual([]);
       expect(keptRemovalWarning('R', type, key)).toContain(cause);
       expect(keptRemovalWarning('R', type, key)).toContain(next);
@@ -718,7 +722,12 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       { key: 'Mode', val: 'merge' },
       { key: 'FailOnWarnings', val: true },
       { key: 'Parameters', val: { endpointConfigurationTypes: 'REGIONAL' } },
-    ].map(({ key, val }) => ({ type: 'AWS::ApiGateway::RestApi', key, val, base: { Name: 'test' } })),
+    ].map(({ key, val }) => ({
+      type: 'AWS::ApiGateway::RestApi',
+      key,
+      val,
+      base: { Name: 'test' },
+    })),
     {
       type: 'AWS::ApiGatewayV2::Api',
       key: 'FailOnWarnings',
@@ -731,15 +740,61 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
       val: 'ignore',
       base: { Body: { openapi: '3.0.1' } },
     },
-  ])(
-    'permits the measured $type $key omission on the CC route (#8310)',
-    async ({ type, key, val, base }) => {
+  ])('permits the measured $type $key omission on the CC route (#8310)', async (row) => {
+    const { type, key, val, base } = row;
+    const p = provider();
+    const previousBase = 'previousBase' in row ? row.previousBase : undefined;
+    const before = { ...(previousBase ?? base), [key]: val };
+    const { engine } = makeEngine(p, backend({ R: record(type, before) }));
+    await engine.deploy(STACK, template(type, base));
+    expect(p['update']).toHaveBeenCalledTimes(1);
+    expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([]);
+  });
+
+  it.each([
+    ['ApplyImmediately', true, { MasterUserAuthenticationType: 'password' }],
+    ['CertificateRotationRestart', false, { MasterUserAuthenticationType: 'password' }],
+    [
+      'UseDefaultProcessorFeatures',
+      false,
+      { ProcessorFeatures: [{ Name: 'coreCount', Value: '2' }] },
+    ],
+    ['SourceDbiResourceId', 'db-source', { UseLatestRestorableTime: true }],
+    ['UseLatestRestorableTime', true, { SourceDbiResourceId: 'db-source' }],
+    ['SourceDBInstanceAutomatedBackupsArn', 'arn:backup', { RestoreTime: '2026-12-15T01:00:00Z' }],
+    ['RestoreTime', '2026-12-15T01:00:00Z', { SourceDBInstanceAutomatedBackupsArn: 'arn:backup' }],
+  ] as const)('blocks removing DBInstance.%s in isolation (#8310)', async (key, val, retained) => {
+    const type = 'AWS::RDS::DBInstance';
+    const desired = { DBInstanceClass: 'db.t4g.micro', ...retained };
+    const before = { ...desired, [key]: val };
+    const p = provider();
+    const { engine } = makeEngine(p, backend({ R: record(type, before) }));
+    const error = await deployError(engine, template(type, desired));
+    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+    expect(error.message).toContain(key);
+    expect(p['update']).not.toHaveBeenCalled();
+    expect(classifyCcRemovals(type, desired, before, undefined, [], true).keep).toEqual([key]);
+    expect(classifyCcRemovals(type, desired, before).keep).toEqual([]);
+  });
+
+  it.each([undefined, false, 'false'])(
+    'refuses a cluster password removal with ManageMasterUserPassword=%s',
+    async (managed) => {
+      const type = 'AWS::RDS::DBCluster';
+      const base = { Engine: 'aurora-postgresql', MasterUsername: 'testadmin' };
+      const before = {
+        ...base,
+        MasterUserPassword: '{{resolve:secretsmanager:example:SecretString}}',
+      };
       const p = provider();
-      const before = { ...base, [key]: val };
       const { engine } = makeEngine(p, backend({ R: record(type, before) }));
-      await engine.deploy(STACK, template(type, base));
-      expect(p['update']).toHaveBeenCalledTimes(1);
-      expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([]);
+      const desired = managed === undefined ? base : { ...base, ManageMasterUserPassword: managed };
+      const error = await deployError(engine, template(type, desired));
+      expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+      expect(p['update']).not.toHaveBeenCalled();
+      expect(classifyCcRemovals(type, desired, before, undefined, [], true).secret).toEqual([
+        'MasterUserPassword',
+      ]);
     }
   );
 

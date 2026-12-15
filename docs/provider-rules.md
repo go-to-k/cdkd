@@ -1807,6 +1807,25 @@ Keep `ReplicationConfiguration` on an EFS replication source. CloudFormation
 stops replication when you omit it. Cloud Control can leave replication
 enabled, which prevents deletion of the destination.
 
+For an RDS instance restored from a snapshot, you can omit
+`DBSnapshotIdentifier` after creation. For a point-in-time restore, remove
+the source and time together. The tests covered `SourceDbiResourceId` with
+`UseLatestRestorableTime` and `SourceDBInstanceAutomatedBackupsArn` with
+`RestoreTime`. Keep `SourceDBInstanceIdentifier` on a read replica.
+CloudFormation promotes the replica when you omit it. Cloud Control can
+leave replication active even when drift reports no changes.
+
+To switch an Aurora cluster to RDS-managed credentials, set
+`ManageMasterUserPassword` to `true` in the same update that drops
+`MasterUserPassword`. On an RDS instance, keep `ApplyImmediately` and
+`CertificateRotationRestart` if you still declare `MasterUserAuthenticationType`.
+RDS asked for a password when the explicit authentication mode remained.
+
+Omitting an IAM user's `LoginProfile` through Cloud Control can leave the
+user's console password active. Omitting an S3 bucket's
+`MetadataConfiguration` can leave its journal recording changes. cdkd
+blocks both updates before sending them.
+
 On EKS, you can omit the cluster's `Force`, `RollbackConfig` and
 `ActiveCertificateAuthorityId`, the node group's `ForceUpdateEnabled` and
 the add-on's `ResolveConflicts`. The current certificate authority stays

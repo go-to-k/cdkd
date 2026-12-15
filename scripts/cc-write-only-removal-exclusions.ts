@@ -4,6 +4,8 @@
  * neither CloudFormation verdicts nor entries in the pending baseline.
  */
 export const CC_WRITE_ONLY_REMOVAL_EXCLUSIONS: Readonly<Record<string, string>> = {
+  'AWS::BedrockAgentCore::GatewayTarget.PrivateEndpoint':
+    'The first managed private target creates an account-wide gateway network service-linked role that outlives the target. This account has no such role.',
   'AWS::CertificateManager::Certificate.ValidationMethod':
     'An issued test certificate requires a domain approved for validation.',
   'AWS::CodeBuild::Project.Triggers':
@@ -40,6 +42,8 @@ export const CC_WRITE_ONLY_REMOVAL_EXCLUSIONS: Readonly<Record<string, string>> 
     'The test environment has no Snowflake account or signing key for the destination.',
   'AWS::RDS::DBInstance.TdeCredentialPassword':
     'This Oracle TDE integration requires a hardware security module and its credential.',
+  'AWS::SecretsManager::RotationSchedule.HostedRotationLambda':
+    'The Secrets Manager transform generates the rotation function before deployment. The raw property cannot reach a supported Cloud Control update.',
   'AWS::ServiceCatalog::PortfolioShare.AcceptLanguage':
     'Sharing the portfolio requires a recipient in a second account.',
   'AWS::SES::EmailIdentity.DkimSigningAttributes':
