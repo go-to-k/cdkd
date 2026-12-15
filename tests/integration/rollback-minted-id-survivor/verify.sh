@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 #
-# go-to-k/cdkd#7378: a rollback that reverses the replacement of a security
-# group and of a target group re-adopts the old resources without warning
+# go-to-k/cdkd#7378 / #8320: a rollback that reverses the replacement of a
+# security group, a target group and an ECS task definition re-adopts the old resources without warning
 # that it "could not prove" they are the stack's: their physical ids are ids
 # AWS mints per resource and never reuses.
 #
 # Phases:
-#   1. Deploy: a VPC, a security group and an IP target group.
-#   2. CDKD_TEST_UPDATE=true: both are replaced (new description, new name),
-#      then a resource depending on both fails. Asserted: the deploy failed,
-#      the rollback reversed both replacements (the sentinel line), printed no
-#      "could not prove" warning, and AWS holds the ORIGINAL security group and
-#      target group while the replacements are gone.
+#   1. Deploy: a VPC, a security group, an IP target group and a Fargate task
+#      definition.
+#   2. CDKD_TEST_UPDATE=true: all three are replaced (new description, new
+#      name, new revision), then a resource depending on all three fails.
+#      Asserted: the deploy failed, the rollback reversed every replacement
+#      (the sentinel lines), printed no "could not prove" warning, and AWS
+#      holds the ORIGINAL security group, target group and revision while the
+#      replacements are gone.
 #   3. Destroy: everything and the state file are gone.
 #
 # Cost: no billed resource (no NAT, no load balancer).
@@ -64,6 +66,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 TG1="cdkd-rmis-tg-1"
 TG2="cdkd-rmis-tg-2"
+TD_FAMILY="cdkd-rmis-td"
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
@@ -108,11 +111,12 @@ if ! ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approva
 fi
 SG_ID="$(state_physical_id Sg)"
 TG_ARN="$(state_physical_id Tg)"
+TD_ARN="$(state_physical_id Td)"
 VPC_ID="$(state_physical_id Vpc8)"
-echo "[verify] sg=${SG_ID} tg=${TG_ARN}"
+echo "[verify] sg=${SG_ID} tg=${TG_ARN} td=${TD_ARN}"
 
 # ── Phase 2 ──────────────────────────────────────────────────────────────
-echo "[verify] Phase 2: replace both, fail, roll back"
+echo "[verify] Phase 2: replace all three, fail, roll back"
 if CDKD_TEST_UPDATE=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --require-approval never >"${LOG_DIR}/deploy2.log" 2>&1; then
   echo "FAIL: the failing deploy succeeded" >&2
@@ -120,9 +124,10 @@ if CDKD_TEST_UPDATE=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET
 fi
 # Sentinel: the reversal ran, so a missing warning means something.
 if ! grep -q 'Reversing replacement of Sg' "${LOG_DIR}/deploy2.log" \
-  || ! grep -q 'Reversing replacement of Tg' "${LOG_DIR}/deploy2.log"; then
+  || ! grep -q 'Reversing replacement of Tg' "${LOG_DIR}/deploy2.log" \
+  || ! grep -q 'Reversing replacement of Td' "${LOG_DIR}/deploy2.log"; then
   tail -40 "${LOG_DIR}/deploy2.log" >&2
-  echo "FAIL: the rollback did not reverse both replacements" >&2
+  echo "FAIL: the rollback did not reverse every replacement" >&2
   exit 1
 fi
 if grep -q 'cdkd could not prove' "${LOG_DIR}/deploy2.log"; then
@@ -130,8 +135,17 @@ if grep -q 'cdkd could not prove' "${LOG_DIR}/deploy2.log"; then
   echo "FAIL: the rollback warned about an AWS-minted id" >&2
   exit 1
 fi
-if [ "$(state_physical_id Sg)" != "${SG_ID}" ] || [ "$(state_physical_id Tg)" != "${TG_ARN}" ]; then
-  echo "FAIL: state does not hold the original security group and target group" >&2
+if [ "$(state_physical_id Sg)" != "${SG_ID}" ] || [ "$(state_physical_id Tg)" != "${TG_ARN}" ] \
+  || [ "$(state_physical_id Td)" != "${TD_ARN}" ]; then
+  echo "FAIL: state does not hold the original security group, target group and task definition" >&2
+  exit 1
+fi
+# The original revision is the only ACTIVE one: the replacement's revision
+# was deregistered by the reversal.
+TD_ACTIVE="$(aws ecs list-task-definitions --family-prefix "${TD_FAMILY}" --status ACTIVE \
+  --region "${REGION}" --query 'taskDefinitionArns' --output text)"
+if [ "${TD_ACTIVE}" != "${TD_ARN}" ]; then
+  echo "FAIL: ACTIVE revisions of ${TD_FAMILY} are '${TD_ACTIVE}', expected only ${TD_ARN}" >&2
   exit 1
 fi
 if ! aws ec2 describe-security-groups --group-ids "${SG_ID}" --region "${REGION}" >/dev/null; then
@@ -164,6 +178,12 @@ assert_gone "target group ${TG1} leaked" \
   aws elbv2 describe-target-groups --names "${TG1}" --region "${REGION}"
 assert_gone "security group ${SG_ID} leaked" \
   aws ec2 describe-security-groups --group-ids "${SG_ID}" --region "${REGION}"
+TD_LEFT="$(aws ecs list-task-definitions --family-prefix "${TD_FAMILY}" --status ACTIVE \
+  --region "${REGION}" --query 'taskDefinitionArns' --output text)"
+if [ -n "${TD_LEFT}" ]; then
+  echo "FAIL: ACTIVE revisions of ${TD_FAMILY} leaked: ${TD_LEFT}" >&2
+  exit 1
+fi
 assert_gone "VPC ${VPC_ID} leaked" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 

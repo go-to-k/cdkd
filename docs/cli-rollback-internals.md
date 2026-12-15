@@ -161,7 +161,11 @@ role's `RoleId`, a managed policy's `PolicyId`, a DynamoDB table's `TableId`,
 an RDS instance's `DbiResourceId` or cluster's `DBClusterResourceId`), or,
 for a log group, Step Functions state machine or ECR repository, the creation
 time cdkd records for it: a different value is refused, since another resource
-took the name. Where nothing
+took the name. A resource whose physical id AWS assigns to it alone (a
+security group, a load balancer, an ECS task definition revision, a KMS key,
+a Secrets Manager secret) needs no comparison: finding it under that id is
+the proof. This holds for a record cdkd created through the type's SDK
+provider, and for EC2 and Elastic Load Balancing ids on either route. Where nothing
 can be compared (a type with no such id, a record written before cdkd kept
 it), the resource is re-adopted as before, with one `⚠` line saying cdkd
 could not prove it is the one it created and naming

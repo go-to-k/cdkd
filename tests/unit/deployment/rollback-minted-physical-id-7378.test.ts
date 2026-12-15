@@ -120,6 +120,18 @@ describe('reverse replacement of a survivor whose physical id is AWS-minted (#73
     }
   }
 
+  it('an ECS task definition revision ARN is proven too (go-to-k/cdkd#8320)', async () => {
+    const type = 'AWS::ECS::TaskDefinition';
+    const oldId = 'arn:aws:ecs:us-east-1:123456789012:task-definition/Td:2';
+    const newId = 'arn:aws:ecs:us-east-1:123456789012:task-definition/Td:3';
+    live = new Set([oldId, newId]);
+    const s = { Res: rec(type, newId) };
+    const result = await replayRollback([op(type, oldId, newId, 'deferred')], s, 'S', ctx);
+    expect(result.failures).toBe(0);
+    expect(s['Res'].physicalId).toBe(oldId);
+    expect(unverified()).toEqual([]);
+  });
+
   it('a type whose id is a name still warns (the control)', async () => {
     const type = 'AWS::SNS::Topic';
     live = new Set(['topic-old', 'topic-new']);
