@@ -225,7 +225,7 @@ export type RegistryPaths = Readonly<Record<string, readonly (readonly string[])
 
 /**
  * The types with nothing but `Tags` to update, read from the registry
- * captures: every top-level property is create-only, read-only or `Tags`. A
+ * captures: every top-level property is create-only, read-only or the tag list. A
  * type absent from `topLevel` is never derived (no schema, no verdict).
  */
 export function schemaNoMutableTypes(
@@ -243,7 +243,10 @@ export function schemaNoMutableTypes(
         .filter((path) => path.length === 1)
         .map((path) => path[0]!)
     );
-    if (props.every((path) => path[0] === 'Tags' || fixed.has(path[0]!))) out.push(type);
+    // The registry's tagging.tagProperty for an EFS access point is
+    // /properties/AccessPointTags (#8310). Only this exact pair is a tag list.
+    const tags = type === 'AWS::EFS::AccessPoint' ? 'AccessPointTags' : 'Tags';
+    if (props.every(([key]) => key === tags || fixed.has(key!))) out.push(type);
   }
   return out.sort();
 }

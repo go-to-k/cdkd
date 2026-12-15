@@ -12,22 +12,22 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **241**
-- clean: **171**
+- Types: **331**
+- clean: **259**
 - refuses: **26**
-- no-mutable-property: **42**
-- not-measured: **2**
+- no-mutable-property: **43**
+- not-measured: **3**
 
 ## Population
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1860**
-- Measured: **239**
+- Measured: **328**
 - Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **2**
-- No mutable property, read from the schema (no row): **341**
+- No mutable property, read from the schema (no row): **342**
 - Not yet measured, attempted (frozen): **5**
-- Not yet measured (baseline): **1273**
+- Not yet measured (baseline): **1183**
 
 <details><summary>Not yet measured, attempted</summary>
 
@@ -41,7 +41,7 @@ Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resou
 
 <details><summary>No mutable property, read from the schema</summary>
 
-Every top-level property but `Tags` is create-only or read-only in the committed registry captures, so there is no update to probe.
+Every top-level property except the tag list (`AccessPointTags` on EFS access points, `Tags` elsewhere) is create-only or read-only in the committed registry captures, so there is no update to probe.
 
 - AWS::ACMPCA::Certificate
 - AWS::ACMPCA::Permission
@@ -184,6 +184,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 - AWS::ECR::PullThroughCacheRule
 - AWS::ECR::PullTimeUpdateExclusion
 - AWS::ECS::DaemonTaskDefinition
+- AWS::EFS::AccessPoint
 - AWS::EKS::CertificateAuthority
 - AWS::EKS::IdentityProviderConfig
 - AWS::EMR::SecurityConfiguration
@@ -392,19 +393,29 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | Type | Result | Probe | Fix / exemption | Issue | Measured | Note |
 | --- | --- | --- | --- | --- | --- | --- |
 | AWS::Amplify::App | refuses | Description (UpdateApp) | `cc-read-back-respelled-strings` | #8168 | 2026-12-12 | CustomHeaders declared as YAML (customHeaders: ...) reads back as the inner JSON array; UpdateApp refuses that spelling ("Invalid spec, yaml parsing error: Invalid spec, top level must be key value pairs"), and the same patch with the declared YAML succeeds. CloudFormation sends the declared YAML. With CustomHeaders removed from the template AWS keeps them, and a later update re-sending the read-back JSON failed the same way; with remove /CustomHeaders it succeeds and AWS keeps them. BuildSpec (YAML) reads back byte-identical |
+| AWS::ApiGateway::Account | clean | CloudWatchRoleArn (UpdateAccount) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGateway::ApiKey | clean | Description (UpdateApiKey) |  | #6676 | 2026-11-20 |  |
+| AWS::ApiGateway::Authorizer | clean | AuthorizerResultTtlInSeconds (UpdateAuthorizer) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGateway::BasePathMapping | clean | Stage (UpdateBasePathMapping) |  | #7213 | 2026-11-29 | regional domain on a self-signed certificate imported into ACM |
 | AWS::ApiGateway::ClientCertificate | clean | Description (UpdateClientCertificate) |  | #6676 | 2026-11-20 |  |
 | AWS::ApiGateway::DomainName | clean | SecurityPolicy (UpdateDomainName) |  | #7213 | 2026-11-29 | regional, self-signed certificate imported into ACM; the revert must wait for the domain to leave UPDATING |
 | AWS::ApiGateway::GatewayResponse | clean | StatusCode (UpdateGatewayResponse) |  | #7213 | 2026-11-29 |  |
+| AWS::ApiGateway::Method | clean | ApiKeyRequired (UpdateMethod) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGateway::Model | clean | Description (UpdateModel) |  | #6676 | 2026-11-20 |  |
 | AWS::ApiGateway::RequestValidator | clean | ValidateRequestBody false->true (UpdateRequestValidator) |  | #6676 | 2026-11-20 |  |
+| AWS::ApiGateway::RestApi | clean | Description (UpdateRestApi) |  | #8310 | 2026-12-15 |  |
+| AWS::ApiGateway::Stage | clean | Description (UpdateStage) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGateway::UsagePlan | clean | Description (UpdateUsagePlan) |  | #7213 | 2026-11-29 |  |
 | AWS::ApiGateway::UsagePlanKey | no-mutable-property | none: KeyId/KeyType/UsagePlanId all createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::ApiGateway::VpcLink | clean | Description (UpdateVpcLink) |  | #7213 | 2026-11-29 |  |
+| AWS::ApiGatewayV2::Api | clean | Description (UpdateApi) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGatewayV2::ApiMapping | clean | ApiMappingKey (UpdateApiMapping) |  | #7213 | 2026-11-29 |  |
+| AWS::ApiGatewayV2::Authorizer | clean | IdentitySource (UpdateAuthorizer) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGatewayV2::DomainName | clean | DomainNameConfigurations[0].CertificateName (UpdateDomainName) |  | #7213 | 2026-11-29 |  |
+| AWS::ApiGatewayV2::Integration | clean | Description (UpdateIntegration) |  | #8310 | 2026-12-15 |  |
+| AWS::ApiGatewayV2::Route | clean | AuthorizationType (UpdateRoute) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGatewayV2::RouteResponse | clean | ModelSelectionExpression (UpdateRouteResponse) |  | #7213 | 2026-11-29 |  |
+| AWS::ApiGatewayV2::Stage | clean | Description (UpdateStage) |  | #8310 | 2026-12-15 |  |
 | AWS::ApiGatewayV2::VpcLink | clean | Name (UpdateVpcLink) |  | #7213 | 2026-11-29 | Name is its only mutable non-Tags property |
 | AWS::AppConfig::Application | clean | Description (UpdateApplication) |  | #6676 | 2026-11-20 |  |
 | AWS::AppConfig::ConfigurationProfile | clean | Description (UpdateConfigurationProfile) |  | #6676 | 2026-11-20 |  |
@@ -414,8 +425,12 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::AppConfig::ExtensionAssociation | clean | Parameters (UpdateExtensionAssociation) |  | #7213 | 2026-11-29 |  |
 | AWS::AppConfig::HostedConfigurationVersion | no-mutable-property | none: all properties createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::AppSync::Api | clean | OwnerContact (UpdateApi) |  | #7213 | 2026-11-29 |  |
+| AWS::AppSync::ApiKey | clean | Description (UpdateApiKey) |  | #8310 | 2026-12-15 |  |
 | AWS::AppSync::ChannelNamespace | clean | CodeHandlers (UpdateChannelNamespace) |  | #7213 | 2026-11-29 |  |
+| AWS::AppSync::DataSource | clean | Description (UpdateDataSource) |  | #8310 | 2026-12-15 |  |
 | AWS::AppSync::FunctionConfiguration | refuses | Description beside CodeS3Location / Request\|ResponseMappingTemplateS3Location (UpdateFunction) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Code / mapping template sent beside the declared *S3Location |
+| AWS::AppSync::GraphQLApi | clean | IntrospectionConfig (UpdateGraphqlApi) |  | #8310 | 2026-12-15 |  |
+| AWS::AppSync::Resolver | clean | RequestMappingTemplate (UpdateResolver) |  | #8310 | 2026-12-15 |  |
 | AWS::AppSync::SourceApiAssociation | clean | Description (UpdateSourceApiAssociation) |  | #7213 | 2026-11-29 |  |
 | AWS::ApplicationAutoScaling::ScalableTarget | clean | MaxCapacity (RegisterScalableTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::ApplicationAutoScaling::ScalingPolicy | clean | TargetTrackingScalingPolicyConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
@@ -437,6 +452,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::BedrockAgentCore::ApiKeyCredentialProvider | clean | ApiKey (UpdateApiKeyCredentialProvider) |  | #7213 | 2026-11-29 | ApiKey is write-only, so the revert is vacuous. A user-given Name with "_" makes every update fail model validation on the read-only CredentialProviderArn pattern; CloudFormation fails the same way, and the L2's generated name has no "_" |
 | AWS::BedrockAgentCore::BrowserCustom | no-mutable-property | none: every non-Tags property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::CodeInterpreterCustom | no-mutable-property | none: every non-Tags property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::BedrockAgentCore::Evaluator | clean | Level (UpdateEvaluator) |  | #8310 | 2026-12-15 |  |
 | AWS::BedrockAgentCore::Gateway | clean | Description (UpdateGateway) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::GatewayTarget | clean | Description (UpdateGatewayTarget) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::Memory | clean | Description (UpdateMemory) |  | #7213 | 2026-11-29 |  |
@@ -444,20 +460,26 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::BedrockAgentCore::OnlineEvaluationConfig | clean | Description (UpdateOnlineEvaluationConfig) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::Policy | clean | Description (UpdatePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::PolicyEngine | clean | Description (UpdatePolicyEngine) |  | #7213 | 2026-11-29 |  |
+| AWS::BedrockAgentCore::Runtime | clean | Description (UpdateAgentRuntime) |  | #8310 | 2026-12-15 |  |
 | AWS::BedrockAgentCore::RuntimeEndpoint | clean | Description (UpdateAgentRuntimeEndpoint) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::WorkloadIdentity | clean | AllowedResourceOauth2ReturnUrls (UpdateWorkloadIdentity) |  | #7213 | 2026-11-29 |  |
 | AWS::Cassandra::Table | refuses | BillingMode removed, PROVISIONED 5/5 -> on-demand (UpdateTable) | `cc-read-back-default-paths` | #8078 | 2026-12-12 | read-back WarmThroughput {5, 5} computed from the provisioned BillingMode the template omits; UpdateTable refuses it beside on-demand ("WarmThroughput ReadUnitsPerSecond cannot be less than on-demand default (12000)"), measured twice in #8040 batch 2; CloudFormation completes. DefaultTimeToLive / PointInTimeRecoveryEnabled updates and their drift --revert were measured clean (#7798, 2026-12-06) |
+| AWS::CertificateManager::Certificate | not-measured | CertificateTransparencyLoggingPreference (UpdateCertificateOptions) |  | #8310 |  | ACM rejected the probe because the disposable certificate was not issued. A valid measurement needs a domain approved for validation. This row remains in the unmeasured baseline. |
 | AWS::Chatbot::SlackChannelConfiguration | clean | LoggingLevel (UpdateSlackChannelConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
+| AWS::CloudFront::CloudFrontOriginAccessIdentity | clean | CloudFrontOriginAccessIdentityConfig.Comment (UpdateCloudFrontOriginAccessIdentity) |  | #8310 | 2026-12-15 |  |
 | AWS::CloudFront::Function | clean | FunctionConfig.Comment (UpdateFunction + PublishFunction) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudFront::KeyGroup | clean | KeyGroupConfig.Comment (UpdateKeyGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudFront::KeyValueStore | clean | Comment (UpdateKeyValueStore) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::MonitoringSubscription | no-mutable-property | none: the schema has no update handler, so every change replaces it (DELETE then CREATE on the distribution id), as in CloudFormation |  | #7213 | 2026-11-29 | a subscription created Disabled reads back as absent (NoSuchMonitoringSubscription) |
+| AWS::CloudFront::OriginAccessControl | clean | OriginAccessControlConfig.Description (UpdateOriginAccessControl) |  | #8310 | 2026-12-15 |  |
 | AWS::CloudFront::OriginRequestPolicy | clean | Comment / QueryStringsConfig (drift --revert) (UpdateOriginRequestPolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::PublicKey | clean | PublicKeyConfig.Comment (UpdatePublicKey) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudFront::RealtimeLogConfig | clean | SamplingRate (UpdateRealtimeLogConfig) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::ResponseHeadersPolicy | refuses | CustomHeadersConfig value (deploy: clean; drift --revert: refused) (UpdateResponseHeadersPolicy) | `cc-read-back-default-paths` | #7212 | 2026-11-28 | read-back {} for each undeclared SecurityHeadersConfig member; model validation refuses them in the revert's whole-config replace |
 | AWS::CloudFront::VpcOrigin | clean | VpcOriginEndpointConfig.HTTPPort (UpdateVpcOrigin) |  | #7213 | 2026-11-29 | AWS refuses an update while the origin is Deploying |
+| AWS::CloudTrail::Trail | clean | EnableLogFileValidation (UpdateTrail) |  | #8310 | 2026-12-15 |  |
+| AWS::CloudWatch::Alarm | clean | AlarmDescription (PutMetricAlarm) |  | #8310 | 2026-12-15 |  |
 | AWS::CloudWatch::AlarmMuteRule | clean | Description (PutAlarmMuteRule) |  | #7213 | 2026-11-29 | measured with one alarm: the handler fails the create of a rule with no MuteTargets (NullPointerException) |
 | AWS::CloudWatch::CompositeAlarm | clean | AlarmDescription (PutCompositeAlarm) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudWatch::Dashboard | clean | DashboardBody (PutDashboard) |  | #6676 | 2026-11-20 |  |
@@ -467,8 +489,10 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::CodeArtifact::PackageGroup | clean | Description, OriginConfiguration (UpdatePackageGroup): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::CodeArtifact::Repository | clean | Description, Upstreams, ExternalConnections, PermissionsPolicyDocument (UpdateRepository): drift --revert; Description also by deploy |  | #7798 | 2026-12-06 |  |
 | AWS::CodeBuild::Fleet | clean | OverflowBehavior (UpdateFleet) |  | #7213 | 2026-11-29 |  |
+| AWS::CodeBuild::Project | clean | Description (UpdateProject) |  | #8310 | 2026-12-15 |  |
 | AWS::CodeBuild::ReportGroup | clean | ExportConfig (UpdateReportGroup) |  | #7213 | 2026-11-29 |  |
 | AWS::CodeBuild::SourceCredential | clean | Token (ImportSourceCredentials) |  | #7213 | 2026-11-29 | the token is write-only, so the revert is vacuous |
+| AWS::CodeCommit::Repository | clean | RepositoryDescription (UpdateRepositoryDescription) |  | #8310 | 2026-12-15 |  |
 | AWS::CodeDeploy::Application | no-mutable-property | none: ApplicationName and ComputePlatform createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::CodeDeploy::DeploymentConfig | no-mutable-property | none: every non-Tags property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::CodeDeploy::DeploymentGroup | clean | DeploymentConfigName (UpdateDeploymentGroup) |  | #6676 | 2026-11-20 |  |
@@ -479,6 +503,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::CodeStarNotifications::NotificationRule | clean | DetailType (UpdateNotificationRule) |  | #7213 | 2026-11-29 |  |
 | AWS::Cognito::IdentityPool | clean | AllowUnauthenticatedIdentities true->false (UpdateIdentityPool) |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::IdentityPoolRoleAttachment | clean | Roles.unauthenticated added out of band (drift --revert) (SetIdentityPoolRoles) |  | #7212 | 2026-11-28 |  |
+| AWS::Cognito::UserPool | clean | Policies.PasswordPolicy.MinimumLength (UpdateUserPool) |  | #8310 | 2026-12-15 |  |
 | AWS::Cognito::UserPoolClient | clean | RefreshTokenValidity (UpdateUserPoolClient) |  | #6676 | 2026-11-20 |  |
 | AWS::Cognito::UserPoolDomain | clean | ManagedLoginVersion 1->2 (UpdateUserPoolDomain) |  | #6676 | 2026-11-20 | Update measured only: ManagedLoginVersion is schema write-only so drift cannot see it, and the other mutable keys (CustomDomainConfig) need a custom domain plus an ACM certificate, not measured |
 | AWS::Cognito::UserPoolGroup | clean | Description (UpdateGroup) |  | #6676 | 2026-11-20 |  |
@@ -492,30 +517,48 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::DataSync::LocationS3 | clean | S3StorageClass (UpdateLocationS3) |  | #6676 | 2026-11-20 |  |
 | AWS::DataSync::Task | refuses | Options.VerifyMode (UpdateTask) | `cc-read-back-empty-keys` | #6676 | 2026-11-20 | Read-back `Schedule: {}` is sent as a null schedule.scheduleExpression and refused; an unnamed task reads back `Name: ""`, refused by Cloud Control model validation (minLength 1) |
 | AWS::DocDB::DBClusterParameterGroup | clean | Parameters.audit_logs (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
+| AWS::DocDB::DBInstance | clean | PreferredMaintenanceWindow (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
+| AWS::DocDB::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |
+| AWS::DynamoDB::Table | clean | ProvisionedThroughput.ReadCapacityUnits (UpdateTable) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::ClientVpnAuthorizationRule | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::ClientVpnRoute | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::ClientVpnTargetNetworkAssociation | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::CustomerGateway | no-mutable-property | none: only Tags are mutable |  | #7213 | 2026-11-29 |  |
+| AWS::EC2::EIP | clean | InstanceId (AssociateAddress) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::EgressOnlyInternetGateway | no-mutable-property | none: only Tags are mutable |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::FlowLog | no-mutable-property | none: every property createOnly except Tags |  | #6676 | 2026-11-20 |  |
+| AWS::EC2::Instance | clean | SourceDestCheck (ModifyInstanceAttribute) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::KeyPair | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::LaunchTemplate | clean | LaunchTemplateData.InstanceType (CreateLaunchTemplateVersion) |  | #6676 | 2026-11-20 | update only: LaunchTemplateData is write-only, so drift cannot see it |
 | AWS::EC2::PlacementGroup | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::PrefixList | clean | Entries[0].Description (ModifyManagedPrefixList) |  | #6676 | 2026-11-20 |  |
+| AWS::EC2::Route | clean | NetworkInterfaceId (ReplaceRoute) |  | #8310 | 2026-12-15 |  |
+| AWS::EC2::SecurityGroup | clean | SecurityGroupIngress (AuthorizeSecurityGroupIngress) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::SecurityGroupEgress | clean | Description (UpdateSecurityGroupRuleDescriptionsEgress) |  | #6676 | 2026-11-20 |  |
+| AWS::EC2::SecurityGroupIngress | clean | Description (UpdateSecurityGroupRuleDescriptionsIngress) |  | #8310 | 2026-12-15 |  |
+| AWS::EC2::Subnet | clean | MapPublicIpOnLaunch (ModifySubnetAttribute) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::TransitGateway | clean | Description (ModifyTransitGateway) |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::TransitGatewayAttachment | clean | Options.ApplianceModeSupport (ModifyTransitGatewayVpcAttachment) |  | #6676 | 2026-11-20 |  |
+| AWS::EC2::VPC | clean | EnableDnsHostnames (ModifyVpcAttribute) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::VPCCidrBlock | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::EC2::VPCEndpoint | clean | RouteTableIds (ModifyVpcEndpoint) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::VPCEndpointService | clean | AcceptanceRequired (ModifyVpcEndpointServiceConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::VPCEndpointServicePermissions | clean | AllowedPrincipals (ModifyVpcEndpointServicePermissions) |  | #7213 | 2026-11-29 |  |
+| AWS::EC2::VPCGatewayAttachment | clean | InternetGatewayId (AttachInternetGateway) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::VPNConnection | clean | VpnTunnelOptionsSpecifications[1].PreSharedKey (ModifyVpnTunnelOptions) |  | #7213 | 2026-11-29 | the key is write-only, so drift cannot see it and the revert is vacuous; the read model's empty tunnel-option arrays were not refused |
 | AWS::EC2::VPNConnectionRoute | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::VPNGateway | no-mutable-property | none: AmazonSideAsn and Type createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::Volume | refuses | Size / AutoEnableIO / VolumeType gp2<->gp3 / io1 Iops (deploy); AutoEnableIO and an out-of-band gp2->gp3 (drift --revert) (ModifyVolume, ModifyVolumeAttribute) | `cc-read-back-default-paths` | #7237 | 2026-11-29 | read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes") |
+| AWS::ECR::Repository | clean | ImageTagMutability (PutImageTagMutability) |  | #8310 | 2026-12-15 |  |
 | AWS::ECS::CapacityProvider | clean | AutoScalingGroupProvider.ManagedScaling.TargetCapacity (UpdateCapacityProvider) |  | #7213 | 2026-11-29 |  |
+| AWS::ECS::Cluster | clean | ClusterSettings (UpdateClusterSettings) |  | #8310 | 2026-12-15 |  |
 | AWS::ECS::ClusterCapacityProviderAssociations | clean | DefaultCapacityProviderStrategy (PutClusterCapacityProviders) |  | #7213 | 2026-11-29 |  |
 | AWS::ECS::Gateway | clean | Configuration.HostSharedAlb.HttpDesync (UpdateGateway) |  | #6676 | 2026-11-20 |  |
 | AWS::ECS::GatewayClusterAssociations | no-mutable-property | none: Gateway and Cluster createOnly, the rest read-only |  | #6676 | 2026-11-20 |  |
+| AWS::ECS::Service | clean | DeploymentConfiguration.MinimumHealthyPercent (UpdateService) |  | #8310 | 2026-12-15 |  |
+| AWS::ECS::TaskDefinition | clean | TrustedExecutionConfiguration.IsolationMode (UpdateResource, no effect), Tags (TagResource) |  | #8310 | 2026-12-15 | Both CloudFormation and Cloud Control accepted SHARED to ISOLATED_SANDBOX in place but DescribeTaskDefinition still returned SHARED. The update handler only has tagging writes. Reverting an out-of-band tag change restored the tag on the same revision. No tasks ran. |
+| AWS::EFS::FileSystem | clean | LifecyclePolicies (PutLifecycleConfiguration) |  | #8310 | 2026-12-15 |  |
+| AWS::EFS::MountTarget | clean | SecurityGroups (ModifyMountTargetSecurityGroups) |  | #8310 | 2026-12-15 |  |
 | AWS::EKS::AccessEntry | clean | KubernetesGroups (UpdateAccessEntry) |  | #7213 | 2026-11-29 |  |
 | AWS::EKS::Addon | clean | ResolveConflicts (UpdateAddon); revert probed on ConfigurationValues |  | #7213 | 2026-11-29 |  |
 | AWS::EKS::Cluster | clean | Logging.ClusterLogging.EnabledTypes (UpdateClusterConfig) |  | #6676 | 2026-11-20 |  |
@@ -525,42 +568,71 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::ElastiCache::ParameterGroup | clean | Properties.maxmemory-policy (ModifyCacheParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::ElastiCache::ReplicationGroup | clean | ReplicationGroupDescription (ModifyReplicationGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::ElasticLoadBalancing::LoadBalancer | clean | CrossZone (ModifyLoadBalancerAttributes) |  | #7213 | 2026-11-29 |  |
+| AWS::ElasticLoadBalancingV2::Listener | clean | Port (ModifyListener) |  | #8310 | 2026-12-15 |  |
 | AWS::ElasticLoadBalancingV2::ListenerRule | refuses | Actions with path / host Conditions untouched (ModifyRule) | `elbv2-listener-rule-patch` | #6663 | 2026-11-20 | Read model carries Values and PathPatternConfig for the same condition |
+| AWS::ElasticLoadBalancingV2::TargetGroup | clean | HealthCheckPath (ModifyTargetGroup) |  | #8310 | 2026-12-15 |  |
 | AWS::ElasticLoadBalancingV2::TrustStore | clean | CaCertificatesBundleS3Key (ModifyTrustStore) |  | #7213 | 2026-11-29 | the key is write-only, so the revert is vacuous |
 | AWS::ElasticLoadBalancingV2::TrustStoreRevocation | no-mutable-property | none: every property is createOnly or readOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Elasticsearch::Domain | clean | AdvancedOptions['rest.action.multi.allow_explicit_index'] (UpdateElasticsearchDomainConfig) |  | #7891 | 2026-12-09 | Elasticsearch 7.10 t3.small; the read model carries neither override_main_response_version nor AIMLOptions, unlike AWS::OpenSearchService::Domain |
 | AWS::EventSchemas::Discoverer | clean | Description (UpdateDiscoverer) |  | #6676 | 2026-11-20 |  |
 | AWS::Events::ApiDestination | clean | Description (UpdateApiDestination) |  | #6676 | 2026-11-20 |  |
+| AWS::Events::Archive | clean | Description (UpdateArchive) |  | #8310 | 2026-12-15 |  |
 | AWS::Events::Connection | clean | Description (UpdateConnection) |  | #7240 | 2026-11-29 | BASIC (literal and Secrets Manager password) and API_KEY, deploy and drift --revert; a revert whose write-only lookup fails is now refused before the update (#7240) |
+| AWS::Events::EventBus | clean | Description (UpdateEventBus) |  | #8310 | 2026-12-15 |  |
 | AWS::Events::EventBusPolicy | refuses | Condition removal in the Action/Principal/Condition form (PutPermission) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Statement sent beside the declared Action / Principal / Condition |
+| AWS::Events::Rule | clean | Description (PutRule) |  | #8310 | 2026-12-15 |  |
 | AWS::GlobalAccelerator::Accelerator | clean | Enabled (UpdateAccelerator) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::EndpointGroup | clean | HealthCheckIntervalSeconds (UpdateEndpointGroup) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::Listener | clean | ClientAffinity (UpdateListener) |  | #7213 | 2026-11-29 |  |
+| AWS::Glue::Connection | clean | ConnectionInput.Description (UpdateConnection) |  | #8310 | 2026-12-15 |  |
 | AWS::Glue::DataCatalogEncryptionSettings | refuses | EncryptionAtRest.CatalogEncryptionMode SSE-KMS -> DISABLED and ConnectionPasswordEncryption.ReturnConnectionPasswordEncrypted true -> false (drift --revert, raw Cloud Control patch) (PutDataCatalogEncryptionSettings) | `cc-read-back-default-paths` | #7241 | 2026-11-29 | read-back SseAwsKmsKeyId beside DISABLED ("EncryptionMode is NONE but KmsKeyId is specified") and ConnectionPasswordEncryption.KmsKeyId beside false (InvalidInputException) are refused |
 | AWS::Glue::DataQualityRuleset | clean | Description (UpdateDataQualityRuleset) |  | #7213 | 2026-11-29 |  |
+| AWS::Glue::Database | clean | DatabaseInput.Description (UpdateDatabase) |  | #8310 | 2026-12-15 |  |
+| AWS::Glue::Job | clean | Description (UpdateJob) |  | #8310 | 2026-12-15 |  |
+| AWS::Glue::SecurityConfiguration | no-mutable-property | No registry update handler |  | #8310 | 2026-12-15 | The us-east-1 registry schema exposes create, read and delete but no update handler. |
+| AWS::Glue::Table | clean | TableInput.Description (UpdateTable) |  | #8310 | 2026-12-15 |  |
+| AWS::Glue::Trigger | clean | Description (UpdateTrigger) |  | #8310 | 2026-12-15 |  |
+| AWS::Glue::Workflow | clean | Description (UpdateWorkflow) |  | #8310 | 2026-12-15 |  |
 | AWS::GuardDuty::Detector | refuses | any change of a detector declaring Features (UpdateDetector) | `guardduty-detector-patch` | #4910 | 2026-10-14 |  |
 | AWS::HealthImaging::Datastore | no-mutable-property | none: DatastoreName, KmsKeyArn and Tags createOnly, the rest read-only, no update handler (not deployed) |  | #6676 | 2026-11-20 |  |
+| AWS::IAM::Group | clean | Path (UpdateGroup) |  | #8310 | 2026-12-15 |  |
+| AWS::IAM::InstanceProfile | clean | Roles (AddRoleToInstanceProfile) |  | #8310 | 2026-12-15 |  |
+| AWS::IAM::ManagedPolicy | clean | PolicyDocument (CreatePolicyVersion) |  | #8310 | 2026-12-15 |  |
 | AWS::IAM::OIDCProvider | clean | ClientIdList (AddClientIDToOpenIDConnectProvider) |  | #7213 | 2026-11-29 |  |
+| AWS::IAM::Role | clean | Description (UpdateRole) |  | #8310 | 2026-12-15 |  |
 | AWS::IAM::SAMLProvider | clean | SamlMetadataDocument (UpdateSAMLProvider) |  | #7213 | 2026-11-29 |  |
+| AWS::IAM::User | clean | Path (UpdateUser) |  | #8310 | 2026-12-15 |  |
 | AWS::ImageBuilder::DistributionConfiguration | refuses | Description or Tags removed, Distributions restored (UpdateDistributionConfiguration) | `cc-read-back-default-paths` | #8219 | 2026-12-13 | Image Builder rejects the empty AmiTags map on update. Restoring the list also fails on empty TargetAccountIds, FastLaunchConfigurations and LaunchTemplateConfigurations. |
 | AWS::ImageBuilder::InfrastructureConfiguration | refuses | Description (UpdateInfrastructureConfiguration) | `cc-read-back-empty-keys` | #6569 | 2026-11-18 | Read-back empty ResourceTags |
 | AWS::IoT::TopicRule | clean | TopicRulePayload.Description (ReplaceTopicRule) |  | #6676 | 2026-11-20 |  |
+| AWS::KMS::Alias | clean | TargetKeyId (UpdateAlias) |  | #8310 | 2026-12-15 |  |
+| AWS::KMS::Key | clean | Description (UpdateKeyDescription) |  | #8310 | 2026-12-15 |  |
 | AWS::Kinesis::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
+| AWS::Kinesis::Stream | clean | RetentionPeriodHours (IncreaseStreamRetentionPeriod) |  | #8310 | 2026-12-15 |  |
+| AWS::KinesisFirehose::DeliveryStream | clean | ExtendedS3DestinationConfiguration.Prefix (UpdateDestination) |  | #8310 | 2026-12-15 |  |
 | AWS::KinesisVideo::SignalingChannel | refuses | MessageTtlSeconds (UpdateSignalingChannel) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A channel created without Tags reads back `Tags: []`; an UpdateResource of MessageTtlSeconds is refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`), and the same patch plus `remove /Tags` succeeds |
 | AWS::KinesisVideo::Stream | refuses | DataRetentionInHours (UpdateDataRetention) | `cc-read-back-empty-keys` | #7798 | 2026-12-06 | A stream created without Tags reads back `Tags: []`, refused by Cloud Control model validation (`#/Tags: expected minimum item count: 1, found: 0`) on a deploy and on drift --revert; CloudFormation updates the same stream |
 | AWS::Lambda::Alias | clean | Description (UpdateAlias) |  | #7213 | 2026-11-29 |  |
 | AWS::Lambda::CapacityProvider | clean | CapacityProviderScalingConfig.MaxVCpuCount (UpdateCapacityProvider) |  | #6676 | 2026-11-20 |  |
 | AWS::Lambda::CodeSigningConfig | clean | Description (UpdateCodeSigningConfig) |  | #7213 | 2026-11-29 |  |
+| AWS::Lambda::EventSourceMapping | clean | BatchSize (UpdateEventSourceMapping) |  | #8310 | 2026-12-15 |  |
+| AWS::Lambda::Function | clean | Description (UpdateFunctionConfiguration) |  | #8310 | 2026-12-15 |  |
 | AWS::Lambda::LayerVersionPermission | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::Lambda::NetworkConnector | clean | Configuration.VpcEgressConfiguration.SecurityGroupIds (UpdateNetworkConnector) |  | #8310 | 2026-12-15 |  |
 | AWS::Lambda::ResourcePolicy | clean | PolicyDocument (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::Lambda::Runtime | clean | Description (UpdateRuntime) |  | #6676 | 2026-11-20 |  |
+| AWS::Lambda::Url | clean | Cors.AllowOrigins (UpdateFunctionUrlConfig) |  | #8310 | 2026-12-15 |  |
 | AWS::Lambda::Version | clean | FunctionScalingConfig.MaxExecutionEnvironments (PutFunctionScalingConfig) |  | #6676 | 2026-11-20 |  |
 | AWS::Lambda::WebFunction | no-mutable-property | none: FunctionName createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
+| AWS::Lambda::WebFunctionEndpoint | clean | Description (UpdateWebFunctionEndpoint) |  | #8310 | 2026-12-15 |  |
 | AWS::Location::GeofenceCollection | clean | Description (UpdateGeofenceCollection): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Location::PlaceIndex | clean | Description, DataSourceConfiguration (UpdatePlaceIndex): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Location::RouteCalculator | clean | Description (UpdateRouteCalculator): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Location::Tracker | clean | Description, PositionFiltering (UpdateTracker): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Logs::DeliveryDestination | clean | DeliveryDestinationPolicy (PutDeliveryDestinationPolicy) |  | #8310 | 2026-12-15 | GetDeliveryDestinationPolicy returned the new statement Sid, as on CloudFormation. Reverting an out-of-band tag change preserved the policy and ID. |
+| AWS::Logs::DeliverySource | clean | DeliverySourceConfiguration.verbosity (PutDeliverySource) |  | #8310 | 2026-12-15 | For EventBridge INFO_LOGS, Cloud Control and CloudFormation accepted INFO to ERROR. Neither returned the map in GetDeliverySource. Only acceptance is verified for that field. Reverting a changed tag restored it without replacing the source. |
 | AWS::Logs::Destination | clean | DestinationPolicy (PutDestinationPolicy) |  | #7213 | 2026-11-29 |  |
+| AWS::Logs::LogGroup | clean | RetentionInDays (PutRetentionPolicy) |  | #8310 | 2026-12-15 |  |
 | AWS::Logs::LogStream | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Logs::MetricFilter | clean | FilterPattern (PutMetricFilter) |  | #7213 | 2026-11-29 |  |
 | AWS::Logs::QueryDefinition | clean | QueryString (PutQueryDefinition) |  | #7213 | 2026-11-29 |  |
@@ -575,15 +647,24 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::ODB::AutonomousDatabaseBackup | not-measured | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
+| AWS::RDS::DBCluster | clean | BackupRetentionPeriod (ModifyDBCluster) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::DBClusterParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
+| AWS::RDS::DBInstance | clean | BackupRetentionPeriod (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::DBParameterGroup | clean | Parameters.log_min_duration_statement (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
+| AWS::RDS::DBProxy | clean | IdleClientTimeout (ModifyDBProxy) |  | #8310 | 2026-12-15 |  |
+| AWS::RDS::DBProxyEndpoint | clean | VpcSecurityGroupIds (ModifyDBProxyEndpoint) |  | #8310 | 2026-12-15 |  |
+| AWS::RDS::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |
 | AWS::RDS::OptionGroup | refuses | OptionConfigurations SERVER_AUDIT_EVENTS (ModifyOptionGroup) | `rds-option-group-patch` | #7238 | 2026-11-29 | drift --revert sent read-back settings RDS refuses: non-modifiable (SERVER_AUDIT_LOGGING) and valueless ones |
 | AWS::Redshift::Cluster | clean | AutomatedSnapshotRetentionPeriod (ModifyCluster) |  | #6676 | 2026-11-20 |  |
 | AWS::ResourceGroups::Group | clean | Description (UpdateGroup); ResourceQuery tag value (UpdateGroupQuery) |  | #6676 | 2026-11-20 |  |
 | AWS::Route53::DNSSEC | no-mutable-property | none: HostedZoneId is its only property and createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Route53::HealthCheck | clean | HealthCheckConfig.ResourcePath (UpdateHealthCheck) |  | #7213 | 2026-11-29 |  |
+| AWS::Route53::HostedZone | clean | HostedZoneConfig.Comment (UpdateHostedZoneComment) |  | #8310 | 2026-12-15 |  |
 | AWS::Route53::KeySigningKey | clean | Status (ActivateKeySigningKey / DeactivateKeySigningKey) |  | #7213 | 2026-11-29 |  |
+| AWS::Route53::RecordSet | clean | TTL (ChangeResourceRecordSets) |  | #8310 | 2026-12-15 |  |
 | AWS::S3::AccessPoint | clean | Policy action list (PutAccessPointPolicy) |  | #6676 | 2026-11-20 |  |
+| AWS::S3::Bucket | clean | LifecycleConfiguration.Rules (PutBucketLifecycleConfiguration) |  | #8310 | 2026-12-15 |  |
+| AWS::S3::BucketPolicy | clean | PolicyDocument (PutBucketPolicy) |  | #8310 | 2026-12-15 |  |
 | AWS::S3Tables::TableBucketPolicy | clean | ResourcePolicy (PutTableBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::S3Vectors::VectorBucketPolicy | clean | Policy (PutVectorBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::ConfigurationSet | clean | SendingOptions.SendingEnabled (PutConfigurationSetSendingOptions) |  | #6676 | 2026-11-20 | Drift revert also covered ReputationOptions (PutConfigurationSetReputationOptions) |
@@ -597,14 +678,19 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::SES::Template | clean | Template.SubjectPart (UpdateTemplate): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::VdmAttributes | clean | DashboardAttributes.EngagementMetrics (PutAccountVdmAttributes) |  | #7213 | 2026-11-29 |  |
 | AWS::SMSVOICE::ProtectConfiguration | clean | CountryRuleSet.SMS (UpdateProtectConfigurationCountryRuleSet) |  | #6676 | 2026-11-20 | UpdateProtectConfiguration (DeletionProtectionEnabled) not probed |
+| AWS::SNS::Subscription | clean | RawMessageDelivery (SetSubscriptionAttributes) |  | #8310 | 2026-12-15 |  |
+| AWS::SNS::Topic | clean | DisplayName (SetTopicAttributes) |  | #8310 | 2026-12-15 |  |
+| AWS::SQS::Queue | clean | VisibilityTimeout (SetQueueAttributes) |  | #8310 | 2026-12-15 |  |
 | AWS::SSM::Document | clean | Content (drift --revert) (UpdateDocument, UpdateMethod NewVersion) |  | #7212 | 2026-11-28 |  |
 | AWS::SSM::MaintenanceWindow | clean | Duration (UpdateMaintenanceWindow) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTarget | clean | Targets values (UpdateMaintenanceWindowTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTask | clean | MaxConcurrency (UpdateMaintenanceWindowTask) |  | #6676 | 2026-11-20 |  |
+| AWS::SSM::Parameter | clean | Value (PutParameter) |  | #8310 | 2026-12-15 |  |
 | AWS::SSO::TrustedTokenIssuer | not-measured | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one). |
 | AWS::Scheduler::ScheduleGroup | no-mutable-property | none: Name createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::SecretsManager::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::SecretsManager::RotationSchedule | clean | RotationRules.ScheduleExpression (RotateSecret) |  | #7213 | 2026-11-29 | with RotateImmediatelyOnUpdate false |
+| AWS::SecretsManager::Secret | clean | Description (UpdateSecret) |  | #8310 | 2026-12-15 |  |
 | AWS::SecretsManager::SecretTargetAttachment | clean | TargetId (UpdateSecret) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::CloudFormationProduct | clean | Description (UpdateProduct) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::LaunchNotificationConstraint | clean | NotificationArns (UpdateConstraint) |  | #7213 | 2026-11-29 |  |
@@ -617,9 +703,14 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::ServiceCatalog::StackSetConstraint | clean | Description (UpdateConstraint) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::TagOption | clean | Active (UpdateTagOption) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::TagOptionAssociation | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::ServiceDiscovery::HttpNamespace | clean | Description (UpdateHttpNamespace) |  | #8310 | 2026-12-15 |  |
 | AWS::ServiceDiscovery::Instance | clean | InstanceAttributes (RegisterInstance) |  | #7213 | 2026-11-29 |  |
+| AWS::ServiceDiscovery::PrivateDnsNamespace | clean | Description (UpdatePrivateDnsNamespace) |  | #8310 | 2026-12-15 |  |
+| AWS::ServiceDiscovery::PublicDnsNamespace | clean | Description (UpdatePublicDnsNamespace) |  | #8310 | 2026-12-15 |  |
+| AWS::ServiceDiscovery::Service | clean | Description (UpdateService) |  | #8310 | 2026-12-15 |  |
 | AWS::Signer::SigningProfile | no-mutable-property | none: PlatformId/ProfileName/SignatureValidityPeriod createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::StepFunctions::Activity | no-mutable-property | none: Name and EncryptionConfiguration are createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::StepFunctions::StateMachine | clean | DefinitionString (UpdateStateMachine) |  | #8310 | 2026-12-15 |  |
 | AWS::StepFunctions::StateMachineAlias | refuses | DeploymentPreference ALL_AT_ONCE and CANARY (UpdateStateMachineAlias) | `cc-read-back-exclusive-keys` | #6818 | 2026-11-22 | read-back RoutingConfiguration sent beside the declared DeploymentPreference |
 | AWS::Synthetics::Canary | clean | Schedule.Expression (UpdateCanary) |  | #7213 | 2026-11-29 |  |
 | AWS::Synthetics::Group | clean | ResourceArns (AssociateResource) |  | #7213 | 2026-11-29 |  |
