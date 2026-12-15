@@ -8,7 +8,8 @@ import type { Construct } from 'constructs';
  * and `Value`.
  *
  * - `CDKD_TEST_PARTIAL=true` overrides `Queue`'s tag to `{Key}` only — a
- *   PRESENT block missing a required member, which pre-flight must refuse
+ *   PRESENT block missing a required member, and declares a Gateway with
+ *   partial blocks from schema alternatives (#8330). Pre-flight must refuse both
  *   before any AWS call (on a fresh stack AND on a deployed one).
  * - `GuardedQueue` always carries a partial tag, but only inside the arm of an
  *   `Fn::If` that never resolves: pre-flight must treat the unresolved
@@ -25,6 +26,23 @@ export class NestedRequiredStack extends cdk.Stack {
     });
     if (process.env.CDKD_TEST_PARTIAL === 'true') {
       queue.addPropertyOverride('Tags', [{ Key: 'owner' }]);
+      // Use a raw L1 so synthesis preserves empty blocks and array positions.
+      new cdk.CfnResource(this, 'Gateway', {
+        type: 'AWS::BedrockAgentCore::Gateway',
+        properties: {
+          AuthorizerType: 'CUSTOM_JWT',
+          Name: 'cdkd-nested-required-gateway',
+          RoleArn: cdk.Fn.sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdkd-nested-required-invalid'),
+          AuthorizerConfiguration: {
+            CustomJWTAuthorizer: {
+              CertificateConfigurations: [{ S3: {} }, { SecretsManager: {} }],
+              CustomClaims: [{}, { AuthorizingClaimMatchValue: {} }],
+              PrivateEndpoint: { ManagedVpcResource: {} },
+            },
+          },
+          InterceptorConfigurations: [{ InterceptionPoints: ['REQUEST'], Interceptor: { Lambda: {} } }],
+        },
+      });
     }
     queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 

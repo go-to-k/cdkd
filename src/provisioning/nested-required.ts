@@ -314,7 +314,8 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
  * the blocks of `NESTED_REQUIRED`, so a combinator path a schema refresh adds
  * passes until measured, even on a type enforced whole (issue
  * [#7953](https://github.com/go-to-k/cdkd/issues/7953)). Every combinator and
- * orphan path of the whole registry carries a measurement here or a line of
+ * orphan path is accounted for by a measured refusal here, an unrefused or
+ * unreachable path in the population test, or a line of
  * `scripts/preflight-unmeasured-baseline.txt`, so a path a refresh adds fails
  * `preflight-verdict-population-8241.test.ts` until measured (#8241).
  *
@@ -328,6 +329,20 @@ export const CFN_ENFORCED_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new 
  * cfn-verdict: nested-required-paths (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // #8330: an empty block at each of these paths failed early validation.
+  // The GatewayTarget probes did not report any missing members.
+  [
+    'AWS::BedrockAgentCore::Gateway',
+    new Set([
+      'AuthorizerConfiguration.CustomJWTAuthorizer',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.SecretsManager',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue',
+      'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
+      'InterceptorConfigurations.Interceptor.Lambda',
+    ]),
+  ],
   [
     'AWS::BedrockAgentCore::Runtime',
     new Set([

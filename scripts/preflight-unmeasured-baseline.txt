@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5945
+# Ceiling: 5119
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -149,13 +149,6 @@ nested-required-combinator AWS::Bedrock::PromptVersion Variants.TemplateConfigur
 nested-required-combinator AWS::Bedrock::PromptVersion Variants.TemplateConfiguration.Chat.ToolConfiguration.Tools.ToolSpec InputSchema,Name
 nested-required-combinator AWS::Bedrock::PromptVersion Variants.TemplateConfiguration.Text Text
 nested-required-combinator AWS::Bedrock::PromptVersion Variants.TemplateConfiguration.Text.CachePoint Type
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer DiscoveryUrl
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.S3 Uri
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer.CertificateConfigurations.SecretsManager SecretArn
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims AuthorizingClaimMatchValue,InboundTokenClaimName,InboundTokenClaimValueType
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue ClaimMatchOperator,ClaimMatchValue
-nested-required-combinator AWS::BedrockAgentCore::Gateway AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource EndpointIpAddressType,SubnetIds,VpcIdentifier
-nested-required-combinator AWS::BedrockAgentCore::Gateway InterceptorConfigurations.Interceptor.Lambda Arn
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Actions.ConfigurationBundle.StaticOverride BundleArn,BundleVersion
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Actions.ConfigurationBundle.WeightedOverride TrafficSplit
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Actions.ConfigurationBundle.WeightedOverride.TrafficSplit ConfigurationBundle,Name,Weight
@@ -172,38 +165,6 @@ nested-required-combinator AWS::BedrockAgentCore::GatewayRule Conditions.MatchMo
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Conditions.MatchPaths AnyOf
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Conditions.MatchPrincipals AnyOf
 nested-required-combinator AWS::BedrockAgentCore::GatewayRule Conditions.MatchPrincipals.AnyOf.IamPrincipal Arn
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget AuthorizationData.Oauth2 AuthorizationUrl
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations.S3 Uri
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations.SecretsManager SecretArn
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.ApiKeyCredentialProvider ProviderArn
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.IamCredentialProvider Service
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.OauthCredentialProvider ProviderArn,Scopes
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint.ManagedVpcResource EndpointIpAddressType,SubnetIds,VpcIdentifier
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime Arn
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime.Schema Source
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Connector Source
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Connector.Source ConnectorId
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough Endpoint,ProtocolType
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.Schema Source
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.StickinessConfiguration Identifier
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Connector Source
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Connector.Source ConnectorId
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider Endpoint
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.Operations Path
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.Operations.Models Model
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway ApiGatewayToolConfiguration,RestApiId,Stage
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration ToolFilters
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration.ToolFilters FilterPath,Methods
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration.ToolOverrides Method,Name,Path
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector Source
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Configurations Name
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Configurations.ParameterOverrides Path
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Source ConnectorId
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda LambdaArn,ToolSchema
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload Description,InputSchema,Name
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload.InputSchema Type
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload.OutputSchema Type
-nested-required-combinator AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.McpServer Endpoint
 nested-required-combinator AWS::BedrockAgentCore::PaymentManager AuthorizerConfiguration.CustomJWTAuthorizer DiscoveryUrl
 nested-required-combinator AWS::BedrockAgentCore::PaymentManager AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims AuthorizingClaimMatchValue,InboundTokenClaimName,InboundTokenClaimValueType
 nested-required-combinator AWS::BedrockAgentCore::PaymentManager AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims.AuthorizingClaimMatchValue ClaimMatchOperator,ClaimMatchValue
@@ -760,9 +721,7 @@ nested-required-combinator AWS::Wisdom::KnowledgeBase SourceConfiguration.Manage
 nested-required-orphan AWS::AppIntegrations::EventIntegration Metadata Key,Value
 nested-required-orphan AWS::Bedrock::KnowledgeBase RedisEnterpriseCloudConfiguration CredentialsSecretArn,Endpoint,FieldMapping,VectorIndexName
 nested-required-orphan AWS::Bedrock::KnowledgeBase RedisEnterpriseCloudConfiguration.FieldMapping MetadataField,TextField,VectorField
-nested-required-orphan AWS::BedrockAgentCore::BrowserCustom BrowserSummaries BrowserArn,BrowserId,CreatedAt,Status
 nested-required-orphan AWS::BedrockAgentCore::BrowserProfile BrowserProfileSummaries CreatedAt,LastUpdatedAt,Name,ProfileArn,ProfileId,Status
-nested-required-orphan AWS::BedrockAgentCore::CodeInterpreterCustom CodeInterpreterSummaries CodeInterpreterArn,CodeInterpreterId,CreatedAt,Status
 nested-required-orphan AWS::CertificateManager::AcmeDomainValidation Tag Key,Value
 nested-required-orphan AWS::CertificateManager::AcmeExternalAccountBinding Tag Key,Value
 nested-required-orphan AWS::DataZone::Project EnvironmentResolvedAccount AwsAccountId,RegionName,SourceAccountPoolId
@@ -828,7 +787,6 @@ nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSetRelations.
 nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSets DataSetArn
 nested-required-orphan AWS::SSMContacts::Rotation DailySetting HandOffTime
 nested-required-orphan AWS::SecurityHub::AutomationRule BooleanFilter Value
-nested-required-orphan AWS::ServiceCatalog::CloudFormationProduct ConnectionParameters.CodeStar ArtifactPath,Branch,ConnectionArn,Repository
 nested-required-orphan AWS::WAFv2::RuleGroup RuleGroup.Rules Name,Priority,Statement,VisibilityConfig
 nested-required-orphan AWS::WAFv2::RuleGroup RuleGroup.Rules.Action.Allow.CustomRequestHandling InsertHeaders
 nested-required-orphan AWS::WAFv2::RuleGroup RuleGroup.Rules.Action.Allow.CustomRequestHandling.InsertHeaders Name,Value
@@ -989,211 +947,6 @@ not-validated-unsent AWS::AmplifyUIBuilder::Form Style.OuterPadding - closed
 not-validated-unsent AWS::AmplifyUIBuilder::Form Style.VerticalGap - closed
 not-validated-unsent AWS::AmplifyUIBuilder::Theme Overrides.Value - closed
 not-validated-unsent AWS::AmplifyUIBuilder::Theme Values.Value - closed
-not-validated-unsent AWS::ApiGateway::Method Integration.IntegrationResponses StatusCode closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute Action,Match closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Action Target closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Action.Rewrite - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Action.Rewrite.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Action.Target VirtualService closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Action.Target.VirtualService VirtualServiceName closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Match.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Match.Metadata Name closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Match.Metadata.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.GrpcRoute.Match.Metadata.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route Action,Match closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action Target closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Rewrite - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Rewrite.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Rewrite.Path - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Rewrite.Prefix - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Target VirtualService closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Action.Target.VirtualService VirtualServiceName closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.Headers Name closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.Headers.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.Headers.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.Path - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.QueryParameters Name closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.Http2Route.Match.QueryParameters.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute Action,Match closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action Target closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Rewrite - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Rewrite.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Rewrite.Path - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Rewrite.Prefix - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Target VirtualService closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Action.Target.VirtualService VirtualServiceName closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.Headers Name closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.Headers.Match - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.Headers.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.Hostname - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.Path - closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.QueryParameters Name closed
-not-validated-unsent AWS::AppMesh::GatewayRoute Spec.HttpRoute.Match.QueryParameters.Match - closed
-not-validated-unsent AWS::AppMesh::Mesh Spec.EgressFilter Type closed
-not-validated-unsent AWS::AppMesh::Mesh Spec.ServiceDiscovery - closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute Action,Match closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Action WeightedTargets closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Action.WeightedTargets VirtualNode,Weight closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Match.Metadata Name closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Match.Metadata.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Match.Metadata.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.RetryPolicy MaxRetries,PerRetryTimeout closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.RetryPolicy.PerRetryTimeout Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Timeout - closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Timeout.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.GrpcRoute.Timeout.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route Action,Match closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Action WeightedTargets closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Action.WeightedTargets VirtualNode,Weight closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.Headers Name closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.Headers.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.Headers.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.Path - closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.QueryParameters Name closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Match.QueryParameters.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.RetryPolicy MaxRetries,PerRetryTimeout closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.RetryPolicy.PerRetryTimeout Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Timeout - closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Timeout.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.Http2Route.Timeout.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute Action,Match closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Action WeightedTargets closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Action.WeightedTargets VirtualNode,Weight closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.Headers Name closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.Headers.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.Headers.Match.Range End,Start closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.Path - closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.QueryParameters Name closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Match.QueryParameters.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.RetryPolicy MaxRetries,PerRetryTimeout closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.RetryPolicy.PerRetryTimeout Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Timeout - closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Timeout.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.HttpRoute.Timeout.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute Action closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute.Action WeightedTargets closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute.Action.WeightedTargets VirtualNode,Weight closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute.Match - closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute.Timeout - closed
-not-validated-unsent AWS::AppMesh::Route Spec.TcpRoute.Timeout.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS Validation closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Certificate - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Certificate.File CertificateChain,PrivateKey closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Certificate.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation Trust closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.SubjectAlternativeNames Match closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.SubjectAlternativeNames.Match - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.ACM CertificateAuthorityArns closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.File CertificateChain closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners PortMapping closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.ConnectionPool - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.ConnectionPool.GRPC MaxRequests closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.ConnectionPool.HTTP MaxConnections closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.ConnectionPool.HTTP2 MaxRequests closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.HealthCheck HealthyThreshold,IntervalMillis,Protocol,TimeoutMillis,UnhealthyThreshold closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.PortMapping Port,Protocol closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS Certificate,Mode closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Certificate - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Certificate.ACM CertificateArn closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Certificate.File CertificateChain,PrivateKey closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Certificate.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation Trust closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation.SubjectAlternativeNames Match closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation.SubjectAlternativeNames.Match - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation.Trust - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation.Trust.File CertificateChain closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Listeners.TLS.Validation.Trust.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Logging - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Logging.AccessLog - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Logging.AccessLog.File Path closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Logging.AccessLog.File.Format - closed
-not-validated-unsent AWS::AppMesh::VirtualGateway Spec.Logging.AccessLog.File.Format.Json Key,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS Validation closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Certificate - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Certificate.File CertificateChain,PrivateKey closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Certificate.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation Trust closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.SubjectAlternativeNames Match closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.SubjectAlternativeNames.Match - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.ACM CertificateAuthorityArns closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.File CertificateChain closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.BackendDefaults.ClientPolicy.TLS.Validation.Trust.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService VirtualServiceName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS Validation closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Certificate - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Certificate.File CertificateChain,PrivateKey closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Certificate.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation Trust closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.SubjectAlternativeNames Match closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.SubjectAlternativeNames.Match - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.Trust - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.Trust.ACM CertificateAuthorityArns closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.Trust.File CertificateChain closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Backends.VirtualService.ClientPolicy.TLS.Validation.Trust.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners PortMapping closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.ConnectionPool - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.ConnectionPool.GRPC MaxRequests closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.ConnectionPool.HTTP MaxConnections closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.ConnectionPool.HTTP2 MaxRequests closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.ConnectionPool.TCP MaxConnections closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.HealthCheck HealthyThreshold,IntervalMillis,Protocol,TimeoutMillis,UnhealthyThreshold closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.OutlierDetection BaseEjectionDuration,Interval,MaxEjectionPercent,MaxServerErrors closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.OutlierDetection.BaseEjectionDuration Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.OutlierDetection.Interval Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.PortMapping Port,Protocol closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS Certificate,Mode closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Certificate - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Certificate.ACM CertificateArn closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Certificate.File CertificateChain,PrivateKey closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Certificate.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation Trust closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation.SubjectAlternativeNames Match closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation.SubjectAlternativeNames.Match - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation.Trust - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation.Trust.File CertificateChain closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.TLS.Validation.Trust.SDS SecretName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.GRPC - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.GRPC.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.GRPC.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP2 - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP2.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.HTTP2.PerRequest Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.TCP - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Listeners.Timeout.TCP.Idle Unit,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Logging - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Logging.AccessLog - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Logging.AccessLog.File Path closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Logging.AccessLog.File.Format - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.Logging.AccessLog.File.Format.Json Key,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.ServiceDiscovery - closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.ServiceDiscovery.AWSCloudMap NamespaceName,ServiceName closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.ServiceDiscovery.AWSCloudMap.Attributes Key,Value closed
-not-validated-unsent AWS::AppMesh::VirtualNode Spec.ServiceDiscovery.DNS Hostname closed
-not-validated-unsent AWS::AppMesh::VirtualRouter Spec.Listeners PortMapping closed
-not-validated-unsent AWS::AppMesh::VirtualRouter Spec.Listeners.PortMapping Port,Protocol closed
-not-validated-unsent AWS::AppMesh::VirtualService Spec.Provider - closed
-not-validated-unsent AWS::AppMesh::VirtualService Spec.Provider.VirtualNode VirtualNodeName closed
-not-validated-unsent AWS::AppMesh::VirtualService Spec.Provider.VirtualRouter VirtualRouterName closed
 not-validated-unsent AWS::BCM::Dashboard Widgets.Configs DisplayConfig,QueryParameters closed
 not-validated-unsent AWS::BCM::Dashboard Widgets.Configs.DisplayConfig - closed
 not-validated-unsent AWS::BCM::Dashboard Widgets.Configs.QueryParameters - closed
@@ -1341,58 +1094,6 @@ not-validated-unsent AWS::Bedrock::FlowVersion Definition.Nodes.Configuration.St
 not-validated-unsent AWS::Bedrock::FlowVersion Definition.Nodes.Configuration.Storage.ServiceConfiguration.S3 - closed
 not-validated-unsent AWS::Bedrock::FlowVersion Definition.Nodes.Inputs Expression,Name,Type closed
 not-validated-unsent AWS::Bedrock::FlowVersion Definition.Nodes.Outputs Name,Type closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget AuthorizationData.Oauth2 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations.SecretsManager - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.ApiKeyCredentialProvider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.IamCredentialProvider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.OauthCredentialProvider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget CredentialProviderConfigurations.CredentialProvider.SvidCredentialProvider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint.ManagedVpcResource - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint.SelfManagedLatticeResource - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime.Schema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime.Schema.Source - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.AgentcoreRuntime.Schema.Source.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Connector - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Connector.Source - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.Schema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.Schema.Source - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.Schema.Source.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Http.Passthrough.StickinessConfiguration - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Connector - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Connector.Source - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.ModelMapping - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.ModelMapping.ProviderPrefix - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.Operations - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Inference.Provider.Operations.Models - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration.ToolFilters - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.ApiGateway.ApiGatewayToolConfiguration.ToolOverrides - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Configurations - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Configurations.ParameterOverrides - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Connector.Source - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload.InputSchema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.InlinePayload.OutputSchema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.Lambda.ToolSchema.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.McpServer - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.McpServer.McpToolSchema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.McpServer.McpToolSchema.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.OpenApiSchema - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.OpenApiSchema.S3 - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.SmithyModel - closed
-not-validated-unsent AWS::BedrockAgentCore::GatewayTarget TargetConfiguration.Mcp.SmithyModel.S3 - closed
 not-validated-unsent AWS::Budgets::Budget Budget.AutoAdjustData AutoAdjustType closed
 not-validated-unsent AWS::Budgets::Budget Budget.AutoAdjustData.HistoricalOptions BudgetAdjustmentPeriod closed
 not-validated-unsent AWS::Budgets::Budget Budget.BudgetLimit Amount,Unit closed
@@ -1404,14 +1105,6 @@ not-validated-unsent AWS::Budgets::Budget Budget.FilterExpression.Tags - closed
 not-validated-unsent AWS::Budgets::Budget Budget.TimePeriod - closed
 not-validated-unsent AWS::Budgets::Budget NotificationsWithSubscribers.Notification ComparisonOperator,NotificationType,Threshold closed
 not-validated-unsent AWS::Budgets::Budget NotificationsWithSubscribers.Subscribers Address,SubscriptionType closed
-not-validated-unsent AWS::CloudFront::CachePolicy CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin CookiesConfig,EnableAcceptEncodingGzip,HeadersConfig,QueryStringsConfig closed
-not-validated-unsent AWS::CloudFront::CachePolicy CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.CookiesConfig CookieBehavior closed
-not-validated-unsent AWS::CloudFront::CachePolicy CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig HeaderBehavior closed
-not-validated-unsent AWS::CloudFront::CachePolicy CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.QueryStringsConfig QueryStringBehavior closed
-not-validated-unsent AWS::CloudFront::OriginRequestPolicy OriginRequestPolicyConfig.CookiesConfig CookieBehavior closed
-not-validated-unsent AWS::CloudFront::OriginRequestPolicy OriginRequestPolicyConfig.HeadersConfig HeaderBehavior closed
-not-validated-unsent AWS::CloudFront::OriginRequestPolicy OriginRequestPolicyConfig.QueryStringsConfig QueryStringBehavior closed
-not-validated-unsent AWS::CloudFront::RealtimeLogConfig EndPoints.KinesisStreamConfig RoleArn,StreamArn closed
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.Logging Bucket,Enabled,Prefix closed
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.S3Origin DomainName,OriginAccessIdentity closed
 not-validated-unsent AWS::CloudFront::StreamingDistribution StreamingDistributionConfig.TrustedSigners Enabled closed
@@ -1421,7 +1114,6 @@ not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.
 not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric MetricName,Namespace closed
 not-validated-unsent AWS::CloudWatch::AnomalyDetector MetricMathAnomalyDetector.MetricDataQueries.MetricStat.Metric.Dimensions Name,Value closed
 not-validated-unsent AWS::CloudWatch::AnomalyDetector SingleMetricAnomalyDetector.Dimensions Name,Value closed
-not-validated-unsent AWS::CloudWatch::CompositeAlarm ActionConfiguration.AlarmTagsPropagation Enabled closed
 not-validated-unsent AWS::CloudWatch::MetricStream StatisticsConfigurations.IncludeMetrics MetricName,Namespace closed
 not-validated-unsent AWS::CodeStar::GitHubRepository Code.S3 Bucket,Key closed
 not-validated-unsent AWS::Connect::EvaluationForm Items.Section RefId,Title closed
@@ -1499,93 +1191,7 @@ not-validated-unsent AWS::EC2::EC2Fleet ReservedCapacityOptions.ReservedCapacity
 not-validated-unsent AWS::EC2::EC2Fleet SpotOptions.MaintenanceStrategies - closed
 not-validated-unsent AWS::EC2::EC2Fleet SpotOptions.MaintenanceStrategies.CapacityRebalance - closed
 not-validated-unsent AWS::EC2::EC2Fleet TagSpecifications.Tags Key,Value closed
-not-validated-unsent AWS::ECS::CapacityProvider AutoScalingGroupProvider.ManagedScaling - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.AutoRepairConfiguration - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InfrastructureOptimization - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate Ec2InstanceProfileArn,NetworkConfiguration closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.CapacityReservations - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements MemoryMiB,VCpuCount closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.AcceleratorCount - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.AcceleratorTotalMemoryMiB - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.BaselineEbsBandwidthMbps - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.MemoryGiBPerVCpu - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.MemoryMiB Min closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.NetworkBandwidthGbps - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.NetworkInterfaceCount - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.TotalLocalStorageGB - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.InstanceRequirements.VCpuCount Min closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.LocalStorageConfiguration - closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.NetworkConfiguration SecurityGroups,Subnets closed
-not-validated-unsent AWS::ECS::CapacityProvider ManagedInstancesProvider.InstanceLaunchTemplate.StorageConfiguration StorageSizeGiB closed
-not-validated-unsent AWS::ECS::Cluster Configuration.ExecuteCommandConfiguration - closed
-not-validated-unsent AWS::ECS::Cluster Configuration.ExecuteCommandConfiguration.LogConfiguration - closed
-not-validated-unsent AWS::ECS::Cluster Configuration.ManagedStorageConfiguration - closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.Alarms AlarmNames,Enable,Rollback closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.CanaryConfiguration - closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.DeploymentCircuitBreaker Enable,Rollback closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.DeploymentCircuitBreaker.ThresholdConfiguration Type,Value closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.EarlySuccessCriteria - closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.LifecycleHooks LifecycleStages closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.LifecycleHooks.TimeoutConfiguration - closed
-not-validated-unsent AWS::ECS::Service DeploymentConfiguration.LinearConfiguration - closed
-not-validated-unsent AWS::ECS::Service GatewayConnectors.DeregistrationDelay - closed
-not-validated-unsent AWS::ECS::Service GatewayConnectors.Filters - closed
-not-validated-unsent AWS::ECS::Service GatewayConnectors.HealthCheck - closed
-not-validated-unsent AWS::ECS::Service GatewayConnectors.HealthCheck.Matcher - closed
-not-validated-unsent AWS::ECS::Service LoadBalancers.AdvancedConfiguration AlternateTargetGroupArn closed
-not-validated-unsent AWS::ECS::Service Monitoring.MetricConfigurations MetricNames,ResolutionSeconds closed
-not-validated-unsent AWS::ECS::Service NetworkConfiguration.AwsvpcConfiguration - closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.AccessLogConfiguration Format closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.ContainerConfigurations - closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.LogConfiguration - closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.LogConfiguration.SecretOptions Name,ValueFrom closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services PortName closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.ClientAliases Port closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules Header closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules.Header Name closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.ClientAliases.TestTrafficRules.Header.Value Exact closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.Timeout - closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.Tls IssuerCertificateAuthority closed
-not-validated-unsent AWS::ECS::Service ServiceConnectConfiguration.Services.Tls.IssuerCertificateAuthority - closed
-not-validated-unsent AWS::ECS::Service VolumeConfigurations.ManagedEBSVolume RoleArn closed
-not-validated-unsent AWS::ECS::Service VolumeConfigurations.ManagedEBSVolume.TagSpecifications ResourceType closed
-not-validated-unsent AWS::ECS::Service VolumeConfigurations.ManagedEBSVolume.TagSpecifications.Tags - closed
-not-validated-unsent AWS::ECS::Service VpcLatticeConfigurations.AdvancedConfiguration - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.DependsOn - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.Environment - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.EnvironmentFiles - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.ExtraHosts - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.FirelensConfiguration - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.HealthCheck - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LinuxParameters - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LinuxParameters.Capabilities - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LinuxParameters.Devices - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LinuxParameters.Tmpfs Size closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LogConfiguration LogDriver closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.LogConfiguration.SecretOptions Name,ValueFrom closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.MountPoints - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.PortMappings - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.RepositoryCredentials - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.ResourceRequirements Type closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.ResourceRequirements.SharingStrategy NvidiaMps closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.ResourceRequirements.SharingStrategy.NvidiaMps Memory closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.RestartPolicy - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.Secrets Name,ValueFrom closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.SystemControls - closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.Ulimits HardLimit,Name,SoftLimit closed
-not-validated-unsent AWS::ECS::TaskDefinition ContainerDefinitions.VolumesFrom - closed
-not-validated-unsent AWS::ECS::TaskDefinition ProxyConfiguration.ProxyConfigurationProperties - closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.DockerVolumeConfiguration - closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.EFSVolumeConfiguration FilesystemId closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.EFSVolumeConfiguration.AuthorizationConfig - closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.FSxWindowsFileServerVolumeConfiguration FileSystemId,RootDirectory closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.FSxWindowsFileServerVolumeConfiguration.AuthorizationConfig CredentialsParameter,Domain closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.Host - closed
-not-validated-unsent AWS::ECS::TaskDefinition Volumes.S3FilesVolumeConfiguration FileSystemArn closed
 not-validated-unsent AWS::ECS::TaskSet NetworkConfiguration.AwsVpcConfiguration Subnets closed
-not-validated-unsent AWS::EFS::AccessPoint RootDirectory.CreationInfo OwnerGid,OwnerUid,Permissions closed
-not-validated-unsent AWS::EFS::FileSystem ReplicationConfiguration.Destinations - closed
-not-validated-unsent AWS::EKS::FargateProfile Selectors.Labels Key,Value closed
 not-validated-unsent AWS::EMR::Cluster BootstrapActions.ScriptBootstrapAction Path closed
 not-validated-unsent AWS::EMR::Cluster Instances.CoreInstanceFleet - closed
 not-validated-unsent AWS::EMR::Cluster Instances.CoreInstanceFleet.InstanceTypeConfigs InstanceType closed
@@ -1712,15 +1318,6 @@ not-validated-unsent AWS::EMRServerless::Application MonitoringConfiguration.Clo
 not-validated-unsent AWS::EMRServerless::Application MonitoringConfiguration.ManagedPersistenceMonitoringConfiguration - closed
 not-validated-unsent AWS::EMRServerless::Application MonitoringConfiguration.PrometheusMonitoringConfiguration - closed
 not-validated-unsent AWS::EMRServerless::Application MonitoringConfiguration.S3MonitoringConfiguration - closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.AuthenticateCognitoConfig UserPoolArn,UserPoolClientId,UserPoolDomain closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.AuthenticateOidcConfig AuthorizationEndpoint,ClientId,Issuer,TokenEndpoint,UserInfoEndpoint closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.FixedResponseConfig StatusCode closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.ForwardConfig - closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.ForwardConfig.TargetGroupStickinessConfig - closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.ForwardConfig.TargetGroups - closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.JwtValidationConfig Issuer,JwksEndpoint closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.JwtValidationConfig.AdditionalClaims Format,Name,Values closed
-not-validated-unsent AWS::ElasticLoadBalancingV2::Listener DefaultActions.RedirectConfig StatusCode closed
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption - closed
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.NetworkAclCommonPolicy NetworkAclEntrySet closed
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.NetworkAclCommonPolicy.NetworkAclEntrySet ForceRemediateForFirstEntries,ForceRemediateForLastEntries closed
@@ -1732,20 +1329,6 @@ not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.Net
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.NetworkAclCommonPolicy.NetworkAclEntrySet.LastEntries.PortRange From,To closed
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.NetworkFirewallPolicy FirewallDeploymentModel closed
 not-validated-unsent AWS::FMS::Policy SecurityServicePolicyData.PolicyOption.ThirdPartyFirewallPolicy FirewallDeploymentModel closed
-not-validated-unsent AWS::FSx::FileSystem LustreConfiguration.DataReadCacheConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem LustreConfiguration.LogConfiguration Level closed
-not-validated-unsent AWS::FSx::FileSystem LustreConfiguration.MetadataConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem OntapConfiguration.DiskIopsConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.DiskIopsConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.ReadCacheConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.RootVolumeConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.RootVolumeConfiguration.NfsExports - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.RootVolumeConfiguration.NfsExports.ClientConfigurations - closed
-not-validated-unsent AWS::FSx::FileSystem OpenZFSConfiguration.RootVolumeConfiguration.UserAndGroupQuotas - closed
-not-validated-unsent AWS::FSx::FileSystem WindowsConfiguration.AuditLogConfiguration FileAccessAuditLogLevel,FileShareAccessAuditLogLevel closed
-not-validated-unsent AWS::FSx::FileSystem WindowsConfiguration.DiskIopsConfiguration - closed
-not-validated-unsent AWS::FSx::FileSystem WindowsConfiguration.FsrmConfiguration FsrmServiceEnabled closed
-not-validated-unsent AWS::FSx::FileSystem WindowsConfiguration.SelfManagedActiveDirectoryConfiguration - closed
 not-validated-unsent AWS::GameLift::GameServerGroup AutoScalingPolicy.TargetTrackingConfiguration TargetValue closed
 not-validated-unsent AWS::Greengrass::ConnectorDefinition InitialVersion.Connectors ConnectorArn,Id closed
 not-validated-unsent AWS::Greengrass::CoreDefinition InitialVersion.Cores CertificateArn,Id,ThingArn closed
@@ -1975,173 +1558,11 @@ not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource Ref
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.ReferenceSchema.RecordFormat.MappingParameters.CSVMappingParameters RecordColumnDelimiter,RecordRowDelimiter closed
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.ReferenceSchema.RecordFormat.MappingParameters.JSONMappingParameters RecordRowPath closed
 not-validated-unsent AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource ReferenceDataSource.S3ReferenceDataSource BucketARN,FileKey closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration.VpcConfiguration RoleARN,SecurityGroupIds,SubnetIds closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.DocumentIdOptions DefaultDocumentIdFormat closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream AmazonopensearchserviceDestinationConfiguration.VpcConfiguration RoleARN,SecurityGroupIds,SubnetIds closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.Columns - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration SecretsManagerConfiguration closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.DatabaseSourceAuthenticationConfiguration.SecretsManagerConfiguration Enabled closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.DatabaseSourceVPCConfiguration VpcEndpointServiceName closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.Databases - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream DatabaseSourceConfiguration.Tables - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.DocumentIdOptions DefaultDocumentIdFormat closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.VpcConfiguration RoleARN,SecurityGroupIds,SubnetIds closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.HiveJsonSerDe - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.InputFormatConfiguration.Deserializer.OpenXJsonSerDe - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.OrcSerDe - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.OutputFormatConfiguration.Serializer.ParquetSerDe - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DataFormatConversionConfiguration.SchemaConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.DynamicPartitioningConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.S3BackupConfiguration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.S3BackupConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.EndpointConfiguration Url closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.RequestConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.RequestConfiguration.CommonAttributes AttributeName,AttributeValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.SecretsManagerConfiguration Enabled closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.CatalogConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.DestinationTableConfigurationList DestinationDatabaseName,DestinationTableName closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.DestinationTableConfigurationList.PartitionSpec - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.DestinationTableConfigurationList.PartitionSpec.Identity SourceName closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.SchemaEvolutionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream IcebergDestinationConfiguration.TableCreationConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream MSKSourceConfiguration AuthenticationConfiguration,MSKClusterARN,TopicName closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream MSKSourceConfiguration.AuthenticationConfiguration Connectivity,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration ClusterJDBCURL,CopyCommand,RoleARN,S3Configuration closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.CopyCommand DataTableName closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.SecretsManagerConfiguration Enabled closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream S3DestinationConfiguration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream S3DestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream S3DestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream S3DestinationConfiguration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream S3DestinationConfiguration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration AccountUrl,Database,RoleARN,S3Configuration,Schema,Table closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SecretsManagerConfiguration Enabled closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeRoleConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration PrivateLinkVpceId closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration HECEndpoint,HECEndpointType,S3Configuration closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.ProcessingConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.ProcessingConfiguration.Processors Type closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.ProcessingConfiguration.Processors.Parameters ParameterName,ParameterValue closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.RetryOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration BucketARN,RoleARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.BufferingHints - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.CloudWatchLoggingOptions - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration - closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig AWSKMSKeyARN closed
-not-validated-unsent AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.SecretsManagerConfiguration Enabled closed
 not-validated-unsent AWS::LakeFormation::Permissions Resource.DataLocationResource - closed
 not-validated-unsent AWS::LakeFormation::Permissions Resource.DatabaseResource - closed
 not-validated-unsent AWS::LakeFormation::Permissions Resource.TableResource - closed
 not-validated-unsent AWS::LakeFormation::Permissions Resource.TableWithColumnsResource - closed
 not-validated-unsent AWS::LakeFormation::Permissions Resource.TableWithColumnsResource.ColumnWildcard - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping AmazonManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping DestinationConfig.OnFailure - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping FilterCriteria.Filters - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping SelfManagedEventSource.Endpoints - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.AccessConfigs - closed
-not-validated-unsent AWS::Lambda::EventSourceMapping SelfManagedKafkaEventSourceConfig.SchemaRegistryConfig.SchemaValidationConfigs - closed
 not-validated-unsent AWS::Lex::Bot BotLocales.AudioFillerSettings Enabled closed
 not-validated-unsent AWS::Lex::Bot BotLocales.CustomVocabulary CustomVocabularyItems closed
 not-validated-unsent AWS::Lex::Bot BotLocales.CustomVocabulary.CustomVocabularyItems Phrase closed
@@ -3939,19 +3360,11 @@ not-validated-unsent AWS::QBusiness::DataAccessor AuthenticationDetail.Authentic
 not-validated-unsent AWS::ResourceGroups::Group Configuration.Parameters - closed
 not-validated-unsent AWS::ResourceGroups::Group ResourceQuery.Query - closed
 not-validated-unsent AWS::ResourceGroups::Group ResourceQuery.Query.TagFilters - closed
-not-validated-unsent AWS::Route53::HealthCheck HealthCheckConfig.AlarmIdentifier Name,Region closed
-not-validated-unsent AWS::Route53::HostedZone HostedZoneFeatures.ChangeGuardrails Name,Status closed
-not-validated-unsent AWS::Route53::HostedZone HostedZoneFeatures.ChangeHistory - closed
 not-validated-unsent AWS::Route53::RecordSetGroup RecordSets.AliasTarget DNSName,HostedZoneId closed
 not-validated-unsent AWS::Route53::RecordSetGroup RecordSets.CidrRoutingConfig CollectionId,LocationName closed
 not-validated-unsent AWS::Route53::RecordSetGroup RecordSets.GeoLocation - closed
 not-validated-unsent AWS::Route53::RecordSetGroup RecordSets.GeoProximityLocation - closed
 not-validated-unsent AWS::Route53::RecordSetGroup RecordSets.GeoProximityLocation.Coordinates Latitude,Longitude closed
-not-validated-unsent AWS::SES::ConfigurationSet SuppressionOptions.ValidationOptions ConditionThreshold closed
-not-validated-unsent AWS::SES::ConfigurationSet SuppressionOptions.ValidationOptions.ConditionThreshold ConditionThresholdEnabled closed
-not-validated-unsent AWS::SES::ConfigurationSet SuppressionOptions.ValidationOptions.ConditionThreshold.OverallConfidenceThreshold ConfidenceVerdictThreshold closed
-not-validated-unsent AWS::SES::ConfigurationSet VdmOptions.DashboardOptions EngagementMetrics closed
-not-validated-unsent AWS::SES::ConfigurationSet VdmOptions.GuardianOptions OptimizedSharedDelivery closed
 not-validated-unsent AWS::SSM::Association OutputLocation.S3Location - closed
 not-validated-unsent AWS::SSO::PermissionSet PermissionsBoundary.CustomerManagedPolicyReference Name closed
 not-validated-unsent AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition MonitoringAppSpecification,MonitoringInputs,MonitoringOutputConfig,MonitoringResources,RoleArn closed
@@ -3971,16 +3384,6 @@ not-validated-unsent AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig
 not-validated-unsent AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition.NetworkConfig.VpcConfig SecurityGroupIds,Subnets closed
 not-validated-unsent AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.MonitoringJobDefinition.StoppingCondition MaxRuntimeInSeconds closed
 not-validated-unsent AWS::SageMaker::MonitoringSchedule MonitoringScheduleConfig.ScheduleConfig ScheduleExpression closed
-not-validated-unsent AWS::StepFunctions::StateMachine LoggingConfiguration.Destinations - closed
-not-validated-unsent AWS::StepFunctions::StateMachine LoggingConfiguration.Destinations.CloudWatchLogsLogGroup - closed
-not-validated-unsent AWS::Synthetics::Canary ArtifactConfig.S3Encryption - closed
-not-validated-unsent AWS::Synthetics::Canary Code.Dependencies Reference closed
-not-validated-unsent AWS::Synthetics::Canary Replicas.ReplicationStatus - closed
-not-validated-unsent AWS::Synthetics::Canary Replicas.Tags Key,Value closed
-not-validated-unsent AWS::Synthetics::Canary Replicas.VpcConfig SecurityGroupIds,SubnetIds closed
-not-validated-unsent AWS::Synthetics::Canary Schedule.RetryConfig MaxRetries closed
-not-validated-unsent AWS::Synthetics::Canary VisualReference.BaseScreenshots ScreenshotName open
-not-validated-unsent AWS::Synthetics::Canary VisualReferences.BaseScreenshots ScreenshotName open
 not-validated-unsent AWS::Timestream::Table MagneticStoreWriteProperties.MagneticStoreRejectedDataLocation - closed
 not-validated-unsent AWS::Timestream::Table MagneticStoreWriteProperties.MagneticStoreRejectedDataLocation.S3Configuration BucketName,EncryptionOption closed
 not-validated-unsent AWS::Timestream::Table Schema.CompositePartitionKey Type closed
@@ -4448,39 +3851,16 @@ property-shape-unprobed AWS::AmplifyGen3::NetworkConnector 3 39819a2dee7b
 property-shape-unprobed AWS::AmplifyUIBuilder::Component 14 36b563035703
 property-shape-unprobed AWS::AmplifyUIBuilder::Form 14 b0f401d4787b
 property-shape-unprobed AWS::AmplifyUIBuilder::Theme 8 3e7653b17007
-property-shape-unprobed AWS::ApiGateway::ApiKey 3 ef85d257411e
-property-shape-unprobed AWS::ApiGateway::Authorizer 8 5cdcd413c46d
 property-shape-unprobed AWS::ApiGateway::ClientCertificate 1 b4b29323506a
 property-shape-unprobed AWS::ApiGateway::Deployment 10 573c9ce82219
-property-shape-unprobed AWS::ApiGateway::DomainName 4 346ce410b958
 property-shape-unprobed AWS::ApiGateway::DomainNameAccessAssociation 1 b4b29323506a
 property-shape-unprobed AWS::ApiGateway::DomainNameV2 3 39e5f4695caa
-property-shape-unprobed AWS::ApiGateway::GatewayResponse 1 6003e8276306
-property-shape-unprobed AWS::ApiGateway::Method 14 daa868d3edc9
-property-shape-unprobed AWS::ApiGateway::RestApi 6 37d525f48d8a
-property-shape-unprobed AWS::ApiGateway::Stage 7 77fa3504af96
-property-shape-unprobed AWS::ApiGateway::UsagePlan 6 24a03ef83e27
-property-shape-unprobed AWS::ApiGateway::VpcLink 2 e0ca609ad3f6
-property-shape-unprobed AWS::ApiGatewayV2::Api 7 27adb3e30e92
 property-shape-unprobed AWS::ApiGatewayV2::ApiGatewayManagedOverrides 7 6bba330141d0
-property-shape-unprobed AWS::ApiGatewayV2::Authorizer 2 ee2bfc7c5e84
-property-shape-unprobed AWS::ApiGatewayV2::DomainName 3 ab68788d346a
-property-shape-unprobed AWS::ApiGatewayV2::Integration 3 9ae9a0695cea
 property-shape-unprobed AWS::ApiGatewayV2::IntegrationResponse 1 6003e8276306
 property-shape-unprobed AWS::ApiGatewayV2::PortalProduct 1 b4b29323506a
-property-shape-unprobed AWS::ApiGatewayV2::Route 3 3cb2a02347b2
 property-shape-unprobed AWS::ApiGatewayV2::RoutingRule 9 f7435b10e076
-property-shape-unprobed AWS::ApiGatewayV2::Stage 4 91b6a0cbe638
-property-shape-unprobed AWS::ApiGatewayV2::VpcLink 2 7c6bbd473fd3
-property-shape-unprobed AWS::AppConfig::Application 1 b4b29323506a
-property-shape-unprobed AWS::AppConfig::ConfigurationProfile 3 276ca4561711
-property-shape-unprobed AWS::AppConfig::Deployment 3 ae552239d8c8
-property-shape-unprobed AWS::AppConfig::DeploymentStrategy 1 b4b29323506a
-property-shape-unprobed AWS::AppConfig::Environment 3 7b2126fd8b5e
 property-shape-unprobed AWS::AppConfig::ExperimentDefinition 6 f456d2d05243
 property-shape-unprobed AWS::AppConfig::ExperimentRun 3 a01f69d25697
-property-shape-unprobed AWS::AppConfig::Extension 3 5678fd024805
-property-shape-unprobed AWS::AppConfig::ExtensionAssociation 2 706b7fbcabfa
 property-shape-unprobed AWS::AppFabric::AppAuthorization 5 add7032b7f44
 property-shape-unprobed AWS::AppFabric::AppBundle 1 b4b29323506a
 property-shape-unprobed AWS::AppFabric::Ingestion 1 b4b29323506a
@@ -4504,16 +3884,7 @@ property-shape-unprobed AWS::AppStream::Entitlement 1 39e1c4503363
 property-shape-unprobed AWS::AppStream::Fleet 10 4827db7e6125
 property-shape-unprobed AWS::AppStream::ImageBuilder 13 1f7b2dc69155
 property-shape-unprobed AWS::AppStream::Stack 19 111b6f76504a
-property-shape-unprobed AWS::AppSync::Api 15 cbdf379ac0ab
-property-shape-unprobed AWS::AppSync::ChannelNamespace 12 7fe6cd0491a4
-property-shape-unprobed AWS::AppSync::DataSource 10 ff0855f7b29d
-property-shape-unprobed AWS::AppSync::DomainName 1 b4b29323506a
-property-shape-unprobed AWS::AppSync::FunctionConfiguration 2 321e9eef6f9f
-property-shape-unprobed AWS::AppSync::GraphQLApi 12 86b4d3772df7
-property-shape-unprobed AWS::AppSync::Resolver 6 c9098f7bb318
 property-shape-unprobed AWS::AppTest::TestCase 29 28ebd0b4266c
-property-shape-unprobed AWS::ApplicationAutoScaling::ScalableTarget 5 50d4892a2d3a
-property-shape-unprobed AWS::ApplicationAutoScaling::ScalingPolicy 40 418e03563d31
 property-shape-unprobed AWS::ApplicationInsights::Application 80 dc5236fdb3a1
 property-shape-unprobed AWS::ApplicationSignals::GroupingConfiguration 2 e89d664d72cd
 property-shape-unprobed AWS::ApplicationSignals::InstrumentationConfig 10 063ed669926b
@@ -4525,9 +3896,6 @@ property-shape-unprobed AWS::Athena::SystemTables 1 b4b29323506a
 property-shape-unprobed AWS::Athena::WorkGroup 39 6eeacc073c12
 property-shape-unprobed AWS::AuditManager::Assessment 12 975058eecaf1
 property-shape-unprobed AWS::AuditManager::AssessmentFramework 5 72ed598e1749
-property-shape-unprobed AWS::AutoScaling::AutoScalingGroup 61 86638a14fc74
-property-shape-unprobed AWS::AutoScaling::LaunchConfiguration 5 4f438347baa1
-property-shape-unprobed AWS::AutoScaling::ScalingPolicy 39 5b8e14dec2ea
 property-shape-unprobed AWS::AutoScalingPlans::ScalingPlan 15 3c9236a59368
 property-shape-unprobed AWS::B2BI::Capability 9 138e817f74c5
 property-shape-unprobed AWS::B2BI::Partnership 14 efadb705a842
@@ -4537,9 +3905,6 @@ property-shape-unprobed AWS::BCM::Dashboard 96 b14d9c635102
 property-shape-unprobed AWS::BCM::ScheduledReport 8 db0f13b62d29
 property-shape-unprobed AWS::BCMDataExports::Export 8 0c888d2ee901
 property-shape-unprobed AWS::Backup::BackupAccessPoint 3 abe65a1b74fd
-property-shape-unprobed AWS::Backup::BackupPlan 19 c9ce6a5c0fda
-property-shape-unprobed AWS::Backup::BackupSelection 13 4cbffdf48f38
-property-shape-unprobed AWS::Backup::BackupVault 3 0d33ef851e79
 property-shape-unprobed AWS::Backup::Framework 10 aa92224301b9
 property-shape-unprobed AWS::Backup::LegalHold 5 54b16f5fb6d5
 property-shape-unprobed AWS::Backup::LogicallyAirGappedBackupVault 2 0327df9a8f3b
@@ -4552,11 +3917,7 @@ property-shape-unprobed AWS::BackupExternal::ApplianceNode 1 b4b29323506a
 property-shape-unprobed AWS::BackupExternal::ResourceProvider 20 c97500810b06
 property-shape-unprobed AWS::BackupExternal::ResourceTarget 9 670d4ab24425
 property-shape-unprobed AWS::BackupGateway::Hypervisor 1 b4b29323506a
-property-shape-unprobed AWS::Batch::ComputeEnvironment 28 67a031653df8
-property-shape-unprobed AWS::Batch::JobDefinition 256 35c2837f3028
-property-shape-unprobed AWS::Batch::JobQueue 6 c8336ec8040e
 property-shape-unprobed AWS::Batch::QuotaShare 4 c3b573c9c730
-property-shape-unprobed AWS::Batch::SchedulingPolicy 4 9b4232abefdb
 property-shape-unprobed AWS::Batch::ServiceEnvironment 2 8e2690726cd8
 property-shape-unprobed AWS::BcmPricingCalculator::BillEstimate 2 706b7fbcabfa
 property-shape-unprobed AWS::BcmPricingCalculator::BillScenario 2 706b7fbcabfa
@@ -4581,30 +3942,17 @@ property-shape-unprobed AWS::Bedrock::Prompt 38 e2fd7a16ee2a
 property-shape-unprobed AWS::Bedrock::PromptVersion 37 6bbc3be51fa0
 property-shape-unprobed AWS::Bedrock::RetrievalInstruction 2 706b7fbcabfa
 property-shape-unprobed AWS::Bedrock::Session 2 706b7fbcabfa
-property-shape-unprobed AWS::BedrockAgentCore::ApiKeyCredentialProvider 3 31276861eaab
-property-shape-unprobed AWS::BedrockAgentCore::BrowserCustom 13 3adacbe37e96
 property-shape-unprobed AWS::BedrockAgentCore::CapacityProvider 25 5f69fcdc234f
-property-shape-unprobed AWS::BedrockAgentCore::CodeInterpreterCustom 7 a2fbbbf6a62a
 property-shape-unprobed AWS::BedrockAgentCore::ConfigurationBundle 6 0703fb09a9e7
 property-shape-unprobed AWS::BedrockAgentCore::ConsentPortal 5 82283a554ca7
 property-shape-unprobed AWS::BedrockAgentCore::Dataset 6 42d12511e168
-property-shape-unprobed AWS::BedrockAgentCore::Evaluator 32 d319a9e6db8a
-property-shape-unprobed AWS::BedrockAgentCore::Gateway 42 465daabf2876
 property-shape-unprobed AWS::BedrockAgentCore::GatewayRateLimit 9 081021be67a1
 property-shape-unprobed AWS::BedrockAgentCore::GatewayRule 46 9efbe114d5bd
-property-shape-unprobed AWS::BedrockAgentCore::GatewayTarget 85 16d023d0d63e
 property-shape-unprobed AWS::BedrockAgentCore::Harness 111 79ac9fed3160
 property-shape-unprobed AWS::BedrockAgentCore::HarnessEndpoint 1 b4b29323506a
-property-shape-unprobed AWS::BedrockAgentCore::Memory 131 146524d6190a
-property-shape-unprobed AWS::BedrockAgentCore::OAuth2CredentialProvider 80 6b201cbf2a13
-property-shape-unprobed AWS::BedrockAgentCore::OnlineEvaluationConfig 20 b92209745dba
 property-shape-unprobed AWS::BedrockAgentCore::PaymentConnector 6 e3d25ed2006e
 property-shape-unprobed AWS::BedrockAgentCore::PaymentCredentialProvider 27 0820fc4fa99e
 property-shape-unprobed AWS::BedrockAgentCore::PaymentManager 12 a94269cb18c2
-property-shape-unprobed AWS::BedrockAgentCore::Policy 3 6125de1c476c
-property-shape-unprobed AWS::BedrockAgentCore::PolicyEngine 3 25ba4db02e65
-property-shape-unprobed AWS::BedrockAgentCore::Runtime 66 e8bf028a8df8
-property-shape-unprobed AWS::BedrockAgentCore::WorkloadIdentity 2 706b7fbcabfa
 property-shape-unprobed AWS::BedrockMantle::Project 1 b4b29323506a
 property-shape-unprobed AWS::Billing::BillingView 8 475a4af1afab
 property-shape-unprobed AWS::BillingConductor::BillingGroup 4 998be00cc018
@@ -4631,10 +3979,8 @@ property-shape-unprobed AWS::Cassandra::Type 3 6ae6c527e503
 property-shape-unprobed AWS::CertificateManager::AcmeDomainValidation 4 323874771881
 property-shape-unprobed AWS::CertificateManager::AcmeEndpoint 6 5425703a811c
 property-shape-unprobed AWS::CertificateManager::AcmeExternalAccountBinding 2 706b7fbcabfa
-property-shape-unprobed AWS::CertificateManager::Certificate 4 1b01ffe5d941
 property-shape-unprobed AWS::Chatbot::CustomAction 7 78aa07b0c9d1
 property-shape-unprobed AWS::Chatbot::MicrosoftTeamsChannelConfiguration 4 d1c4feb12eaf
-property-shape-unprobed AWS::Chatbot::SlackChannelConfiguration 4 d1c4feb12eaf
 property-shape-unprobed AWS::Chime::AppInstance 1 b4b29323506a
 property-shape-unprobed AWS::Chime::AppInstanceBot 4 60cd7233af8b
 property-shape-unprobed AWS::Chime::AppInstanceUser 2 706b7fbcabfa
@@ -4666,35 +4012,20 @@ property-shape-unprobed AWS::CloudFormation::LambdaHook 14 09b2bcd3057e
 property-shape-unprobed AWS::CloudFormation::Stack 7 be681df38546
 property-shape-unprobed AWS::CloudFormation::StackSet 17 bee91450b5d5
 property-shape-unprobed AWS::CloudFront::AnycastIpList 10 8998ae107fd2
-property-shape-unprobed AWS::CloudFront::CachePolicy 7 ce64b5abd03d
 property-shape-unprobed AWS::CloudFront::ConnectionFunction 4 bac656ada119
 property-shape-unprobed AWS::CloudFront::ConnectionGroup 2 57cee24f9d4e
 property-shape-unprobed AWS::CloudFront::ContinuousDeploymentPolicy 8 ba234bbc34a8
-property-shape-unprobed AWS::CloudFront::Distribution 73 9ebb277c7d84
 property-shape-unprobed AWS::CloudFront::DistributionTenant 14 3777d95e39e3
 property-shape-unprobed AWS::CloudFront::FieldLevelEncryptionConfig 5 5b2b3a2ec634
 property-shape-unprobed AWS::CloudFront::FieldLevelEncryptionProfile 3 96cd1f30a30d
-property-shape-unprobed AWS::CloudFront::Function 5 084d86b8d234
-property-shape-unprobed AWS::CloudFront::KeyGroup 1 2de95be5b2b1
-property-shape-unprobed AWS::CloudFront::KeyValueStore 2 706b7fbcabfa
-property-shape-unprobed AWS::CloudFront::MonitoringSubscription 1 898df205bf70
-property-shape-unprobed AWS::CloudFront::OriginRequestPolicy 6 f44a5e276d49
-property-shape-unprobed AWS::CloudFront::RealtimeLogConfig 3 0619aebcde74
-property-shape-unprobed AWS::CloudFront::ResponseHeadersPolicy 23 499daa8ec7b6
 property-shape-unprobed AWS::CloudFront::TrustStore 3 23c67ca4d9aa
-property-shape-unprobed AWS::CloudFront::VpcOrigin 3 56c237cd9a21
 property-shape-unprobed AWS::CloudHSM::Cluster 4 89080747cc78
 property-shape-unprobed AWS::CloudTrail::Channel 3 d13f943be14e
 property-shape-unprobed AWS::CloudTrail::Dashboard 7 2f247d9b12ef
 property-shape-unprobed AWS::CloudTrail::EventDataStore 16 1818c102d7d5
-property-shape-unprobed AWS::CloudTrail::Trail 23 6817ead8410b
 property-shape-unprobed AWS::CloudWatch::AccessGrant 17 f05ddecb7e40
 property-shape-unprobed AWS::CloudWatch::AccessProfile 1 b4b29323506a
-property-shape-unprobed AWS::CloudWatch::Alarm 22 5ccd927af51b
-property-shape-unprobed AWS::CloudWatch::AlarmMuteRule 5 5ab501ce8b0e
 property-shape-unprobed AWS::CloudWatch::Alert 19 c461e29ac045
-property-shape-unprobed AWS::CloudWatch::CompositeAlarm 8 36b99c0a042c
-property-shape-unprobed AWS::CloudWatch::Dashboard 1 b4b29323506a
 property-shape-unprobed AWS::CloudWatch::Domain 5 44026e0fdd3e
 property-shape-unprobed AWS::CloudWatch::DomainAccessGrantForOrganization 4 a7fa4527a8d4
 property-shape-unprobed AWS::CloudWatch::DomainForOrganization 5 44026e0fdd3e
@@ -4712,32 +4043,14 @@ property-shape-unprobed AWS::CloudWatch::View 1 b4b29323506a
 property-shape-unprobed AWS::CodeArtifact::Domain 2 706b7fbcabfa
 property-shape-unprobed AWS::CodeArtifact::PackageGroup 9 5e2859cb4c29
 property-shape-unprobed AWS::CodeArtifact::Repository 4 e75c2216978b
-property-shape-unprobed AWS::CodeBuild::Fleet 12 243477e50a94
-property-shape-unprobed AWS::CodeBuild::Project 43 60a53c8be5e8
-property-shape-unprobed AWS::CodeBuild::ReportGroup 3 2d023f423cea
-property-shape-unprobed AWS::CodeCommit::Repository 7 81a289dfff71
 property-shape-unprobed AWS::CodeConnections::Connection 1 b4b29323506a
 property-shape-unprobed AWS::CodeConnections::Host 4 78f6b61fd9ee
-property-shape-unprobed AWS::CodeDeploy::Application 1 b4b29323506a
-property-shape-unprobed AWS::CodeDeploy::DeploymentConfig 5 981c40645559
-property-shape-unprobed AWS::CodeDeploy::DeploymentGroup 50 6fbb86895d01
-property-shape-unprobed AWS::CodeGuruProfiler::ProfilingGroup 5 2f2b5ac81641
 property-shape-unprobed AWS::CodeGuruReviewer::RepositoryAssociation 1 b4b29323506a
-property-shape-unprobed AWS::CodePipeline::CustomActionType 6 6a9a27669ac4
-property-shape-unprobed AWS::CodePipeline::Pipeline 82 cec0b1abadf9
-property-shape-unprobed AWS::CodePipeline::Webhook 4 5609291d4d9e
 property-shape-unprobed AWS::CodeStarConnections::Connection 1 b4b29323506a
 property-shape-unprobed AWS::CodeStarConnections::RepositoryLink 1 b4b29323506a
-property-shape-unprobed AWS::CodeStarNotifications::NotificationRule 3 a275c6ce3109
-property-shape-unprobed AWS::Cognito::IdentityPool 10 0e6184a2a416
 property-shape-unprobed AWS::Cognito::LogDeliveryConfiguration 4 9dd5705518bd
 property-shape-unprobed AWS::Cognito::ManagedLoginBranding 2 34835f0695da
-property-shape-unprobed AWS::Cognito::UserPool 43 f3779309b0e9
-property-shape-unprobed AWS::Cognito::UserPoolClient 10 e2710344bb06
-property-shape-unprobed AWS::Cognito::UserPoolDomain 2 060aeeb823c0
-property-shape-unprobed AWS::Cognito::UserPoolIdentityProvider 3 139af3664a90
 property-shape-unprobed AWS::Cognito::UserPoolRegionalConfigurationAttachment 8 480ac5f25f53
-property-shape-unprobed AWS::Cognito::UserPoolResourceServer 1 be236c0e4218
 property-shape-unprobed AWS::Cognito::UserPoolRiskConfigurationAttachment 14 53bd4e8a1545
 property-shape-unprobed AWS::Cognito::UserPoolUser 5 53d0e03953bc
 property-shape-unprobed AWS::Comprehend::DocumentClassifier 12 b5160da90b9e
@@ -4747,7 +4060,6 @@ property-shape-unprobed AWS::Comprehend::EntityRecognizerEndpoint 1 b4b29323506a
 property-shape-unprobed AWS::Comprehend::Flywheel 11 fb52abdbfc03
 property-shape-unprobed AWS::ComputeOptimizer::AutomationRule 33 eda419554659
 property-shape-unprobed AWS::Config::AggregationAuthorization 1 b4b29323506a
-property-shape-unprobed AWS::Config::ConfigRule 8 1b8af58d3992
 property-shape-unprobed AWS::Config::ConfigurationAggregator 7 a756f10eeee4
 property-shape-unprobed AWS::Config::ConfigurationRecorder 8 765d6cfca40c
 property-shape-unprobed AWS::Config::ConformancePack 6 036e1d7a237a
@@ -4884,28 +4196,18 @@ property-shape-unprobed AWS::DirectConnect::ResiliencyGroup 2 706b7fbcabfa
 property-shape-unprobed AWS::DirectConnect::TransitVirtualInterface 3 e02affc7a763
 property-shape-unprobed AWS::DirectoryService::MicrosoftAD 2 99e1552e0a99
 property-shape-unprobed AWS::DirectoryService::SimpleAD 4 c938f249d831
-property-shape-unprobed AWS::DocDB::DBClusterParameterGroup 2 706b7fbcabfa
-property-shape-unprobed AWS::DocDB::DBInstance 1 b4b29323506a
-property-shape-unprobed AWS::DocDB::DBSubnetGroup 2 706b7fbcabfa
 property-shape-unprobed AWS::DocDB::EventSubscription 1 b87e992dbdbb
 property-shape-unprobed AWS::DocDB::GlobalCluster 1 b4b29323506a
 property-shape-unprobed AWS::DocDBElastic::Cluster 3 63d1b0b0564b
 property-shape-unprobed AWS::DocDBElastic::ClusterSnapshot 3 63d1b0b0564b
-property-shape-unprobed AWS::DynamoDB::GlobalTable 67 38c2badb7394
-property-shape-unprobed AWS::DynamoDB::Table 47 9351c4d345de
 property-shape-unprobed AWS::EC2::ApplicationStatusCheck 6 745ca6feffb2
 property-shape-unprobed AWS::EC2::CapacityManagerDataExport 1 b4b29323506a
 property-shape-unprobed AWS::EC2::CapacityReservation 6 b279e5740fdf
 property-shape-unprobed AWS::EC2::CapacityReservationFleet 5 b8ee52d5243d
 property-shape-unprobed AWS::EC2::CarrierGateway 1 b4b29323506a
-property-shape-unprobed AWS::EC2::ClientVpnEndpoint 21 b13c8834a9d0
-property-shape-unprobed AWS::EC2::CustomerGateway 1 b4b29323506a
 property-shape-unprobed AWS::EC2::DHCPOptions 4 713199aa84ec
 property-shape-unprobed AWS::EC2::EC2Fleet 59 ffb5592a4f59
-property-shape-unprobed AWS::EC2::EIP 1 b4b29323506a
-property-shape-unprobed AWS::EC2::EgressOnlyInternetGateway 1 b4b29323506a
 property-shape-unprobed AWS::EC2::FcaPolicy 19 a2e87f57f672
-property-shape-unprobed AWS::EC2::FlowLog 5 6e71bdf378c1
 property-shape-unprobed AWS::EC2::FpgaImage 3 0a8368997143
 property-shape-unprobed AWS::EC2::Host 1 b4b29323506a
 property-shape-unprobed AWS::EC2::IPAM 5 908c89e778eb
@@ -4916,39 +4218,27 @@ property-shape-unprobed AWS::EC2::IPAMResourceDiscovery 5 07e060eaa2ff
 property-shape-unprobed AWS::EC2::IPAMResourceDiscoveryAssociation 1 b4b29323506a
 property-shape-unprobed AWS::EC2::IPAMScope 2 706b7fbcabfa
 property-shape-unprobed AWS::EC2::IPv4Pool 1 b4b29323506a
-property-shape-unprobed AWS::EC2::Instance 39 fffd971a5850
 property-shape-unprobed AWS::EC2::InstanceConnectEndpoint 6 df9f5bfa5d7f
 property-shape-unprobed AWS::EC2::InstanceEventWindow 3 1fe7436fc9a9
-property-shape-unprobed AWS::EC2::InternetGateway 1 b4b29323506a
 property-shape-unprobed AWS::EC2::IpamExternalResourceVerificationToken 1 b4b29323506a
 property-shape-unprobed AWS::EC2::IpamInternetRegistryAssociation 1 b4b29323506a
-property-shape-unprobed AWS::EC2::KeyPair 1 b4b29323506a
-property-shape-unprobed AWS::EC2::LaunchTemplate 66 bd8bcf09520b
 property-shape-unprobed AWS::EC2::LocalGatewayRouteTable 1 b4b29323506a
 property-shape-unprobed AWS::EC2::LocalGatewayRouteTableVPCAssociation 1 b4b29323506a
 property-shape-unprobed AWS::EC2::LocalGatewayRouteTableVirtualInterfaceGroupAssociation 1 b4b29323506a
 property-shape-unprobed AWS::EC2::LocalGatewayVirtualInterface 1 b4b29323506a
 property-shape-unprobed AWS::EC2::LocalGatewayVirtualInterfaceGroup 2 706b7fbcabfa
-property-shape-unprobed AWS::EC2::NatGateway 6 c9af1ff6c4bb
-property-shape-unprobed AWS::EC2::NetworkAcl 1 b4b29323506a
-property-shape-unprobed AWS::EC2::NetworkAclEntry 1 6d1e848d3774
 property-shape-unprobed AWS::EC2::NetworkInsightsAccessScope 63 b4f28cb5024d
 property-shape-unprobed AWS::EC2::NetworkInsightsAccessScopeAnalysis 1 b4b29323506a
 property-shape-unprobed AWS::EC2::NetworkInsightsAnalysis 234 f1c5be36af1c
 property-shape-unprobed AWS::EC2::NetworkInsightsPath 7 fdd675628df3
 property-shape-unprobed AWS::EC2::NetworkInterface 13 480e009bbf88
 property-shape-unprobed AWS::EC2::NetworkInterfaceAttachment 1 b35d9ba1c36c
-property-shape-unprobed AWS::EC2::PlacementGroup 1 b4b29323506a
-property-shape-unprobed AWS::EC2::PrefixList 3 72bd9405da56
 property-shape-unprobed AWS::EC2::RouteServer 1 b4b29323506a
 property-shape-unprobed AWS::EC2::RouteServerEndpoint 1 b4b29323506a
 property-shape-unprobed AWS::EC2::RouteServerPeer 2 706b7fbcabfa
-property-shape-unprobed AWS::EC2::RouteTable 1 b4b29323506a
 property-shape-unprobed AWS::EC2::SecondaryNetwork 3 ac4548b1554d
-property-shape-unprobed AWS::EC2::SecurityGroup 5 2b049ada23e8
 property-shape-unprobed AWS::EC2::Snapshot 1 b4b29323506a
 property-shape-unprobed AWS::EC2::SpotFleet 85 61b05e7aff5a
-property-shape-unprobed AWS::EC2::Subnet 4 c859ce149a01
 property-shape-unprobed AWS::EC2::SubnetCidrReservation 1 b4b29323506a
 property-shape-unprobed AWS::EC2::TrafficMirrorFilter 2 706b7fbcabfa
 property-shape-unprobed AWS::EC2::TrafficMirrorFilterRule 3 3200750fbda8
@@ -4966,49 +4256,28 @@ property-shape-unprobed AWS::EC2::TransitGatewayPeeringAttachment 3 1543fdc2fda3
 property-shape-unprobed AWS::EC2::TransitGatewayPolicyTable 1 b4b29323506a
 property-shape-unprobed AWS::EC2::TransitGatewayRouteTable 1 b4b29323506a
 property-shape-unprobed AWS::EC2::TransitGatewayVpcAttachment 5 69ad3fe0705c
-property-shape-unprobed AWS::EC2::VPC 13 294668c35190
 property-shape-unprobed AWS::EC2::VPCBlockPublicAccessExclusion 1 b4b29323506a
 property-shape-unprobed AWS::EC2::VPCEncryptionControl 12 9b65c647cbd3
-property-shape-unprobed AWS::EC2::VPCEndpoint 8 d42dae05664a
-property-shape-unprobed AWS::EC2::VPCEndpointService 6 1e86284b19b2
-property-shape-unprobed AWS::EC2::VPCEndpointServicePermissions 1 96d2b4b12607
 property-shape-unprobed AWS::EC2::VPCPeeringConnection 3 f987521f1f74
 property-shape-unprobed AWS::EC2::VPNConcentrator 1 b4b29323506a
-property-shape-unprobed AWS::EC2::VPNConnection 21 731108d02aff
-property-shape-unprobed AWS::EC2::VPNGateway 1 b4b29323506a
 property-shape-unprobed AWS::EC2::VerifiedAccessEndpoint 16 08b497a8ee7a
 property-shape-unprobed AWS::EC2::VerifiedAccessGroup 2 706b7fbcabfa
 property-shape-unprobed AWS::EC2::VerifiedAccessInstance 9 853e4d704204
 property-shape-unprobed AWS::EC2::VerifiedAccessTrustProvider 5 162153e78a65
-property-shape-unprobed AWS::EC2::Volume 4 77a4d73540f8
 property-shape-unprobed AWS::ECR::PublicPremiumRepository 6 d0ea7b137fb1
 property-shape-unprobed AWS::ECR::PublicRepository 4 d3a5f2b64641
 property-shape-unprobed AWS::ECR::RegistryScanningConfiguration 3 6ad437cb68ec
 property-shape-unprobed AWS::ECR::ReplicationConfiguration 7 673b35787624
-property-shape-unprobed AWS::ECR::Repository 6 4670698b9854
 property-shape-unprobed AWS::ECR::RepositoryCreationTemplate 5 ad22b7010401
 property-shape-unprobed AWS::ECR::SigningConfiguration 3 6ad437cb68ec
-property-shape-unprobed AWS::ECS::CapacityProvider 31 1d5473490151
-property-shape-unprobed AWS::ECS::Cluster 11 698a55525519
-property-shape-unprobed AWS::ECS::ClusterCapacityProviderAssociations 2 09b674a0f02b
 property-shape-unprobed AWS::ECS::Daemon 5 a0df9a19e64e
 property-shape-unprobed AWS::ECS::DaemonTaskDefinition 44 a70c32781ab9
 property-shape-unprobed AWS::ECS::ExpressGatewayService 39 413cdefa5e6e
 property-shape-unprobed AWS::ECS::Gateway 11 c1f1729d961c
-property-shape-unprobed AWS::ECS::Service 69 1d7b3eaed98d
-property-shape-unprobed AWS::ECS::TaskDefinition 78 2c432013fc9a
 property-shape-unprobed AWS::ECS::TaskSet 12 c8c593cf7bff
-property-shape-unprobed AWS::EFS::AccessPoint 5 a6e2c5b34901
-property-shape-unprobed AWS::EFS::FileSystem 9 7e0f9ca0b185
-property-shape-unprobed AWS::EKS::AccessEntry 6 3dfeb5b785c8
-property-shape-unprobed AWS::EKS::Addon 4 8fd96d83e5b4
 property-shape-unprobed AWS::EKS::Capability 12 b65962255f32
 property-shape-unprobed AWS::EKS::CertificateAuthority 1 7476b5f4edb9
-property-shape-unprobed AWS::EKS::Cluster 49 7ad50cb5d645
-property-shape-unprobed AWS::EKS::FargateProfile 6 e0034d85a9a1
 property-shape-unprobed AWS::EKS::IdentityProviderConfig 4 23996e353011
-property-shape-unprobed AWS::EKS::Nodegroup 14 bfdf5635237d
-property-shape-unprobed AWS::EKS::PodIdentityAssociation 2 4d83cb1feb04
 property-shape-unprobed AWS::EMR::Cluster 149 98f9fb317c1b
 property-shape-unprobed AWS::EMR::InstanceFleetConfig 17 2a229fd3ee6c
 property-shape-unprobed AWS::EMR::InstanceGroupConfig 17 723740a4870c
@@ -5035,15 +4304,7 @@ property-shape-unprobed AWS::ElasticBeanstalk::Application 3 e1033084ebed
 property-shape-unprobed AWS::ElasticBeanstalk::ApplicationVersion 4 3d04ebb82991
 property-shape-unprobed AWS::ElasticBeanstalk::ConfigurationTemplate 2 ac81a52eb019
 property-shape-unprobed AWS::ElasticBeanstalk::Environment 4 e1384e7cbf56
-property-shape-unprobed AWS::ElasticLoadBalancing::LoadBalancer 23 f9d7e4b7c731
 property-shape-unprobed AWS::ElasticLoadBalancingProxy::Proxy 11 591d4196c1b1
-property-shape-unprobed AWS::ElasticLoadBalancingV2::Listener 23 ef66ffebd8e2
-property-shape-unprobed AWS::ElasticLoadBalancingV2::ListenerRule 45 491a921c2d01
-property-shape-unprobed AWS::ElasticLoadBalancingV2::LoadBalancer 8 060ebaf8196f
-property-shape-unprobed AWS::ElasticLoadBalancingV2::TargetGroup 7 c0840e41a0ad
-property-shape-unprobed AWS::ElasticLoadBalancingV2::TrustStore 1 b4b29323506a
-property-shape-unprobed AWS::ElasticLoadBalancingV2::TrustStoreRevocation 3 53288fcd95dd
-property-shape-unprobed AWS::Elasticsearch::Domain 18 ef21599188f1
 property-shape-unprobed AWS::ElementalInference::Feed 12 5e940034c403
 property-shape-unprobed AWS::EntityResolution::IdMappingWorkflow 14 c13dfd7aed4e
 property-shape-unprobed AWS::EntityResolution::IdNamespace 13 3b340b0a07ea
@@ -5053,11 +4314,7 @@ property-shape-unprobed AWS::EntityResolution::SchemaMapping 3 9a245ba609e8
 property-shape-unprobed AWS::EventSchemas::Discoverer 1 b4b29323506a
 property-shape-unprobed AWS::EventSchemas::Registry 1 b4b29323506a
 property-shape-unprobed AWS::EventSchemas::Schema 1 b4b29323506a
-property-shape-unprobed AWS::Events::Connection 22 396ce436a33f
 property-shape-unprobed AWS::Events::Endpoint 6 7caeb698acf7
-property-shape-unprobed AWS::Events::EventBus 3 7bdb40572c86
-property-shape-unprobed AWS::Events::EventBusPolicy 1 f85795b257ec
-property-shape-unprobed AWS::Events::Rule 39 4116cbaafb72
 property-shape-unprobed AWS::EventsV2::EventBus 3 7da87477c5e8
 property-shape-unprobed AWS::EventsV2::EventSource 16 33e39a03cdd8
 property-shape-unprobed AWS::EventsV2::Subscriber 32 c47c77aadc8b
@@ -5104,35 +4361,22 @@ property-shape-unprobed AWS::GameLift::Location 1 b4b29323506a
 property-shape-unprobed AWS::GameLift::MatchmakingConfiguration 4 69d582f405e0
 property-shape-unprobed AWS::GameLift::MatchmakingRuleSet 1 b4b29323506a
 property-shape-unprobed AWS::GameLift::Script 2 706b7fbcabfa
-property-shape-unprobed AWS::GlobalAccelerator::Accelerator 4 5c8614633a09
 property-shape-unprobed AWS::GlobalAccelerator::CrossAccountAttachment 4 ee454f2cbe96
-property-shape-unprobed AWS::GlobalAccelerator::EndpointGroup 3 ea1b2d701d98
-property-shape-unprobed AWS::GlobalAccelerator::Listener 1 70d16082e495
 property-shape-unprobed AWS::Glue::Blueprint 1 b4b29323506a
-property-shape-unprobed AWS::Glue::Catalog 22 4bdf9ba18da6
 property-shape-unprobed AWS::Glue::Classifier 5 f9fbf3ed277f
-property-shape-unprobed AWS::Glue::Connection 17 083d60882476
 property-shape-unprobed AWS::Glue::ConnectionType 74 4f86f4178b24
 property-shape-unprobed AWS::Glue::Crawler 31 acd29fb7fed9
 property-shape-unprobed AWS::Glue::CustomEntityType 1 0848298ed88c
-property-shape-unprobed AWS::Glue::DataCatalogEncryptionSettings 2 09313ce6d7dc
-property-shape-unprobed AWS::Glue::DataQualityRuleset 1 22a2af7af3a7
-property-shape-unprobed AWS::Glue::Database 7 099a1e25e9fa
 property-shape-unprobed AWS::Glue::Integration 4 9b52c755906f
 property-shape-unprobed AWS::Glue::IntegrationResourceProperty 3 5c3effad0884
-property-shape-unprobed AWS::Glue::Job 7 ca7d4605c5c0
 property-shape-unprobed AWS::Glue::MLTransform 7 77da3c72c29c
 property-shape-unprobed AWS::Glue::Partition 17 3a0f0f242fbc
 property-shape-unprobed AWS::Glue::Registry 1 b4b29323506a
 property-shape-unprobed AWS::Glue::Schema 3 2067a38126e1
-property-shape-unprobed AWS::Glue::SecurityConfiguration 4 e2dcb56a2a43
 property-shape-unprobed AWS::Glue::Session 5 400e5d80c4f8
-property-shape-unprobed AWS::Glue::Table 37 8cb34fa87dbc
 property-shape-unprobed AWS::Glue::TableOptimizer 7 ae70643fef15
-property-shape-unprobed AWS::Glue::Trigger 8 8a88b5343287
 property-shape-unprobed AWS::Glue::UsageProfile 1 b4b29323506a
 property-shape-unprobed AWS::Glue::UserDefinedFunction 1 86a92ebe6c40
-property-shape-unprobed AWS::Glue::Workflow 1 0848298ed88c
 property-shape-unprobed AWS::Grafana::Workspace 18 ad40664287d0
 property-shape-unprobed AWS::GreengrassV2::ComponentVersion 16 2c8c07d1cfba
 property-shape-unprobed AWS::GreengrassV2::Deployment 12 90188bcdaa2e
@@ -5152,14 +4396,8 @@ property-shape-unprobed AWS::GuardDuty::TrustedEntitySet 1 b4b29323506a
 property-shape-unprobed AWS::HealthAgent::Domain 2 706b7fbcabfa
 property-shape-unprobed AWS::HealthLake::DataTransformationProfile 6 6cc50c80681d
 property-shape-unprobed AWS::HealthLake::FHIRDatastore 10 4c681ab3724f
-property-shape-unprobed AWS::IAM::Group 2 64f998100907
-property-shape-unprobed AWS::IAM::ManagedPolicy 2 3e8adc168ab8
-property-shape-unprobed AWS::IAM::OIDCProvider 6 b101f7c7f617
 property-shape-unprobed AWS::IAM::Policy 2 3e8adc168ab8
-property-shape-unprobed AWS::IAM::Role 4 cfcf8e4291ef
-property-shape-unprobed AWS::IAM::SAMLProvider 6 9df291350915
 property-shape-unprobed AWS::IAM::ServerCertificate 1 b4b29323506a
-property-shape-unprobed AWS::IAM::User 6 0669a232289d
 property-shape-unprobed AWS::IAM::VirtualMFADevice 2 4fd633e66efd
 property-shape-unprobed AWS::IVS::AdConfiguration 4 a919ca07442c
 property-shape-unprobed AWS::IVS::Channel 2 706b7fbcabfa
@@ -5263,7 +4501,6 @@ property-shape-unprobed AWS::IoTWireless::TaskDefinition 8 12eedd010a5d
 property-shape-unprobed AWS::IoTWireless::WirelessDevice 11 85c4db7ce3d3
 property-shape-unprobed AWS::IoTWireless::WirelessDeviceImportTask 3 4e6c11e7fe86
 property-shape-unprobed AWS::IoTWireless::WirelessGateway 2 706b7fbcabfa
-property-shape-unprobed AWS::KMS::Key 1 b4b29323506a
 property-shape-unprobed AWS::KMS::ReplicaKey 1 b4b29323506a
 property-shape-unprobed AWS::KafkaConnect::Connector 23 76fe0893955b
 property-shape-unprobed AWS::KafkaConnect::CustomPlugin 4 809495f3b3da
@@ -5277,35 +4514,19 @@ property-shape-unprobed AWS::Kendra::Thesaurus 2 706b7fbcabfa
 property-shape-unprobed AWS::KendraRanking::ExecutionPlan 2 706b7fbcabfa
 property-shape-unprobed AWS::Kinesis::Channel 17 e4812283d5d2
 property-shape-unprobed AWS::Kinesis::Queue 6 a203f574a8fa
-property-shape-unprobed AWS::Kinesis::Stream 5 fdde2dc25c2b
-property-shape-unprobed AWS::Kinesis::StreamConsumer 1 b4b29323506a
 property-shape-unprobed AWS::KinesisAnalyticsV2::Application 34 ffef0f266cbb
 property-shape-unprobed AWS::KinesisAnalyticsV2::Snapshot 8 95598bac5a41
-property-shape-unprobed AWS::KinesisFirehose::DeliveryStream 202 7d022663ebfd
 property-shape-unprobed AWS::KinesisVideo::SignalingChannel 1 b4b29323506a
 property-shape-unprobed AWS::KinesisVideo::Stream 2 706b7fbcabfa
 property-shape-unprobed AWS::LakeFormation::DataCellsFilter 4 d80ff90665e8
 property-shape-unprobed AWS::LakeFormation::DataLakeSettings 16 4254786b8632
 property-shape-unprobed AWS::LakeFormation::PrincipalPermissions 19 c49e60a5706f
 property-shape-unprobed AWS::LakeFormation::TagAssociation 9 e19f35894010
-property-shape-unprobed AWS::Lambda::Alias 3 48d0a135426a
-property-shape-unprobed AWS::Lambda::CapacityProvider 17 7552603ab4ad
-property-shape-unprobed AWS::Lambda::CodeSigningConfig 4 a20068170e22
-property-shape-unprobed AWS::Lambda::EventInvokeConfig 2 bbadcda6f771
-property-shape-unprobed AWS::Lambda::EventSourceMapping 32 3ac1fb8e409a
-property-shape-unprobed AWS::Lambda::Function 29 5d92ec0b4938
 property-shape-unprobed AWS::Lambda::Layer 1 b4b29323506a
-property-shape-unprobed AWS::Lambda::LayerVersion 2 3e4d73b71f19
 property-shape-unprobed AWS::Lambda::MicrovmImage 15 9eb3bde300fc
-property-shape-unprobed AWS::Lambda::NetworkConnector 7 3b3f0594508e
 property-shape-unprobed AWS::Lambda::Runtime 2 706b7fbcabfa
 property-shape-unprobed AWS::Lambda::RuntimeAlias 3 20eeb5fe89ee
 property-shape-unprobed AWS::Lambda::RuntimeVersion 4 bba03fab8a63
-property-shape-unprobed AWS::Lambda::Url 4 45730973a38e
-property-shape-unprobed AWS::Lambda::Version 2 e89c5fec7966
-property-shape-unprobed AWS::Lambda::WebFunction 1 b4b29323506a
-property-shape-unprobed AWS::Lambda::WebFunctionEndpoint 5 57010636059c
-property-shape-unprobed AWS::Lambda::WebFunctionRevision 7 2ba3ad34f091
 property-shape-unprobed AWS::LaunchWizard::Deployment 2 706b7fbcabfa
 property-shape-unprobed AWS::Lex::Bot 967 4948855eaf05
 property-shape-unprobed AWS::Lex::BotAlias 16 a2cfe6e0f5df
@@ -5338,16 +4559,8 @@ property-shape-unprobed AWS::Location::Map 3 cf9ab201340c
 property-shape-unprobed AWS::Location::PlaceIndex 2 706b7fbcabfa
 property-shape-unprobed AWS::Location::RouteCalculator 1 b4b29323506a
 property-shape-unprobed AWS::Location::Tracker 1 b4b29323506a
-property-shape-unprobed AWS::Logs::Delivery 2 706b7fbcabfa
-property-shape-unprobed AWS::Logs::DeliveryDestination 3 00d1a303074a
-property-shape-unprobed AWS::Logs::DeliverySource 3 cc3118b25f41
-property-shape-unprobed AWS::Logs::Destination 1 b4b29323506a
 property-shape-unprobed AWS::Logs::Integration 2 0683f07676de
-property-shape-unprobed AWS::Logs::LogGroup 5 0b14feffc96b
-property-shape-unprobed AWS::Logs::MetricFilter 4 1180c9c4e9f0
-property-shape-unprobed AWS::Logs::QueryDefinition 2 d7c184f5c238
 property-shape-unprobed AWS::Logs::ScheduledQuery 4 1fe147a86a83
-property-shape-unprobed AWS::Logs::Transformer 44 5409e896d773
 property-shape-unprobed AWS::LookoutEquipment::InferenceScheduler 6 a55c77c0ba72
 property-shape-unprobed AWS::M2::Application 1 0848298ed88c
 property-shape-unprobed AWS::M2::Environment 7 218a2b72676b
@@ -5503,7 +4716,6 @@ property-shape-unprobed AWS::OpenSearchServerless::Index 5 d15c4d2c9a43
 property-shape-unprobed AWS::OpenSearchServerless::SecurityConfig 2 be3e15ea08ad
 property-shape-unprobed AWS::OpenSearchServerless::VpcEndpoint 1 6d4525577376
 property-shape-unprobed AWS::OpenSearchService::Application 6 3f8e51b0f46d
-property-shape-unprobed AWS::OpenSearchService::Domain 38 b840799d7650
 property-shape-unprobed AWS::Organizations::Account 3 af5a9fce8045
 property-shape-unprobed AWS::Organizations::OrganizationalUnit 1 b4b29323506a
 property-shape-unprobed AWS::Organizations::Policy 2 dc4b59dba358
@@ -5570,22 +4782,13 @@ property-shape-unprobed AWS::RAM::PermissionAssociation 2 9e3f42b64cd2
 property-shape-unprobed AWS::RAM::ResourceShare 11 364b7a0cd1d3
 property-shape-unprobed AWS::RDS::ClusterSnapshot 2 706b7fbcabfa
 property-shape-unprobed AWS::RDS::CustomDBEngineVersion 2 706b7fbcabfa
-property-shape-unprobed AWS::RDS::DBCluster 11 feb9cce87334
 property-shape-unprobed AWS::RDS::DBClusterEndpoint 3 3ad6c6f11aa2
-property-shape-unprobed AWS::RDS::DBClusterParameterGroup 2 706b7fbcabfa
-property-shape-unprobed AWS::RDS::DBInstance 19 d13aa7bee274
-property-shape-unprobed AWS::RDS::DBParameterGroup 2 706b7fbcabfa
-property-shape-unprobed AWS::RDS::DBProxy 5 cf0d01e8f47f
-property-shape-unprobed AWS::RDS::DBProxyEndpoint 3 70ee947569c4
-property-shape-unprobed AWS::RDS::DBProxyTargetGroup 5 a0a36e038555
 property-shape-unprobed AWS::RDS::DBShardGroup 1 b4b29323506a
 property-shape-unprobed AWS::RDS::DBSnapshot 1 b4b29323506a
-property-shape-unprobed AWS::RDS::DBSubnetGroup 2 706b7fbcabfa
 property-shape-unprobed AWS::RDS::Deployment 5 3a0ca272c9cb
 property-shape-unprobed AWS::RDS::EventSubscription 3 116779c83129
 property-shape-unprobed AWS::RDS::GlobalCluster 2 706b7fbcabfa
 property-shape-unprobed AWS::RDS::Integration 3 fc3ebee60651
-property-shape-unprobed AWS::RDS::OptionGroup 7 14940ef80589
 property-shape-unprobed AWS::RTBFabric::InboundExternalLink 8 8eaccf254cb7
 property-shape-unprobed AWS::RTBFabric::Link 22 56251fa3e505
 property-shape-unprobed AWS::RTBFabric::LinkRoutingRule 3 55b8b5074be7
@@ -5633,10 +4836,7 @@ property-shape-unprobed AWS::RolesAnywhere::CRL 1 b4b29323506a
 property-shape-unprobed AWS::RolesAnywhere::Profile 7 5a31caeed119
 property-shape-unprobed AWS::RolesAnywhere::TrustAnchor 5 5e55aec7c31b
 property-shape-unprobed AWS::Route53::CidrCollection 2 3ed347506647
-property-shape-unprobed AWS::Route53::HealthCheck 5 64681246217b
 property-shape-unprobed AWS::Route53::HealthCheckSource 5 f65352ce2769
-property-shape-unprobed AWS::Route53::HostedZone 10 31b5ebcd20d5
-property-shape-unprobed AWS::Route53::RecordSet 4 f0bdad1166c1
 property-shape-unprobed AWS::Route53GlobalResolver::AccessSource 1 b4b29323506a
 property-shape-unprobed AWS::Route53GlobalResolver::AccessToken 1 b4b29323506a
 property-shape-unprobed AWS::Route53GlobalResolver::CoreNetworkEndpoint 5 7047d6f05578
@@ -5663,7 +4863,6 @@ property-shape-unprobed AWS::S3::AccessGrant 3 fb9ee7f71ec6
 property-shape-unprobed AWS::S3::AccessGrantsInstance 1 b4b29323506a
 property-shape-unprobed AWS::S3::AccessGrantsLocation 1 b4b29323506a
 property-shape-unprobed AWS::S3::AccessPoint 4 ddef69f2170c
-property-shape-unprobed AWS::S3::Bucket 118 8bf68809b914
 property-shape-unprobed AWS::S3::MultiRegionAccessPoint 2 dd6876fe5dc1
 property-shape-unprobed AWS::S3::MultiRegionAccessPointPolicy 1 ae7c7563ef9b
 property-shape-unprobed AWS::S3::StorageLens 51 b923066b003b
@@ -5685,12 +4884,8 @@ property-shape-unprobed AWS::SCN::DataIntegrationFlow 20 a908581f9e9e
 property-shape-unprobed AWS::SCN::Dataset 10 cc8f50a6e643
 property-shape-unprobed AWS::SCN::Instance 1 b4b29323506a
 property-shape-unprobed AWS::SCN::Namespace 1 b4b29323506a
-property-shape-unprobed AWS::SES::ConfigurationSet 14 4ad7d2fb3c2a
-property-shape-unprobed AWS::SES::ConfigurationSetEventDestination 7 483530f1be01
 property-shape-unprobed AWS::SES::ContactList 3 b0b1eee75df5
 property-shape-unprobed AWS::SES::CustomVerificationEmailTemplate 1 b4b29323506a
-property-shape-unprobed AWS::SES::DedicatedIpPool 1 b4b29323506a
-property-shape-unprobed AWS::SES::EmailIdentity 6 354ab11ea799
 property-shape-unprobed AWS::SES::MailManagerAddonInstance 1 b4b29323506a
 property-shape-unprobed AWS::SES::MailManagerAddonSubscription 1 b4b29323506a
 property-shape-unprobed AWS::SES::MailManagerAddressList 1 b4b29323506a
@@ -5700,11 +4895,8 @@ property-shape-unprobed AWS::SES::MailManagerRelay 3 2c21d1555519
 property-shape-unprobed AWS::SES::MailManagerRuleSet 62 8f3bd6a46d7d
 property-shape-unprobed AWS::SES::MailManagerTrafficPolicy 22 ba6f1336a6f8
 property-shape-unprobed AWS::SES::MultiRegionEndpoint 4 fc8bad7fa258
-property-shape-unprobed AWS::SES::ReceiptFilter 1 64133182ea65
-property-shape-unprobed AWS::SES::ReceiptRule 11 f422560ca34a
 property-shape-unprobed AWS::SES::Template 2 e4444680c1fa
 property-shape-unprobed AWS::SES::Tenant 7 8ab12572f02e
-property-shape-unprobed AWS::SES::VdmAttributes 1 9b3cf398b170
 property-shape-unprobed AWS::SMSVOICE::ConfigurationSet 7 5eb81ee4bd19
 property-shape-unprobed AWS::SMSVOICE::NotifyConfiguration 3 2c04a0f88821
 property-shape-unprobed AWS::SMSVOICE::OptOutList 1 b4b29323506a
@@ -5716,8 +4908,6 @@ property-shape-unprobed AWS::SMSVOICE::Registration 1 b4b29323506a
 property-shape-unprobed AWS::SMSVOICE::RegistrationAttachment 1 b4b29323506a
 property-shape-unprobed AWS::SMSVOICE::SenderId 1 b4b29323506a
 property-shape-unprobed AWS::SMSVOICE::VerifiedDestinationNumber 1 b4b29323506a
-property-shape-unprobed AWS::SNS::Topic 7 ec99157a7092
-property-shape-unprobed AWS::SQS::Queue 1 b4b29323506a
 property-shape-unprobed AWS::SSM::Association 8 47ed4d29d26d
 property-shape-unprobed AWS::SSM::CloudConnector 10 c860b7a84b90
 property-shape-unprobed AWS::SSM::Document 6 0769721daf6c
@@ -5787,10 +4977,6 @@ property-shape-unprobed AWS::SageMaker::TrialComponent 6 88c3eeb94dad
 property-shape-unprobed AWS::SageMaker::UserProfile 47 08ae29e09006
 property-shape-unprobed AWS::SageMaker::Workforce 9 1ab3802a1562
 property-shape-unprobed AWS::SageMaker::Workteam 7 dfb05804f2f1
-property-shape-unprobed AWS::Scheduler::Schedule 25 87c84ee44c00
-property-shape-unprobed AWS::Scheduler::ScheduleGroup 1 b4b29323506a
-property-shape-unprobed AWS::SecretsManager::RotationSchedule 3 87e8e043b65f
-property-shape-unprobed AWS::SecretsManager::Secret 4 ba141bbeff76
 property-shape-unprobed AWS::SecurityAgent::AgentSpace 27 315e92b9462f
 property-shape-unprobed AWS::SecurityAgent::Application 2 706b7fbcabfa
 property-shape-unprobed AWS::SecurityAgent::Integration 6 edd4f41b2f77
@@ -5810,23 +4996,13 @@ property-shape-unprobed AWS::SecurityHub::Standard 1 33c5e755e4a6
 property-shape-unprobed AWS::SecurityLake::DataLake 8 8c85a3f020bb
 property-shape-unprobed AWS::SecurityLake::Subscriber 6 0461b0d22bbf
 property-shape-unprobed AWS::SecurityLake::SubscriberNotification 2 8ae32b389724
-property-shape-unprobed AWS::ServiceCatalog::CloudFormationProduct 7 315f62a7c5d4
 property-shape-unprobed AWS::ServiceCatalog::CloudFormationProvisionedProduct 8 de68bcf20336
-property-shape-unprobed AWS::ServiceCatalog::Portfolio 1 b4b29323506a
 property-shape-unprobed AWS::ServiceCatalog::ServiceAction 1 d09e2b513338
-property-shape-unprobed AWS::ServiceCatalog::StackSetConstraint 1 792672be0ad3
 property-shape-unprobed AWS::ServiceCatalogAppRegistry::AttributeGroup 1 0848298ed88c
-property-shape-unprobed AWS::ServiceDiscovery::HttpNamespace 1 b4b29323506a
-property-shape-unprobed AWS::ServiceDiscovery::PrivateDnsNamespace 4 4bf88f8353b9
-property-shape-unprobed AWS::ServiceDiscovery::PublicDnsNamespace 4 4bf88f8353b9
-property-shape-unprobed AWS::ServiceDiscovery::Service 7 49de7368717a
 property-shape-unprobed AWS::Shield::ProactiveEngagement 1 634833ec78f9
 property-shape-unprobed AWS::Shield::Protection 6 3fffc514a091
 property-shape-unprobed AWS::Shield::ProtectionGroup 2 706b7fbcabfa
-property-shape-unprobed AWS::Signer::SigningProfile 2 706b7fbcabfa
 property-shape-unprobed AWS::SimSpaceWeaver::Simulation 1 e23d088e1123
-property-shape-unprobed AWS::StepFunctions::Activity 2 706b7fbcabfa
-property-shape-unprobed AWS::StepFunctions::StateMachine 10 119221b1478c
 property-shape-unprobed AWS::StepFunctions::StateMachineAlias 3 08e6a54566ec
 property-shape-unprobed AWS::StorageGateway::NFSFileShare 4 5b62292a7fd0
 property-shape-unprobed AWS::StorageGateway::SMBFileShare 5 48be0eb9995b
@@ -5834,8 +5010,6 @@ property-shape-unprobed AWS::StorageGateway::Tape 1 b4b29323506a
 property-shape-unprobed AWS::StorageGateway::TapePool 1 b4b29323506a
 property-shape-unprobed AWS::StorageGateway::Volume 1 b4b29323506a
 property-shape-unprobed AWS::SupportAuthZ::SupportPermit 11 aacd69d99fd1
-property-shape-unprobed AWS::Synthetics::Canary 35 3239e45d9142
-property-shape-unprobed AWS::Synthetics::Group 2 706b7fbcabfa
 property-shape-unprobed AWS::SystemsManagerSAP::Application 6 35b6aa3da2a2
 property-shape-unprobed AWS::Textract::Adapter 2 706b7fbcabfa
 property-shape-unprobed AWS::Timestream::Database 1 b4b29323506a

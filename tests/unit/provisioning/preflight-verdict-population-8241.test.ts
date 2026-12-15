@@ -1,12 +1,12 @@
 /**
  * Every entry of the measured template pre-flights carries a verdict
  * (go-to-k/cdkd#8241): CloudFormation was measured to refuse it (gated),
- * measured to accept it (not gated), or it is a line of the shrink-only
+ * did not report it at early validation (not gated), or it is a line of the shrink-only
  * baseline `scripts/preflight-unmeasured-baseline.txt`.
  *
  * The per-check population tests already hold every registry type to a
  * measured row of the CURRENT capture (`top-level-required-population.test.ts`,
- * `undeclared-and-nested-required-population.test.ts`). Two kinds of entry
+ * `undeclared-and-nested-required-population.test.ts`). Some entries
  * passed them with no verdict, and are held here:
  *
  * - A row the measurement could not take: us-east-1 (where every measure
@@ -35,6 +35,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import {
   CFN_ENFORCED_COMBINATOR_PATHS,
   CFN_ENFORCED_ORPHAN_PATHS,
+  findNestedRequiredViolations,
 } from '../../../src/provisioning/nested-required.js';
 import {
   NESTED_REQUIRED,
@@ -44,7 +45,10 @@ import {
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { CLOSED_OBJECT_MEMBERS } from '../../../src/provisioning/closed-object-members.generated.js';
 import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
+import { findPropertyShapeViolations } from '../../../src/provisioning/property-shape.js';
+import { wrongKindProperties } from '../../../scripts/measure-property-shape.ts';
 import { planChunks } from '../../../scripts/measure-undeclared-and-nested-required.ts';
+import { fingerprint } from '../../../scripts/measure-preflight-paths.ts';
 
 const ROOT = resolve(__dirname, '../../..');
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8');
@@ -58,12 +62,24 @@ const lists = (row: Unreached | undefined): { combinator: Lists; orphan: Lists }
 
 const BASELINE = 'scripts/preflight-unmeasured-baseline.txt';
 /** Literal, so raising it shows in review: the baseline only shrinks. */
-// #8286: the one-path capture stores Tags. A separate CREATE change set
-// also refused an array at Tags[], which the capture cannot store.
-const CEILING = 5945;
+const CEILING = 5119;
 
-const capture = (name: string): Record<string, unknown> => readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);
-const unreachedCapture = readTypes<Unreached>('tests/fixtures/cfn-registry-unreached-nested-required.json');
+type Fingerprint = { count: number; digest: string };
+type Supplemental = {
+  shapes?: Fingerprint & { refused: boolean };
+  sites?: Fingerprint & { errors: 0 };
+  combinators?: Record<string, { required: string[]; refused: boolean }>;
+};
+const supplemental = readTypes<Supplemental>('tests/fixtures/cfn-preflight-paths-measured.json');
+const combinators = Object.entries(supplemental).flatMap(([type, row]) =>
+  Object.entries(row.combinators ?? {}).map(([path, cell]) => [`${type} ${path}`, cell] as const)
+);
+
+const capture = (name: string): Record<string, unknown> =>
+  readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);
+const unreachedCapture = readTypes<Unreached>(
+  'tests/fixtures/cfn-registry-unreached-nested-required.json'
+);
 
 /**
  * The members each measured combinator / orphan path was measured with
@@ -71,6 +87,9 @@ const unreachedCapture = readTypes<Unreached>('tests/fixtures/cfn-registry-unrea
  * runtime table and the capture, which one refresh rewrites together.
  */
 const MEASURED_UNREACHED_MEMBERS: ReadonlyMap<string, readonly string[]> = new Map([
+  ...combinators
+    .filter(([, cell]) => cell.refused)
+    .map(([entry, cell]) => [entry, cell.required] as const),
   [
     'AWS::BedrockAgentCore::Runtime AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpoint.ManagedVpcResource',
     ['EndpointIpAddressType', 'SubnetIds', 'VpcIdentifier'],
@@ -98,19 +117,28 @@ const MEASURED_UNREACHED_MEMBERS: ReadonlyMap<string, readonly string[]> = new M
  */
 const ORPHAN_ROOTS_NOT_TEMPLATE_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['AWS::ApiGatewayV2::Integration', new Set(['Tag'])],
+  ['AWS::BedrockAgentCore::BrowserCustom', new Set(['BrowserSummaries'])],
+  ['AWS::BedrockAgentCore::CodeInterpreterCustom', new Set(['CodeInterpreterSummaries'])],
   ['AWS::DynamoDB::Table', new Set(['DeprecatedKeySchema'])],
   ['AWS::GameLift::GameServerGroup', new Set(['GameServerGroup'])],
+  ['AWS::ServiceCatalog::CloudFormationProduct', new Set(['ConnectionParameters'])],
   ['AWS::WAFv2::WebACL', new Set(['ExcludedRules'])],
 ]);
 
 /**
- * `<type> <path>` of a combinator or orphan list a CREATE change set was
- * measured to ACCEPT empty: a verdict that gates nothing. Empty today.
+ * A CREATE change set reported no missing member at this path. The type
+ * may lack early validation entirely. No deployment succeeded or was attempted.
  */
-const CFN_ACCEPTED_UNREACHED_PATHS: ReadonlySet<string> = new Set<string>([]);
+const CFN_UNREFUSED_UNREACHED_PATHS = new Set(
+  combinators.filter(([, cell]) => !cell.refused).map(([key]) => key)
+);
 
-const isMeasured = (table: ReadonlyMap<string, ReadonlySet<string>>, type: string, path: string): boolean =>
-  (table.get(type)?.has(path) ?? false) || CFN_ACCEPTED_UNREACHED_PATHS.has(`${type} ${path}`);
+const isMeasured = (
+  table: ReadonlyMap<string, ReadonlySet<string>>,
+  type: string,
+  path: string
+): boolean =>
+  (table.get(type)?.has(path) ?? false) || CFN_UNREFUSED_UNREACHED_PATHS.has(`${type} ${path}`);
 
 /**
  * The baseline lines `capture` needs, and the findings no line may excuse:
@@ -194,7 +222,8 @@ function unsentSites(): string[] {
   const nested = capture('nested-required') as Record<string, Lists | null>;
   const closed = capture('closed-objects') as Record<string, Lists>;
   const top = capture('top-level-required') as Record<string, string[][]>;
-  return Object.entries(readTypes<Row>('tests/fixtures/cfn-undeclared-measured.json'))
+  const measured = new Set(Object.keys(supplemental).filter((type) => supplemental[type]?.sites));
+  const lines = Object.entries(readTypes<Row>('tests/fixtures/cfn-undeclared-measured.json'))
     .filter(([, row]) => row.notValidated === true)
     .flatMap(([type]) => {
       const [, ...rest] = planChunks({
@@ -202,12 +231,29 @@ function unsentSites(): string[] {
         closed: new Set(Object.keys(closed[type] ?? {})),
         topRequired: (top[type] ?? []).map((p) => p[0]!),
       });
+      if (measured.delete(type)) {
+        const rows = rest
+          .flat()
+          .sort()
+          .map((path) => [
+            path,
+            [...(nested[type]?.[path] ?? [])].sort(),
+            Object.hasOwn(closed[type] ?? {}, path),
+          ]);
+        expect(supplemental[type]?.sites, `${type}: re-measure these sites`).toEqual({
+          ...fingerprint(rows),
+          errors: 0,
+        });
+        return [];
+      }
       return rest.flat().map((site) => {
         const required = [...((nested[type] ?? {})[site] ?? [])].sort().join(',') || '-';
         const kind = Object.hasOwn(closed[type] ?? {}, site) ? 'closed' : 'open';
         return `not-validated-unsent ${type} ${site} ${required} ${kind}`;
       });
     });
+  expect([...measured], 'stale supplemental sites').toEqual([]);
+  return lines;
 }
 
 /**
@@ -219,16 +265,46 @@ function unsentSites(): string[] {
  */
 function unprobedShapes(): string[] {
   const shapes = capture('property-shapes') as Record<string, Record<string, string>>;
-  return Object.entries(readTypes<Row & { path?: string }>('tests/fixtures/cfn-property-shape-measured.json'))
+  const measured = new Set(Object.keys(supplemental).filter((type) => supplemental[type]?.shapes));
+  const lines = Object.entries(
+    readTypes<Row & { path?: string }>('tests/fixtures/cfn-property-shape-measured.json')
+  )
     .filter(([, row]) => row.unrecognized !== true)
     .flatMap(([type, row]) => {
       const rows = Object.entries(shapes[type] ?? {})
         .filter(([path, kind]) => (kind === 'array' || kind === 'object') && path !== row.path)
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      if (measured.delete(type)) {
+        expect(supplemental[type]?.shapes, `${type}: re-measure these paths`).toEqual({
+          ...fingerprint(rows),
+          refused: row.refused,
+        });
+        // Individual schema fixtures have precedence even on types without
+        // early validation. The supplemental measurements must not weaken them.
+        const fixture = PROPERTY_SHAPES.get(type);
+        const explicit = fixture && (JSON.parse(fixture) as Record<string, string>);
+        for (const [path, kind] of rows) {
+          const properties = wrongKindProperties(path, kind as 'array' | 'object');
+          const violations = findPropertyShapeViolations(type, properties);
+          const expected = explicit ? explicit[path] === kind : row.refused;
+          // ApiGatewayV2::Route captures RequestParameters as an object
+          // and RequestParameters[] too. The parent fails before the item.
+          const parent = path.slice(0, -2);
+          const refusedAt =
+            path.endsWith('[]') && shapes[type]?.[parent] === 'object' ? parent : path;
+          expect(
+            violations.map((v) => v.path),
+            `${type} ${path}`
+          ).toEqual(expected ? [refusedAt.replaceAll('[]', '[0]')] : []);
+        }
+        return [];
+      }
       if (rows.length === 0) return [];
       const digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12);
       return [`property-shape-unprobed ${type} ${rows.length} ${digest}`];
     });
+  expect([...measured], 'stale supplemental shapes').toEqual([]);
+  return lines;
 }
 
 const baseline = read(BASELINE).split('\n');
@@ -264,7 +340,7 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
   });
 
   it('extends a property-shape verdict to a whole type only where no other measurement saw early validation', () => {
-    // A type is probed at ONE path; its verdict covers every path. That holds
+    // The primary probe measures one path and extends that verdict to the type. That holds
     // because CloudFormation's early validation is per type: a type accepting
     // the wrong kind never refused anything else. A type that did is the
     // counterexample the extrapolation would hide.
@@ -340,11 +416,25 @@ describe('every measured pre-flight entry carries a verdict (#8241)', () => {
         wrong.push(`${entry}: the list changed since it was measured; re-measure`);
       }
     }
-    for (const entry of CFN_ACCEPTED_UNREACHED_PATHS) {
+    const shapes = capture('property-shapes') as Record<string, Record<string, string>>;
+    for (const [entry, cell] of combinators) {
       const [type, path] = entry.split(' ') as [string, string];
-      const row = lists(unreachedCapture[type]);
-      if (!(path in row.combinator || path in row.orphan)) wrong.push(`${entry}: stale`);
-      if (MEASURED_UNREACHED_MEMBERS.has(entry)) wrong.push(`${entry}: also measured enforced`);
+      const captured = lists(unreachedCapture[type]).combinator[path];
+      expect(typeof cell.refused, entry).toBe('boolean');
+      expect(captured && [...captured].sort(), entry).toEqual(cell.required);
+      expect(CFN_ENFORCED_COMBINATOR_PATHS.get(type)?.has(path) ?? false, entry).toBe(cell.refused);
+      const matches = Object.entries(shapes[type] ?? {}).filter(
+        ([key, kind]) => kind === 'object' && key.replaceAll('[]', '') === path
+      );
+      expect(matches, entry).toHaveLength(1);
+      const indexed = matches[0]![0];
+      // The shape probe for an expected array supplies {} at the target,
+      // wrapping every ancestor and array item exactly as in the capture.
+      const properties = wrongKindProperties(indexed, 'array');
+      expect(
+        findNestedRequiredViolations(type, properties).some((v) => v.path === indexed.replaceAll('[]', '[0]')),
+        entry
+      ).toBe(cell.refused);
     }
     expect(wrong).toEqual([]);
   });

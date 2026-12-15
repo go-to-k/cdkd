@@ -17,9 +17,40 @@ import {
   extractOrphanNestedRequired,
 } from '../../../scripts/refresh-cfn-schemas.mjs';
 import {
+  addMeasuredCombinators,
   collectNestedRequired,
   collectRefusedNestedRequired,
 } from '../../../scripts/gen-nested-required.ts';
+
+describe('addMeasuredCombinators', () => {
+  const measured = {
+    T: {
+      combinators: {
+        P: { required: ['X', 'Y'], refused: true },
+        Q: { required: ['Z'], refused: false },
+      },
+    },
+  };
+  const registry = { T: { combinator: { P: ['Y', 'X'], Q: ['Z'] } } };
+
+  it('fills a missing fixture only with measured refusals and preserves existing lists', () => {
+    const fixtures: Parameters<typeof addMeasuredCombinators>[0] = [];
+    addMeasuredCombinators(fixtures, measured, registry);
+    expect(fixtures).toEqual([{ resourceType: 'T', combinatorNestedRequired: { P: ['Y', 'X'] } }]);
+    const existing = [{ resourceType: 'T', combinatorNestedRequired: { P: ['X', 'Y'], R: ['A'] } }];
+    addMeasuredCombinators(existing, measured, registry);
+    expect(existing).toEqual([
+      { resourceType: 'T', combinatorNestedRequired: { P: ['X', 'Y'], R: ['A'] } },
+    ]);
+  });
+
+  it('rejects disappeared or changed required lists', () => {
+    expect(() => addMeasuredCombinators([], measured, {})).toThrow('T P');
+    expect(() => addMeasuredCombinators([], measured, { T: { combinator: { P: ['X'] } } })).toThrow(
+      'T P'
+    );
+  });
+});
 
 describe('extractNestedRequired', () => {
   it('keys each nested required list by full dotted path, arrays transparent, $refs resolved', () => {

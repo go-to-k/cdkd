@@ -271,9 +271,9 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
       }
     }
     expect(wrong).toEqual([]);
-    // Literals: the 5 #7950 paths, and unmeasured orphans on an enforced type
+    // The 5 #7950 and 7 #8330 paths, and unmeasured orphans on an enforced type
     // (DynamoDB's DeprecatedKeySchema) so the whole-type arm is exercised.
-    expect(counts.measured).toBe(5);
+    expect(counts.measured).toBe(12);
     expect(counts.unmeasured).toBeGreaterThan(0);
     expect(counts.unmeasuredOnEnforcedType).toBeGreaterThan(0);
   });
@@ -382,6 +382,76 @@ describe('population: every path of every table type', () => {
     expect(counts.wholeType).toBeGreaterThanOrEqual(400);
     expect(counts.unchecked).toBeGreaterThan(0);
     expect(counts.changeSetMeasured).toBeGreaterThan(0);
+  });
+});
+
+describe('Gateway combinator blocks (#8330)', () => {
+  const type = 'AWS::BedrockAgentCore::Gateway';
+  const jwt = 'AuthorizerConfiguration.CustomJWTAuthorizer';
+  const paths: Array<[string, string[]]> = [
+    [jwt, ['DiscoveryUrl']],
+    [`${jwt}.CertificateConfigurations[0].S3`, ['Uri']],
+    [`${jwt}.CertificateConfigurations[0].SecretsManager`, ['SecretArn']],
+    [
+      `${jwt}.CustomClaims[0]`,
+      ['AuthorizingClaimMatchValue', 'InboundTokenClaimName', 'InboundTokenClaimValueType'],
+    ],
+    [
+      `${jwt}.CustomClaims[0].AuthorizingClaimMatchValue`,
+      ['ClaimMatchOperator', 'ClaimMatchValue'],
+    ],
+    [
+      `${jwt}.PrivateEndpoint.ManagedVpcResource`,
+      ['EndpointIpAddressType', 'SubnetIds', 'VpcIdentifier'],
+    ],
+    ['InterceptorConfigurations[0].Interceptor.Lambda', ['Arn']],
+  ];
+  const registry = new ProviderRegistry();
+  it.each(paths)('checks just the present, concrete members at %s', (path, required) => {
+    const at = (leaf: Record<string, unknown>) =>
+      path
+        .split('.')
+        .reduceRight<Record<string, unknown>>(
+          (child, segment) =>
+            segment.endsWith('[0]') ? { [segment.slice(0, -3)]: [child] } : { [segment]: child },
+          leaf
+        );
+    const probe = (leaf: Record<string, unknown>) =>
+      violations(type, at(leaf)).find(([p]) => p === path);
+    expect(probe({})).toEqual([path, required]);
+    expect(probe({ Ref: 'Unknown' })).toBeUndefined();
+    expect(probe({ 'Fn::If': ['Ready', {}, { Ref: 'AWS::NoValue' }] })).toBeUndefined();
+    const complete = Object.fromEntries(required.map((name) => [name, { Ref: 'Value' }]));
+    expect(probe(complete)).toBeUndefined();
+    for (const missing of required) {
+      const partial = { ...complete };
+      delete partial[missing];
+      expect(probe(partial)).toEqual([path, [missing]]);
+    }
+    const properties = {
+      AuthorizerType: 'CUSTOM_JWT',
+      Name: 'example',
+      RoleArn: { Ref: 'Role' },
+      ...at({}),
+    };
+    expect(() =>
+      registry.validateResourceProperties([
+        { logicalId: 'Gateway', resourceType: type, properties },
+      ])
+    ).toThrow(
+      `Gateway (${type}): ${path} is missing required member${required.length > 1 ? 's' : ''} ${required.join(', ')}`
+    );
+  });
+  it('skips absent blocks and leaves the ordinary nested lists in place', () => {
+    expect(violations(type, {})).toEqual([]);
+    expect(
+      violations(type, {
+        AuthorizerConfiguration: { CustomJWTAuthorizer: { DiscoveryUrl: { Ref: 'Url' } } },
+      })
+    ).toEqual([]);
+    expect(violations(type, { InterceptorConfigurations: [{}] })).toEqual([
+      ['InterceptorConfigurations[0]', ['InterceptionPoints', 'Interceptor']],
+    ]);
   });
 });
 
