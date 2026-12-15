@@ -14,6 +14,8 @@ import {
   UpdateKinesisStreamingDestinationCommand,
   UpdateTableCommand,
   ResourceNotFoundException,
+  type TableDescription,
+  type UpdateReplicationGroupMemberAction,
   type ApproximateCreationDateTimePrecision,
   type ContributorInsightsMode,
   type UpdateTableCommandInput,
@@ -506,6 +508,23 @@ export async function sendLocalSettingUpdate(
   }
 }
 
+// #8348: a regional table can still report the source's capacities while
+// ACTIVE. The next read becomes the drift baseline, so check each fixed
+// override we actually sent, in the same regional view the reader uses.
+function hasReplicaReads(
+  table: TableDescription,
+  update: UpdateReplicationGroupMemberAction
+): boolean {
+  const read = update.ProvisionedThroughputOverride?.ReadCapacityUnits;
+  if (read !== undefined && table.ProvisionedThroughput?.ReadCapacityUnits !== read) return false;
+  return (update.GlobalSecondaryIndexes ?? []).every((expected) => {
+    const units = expected.ProvisionedThroughputOverride?.ReadCapacityUnits;
+    if (units === undefined) return true;
+    const index = table.GlobalSecondaryIndexes?.find((gsi) => gsi.IndexName === expected.IndexName);
+    return index?.ProvisionedThroughput?.ReadCapacityUnits === units;
+  });
+}
+
 /**
  * Wait until the table, every replica it lists and its encryption all read
  * as settled — what a table-class, encryption or replica-key change leaves
@@ -518,6 +537,10 @@ export async function waitForGlobalTableSettled(
   logicalId: string,
   maskSecrets: SecretMasker,
   opts: {
+    // RegisterScalableTarget can return while the table still reports ACTIVE
+    // with its old capacity. Also wait for the new write bounds (#8340).
+    writeBounds?: { minCapacity: number; maxCapacity: number };
+    replicaUpdate?: UpdateReplicationGroupMemberAction;
     // Also require this replica region's own table to read ACTIVE.
     region?: string;
     budget?: ElapsedBudget | undefined;
@@ -526,7 +549,7 @@ export async function waitForGlobalTableSettled(
     // run; it stays bounded by `maxPolls`.
     interruptible?: boolean;
   } = {}
-): Promise<void> {
+): Promise<TableDescription> {
   const wait = beginDeleteWait(opts.maxPolls ?? GLOBAL_TABLE_ACTIVE_WAIT_ATTEMPTS, opts.budget);
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB global table ${tableName} settling after an update`)
@@ -538,16 +561,26 @@ export async function waitForGlobalTableSettled(
         new DescribeTableCommand({ TableName: tableName })
       );
       const table = response.Table;
+      const writes = table?.ProvisionedThroughput?.WriteCapacityUnits;
       if (
         table?.TableStatus === 'ACTIVE' &&
+        (opts.writeBounds === undefined ||
+          (writes !== undefined &&
+            writes >= opts.writeBounds.minCapacity &&
+            writes <= opts.writeBounds.maxCapacity)) &&
         table.SSEDescription?.Status !== 'UPDATING' &&
         (table.Replicas ?? []).every((r) => r.ReplicaStatus === 'ACTIVE')
       ) {
-        if (opts.region === undefined) return;
-        const replica = await this.getRegionalClient(opts.region).send(
+        const region = opts.replicaUpdate?.RegionName ?? opts.region;
+        if (region === undefined) return table;
+        const replica = await this.getRegionalClient(region).send(
           new DescribeTableCommand({ TableName: tableName })
         );
-        if (replica.Table?.TableStatus === 'ACTIVE') return;
+        if (
+          replica.Table?.TableStatus === 'ACTIVE' &&
+          (!opts.replicaUpdate || hasReplicaReads(replica.Table, opts.replicaUpdate))
+        )
+          return table;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
@@ -556,7 +589,13 @@ export async function waitForGlobalTableSettled(
   }
   throw new ProvisioningError(
     maskSecrets(
-      `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls${wait.note()}`
+      opts.writeBounds
+        ? `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls with write capacity ` +
+            'inside the new bounds. Check Application Auto Scaling activity and retry the deployment.'
+        : opts.replicaUpdate
+          ? `Table ${tableName} and its replica in ${opts.replicaUpdate.RegionName} did not settle within ${wait.pollsRun} polls${wait.note()}. ` +
+            'Check the regional table status and table and index read capacities before retrying.'
+          : `Table ${tableName} and its replicas did not settle within ${wait.pollsRun} polls${wait.note()}`
     ),
     'AWS::DynamoDB::GlobalTable',
     logicalId,

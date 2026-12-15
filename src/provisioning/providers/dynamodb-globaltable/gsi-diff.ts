@@ -3,6 +3,7 @@ import type {
   GlobalSecondaryIndex,
   GlobalSecondaryIndexDescription,
   ReplicaGlobalSecondaryIndex,
+  UpdateReplicationGroupMemberAction,
 } from '@aws-sdk/client-dynamodb';
 import { coerceCfnInteger } from '../../config-shape.js';
 import { toFiniteNumber } from '../../dynamodb-warm-throughput.js';
@@ -439,6 +440,35 @@ export function toSdkReplicaThroughputOverrides(
     maskSecrets
   );
   return merged ? { OnDemandThroughputOverride: merged } : {};
+}
+
+/**
+ * Only fixed overrides belong in the regional wait (#8348). A read
+ * derived from MinCapacity seeds an auto-scaled table or index. It can
+ * move independently and the baseline reads its policy, not that number.
+ */
+export function fixedReplicaReads(
+  replica: Record<string, unknown>,
+  update: UpdateReplicationGroupMemberAction
+): UpdateReplicationGroupMemberAction | undefined {
+  const managed = (entry: Record<string, unknown> | undefined): boolean =>
+    asRecord(entry?.['ReadProvisionedThroughputSettings'])?.['ReadCapacityAutoScalingSettings'] !==
+    undefined;
+  const table = managed(replica) ? undefined : update.ProvisionedThroughputOverride;
+  const declared = replica['GlobalSecondaryIndexes'];
+  const indexes = update.GlobalSecondaryIndexes?.filter((index) => {
+    if (!index.ProvisionedThroughputOverride) return false;
+    const source = Array.isArray(declared)
+      ? declared.find((item) => asRecord(item)?.['IndexName'] === index.IndexName)
+      : undefined;
+    return !managed(asRecord(source));
+  });
+  if (!table && !indexes?.length) return undefined;
+  return {
+    RegionName: update.RegionName,
+    ...(table && { ProvisionedThroughputOverride: table }),
+    ...(indexes?.length && { GlobalSecondaryIndexes: indexes }),
+  };
 }
 
 /** One CFn on-demand ceiling as the template states it, before coercion. */

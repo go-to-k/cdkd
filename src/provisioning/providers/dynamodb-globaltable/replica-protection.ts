@@ -32,7 +32,11 @@ import {
   asRecord,
 } from './capacity.js';
 import type { ThroughputDiagnostic } from './throughput.js';
-import { toSdkReplicaGlobalSecondaryIndexes, toSdkReplicaThroughputOverrides } from './gsi-diff.js';
+import {
+  fixedReplicaReads,
+  toSdkReplicaGlobalSecondaryIndexes,
+  toSdkReplicaThroughputOverrides,
+} from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
@@ -150,23 +154,26 @@ export async function addReplica(
   if (create.ProvisionedThroughputOverride || provisionedIndexes?.length) {
     // The replica reads ACTIVE while the table still reads UPDATING.
     await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    const replicaUpdate = {
+      RegionName: region,
+      ...(create.ProvisionedThroughputOverride && {
+        ProvisionedThroughputOverride: create.ProvisionedThroughputOverride,
+      }),
+      ...(provisionedIndexes?.length && { GlobalSecondaryIndexes: provisionedIndexes }),
+    };
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: tableName,
-        ReplicaUpdates: [
-          {
-            Update: {
-              RegionName: region,
-              ...(create.ProvisionedThroughputOverride && {
-                ProvisionedThroughputOverride: create.ProvisionedThroughputOverride,
-              }),
-              ...(provisionedIndexes?.length && { GlobalSecondaryIndexes: provisionedIndexes }),
-            },
-          },
-        ],
+        ReplicaUpdates: [{ Update: replicaUpdate }],
       })
     );
-    await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
+    const fixed = fixedReplicaReads(replica, replicaUpdate);
+    await this.waitForGlobalTableSettled(
+      tableName,
+      logicalId,
+      maskSecrets,
+      fixed ? { replicaUpdate: fixed } : {}
+    );
   }
 
   // `CreateReplicationGroupMemberAction` has no deletion-protection member,

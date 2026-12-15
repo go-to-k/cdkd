@@ -13,6 +13,7 @@ import {
 } from './replica-shape.js';
 import { autoScalingTargetKey, asRecord } from './capacity.js';
 import {
+  fixedReplicaReads,
   toSdkReplicaGlobalSecondaryIndexes,
   toSdkReplicaThroughputOverrides,
   diffReplicas,
@@ -367,9 +368,15 @@ export async function updatePhaseReplicas(
         ReplicaUpdates: [{ Update: updateAction }],
       })
     );
-    // The replica reads ACTIVE throughout: only the table's status shows the
-    // region has not moved yet, about 40 seconds on (measured, go-to-k/cdkd#5604).
-    await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, { region });
+    // The regional table can lag its ACTIVE replica status (#5604)
+    // and fixed reads can lag the regional table status (#8348).
+    const fixed = fixedReplicaReads(replica, updateAction);
+    await this.waitForGlobalTableSettled(
+      physicalId,
+      logicalId,
+      maskSecrets,
+      fixed ? { replicaUpdate: fixed } : { region }
+    );
   }
   const addedReplicaRegions = new Set(replicaDiff.added.map((r) => r['Region']));
   if (modeUpdate !== undefined && readReplicationMode(properties).kind === 'usable') {

@@ -93,7 +93,7 @@ export async function applyAutoScalingDiff(
   // go-to-k/cdkd#4946: the delete's flag, set once the teardown may have
   // removed a policy or target. Absent on every create / update caller.
   progress?: DeleteProgress
-): Promise<void> {
+): Promise<{ minCapacity: number; maxCapacity: number } | void> {
   // go-to-k/cdkd#5487: the top-level key these settings belong to — an
   // index's, the table's write side, or a replica's read side.
   const autoScalingKey =
@@ -255,7 +255,7 @@ export async function applyAutoScalingDiff(
             `TargetValue is missing or non-numeric — skipping PutScalingPolicy. ` +
             `Provide TargetTrackingScalingPolicyConfiguration.TargetValue in the template.`
         );
-        return;
+        return { minCapacity, maxCapacity };
       }
       const targetTrackingConfig: Record<string, unknown> = {
         PredefinedMetricSpecification: { PredefinedMetricType: metricType },
@@ -328,7 +328,7 @@ export async function applyAutoScalingDiff(
             `Run: ${pasteableAwsCommand(maskSecrets)`aws application-autoscaling put-scaling-policy --policy-name ${policyName} --service-namespace dynamodb --resource-id ${resourceId} --scalable-dimension ${dimension} --policy-type TargetTrackingScaling`.render()}`
         );
       }
-      return;
+      return { minCapacity, maxCapacity };
     }
 
     // newEnabled === false, oldEnabled === true: tear down.

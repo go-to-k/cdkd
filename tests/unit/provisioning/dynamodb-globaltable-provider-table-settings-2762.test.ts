@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import fc from 'fast-check';
+import { fixedReplicaReads } from '../../../src/provisioning/providers/dynamodb-globaltable/gsi-diff.js';
+import { awsSdkError } from '../_aws-sdk-error.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 import {
   CreateTableCommand,
@@ -20,6 +23,10 @@ import {
  *    table's read ceiling and capacity, valid only with settings replication
  *    ENABLED, and never beside the same block on a replica.
  *  - `TableType`: no API member; `Regional` on two replicas is refused.
+ * CapacityOrder (CdkdGlobalTableCapacity.tla:78) -> only pair the read with
+ * a write capacity observed after the target adjustment (#8340).
+ * ReplicaBaseline (CdkdGlobalTableCapacity.tla:102) -> capture only once
+ * the regional table and named indexes show the fixed reads (#8348).
  */
 
 const { mockSend, scalingSend, warnSpy, debugSpy, settleSpy, deadline, watchLabels } = vi.hoisted(() => ({
@@ -78,7 +85,23 @@ vi.mock('@aws-sdk/client-dynamodb', async () => {
   return {
     ...actual,
     DynamoDBClient: vi.fn((cfg: { region?: string } | undefined) => ({
-      send: mockSend,
+      send: async (command: { constructor: { name: string } }) => {
+        const result = await mockSend(command);
+        if (command.constructor.name !== 'DescribeTableCommand' || !result?.Table) return result;
+        // By default the regional describe sees the last applied override.
+        // The #8348 tests supply their own delayed regional responses.
+        const last = updates().flatMap((u) => (u['ReplicaUpdates'] as Rec[] | undefined) ?? [])
+          .map((entry) => entry['Update'] as Rec | undefined)
+          .findLast((entry) => entry?.['RegionName'] === cfg?.region);
+        if (!last) return result;
+        return { Table: {
+          ...result.Table,
+          ProvisionedThroughput: { ...result.Table.ProvisionedThroughput, ...(last['ProvisionedThroughputOverride'] as Rec) },
+          GlobalSecondaryIndexes: (last['GlobalSecondaryIndexes'] as Rec[] | undefined)?.map((index) => ({
+            IndexName: index['IndexName'], ProvisionedThroughput: index['ProvisionedThroughputOverride'],
+          })) ?? result.Table.GlobalSecondaryIndexes,
+        } };
+      },
       config: { region: () => Promise.resolve(cfg?.region ?? 'us-east-1') },
     })),
   };
@@ -865,6 +888,157 @@ describe('update', () => {
       expect(updates()).toEqual([]);
     });
 
+    // Registering an out-of-bounds target starts a write adjustment. A
+    // subsequent UpdateTable must see the new capacity, even if the first
+    // describe after registration still says ACTIVE with the old capacity.
+    const adjustWrites = (units: number): void => {
+      scalingSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'RegisterScalableTargetCommand') {
+          live = {
+            ...live,
+            ProvisionedThroughput: { ...(live['ProvisionedThroughput'] as Rec), WriteCapacityUnits: units },
+          };
+        }
+        return Promise.resolve({});
+      });
+    };
+
+    const SHRINK_BUDGET_MS = 60_000;
+    it('preserves CapacityOrder for changing local read and write targets (#8340)', async () => {
+      const seed = Number(process.env['CDKD_PBT_SEED'] ?? 8340);
+      const numRuns = Number(process.env['CDKD_PBT_RUNS'] ?? 16);
+      const reached = new Set<string>();
+      await fc.assert(
+        fc.asyncProperty(
+          fc.tuple(fc.integer({ min: 1, max: 20 }), fc.integer({ min: 1, max: 20 })).filter(([a, b]) => a !== b),
+          fc.boolean(),
+          async ([old, next], tableLevel) => {
+            vi.clearAllMocks();
+            reached.add([tableLevel ? 'table' : 'replica', old < next ? 'up' : 'down'].join('-'));
+            const props = (units: number): Rec => {
+              const write = {
+                WriteCapacityAutoScalingSettings: {
+                  MinCapacity: units,
+                  MaxCapacity: units,
+                  ...(tableLevel && { TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 } }),
+                },
+              };
+              return tableLevel
+                ? {
+                    ...local({}, write),
+                    Replicas: ENABLED_REPLICA,
+                    ReadProvisionedThroughputSettings: { ReadCapacityUnits: units },
+                  }
+                : local({ ReadCapacityUnits: units }, write);
+            };
+            live = { ...live, ProvisionedThroughput: { ReadCapacityUnits: old, WriteCapacityUnits: old } };
+            adjustWrites(next);
+            await update(props(next), props(old));
+            expect(throughputs()).toEqual([{ ReadCapacityUnits: next, WriteCapacityUnits: next }]);
+            const write = scalingSend.mock.calls.findIndex(
+              ([cmd]) => cmd.constructor.name === 'RegisterScalableTargetCommand'
+            );
+            expect(scalingSend.mock.calls[write]![0].input).toMatchObject({
+              MinCapacity: next,
+              MaxCapacity: next,
+            });
+            expect(scalingSend.mock.calls.some(
+              ([cmd]) => cmd.constructor.name === 'PutScalingPolicyCommand'
+            )).toBe(tableLevel);
+            const sent = mockSend.mock.invocationCallOrder[
+              mockSend.mock.calls.findIndex(([cmd]) => cmd instanceof UpdateTableCommand)
+            ]!;
+            const scaled = scalingSend.mock.invocationCallOrder[write]!;
+            expect(mockSend.mock.calls.some(([cmd], i) => {
+              const order = mockSend.mock.invocationCallOrder[i]!;
+              return cmd.constructor.name === 'DescribeTableCommand' && scaled < order && order < sent;
+            })).toBe(true);
+          }
+        ),
+        {
+          seed,
+          numRuns,
+          timeout: 5000,
+          examples: [[[3, 4], false], [[4, 3], false], [[3, 4], true], [[4, 3], true]],
+        }
+      );
+      if (seed === 8340 && numRuns >= 4) {
+        expect([...reached].sort()).toEqual(['replica-down', 'replica-up', 'table-down', 'table-up']);
+      }
+    }, SHRINK_BUDGET_MS);
+
+    it('waits through stale ACTIVE and in-range UPDATING before using the observed write on replay', async () => {
+      const read = local({ ReadCapacityUnits: 8 }, scaling(4));
+      const previous = local({ ReadCapacityUnits: 7 }, scaling(3));
+      let polls = 0;
+      const respond = mockSend.getMockImplementation()!;
+      scalingSend.mockImplementationOnce(() => {
+        mockSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+          if (cmd.constructor.name === 'DescribeTableCommand') {
+            polls++;
+            return Promise.resolve({
+              Table: {
+                ...live,
+                TableStatus: polls === 2 ? 'UPDATING' : 'ACTIVE',
+                ProvisionedThroughput: { ReadCapacityUnits: 7, WriteCapacityUnits: [3, 4][polls - 1] ?? 6 },
+              },
+            });
+          }
+          return respond(cmd);
+        });
+        return Promise.resolve({});
+      });
+      const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+        fn();
+        return 0;
+      }) as unknown as typeof setTimeout);
+      try {
+        await update(read, previous, { replayingState: true });
+        expect(throughputs()).toEqual([{ ReadCapacityUnits: 8, WriteCapacityUnits: 6 }]);
+      } finally {
+        timers.mockRestore();
+      }
+    });
+
+    it('leaves an in-range write alone without polling between registration and the read', async () => {
+      await update(local({ ReadCapacityUnits: 8 }, scaling(2)), local({ ReadCapacityUnits: 7 }, scaling(3)));
+      expect(throughputs()).toEqual([{ ReadCapacityUnits: 8, WriteCapacityUnits: 3 }]);
+      const firstUpdate = mockSend.mock.calls.findIndex(([cmd]) => cmd instanceof UpdateTableCommand);
+      const register = scalingSend.mock.calls.findIndex(
+        ([cmd]) => cmd.constructor.name === 'RegisterScalableTargetCommand'
+      );
+      expect(register).toBeGreaterThanOrEqual(0);
+      const sent = mockSend.mock.invocationCallOrder[firstUpdate]!;
+      const scaled = scalingSend.mock.invocationCallOrder[register]!;
+      expect(scaled).toBeLessThan(sent);
+      expect(mockSend.mock.calls.some(([cmd], i) => {
+        const order = mockSend.mock.invocationCallOrder[i]!;
+        return cmd.constructor.name === 'DescribeTableCommand' && scaled < order && order < sent;
+      })).toBe(false);
+    });
+
+    it('stops before UpdateTable if a registered write never converges', async () => {
+      const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+        fn();
+        return 0;
+      }) as unknown as typeof setTimeout);
+      try {
+        await expect(update(local({ ReadCapacityUnits: 8 }, scaling(4)), local({ ReadCapacityUnits: 7 }, scaling(3)), {
+          maskSecrets: (message: string) => message.replaceAll(TABLE, '***'),
+        })).rejects.toThrow(/Table \*\*\* and its replicas did not settle .*with write capacity/);
+        expect(updates()).toEqual([]);
+      } finally {
+        timers.mockRestore();
+      }
+    });
+
+    it('does not poll for a registration that failed', async () => {
+      scalingSend.mockRejectedValueOnce(awsSdkError('registration refused', 'ValidationException'));
+      await update(local({ ReadCapacityUnits: 8 }, scaling(4)), local({ ReadCapacityUnits: 7 }, scaling(3)));
+      expect(warnSpy.mock.calls.flat().join(' ')).toContain('Could not register');
+      expect(throughputs()).toEqual([{ ReadCapacityUnits: 8, WriteCapacityUnits: 3 }]);
+    });
+
     it('sends a flat read change on the local replica with the write side AWS holds', async () => {
       await update(
         local({ ReadCapacityUnits: 8 }, scaling(3)),
@@ -929,6 +1103,7 @@ describe('update', () => {
 
     it('sends no literal for an auto-scaled side, whichever way it changes', async () => {
       const read = { ReadCapacityUnits: 7 };
+      adjustWrites(4);
       await update(local(read, scaling(4)), local(read, scaling(3)));
       await update(local(read, scaling(3)), local(read, { WriteCapacityUnits: 3 }));
       const autoRead = { ReadCapacityAutoScalingSettings: { MinCapacity: 2, MaxCapacity: 9 } };
@@ -1024,6 +1199,43 @@ describe('update', () => {
           { Region: 'us-west-2', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 } },
         ],
       });
+
+      it('registers the write target before a replicated read override (#8340)', async () => {
+        adjustWrites(4);
+        let afterRegistration = 0;
+        let pollsAtOverride = 0;
+        const respond = mockSend.getMockImplementation()!;
+        mockSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+          if (cmd.constructor.name === 'DescribeTableCommand' && scalingSend.mock.calls.length > 0) {
+            afterRegistration++;
+            if (afterRegistration === 1) {
+              return Promise.resolve({
+                Table: {
+                  ...live,
+                  Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'UPDATING' }],
+                },
+              });
+            }
+          }
+          if (cmd instanceof UpdateTableCommand && cmd.input.ReplicaUpdates) pollsAtOverride = afterRegistration;
+          return respond(cmd);
+        });
+        await update(replicated(8, scaling(4)), replicated(7, scaling(3)));
+        expect(pollsAtOverride).toBeGreaterThanOrEqual(2);
+        const registration = scalingSend.mock.calls.findIndex(
+          ([cmd]) => cmd.constructor.name === 'RegisterScalableTargetCommand'
+        );
+        const override = mockSend.mock.calls.findIndex(
+          ([cmd]) => cmd instanceof UpdateTableCommand && cmd.input.ReplicaUpdates
+        );
+        expect(registration).toBeGreaterThanOrEqual(0);
+        expect(override).toBeGreaterThanOrEqual(0);
+        expect(scalingSend.mock.invocationCallOrder[registration]).toBeLessThan(
+          mockSend.mock.invocationCallOrder[override]!
+        );
+        expect(throughputs()).toEqual([]);
+      });
+
       const override = { ReadCapacityUnits: 2 };
       let regionalRead: number;
       const regionalClient = () =>
@@ -1181,6 +1393,28 @@ describe('update', () => {
         }
       );
 
+      it('uses the adjusted write when the last other region leaves (#8340)', async () => {
+        dropReplicaOnDelete();
+        adjustWrites(4);
+        const moved = leavesOneRegion(scaling(4));
+        (moved['Replicas'] as Rec[])[0]!['ReadProvisionedThroughputSettings'] = {
+          ReadCapacityUnits: 8,
+        };
+        await update(moved, replicated(7, scaling(3)));
+        expect(throughputs()).toEqual([{ ReadCapacityUnits: 8, WriteCapacityUnits: 4 }]);
+        const registration = scalingSend.mock.calls.findIndex(
+          ([cmd]) => cmd.constructor.name === 'RegisterScalableTargetCommand'
+        );
+        const paired = mockSend.mock.calls.findIndex(
+          ([cmd]) => cmd instanceof UpdateTableCommand && cmd.input.ProvisionedThroughput
+        );
+        expect(registration).toBeGreaterThanOrEqual(0);
+        expect(paired).toBeGreaterThanOrEqual(0);
+        expect(mockSend.mock.invocationCallOrder[paired]).toBeGreaterThan(
+          scalingSend.mock.invocationCallOrder[registration]!
+        );
+      });
+
       it('sends a read change as ProvisionedThroughput on the table leaving one region', async () => {
         dropReplicaOnDelete();
         const moved = leavesOneRegion(scaling(3));
@@ -1209,6 +1443,7 @@ describe('update', () => {
           ReadCapacityUnits: 5,
         };
         const finished: string[] = [];
+        regionalRead = 5;
         await update(next, replicated(7, scaling(3)));
         finished.push(...statuses);
         expect(finished).toEqual([]);
@@ -1236,7 +1471,7 @@ describe('update', () => {
             if (!updated) return Promise.resolve({ Table: live });
             const TableStatus = regional.shift() ?? 'ACTIVE';
             reads.push(TableStatus);
-            return Promise.resolve({ Table: { ...live, TableStatus } });
+            return Promise.resolve({ Table: { ...live, TableStatus, ProvisionedThroughput: { ReadCapacityUnits: 5 } } });
           },
         }));
         const next = replicated(7, scaling(3));
@@ -1267,6 +1502,7 @@ describe('update', () => {
         (next['Replicas'] as Rec[])[1]!['ReadProvisionedThroughputSettings'] = {
           ReadCapacityUnits: 6,
         };
+        regionalRead = 6;
         await update(next, replicated(7, scaling(3)));
         expect(leftAtReplicaStep).toBe(0);
       });
@@ -1386,6 +1622,133 @@ describe('update', () => {
         }
       });
     });
+
+    it('waits only for fixed overrides in a mix of managed and fixed reads (#8348)', () => {
+      const region = { RegionName: 'us-west-2' };
+      const fixed = { ProvisionedThroughputOverride: { ReadCapacityUnits: 5 } };
+      const managed = {
+        ReadProvisionedThroughputSettings: {
+          ReadCapacityAutoScalingSettings: { MinCapacity: 5, MaxCapacity: 10 },
+        },
+      };
+      const first = { IndexName: 'first', ...fixed };
+      const second = { IndexName: 'second', ...fixed };
+      const action = { ...region, ...fixed, GlobalSecondaryIndexes: [first, second] };
+      const indexes = [{ IndexName: 'second', ...managed }, { IndexName: 'first' }];
+      expect(fixedReplicaReads({ ...managed, GlobalSecondaryIndexes: indexes }, action)).toEqual({
+        ...region, GlobalSecondaryIndexes: [first],
+      });
+      expect(fixedReplicaReads({ GlobalSecondaryIndexes: indexes }, action)).toEqual({
+        ...region, ...fixed, GlobalSecondaryIndexes: [first],
+      });
+      expect(fixedReplicaReads(managed, { ...region, ...fixed })).toBeUndefined();
+      expect(fixedReplicaReads({}, { ...region, OnDemandThroughputOverride: { MaxReadRequestUnits: 5 } })).toBeUndefined();
+      expect(action.GlobalSecondaryIndexes).toEqual([first, second]);
+    });
+
+    it('preserves ReplicaBaseline before capture on added and modified replicas (#8348)', async () => {
+      const seed = Number(process.env['CDKD_PBT_SEED'] ?? 8348);
+      const numRuns = Number(process.env['CDKD_PBT_RUNS'] ?? 16);
+      const reached = new Set<string>();
+      const respond = mockSend.getMockImplementation() as (c: unknown) => unknown;
+      const original = live;
+      await fc.assert(fc.asyncProperty(
+        fc.constantFrom('added', 'modified'), fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 }),
+        async (kind, tableLag, indexLag) => {
+        vi.clearAllMocks();
+        live = {
+          ...original,
+          BillingModeSummary: { BillingMode: 'PROVISIONED' },
+          GlobalSecondaryIndexes: [{
+            IndexName: 'gsi1', IndexStatus: 'ACTIVE',
+            ProvisionedThroughput: { ReadCapacityUnits: 4, WriteCapacityUnits: 3 },
+          }],
+        };
+        const one = local({ ReadCapacityUnits: 3 }, scaling(3));
+        const withWest = (table: number, index: number) => ({
+          ...one,
+          Replicas: [...(one['Replicas'] as Rec[]), {
+            Region: 'us-west-2',
+            ReadProvisionedThroughputSettings: { ReadCapacityUnits: table },
+            GlobalSecondaryIndexes: [{
+              IndexName: 'gsi1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: index },
+            }],
+          }],
+        });
+        const active = [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }];
+        if (kind === 'modified') live = { ...live, Replicas: active };
+        let sent = false;
+        mockSend.mockImplementation((command: { input: Rec }) => {
+          const entry = (command.input['ReplicaUpdates'] as Rec[] | undefined)?.[0];
+          if (entry?.['Create']) live = { ...live, Replicas: active };
+          if ((entry?.['Update'] as Rec | undefined)?.['RegionName'] === 'us-west-2') sent = true;
+          return respond(command);
+        });
+        // Each response is ACTIVE. An unrelated index has the target's
+        // desired value even while gsi1 is stale.
+        const polls = Array.from({ length: Math.max(tableLag, indexLag) + 1 }, (_, i) =>
+          [i < tableLag ? 3 : 2, i < indexLag ? 4 : 6]
+        );
+        const region = vi.spyOn(
+          DynamoDBGlobalTableProvider.prototype as unknown as { getRegionalClient: (region: string) => unknown },
+          'getRegionalClient'
+        ).mockImplementation((name) => ({
+          send: (command: { constructor: { name: string } }) => {
+            if (!sent || name !== 'us-west-2' || command.constructor.name !== 'DescribeTableCommand') {
+              return mockSend(command);
+            }
+            const [read, index] = polls.shift() ?? [2, 6];
+            return Promise.resolve({ Table: {
+              ...live,
+              ProvisionedThroughput: { ReadCapacityUnits: read },
+              GlobalSecondaryIndexes: [
+                // A false match while gsi1 lags, then a distinct value so
+                // the saved observation must pick the named index too.
+                { IndexName: 'other', ProvisionedThroughput: { ReadCapacityUnits: index === 6 ? 9 : 6 } },
+                { IndexName: 'gsi1', ProvisionedThroughput: { ReadCapacityUnits: index } },
+              ],
+            } });
+          },
+        }));
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          const updating = update(withWest(2, 6), kind === 'added' ? one : withWest(3, 4));
+          const completed = expect(updating).resolves.toBeDefined();
+          await vi.advanceTimersByTimeAsync(4000);
+          await completed;
+          expect(sent).toBe(true);
+          expect(polls).toEqual([]);
+          // update() returns attributes. The subsequent read supplies the
+          // saved observation, just as it does in the deployment engine.
+          const captured = await new DynamoDBGlobalTableProvider().readCurrentState(
+            TABLE, 'T', RESOURCE_TYPE, withWest(2, 6)
+          );
+          expect(captured).toMatchObject({ Replicas: expect.arrayContaining([
+            expect.objectContaining({
+              Region: 'us-west-2',
+              ReadProvisionedThroughputSettings: { ReadCapacityUnits: 2 },
+              GlobalSecondaryIndexes: expect.arrayContaining([
+                expect.objectContaining({
+                  IndexName: 'gsi1',
+                  ReadProvisionedThroughputSettings: { ReadCapacityUnits: 6 },
+                }),
+              ]),
+            }),
+          ]) });
+          if (tableLag !== indexLag) reached.add(kind + (tableLag > indexLag ? '-table' : '-index'));
+        } finally {
+          vi.useRealTimers();
+          region.mockRestore();
+          mockSend.mockImplementation(respond);
+        }
+      }), {
+        seed, numRuns, timeout: 5000,
+        examples: [['added', 0, 2], ['added', 2, 0], ['modified', 0, 2], ['modified', 2, 0]],
+      });
+      if (seed === 8348 && numRuns >= 4) {
+        expect([...reached].sort()).toEqual(['added-index', 'added-table', 'modified-index', 'modified-table']);
+      }
+    }, SHRINK_BUDGET_MS);
 
     it('re-sends an added replica override: DynamoDB drops the one on Create', async () => {
       const west = {

@@ -671,13 +671,14 @@ export async function updatePhaseTable(
       })
     );
   }
+  let writeCapacity = describeResp.Table?.ProvisionedThroughput?.WriteCapacityUnits;
   if (
     autoScalingMeaningful &&
     !literalWriteMoves &&
     !keepLiveWriteScaling &&
     !deepEqual(writeAutoScalingOld, effectiveNewAutoScaling)
   ) {
-    await this.applyAutoScalingDiff(
+    const registered = await this.applyAutoScalingDiff(
       physicalId,
       'dynamodb:table:WriteCapacityUnits',
       writeAutoScalingOld,
@@ -687,6 +688,24 @@ export async function updatePhaseTable(
       undefined,
       maskSecrets
     );
+    // #8340: registration can start an asynchronous capacity adjustment.
+    // The next UpdateTable must neither race it nor pair a read change with
+    // the old write value. An in-range target needs no additional AWS call.
+    if (
+      registered &&
+      // Never poll for an impossible range (e.g. a missing upper bound
+      // sent as zero on replay). AWS normally rejects it at registration.
+      registered.minCapacity <= registered.maxCapacity &&
+      oldBilling === 'PROVISIONED' &&
+      writeCapacity !== undefined &&
+      writeCapacity > 0 &&
+      (writeCapacity < registered.minCapacity || writeCapacity > registered.maxCapacity)
+    ) {
+      const settled = await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, {
+        writeBounds: registered,
+      });
+      writeCapacity = settled.ProvisionedThroughput?.WriteCapacityUnits;
+    }
     autoScalingApplied.add(
       autoScalingTargetKey({
         dimension: 'dynamodb:table:WriteCapacityUnits',
@@ -709,9 +728,9 @@ export async function updatePhaseTable(
   if (tableCapacityChange) {
     const liveThroughput = describeResp.Table?.ProvisionedThroughput;
     const sendRead = tableCapacityChange.read ?? liveThroughput?.ReadCapacityUnits;
-    const sendWrite = tableCapacityChange.write ?? liveThroughput?.WriteCapacityUnits;
+    const sendWrite = tableCapacityChange.write ?? writeCapacity;
     const readMoves = sendRead !== liveThroughput?.ReadCapacityUnits;
-    const writeMoves = sendWrite !== liveThroughput?.WriteCapacityUnits;
+    const writeMoves = sendWrite !== writeCapacity;
     if (sendRead !== undefined && sendWrite !== undefined && (readMoves || writeMoves)) {
       markUnsettled(
         ...(readMoves ? tableCapacityChange.readKeys : []),
