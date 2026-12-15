@@ -14,6 +14,8 @@
 #      autoDeleteObjects / BucketDeployment custom resources run in the Lambda
 #      runtime image locally. Assert the BucketDeployment's file landed and
 #      each RDS database uses its custom parameter group with rds.force_ssl=1.
+#      The secret attached to the cluster holds its engine, host, port and
+#      dbClusterIdentifier beside the credentials (go-to-k/cdkd#8349).
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -25,7 +27,9 @@
 #   3. `cdkd local start-api --from-state --aws-emulator`: an HTTP API route
 #      sends an SQS message to the deployed queue and receives it back.
 #   4. UPDATE (CDKD_TEST_UPDATE=true): a GSI, more memory, a new env value,
-#      and rds.force_ssl=0 on both custom RDS parameter groups.
+#      rds.force_ssl=0 on both custom RDS parameter groups, and the secret
+#      attachment moved to the instance (dbInstanceIdentifier replaces
+#      dbClusterIdentifier).
 #      Assert the table was updated in place (CreationDateTime unchanged), the
 #      GSI and memory reached the emulator, and a local invoke sees the new
 #      env value.
@@ -33,6 +37,9 @@
 #      emulator has no `cdk bootstrap` SSM parameter, naming it
 #      (go-to-k/cdkd#6410), and plans every resource once the parameter exists,
 #      types the emulator's registry lacks included (go-to-k/cdkd#6411).
+#   4d. Rename the secret attachment (the old record's delete keeps the new
+#      one's keys), then remove it (only the credentials remain)
+#      (go-to-k/cdkd#8349).
 #   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
 #      locally again, and every resource plus the state record is gone.
 #
@@ -110,7 +117,9 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
 while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
-unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_ROLE_ARN
+unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN
+# The DbPassword parameter's default in lib/: a dummy the emulator holds, compared, never printed.
+FIXTURE_DB_PASSWORD=cdkd-emulator-fixture-only
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
 export AWS_CA_BUNDLE="${RUN_DIR}/ca.pem"
@@ -221,6 +230,45 @@ assert_rds_parameter_groups() {
   echo "    OK: both databases use their custom parameter groups with user rds.force_ssl=${expected}"
 }
 
+# go-to-k/cdkd#8349: the attachment's keys in the secret, as one line that
+# never includes the password itself (only whether it survived the merge).
+assert_secret_attachment() { # usage: assert_secret_attachment cluster|instance
+  local expected actual endpoint
+  if [ "$1" = cluster ]; then
+    endpoint="$(aws rds describe-db-clusters --db-cluster-identifier "${DB_CLUSTER}" \
+      --query 'DBClusters[0].[Endpoint,Port]' --output text)" || return 1
+    expected="postgres ${endpoint//$'\t'/ } ${DB_CLUSTER} - cdkd true"
+  else
+    endpoint="$(aws rds describe-db-instances --db-instance-identifier "${DB_INSTANCE}" \
+      --query 'DBInstances[0].[Endpoint.Address,Endpoint.Port]' --output text)" || return 1
+    expected="postgres ${endpoint//$'\t'/ } - ${DB_INSTANCE} cdkd true"
+  fi
+  actual="$(aws secretsmanager get-secret-value --secret-id "${DB_SECRET}" --query SecretString --output text \
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[.engine, .host, (.port | tostring), (.dbClusterIdentifier // "-"), (.dbInstanceIdentifier // "-"), .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster instance username password-unchanged)" >&2; exit 1; }
+  echo "    OK: the secret holds the ${1}'s connection information beside its credentials"
+}
+
+# The DocumentDB cluster's secret: engine mongo, its endpoint and identifier.
+assert_docdb_secret_attachment() {
+  local expected actual endpoint
+  endpoint="$(aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}" \
+    --query 'DBClusters[0].[Endpoint,Port]' --output text)" || return 1
+  expected="mongo ${endpoint//$'\t'/ } ${DOCDB_CLUSTER} cdkd true"
+  actual="$(aws secretsmanager get-secret-value --secret-id "${DOCDB_SECRET}" --query SecretString --output text \
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[.engine, .host, (.port | tostring), .dbClusterIdentifier, .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DOCDB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster username password-unchanged)" >&2; exit 1; }
+  echo "    OK: the DocumentDB secret holds the cluster's connection information"
+}
+
+assert_secret_detached() {
+  local actual
+  actual="$(aws secretsmanager get-secret-value --secret-id "${DB_SECRET}" --query SecretString --output text \
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[(keys - ["password", "username"] | join(",")), .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = " cdkd true" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}' after the attachment was removed, expected ' cdkd true' (other keys, username, password-unchanged)" >&2; exit 1; }
+  echo "    OK: removing the attachment left only the credentials"
+}
+
 # --- Phase 0: start the emulator ---------------------------------------------
 echo "==> Phase 0: start AWS Emulator (${IMAGE}) on ${EMU}"
 mkdir -p "${EMU_HOME}"
@@ -296,12 +344,17 @@ CLUSTER_GROUP="$(output_value "${DEPLOY_LOG}" ClusterParameterGroupName)"
 INSTANCE_GROUP="$(output_value "${DEPLOY_LOG}" InstanceParameterGroupName)"
 DB_CLUSTER="$(output_value "${DEPLOY_LOG}" DbClusterIdentifier)"
 DB_INSTANCE="$(output_value "${DEPLOY_LOG}" DbInstanceIdentifier)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}"; do
+DB_SECRET="$(output_value "${DEPLOY_LOG}" DbSecretArn)"
+DOCDB_SECRET="$(output_value "${DEPLOY_LOG}" DocDbSecretArn)"
+DOCDB_CLUSTER="$(output_value "${DEPLOY_LOG}" DocDbClusterIdentifier)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
 done
 assert_rds_parameter_groups 1
+assert_secret_attachment cluster
+assert_docdb_secret_attachment
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"
@@ -457,6 +510,7 @@ fi
 strip_ansi "${UPDATE_LOG}"
 grep -q 'Changes: 0 to create, [1-9][0-9]* to update, 0 to delete' "${UPDATE_LOG}" || { echo "FAIL: the update was not in place" >&2; grep 'Changes:' "${UPDATE_LOG}" >&2; exit 1; }
 assert_rds_parameter_groups 0
+assert_secret_attachment instance
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 [ "${CREATED_BEFORE}" = "${CREATED_AFTER}" ] || { echo "FAIL: table was replaced (CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER})" >&2; exit 1; }
 GSI="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.GlobalSecondaryIndexes[].IndexName' --output text)"
@@ -529,6 +583,23 @@ added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
 echo "    OK: rollback restored the retained value and reset the new override"
 
+# --- Phase 4d: rename, then remove, the secret attachment (go-to-k/cdkd#8349) ---
+# The renamed attachment is created before the old one is deleted, both on one
+# secret: the old record's delete must leave the new one's keys.
+echo "==> Phase 4d: rename, then remove, the secret attachment"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=renamed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: deploy renaming the secret attachment failed" >&2
+  tail -30 "${UPDATE_LOG}" >&2
+  exit 1
+fi
+assert_secret_attachment instance
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=removed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: deploy removing the secret attachment failed" >&2
+  tail -30 "${UPDATE_LOG}" >&2
+  exit 1
+fi
+assert_secret_detached
+
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
@@ -554,6 +625,9 @@ assert_gone "cluster ${DB_CLUSTER} still exists after destroy" aws rds describe-
 assert_gone "instance ${DB_INSTANCE} still exists after destroy" aws rds describe-db-instances --db-instance-identifier "${DB_INSTANCE}"
 assert_gone "cluster parameter group ${CLUSTER_GROUP} still exists after destroy" aws rds describe-db-cluster-parameter-groups --db-cluster-parameter-group-name "${CLUSTER_GROUP}"
 assert_gone "instance parameter group ${INSTANCE_GROUP} still exists after destroy" aws rds describe-db-parameter-groups --db-parameter-group-name "${INSTANCE_GROUP}"
+assert_gone "secret ${DB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DB_SECRET}"
+assert_gone "secret ${DOCDB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DOCDB_SECRET}"
+assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2

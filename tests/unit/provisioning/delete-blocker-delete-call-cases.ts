@@ -79,6 +79,16 @@ export const DELETE_CASES: Readonly<Record<string, DeleteCase>> = {
     },
   },
   'AWS::WAFv2::WebACL': { responses: { GetWebACLCommand: { LockToken: 'lock-1' } } },
+  // The attachment's keys in the secret: the delete writes the secret back without them.
+  'AWS::SecretsManager::SecretTargetAttachment': {
+    physicalId: ARN('secretsmanager', 'secret:db-AbCdEf'),
+    properties: { TargetType: 'AWS::RDS::DBCluster' },
+    responses: {
+      GetSecretValueCommand: {
+        SecretString: JSON.stringify({ password: 'p', engine: 'postgres', host: 'h', port: 5432, dbClusterIdentifier: 'c' }),
+      },
+    },
+  },
   'AWS::ApiGateway::Authorizer': { properties: { RestApiId: 'api1' } },
   'AWS::ApiGateway::Resource': { properties: { RestApiId: 'api1' } },
   'AWS::ApiGateway::Deployment': { properties: { RestApiId: 'api1' } },

@@ -94,6 +94,7 @@ part of the type name.
 | S3Vectors | `AWS::S3Vectors::VectorBucket` |
 | Scheduler | `AWS::Scheduler::Schedule` |
 | SecretsManager | `AWS::SecretsManager::Secret` |
+| SecretsManager on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only | `AWS::SecretsManager::SecretTargetAttachment`. On real AWS it uses Cloud Control. |
 | ServiceDiscovery | `AWS::ServiceDiscovery::HttpNamespace`, `AWS::ServiceDiscovery::PrivateDnsNamespace`, `AWS::ServiceDiscovery::PublicDnsNamespace`, `AWS::ServiceDiscovery::Service` |
 | SNS | `AWS::SNS::Subscription`, `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy` |
 | SQS | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy` |

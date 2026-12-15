@@ -6,6 +6,7 @@ import { STSClient } from '@aws-sdk/client-sts';
 import { SSMClient } from '@aws-sdk/client-ssm';
 import { EventBridgeClient } from '@aws-sdk/client-eventbridge';
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
+import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import {
   ACCOUNT,
   DECLARED_DEFAULT,
@@ -43,6 +44,10 @@ import { CASES_17 } from './sdk-wire-cases-17.js';
 import { CASES_18 } from './sdk-wire-cases-18.js';
 import { CASES_18_GLOBAL_TABLE } from './sdk-wire-cases-18-globaltable.js';
 import { CASES_19, RDS_PARAMETER_GROUP_CASES, describeRdsParameterGroupWire } from './sdk-wire-cases-19.js';
+import {
+  SECRET_TARGET_ATTACHMENT_CASES,
+  describeSecretTargetAttachmentWire,
+} from './sdk-wire-cases-secret-target-attachment.js';
 import { CASES_CLOUDMAP } from './sdk-wire-cases-cloudmap.js';
 import { CASES_LOGS_DELIVERY } from './sdk-wire-cases-logs-delivery.js';
 import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
@@ -84,6 +89,7 @@ vi.mock('@aws-sdk/client-ssm', (orig) => wrap(orig, 'SSMClient'));
 vi.mock('@aws-sdk/client-eventbridge', (orig) => wrap(orig, 'EventBridgeClient'));
 vi.mock('@aws-sdk/client-cloudwatch', (orig) => wrap(orig, 'CloudWatchClient'));
 vi.mock('@aws-sdk/client-rds', (orig) => wrap(orig, 'RDSClient'));
+vi.mock('@aws-sdk/client-secrets-manager', (orig) => wrap(orig, 'SecretsManagerClient'));
 
 const clients = {
   sns: new SNSClient({}),
@@ -92,6 +98,7 @@ const clients = {
   ssm: new SSMClient({}),
   eventBridge: new EventBridgeClient({}),
   cloudWatch: new CloudWatchClient({}),
+  secretsManager: new SecretsManagerClient({}),
 };
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => clients }));
@@ -968,7 +975,7 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
   },
 ];
 const ALL_CASES: TypeCase[] = CASE_LISTS.flatMap((l) => l.cases);
-// The emulator-only RDS types have no committed CloudFormation schema fixtures.
+// The emulator-only types (RDS groups, the secret attachment) have no committed CloudFormation schema fixtures.
 // Their runner pins the serialized SDK requests directly.
 const WIRE_CASE_LISTS = [
   ...CASE_LISTS.map((list) => ({ ...list, runner: 'describeWireCases' })),
@@ -978,8 +985,18 @@ const WIRE_CASE_LISTS = [
     file: 'sdk-wire-coverage.test.ts',
     runner: 'describeRdsParameterGroupWire',
   },
+  {
+    cases: SECRET_TARGET_ATTACHMENT_CASES,
+    name: 'SECRET_TARGET_ATTACHMENT_CASES',
+    file: 'sdk-wire-coverage.test.ts',
+    runner: 'describeSecretTargetAttachmentWire',
+  },
 ];
-const ALL_WIRE_CASES = [...ALL_CASES, ...RDS_PARAMETER_GROUP_CASES];
+const ALL_WIRE_CASES = [
+  ...ALL_CASES,
+  ...RDS_PARAMETER_GROUP_CASES,
+  ...SECRET_TARGET_ATTACHMENT_CASES,
+];
 
 describe('SDK wire coverage ledger', () => {
   it.each(WIRE_CASE_LISTS)('$name is run by $file', ({ name, file, runner }) => {
@@ -1152,6 +1169,7 @@ describe('the removal-reset ledger (#7506)', () => {
 describe('SDK wire coverage', () => {
   describeWireCases(CASES);
   describeRdsParameterGroupWire(RDS_PARAMETER_GROUP_CASES);
+  describeSecretTargetAttachmentWire(SECRET_TARGET_ATTACHMENT_CASES);
 });
 
 // A case's expectations are derived through its create-only set (a skipped

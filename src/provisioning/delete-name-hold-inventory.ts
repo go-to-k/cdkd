@@ -525,6 +525,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   ),
 
   // --- unnamed: nothing a create could collide on ---
+  'AWS::SecretsManager::SecretTargetAttachment': unnamed(
+    `${API}secretsmanager/latest/apireference/API_PutSecretValue.html (keys in the secret's value; SDK provider is emulator-only)`
+  ),
   'AWS::IAM::AccessKey': unnamed(
     `${API}IAM/latest/APIReference/API_CreateAccessKey.html (AWS generates the key id)`
   ),

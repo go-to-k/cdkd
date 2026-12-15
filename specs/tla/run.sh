@@ -77,6 +77,9 @@ BUG_CONFIGS="$BUG_CONFIGS managed-stack-settle/M-prefix:NoFailedStackRecorded"
 # failed-create-recovery/CdkdFailedCreateRecovery.tla (#8179).
 CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
 BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
+# secret-attachment/CdkdSecretAttachment.tla (#8349).
+CI_CONFIGS="$CI_CONFIGS secret-attachment/A"
+BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secret-attachment/A-unread-prefix:SecretMatchesSurvivor"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
@@ -103,6 +106,7 @@ module_for() {
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
+    secret-attachment) echo CdkdSecretAttachment.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

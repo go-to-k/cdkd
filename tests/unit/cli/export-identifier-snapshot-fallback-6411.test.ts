@@ -65,6 +65,14 @@ describe('fetchPrimaryIdentifier falls back to the schema snapshot (go-to-k/cdkd
     }
   );
 
+  it('uses the secret ARN (Id) for a secret attachment when AWS Emulator has no schema (#8349)', async () => {
+    const entry = await fetchPrimaryIdentifier(
+      'AWS::SecretsManager::SecretTargetAttachment',
+      registryWithoutSchemas()
+    );
+    expect(entry).toEqual({ fields: ['Id'], importSupport: 'unknown' });
+  });
+
   it('answers a hand-kept table type with the registry identifier', async () => {
     // The table said GroupId here while the registry and the snapshot say Id, so
     // a DescribeType failure built an identifier CloudFormation IMPORT rejects
