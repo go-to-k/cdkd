@@ -5,6 +5,11 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
+import {
+  emulatorCcRouteWarnings,
+  type EmulatorRoute,
+} from '../../../provisioning/emulator-cc-noop-types.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 /**
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
@@ -34,6 +39,32 @@ export async function validateAndBuildGraph(
   );
   engine.providerRegistry.validateResourceTypes(resourceTypes);
   engine.logger.debug(`All resource types validated`);
+  // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores some types
+  // without creating them, so the deploy would report resources the emulator
+  // does not hold. Warn, not refuse: a stack whose emulator test never reads
+  // them still deploys. No AWS call, and nothing at all on real AWS.
+  if (awsEndpointOverrideActive()) {
+    const declared = Object.entries(effectiveTemplate.Resources || {}).map(([logicalId, r]) => ({
+      logicalId,
+      resourceType: r.Type,
+      properties: r.Properties,
+      provisionedBy: currentState.resources[logicalId]?.provisionedBy,
+      previousProperties: currentState.resources[logicalId]?.properties,
+    }));
+    for (const line of emulatorCcRouteWarnings(declared, (resource): EmulatorRoute => {
+      try {
+        const { provisionedBy } = engine.providerRegistry.getProviderFor({
+          ...resource,
+          quiet: true,
+        });
+        return provisionedBy === 'cc-api' ? 'cloud-control' : 'sdk';
+      } catch {
+        return null; // An unroutable type is refused elsewhere, not warned about here.
+      }
+    })) {
+      engine.logger.warn(line);
+    }
+  }
 
   // 3.5. Report top-level resource property routing decisions
   // (#614). For each resource using an SDK-unwired top-level property,

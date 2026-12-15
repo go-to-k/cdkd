@@ -247,6 +247,8 @@ describe('provider UpdateContext fence — the real tree', () => {
       'EMRInstanceGroupConfigProvider',
       'ElastiCacheProvider',
       'EmulatorRDSParameterGroupProvider',
+      'EmulatorSecretResourcePolicyProvider',
+      'EmulatorSecretRotationScheduleProvider',
       'EmulatorSecretTargetAttachmentProvider',
       'EventBridgeArchiveProvider',
       'EventBridgeBusProvider',
