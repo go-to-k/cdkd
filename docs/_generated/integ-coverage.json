@@ -7491,6 +7491,7 @@
         "eventbridge-archive",
         "eventbus-policy",
         "getatt-asg-arn-rule-name",
+        "local-aws-emulator",
         "logs-delivery",
         "recreate-renamed-logs-delivery",
         "resource-policy-fresh-principal",
@@ -7525,6 +7526,10 @@
         ],
         "getatt-asg-arn-rule-name": [
           "l2"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
         ],
         "logs-delivery": [
           "l2"
