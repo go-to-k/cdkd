@@ -127,7 +127,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     return getAwsClients().secretsManager;
   }
 
-  private wrap(
+  private wrapCallError(
     op: 'create' | 'update' | 'delete',
     context: CreateContext | UpdateContext | DeleteContext | undefined,
     error: unknown,
@@ -241,7 +241,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     try {
       return { physicalId: await this.apply(logicalId, request), attributes: {} };
     } catch (error) {
-      throw this.wrap('create', context, error, logicalId, request.secretId);
+      throw this.wrapCallError('create', context, error, logicalId, request.secretId);
     }
   }
 
@@ -268,7 +268,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
       await this.apply(logicalId, request);
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
-      throw this.wrap('update', context, error, logicalId, physicalId);
+      throw this.wrapCallError('update', context, error, logicalId, physicalId);
     }
   }
 
@@ -296,7 +296,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
       await this.client().send(new CancelRotateSecretCommand({ SecretId: physicalId }));
     } catch (error) {
       if (secretGoneOrDeleting(error)) return;
-      throw markNotGone(this.wrap('delete', context, error, logicalId, physicalId));
+      throw markNotGone(this.wrapCallError('delete', context, error, logicalId, physicalId));
     }
   }
 

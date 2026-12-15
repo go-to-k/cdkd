@@ -71,7 +71,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     return getAwsClients().secretsManager;
   }
 
-  private wrap(
+  private wrapCallError(
     op: 'create' | 'update' | 'delete',
     context: CreateContext | UpdateContext | DeleteContext | undefined,
     error: unknown,
@@ -160,7 +160,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
         attributes: {},
       };
     } catch (error) {
-      throw this.wrap('create', context, error, logicalId, secretId);
+      throw this.wrapCallError('create', context, error, logicalId, secretId);
     }
   }
 
@@ -186,7 +186,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       await this.apply(logicalId, physicalId, p, blockPublicPolicy);
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
-      throw this.wrap('update', context, error, logicalId, physicalId);
+      throw this.wrapCallError('update', context, error, logicalId, physicalId);
     }
   }
 
@@ -214,7 +214,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       await this.client().send(new DeleteResourcePolicyCommand({ SecretId: physicalId }));
     } catch (error) {
       if (secretGoneOrDeleting(error)) return;
-      throw markNotGone(this.wrap('delete', context, error, logicalId, physicalId));
+      throw markNotGone(this.wrapCallError('delete', context, error, logicalId, physicalId));
     }
   }
 
