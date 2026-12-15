@@ -177,6 +177,15 @@ assert_webauthn '["required","SINGLE_FACTOR"]'
 state | jq -e '.properties | (has("WebAuthnUserVerification") or has("WebAuthnFactorConfiguration")) | not' \
   >/dev/null || fail "rollback declared a retained WebAuthn setting"
 
+echo "==> Restore retained verification after rolling back a factor-only update"
+fail_after_update rollback-factor
+assert_factor_only
+rollback_pool
+assert_pool
+assert_webauthn '["required","SINGLE_FACTOR"]'
+state | jq -e '.properties | (has("WebAuthnUserVerification") or has("WebAuthnFactorConfiguration")) | not' \
+  >/dev/null || fail "factor rollback changed the prior template"
+
 echo "==> Add only the factor setting and clear the previously retained user verification"
 update_pool factor
 assert_factor_only

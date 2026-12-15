@@ -205,13 +205,16 @@ export async function updateInIdLogScope(
       withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
 
+    // Lazy and shared by replay and patch corrections below.
+    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
     if (resourceType === 'AWS::Cognito::UserPool') {
-      restoreCognitoVerification(
+      await restoreCognitoVerification(
         previousProperties,
         cleanProperties,
         cleanPreviousProperties,
         physicalId,
         context,
+        () => live.readRequired('restore the Cognito verification settings', true),
         () =>
           idLog.warn(
             `${logicalId}: rollback could not verify the prior WebAuthnUserVerification setting. Check the user pool and restore its verification requirement before retrying.`
@@ -418,7 +421,6 @@ export async function updateInIdLogScope(
     // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
     // nothing is written to AWS between the two reads.
     // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.
-    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
     const readLiveModel = (): Promise<Record<string, unknown> | undefined> => live.read();
     if (hasCcReadBackEmptyKeys(resourceType)) {
       patch = withCcReadBackEmptyKeyRemovals(

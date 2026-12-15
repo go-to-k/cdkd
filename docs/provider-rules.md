@@ -1704,12 +1704,18 @@ the removal but Cloud Control cannot (its handler sends nothing AWS acts on);
 from both sides of the Cloud Control patch so AWS keeps it as CloudFormation
 does. Cloud Control may reject the removal (SSM Association `Name` or an
 EKS nodegroup block sent as an empty call, #8169) or clear the value.
-Cognito keeps `WebAuthnUserVerification` only when the template omits
+When removing `WebAuthnUserVerification`, CloudFormation keeps it only if
+the Cognito user pool template omits
 `EnabledMfas`, `WebAuthnFactorConfiguration` and `WebAuthnRelyingPartyID`.
 Declaring any of these, including an empty `EnabledMfas`, resets the removed
-value (#8326). The record follows the template.
-A rollback revert never refuses one (#8039): toward a record lacking the
-property, it keeps the value AWS holds (the forward record's, or a readback
+value (#8326). If the template adds a factor in a later update, cdkd clears
+the setting only if it still matches the last observation. This includes an
+external setting observed during a tag update. A rollback restores the
+observed setting only if the pool still shows the attempted value or the
+factor-only update left it unset. The recorded properties follow the template.
+
+When reverting a refused removal (#8039) toward a record lacking the
+property, cdkd keeps the value AWS holds (the forward record's, or a readback
 on `--revert-failed`), records it and warns
 (`src/deployment/rollback-executor/replay-cc-removal-keep.ts`).
 The removal audit covers all updatable top-level schema properties,

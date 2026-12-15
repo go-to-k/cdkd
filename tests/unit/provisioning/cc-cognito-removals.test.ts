@@ -4,6 +4,7 @@
  */
 import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/read.js';
 import { withCognitoRemovals } from '../../../src/provisioning/cc-cognito-removals.js';
+import { keepRecordedCcRemovals } from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const warn = vi.fn();
@@ -312,6 +313,64 @@ describe('UserPool read failures and repeated changes', () => {
     expect(patchSent()).toEqual([
       { op: 'add', path: '/WebAuthnUserVerification', value: 'required' },
     ]);
+  });
+  it('restores a cleared requirement on replay of a factor-only update', async () => {
+    wireCloudControl('p', { UserPoolId: 'p' });
+    await provider.update('Pool', 'p', type, {}, factor, {
+      replayingState: true,
+      restoredObservedProperties: required,
+    });
+    expect(patchSent()).toEqual(
+      expect.arrayContaining([
+        { op: 'remove', path: '/WebAuthnFactorConfiguration' },
+        { op: 'add', path: '/WebAuthnUserVerification', value: 'required' },
+      ])
+    );
+  });
+  it('restores verification even when replay keeps the write-only factor', async () => {
+    const record = {
+      resourceType: type,
+      physicalId: 'p',
+      dependencies: [],
+      attributes: {},
+      provisionedBy: 'cc-api' as const,
+    };
+    const methods = { EnabledMfas: ['SOFTWARE_TOKEN_MFA'] };
+    const restored = keepRecordedCcRemovals({
+      logicalId: 'Pool',
+      resourceType: type,
+      restored: { ...record, properties: {}, observedProperties: required },
+      current: { ...record, properties: methods },
+      viaCloudControl: true,
+      warn,
+    });
+    expect(restored.properties).toEqual(methods);
+    wireCloudControl('p', { UserPoolId: 'p' });
+    await provider.update('Pool', 'p', type, restored.properties, methods, {
+      replayingState: true,
+      restoredObservedProperties: restored.observedProperties,
+    });
+    expect(patchSent()).toContainEqual({
+      op: 'add',
+      path: '/WebAuthnUserVerification',
+      value: 'required',
+    });
+  });
+  it('keeps a stronger live requirement on replay of a factor-only update', async () => {
+    wireCloudControl('p', required);
+    await provider.update('Pool', 'p', type, {}, factor, {
+      replayingState: true,
+      restoredObservedProperties: preferred,
+    });
+    expect(patchSent()).toEqual([{ op: 'remove', path: '/WebAuthnFactorConfiguration' }]);
+  });
+  it('does not undo an explicit write that did not reach AWS', async () => {
+    wireCloudControl('p', required);
+    await provider.update('Pool', 'p', type, {}, preferred, {
+      replayingState: true,
+      restoredObservedProperties: { UserPoolId: 'p' },
+    });
+    expect(sent('UpdateResourceCommand')).toHaveLength(0);
   });
   it('restores a known absence during replay', async () => {
     wireCloudControl('p', preferred);

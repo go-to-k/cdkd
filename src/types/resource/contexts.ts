@@ -578,11 +578,13 @@ export interface UpdateContext extends SecretMaskingContext {
    * reads it to prove an update CLEARED a declared key the template did not
    * change (the record's snapshot held the key, the read-back after the
    * update lacks it), and then sends that key again
-   * (`provisioning/cloud-control/cleared-sibling-resend.ts`). Set ONLY by the
+   * (`provisioning/cloud-control/cleared-sibling-resend.ts`). On Cognito
+   * pools it also checks for a matching live setting before clearing user
+   * verification when a factor is added (#8326). Set ONLY by the
    * deploy's in-place UPDATE of a `provisionedBy: 'cc-api'` record that holds
    * a snapshot: never by a rollback replay, `cdkd drift --revert`, or any
    * other caller, so none of them sends anything more. Persisted state: it
-   * only decides WHETHER to send, and what is sent is the template's value.
+   * only decides WHETHER to send. Any value sent comes from the template.
    */
   observedBeforeUpdate?: Readonly<Record<string, unknown>> | undefined;
 

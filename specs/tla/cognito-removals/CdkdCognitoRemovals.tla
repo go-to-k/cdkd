@@ -16,23 +16,26 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:271).
+                  pair (cloud-control/update.ts:274).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
-                  (cc-cognito-removals.ts:119).
+                  (cc-cognito-removals.ts:128).
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
                   (cc-top-level-removals.ts:780,
                   cc-top-level-removals-batch-8.ts:171).
-     AddFactor    If an earlier removal kept the value, adding
+     CaptureTags  A tag update observes the live verification setting,
+                  including a value set outside the stack.
+     AddFactor    After the declaration was removed, adding
                   WebAuthnFactorConfiguration: SINGLE_FACTOR clears the
                   omitted setting when the live value still agrees with
                   the earlier confirmed observation
-                  (cc-cognito-removals.ts:84).
-     Replay       If a failed update changed a setting an earlier removal
-                  kept, replay restores the value from that observation
+                  (cc-cognito-removals.ts:93).
+     Replay       Restore the saved setting when the live value still
+                  matches the effect of the failed update: unset after
+                  adding the factor, or the explicitly written value
                   (cc-cognito-removals.ts:35).
 
    ASSUMPTIONS: model an accepted patch and its immediate read-back. The
@@ -155,12 +158,18 @@ DropDeclaration ==
                                        !.capture = capture, !.saved = saved]
 
 ExternalWrite ==
-  /\ sequence.stage = "retained"
-  /\ \E live \in {"preferred", "unset"} :
+  /\ sequence.stage \in {"retained", "external", "recaptured"}
+  /\ \E live \in {"required", "preferred", "unset"} :
        sequence' = [sequence EXCEPT !.stage = "external", !.live = live]
 
+CaptureTags ==
+  /\ sequence.stage = "external"
+  /\ sequence.live = "required"
+  /\ sequence' = [sequence EXCEPT !.stage = "recaptured", !.capture = "confirmed",
+                                  !.saved = sequence.live]
+
 AddFactor ==
-  /\ sequence.stage \in {"retained", "external"}
+  /\ sequence.stage \in {"retained", "external", "recaptured"}
   /\ LET change == [prior |-> "unset", desired |-> "unset"]
          result == ApplyVerification(change, "WebAuthnFactorConfiguration",
                                      sequence.live, sequence.saved)
@@ -168,22 +177,35 @@ AddFactor ==
                                      !.before = sequence.live]
 
 FailedUpdate ==
-  /\ sequence.stage \in {"retained", "external"}
+  /\ sequence.stage \in {"retained", "external", "recaptured"}
   /\ LET change == [prior |-> "unset", desired |-> "preferred"]
          result == ApplyVerification(change, "none", sequence.live, sequence.saved)
      IN sequence' = [sequence EXCEPT !.stage = "failed", !.live = result]
 
+ObserveForReplay ==
+  /\ sequence.stage \in {"factor-added", "failed"}
+  \* The rollback read may see the effect of the failed write or a later external value.
+  /\ \E live \in {"required", "preferred", "unset"} :
+       LET stage == IF sequence.stage = "factor-added" THEN "factor-failed" ELSE "value-failed"
+       IN sequence' = [sequence EXCEPT !.stage = stage, !.live = live]
+
 Replay ==
-  /\ sequence.stage = "failed"
-  /\ LET desired == IF KeepLastVerification /\ ValidVerification(sequence.saved)
-                    THEN sequence.saved ELSE "unset"
-         change == [prior |-> "preferred", desired |-> desired]
-         result == ApplyVerification(change, "none", sequence.live, "unset")
-     IN sequence' = [sequence EXCEPT !.stage = "replayed", !.live = result]
+  /\ sequence.stage \in {"factor-failed", "value-failed"}
+  /\ LET factor == sequence.stage = "factor-failed"
+         expected == IF factor THEN "unset" ELSE "preferred"
+         stage == IF factor THEN "factor-replayed" ELSE "value-replayed"
+         change == [prior |-> expected, desired |-> sequence.saved]
+         result == IF KeepLastVerification /\ ValidVerification(sequence.saved)
+                      /\ sequence.live = expected
+                   THEN ApplyVerification(change, "none", sequence.live, "unset")
+                   ELSE sequence.live
+     IN sequence' = [sequence EXCEPT !.stage = stage, !.live = result,
+                                     !.before = sequence.live]
 
 RetainedVerification ==
   /\ ~done
-  /\ (DropDeclaration \/ ExternalWrite \/ AddFactor \/ FailedUpdate \/ Replay)
+  /\ (DropDeclaration \/ ExternalWrite \/ CaptureTags \/ AddFactor \/ FailedUpdate
+      \/ ObserveForReplay \/ Replay)
   /\ UNCHANGED <<done, last>>
 
 Next == Update \/ RetainedVerification
@@ -218,14 +240,20 @@ VerificationParity ==
   /\ SingleUpdateParity
   /\ (sequence.capture = "confirmed" => sequence.saved = "required")
   /\ CASE sequence.stage = "retained" -> sequence.live = "required"
+       [] sequence.stage = "recaptured" ->
+            sequence.capture = "confirmed" /\ sequence.saved = "required"
        [] sequence.stage = "factor-added" ->
             IF sequence.before = "required" /\ sequence.capture = "confirmed"
             THEN sequence.live = "unset"
             ELSE sequence.live = sequence.before
        [] sequence.stage = "failed" -> sequence.live = "preferred"
-       [] sequence.stage = "replayed" ->
-            IF sequence.capture = "confirmed"
+       [] sequence.stage = "factor-replayed" ->
+            IF sequence.before = "unset" /\ sequence.capture = "confirmed"
             THEN sequence.live = "required"
-            ELSE sequence.live = "preferred"
+            ELSE sequence.live = sequence.before
+       [] sequence.stage = "value-replayed" ->
+            IF sequence.before = "preferred" /\ sequence.capture = "confirmed"
+            THEN sequence.live = "required"
+            ELSE sequence.live = sequence.before
        [] OTHER -> TRUE
 =============================================================================

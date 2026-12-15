@@ -32,33 +32,42 @@ function observedSetting(model: Bag | undefined, physicalId: string): unknown {
 
 /** A rollback restores the last observed setting even when it was kept
  * outside the template. Never send an arbitrary value from persisted state. */
-export function restoreCognitoVerification(
+export async function restoreCognitoVerification(
   previous: Bag,
   desired: Record<string, unknown>,
   before: Record<string, unknown>,
   physicalId: string,
   context: UpdateContext | undefined,
+  read: () => Promise<Bag | undefined>,
   warn: () => void
-): void {
+): Promise<void> {
   if (!context?.replayingState || has(desired, verification)) return;
-  const changedFactor = VERIFICATION_COMPANIONS.some(
-    (key) => has(previous, key) && !has(desired, key)
-  );
-  if (!has(previous, verification) && !changedFactor) return;
   const restored = context.restoredObservedProperties;
   const value = observedSetting(restored, physicalId);
+  const explicit = has(previous, verification);
+  // Replay copies non-removable write-only EnabledMfas onto the restored
+  // side too. The verification setting can still need restoring in that case.
+  const factor = VERIFICATION_COMPANIONS.some(
+    (key) => has(previous, key) && (key === 'EnabledMfas' || !has(desired, key))
+  );
+  if (!explicit && !(factor && validSetting(value))) return;
+  const knownAbsent =
+    restored?.['UserPoolId'] === physicalId && !Object.hasOwn(restored, verification);
+  delete before[verification];
+  if (!validSetting(value) && !knownAbsent) {
+    warn();
+    return;
+  }
+  // A failed attempt need not have reached AWS. Undo an explicit write
+  // only if still present, and a factor-only clear only if still absent.
+  const model = await read();
+  if (!model) throw new Error('Could not verify the Cognito user pool before rollback.');
+  if (explicit ? model[verification] !== previous[verification] : has(model, verification)) return;
   if (validSetting(value)) {
     desired[verification] = value;
-  } else if (
-    restored &&
-    restored['UserPoolId'] === physicalId &&
-    !Object.hasOwn(restored, verification)
-  ) {
-    // The captured pool had no requirement. Undo a newly added setting.
-    if (has(previous, verification)) before[verification] = previous[verification];
   } else {
-    delete before[verification];
-    warn();
+    // The captured pool had no requirement. Undo a newly added setting.
+    before[verification] = previous[verification];
   }
 }
 
@@ -79,8 +88,8 @@ export async function withCognitoRemovals(
 ): Promise<JsonPatchOp[]> {
   const observed = observedSetting(context?.observedBeforeUpdate, physicalId);
   // A later deploy can introduce a factor after the template dropped the
-  // setting. CloudFormation then clears it (#8326). Require both the recorded
-  // observation and its live match, never an unrelated out-of-band change.
+  // setting. CloudFormation clears even a setting first observed during a
+  // tag update (#8326). Protect changes made since that observation.
   const late =
     !context?.replayingState &&
     !context?.desiredFromAwsReadback &&
