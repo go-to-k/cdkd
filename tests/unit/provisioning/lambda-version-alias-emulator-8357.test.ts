@@ -746,3 +746,41 @@ describe('fix round 3 (#8357)', () => {
     expect(error.message).not.toMatch(/provisioned concurrency on pr FAILED/);
   });
 });
+
+describe('fix round 4 (#8357): the timeout arms mask each value too', () => {
+  async function masker(secret: string) {
+    const { createSecretMasker } = await import('../../../src/deployment/secret-redaction/mask-errors.js');
+    return createSecretMasker(new Map([[secret, '{{resolve:secretsmanager:s}}']]));
+  }
+  /** Date.now() runs past the 15-minute deadline after its first read. */
+  function pastDeadline(): void {
+    let calls = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (calls++ === 0 ? 0 : 60 * 60_000));
+  }
+
+  it('masks a short secret-derived alias name in the provisioned-concurrency timeout', async () => {
+    const maskSecrets = await masker('pr');
+    responses['CreateAliasCommand'] = { AliasArn: `${FN}:pr` };
+    responses['GetProvisionedConcurrencyConfigCommand'] = { Status: 'IN_PROGRESS' };
+    const run = aliasProvider().create(
+      'A',
+      ALIAS_TYPE,
+      { FunctionName: 'f1', Name: 'pr', FunctionVersion: '3', ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 } },
+      { maskSecrets }
+    );
+    pastDeadline();
+    const error = await failure(run);
+    expect(error.message).toMatch(/was not READY after 15 minutes/);
+    expect(error.message).not.toMatch(/provisioned concurrency on pr was not READY/);
+  });
+
+  it('masks a short secret-derived function name in the version settle timeout', async () => {
+    const maskSecrets = await masker('f1');
+    responses['GetFunctionConfigurationCommand'] = { State: 'Pending' };
+    const run = versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }, { maskSecrets });
+    pastDeadline();
+    const error = await failure(run);
+    expect(error.message).toMatch(/did not settle within 15 minutes/);
+    expect(error.message).not.toContain(':f1:');
+  });
+});

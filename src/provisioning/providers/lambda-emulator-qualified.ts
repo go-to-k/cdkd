@@ -170,7 +170,7 @@ export async function putProvisionedConcurrency(
       if (Date.now() >= deadline) {
         throw new Error(
           mask(
-            `provisioned concurrency on ${qualifier} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+            `provisioned concurrency on ${shown} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
           )
         );
       }
@@ -213,7 +213,7 @@ export async function waitForVersionSettled(
       if (Date.now() >= deadline) {
         throw new Error(
           mask(
-            `version ${versionArn} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
+            `version ${shown} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
           )
         );
       }
