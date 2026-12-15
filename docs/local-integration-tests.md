@@ -211,9 +211,10 @@ The role needs only the reads in
 ### Code you do not trust
 
 The test runs the pull request's code: the CDK app when cdkd synthesizes it,
-and the handler. That code can use every permission the job has, so a pull
-request that reads the shared stack's secret can print it. Where the code runs
-does not change this; which role it runs with does. Split the runs by trust:
+and the handler. cdkd hands the handler real credentials for the marked
+services, and any step of the job can use the job's role, so a pull request
+that reads the shared stack's secret can print it. Where the code runs does not
+change this; which role it runs with does. Split the runs by trust:
 
 | Code | The role | The test |
 | --- | --- | --- |
@@ -221,7 +222,10 @@ does not change this; which role it runs with does. Split the runs by trust:
 | Trusted, such as a protected branch or a GitHub environment | The read-only role above | Mixed mode, with the shared stack's values |
 
 Restrict the read-only role's trust policy to the branches or the GitHub
-environment you trust. GitHub gives no OIDC token to pull requests from forks.
+environment you trust. A `pull_request` run's OIDC token names the pull
+request, not a branch, so a trusted pull request run needs a GitHub
+environment, with `environment:` on the job and the environment in the trust
+policy. GitHub gives no OIDC token to pull requests from forks.
 
 ## Run the tests in an AWS Lambda MicroVM
 
@@ -239,16 +243,22 @@ MicroVM's execution role does the reads.
 
 ### The MicroVM must run only the tests
 
-The CI role is narrower only when the MicroVM accepts nothing but a test run,
-for example "run the tests of this commit". A MicroVM that runs any command it
-is sent lets the CI job use everything its execution role allows, which is the
-same as giving the job that role.
+The CI role is narrower only when the MicroVM decides for itself what it runs:
 
-With a test-only MicroVM, a leaked CI credential or a compromised step in the
-workflow can start a test run, but cannot read the secrets. The code under test
-still can: it runs inside the MicroVM with its role. So the gain applies to
-trusted code, and [code you do not trust](#code-you-do-not-trust) still runs
-with no AWS permissions.
+- It accepts nothing but a test run, such as "run the tests of this commit". A
+  MicroVM that runs any command it is sent lets the CI job use everything its
+  execution role allows, which is the same as giving the job that role.
+- It checks the commit before running it, for example that the commit is
+  reachable from a protected branch. Otherwise whoever starts the run can name
+  any commit the repository can fetch, a fork's pull request included, and
+  that code runs with the execution role.
+
+With both checks in the MicroVM, a leaked CI credential or a compromised step
+in the workflow can start a run of trusted code, but cannot read the secrets.
+The code under test still can: it runs inside the MicroVM with its role. So
+the gain applies to trusted code, and
+[code you do not trust](#code-you-do-not-trust) still runs with no AWS
+permissions.
 
 ### What the caller needs
 
@@ -261,9 +271,9 @@ with no AWS permissions.
 
 - Node.js, Docker and the AWS Emulator image, or steps that install them.
 - `AdditionalOsCapabilities: ['ALL']` on the `AWS::Lambda::MicrovmImage`, for
-  the Docker daemon. Run the daemon alone with those capabilities and the tests
-  as an ordinary user; the capabilities stay inside the VM, which is discarded
-  after the run.
+  the Docker daemon. The tests use the Docker socket to start containers, which
+  makes them root-equivalent inside the VM whatever user they run as. The
+  capabilities stay inside the VM, which is discarded after the run.
 - An egress connector, to reach AWS APIs and pull the Lambda base images, and
   an ingress connector with a small server that starts a test run.
 
