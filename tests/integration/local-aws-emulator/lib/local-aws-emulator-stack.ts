@@ -4,6 +4,7 @@ import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as events from 'aws-cdk-lib/aws-events';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as rds from 'aws-cdk-lib/aws-rds';
@@ -79,6 +80,10 @@ exports.handler = async (event) => {
  *   moves the alias to the second version and drops both, and
  *   CDKD_TEST_SECRET_ATTACHMENT=removed removes the alias and the second
  *   version (go-to-k/cdkd#8357).
+ * - An event bus renamed under CDKD_TEST_UPDATE=true: `Name` is create-only
+ *   with no hand replacement rule, and the emulator's registry answers a stub
+ *   schema for the type, so only cdkd's committed snapshot says it replaces
+ *   (go-to-k/cdkd#8366). A second bus named after it is replaced with it.
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -101,6 +106,7 @@ exports.handler = async (event) => {
  * covers: AWS::StepFunctions::Activity
  * covers: AWS::Lambda::Version
  * covers: AWS::Lambda::Alias
+ * covers: AWS::Events::EventBus
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -302,6 +308,15 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     // without creating it, so the deploy warns. Its registry knows the type,
     // so `cdkd export --dry-run` (Phase 4b) can still plan it.
     new stepfunctions.CfnActivity(this, 'NoopActivity', { name: `${this.stackName}-noop` });
+    // go-to-k/cdkd#8366: the rename replaces the bus (a new one, the old one deleted).
+    const renamedBus = new events.CfnEventBus(this, 'RenamedBus', {
+      name: `${this.stackName}-bus-${update ? 'b' : 'a'}`,
+    });
+    // Its name follows the replaced bus's, so only the diff's promoted-reader
+    // ceiling (create-only `Name`, not write-only) replaces it too.
+    new events.CfnEventBus(this, 'FollowerBus', {
+      name: cdk.Fn.join('', [renamedBus.attrName, '-follower']),
+    });
     // go-to-k/cdkd#8357: versions and an alias reach the emulator. The two
     // descriptions make two versions of one unchanged function; B is
     // published after A, so A is the lower number.

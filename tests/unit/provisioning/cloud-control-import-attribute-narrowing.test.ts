@@ -174,7 +174,9 @@ describe('CloudControlProvider.import attribute narrowing (issue #2847)', () => 
   // go-to-k/cdkd#6249: under --aws-emulator a TypeNotFoundException is the
   // emulator's registry lacking the type. The masking (and its warning)
   // stays; the "Grant" remedy, which cannot help, goes.
-  it('under --aws-emulator a registry miss still fails closed but drops the Grant remedy', async () => {
+  // go-to-k/cdkd#8366: the emulator's registry never answers for the run, so
+  // the committed read-only snapshot certifies the attributes instead.
+  it('under --aws-emulator a registry miss certifies from the snapshot, with no Grant remedy', async () => {
     const miss = Object.assign(new Error(`The type '${TYPE}' cannot be found.`), {
       name: 'TypeNotFoundException',
       $metadata: { httpStatusCode: 404 },
@@ -193,9 +195,37 @@ describe('CloudControlProvider.import attribute narrowing (issue #2847)', () => 
         knownPhysicalId: 'chan-1',
       });
 
+      expect(result?.attributes).toEqual({ Id: 'chan-1', PrivateKey: SECRET_MASK });
+      const warned = mockWarn.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(warned).not.toContain('Grant cloudformation:DescribeType');
+    } finally {
+      setAwsEndpointOverrideSource(undefined);
+    }
+  });
+
+  it('under --aws-emulator a miss on a type the snapshot lacks still fails closed, with no Grant remedy', async () => {
+    const type = 'AWS::Pinpoint::NotInTheSnapshot8366';
+    setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9497' }));
+    try {
+      mockCloudFormationSend.mockRejectedValue(
+        Object.assign(new Error(`The type '${type}' cannot be found.`), {
+          name: 'TypeNotFoundException',
+          $metadata: { httpStatusCode: 404 },
+        })
+      );
+      wireGetResource({ Id: 'chan-1', PrivateKey: APNS_PRIVATE_KEY });
+
+      const result = await new CloudControlProvider().import({
+        logicalId: 'Chan',
+        resourceType: type,
+        stackName: 'S',
+        region: 'us-east-1',
+        properties: {},
+        knownPhysicalId: 'chan-1',
+      });
+
       expect(result?.attributes).toEqual({ Id: SECRET_MASK, PrivateKey: SECRET_MASK });
       const warned = mockWarn.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(warned).toContain(TYPE);
       expect(warned).toContain("AWS Emulator's CloudFormation registry has no schema");
       expect(warned).not.toContain('Grant cloudformation:DescribeType');
     } finally {

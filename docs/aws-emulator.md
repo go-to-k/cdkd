@@ -381,6 +381,7 @@ to `0.0.0.0` on the host itself: that opens it to your network.
 | SQS queue URLs | SQS calls stay local: 1.0.580 and later return local queue URLs, and an older emulator's real-shaped ones are rewritten; see the note below. |
 | `enforceSSL` policies | Sent without their `aws:SecureTransport` `Deny` statement, with a warning; see the note below. State keeps the templated policy. |
 | Docker image assets | Refused before anything is built. The emulator's ECR does not accept image pushes yet, and before 1.0.338 it returned repository URIs on the real `amazonaws.com` registry, so a push would have left your machine. File assets publish normally. |
+| Resource type schemas | The emulator's CloudFormation registry lacks many types and answers the rest with a partial schema. cdkd reads which properties replace a resource, which it never reads back, and how a type takes tags from its bundled copy of the AWS registry instead, so a changed create-only property, such as an event bus `Name`, replaces the resource as on AWS. |
 | Other emulators | `--aws-emulator` is specific to AWS Emulator. For LocalStack and the like, `cdkd local` forwards your `AWS_ENDPOINT_URL*` variables and `--ca-bundle`; see [Local AWS endpoints](local-emulation.md#local-aws-endpoints). |
 
 AWS Emulator before 1.0.580 answers with real-shaped queue URLs, and the AWS

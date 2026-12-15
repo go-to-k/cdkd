@@ -200,8 +200,9 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
  * committed snapshot, as that function does (go-to-k/cdkd#8015): before, it
  * answered `undefined`, and a throttle made the diff's promoted readers raise
  * no create-only replacement ceiling. `undefined` is left for a type the
- * snapshot does not carry, and for an AWS Emulator registry miss
- * ({@link isWriteOnlyEmulatorRegistryMissType}). The snapshot answer is not
+ * snapshot does not carry. An AWS Emulator registry miss answers the snapshot
+ * too (go-to-k/cdkd#8366): read as unknown, a renamed resource whose name
+ * follows a replaced one stayed in place. The snapshot answer is not
  * cached, so a later live lookup wins. Warns nothing (the other variant's
  * warning describes the Cloud Control update path).
  */
@@ -209,7 +210,7 @@ export async function tryGetTopLevelWriteOnlyProperties(
   resourceType: string
 ): Promise<ReadonlySet<string> | undefined> {
   const live = await tryGetLiveTopLevelWriteOnlyProperties(resourceType);
-  if (live !== undefined || emulatorRegistryMissTypes.has(resourceType)) return live;
+  if (live !== undefined) return live;
   const snapshot = getSnapshotTopLevelWriteOnlyProperties(resourceType);
   getLogger()
     .child('WriteOnlyProperties')
