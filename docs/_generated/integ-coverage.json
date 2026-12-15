@@ -1694,7 +1694,8 @@
         "docdb-neptune",
         "docdb-restore",
         "getatt-rds-docdb-attributes",
-        "lambda-esm-documentdb"
+        "lambda-esm-documentdb",
+        "local-aws-emulator"
       ],
       "signals": {
         "docdb-fix-forward-orphan": [
@@ -1716,6 +1717,10 @@
           "literal"
         ],
         "lambda-esm-documentdb": [
+          "l1",
+          "literal"
+        ],
+        "local-aws-emulator": [
           "l1",
           "literal"
         ]
