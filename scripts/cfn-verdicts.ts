@@ -458,8 +458,8 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/dynamodb-table/capacity.ts',
     subject: 'AWS::DynamoDB::Table: OnDemandThroughput ceiling that is not an Integer',
     kind: 'plan-time',
-    measuredOn: '2026-09-14',
-    evidence: '#3135',
+    measuredOn: '2026-12-15',
+    evidence: '#8317',
     remeasure: 'a change set with a non-Integer ceiling; expect the refusal',
   },
   {
@@ -764,8 +764,8 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/logs-loggroup/shared.ts',
     subject: 'AWS::Logs::LogGroup: RetentionInDays null, false, 0 or non-integer',
     kind: 'plan-time',
-    measuredOn: '2026-09-14',
-    evidence: '#2698',
+    measuredOn: '2026-12-15',
+    evidence: '#8317',
     remeasure: 'a change set with each value; expect each refused',
   },
   {
@@ -1052,9 +1052,11 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/provisioning/providers/logs-loggroup/update.ts',
     subject: 'AWS::Logs::LogGroup update: a RetentionInDays value outside the measured shapes',
     kind: 'plan-time',
-    measuredOn: '2026-09-14',
-    evidence: '#2698',
-    remeasure: 'a change set with each value; expect each refused',
+    measuredOn: '2026-12-15',
+    evidence: '#8317',
+    remeasure:
+      'update a 30-day group to each value; expect each refused. CloudFormation accepts `[]` and ' +
+      '`{}` (retention removed) but the stack can then never delete, so cdkd keeps refusing them',
   },
   {
     id: 'rds-instance-unknown-source-region',
