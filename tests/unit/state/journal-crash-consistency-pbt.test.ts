@@ -23,7 +23,7 @@
  *   effect is matched to the newest journal segment that orders it (a CREATE
  *   op of that physical id for a delete; an UPDATE op whose previous `Gen` it
  *   restores), and that segment must not predate the last deploy whose
- *   success save landed (the `deferCleanup` save, deploy-flow.ts:870).
+ *   success save landed (the `deferCleanup` save, deploy-flow.ts:845).
  *   Beyond the model (its RbPop follows RbAct by construction): an effect no
  *   stored segment orders at that moment fails too, since the replay pops a
  *   segment only after acting on it (replay.ts:878). No model invariant
