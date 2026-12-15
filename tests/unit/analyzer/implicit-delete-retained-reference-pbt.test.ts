@@ -119,10 +119,11 @@ describe('delete a retained reference before its target (#8260)', () => {
     const site = 'site-0123456789abcdef0';
     const kms = '00000000-0000-0000-0000-000000000001';
     const cases = new Map<string, [string, string, string] | undefined>([
-      // User metadata and a build image, not physical ids of stack resources.
+      // User and account metadata and a build image, not physical ids of stack resources.
       ['AWS::ApiGateway::ApiKey.CustomerId', undefined],
       ['AWS::IoTSiteWise::Asset.AssetExternalId', undefined],
       ['AWS::CodeBuild::Fleet.ImageId', undefined],
+      ['AWS::WellArchitected::Workload.AccountIds', undefined],
       ['AWS::EC2::VPNConnection.TransitGatewayId', ['AWS::EC2::TransitGateway', 'tgw-abcd1234', 'tgw-abcd1234']],
       ['AWS::EC2::VPNConnection.VpnGatewayId', ['AWS::EC2::VPNGateway', 'vgw-abcd1234', 'vgw-abcd1234']],
       ['AWS::NetworkManager::Device.SiteId', ['AWS::NetworkManager::Site', site, `${network}|${site}`]],

@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -38,6 +39,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       SchemaVersion: RESET,
       SourceId: RESET,
       Tags: RESET,
+      Events: RESET_9,
+      Variants: RESET_9,
     },
   ],
   [
@@ -60,6 +63,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       IframeConfig: KEPT,
       InitializationTimeout: KEPT,
       Tags: RESET,
+      AuthConfig: KEPT_9,
+      Permissions: KEPT_9,
     },
   ],
   ['AWS::AppIntegrations::EventIntegration', { Description: KEPT, Tags: RESET }],
@@ -76,6 +81,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       StreamingExperienceSettings: KEPT,
       Tags: RESET,
       UserSettings: KEPT,
+      AgentAccessConfig: KEPT_9,
     },
   ],
   ['AWS::Bedrock::ApplicationInferenceProfile', { Tags: RESET }],
@@ -113,7 +119,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       WordPolicyConfig: RESET,
     },
   ],
-  ['AWS::Bedrock::Prompt', { Description: RESET, Tags: RESET }],
+  ['AWS::Bedrock::Prompt', { Description: RESET, Tags: RESET, DefaultVariant: RESET_9 }],
   ['AWS::Bedrock::Session', { SessionMetadata: RESET, Tags: RESET }],
   ['AWS::BedrockAgentCore::BrowserProfile', { Tags: RESET }],
   ['AWS::BedrockAgentCore::CodeInterpreterCustom', { Tags: RESET }],

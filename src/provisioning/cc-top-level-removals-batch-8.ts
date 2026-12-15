@@ -5,6 +5,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts)
  */
+import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_8 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
@@ -45,6 +46,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Description: KEPT,
       DisableExecuteApiEndpoint: KEPT,
       MinimumCompressionSize: KEPT,
+      Name: KEPT_9,
+      Tags: RESET_9,
+      Version: KEPT_9,
     },
   ],
   [
@@ -56,13 +60,36 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       IpAddressType: KEPT,
       Tags: RESET,
       Version: KEPT,
+      ApiKeySelectionExpression: KEPT_9,
+      Name: KEPT_9,
+      RouteSelectionExpression: KEPT_9,
     },
   ],
   [
     'AWS::ApiGatewayV2::Stage',
-    { DefaultRouteSettings: KEPT, Description: KEPT, StageVariables: KEPT, Tags: RESET },
+    {
+      DefaultRouteSettings: KEPT,
+      Description: KEPT,
+      StageVariables: KEPT,
+      Tags: RESET,
+      AutoDeploy: RESET_9,
+      RouteSettings: RESET_9,
+    },
   ],
-  ['AWS::AppSync::GraphQLApi', { EnvironmentVariables: RESET }],
+  [
+    'AWS::AppSync::GraphQLApi',
+    {
+      EnvironmentVariables: RESET,
+      AdditionalAuthenticationProviders: RESET_9,
+      EnhancedMetricsConfig: RESET_9,
+      IntrospectionConfig: RESET_9,
+      OwnerContact: RESET_9,
+      QueryDepthLimit: RESET_9,
+      ResolverCountLimit: RESET_9,
+      Tags: RESET_9,
+      XrayEnabled: RESET_9,
+    },
+  ],
   [
     'AWS::ApplicationSignals::ServiceLevelObjective',
     {
@@ -91,6 +118,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Tags: RESET,
       TreatMissingData: RESET,
       Unit: RESET,
+      ActionConfiguration: RESET_9,
+      AlarmActions: RESET_9,
+      EvaluationWindow: RESET_9,
+      InsufficientDataActions: RESET_9,
+      OKActions: RESET_9,
+      WarmUpConfiguration: RESET_9,
     },
   ],
   [
@@ -102,10 +135,27 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
       Description: KEPT,
       LogsConfig: KEPT,
       QueuedTimeoutInMinutes: KEPT,
+      BuildBatchConfig: RESET_9,
+      SecondaryArtifacts: KEPT_9,
+      Tags: RESET_9,
+      TimeoutInMinutes: KEPT_9,
     },
   ],
   ['AWS::CodeCommit::Repository', { RepositoryDescription: RESET, Tags: RESET, Triggers: RESET }],
-  ['AWS::Cognito::UserPool', { UserPoolName: KEPT }],
+  [
+    'AWS::Cognito::UserPool',
+    {
+      UserPoolName: KEPT,
+      AccountRecoverySetting: KEPT_9,
+      AdminCreateUserConfig: RESET_9,
+      DeviceConfiguration: RESET_9,
+      Policies: KEPT_9,
+      SmsAuthenticationMessage: RESET_9,
+      UserAttributeUpdateSettings: KEPT_9,
+      UserPoolTags: RESET_9,
+      WebAuthnFactorConfiguration: RESET_9,
+    },
+  ],
   ['AWS::DAX::ParameterGroup', { ParameterNameValues: KEPT }],
   ['AWS::DMS::EventSubscription', { EventCategories: RESET, SourceType: KEPT }],
   [
@@ -211,7 +261,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     },
   ],
   ['AWS::Events::EventBus', { Description: RESET, Tags: RESET }],
-  ['AWS::Events::Rule', { Description: RESET, State: RESET }],
+  [
+    'AWS::Events::Rule',
+    {
+      Description: RESET,
+      State: RESET,
+      EventPattern: RESET_9,
+      ScheduleExpression: RESET_9,
+      Tags: RESET_9,
+      Targets: RESET_9,
+    },
+  ],
   ['AWS::FraudDetector::EntityType', { Description: RESET, Tags: RESET }],
   ['AWS::FraudDetector::Label', { Description: RESET, Tags: RESET }],
   [
@@ -230,7 +290,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
     'AWS::Lex::BotAlias',
     { BotAliasLocaleSettings: RESET, BotAliasTags: RESET, Description: RESET },
   ],
-  ['AWS::Logs::LogGroup', { FieldIndexPolicies: RESET, RetentionInDays: RESET, Tags: RESET }],
+  [
+    'AWS::Logs::LogGroup',
+    {
+      FieldIndexPolicies: RESET,
+      RetentionInDays: RESET,
+      Tags: RESET,
+      DataProtectionPolicy: RESET_9,
+    },
+  ],
   ['AWS::MediaLive::Network', { Routes: KEPT, Tags: RESET }],
   ['AWS::MediaLive::SdiSource', { Mode: KEPT, Tags: RESET }],
   ['AWS::MemoryDB::ACL', { Tags: RESET }],
@@ -250,8 +318,30 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   ['AWS::Route53Resolver::ResolverRule', { Name: KEPT, Tags: RESET }],
   ['AWS::S3::StorageLensGroup', { Tags: RESET }],
   ['AWS::S3Vectors::Index', { Tags: RESET }],
-  ['AWS::SNS::Topic', { DisplayName: RESET, SignatureVersion: RESET, Tags: RESET }],
-  ['AWS::SQS::Queue', { DelaySeconds: RESET }],
+  [
+    'AWS::SNS::Topic',
+    {
+      DisplayName: RESET,
+      SignatureVersion: RESET,
+      Tags: RESET,
+      MaximumMessageSize: RESET_9,
+      TracingConfig: RESET_9,
+    },
+  ],
+  [
+    'AWS::SQS::Queue',
+    {
+      DelaySeconds: RESET,
+      MaximumMessageSize: RESET_9,
+      MessageRetentionPeriod: RESET_9,
+      ReceiveMessageWaitTimeSeconds: RESET_9,
+      RedriveAllowPolicy: RESET_9,
+      RedrivePolicy: RESET_9,
+      SqsManagedSseEnabled: KEPT_9,
+      Tags: RESET_9,
+      VisibilityTimeout: RESET_9,
+    },
+  ],
   ['AWS::SSM::Document', { Tags: RESET }],
   ['AWS::SageMaker::Image', { ImageDescription: RESET, ImageDisplayName: RESET, Tags: RESET }],
   [

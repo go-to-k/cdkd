@@ -216,6 +216,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure: 'remove one key, check Device Farm in us-west-2 and repeat archive and transit gateway updates with each sibling',
   },
   {
+    id: 'cc-top-level-removal-refusals-batch-9',
+    file: 'src/provisioning/cc-top-level-removals-batch-9.ts',
+    subject: 'the ninth #8040 batch of `CC_TOP_LEVEL_REMOVALS` refusals',
+    kind: 'plan-time',
+    measuredOn: '2026-12-15',
+    evidence: '#8040',
+    remeasure: 'remove AuthorizationType from an API Gateway method, or DefaultAction or VisibilityConfig from a WAF web ACL, with only the other required keys remaining',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:

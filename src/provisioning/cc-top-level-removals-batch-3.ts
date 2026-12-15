@@ -1,10 +1,7 @@
 /**
- * The third batch of go-to-k/cdkd#8040's Cloud Control top-level removal
- * measurements, merged into `CC_TOP_LEVEL_REMOVALS`
- * (`./cc-top-level-removals.ts`, which documents the verdicts). A module of
- * its own so no batch file nears the 1000-line source cap. Rows of types an
- * earlier batch measured live in that batch's file: `measuredTable` refuses a
- * type listed in two batches.
+ * #8040 batch 3. See `./cc-top-level-removals.ts` for the verdicts.
+ * New measurements stay with their type's first batch because
+ * `measuredTable` rejects duplicate types.
  *
  * Each row is a one-property removal from a non-default value: the same
  * `cdk synth` template through cdkd (Cloud Control) and through
@@ -16,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { KEPT_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 /** The live A/Bs of go-to-k/cdkd#8040's third batch. */
@@ -177,6 +175,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     {
       ContentHandlingStrategy: KEPT,
       TemplateSelectionExpression: KEPT,
+      ResponseParameters: KEPT_9,
+      ResponseTemplates: KEPT_9,
     },
   ],
   ['AWS::ApiGatewayV2::PortalProduct', { Description: KEPT, Tags: RESET }],
