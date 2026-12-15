@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { appliedModel } from './cc-patch-model.js';
+import type { UpdateContext } from '../types/resource.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
 /** One measured read-back default: where it sits and the exact value refused. */
@@ -11,6 +12,14 @@ export interface CcReadBackDefault {
    * writes alone or prunes a rejected placeholder regardless of live order.
    */
   readonly path: readonly string[];
+  /** Only an AWS default, never a template declaration. Reverts also know the declared top-level keys. */
+  readonly undeclaredOnly?: true;
+  /** Test the configuration being sent, including a revert's replacement of an ancestor. */
+  readonly onlyWhen?: {
+    readonly path: readonly string[];
+    readonly value: unknown;
+    readonly absentSiblings?: readonly string[];
+  };
   /** The exact value seen refused. */
   readonly value?: unknown;
   /**
@@ -74,10 +83,10 @@ export interface CcReadBackDefault {
  *   `ModifyVolume` refuses `Iops` beside gp2, standard, st1 or sc1 and
  *   `Throughput` beside gp2, io1 or standard (each measured; AWS documents
  *   `Throughput` as gp3-only) ("The parameter iops is not supported
- *   for gp2 volumes", go-to-k/cdkd#7237), so every update of a gp2 volume
- *   failed, and so did a type change. The values follow the size and type, so
- *   any undeclared one is removed; AWS then keeps or recomputes it, as after
- *   CloudFormation's update. `drift --revert`'s desired bag always holds both
+ *   for gp2 volumes", go-to-k/cdkd#7237), so a gp2 resize and a type change
+ *   failed. Those patches remove undeclared performance settings. AWS
+ *   keeps or recomputes them, as after CloudFormation's update. A tag-only
+ *   update instead leaves both untouched (#8380). `drift --revert`'s desired bag always holds both
  *   (they are in the read-back baseline), so there they are removed by the
  *   type the revert restores (an out-of-band gp2 -> gp3 change reverted).
  * - `AWS::Glue::DataCatalogEncryptionSettings`: the read model keeps
@@ -149,9 +158,29 @@ export interface CcReadBackDefault {
  * read-back.
  */
 export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcReadBackDefault[]>> = {
+  // #8335: even an empty SuspendedProcesses is treated as setting it.
+  'AWS::AutoScaling::AutoScalingGroup': [
+    { path: ['SuspendedProcesses'], value: [], undeclaredOnly: true },
+  ],
   'AWS::AutoScaling::ScheduledAction': [
     { path: ['EndTime'], value: 'null' },
     { path: ['StartTime'], anyValueWhenUndeclared: true },
+  ],
+  // #8337: CloudFront echoes vip even on its default certificate, then
+  // refuses that method without an ACM or IAM certificate on update.
+  // A Tags-only patch also fails without this removal (measured).
+  'AWS::CloudFront::Distribution': [
+    {
+      path: ['DistributionConfig', 'ViewerCertificate', 'SslSupportMethod'],
+      value: 'vip',
+      onlyWhen: {
+        path: ['DistributionConfig', 'ViewerCertificate', 'CloudFrontDefaultCertificate'],
+        value: true,
+        absentSiblings: ['AcmCertificateArn', 'IamCertificateId'],
+      },
+      undeclaredOnly: true,
+      pruneWhateverLive: true,
+    },
   ],
   'AWS::CloudFront::ResponseHeadersPolicy': [
     'ContentSecurityPolicy',
@@ -173,6 +202,15 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
   ],
   'AWS::Cassandra::Table': [{ path: ['WarmThroughput'], anyValueWhenUndeclared: true }],
   'AWS::Connect::User': [{ path: ['VoiceEnhancementConfigs'], value: [{ Channel: 'VOICE' }] }],
+  // #8334: a read-back-only enum. Even changing just the table's write
+  // limit validates every replica. Preserve the rest of each replica.
+  'AWS::DynamoDB::GlobalTable': [
+    {
+      path: ['Replicas', '*', 'GlobalTableSettingsReplicationMode'],
+      value: 'ENABLED_WITH_OVERRIDES',
+      pruneWhateverLive: true,
+    },
+  ],
   'AWS::EC2::Volume': [
     {
       path: ['Iops'],
@@ -235,6 +273,22 @@ export const CC_READ_BACK_DEFAULT_PATHS: Readonly<Record<string, readonly CcRead
       path: ['Distributions', '*', 'LaunchTemplateConfigurations'],
       value: [],
       pruneWhateverLive: true,
+    },
+  ],
+  // #8333: UpdateDeliveryConfiguration refuses either S3 default on a
+  // log-group delivery. The destination type is read-only and not in the template.
+  'AWS::Logs::Delivery': [
+    {
+      path: ['S3SuffixPath'],
+      value: '{region}/{yyyy}/{MM}/{dd}/{HH}/',
+      onlyWhen: { path: ['DeliveryDestinationType'], value: 'CWL' },
+      undeclaredOnly: true,
+    },
+    {
+      path: ['S3EnableHiveCompatiblePath'],
+      value: false,
+      onlyWhen: { path: ['DeliveryDestinationType'], value: 'CWL' },
+      undeclaredOnly: true,
     },
   ],
   'AWS::OpenSearchService::Domain': [
@@ -309,6 +363,8 @@ function concretePaths(path: readonly string[], model: unknown): string[][] {
  *   replaced or removed ancestor would fail the whole patch (RFC 6902);
  * - no earlier entry of the type removes the path or an ancestor, for the
  *   same reason;
+ * - the patch would send the configuration matching `onlyWhen`, if any.
+ *   An `undeclaredOnly` path must also be absent from the template.
  * - `liveModel` (the Cloud Control read model the patch is applied to) holds
  *   exactly the listed value there (any value, for an `anyValueWhenUndeclared`
  *   path);
@@ -338,16 +394,52 @@ export function withCcReadBackDefaultRemovals(
   patch: JsonPatchOp[],
   desired: Record<string, unknown>,
   liveModel: Record<string, unknown> | undefined,
-  desiredFromAwsReadback = false
+  desiredFromAwsReadback = false,
+  declared?: Pick<UpdateContext, 'declaredEmptyProperties' | 'declaredSetProperties'>,
+  changesBeforeReplay: readonly JsonPatchOp[] = patch
 ): JsonPatchOp[] {
   const defaults = hasCcReadBackDefaultPaths(resourceType)
     ? CC_READ_BACK_DEFAULT_PATHS[resourceType]!
     : [];
   if (defaults.length === 0 || patch.length === 0 || liveModel === undefined) return patch;
+  // #8380: removing a computed performance value turns a tag update into
+  // ModifyVolume with no actual modification. Even gp2 accepts the untouched
+  // Iops here. Only changes that survive write-only replay count: the
+  // generator can both re-add unchanged inputs and drop no-op removals.
+  if (resourceType === 'AWS::EC2::Volume' && patch.some((op) => op.path === '/Tags')) {
+    const sent = new Set(patch.map((op) => op.path));
+    const tagsOnly = changesBeforeReplay.every(
+      (op) =>
+        op.path === '/Tags' ||
+        !sent.has(op.path) ||
+        (op.op === 'add' &&
+          op.path === '/MultiAvailabilityZoneConfiguration' &&
+          sameStandby(op.value, liveModel['MultiAvailabilityZoneConfiguration']))
+    );
+    if (tagsOnly) return patch;
+  }
   let out = patch;
   let requestModel: Record<string, unknown> | undefined;
   const extra: JsonPatchOp[] = [];
   for (const listed of defaults) {
+    const condition = listed.onlyWhen;
+    if (condition) {
+      requestModel ??= appliedModel(liveModel, patch);
+      if (!isDeepStrictEqual(valueAt(requestModel, condition.path), condition.value)) continue;
+      const parent = valueAt(requestModel, condition.path.slice(0, -1));
+      if (condition.absentSiblings?.some((key) => valueAt(parent, [key]) !== ABSENT)) continue;
+    }
+    if (listed.undeclaredOnly) {
+      const key = listed.path[0]!;
+      // Reverts know only top-level declarations. A declared DistributionConfig
+      // says nothing about a nested certificate method. For top-level settings,
+      // preserve even an old accepted value indistinguishable from a declaration.
+      const supplied = desiredFromAwsReadback
+        ? listed.path.length === 1 &&
+          (declared?.declaredEmptyProperties?.has(key) || declared?.declaredSetProperties?.has(key))
+        : valueAt(desired, listed.path) !== ABSENT;
+      if (supplied) continue;
+    }
     // A whole-list write can reorder, add or drop elements. Expand its
     // placeholders against the request, never the previous list's indices.
     const arrayPlaceholder = listed.pruneWhateverLive && listed.path.includes('*');
@@ -449,4 +541,20 @@ function withoutPath(value: unknown, path: readonly string[]): unknown {
 /** RFC 6901, as `json-patch-generator.ts` spells the paths it emits. */
 function escapeJsonPointer(key: string): string {
   return key.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+// Restoring a dropped declaration (including on rollback) re-adds the
+// standby that AWS kept. The read model supplies both zone identifiers.
+// Compare every other member exactly, including an explicit detach flag.
+function sameStandby(requested: unknown, live: unknown): boolean {
+  for (const zone of concretePaths(['StandbyAvailabilityZones', '*'], requested)) {
+    const name = [...zone, 'AvailabilityZone'];
+    const id = [...zone, 'AvailabilityZoneId'];
+    const byName = valueAt(requested, name) !== ABSENT;
+    const byId = valueAt(requested, id) !== ABSENT;
+    if (byName === byId) continue;
+    const extra = byName ? id : name;
+    if (valueAt(live, extra) !== ABSENT) live = withoutPath(live, extra);
+  }
+  return isDeepStrictEqual(requested, live);
 }

@@ -864,6 +864,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-update-read-back-defaults",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-create-only",
       "annotated": false,
       "scenarios": []
@@ -4923,6 +4928,7 @@
     "cc-to-sdk-reroute-mount-target",
     "cc-to-sdk-reroute-rest-api",
     "cc-to-sdk-reroute-vpc-endpoint",
+    "cc-update-read-back-defaults",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
     "cc-write-only-reapplied-inputs",
