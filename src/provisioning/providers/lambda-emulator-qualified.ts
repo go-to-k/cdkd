@@ -1,5 +1,6 @@
 import {
   DeleteProvisionedConcurrencyConfigCommand,
+  GetFunctionConfigurationCommand,
   GetProvisionedConcurrencyConfigCommand,
   PutProvisionedConcurrencyConfigCommand,
   type LambdaClient,
@@ -44,9 +45,9 @@ export function provisionedConcurrency(value: unknown): number | undefined {
   return n;
 }
 
-/** The poll interval while provisioned concurrency is allocated. */
+/** The poll interval while provisioned concurrency is allocated, or a version settles. */
 export const PROVISIONED_CONCURRENCY_POLL_MS = 1_000;
-/** How long the allocation may take before the create or update fails. */
+/** How long either may take before the create or update fails. */
 export const PROVISIONED_CONCURRENCY_WAIT_MS = 15 * 60_000;
 
 /**
@@ -87,6 +88,42 @@ export async function putProvisionedConcurrency(
       if (Date.now() >= deadline) {
         throw new Error(
           `provisioned concurrency on ${qualifier} was not READY after ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (status ${out.Status ?? 'unknown'}).`
+        );
+      }
+      await sleep(PROVISIONED_CONCURRENCY_POLL_MS);
+    }
+  } finally {
+    watch.dispose();
+  }
+}
+
+/**
+ * Waits until a published version leaves `Pending` and no update is in
+ * progress on it, as CloudFormation's handler does after `PublishVersion` and
+ * `PutFunctionScalingConfig`; `Failed` throws with AWS's reason.
+ */
+export async function waitForVersionSettled(
+  client: LambdaClient,
+  versionArn: string,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<void> {
+  const watch = startInterruptWatch(`version ${versionArn}`);
+  try {
+    const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
+    for (;;) {
+      const cfg = await client.send(
+        new GetFunctionConfigurationCommand({ FunctionName: versionArn })
+      );
+      if (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed') {
+        throw new Error(
+          `version ${versionArn} is Failed: ${cfg.StateReason ?? cfg.LastUpdateStatusReason ?? 'no reason given'}`
+        );
+      }
+      if (cfg.State !== 'Pending' && cfg.LastUpdateStatus !== 'InProgress') return;
+      if (watch.isInterrupted()) throw watch.onInterrupted();
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `version ${versionArn} did not settle within ${PROVISIONED_CONCURRENCY_WAIT_MS / 60_000} minutes (State ${cfg.State ?? 'unknown'}).`
         );
       }
       await sleep(PROVISIONED_CONCURRENCY_POLL_MS);

@@ -32,7 +32,10 @@ function writes(outcome: Outcome): unknown[][] {
     });
 }
 
-const READY = { GetProvisionedConcurrencyConfigCommand: () => ({ Status: 'READY' }) };
+const READY = {
+  GetProvisionedConcurrencyConfigCommand: () => ({ Status: 'READY' }),
+  GetFunctionConfigurationCommand: () => ({ State: 'Active', LastUpdateStatus: 'Successful' }),
+};
 
 export function describeLambdaVersionAliasWire(_cases: typeof LAMBDA_VERSION_ALIAS_CASES): void {
   describe('AWS::Lambda::Version SDK wire (#8357)', () => {

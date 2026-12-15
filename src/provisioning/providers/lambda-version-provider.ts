@@ -37,6 +37,7 @@ import {
   putProvisionedConcurrency,
   readProvisionedConcurrency,
   splitQualifiedArn,
+  waitForVersionSettled,
 } from './lambda-emulator-qualified.js';
 
 const TYPE = 'AWS::Lambda::Version';
@@ -206,6 +207,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
         throw new Error('PublishVersion returned no version ARN.');
       }
       physicalId = out.FunctionArn;
+      await waitForVersionSettled(this.client(), out.FunctionArn);
       if (req.runtime !== undefined) {
         await this.client().send(
           new PutRuntimeManagementConfigCommand({
@@ -231,6 +233,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
             FunctionScalingConfig: req.scaling,
           })
         );
+        await waitForVersionSettled(this.client(), out.FunctionArn);
       }
       return {
         physicalId: out.FunctionArn,
@@ -292,6 +295,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
           FunctionScalingConfig: scaling,
         })
       );
+      await waitForVersionSettled(this.client(), physicalId);
       return { physicalId, wasReplaced: false };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);

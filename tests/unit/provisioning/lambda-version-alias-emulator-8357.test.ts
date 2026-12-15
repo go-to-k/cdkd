@@ -104,8 +104,32 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
       CodeSha256: 'sha',
     });
     expect(result).toEqual({ physicalId: VERSION_ARN, attributes: { Version: '3', FunctionArn: VERSION_ARN } });
-    expect(commands()).toEqual(['PublishVersionCommand']);
+    expect(commands()).toEqual(['PublishVersionCommand', 'GetFunctionConfigurationCommand']);
     expect(input('PublishVersionCommand')).toEqual({ FunctionName: 'f1', Description: 'd', CodeSha256: 'sha' });
+    expect(input('GetFunctionConfigurationCommand')).toEqual({ FunctionName: VERSION_ARN });
+  });
+
+  it('waits while the new version is Pending, and fails on a Failed one with its reason', async () => {
+    const states = [{ State: 'Pending' }, { State: 'Active' }];
+    responses['GetFunctionConfigurationCommand'] = undefined;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'GetFunctionConfigurationCommand') return states.shift() ?? { State: 'Active' };
+      return responses[cmd.constructor.name] ?? {};
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(commands().filter((c) => c === 'GetFunctionConfigurationCommand')).toHaveLength(2);
+    responses['GetFunctionConfigurationCommand'] = { State: 'Failed', StateReason: 'image gone' };
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => responses[cmd.constructor.name] ?? {});
+    expect((await failure(versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }))).message).toMatch(
+      /Failed to create V: .*is Failed: image gone/
+    );
   });
 
   it('applies RuntimePolicy, provisioned concurrency (waiting for READY) and scaling to the new version', async () => {
@@ -118,10 +142,12 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
     });
     expect(commands()).toEqual([
       'PublishVersionCommand',
+      'GetFunctionConfigurationCommand',
       'PutRuntimeManagementConfigCommand',
       'PutProvisionedConcurrencyConfigCommand',
       'GetProvisionedConcurrencyConfigCommand',
       'PutFunctionScalingConfigCommand',
+      'GetFunctionConfigurationCommand',
     ]);
     expect(input('PutRuntimeManagementConfigCommand')).toEqual({ FunctionName: 'f1', Qualifier: '3', UpdateRuntimeOn: 'Auto' });
     expect(input('PutProvisionedConcurrencyConfigCommand')).toEqual({
@@ -154,7 +180,7 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
     expect(commands()).toEqual([]);
     const logged = warnings();
     await versionProvider().create('V', VERSION_TYPE, bag, { replayingState: true });
-    expect(commands()).toEqual(['PublishVersionCommand']);
+    expect(commands()).toEqual(['PublishVersionCommand', 'GetFunctionConfigurationCommand']);
     expect(logged()).toMatch(/V: the recorded ProvisionedConcurrencyConfig is unusable/);
   });
 
@@ -167,6 +193,7 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
       { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 2 } }
     );
     expect(result).toEqual({ physicalId: VERSION_ARN, wasReplaced: false });
+    expect(commands()).toEqual(['PutFunctionScalingConfigCommand', 'GetFunctionConfigurationCommand']);
     expect(input('PutFunctionScalingConfigCommand')).toEqual({
       FunctionName: FN,
       Qualifier: '3',

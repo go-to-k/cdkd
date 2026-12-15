@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **108**
-- Wrapped: **100**
+- Provider classes with `update()`: **110**
+- Wrapped: **102**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -89,6 +89,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `KinesisStreamProvider` | `kinesis-provider.ts` | wrapped |
 | `KinesisStreamConsumerProvider` | `kinesis-streamconsumer-provider.ts` | wrapped |
 | `KMSProvider` | `kms-provider.ts` | wrapped |
+| `EmulatorLambdaAliasProvider` | `lambda-alias-provider.ts` | wrapped |
 | `LambdaEventInvokeConfigProvider` | `lambda-event-invoke-config-provider.ts` | wrapped |
 | `LambdaEventSourceMappingProvider` | `lambda-eventsource-provider.ts` | wrapped |
 | `LambdaFunctionProvider` | `lambda-function-provider.ts` | wrapped |
@@ -97,6 +98,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `LambdaNetworkConnectorProvider` | `lambda-network-connector-provider.ts` | wrapped |
 | `LambdaPermissionProvider` | `lambda-permission-provider.ts` | wrapped |
 | `LambdaUrlProvider` | `lambda-url-provider.ts` | wrapped |
+| `EmulatorLambdaVersionProvider` | `lambda-version-provider.ts` | wrapped |
 | `LambdaWebFunctionEndpointProvider` | `lambda-web-function-endpoint-provider.ts` | wrapped |
 | `LambdaWebFunctionRevisionProvider` | `lambda-web-function-revision-provider.ts` | no-aws |
 | `LightsailAlarmProvider` | `lightsail-alarm-provider.ts` | wrapped |

@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 108,
-    "wrapped": 100,
+    "classifiedCount": 110,
+    "wrapped": 102,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -498,6 +498,14 @@
       "unresolvedCallees": []
     },
     {
+      "file": "lambda-alias-provider.ts",
+      "className": "EmulatorLambdaAliasProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
       "file": "lambda-event-invoke-config-provider.ts",
       "className": "LambdaEventInvokeConfigProvider",
       "bucket": "wrapped",
@@ -556,6 +564,14 @@
     {
       "file": "lambda-url-provider.ts",
       "className": "LambdaUrlProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "lambda-version-provider.ts",
+      "className": "EmulatorLambdaVersionProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

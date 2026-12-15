@@ -1,9 +1,9 @@
 {
   "issue": 7132,
-  "total": 178,
+  "total": 179,
   "counts": {
     "no-wait-by-design": 54,
-    "waits": 124
+    "waits": 125
   },
   "rows": [
     {
@@ -3610,15 +3610,18 @@
         }
       ],
       "files": [
-        "src/provisioning/providers/lambda-function/update.ts"
+        "src/provisioning/providers/lambda-function/update.ts",
+        "src/provisioning/providers/lambda-version-provider.ts"
       ],
       "units": [
-        "src/provisioning/providers/lambda-function-provider.ts"
+        "src/provisioning/providers/lambda-function-provider.ts",
+        "src/provisioning/providers/lambda-version-provider.ts"
       ],
       "classification": {
         "verdict": "waits",
         "helpers": [
-          "waitForLatestPublishedSettled"
+          "waitForLatestPublishedSettled",
+          "waitForVersionSettled"
         ],
         "failureStatuses": [
           "Failed"
@@ -3636,19 +3639,49 @@
         }
       ],
       "files": [
-        "src/provisioning/providers/lambda-function/create.ts"
+        "src/provisioning/providers/lambda-function/create.ts",
+        "src/provisioning/providers/lambda-version-provider.ts"
       ],
       "units": [
-        "src/provisioning/providers/lambda-function-provider.ts"
+        "src/provisioning/providers/lambda-function-provider.ts",
+        "src/provisioning/providers/lambda-version-provider.ts"
       ],
       "classification": {
         "verdict": "waits",
         "helpers": [
-          "waitForLatestPublishedSettled"
+          "waitForLatestPublishedSettled",
+          "waitForVersionSettled"
         ],
         "failureStatuses": [
           "Failed"
         ]
+      }
+    },
+    {
+      "key": "lambda:PutProvisionedConcurrencyConfig",
+      "client": "lambda",
+      "operation": "PutProvisionedConcurrencyConfig",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "Status: ProvisionedConcurrencyStatusEnum (IN_PROGRESS)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/lambda-emulator-qualified.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/lambda-emulator-qualified.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "GetProvisionedConcurrencyConfigCommand"
+        ],
+        "failureStatuses": [
+          "FAILED"
+        ],
+        "note": "AWS::Lambda::Version / AWS::Lambda::Alias on AWS Emulator only (#8357): polls until READY, as CloudFormation does"
       }
     },
     {
