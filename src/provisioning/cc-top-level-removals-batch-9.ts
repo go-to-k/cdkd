@@ -51,7 +51,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
   ],
   [
     'AWS::ApiGateway::Stage',
-    { Description: KEPT_9, MethodSettings: RESET_9, Tags: RESET_9, Variables: RESET_9 },
+    {
+      DeploymentId: KEPT_9,
+      Description: KEPT_9,
+      MethodSettings: RESET_9,
+      Tags: RESET_9,
+      Variables: RESET_9,
+    },
   ],
   [
     'AWS::ApiGatewayV2::Integration',
@@ -72,6 +78,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
       OperationName: KEPT_9,
       RequestModels: KEPT_9,
       RouteResponseSelectionExpression: KEPT_9,
+      Target: KEPT_9,
     },
   ],
   ['AWS::AppSync::DataSource', { Description: RESET_9, MetricsConfig: RESET_9 }],

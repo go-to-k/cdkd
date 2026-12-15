@@ -1,22 +1,11 @@
 import * as cc from '../provisioning/cc-top-level-removals.js';
+import { apiGatewayTargetId, retainedApiGatewayChild } from './api-gateway-retained-references.js';
 import { connectCampaignDeleteEdges } from './connect-campaign-delete-edges.js';
 
 /**
- * Type-based implicit deletion dependency rules.
- *
- * CloudFormation expresses creation order via Ref / Fn::GetAtt / DependsOn.
- * For deletion, AWS additionally enforces ordering rules that aren't visible
- * in those references — for example, an InternetGateway can't be deleted
- * while it's still attached to a VPC, even though the attachment Ref's the
- * IGW (not the other way around). This module centralizes those type-based
- * rules so that both the deploy engine (DELETE phase) and the destroy
- * command apply the same ordering.
- *
- * Each key lists the types that must be deleted BEFORE it. For example,
- *   'AWS::EC2::RouteTable': ['AWS::EC2::Route']
- *
- * = "every RouteTable in this stack is deleted AFTER every Route in this
- *    stack".
+ * Deploy and destroy share AWS deletion constraints beyond the reversed
+ * Ref / Fn::GetAtt / DependsOn graph. Each key lists types that must go
+ * BEFORE it, e.g. delete every Route before any RouteTable.
  *
  * A type pair orders every resource of one type against every resource of
  * another, whether or not either names the other, so it is ADVISORY
@@ -122,10 +111,12 @@ export interface ImplicitDeleteEdge {
 /** Only the cleanup pass supplies this projection. JSON records cannot set it. */
 export const cleanupRetainedRefs = Symbol('cleanupRetainedRefs');
 const cleanupTargetArn = Symbol('cleanupTargetArn');
+const cleanupApiTarget = Symbol('cleanupApiTarget');
 
-/** A cleanup node carries only the resource's own recorded ARN. */
+/** Carry the target identity through cleanup without the readback bag. */
 export interface CleanupTarget {
   readonly [cleanupTargetArn]?: string;
+  readonly [cleanupApiTarget]?: string;
 }
 
 /** Common input for the deploy DELETE phase and standalone destroy. */
@@ -627,16 +618,21 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
   }
 }
 
-/** Pass the verified target identity through cleanup without the attribute bag. */
 export function projectCleanupTarget(target: DeleteOrderingResource): CleanupTarget {
   const arn = recordedTargetArn(target);
-  return arn === undefined ? {} : { [cleanupTargetArn]: arn };
+  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  return {
+    ...(arn !== undefined && { [cleanupTargetArn]: arn }),
+    ...(scoped !== undefined && { [cleanupApiTarget]: scoped }),
+  };
 }
 
 function targetReferenceKeys(target: DeleteOrderingResource): string[] {
   const id = target.physicalId;
   if (typeof id !== 'string') return [];
   const keys = [typedId(target.resourceType, id)];
+  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  if (scoped !== undefined) keys.push(typedId(target.resourceType, scoped));
   const arn = id.startsWith('arn:') ? canonicalArn(id) : recordedTargetArn(target);
   if (arn !== undefined) {
     keys.push(arn);
@@ -698,12 +694,8 @@ function addRetainedId(
 }
 
 /**
- * A removed reference can outlive its template dependency (#8260). Cloud
- * Control and CloudFormation both keep an app's ResiliencyPolicyArn, and
- * Resilience Hub refuses to delete the policy while it is associated.
- * Use only measured kept references that AWS still reported after removal.
- * A declared field may have moved since the observation. Never infer a
- * dependency from an unrelated read-only attribute, description or tag.
+ * Recover only measured references AWS still reports after removal (#8260).
+ * A declared field may have moved since the observation.
  */
 export function retainedReferences(resource: DeleteOrderingResource): ReadonlySet<string> {
   const result = new Set<string>();
@@ -721,6 +713,11 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
       continue;
     }
     const value = observed[key];
+    const child = retainedApiGatewayChild(resource, key, value);
+    if (child) {
+      result.add(typedId(...child));
+      continue;
+    }
     if (/ids?$/i.test(key)) {
       addRetainedId(result, resource, key, value);
       continue;

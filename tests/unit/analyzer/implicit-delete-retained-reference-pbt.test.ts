@@ -1,12 +1,15 @@
 /**
- * NoDeleteInUse (CdkdRetainedReference.tla:84) -> each policy waits for every
+ * NoDeleteInUse (CdkdRetainedReference.tla:107) -> each policy waits for every
  * live app naming it, including after the template removed the reference.
+ * ExactApiEdges (:135) checks the retained API and child id together.
  * The model's Drop and DeletePolicy have no equivalent in the MBT harnesses.
  */
 import fc from 'fast-check';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   computeImplicitDeleteEdges,
+  projectCleanupTarget,
   retainedReferences,
 } from '../../../src/analyzer/implicit-delete-deps.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
@@ -23,6 +26,17 @@ import { supersededDependentsFirst } from '../../../src/deployment/superseded-re
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
+// Build the oracle from the schema. REST Deployment and V2 Integration
+// place the parent at opposite ends of the Cloud Control identifier.
+function schemaId(type: string, parent: string, api: string, child: string) {
+  const schema = new URL(`../../fixtures/cfn-schemas/${type.replaceAll('::', '-')}.json`, import.meta.url);
+  const { primaryIdentifier } = JSON.parse(readFileSync(schema, 'utf8')) as { primaryIdentifier: string[] };
+  return primaryIdentifier.map(field => field === parent ? api : child).join('|');
+}
+const apiPairs = [
+  ['AWS::ApiGatewayV2::Route', 'ApiId', 'Target', 'integrations/', 'AWS::ApiGatewayV2::Integration'],
+  ['AWS::ApiGateway::Stage', 'RestApiId', 'DeploymentId', '', 'AWS::ApiGateway::Deployment'],
+] as const;
 const appType = 'AWS::ResilienceHub::App';
 const policyType = 'AWS::ResilienceHub::ResiliencyPolicy';
 const prefix = 'arn:aws:resiliencehub:us-east-1:<ACCOUNT_ID>:';
@@ -114,11 +128,13 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect(reset).toBeGreaterThan(0);
   });
 
-  it('classifies every measured kept Id(s) and orders only the matching physical resource and type', () => {
+  it('classifies every measured kept Id(s) or Target and orders only the matching physical resource and type', () => {
     const network = 'global-network-0123456789abcdef0';
     const site = 'site-0123456789abcdef0';
     const kms = '00000000-0000-0000-0000-000000000001';
     const cases = new Map<string, [string, string, string] | undefined>([
+      ['AWS::ApiGatewayV2::Route.Target', ['AWS::ApiGatewayV2::Integration', 'integrations/abc1234', 'abcdefghij|abc1234']],
+      ['AWS::ApiGateway::Stage.DeploymentId', ['AWS::ApiGateway::Deployment', 'abc1234', 'abc1234|abcdefghij']],
       // User and account metadata and a build image, not physical ids of stack resources.
       ['AWS::ApiGateway::ApiKey.CustomerId', undefined],
       ['AWS::IoTSiteWise::Asset.AssetExternalId', undefined],
@@ -132,7 +148,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
-        if (row.verdict !== 'kept-cfn-parity' || !/ids?$/i.test(key)) continue;
+        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$/i.test(key)) continue;
         const name = `${resourceType}.${key}`;
         const entry = cases.get(name);
         expect(cases.delete(name), name).toBe(true);
@@ -140,7 +156,7 @@ describe('delete a retained reference before its target (#8260)', () => {
         const holder = {
           resourceType,
           physicalId: 'holder',
-          properties: { GlobalNetworkId: network },
+          properties: { GlobalNetworkId: network, RestApiId: 'abcdefghij', ApiId: 'abcdefghij' },
           observedProperties: { [key]: value },
         };
         const target = { resourceType: type, physicalId, properties: {} };
@@ -159,11 +175,65 @@ describe('delete a retained reference before its target (#8260)', () => {
           { ...state, supersededResources: [old('Old', holder)] }, order, new Set()
         );
         expect(slots[entry ? 1 : order.executionLevels.length]?.[0]?.logicalId, name).toBe('Old');
-        const invalid = { ...holder, observedProperties: { [key]: 'misleading' } };
+        const invalid = { ...holder, observedProperties: { [key]: 'invalid/id' } };
         expect(retainedReferences(invalid), name).toEqual(new Set());
       }
     }
     expect([...cases.keys()]).toEqual([]);
+  });
+
+  it.each(apiPairs)('orders %s by the observed child and parent API (#8328)', (type, parent, key, prefix, childType) => {
+    const api = 'abcdefghij';
+    const id = 'abc1234';
+    const holder = {
+      resourceType: type, physicalId: 'holder', properties: { [parent]: api },
+      observedProperties: { [parent]: api, [key]: prefix + id },
+    };
+    const target = { resourceType: childType, physicalId: id, properties: { [parent]: api } };
+    const state = stack({ Holder: holder, Target: target });
+    const { dagBuilder, graph, blockingGraph } = buildDeleteGraph(state, logger as never);
+    for (const g of [graph, blockingGraph]) {
+      expect(dagBuilder.getDirectDependencies(g, 'Holder')).toEqual(['Target']);
+    }
+    expect(buildDeletionDependencies(new Set(['Holder', 'Target']), state, logger).get('Target')).toEqual(new Set(['Holder']));
+    for (const value of [null, undefined]) {
+      expect(retainedReferences({ ...holder, properties: { [parent]: api, [key]: value } })).toEqual(retainedReferences(holder));
+    }
+    for (const value of ['invalid/id', prefix + id + '/more', '', '***', [prefix + id]]) {
+      expect(retainedReferences({ ...holder, observedProperties: { [key]: value } })).toEqual(new Set());
+    }
+    expect(retainedReferences({ ...holder, properties: { [parent]: api, [key]: prefix + 'other' } })).toEqual(new Set());
+    expect(retainedReferences({ ...holder, properties: {}, observedProperties: { [key]: prefix + id } })).toEqual(new Set());
+    expect(retainedReferences({ ...holder, properties: { [parent]: 'otherapi01' } })).toEqual(new Set());
+  });
+
+  it('ExactApiEdges: recover only the matching API and physical copy through cleanup (#8328)', () => {
+    const token = fc.stringMatching(/^[a-z0-9]{7}$/);
+    fc.assert(fc.property(fc.constantFrom(...apiPairs), token, token, fc.boolean(), fc.boolean(),
+      ([type, parent, key, prefix, childType], part, id, composite, observedOnly) => {
+        const api = 'api' + part;
+        const holder = {
+          resourceType: type, physicalId: api + '|holder', properties: {},
+          observedProperties: { [parent]: api, [key]: prefix + id },
+        };
+        const child = (owner: string, localId: string) => ({
+          resourceType: childType, physicalId: composite ? schemaId(childType, parent, owner, localId) : localId,
+          properties: composite || observedOnly ? {} : { [parent]: owner },
+          observedProperties: observedOnly && !composite ? { [parent]: owner } : {},
+        });
+        const resources = {
+          Holder: holder, Match: child(api, id), OtherApi: child('alt' + part, id), OtherId: child(api, id + 'x'),
+        };
+        expect(computeImplicitDeleteEdges(resources)).toEqual([{ before: 'Holder', after: 'Match' }]);
+        const nodes = Object.entries(resources).map(([logicalId, record]) => ({
+          id: logicalId, logicalId, kind: 'deferred' as const, resourceType: record.resourceType,
+          physicalId: record.physicalId, dependencies: [], retainedRefs: retainedReferences(record),
+          ...projectCleanupTarget(record),
+        }));
+        const cleanup = cleanupDeleteOrder(nodes);
+        expect(cleanup.get('Match')).toEqual(new Set(['Holder']));
+        for (const name of ['OtherApi', 'OtherId']) expect(cleanup.get(name)?.size ?? 0).toBe(0);
+      }), { seed: 8328, numRuns: 100 });
   });
 
   it('matches key, replica and alias ARNs against their own stored ARN or their exact bare id', () => {
@@ -367,6 +437,13 @@ describe('delete a retained reference before its target (#8260)', () => {
     await fc.assert(
       fc.asyncProperty(fc.record({
         pair: fc.constantFrom(
+          ...apiPairs.map(([type, parent, key, prefix, childType]) => ({
+            holder: {
+              resourceType: type, physicalId: 'holder', properties: { [parent]: 'abcdefghij' },
+              observedProperties: { [key]: prefix + 'abc1234' },
+            },
+            target: { resourceType: childType, physicalId: 'abc1234', properties: { [parent]: 'abcdefghij' } },
+          })),
           { holder: app, target: policy },
           { holder: detector, target: group },
           {

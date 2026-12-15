@@ -28,7 +28,7 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `failed-create-recovery/CdkdFailedCreateRecovery.tla` | A Cloud Control create the handler reports FAILED with no identifier after the service acted (`AWS::CloudFormation::TypeActivation`: `ActivateType` succeeded, the handler's read of the new type raced the registry): the read by name after the failure | #8179 (fixed: `recoverFailedCreateIdentifier` adopts only this request's activation, modelled as `Recover = TRUE`) |
 | `topic-recreate/CdkdTopicRecreate.tla` | A user-named SNS topic deleted and created again under the same name in one deploy, then destroyed, with a subscription the stack records, against SNS keeping a deleted topic's subscriptions live | #8229 (fixed: the topic's delete unsubscribes every subscription first, on the SDK and Cloud Control routes, modelled as `Sweep`) |
 | `sibling-recapture/CdkdSiblingRecapture.tla` | One parent key the template never declares and one other writer of it (a sibling resource, or a service on its behalf): the create-time capture, re-captures after an update or a rollback revert, the writer's removal, and `drift --revert` | #8255 (fixed: an in-place re-capture names an undeclared key the earlier capture recorded unset and another writer set since, and drift skips it, modelled as `Name`; the baseline keeps the read) |
-| `retained-reference/CdkdRetainedReference.tla` | Deleting apps and policies after an update removes a policy reference from the record while AWS keeps it | #8260 (fixed by ordering deletes by the observed ARN, modelled as `Recover`) |
+| `retained-reference/CdkdRetainedReference.tla` | Ordering deletes when a live reference has no template edge | #8260, #8313, #8328 (recover the edge from the recorded identity) |
 
 ## Running
 
@@ -123,6 +123,8 @@ the model changed so that an invariant that held on main no longer does.
 | `sibling-recapture/R` | `Name = TRUE`, `Rewrite = FALSE` (main: an in-place re-capture takes the read and names a key the earlier capture held unset, which drift skips), `Rounds = 2`, an update that may bring an AWS default | NoPhantomDrift, NoOrphanedWrite, BaselineIsRead | holds (CI) — #8255 fixed |
 | `sibling-recapture/R-prefix` | `Name = FALSE` (main before #8255: a re-capture's read becomes the compared baseline) | NoPhantomDrift | **violated: #8255**, pre-fix witness |
 | `sibling-recapture/R-rewrite-prefix` | `Rewrite = TRUE` (#8255's first design: the baseline rewritten to the unset form, which a rollback then restores from) | BaselineIsRead | **violated**, design witness |
+| `retained-reference/ApiGateway` | Match a route's integration or a stage's deployment by API and child ID, including old copies with bare or composite IDs | NoDeleteInUse, ExactApiEdges | holds (CI) — #8328 |
+| `retained-reference/ApiGateway-prefix` | Dropping Target or DeploymentId removes the last template edge while AWS keeps the reference | NoDeleteInUse | **violated: #8328**, pre-fix witness |
 | `retained-reference/Connect` | Match campaigns to onboarding by literal instance ID | NoDeleteInUse | holds (CI) — #8313 |
 | `retained-reference/Connect-prefix` | No template dependency or recovered edge before offboarding | NoDeleteInUse | **violated: #8313**, pre-fix witness |
 | `retained-reference/R` | `Recover = Project = TRUE`. A policy waits for every app still naming it, including across superseded copies | NoDeleteInUse | holds (CI) — #8260 fixed |
