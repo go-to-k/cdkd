@@ -58,6 +58,8 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     LambdaWebFunctionRevisionProvider,
     LambdaWebFunctionEndpointProvider,
     LambdaNetworkConnectorProvider,
+    EmulatorLambdaVersionProvider,
+    EmulatorLambdaAliasProvider,
     DynamoDBTableProvider,
     DynamoDBGlobalTableProvider,
     LogsLogGroupProvider,
@@ -179,6 +181,13 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   registry.register('AWS::Lambda::WebFunctionRevision', new LambdaWebFunctionRevisionProvider());
   registry.register('AWS::Lambda::WebFunctionEndpoint', new LambdaWebFunctionEndpointProvider());
   registry.register('AWS::Lambda::NetworkConnector', new LambdaNetworkConnectorProvider());
+  // On AWS these remain Cloud Control types. The emulator's Cloud Control
+  // returns an id but publishes no version and creates no alias (#8357).
+  for (const Emulated of [EmulatorLambdaVersionProvider, EmulatorLambdaAliasProvider]) {
+    if (!Emulated.isActive()) continue;
+    const provider = new Emulated();
+    for (const type of provider.handledProperties.keys()) registry.register(type, provider);
+  }
 
   // DynamoDB
   registry.register('AWS::DynamoDB::Table', new DynamoDBTableProvider());

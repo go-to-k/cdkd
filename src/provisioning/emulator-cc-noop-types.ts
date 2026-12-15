@@ -34,8 +34,6 @@ export const EMULATOR_CC_NOOP_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::ElastiCache::ParameterGroup', 'elasticache describe-cache-parameter-groups lists none'],
   ['AWS::Events::ApiDestination', 'events list-api-destinations lists none'],
   ['AWS::Events::Connection', 'events list-connections lists none'],
-  ['AWS::Lambda::Alias', 'lambda get-alias: ResourceNotFoundException'],
-  ['AWS::Lambda::Version', 'lambda list-versions-by-function lists no new version'],
   ['AWS::Logs::MetricFilter', 'logs describe-metric-filters lists none'],
   ['AWS::Logs::QueryDefinition', 'logs describe-query-definitions lists none'],
   ['AWS::Logs::ResourcePolicy', 'logs describe-resource-policies lists none'],
