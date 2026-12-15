@@ -456,6 +456,7 @@ aws s3api head-object --bucket "${STATE_BUCKET_EMU}" --key "${STATE_KEY}" >/dev/
 BUS_A="${STACK}-bus-a"
 BUS_B="${STACK}-bus-b"
 aws events describe-event-bus --name "${BUS_A}" >/dev/null || { echo "FAIL: event bus ${BUS_A} not found in the emulator after deploy" >&2; exit 1; }
+aws events describe-event-bus --name "${BUS_A}-follower" >/dev/null || { echo "FAIL: event bus ${BUS_A}-follower not found in the emulator after deploy" >&2; exit 1; }
 echo "    OK: deployed; both custom resources ran locally; BucketDeployment file and state record present"
 
 # --- Phase 1b: enforceSSL-only policies (go-to-k/cdkd#6636) --------------------
@@ -609,6 +610,10 @@ assert_lambda_alias update
 # place, the old bus stayed and no bus took the new name.
 aws events describe-event-bus --name "${BUS_B}" >/dev/null || { echo "FAIL: the renamed event bus ${BUS_B} was not created: the rename was not planned as a replacement" >&2; grep -n 'RenamedBus' "${UPDATE_LOG}" >&2; exit 1; }
 assert_gone "event bus ${BUS_A} still exists after its rename replaced it" aws events describe-event-bus --name "${BUS_A}"
+# The follower's name is a GetAtt of the replaced bus: the diff's promoted
+# reader reads the emulator's write-only answer from the snapshot.
+aws events describe-event-bus --name "${BUS_B}-follower" >/dev/null || { echo "FAIL: the follower event bus ${BUS_B}-follower was not created: its GetAtt-driven rename was not a replacement" >&2; grep -n 'FollowerBus' "${UPDATE_LOG}" >&2; exit 1; }
+assert_gone "event bus ${BUS_A}-follower still exists after its rename replaced it" aws events describe-event-bus --name "${BUS_A}-follower"
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 [ "${CREATED_BEFORE}" = "${CREATED_AFTER}" ] || { echo "FAIL: table was replaced (CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER})" >&2; exit 1; }
 GSI="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.GlobalSecondaryIndexes[].IndexName' --output text)"
@@ -734,6 +739,7 @@ assert_gone "secret ${ROTATED_SECRET} still exists after destroy" aws secretsman
 assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}"
 assert_gone "version ${VERSION_A_ARN} still exists after destroy" aws lambda get-function-configuration --function-name "${VERSION_A_ARN}"
 assert_gone "event bus ${BUS_B} still exists after destroy" aws events describe-event-bus --name "${BUS_B}"
+assert_gone "event bus ${BUS_B}-follower still exists after destroy" aws events describe-event-bus --name "${BUS_B}-follower"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2

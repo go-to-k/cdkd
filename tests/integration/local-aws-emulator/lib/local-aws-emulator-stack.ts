@@ -83,7 +83,7 @@ exports.handler = async (event) => {
  * - An event bus renamed under CDKD_TEST_UPDATE=true: `Name` is create-only
  *   with no hand replacement rule, and the emulator's registry answers a stub
  *   schema for the type, so only cdkd's committed snapshot says it replaces
- *   (go-to-k/cdkd#8366).
+ *   (go-to-k/cdkd#8366). A second bus named after it is replaced with it.
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -309,8 +309,13 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     // so `cdkd export --dry-run` (Phase 4b) can still plan it.
     new stepfunctions.CfnActivity(this, 'NoopActivity', { name: `${this.stackName}-noop` });
     // go-to-k/cdkd#8366: the rename replaces the bus (a new one, the old one deleted).
-    new events.CfnEventBus(this, 'RenamedBus', {
+    const renamedBus = new events.CfnEventBus(this, 'RenamedBus', {
       name: `${this.stackName}-bus-${update ? 'b' : 'a'}`,
+    });
+    // Its name follows the replaced bus's, so only the diff's promoted-reader
+    // ceiling (create-only `Name`, not write-only) replaces it too.
+    new events.CfnEventBus(this, 'FollowerBus', {
+      name: cdk.Fn.join('', [renamedBus.attrName, '-follower']),
     });
     // go-to-k/cdkd#8357: versions and an alias reach the emulator. The two
     // descriptions make two versions of one unchanged function; B is

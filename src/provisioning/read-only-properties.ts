@@ -73,7 +73,9 @@
  *
  * A FAILED lookup of the exact paths ({@link getReadOnlyPropertyPaths}) answers
  * from the committed every-type `read-only-snapshot.generated.ts`
- * (go-to-k/cdkd#8009); the top-level certifications keep `undefined`.
+ * (go-to-k/cdkd#8009); the top-level certifications keep `undefined`. An AWS
+ * Emulator registry miss (a type it lacks, or its stub schema) answers every
+ * reader from that snapshot, cached for the run (go-to-k/cdkd#8366).
  */
 
 import {
@@ -226,7 +228,8 @@ export async function getTopLevelDeployAttributeNames(
  *
  * Returns `undefined` when the schema could not be resolved — a missing
  * `cloudformation:DescribeType` permission, an exhausted throttle retry, or a
- * type with no registry entry at all. Callers MUST treat `undefined` as "cannot
+ * type with no registry entry at all (under `--aws-emulator`, one the committed
+ * snapshot lacks too). Callers MUST treat `undefined` as "cannot
  * certify" rather than as "none": the two are different answers and this
  * function is the only place that can still tell them apart.
  *
