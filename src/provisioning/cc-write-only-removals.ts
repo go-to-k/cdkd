@@ -185,22 +185,6 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     },
   ],
   [
-    'AWS::ECS::Service',
-    {
-      Monitoring: refuseOmission(
-        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
-        'set Monitoring.MetricConfigurations explicitly'
-      ),
-      ServiceConnectConfiguration: refuseOmission(
-        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
-        'set ServiceConnectConfiguration.Enabled to false to disable it'
-      ),
-      // Removal kept the primary deployment. A later failure rolled the
-      // service again when rollback restored the enabled trigger on both paths.
-      ForceNewDeployment: MEASURED_IN_8310,
-    },
-  ],
-  [
     'AWS::Events::EventBusPolicy',
     {
       Action: refuseOmission(
@@ -314,15 +298,6 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
       MaxDrainDurationSeconds: refuseOmission(
         'the gateway status does not confirm the drain interval used when an address is removed',
         'keep MaxDrainDurationSeconds declared with the intended interval'
-      ),
-    },
-  ],
-  [
-    'AWS::EFS::FileSystem',
-    {
-      BypassPolicyLockoutSafetyCheck: refuseOmission(
-        'the file system read does not confirm how omitting the lockout check option affects later policy updates',
-        'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check'
       ),
     },
   ],

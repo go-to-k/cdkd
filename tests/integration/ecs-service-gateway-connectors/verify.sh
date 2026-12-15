@@ -3,17 +3,16 @@
 #
 # Before #5634 `GatewayConnectors` was in the coverage map's SDK-unwired set,
 # so a Service declaring it routed WHOLE through Cloud Control (a sticky
-# `provisionedBy: cc-api`). Each phase below asserts the Service stayed on
-# the SDK route AND reads the connector back from the service REVISION —
+# `provisionedBy: cc-api`). Check the route at each step, including the
+# deliberate Cloud Control round trip. Read the connector from the revision.
 # DescribeServices has no `gatewayConnectors` member.
 #
 #   Phase 0 (setup):   CDKD_INTEG_PHASE=0 deploys only the gateway's
 #                      infrastructure role and what the gateway needs that
 #                      does not depend on it (VPC, cluster, task definition),
 #                      then waits GATEWAY_ROLE_SETTLE_SECONDS (30s). Reason:
-#                      go-to-k/cdkd#5661 — a gateway created in the SAME deploy
-#                      as its role is rejected while the role propagates, and
-#                      cdkd does not ride that out yet. No assertion here.
+#                      ecs-gateway-role-propagation covers the retry for
+#                      go-to-k/cdkd#5661 separately.
 #   Phase 1 (create):  CDKD_TEST_UPDATE unset -> adds the gateway, the
 #                      cluster association and the service; CreateService carries a
 #                      connector with every nested block (PortName,
@@ -27,6 +26,8 @@
 #   Phase 4 (clear):   CDKD_TEST_UPDATE=true,remove,clear DECLARES `[]` -> the
 #                      clearing form under CloudFormation; the new revision
 #                      must carry no connector.
+#   Phases 4b-d:       repeat the omission on Cloud Control, then return to
+#                      the SDK so phase 5 still covers the SDK delete.
 #   Phase 5:           a plain `cdkd destroy`; assert the Service, cluster,
 #                      gateway, association, infrastructure role, VPC and
 #                      state file are gone. This is the arm for
@@ -193,7 +194,7 @@ sweep_owned() { (
       exit 0
       ;;
   esac
-  local cluster_owned=0 svcs gw gw_tags i
+  local cluster_owned=0 svcs gw gw_tags
   if aws ecs describe-clusters --clusters "${FIXTURE_CLUSTER_NAME}" --include TAGS --region "${REGION}" --output json 2>/dev/null \
     | jq '[.clusters[]? | select(.status == "ACTIVE")] | first | .tags // []' | owned_by_this_run; then
     cluster_owned=1
@@ -237,7 +238,7 @@ sweep_owned() { (
                  | with_entries(select(.value != null)))}}' > "${upd}"
       aws ecs update-gateway --no-cli-auto-prompt --cli-input-json "file://${upd}" --region "${REGION}" >/dev/null 2>&1
       rm -f "${upd}"
-      for i in $(seq 1 30); do
+      for _ in $(seq 1 30); do
         aws ecs describe-gateway --gateway "${gw}" --region "${REGION}" --output json 2>/dev/null \
           | jq -e '.gateway.deletionProtection == false and (.gateway.status | test("IN_PROGRESS") | not)' >/dev/null && break
         sleep 10
@@ -245,7 +246,7 @@ sweep_owned() { (
     fi
     # Retried each poll: DeleteGateway refuses while the association is still
     # DISASSOCIATING.
-    for i in $(seq 1 60); do
+    for _ in $(seq 1 60); do
       aws ecs delete-gateway --no-cli-auto-prompt --gateway "${gw}" --region "${REGION}" >/dev/null 2>&1
       [ "$(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json 2>/dev/null \
         | jq -r --arg a "${gw}" '[.gateways[]? | select(.gatewayArn == $a and .status != "DELETED")] | length')" = "0" ] && break
@@ -393,8 +394,8 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_sdk_routed "phase 2"
 # Only the filters change: ECS refuses a HealthCheck change under the
 # ROLLING deployment strategy, CloudFormation included (A/B on #5634).
-assert_revision_connectors "phase 2" \
-  '[{"filters":{"accessTypes":["PUBLIC","PRIVATE"]},"healthCheck":{"healthCheckPath":"/health","healthyThresholdCount":3},"portName":"web"}]'
+CHANGED_CONNECTORS='[{"filters":{"accessTypes":["PUBLIC","PRIVATE"]},"healthCheck":{"healthCheckPath":"/health","healthyThresholdCount":3},"portName":"web"}]'
+assert_revision_connectors "phase 2" "$CHANGED_CONNECTORS"
 # Captured only AFTER the revision assert: by then the newest listed
 # deployment is known to be phase 2's, not a phase-1 one read before the
 # phase-2 deployment showed up in the listing.
@@ -417,17 +418,21 @@ assert_sdk_routed "phase 3"
 # A matching revision alone could be a STALE read that predates a lagging new
 # deployment, so first require that no deployment started at all, re-checked
 # across a full minute.
-for _ in $(seq 1 6); do
-  DEPLOYMENT_NOW="$(latest_deployment_arn)"
-  if [ "${DEPLOYMENT_NOW}" != "${DEPLOYMENT_AFTER_PHASE_2}" ]; then
-    echo "FAIL: phase 3: removing GatewayConnectors started a deployment (${DEPLOYMENT_AFTER_PHASE_2} -> ${DEPLOYMENT_NOW}); CloudFormation starts none and keeps the connector" >&2
-    exit 1
-  fi
-  sleep 10
-done
-echo "    OK: phase 3: no new deployment started"
-assert_revision_connectors "phase 3" \
-  '[{"filters":{"accessTypes":["PUBLIC","PRIVATE"]},"healthCheck":{"healthCheckPath":"/health","healthyThresholdCount":3},"portName":"web"}]'
+assert_kept_connectors() {
+  local phase="$1" expected="$2" current
+  for _ in $(seq 1 6); do
+    current="$(latest_deployment_arn)"
+    if [ "${current}" != "${expected}" ]; then
+      echo "FAIL: $phase: removing GatewayConnectors started a deployment (${expected} -> ${current}); CloudFormation starts none and keeps the connector" >&2
+      exit 1
+    fi
+    sleep 10
+  done
+  echo "    OK: $phase: no new deployment started"
+  assert_revision_connectors "$phase" \
+    "$CHANGED_CONNECTORS"
+}
+assert_kept_connectors "phase 3" "$DEPLOYMENT_AFTER_PHASE_2"
 
 # --- Phase 4: declared empty list ------------------------------------------------
 echo "==> Phase 4: redeploy with CDKD_TEST_UPDATE=true,remove,clear (DECLARE GatewayConnectors: [])"
@@ -439,7 +444,7 @@ CDKD_TEST_UPDATE=true,remove,clear node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_sdk_routed "phase 4"
 assert_revision_connectors "phase 4" 'null'
 
-# Every phase updated the Service in place: a replacement would mint a new ARN.
+# SDK updates through phase 4 must preserve the service ARN.
 SERVICE_ARN_4=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" \
   --region "${REGION}" --query 'services[0].serviceArn' --output text)
 if [ "${SERVICE_ARN_1}" != "${SERVICE_ARN_4}" ]; then
@@ -447,6 +452,48 @@ if [ "${SERVICE_ARN_1}" != "${SERVICE_ARN_4}" ]; then
   exit 1
 fi
 echo "    OK: the Service was updated in place (same ARN)"
+
+# #8310: use a fresh service on the same gateway. Pin it for the omission
+# so automatic migration to the SDK cannot make the assertion pass.
+echo "==> Phase 4b: recreate with the phase 2 connector on Cloud Control"
+LOGICAL_ID=$(jq -er '[.resources | to_entries[] | select(.value.resourceType == "AWS::ECS::Service")] | if length == 1 then .[0].key else error("expected one service") end' <<< "$STATE")
+deploy_service() {
+  CDKD_TEST_UPDATE="$1" node "$LOCAL_DIST" deploy "$STACK" \
+    --state-bucket "$STATE_BUCKET" --region "$REGION" --yes "${@:2}"
+}
+read_cc_service() {
+  local state
+  state=$(aws s3 cp "s3://$STATE_BUCKET/$STATE_KEY" -)
+  jq -er --arg id "$LOGICAL_ID" --argjson declared "$1" '
+    .resources[$id] | select(.provisionedBy == "cc-api")
+    | select((.properties | has("GatewayConnectors")) == $declared)
+    | .physicalId | select(startswith("arn:")) | split("|")[0]
+  ' <<< "$state"
+}
+deploy_service true --recreate-via-cc-api "$LOGICAL_ID" --force-stateful-recreation
+CC_ARN=$(read_cc_service true)
+if [ "$CC_ARN" = "$SERVICE_ARN_4" ]; then
+  echo "FAIL: phase 4b: recreation kept the SDK service"
+  exit 1
+fi
+SERVICE_NAME=$(aws ecs describe-services --cluster "$CLUSTER_NAME" --services "$CC_ARN" \
+  --region "$REGION" --output json | jq -er --arg arn "$CC_ARN" '.services[] | select(.serviceArn == $arn and .status == "ACTIVE") | .serviceName')
+assert_revision_connectors "phase 4b" "$CHANGED_CONNECTORS"
+CC_DEPLOYMENT=$(latest_deployment_arn)
+[ "$CC_DEPLOYMENT" != MISSING ] || { echo "FAIL: phase 4b: missing service deployment"; exit 1; }
+
+echo "==> Phase 4c: drop GatewayConnectors on Cloud Control"
+deploy_service true,remove --pin-cc-api "$LOGICAL_ID"
+AFTER_ARN=$(read_cc_service false)
+[ "$CC_ARN" = "$AFTER_ARN" ] || { echo "FAIL: phase 4c: service replaced"; exit 1; }
+assert_kept_connectors "phase 4c" "$CC_DEPLOYMENT"
+
+# Retain the SDK delete regression in phase 5 (#5664).
+echo "==> Phase 4d: return the service to the SDK and clear the connector"
+deploy_service true,remove,clear
+assert_sdk_routed "phase 4d"
+assert_revision_connectors "phase 4d" 'null'
+
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy"
@@ -511,4 +558,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
-echo "[verify] PASS — GatewayConnectors reached AWS on the SDK route across create, change, removal (kept) and a declared empty list (cleared), and the stack tore down cleanly"
+echo "[verify] PASS — GatewayConnectors reached AWS on the SDK route across create, change, removal (kept) and a declared empty list (cleared), Cloud Control kept the connector on removal, and the stack tore down cleanly"

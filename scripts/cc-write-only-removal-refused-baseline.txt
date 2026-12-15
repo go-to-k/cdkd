@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 502
+# Ceiling: 490
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -34,7 +34,6 @@ AWS::AppStream::Stack AttributesToDelete DeleteStorageConnectors
 AWS::ApplicationInsights::Application AttachMissingPermission ComponentMonitoringSettings CustomComponents LogPatternSets OpsItemSNSTopicArn SNSNotificationArn
 AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
 AWS::AuditManager::Assessment Delegations Description Name Scope
-AWS::AutoScaling::AutoScalingGroup SkipZonalShiftValidation
 AWS::BackupGateway::Hypervisor LogGroupArn Name Password Username
 AWS::Bedrock::Agent ActionGroups AutoPrepare
 AWS::Bedrock::AutomatedReasoningPolicy PolicyDefinition
@@ -42,7 +41,6 @@ AWS::Bedrock::Flow DefinitionS3Location DefinitionString DefinitionSubstitutions
 AWS::Bedrock::Prompt Variants
 AWS::BedrockAgentCore::ConfigurationBundle BranchName CommitMessage CreatedBy
 AWS::BedrockAgentCore::Dataset SchemaType
-AWS::BedrockAgentCore::Gateway AuthorizerConfiguration
 AWS::BedrockAgentCore::GatewayTarget PrivateEndpoint
 AWS::BedrockAgentCore::HarnessEndpoint TargetVersion
 AWS::BedrockAgentCore::PaymentCredentialProvider ProviderConfigurationInput
@@ -114,11 +112,6 @@ AWS::EC2::VPCPeeringConnection AssumeRoleRegion PeerRoleArn
 AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
-AWS::ECS::Service GatewayConnectors VolumeConfigurations
-AWS::EFS::FileSystem ReplicationConfiguration
-AWS::EKS::Addon PodIdentityAssociations ResolveConflicts
-AWS::EKS::Cluster AccessConfig ActiveCertificateAuthorityId Force RollbackConfig
-AWS::EKS::Nodegroup ForceUpdateEnabled
 AWS::EMR::InstanceFleetConfig InstanceTypeConfigs
 AWS::EVS::Environment Hosts InitialVlans
 AWS::ElastiCache::CacheCluster CacheSecurityGroupNames PreferredAvailabilityZone

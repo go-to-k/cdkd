@@ -172,7 +172,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(decided).toBeGreaterThanOrEqual(198);
+    expect(decided).toBeGreaterThanOrEqual(210);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
@@ -196,6 +196,18 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ['AWS::ApiGatewayV2::Api', 'RouteKey', true],
     ['AWS::ApiGatewayV2::Api', 'Target', true],
     ['AWS::ECS::Cluster', 'ServiceConnectDefaults', true],
+    ['AWS::ECS::Service', 'GatewayConnectors', false],
+    ['AWS::ECS::Service', 'VolumeConfigurations', true],
+    ['AWS::EKS::Cluster', 'Force', false],
+    ['AWS::EKS::Cluster', 'RollbackConfig', false],
+    ['AWS::EKS::Cluster', 'ActiveCertificateAuthorityId', false],
+    ['AWS::EKS::Nodegroup', 'ForceUpdateEnabled', false],
+    ['AWS::EKS::Addon', 'ResolveConflicts', false],
+    ['AWS::EKS::Cluster', 'AccessConfig', true],
+    ['AWS::EKS::Addon', 'PodIdentityAssociations', true],
+    ['AWS::EFS::FileSystem', 'ReplicationConfiguration', true],
+    ['AWS::AutoScaling::AutoScalingGroup', 'SkipZonalShiftValidation', false],
+    ['AWS::BedrockAgentCore::Gateway', 'AuthorizerConfiguration', true],
     ['AWS::ECS::Service', 'Monitoring', true],
     ['AWS::ECS::Service', 'ServiceConnectConfiguration', true],
     ['AWS::Events::EventBusPolicy', 'Action', true],

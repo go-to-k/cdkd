@@ -1672,8 +1672,18 @@
       "scenarios": []
     },
     {
+      "name": "efs-replication",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "efs-standalone",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "eks-service-omissions",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -5037,6 +5047,8 @@
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
+    "efs-replication",
+    "eks-service-omissions",
     "elastic-beanstalk-environment-stack-failure",
     "elasticache-snapshot-arns",
     "elb-classic-healthcheck-removal",

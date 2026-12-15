@@ -26,11 +26,9 @@
  * outer sites (explicit escape hatch); the inner CC cap takes the max of its
  * flat default and this floor, so it can only ever grow a slow type's budget.
  *
- * Entries are per-operation because the slow phase differs by type (every one
- * below except the DynamoDB tables is slow to CREATE and DELETE; the domains
- * and the ElastiCache CacheCluster, whose node-type scale is an in-place
- * UPDATE, are slow to UPDATE too -- issue #5438 -- and the DynamoDB tables
- * only to UPDATE, through the TTL rate-limit wait -- issue #5451).
+ * The slow phase differs by type. For example, DynamoDB waits on the TTL
+ * rate limit during UPDATE (#5451), while EFS waits for initial replication
+ * during CREATE (#8385).
  */
 export type ResourceOperation = 'CREATE' | 'UPDATE' | 'DELETE';
 
@@ -117,6 +115,11 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
   },
   'AWS::DynamoDB::GlobalTable': {
     update: 75 * MINUTE_MS,
+  },
+  // EFS waits for the replication source to reach ENABLED. Both the CFN
+  // control and the Cloud Control create exceeded the 15-minute cap (#8385).
+  'AWS::EFS::FileSystem': {
+    create: 30 * MINUTE_MS,
   },
   // EKS control-plane create/delete typically runs 8-15 min and can exceed
   // the flat 15-min inner CC poll cap (issue #1315).

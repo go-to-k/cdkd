@@ -4563,6 +4563,7 @@
         "ecs-service-update-props",
         "efs-lambda",
         "efs-standalone",
+        "eks-service-omissions",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "elbv2-same-name-replacement",
@@ -4820,6 +4821,9 @@
         ],
         "efs-standalone": [
           "l2"
+        ],
+        "eks-service-omissions": [
+          "literal"
         ],
         "elasticache-replicationgroup-getatt": [
           "l2"
@@ -5615,6 +5619,7 @@
         "ecs-service-update-props",
         "efs-lambda",
         "efs-standalone",
+        "eks-service-omissions",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "elbv2-same-name-replacement",
@@ -5898,6 +5903,9 @@
         ],
         "efs-standalone": [
           "l2",
+          "literal"
+        ],
+        "eks-service-omissions": [
           "literal"
         ],
         "elasticache-replicationgroup-getatt": [
@@ -7104,6 +7112,7 @@
         "ecs-fargate",
         "efs-immutable-replacement",
         "efs-lambda",
+        "efs-replication",
         "efs-standalone",
         "import-attribute-readback-network",
         "resource-policy-fresh-principal",
@@ -7127,6 +7136,9 @@
         ],
         "efs-lambda": [
           "l2",
+          "literal"
+        ],
+        "efs-replication": [
           "literal"
         ],
         "efs-standalone": [
@@ -8304,6 +8316,7 @@
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
         "ecs-service-gateway-connectors",
+        "eks-service-omissions",
         "elastic-beanstalk-environment-stack-failure",
         "emr-cluster",
         "emr-instance-configs",
@@ -8590,6 +8603,9 @@
           "literal"
         ],
         "ecs-service-gateway-connectors": [
+          "l2"
+        ],
+        "eks-service-omissions": [
           "l2"
         ],
         "elastic-beanstalk-environment-stack-failure": [
@@ -14323,7 +14339,9 @@
     "AWS::ECS::ClusterCapacityProviderAssociations",
     "AWS::ECS::Gateway",
     "AWS::ECS::GatewayClusterAssociations",
+    "AWS::EKS::Addon",
     "AWS::EKS::Cluster",
+    "AWS::EKS::Nodegroup",
     "AWS::ELBv2::LoadBalancer",
     "AWS::ElastiCache::ParameterGroup",
     "AWS::ElastiCache::ReplicationGroup",

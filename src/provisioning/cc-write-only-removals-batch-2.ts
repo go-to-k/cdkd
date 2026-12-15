@@ -15,6 +15,83 @@ function refuse(cause: string, nextStep: string): CcWriteOnlyRemovalMeasurement 
 
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
   [
+    'AWS::ECS::Service',
+    {
+      Monitoring: refuse(
+        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
+        'set Monitoring.MetricConfigurations explicitly'
+      ),
+      ServiceConnectConfiguration: refuse(
+        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
+        'set ServiceConnectConfiguration.Enabled to false to disable it'
+      ),
+      // Removal kept the primary deployment. A later failure rolled the
+      // service again when rollback restored the enabled trigger on both paths.
+      ForceNewDeployment: NO_OP,
+      GatewayConnectors: NO_OP,
+      VolumeConfigurations: refuse(
+        'CloudFormation requires the volume configuration while the task definition still uses it, but Cloud Control can keep the previous volume settings',
+        'keep VolumeConfigurations until the task definition no longer requires a volume at launch'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Addon',
+    {
+      ResolveConflicts: NO_OP,
+      PodIdentityAssociations: refuse(
+        'CloudFormation removes the pod identity association, while Cloud Control can leave the service account associated with its IAM role',
+        'keep PodIdentityAssociations declared and specify the intended associations'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Cluster',
+    {
+      Force: NO_OP,
+      RollbackConfig: NO_OP,
+      ActiveCertificateAuthorityId: NO_OP,
+      AccessConfig: refuse(
+        'CloudFormation requires the existing access configuration, while Cloud Control can silently keep it',
+        'keep AccessConfig declared with the intended authentication mode'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Nodegroup',
+    {
+      ForceUpdateEnabled: NO_OP,
+    },
+  ],
+  [
+    'AWS::EFS::FileSystem',
+    {
+      BypassPolicyLockoutSafetyCheck: refuse(
+        'the file system read does not confirm how omitting the lockout check option affects later policy updates',
+        'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check'
+      ),
+      ReplicationConfiguration: refuse(
+        'CloudFormation stops replication, while Cloud Control can leave replication enabled',
+        'keep ReplicationConfiguration declared and specify the intended destination'
+      ),
+    },
+  ],
+  [
+    'AWS::AutoScaling::AutoScalingGroup',
+    {
+      SkipZonalShiftValidation: NO_OP,
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::Gateway',
+    {
+      AuthorizerConfiguration: refuse(
+        'CloudFormation requires the JWT configuration for CUSTOM_JWT, while Cloud Control can keep the previous authorizer settings',
+        'keep AuthorizerConfiguration declared with the intended JWT settings'
+      ),
+    },
+  ],
+  [
     'AWS::BedrockAgentCore::Memory',
     {
       MemoryStrategies: refuse(
