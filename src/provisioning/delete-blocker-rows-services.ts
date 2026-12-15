@@ -222,6 +222,18 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     perms('lambda:DeleteLayerVersion')
   ),
   none(
+    'AWS::Lambda::Version',
+    'DeleteFunctionCommand',
+    perms(
+      'lambda:DeleteFunction, lambda:GetFunctionConfiguration (the version ARN; SDK provider is emulator-only)'
+    )
+  ),
+  none(
+    'AWS::Lambda::Alias',
+    'DeleteAliasCommand',
+    perms('lambda:DeleteAlias, lambda:GetAlias (SDK provider is emulator-only)')
+  ),
+  none(
     'AWS::Lambda::EventInvokeConfig',
     'DeleteFunctionEventInvokeConfigCommand',
     perms('lambda:DeleteFunctionEventInvokeConfig')

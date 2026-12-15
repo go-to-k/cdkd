@@ -29,6 +29,8 @@ export { LambdaMicrovmImageProvider } from './providers/lambda-microvm-image-pro
 export { LambdaWebFunctionRevisionProvider } from './providers/lambda-web-function-revision-provider.js';
 export { LambdaWebFunctionEndpointProvider } from './providers/lambda-web-function-endpoint-provider.js';
 export { LambdaNetworkConnectorProvider } from './providers/lambda-network-connector-provider.js';
+export { EmulatorLambdaVersionProvider } from './providers/lambda-version-provider.js';
+export { EmulatorLambdaAliasProvider } from './providers/lambda-alias-provider.js';
 export { DynamoDBTableProvider } from './providers/dynamodb-table-provider.js';
 export { DynamoDBGlobalTableProvider } from './providers/dynamodb-globaltable-provider.js';
 export { LogsLogGroupProvider } from './providers/logs-loggroup-provider.js';

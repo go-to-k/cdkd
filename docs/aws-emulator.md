@@ -590,10 +590,34 @@ A schedule or policy that an earlier deploy created through the emulator's
 Cloud Control was never applied. Destroy that stack and deploy it again once,
 passing `--aws-emulator` both times.
 
+### A Lambda version or alias is missing
+
+With `--aws-emulator`, cdkd creates an `AWS::Lambda::Version` and an
+`AWS::Lambda::Alias` itself, as CloudFormation does on AWS: a version with
+`PublishVersion`, then its runtime policy, provisioned concurrency and
+scaling configuration; an alias with `CreateAlias`, then its provisioned
+concurrency. Both wait until provisioned concurrency is `READY`. Only a
+version's scaling configuration changes in place, and removing it resets the
+version to Lambda's default; any other change publishes a new version. An
+alias
+update moves `FunctionVersion` and changes its description and routing with
+`UpdateAlias`; removing `RoutingConfig` or the provisioned concurrency clears
+it, and removing `Description` keeps the old one, as in CloudFormation. A
+changed `Name` or `FunctionName` replaces the alias.
+`Ref` returns the version or alias ARN, and `Fn::GetAtt` returns `Version`,
+`FunctionArn` and `AliasArn`. With `--update-policy`, a
+`CodeDeployLambdaAliasUpdate` policy starts the CodeDeploy deployment it names
+and waits for it, as on AWS; the alias moves only if AWS Emulator's CodeDeploy
+completes that deployment. On real AWS, both types still use Cloud Control.
+
+A version or alias that an earlier deploy created through the emulator's
+Cloud Control does not exist. Destroy that stack and deploy it again once,
+passing `--aws-emulator` both times.
+
 ### The deploy warns that the emulator stores a type without creating it
 
 ```text
---aws-emulator: AWS Emulator's Cloud Control stores AWS::Lambda::Version without creating it, and cdkd has no SDK provider for it there, so MyFunctionVersion will be reported created but will not exist in the emulator. Test code that reads it against AWS, or leave it out of the stack you deploy to the emulator.
+--aws-emulator: AWS Emulator's Cloud Control stores AWS::Logs::MetricFilter without creating it, and cdkd has no SDK provider for it there, so MyMetricFilter will be reported created but will not exist in the emulator. Test code that reads it against AWS, or leave it out of the stack you deploy to the emulator.
 ```
 
 AWS Emulator's Cloud Control accepts some resource types and returns an
@@ -605,7 +629,7 @@ gets a not-found error in the emulator; test that part against AWS, or leave
 those resources out of the stack you deploy to the emulator.
 
 The types cdkd warns about are the ones measured on AWS Emulator, among them
-`AWS::Lambda::Version`, `AWS::Lambda::Alias`, `AWS::Logs::MetricFilter`,
+`AWS::Logs::MetricFilter`,
 `AWS::Logs::SubscriptionFilter`, `AWS::CloudWatch::Dashboard`,
 `AWS::Cognito::UserPoolClient`, `AWS::EC2::LaunchTemplate` and
 `AWS::Redshift::Cluster`. The list is `EMULATOR_CC_NOOP_TYPES` in

@@ -88,8 +88,8 @@ const HONORED_UPDATE_POLICIES: Readonly<
         INSTANCE_REFRESH_TRIGGER_PROPERTIES.some((k) => changed.has(k)),
     },
   ],
-  // `AWS::Lambda::Alias` has no SDK provider: the CodeDeploy deployment runs
-  // in `CloudControlProvider.update`, its only route, so the key is `'any'`.
+  // The CodeDeploy deployment runs in `CloudControlProvider.update`, and in
+  // the alias's emulator-only SDK provider (#8357), so the key is `'any'`.
   'AWS::Lambda::Alias': [
     {
       key: 'CodeDeployLambdaAliasUpdate',

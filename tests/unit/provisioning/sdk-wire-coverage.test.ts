@@ -52,6 +52,7 @@ import {
   SECRET_ROTATION_POLICY_CASES,
   describeSecretRotationPolicyWire,
 } from './sdk-wire-cases-secret-rotation-policy.js';
+import { LAMBDA_VERSION_ALIAS_CASES } from './sdk-wire-cases-lambda-version-alias.js';
 import { CASES_CLOUDMAP } from './sdk-wire-cases-cloudmap.js';
 import { CASES_LOGS_DELIVERY } from './sdk-wire-cases-logs-delivery.js';
 import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
@@ -979,7 +980,7 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
   },
 ];
 const ALL_CASES: TypeCase[] = CASE_LISTS.flatMap((l) => l.cases);
-// The emulator-only types (RDS groups, the secret attachment, policy and rotation) have no committed CloudFormation schema fixtures.
+// The emulator-only types (RDS groups, the secret attachment, policy and rotation, Lambda versions and aliases) have no committed CloudFormation schema fixtures.
 // Their runner pins the serialized SDK requests directly.
 const WIRE_CASE_LISTS = [
   ...CASE_LISTS.map((list) => ({ ...list, runner: 'describeWireCases' })),
@@ -1001,12 +1002,19 @@ const WIRE_CASE_LISTS = [
     file: 'sdk-wire-coverage.test.ts',
     runner: 'describeSecretRotationPolicyWire',
   },
+  {
+    cases: LAMBDA_VERSION_ALIAS_CASES,
+    name: 'LAMBDA_VERSION_ALIAS_CASES',
+    file: 'sdk-wire-coverage-7.test.ts',
+    runner: 'describeLambdaVersionAliasWire',
+  },
 ];
 const ALL_WIRE_CASES = [
   ...ALL_CASES,
   ...RDS_PARAMETER_GROUP_CASES,
   ...SECRET_TARGET_ATTACHMENT_CASES,
   ...SECRET_ROTATION_POLICY_CASES,
+  ...LAMBDA_VERSION_ALIAS_CASES,
 ];
 
 describe('SDK wire coverage ledger', () => {

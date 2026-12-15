@@ -55,6 +55,8 @@ export const DELETE_CASES: Readonly<Record<string, DeleteCase>> = {
     properties: { FunctionName: 'f', Action: 'lambda:InvokeFunction', Principal: 's3.amazonaws.com' },
   },
   'AWS::Lambda::LayerVersion': { physicalId: ARN('lambda', 'layer:l:1') },
+  'AWS::Lambda::Version': { physicalId: ARN('lambda', 'function:f:1') },
+  'AWS::Lambda::Alias': { physicalId: ARN('lambda', 'function:f:live') },
   'AWS::Lambda::WebFunctionRevision': { physicalId: ARN('lambda', 'web-function/f/revision/r1') },
   'AWS::Lambda::WebFunctionEndpoint': { physicalId: ARN('lambda', 'web-function/f/endpoint/e1') },
   'AWS::Route53::RecordSet': {

@@ -431,8 +431,19 @@ export const ASYNC_OPERATION_CLASSIFICATION: Readonly<Record<string, AsyncOperat
   'lambda:DeleteEventSourceMapping': byDesign(
     'CloudFormation does not wait either: DELETE_COMPLETE after 1.75 s while the mapping read Deleting for ~5-9 s; only a same function + source re-create is refused meanwhile, which create retries (#7011) (#7132)'
   ),
-  'lambda:PublishVersion': waits(['waitForLatestPublishedSettled'], ['Failed']),
-  'lambda:PutFunctionScalingConfig': waits(['waitForLatestPublishedSettled'], ['Failed']),
+  'lambda:PublishVersion': waits(
+    ['waitForLatestPublishedSettled', 'waitForVersionSettled'],
+    ['Failed']
+  ),
+  'lambda:PutFunctionScalingConfig': waits(
+    ['waitForLatestPublishedSettled', 'waitForVersionSettled'],
+    ['Failed']
+  ),
+  'lambda:PutProvisionedConcurrencyConfig': waits(
+    ['GetProvisionedConcurrencyConfigCommand'],
+    ['FAILED'],
+    'AWS::Lambda::Version / AWS::Lambda::Alias on AWS Emulator only (#8357): polls until READY, as CloudFormation does'
+  ),
   'lambda:UpdateEventSourceMapping': waits(
     ['waitForMappingSettled'],
     ['Deleting / an unknown state'],

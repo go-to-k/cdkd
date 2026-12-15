@@ -10,7 +10,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 ## Important Files
 
-- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts**: emulator-only (#8351).
+- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts** (#8351), **lambda-{version,alias}-provider.ts** (#8357): emulator-only.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 
@@ -44,7 +44,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; already-deleted classifiers refuse it, retries untouched (#5228). LEAF.
 
-- **ec2-instance-state.ts** - `isSettledInstanceState`: only `pending` / NO state is unsettled. LEAF.
+- **ec2-instance-state.ts** - `isSettledInstanceState`: only `pending` / NO state is unsettled; LEAF.
 
 - **changed-properties-consumers.ts** - `changedProperties` readers (#5112) whose readback returns the keys read get its NoEcho readback. LEAF.
 
@@ -66,7 +66,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **stack-tags.ts** + **stack-tag-targets.ts** - stack tags merged pre-diff (#6871); row tags: **providers/nested-stack/row-tags.ts**, spelled by `deployment/secret-redaction/nested-stack/row-tag-spellings.ts` (#6893).
 
-- **nested-stack-messages.ts** - What `NestedStackProvider.delete` THROWS on child-destroy errors. **Must stay a LEAF — no imports, ever**: importing it back from the provider closes a cycle through `destroy-runner.ts`. A builder, not a literal: both callers classify failures by MESSAGE and read already-deleted phrases as idempotent success, DROPPING the row.
+- **nested-stack-messages.ts** - What `NestedStackProvider.delete` THROWS on child-destroy errors. **Must stay a LEAF, no imports**: importing it from the provider closes a cycle through `destroy-runner.ts`. A builder: both callers classify by MESSAGE, reading already-deleted phrases as success, DROPPING the row.
 
 - **replacement-protection-advice.ts** - What a provider says INSTEAD of "re-deploy with `--replace`" for a protected resource (#2610): the engine's DELETE never sets `DeleteContext.removeProtection`, so AWS refuses. Callers owe `evidence` naming the BAG read, and a flag-only `disable.command`. Also the gate for pasteable `aws ...` command values: `renderDisableCommand`, or the tagged `pasteableAwsCommand` (#3136). Both insert the run's `--profile` after every `aws` word; a HAND-BUILT `aws` command must call `withPasteableAwsProfile` (#3959) (else it pastes against the default profile), and hold each template- or state-borne value to `isInertUnquoted` AND `isAwsCliLiteral` (a `file://` prefix, shorthand `@=` or leading `-` is acted on by the CLI whatever the quoting, #4199); an AWS-minted or cdkd-generated value needs neither.
 

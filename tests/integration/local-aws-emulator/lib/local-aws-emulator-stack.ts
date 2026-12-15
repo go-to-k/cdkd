@@ -74,6 +74,11 @@ exports.handler = async (event) => {
  *   CDKD_TEST_SECRET_ATTACHMENT=removed (go-to-k/cdkd#8351).
  * - A Step Functions activity, a type AWS Emulator's Cloud Control stores without creating:
  *   the deploy warns about it (go-to-k/cdkd#8351).
+ * - Two published versions of a function and an alias on the first, with
+ *   routing to the second and provisioned concurrency; CDKD_TEST_UPDATE=true
+ *   moves the alias to the second version and drops both, and
+ *   CDKD_TEST_SECRET_ATTACHMENT=removed removes the alias and the second
+ *   version (go-to-k/cdkd#8357).
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -94,6 +99,8 @@ exports.handler = async (event) => {
  * covers: AWS::SecretsManager::ResourcePolicy
  * covers: AWS::Lambda::Permission
  * covers: AWS::StepFunctions::Activity
+ * covers: AWS::Lambda::Version
+ * covers: AWS::Lambda::Alias
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -295,6 +302,39 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     // without creating it, so the deploy warns. Its registry knows the type,
     // so `cdkd export --dry-run` (Phase 4b) can still plan it.
     new stepfunctions.CfnActivity(this, 'NoopActivity', { name: `${this.stackName}-noop` });
+    // go-to-k/cdkd#8357: versions and an alias reach the emulator. The two
+    // descriptions make two versions of one unchanged function; B is
+    // published after A, so A is the lower number.
+    const aliasFn = new lambda.Function(this, 'AliasFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: HOST_ARCHITECTURE,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({ ok: true });'),
+    });
+    const versionA = new lambda.CfnVersion(this, 'AliasFnVersionA', {
+      functionName: aliasFn.functionName,
+      description: 'cdkd-a',
+    });
+    new cdk.CfnOutput(this, 'VersionAArn', { value: versionA.ref });
+    if (attachmentMode !== 'removed') {
+      const versionB = new lambda.CfnVersion(this, 'AliasFnVersionB', {
+        functionName: aliasFn.functionName,
+        description: 'cdkd-b',
+      });
+      versionB.addDependency(versionA);
+      const alias = new lambda.CfnAlias(this, 'AliasFnLive', {
+        functionName: aliasFn.functionName,
+        name: 'live',
+        functionVersion: update ? versionB.attrVersion : versionA.attrVersion,
+        description: update ? 'cdkd-v2' : 'cdkd-v1',
+        routingConfig: update
+          ? undefined
+          : { additionalVersionWeights: [{ functionVersion: versionB.attrVersion, functionWeight: 0.25 }] },
+        provisionedConcurrencyConfig: update ? undefined : { provisionedConcurrentExecutions: 1 },
+      });
+      new cdk.CfnOutput(this, 'VersionBArn', { value: versionB.ref });
+      new cdk.CfnOutput(this, 'AliasArn', { value: alias.ref });
+    }
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

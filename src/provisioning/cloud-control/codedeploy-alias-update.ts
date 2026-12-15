@@ -22,9 +22,10 @@ import { maskCallerIdentity } from './caller-identity.js';
  * the version changes on an `AWS::Lambda::Alias` resource, use the
  * `CodeDeployLambdaAliasUpdate` update policy."
  *
- * `AWS::Lambda::Alias` has no SDK provider, so this runs inside
- * `CloudControlProvider.update` (its only route), BEFORE the Cloud Control
- * patch: when the alias's `FunctionVersion` changes, cdkd shifts the alias
+ * On AWS, `AWS::Lambda::Alias` has no SDK provider, so this runs inside
+ * `CloudControlProvider.update`, BEFORE the Cloud Control patch (under
+ * `--aws-emulator`, `EmulatorLambdaAliasProvider.update` runs it before its
+ * `UpdateAlias`, #8357): when the alias's `FunctionVersion` changes, cdkd shifts the alias
  * through a CodeDeploy deployment (current version -> target version, the
  * policy's hooks) and waits for it to succeed; the patch then leaves
  * `FunctionVersion` alone and applies the alias's other changed properties.

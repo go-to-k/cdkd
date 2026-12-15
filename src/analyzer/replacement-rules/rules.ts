@@ -167,6 +167,16 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
     ]),
   });
 
+  // Lambda Alias: `Name` and `FunctionName` are CREATE-ONLY in the registry
+  // schema ("Update requires: Replacement"). Held here as well because AWS
+  // Emulator's registry answers `DescribeType` with a schema carrying no
+  // `createOnlyProperties`, which would plan a renamed alias as an in-place
+  // `UpdateAlias` of the OLD alias (go-to-k/cdkd#8357). Every other property
+  // keeps the schema's answer.
+  this.rules.set('AWS::Lambda::Alias', {
+    replacementProperties: new Set(['FunctionName', 'Name']),
+  });
+
   // Lambda EventInvokeConfig — the async-invoke configuration is keyed by
   // (FunctionName, Qualifier), both CREATE-ONLY in CloudFormation ("Update
   // requires: Replacement"): a change to either targets a different

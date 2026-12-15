@@ -12,7 +12,7 @@ Every SDK command a provider sends whose operation the SDK model marks as asynch
 (issue [#7132](https://github.com/go-to-k/cdkd/issues/7132)), with its hand classification
 from `src/provisioning/async-operation-waits.ts`.
 
-Total: 178 (no-wait-by-design 54, waits 124).
+Total: 179 (no-wait-by-design 54, waits 125).
 
 | Operation | Signal | Verdict | Detail | Providers |
 | --- | --- | --- | --- | --- |
@@ -137,8 +137,9 @@ Total: 178 (no-wait-by-design 54, waits 124).
 | lambda:CreateEventSourceMapping | State: string | waits | `waitForMappingSettled`; fails on Deleting / an unknown state; --no-wait skips it (docs/cli-deploy.md); CloudFormation completes only once the mapping leaves Creating (#7132); Disabled where Enabled was asked: warns, unmeasured | lambda-eventsource-provider.ts |
 | lambda:CreateFunction | State: State (Deactivating, Deleting, Pending); StateReasonCode: StateReasonCode (Creating, Restoring); LastUpdateStatus: LastUpdateStatus (InProgress) | no-wait-by-design | Pending is accepted by every dependent except a synchronous invoke and a Lambda target group, which wait themselves; waiting for Active doubled benchmark deploys (lambda-function/create.ts comment, #5002); a capacity-provider or RuntimeManagementConfig create waits | lambda-function-provider.ts |
 | lambda:DeleteEventSourceMapping | State: string | no-wait-by-design | CloudFormation does not wait either: DELETE_COMPLETE after 1.75 s while the mapping read Deleting for ~5-9 s; only a same function + source re-create is refused meanwhile, which create retries (#7011) (#7132) | lambda-eventsource-provider.ts |
-| lambda:PublishVersion | State: State (Deactivating, Deleting, Pending); StateReasonCode: StateReasonCode (Creating, Restoring); LastUpdateStatus: LastUpdateStatus (InProgress) | waits | `waitForLatestPublishedSettled`; fails on Failed | lambda-function-provider.ts |
-| lambda:PutFunctionScalingConfig | FunctionState: State (Deactivating, Deleting, Pending) | waits | `waitForLatestPublishedSettled`; fails on Failed | lambda-function-provider.ts |
+| lambda:PublishVersion | State: State (Deactivating, Deleting, Pending); StateReasonCode: StateReasonCode (Creating, Restoring); LastUpdateStatus: LastUpdateStatus (InProgress) | waits | `waitForLatestPublishedSettled` / `waitForVersionSettled`; fails on Failed | lambda-function-provider.ts, lambda-version-provider.ts |
+| lambda:PutFunctionScalingConfig | FunctionState: State (Deactivating, Deleting, Pending) | waits | `waitForLatestPublishedSettled` / `waitForVersionSettled`; fails on Failed | lambda-function-provider.ts, lambda-version-provider.ts |
+| lambda:PutProvisionedConcurrencyConfig | Status: ProvisionedConcurrencyStatusEnum (IN_PROGRESS) | waits | `GetProvisionedConcurrencyConfigCommand`; fails on FAILED; AWS::Lambda::Version / AWS::Lambda::Alias on AWS Emulator only (#8357): polls until READY, as CloudFormation does | lambda-emulator-qualified.ts |
 | lambda:UpdateEventSourceMapping | State: string | waits | `waitForMappingSettled`; fails on Deleting / an unknown state; --no-wait skips it (docs/cli-deploy.md); CloudFormation completes only once the mapping leaves Updating (#7132); the opposite of a sent Enabled: warns, unmeasured | lambda-eventsource-provider.ts |
 | lambda:UpdateFunctionCode | State: State (Deactivating, Deleting, Pending); StateReasonCode: StateReasonCode (Creating, Restoring); LastUpdateStatus: LastUpdateStatus (InProgress) | waits | `waitForFunctionUpdated`; fails on Failed | lambda-function-provider.ts |
 | lambda:UpdateFunctionConfiguration | State: State (Deactivating, Deleting, Pending); StateReasonCode: StateReasonCode (Creating, Restoring); LastUpdateStatus: LastUpdateStatus (InProgress) | waits | `waitForFunctionUpdated` / `waitForBackingFunctionUpdated` / `waitForLambdaUpdateCompleted`; fails on Failed; every mode; the custom-resource recycle only logs a wait failure, and the VPC detach before a delete warns on its cap | custom-resource-provider.ts, lambda-function-provider.ts |

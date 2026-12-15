@@ -614,6 +614,9 @@ DocumentDB elastic cluster writes no keys there, so it is never found.
 An `AWS::SecretsManager::ResourcePolicy` is found by its `SecretId` while the
 secret holds a resource policy, and an `AWS::SecretsManager::RotationSchedule`
 while the secret has rotation turned on; both record the secret's ARN.
+An `AWS::Lambda::Alias` is found by its `FunctionName` and `Name` and records
+the alias ARN. An `AWS::Lambda::Version` is found only by its version ARN,
+passed with `--resource`.
 
 ### Found without a flag
 

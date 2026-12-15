@@ -29,7 +29,7 @@ describe('the measured emulator Cloud Control tables', () => {
   });
 
   it('names, per row, the read that decided it; the issue\'s rows are there', () => {
-    for (const type of ['AWS::Redshift::Cluster', 'AWS::Lambda::Version', 'AWS::Logs::MetricFilter']) {
+    for (const type of ['AWS::Redshift::Cluster', 'AWS::Logs::MetricFilter']) {
       expect(EMULATOR_CC_NOOP_TYPES.has(type)).toBe(true);
     }
     for (const [type, evidence] of [...EMULATOR_CC_NOOP_TYPES, ...EMULATOR_CC_APPLIED_TYPES]) {
@@ -38,8 +38,10 @@ describe('the measured emulator Cloud Control tables', () => {
     }
   });
 
-  it('keeps the Secrets Manager types out: their emulator providers apply them', () => {
+  it('keeps the Secrets Manager and Lambda version / alias types out: their emulator providers apply them (#8357)', () => {
     for (const type of [
+      'AWS::Lambda::Alias',
+      'AWS::Lambda::Version',
       'AWS::SecretsManager::ResourcePolicy',
       'AWS::SecretsManager::RotationSchedule',
       'AWS::SecretsManager::SecretTargetAttachment',
@@ -52,9 +54,9 @@ describe('the measured emulator Cloud Control tables', () => {
 
 describe('emulatorCcRouteWarnings', () => {
   const resources = [
-    { logicalId: 'VersionA', resourceType: 'AWS::Lambda::Version' },
+    { logicalId: 'FilterA', resourceType: 'AWS::Logs::SubscriptionFilter' },
     { logicalId: 'Queue', resourceType: 'AWS::SQS::Queue' },
-    { logicalId: 'VersionB', resourceType: 'AWS::Lambda::Version' },
+    { logicalId: 'FilterB', resourceType: 'AWS::Logs::SubscriptionFilter' },
     { logicalId: 'Cluster', resourceType: 'AWS::Redshift::Cluster' },
     { logicalId: 'Stream', resourceType: 'AWS::Logs::LogStream' },
     { logicalId: 'Zeta', resourceType: 'AWS::Zeta::Thing' },
@@ -70,7 +72,7 @@ describe('emulatorCcRouteWarnings', () => {
     const lines = emulatorCcRouteWarnings(resources, route);
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(
-      /AWS::Lambda::Version without creating it.*VersionA, VersionB will be reported created but will not exist in the emulator/
+      /AWS::Logs::SubscriptionFilter without creating it.*FilterA, FilterB will be reported created but will not exist in the emulator/
     );
     expect(lines[1]).toMatch(/AWS::Redshift::Cluster.*Cluster will be reported created/);
     expect(lines[2]).toMatch(/not verified on AWS Emulator.*: AWS::Alpha::Thing, AWS::Zeta::Thing\./);
@@ -81,7 +83,7 @@ describe('emulatorCcRouteWarnings', () => {
   it('stays silent for a type an SDK provider serves, and prints no unverified line with none', () => {
     expect(
       emulatorCcRouteWarnings(resources.slice(0, 5), (r) =>
-        r.resourceType === 'AWS::Lambda::Version' ? 'sdk' : route(r)
+        r.resourceType === 'AWS::Logs::SubscriptionFilter' ? 'sdk' : route(r)
       )
     ).toEqual([expect.stringMatching(/AWS::Redshift::Cluster/)]);
   });

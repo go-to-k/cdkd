@@ -25,6 +25,10 @@ import { CASES_7 } from './sdk-wire-cases-7.js';
 import { describeAppsyncExtras } from './sdk-wire-cases-7-appsync.js';
 import { LAMBDA_CASES, describeLambdaExtras } from './sdk-wire-cases-7-lambda.js';
 import { describeS3tablesExtras } from './sdk-wire-cases-7-s3tables.js';
+import {
+  LAMBDA_VERSION_ALIAS_CASES,
+  describeLambdaVersionAliasWire,
+} from './sdk-wire-cases-lambda-version-alias.js';
 
 describe('SDK wire coverage (batch 7)', () => {
   describeWireCases(CASES_7);
@@ -47,3 +51,6 @@ describe('SDK wire coverage (batch 7, Lambda)', () => {
 describeAppsyncExtras();
 describeLambdaExtras();
 describeS3tablesExtras();
+
+// The emulator-only Lambda version and alias providers (#8357) pin their serialized requests directly.
+describeLambdaVersionAliasWire(LAMBDA_VERSION_ALIAS_CASES);

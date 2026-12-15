@@ -355,6 +355,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::Lambda::Url': released(
     `${API}lambda/latest/api/API_DeleteFunctionUrlConfig.html (synchronous)`
   ),
+  'AWS::Lambda::Alias': released(
+    `${API}lambda/latest/api/API_DeleteAlias.html (synchronous; SDK provider is emulator-only)`
+  ),
   'AWS::Lambda::EventInvokeConfig': released(
     `${API}lambda/latest/api/API_DeleteFunctionEventInvokeConfig.html (synchronous)`
   ),
@@ -551,6 +554,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   ),
   'AWS::SNS::TopicPolicy': unnamed(
     `${API}sns/latest/api/API_SetTopicAttributes.html (a topic attribute; a set overwrites it)`
+  ),
+  'AWS::Lambda::Version': unnamed(
+    `${API}lambda/latest/api/API_PublishVersion.html (each publish gets a new version number; SDK provider is emulator-only)`
   ),
   'AWS::Lambda::LayerVersion': unnamed(
     `${API}lambda/latest/api/API_PublishLayerVersion.html (each publish gets a new version number)`

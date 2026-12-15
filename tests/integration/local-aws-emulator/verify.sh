@@ -19,6 +19,9 @@
 #      A second secret rotates on rate(10 days) through the stack's function
 #      and holds the declared resource policy, and the deploy warned that the
 #      emulator stores the activity without creating it (go-to-k/cdkd#8351).
+#      Two versions of a function exist, and its alias points at the first,
+#      routes a quarter of its traffic to the second, holds provisioned
+#      concurrency and answers an invoke of its ARN (go-to-k/cdkd#8357).
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -33,7 +36,9 @@
 #      rds.force_ssl=0 on both custom RDS parameter groups, and the secret
 #      attachment moved to the instance (dbInstanceIdentifier replaces
 #      dbClusterIdentifier), the rotation moved to rate(20 days) and the
-#      resource policy's statement replaced (go-to-k/cdkd#8351).
+#      resource policy's statement replaced (go-to-k/cdkd#8351), and the
+#      alias moved to the second version with its routing and provisioned
+#      concurrency removed (go-to-k/cdkd#8357).
 #      Assert the table was updated in place (CreationDateTime unchanged), the
 #      GSI and memory reached the emulator, and a local invoke sees the new
 #      env value.
@@ -45,7 +50,8 @@
 #      one's keys), then remove it (only the credentials remain)
 #      (go-to-k/cdkd#8349); the same step removes the rotation schedule and
 #      the resource policy, which turns rotation off and deletes the policy
-#      (go-to-k/cdkd#8351).
+#      (go-to-k/cdkd#8351), and removes the alias and the second version,
+#      which deletes both from the emulator (go-to-k/cdkd#8357).
 #   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
 #      locally again, and every resource plus the state record is gone.
 #
@@ -140,6 +146,7 @@ INVOKE_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-invoke.$$.log"
 API_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-api.$$.log"
 EXPORT_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-export.$$.log"
 EVENT_FILE="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-event.$$.json"
+ALIAS_OUT="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-alias.$$.json"
 API_PID=""
 CLEANED_UP=0
 
@@ -183,7 +190,7 @@ cleanup_body() { (
       ;;
     *) echo "WARN: teardown sweep refused: PORT '${PORT}' is not a port number" >&2 ;;
   esac
-  rm -f "${DEPLOY_LOG}" "${UPDATE_LOG}" "${DESTROY_LOG}" "${INVOKE_LOG}" "${API_LOG}" "${EXPORT_LOG}" "${EVENT_FILE}"
+  rm -f "${DEPLOY_LOG}" "${UPDATE_LOG}" "${DESTROY_LOG}" "${INVOKE_LOG}" "${API_LOG}" "${EXPORT_LOG}" "${EVENT_FILE}" "${ALIAS_OUT}"
   exit 0
 ) }
 trap cleanup EXIT
@@ -297,6 +304,38 @@ assert_secret_rotation_removed() {
   echo "    OK: removing the schedule and policy turned rotation off and deleted the policy"
 }
 
+# go-to-k/cdkd#8357: the versions and the alias of the AliasFn function.
+# Version numbers are read from the emulator, never written here.
+assert_lambda_alias() { # usage: assert_lambda_alias <base|update>
+  local actual expected weight concurrency status
+  VERSION_A="$(aws lambda get-function-configuration --function-name "${VERSION_A_ARN}" --query '[Version, Description]' --output text)" || return 1
+  [ "${VERSION_A#*$'\t'}" = cdkd-a ] || { echo "FAIL: version ${VERSION_A_ARN} reads '${VERSION_A}', expected description cdkd-a" >&2; exit 1; }
+  VERSION_A="${VERSION_A%%$'\t'*}"
+  VERSION_B="$(aws lambda get-function-configuration --function-name "${VERSION_B_ARN}" --query Version --output text)" || return 1
+  case "${VERSION_A}:${VERSION_B}" in
+    *[!0-9:]* | :* | *:) echo "FAIL: versions read '${VERSION_A}' and '${VERSION_B}', expected two version numbers" >&2; exit 1 ;;
+  esac
+  [ "${VERSION_A}" -lt "${VERSION_B}" ] || { echo "FAIL: version A (${VERSION_A}) is not below version B (${VERSION_B})" >&2; exit 1; }
+  actual="$(aws lambda get-alias --function-name "${ALIAS_ARN%:*}" --name live --query '[FunctionVersion, Description]' --output text)" || return 1
+  actual="${actual//$'\t'/ }"
+  if [ "$1" = base ]; then
+    expected="${VERSION_A} cdkd-v1"
+    weight="$(aws lambda get-alias --function-name "${ALIAS_ARN%:*}" --name live --query "RoutingConfig.AdditionalVersionWeights.\"${VERSION_B}\"" --output text)" || return 1
+    [ "${weight}" = 0.25 ] || { echo "FAIL: alias routes '${weight}' to version ${VERSION_B}, expected 0.25" >&2; exit 1; }
+    concurrency="$(aws lambda get-provisioned-concurrency-config --function-name "${ALIAS_ARN%:*}" --qualifier live --query RequestedProvisionedConcurrentExecutions --output text)" || return 1
+    [ "${concurrency}" = 1 ] || { echo "FAIL: alias provisioned concurrency is '${concurrency}', expected 1" >&2; exit 1; }
+  else
+    expected="${VERSION_B} cdkd-v2"
+    weight="$(aws lambda get-alias --function-name "${ALIAS_ARN%:*}" --name live --query 'length(keys(RoutingConfig.AdditionalVersionWeights || `{}`))' --output text)" || return 1
+    [ "${weight}" = 0 ] || { echo "FAIL: alias still routes to ${weight} other version(s) after RoutingConfig was removed" >&2; exit 1; }
+    assert_gone "alias provisioned concurrency still set after it was removed" aws lambda get-provisioned-concurrency-config --function-name "${ALIAS_ARN%:*}" --qualifier live
+  fi
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: alias ${ALIAS_ARN} reads '${actual}', expected '${expected}' (version description)" >&2; exit 1; }
+  status="$(aws lambda invoke --function-name "${ALIAS_ARN}" --query '[StatusCode, FunctionError]' --output text "${ALIAS_OUT}")" || return 1
+  [ "${status//$'\t'/ }" = "200 None" ] || { echo "FAIL: invoking alias ${ALIAS_ARN} answered '${status}'" >&2; cat "${ALIAS_OUT}" >&2; exit 1; }
+  echo "    OK: versions ${VERSION_A} and ${VERSION_B} exist; alias live reads '${expected}' and answers an invoke"
+}
+
 # --- Phase 0: start the emulator ---------------------------------------------
 echo "==> Phase 0: start AWS Emulator (${IMAGE}) on ${EMU}"
 mkdir -p "${EMU_HOME}"
@@ -377,7 +416,10 @@ DOCDB_SECRET="$(output_value "${DEPLOY_LOG}" DocDbSecretArn)"
 DOCDB_CLUSTER="$(output_value "${DEPLOY_LOG}" DocDbClusterIdentifier)"
 ROTATED_SECRET="$(output_value "${DEPLOY_LOG}" RotatedSecretArn)"
 ROTATION_FN="$(output_value "${DEPLOY_LOG}" RotationFnArn)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}"; do
+VERSION_A_ARN="$(output_value "${DEPLOY_LOG}" VersionAArn)"
+VERSION_B_ARN="$(output_value "${DEPLOY_LOG}" VersionBArn)"
+ALIAS_ARN="$(output_value "${DEPLOY_LOG}" AliasArn)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}" "VERSION_A_ARN=${VERSION_A_ARN}" "VERSION_B_ARN=${VERSION_B_ARN}" "ALIAS_ARN=${ALIAS_ARN}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
@@ -390,6 +432,15 @@ assert_secret_rotation 'rate(10 days)' CdkdReadV1
 grep -qF "AWS Emulator's Cloud Control stores AWS::StepFunctions::Activity without creating it" "${DEPLOY_LOG}" \
   || { echo "FAIL: the deploy did not warn that the emulator stores the activity without creating it" >&2; grep -n 'Activity' "${DEPLOY_LOG}" >&2; exit 1; }
 echo "    OK: the deploy warned about the activity the emulator does not create"
+assert_lambda_alias base
+# go-to-k/cdkd#8357: both types now go to their emulator providers, so the
+# pre-flight warns about neither. The activity line above is the sentinel
+# that the warning still prints.
+if grep -qE "stores AWS::Lambda::(Version|Alias) without creating it" "${DEPLOY_LOG}"; then
+  echo "FAIL: the deploy still warned that the emulator stores a Lambda version or alias without creating it" >&2
+  grep -n 'AWS::Lambda::' "${DEPLOY_LOG}" >&2
+  exit 1
+fi
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"
@@ -547,6 +598,7 @@ grep -q 'Changes: 0 to create, [1-9][0-9]* to update, 0 to delete' "${UPDATE_LOG
 assert_rds_parameter_groups 0
 assert_secret_attachment instance
 assert_secret_rotation 'rate(20 days)' CdkdReadV2
+assert_lambda_alias update
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 [ "${CREATED_BEFORE}" = "${CREATED_AFTER}" ] || { echo "FAIL: table was replaced (CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER})" >&2; exit 1; }
 GSI="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.GlobalSecondaryIndexes[].IndexName' --output text)"
@@ -636,6 +688,10 @@ if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=removed node "${LOCAL_DIS
 fi
 assert_secret_detached
 assert_secret_rotation_removed
+assert_gone "alias ${ALIAS_ARN} still exists after it was removed" aws lambda get-alias --function-name "${ALIAS_ARN%:*}" --name live
+assert_gone "version ${VERSION_B_ARN} still exists after it was removed" aws lambda get-function-configuration --function-name "${VERSION_B_ARN}"
+aws lambda get-function-configuration --function-name "${VERSION_A_ARN}" --query Version --output text >/dev/null
+echo "    OK: removing the alias and version B deleted both; version A remains"
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
@@ -666,6 +722,7 @@ assert_gone "secret ${DB_SECRET} still exists after destroy" aws secretsmanager 
 assert_gone "secret ${DOCDB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DOCDB_SECRET}"
 assert_gone "secret ${ROTATED_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}"
 assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}"
+assert_gone "version ${VERSION_A_ARN} still exists after destroy" aws lambda get-function-configuration --function-name "${VERSION_A_ARN}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2
