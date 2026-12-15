@@ -367,7 +367,7 @@ export async function applyUpdate(
   // cfn-verdict: logs-retention-in-days-shape-update (dated in scripts/cfn-verdicts.ts, #8006)
   //
   // `[]` and `{}` are the exception to "CloudFormation rejects the template"
-  // (#8317): its UPDATE accepts them and removes the retention, but stores a
+  // (#8327): its UPDATE accepts them and removes the retention, but stores a
   // model its own delete handler refuses, so the stack never deletes again.
   // That is not a success to match, and they stay refused here.
   //

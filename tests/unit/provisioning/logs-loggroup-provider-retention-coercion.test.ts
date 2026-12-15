@@ -255,6 +255,7 @@ const UPDATE_MATRIX: ReadonlyArray<{
   { value: 'abc', previous: 30, expect: REFUSE, before: "Put('abc') -> AWS rejects" },
   { value: true, previous: 30, expect: REFUSE, before: 'Put(true) -> AWS rejects' },
   { value: [], previous: 30, expect: REFUSE, before: 'Put([]) -> AWS rejects' },
+  { value: {}, previous: 30, expect: REFUSE, before: 'Put({}) -> AWS rejects' },
   { value: -1, previous: 30, expect: REFUSE, before: 'Put(-1) -> AWS rejects' },
   { value: '-1', previous: 30, expect: REFUSE, before: "Put('-1') -> AWS rejects" },
   // Round 2's blocker: an unusable value whose previous side is absent or
@@ -456,9 +457,9 @@ describe('LogsLogGroupProvider RetentionInDays coercion (#2521)', () => {
           {}
         );
       expect(tally(CREATE_MATRIX)).toEqual({ put: 4, none: 3, refuse: 18 });
-      expect(tally(UPDATE_MATRIX)).toEqual({ none: 20, put: 10, delete: 15, refuse: 28 });
+      expect(tally(UPDATE_MATRIX)).toEqual({ none: 20, put: 10, delete: 15, refuse: 29 });
       expect(CREATE_MATRIX.length).toBe(25);
-      expect(UPDATE_MATRIX.length).toBe(73);
+      expect(UPDATE_MATRIX.length).toBe(74);
       // The three BAGS, counted separately (issue #3141). A per-class tally
       // cannot see a bag going empty — the replay rows' outcomes duplicate
       // classes the template rows already populate, so deleting every one of
@@ -471,7 +472,7 @@ describe('LogsLogGroupProvider RetentionInDays coercion (#2521)', () => {
         },
         { template: 0, readback: 0, replay: 0 }
       );
-      expect(byBag).toEqual({ template: 56, readback: 5, replay: 12 });
+      expect(byBag).toEqual({ template: 57, readback: 5, replay: 12 });
       // No row sets BOTH flags: they describe different bags and no production
       // caller produces one carrying each.
       expect(UPDATE_MATRIX.filter((r) => r.readback === true && r.replay === true)).toEqual([]);
