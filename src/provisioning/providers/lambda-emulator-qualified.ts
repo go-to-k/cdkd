@@ -101,7 +101,7 @@ function wrapStatusReasonError(
   code?: string
 ): Error {
   const text = describeAwsStatusReason({ code, message: reason }, 'no reason given');
-  if (text.redacted) getLogger().debug(mask(safeMsg`${head}: ${text.detail}`));
+  if (text.redacted) getLogger().debug(mask(safeMsg`${head}: ${mask(text.detail)}`));
   return new Error(mask(`${head}. ${text.summary}`));
 }
 
@@ -109,6 +109,19 @@ function wrapStatusReasonError(
 export type Mask = (text: string) => string;
 const identity: Mask = (text) => text;
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A qualified ARN for a message, its function name and qualifier each masked
+ * as a WHOLE value first: the masker's substring arm skips a secret shorter
+ * than its floor, which only the whole-value arm catches.
+ */
+export function maskedQualifiedArn(arn: string, mask: Mask): string {
+  const split = splitQualifiedArn(arn);
+  if (!split) return mask(arn);
+  const cut = split.functionArn.lastIndexOf(':');
+  const name = split.functionArn.slice(cut + 1);
+  return mask(`${split.functionArn.slice(0, cut + 1)}${mask(name)}:${mask(split.qualifier)}`);
+}
 
 /** The poll interval while provisioned concurrency is allocated, or a version settles. */
 export const PROVISIONED_CONCURRENCY_POLL_MS = 1_000;
@@ -134,7 +147,8 @@ export async function putProvisionedConcurrency(
       ProvisionedConcurrentExecutions: executions,
     })
   );
-  const watch = startInterruptWatch(mask(`provisioned concurrency on ${qualifier}`));
+  const shown = mask(qualifier);
+  const watch = startInterruptWatch(mask(`provisioned concurrency on ${shown}`));
   try {
     const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
     for (;;) {
@@ -148,7 +162,7 @@ export async function putProvisionedConcurrency(
       if (out.Status === 'FAILED') {
         throw wrapStatusReasonError(
           mask,
-          `provisioned concurrency on ${qualifier} FAILED`,
+          `provisioned concurrency on ${shown} FAILED`,
           out.StatusReason
         );
       }
@@ -178,7 +192,8 @@ export async function waitForVersionSettled(
   mask: Mask = identity,
   sleep: (ms: number) => Promise<void> = defaultSleep
 ): Promise<void> {
-  const watch = startInterruptWatch(mask(`version ${versionArn}`));
+  const shown = maskedQualifiedArn(versionArn, mask);
+  const watch = startInterruptWatch(mask(`version ${shown}`));
   try {
     const deadline = Date.now() + PROVISIONED_CONCURRENCY_WAIT_MS;
     for (;;) {
@@ -188,7 +203,7 @@ export async function waitForVersionSettled(
       if (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed') {
         throw wrapStatusReasonError(
           mask,
-          `version ${versionArn} is Failed`,
+          `version ${shown} is Failed`,
           cfg.State === 'Failed' ? cfg.StateReason : cfg.LastUpdateStatusReason,
           cfg.State === 'Failed' ? cfg.StateReasonCode : cfg.LastUpdateStatusReasonCode
         );

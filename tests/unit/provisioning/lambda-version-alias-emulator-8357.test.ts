@@ -706,11 +706,43 @@ describe('fix round 2 (#8357): unusable records on both sides, and masked poll o
   it("masks the poll's debug line and message with the operation's maskSecrets", async () => {
     const debug = vi.spyOn(ConsoleLogger.prototype, 'debug').mockImplementation(() => undefined);
     responses['GetFunctionConfigurationCommand'] = { State: 'Failed', StateReason: 'reason text', StateReasonCode: 'X' };
-    const maskSecrets = (t: string) => t.replaceAll('f1', '***');
+    // The production masker: 'f1' is below its substring floor, so only the
+    // whole-value arm (each value masked before interpolation) catches it.
+    const { createSecretMasker } = await import('../../../src/deployment/secret-redaction/mask-errors.js');
+    const maskSecrets = createSecretMasker(new Map([['f1', '{{resolve:secretsmanager:fn}}']]));
+    expect(maskSecrets(`x ${VERSION_ARN} y`)).toContain('f1');
     const error = await failure(versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }, { maskSecrets }));
     const lines = debug.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('reason text'));
     expect(lines.length).toBeGreaterThan(0);
-    for (const line of lines) expect(line).not.toContain('f1');
-    expect(error.message).not.toContain('f1');
+    for (const line of lines) expect(line).not.toContain(':f1:');
+    expect(error.message).not.toContain(':f1:');
+  });
+});
+
+describe('fix round 3 (#8357)', () => {
+  it('records the live scaling when an unchanged state-borne FunctionScalingConfig is unusable', async () => {
+    warnings();
+    responses['GetFunctionScalingConfigCommand'] = { AppliedFunctionScalingConfig: { MaxExecutionEnvironments: 3 } };
+    const junk = { FunctionName: 'f1', FunctionScalingConfig: 'junk' };
+    const result = await versionProvider().update('V', VERSION_ARN, VERSION_TYPE, junk, junk, { replayingState: true });
+    expect(result.effectiveProperties).toEqual({ FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 3 } });
+    expect(commands()).not.toContain('PutFunctionScalingConfigCommand');
+  });
+
+  it('masks a short secret-derived qualifier in the provisioned-concurrency poll message', async () => {
+    const { createSecretMasker } = await import('../../../src/deployment/secret-redaction/mask-errors.js');
+    const maskSecrets = createSecretMasker(new Map([['pr', '{{resolve:secretsmanager:alias}}']]));
+    responses['CreateAliasCommand'] = { AliasArn: `${FN}:pr` };
+    responses['GetProvisionedConcurrencyConfigCommand'] = { Status: 'FAILED' };
+    const error = await failure(
+      aliasProvider().create(
+        'A',
+        ALIAS_TYPE,
+        { FunctionName: 'f1', Name: 'pr', FunctionVersion: '3', ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 } },
+        { maskSecrets }
+      )
+    );
+    expect(error.message).toMatch(/provisioned concurrency on \S+ FAILED/);
+    expect(error.message).not.toMatch(/provisioned concurrency on pr FAILED/);
   });
 });

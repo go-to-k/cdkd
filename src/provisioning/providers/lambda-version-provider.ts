@@ -66,6 +66,16 @@ function runtimePolicy(
   };
 }
 
+/** Whether {@link scalingConfig} refuses the value. */
+function scalingRefused(value: unknown): boolean {
+  try {
+    scalingConfig(value);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** `FunctionScalingConfig` as the API takes it, or `undefined` when absent. */
 function scalingConfig(
   value: unknown
@@ -278,13 +288,18 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
       'pre-update'
     );
     const desired = p['FunctionScalingConfig'];
-    if (isDeepStrictEqual(desired, previous['FunctionScalingConfig'])) {
+    const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
+    // An unchanged block sends nothing, unless a state-borne one is unusable:
+    // then the record takes what the version holds (below), not the junk again.
+    if (
+      isDeepStrictEqual(desired, previous['FunctionScalingConfig']) &&
+      !(stateBorne && desired != null && scalingRefused(desired))
+    ) {
       return { physicalId, wasReplaced: false };
     }
     const split = splitQualifiedArn(physicalId);
     if (!split) throw new Error(safeMsg`${logicalId}: ${physicalId} is not a Lambda version ARN.`);
     await assertArnInClientRegion(this.client(), physicalId, `Lambda version ${logicalId}`);
-    const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     // A removed block resets the version to Lambda's default with an empty
     // config, as the function's own FunctionScalingConfig removal does
     // (lambda-function/create.ts, go-to-k/cdkd#5637).
