@@ -28,12 +28,8 @@ locally) is in [VERIFICATION.md](VERIFICATION.md).
 | `failed-create-recovery/CdkdFailedCreateRecovery.tla` | A Cloud Control create the handler reports FAILED with no identifier after the service acted (`AWS::CloudFormation::TypeActivation`: `ActivateType` succeeded, the handler's read of the new type raced the registry): the read by name after the failure | #8179 (fixed: `recoverFailedCreateIdentifier` adopts only this request's activation, modelled as `Recover = TRUE`) |
 | `topic-recreate/CdkdTopicRecreate.tla` | A user-named SNS topic deleted and created again under the same name in one deploy, then destroyed, with a subscription the stack records, against SNS keeping a deleted topic's subscriptions live | #8229 (fixed: the topic's delete unsubscribes every subscription first, on the SDK and Cloud Control routes, modelled as `Sweep`) |
 | `sibling-recapture/CdkdSiblingRecapture.tla` | One parent key the template never declares and one other writer of it (a sibling resource, or a service on its behalf): the create-time capture, re-captures after an update or a rollback revert, the writer's removal, and `drift --revert` | #8255 (fixed: an in-place re-capture names an undeclared key the earlier capture recorded unset and another writer set since, and drift skips it, modelled as `Name`; the baseline keeps the read) |
-<<<<<<< HEAD
 | `retained-reference/CdkdRetainedReference.tla` | Ordering deletes when a live reference has no template edge | #8260, #8313, #8328 (recover the edge from the recorded identity) |
-=======
-| `retained-reference/CdkdRetainedReference.tla` | Deleting apps and policies after an update removes a policy reference from the record while AWS keeps it | #8260 (fixed by ordering deletes by the observed ARN, modelled as `Recover`) |
 | `secret-attachment/CdkdSecretAttachment.tla` | A renamed `AWS::SecretsManager::SecretTargetAttachment` on AWS Emulator: two records on one secret, the new one created first, then the old one deleted by the deploy's cleanup or the new one by its rollback, each delete removing the connection keys its target wrote | #8349 (fixed with the provider: the delete writes the surviving record's information back, modelled as `Fix`) |
->>>>>>> fa0811250 (fix(aws-emulator): keep a surviving attachment's keys; review round 1)
 
 ## Running
 
