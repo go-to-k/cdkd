@@ -37,17 +37,19 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
 source ../s3-versions.sh
-STACK="CdkdCcWriteOnlyReappliedInputsExample"
+BASE="CdkdCcWriteOnlyReappliedInputsExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 : "${STATE_BUCKET:?Set STATE_BUCKET to the integration state bucket}"
 RUN="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+export CDKD_INTEG_RUN_ID="${RUN}"
+STACK="${BASE}-${RUN}"
 NAME="cdkd-in-${RUN}"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 STATE_KEY="${STATE_PREFIX}state.json"
 LOCK_KEY="${STATE_PREFIX}lock.json"
 # Only public test certificates and a text file go under this run's private seed prefix.
-INPUTS="cdkd/${STACK}-${RUN}/${REGION}/"
+INPUTS="cdkd/${STACK}-inputs/${REGION}/"
 export CDKD_TEST_INPUT_NAME="${NAME}" CDKD_TEST_INPUT_BUCKET="${STATE_BUCKET}" CDKD_TEST_INPUT_PREFIX="${INPUTS}"
 echo "==> Testing ${NAME} with state prefix ${STATE_PREFIX} and inputs ${INPUTS}"
 
@@ -73,12 +75,18 @@ cleanup() {
   local destroy_rc=0
   if [ "${STACK_PHASE}" != before ]; then
     if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
-      echo "WARN: lock present or unreadable, preserving ${NAME} at ${STATE_PREFIX}" >&2
+      echo "WARN: lock present or unreadable, preserving ${STATE_PREFIX} and ${INPUTS}" >&2
       return
     fi
     if [ "${STACK_PHASE}" = active ]; then
-      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
-      destroy_rc=$?
+      # Only start recovery for this run's own regional state. The probes
+      # below distinguish a missing state from a failed read before any purge.
+      if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+        node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes
+        destroy_rc=$?
+      else
+        destroy_rc=1
+      fi
     fi
     # Even a successful destroy must leave no current state or lock.
     if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}") ||
