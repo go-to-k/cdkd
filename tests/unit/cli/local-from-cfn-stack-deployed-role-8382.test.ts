@@ -309,3 +309,53 @@ describe.each([
     expect(text(warn)).toContain('mixed mode');
   });
 });
+
+describe("the state record's provenance reaches the role lookups (#8382)", () => {
+  const record = {
+    region: 'us-east-1',
+    outputs: {},
+    resources: {
+      Fn: { physicalId: 'S-Fn', resourceType: 'AWS::Lambda::Function', properties: {} },
+    },
+    realSideLogicalIds: ['Fn'],
+  };
+  const provider = () => ({
+    label: '--from-cfn-stack',
+    load: vi.fn(async () => record),
+    buildCrossStackResolver: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+  });
+
+  it('local invoke: the state the role is read from carries it', async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider());
+    const out = await resolveInvokeTemplateEnv(
+      {
+        logicalId: 'Fn',
+        resource: { Type: 'AWS::Lambda::Function', Properties: {} },
+        stack: { stackName: 'S', displayName: 'S', region: 'us-east-1', template: { Resources: {} } },
+      } as never,
+      { fromState: false, fromCfnStack: true, statePrefix: 'cdkd', assumeRole: true } as never
+    );
+    expect(out.stateForRoleHint?.realSideLogicalIds).toEqual(['Fn']);
+  });
+
+  it('local start-api: the stack bundle carries it', async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider());
+    const { loadStateForRoutedStacks } = await import(
+      '../../../src/cli/commands/local-start-api/state.js'
+    );
+    const stack = {
+      stackName: 'S',
+      displayName: 'S',
+      region: 'us-east-1',
+      template: { Resources: { Fn: { Type: 'AWS::Lambda::Function', Properties: {} } } },
+    };
+    const bundles = await loadStateForRoutedStacks(
+      [stack as never],
+      [{ lambdaLogicalId: 'Fn', apiStackName: 'S' } as never],
+      [],
+      { fromState: false, fromCfnStack: true } as never
+    );
+    expect(bundles.get('S')?.state.realSideLogicalIds).toEqual(['Fn']);
+  });
+});

@@ -14,6 +14,7 @@ import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal'
 import {
   activateLocalAwsAndRoleArn,
   getActiveWorkloadAwsWiring,
+  mixedModeActive,
 } from '../../../local/local-aws-wiring.js';
 import { assertFlagRoleArn } from '../../../utils/role-arn.js';
 import { checkEmulateRoleVia } from '../../options/emulate-role-via.js';
@@ -521,9 +522,11 @@ async function runTask(
               ? 'no-state-source'
               : taskRoleRecordIsEmulatorSide()
                 ? 'mixed-mode-emulator-iam'
-                : reason === 'no-state'
-                  ? 'state-not-read'
-                  : reason
+                : mixedModeActive() && reason === 'no-record'
+                  ? 'mixed-mode-unverified'
+                  : reason === 'no-state'
+                    ? 'state-not-read'
+                    : reason
           )
         );
       }

@@ -230,6 +230,13 @@ export type EcsImageResolutionContext = ImageResolutionContext & {
    * rest of the record still serves a `Fn::Join` / `Fn::Sub` role ARN.
    */
   ignoreStateForRoles?: boolean;
+  /**
+   * The state record's provenance in AWS Emulator mixed mode
+   * (`LocalStateRecord.realSideLogicalIds`): only an IAM role record named
+   * here is used for the task / execution role, which is assumed in real AWS
+   * (go-to-k/cdkd#8382). Unknown provenance in mixed mode uses none.
+   */
+  stateRealSideLogicalIds?: readonly string[];
 };
 
 /**

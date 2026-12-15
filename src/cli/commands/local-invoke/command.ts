@@ -10,6 +10,8 @@ import {
   activateLocalAwsAndRoleArn,
   profileCredentialsForWorkload,
   mixedModeActive,
+  stateRecordProvenance,
+  type StateRecordProvenance,
   warnAwsEmulatorStateSourceHint,
 } from '../../../local/local-aws-wiring.js';
 import {
@@ -627,8 +629,11 @@ export interface InvokeTemplateEnvResult {
    * cdkd could not check), and a resolved CloudFormation dynamic reference.
    */
   sensitiveEnvKeys: Set<string>;
-  /** The loaded state, when a state-source flag loaded one (the `--assume-role` hint path). */
-  stateForRoleHint?: StackState;
+  /**
+   * The loaded state, when a state-source flag loaded one (the `--assume-role`
+   * hint path), with the record's mixed-mode provenance (go-to-k/cdkd#8382).
+   */
+  stateForRoleHint?: StackState & StateRecordProvenance;
   /**
    * Bare `--assume-role` under `--from-cfn-stack`: the deployed function's
    * role (`GetFunctionConfiguration.Role`), read only when the record carries
@@ -696,7 +701,7 @@ async function resolveInvokeTemplateEnvWith(
   let stateAudit: StateEnvSubstitutionAudit | undefined;
   // Keys filled from the deployed function's env: already plaintext.
   const deployedFilledKeys = new Set<string>();
-  let stateForRoleHint: StackState | undefined;
+  let stateForRoleHint: (StackState & StateRecordProvenance) | undefined;
   let deployedRoleArn: string | undefined;
   // Region of the stack that owns the env: the loaded state record's.
   let ownerRegion: string | undefined;
@@ -745,6 +750,8 @@ async function resolveInvokeTemplateEnvWith(
           resources: loaded.resources,
           outputs: loaded.outputs,
           lastModified: 0,
+          // Which records came from real AWS, in mixed mode (go-to-k/cdkd#8382).
+          ...stateRecordProvenance(loaded),
         };
         // Bare `--assume-role`: a CloudFormation listing names the role but
         // carries no `Arn` attribute, so read the deployed function's own role
@@ -909,7 +916,7 @@ async function resolveInvokeTemplateEnvWith(
 async function deployedExecutionRoleArn(
   options: LocalInvokeOptions,
   stateProvider: Pick<LocalStateProvider, 'resolveLambdaExecutionRoleArn'>,
-  state: StackState,
+  state: StackState & StateRecordProvenance,
   logicalId: string
 ): Promise<string | undefined> {
   if (options.assumeRole !== true || !stateProvider.resolveLambdaExecutionRoleArn) return undefined;

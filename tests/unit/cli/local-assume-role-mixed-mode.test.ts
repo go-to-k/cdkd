@@ -95,18 +95,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const startApi = () =>
+/**
+ * The record with its provenance (go-to-k/cdkd#8382), as cdk-local's mixed-mode
+ * providers set it: every record read from real AWS.
+ */
+const REAL_STATE = { ...STATE, realSideLogicalIds: ['Fn', 'FnServiceRole', 'Runtime'] } as StackState;
+
+const startApi = (state: StackState = STATE) => () =>
   resolveStartApiAssumeRoleArn({
     logicalId: 'Fn',
     assumeRole: { perLambda: {}, bareAutoResolve: true },
     lambdaResource: { Type: 'AWS::Lambda::Function', Properties: {} },
-    stateBundle: { state: STATE } as never,
+    stateBundle: { state } as never,
   });
-const agentCore = () =>
+const agentCore = (state: StackState = STATE) => () =>
   resolveAssumeRoleArn(
     { assumeRole: true } as never,
     { logicalId: 'Runtime', roleArn: undefined } as never,
-    STATE as never
+    state as never
   );
 
 describe('IAM on the emulator side: the record is not used, and the warning says why', () => {
@@ -116,8 +122,8 @@ describe('IAM on the emulator side: the record is not used, and the warning says
 
   it.each([
     ['local invoke --assume-role', () => resolveBareAssumeRoleFromState(STATE, 'Fn')],
-    ['local start-api --assume-role-auto', startApi],
-    ['local invoke-agentcore --assume-role', agentCore],
+    ['local start-api --assume-role-auto', startApi()],
+    ['local invoke-agentcore --assume-role', agentCore()],
   ])('%s', (_name, resolve) => {
     expect(resolve()).toBeUndefined();
     const w = text(warn);
@@ -132,22 +138,62 @@ describe('IAM on the emulator side: the record is not used, and the warning says
   });
 });
 
-describe('IAM excepted under Parameters: the record names the role', () => {
+describe('IAM excepted under Parameters, records proven real: the record names the role', () => {
   beforeEach(() => {
     setActiveWorkloadAwsWiring(mixedWiring(['DYNAMODB', 'IAM']));
   });
 
   it.each([
-    ['local invoke --assume-role', () => resolveBareAssumeRoleFromState(STATE, 'Fn')],
-    ['local start-api --assume-role-auto', startApi],
-    ['local invoke-agentcore --assume-role', agentCore],
+    ['local invoke --assume-role', () => resolveBareAssumeRoleFromState(REAL_STATE, 'Fn')],
+    ['local start-api --assume-role-auto', startApi(REAL_STATE)],
+    ['local invoke-agentcore --assume-role', agentCore(REAL_STATE)],
   ])('%s', (_name, resolve) => {
     expect(resolve()).toBe(EMULATOR_ARN);
     expect(text(warn)).not.toContain('mixed mode');
   });
 
   it('local invoke still hints', () => {
-    expect(maybeSuggestAssumeRole({ fromState: true }, STATE, 'Fn')).toBe(true);
+    expect(maybeSuggestAssumeRole({ fromState: true }, REAL_STATE, 'Fn')).toBe(true);
     expect(text(info)).toContain('Re-run with --assume-role');
+  });
+});
+
+/**
+ * go-to-k/cdkd#8382: with IAM excepted, a merged record still keeps the emulator
+ * copy's record for whatever the real stack lacks, and a provider may be the
+ * emulator's alone (when only another workload has an exception). A role is
+ * assumed in real AWS only off a record PROVEN real; otherwise none is, and the
+ * warning says why.
+ */
+describe.each([
+  ['provenance unknown', STATE],
+  [
+    "the role's record is the emulator copy",
+    { ...STATE, realSideLogicalIds: ['Fn'] } as StackState,
+  ],
+  [
+    "the function's record is the emulator copy (a literal Role on it)",
+    {
+      resources: { ...STATE.resources, Fn: { ...STATE.resources['Fn']!, properties: { Role: EMULATOR_ARN } } },
+      realSideLogicalIds: ['FnServiceRole', 'Runtime'],
+    } as unknown as StackState,
+  ],
+])('IAM excepted under Parameters, %s: no role is assumed', (_name, state) => {
+  beforeEach(() => {
+    setActiveWorkloadAwsWiring(mixedWiring(['DYNAMODB', 'IAM']));
+  });
+
+  it.each([
+    ['local invoke --assume-role', () => resolveBareAssumeRoleFromState(state, 'Fn')],
+    ['local start-api --assume-role-auto', startApi(state)],
+  ])('%s', (_name2, resolve) => {
+    expect(resolve()).toBeUndefined();
+    expect(text(warn)).toContain('proven to come from real AWS');
+  });
+
+  it('local invoke-agentcore --assume-role (its runtime record)', () => {
+    const runtimeUnproven = { ...state, realSideLogicalIds: [] } as StackState;
+    expect(agentCore(runtimeUnproven)()).toBeUndefined();
+    expect(text(warn)).toContain('proven to come from real AWS');
   });
 });

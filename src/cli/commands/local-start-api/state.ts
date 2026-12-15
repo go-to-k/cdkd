@@ -1,5 +1,9 @@
 import { getLogger } from '../../../utils/logger.js';
-import { realAwsException } from '../../../local/local-aws-wiring.js';
+import {
+  realAwsException,
+  stateRecordProvenance,
+  type StateRecordProvenance,
+} from '../../../local/local-aws-wiring.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import {
   createLocalStateProvider,
@@ -55,7 +59,8 @@ export function stateBundleKey(stackName: string, workload: AwsEmulatorWorkload)
  * `--from-state`.
  */
 export interface StackStateBundle {
-  state: StackState;
+  /** With the record's mixed-mode provenance (go-to-k/cdkd#8382). */
+  state: StackState & StateRecordProvenance;
   /**
    * The region the state was loaded from — the owning stack's region, used
    * first when resolving a `{{resolve:...}}` env value (issue #2056).
@@ -258,12 +263,15 @@ export async function loadStateForRoutedStacks(
       // `lastModified` carry placeholder values — the
       // sync `substituteEnvVarsFromState` resolver only reads
       // `resources`.
-      const syntheticState: StackState = {
+      const syntheticState: StackState & StateRecordProvenance = {
         version: 1,
         stackName: stack.stackName,
         resources: loaded.resources,
         outputs: loaded.outputs,
         lastModified: 0,
+        // Which records came from real AWS, in mixed mode: a role is assumed
+        // in real AWS only off one of those (go-to-k/cdkd#8382).
+        ...stateRecordProvenance(loaded),
       };
       const bundle: StackStateBundle = { state: syntheticState, region: loaded.region };
       if (stackHasIntrinsicEnv(stackName)) {

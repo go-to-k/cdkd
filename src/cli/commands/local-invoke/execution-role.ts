@@ -3,15 +3,21 @@ import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/
 import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
 import type { StackState } from '../../../types/state.js';
-import { mixedModeActive, stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
+import {
+  mixedModeActive,
+  stateRecordIsVerifiedReal,
+  stateRoleRecordIsEmulatorSide,
+  type StateRecordProvenance,
+} from '../../../local/local-aws-wiring.js';
 
 /**
  * Why a mixed-mode miss reads no deployed role (go-to-k/cdkd#8382): the role is
  * assumed in real AWS and the read may come from the emulator, so it is not made.
  */
 export const MIXED_MODE_NO_DEPLOYED_ROLE_READ =
-  'In AWS Emulator mixed mode cdkd does not read the role from the deployed resource, ' +
-  'since it cannot tell an emulator role from a real one. ';
+  'In AWS Emulator mixed mode cdkd assumes only a role whose state record is proven to come from ' +
+  'real AWS, and does not read one from the deployed resource, since an emulator role would ' +
+  'otherwise reach real STS. ';
 
 /**
  * When `--from-state` is set but `--assume-role` was NOT passed (not even
@@ -101,7 +107,7 @@ export function maybeSuggestAssumeRole(
  * Exported for unit testing.
  */
 export function resolveExecutionRoleArnFromState(
-  state: Pick<StackState, 'resources'>,
+  state: Pick<StackState, 'resources'> & StateRecordProvenance,
   logicalId: string,
   roleProperty = 'Role'
 ): string | undefined {
@@ -139,7 +145,7 @@ export function mixedModeEmulatorRoleWarning(pin: string): string {
  * sentence that names `cdkd state` (issues #2348, go-to-k/cdkd#3950).
  */
 export function resolveBareAssumeRoleFromState(
-  state: Pick<StackState, 'resources'>,
+  state: Pick<StackState, 'resources'> & StateRecordProvenance,
   logicalId: string,
   /**
    * The deployed function's role (`GetFunctionConfiguration.Role`), read under
@@ -193,7 +199,7 @@ export type ExecutionRoleArnLookup =
   | { kind: 'miss' };
 
 export function classifyExecutionRoleArnFromState(
-  state: Pick<StackState, 'resources'>,
+  state: Pick<StackState, 'resources'> & StateRecordProvenance,
   logicalId: string,
   roleProperty = 'Role'
 ): ExecutionRoleArnLookup {
@@ -202,6 +208,9 @@ export function classifyExecutionRoleArnFromState(
 
   const roleRef = lambda.properties?.[roleProperty] ?? lambda.observedProperties?.[roleProperty];
   if (typeof roleRef === 'string') {
+    // Mixed mode: a literal on a record not proven real-AWS may name an
+    // emulator role, which would reach real STS (go-to-k/cdkd#8382).
+    if (!stateRecordIsVerifiedReal(state, logicalId)) return { kind: 'miss' };
     if (isIamRoleArn(roleRef)) return { kind: 'ok', arn: roleRef };
     if (roleRef.startsWith('arn:')) {
       return {
@@ -219,7 +228,8 @@ export function classifyExecutionRoleArnFromState(
   }
   if (typeof roleRef === 'object' && roleRef !== null) {
     const refLogicalId = pickReferencedLogicalId(roleRef as Record<string, unknown>);
-    if (refLogicalId) {
+    // Mixed mode: only a role record proven real-AWS (go-to-k/cdkd#8382).
+    if (refLogicalId && stateRecordIsVerifiedReal(state, refLogicalId)) {
       const roleResource = state.resources[refLogicalId];
       const cached = roleResource?.attributes?.['Arn'];
       if (typeof cached === 'string' && isIamRoleArn(cached)) return { kind: 'ok', arn: cached };

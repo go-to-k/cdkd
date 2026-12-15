@@ -5,6 +5,7 @@ import {
   taskRoleRecordIsEmulatorSide,
 } from '../../../src/cli/commands/local-run-task/image-context.js';
 import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
+import { taskRoleNameIsLogicalIdWarning } from '../../../src/cli/commands/local-run-task/stack-account.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
 /**
@@ -78,10 +79,15 @@ const STACK: StackInfo = {
 
 const EMULATOR_ARN = 'arn:aws:iam::000000000000:role/Cdkd6189Stack-TaskRole30FC0FBB-emu';
 
-function provider() {
+/**
+ * `realSideLogicalIds`: the record's provenance (go-to-k/cdkd#8382), as
+ * cdk-local's mixed-mode providers set it; `null` leaves it unknown.
+ */
+function provider(realSideLogicalIds: string[] | null = ['TaskRole30FC0FBB']) {
   return {
     load: vi.fn().mockResolvedValue({
       region: 'us-east-1',
+      ...(realSideLogicalIds !== null && { realSideLogicalIds }),
       resources: {
         TaskRole30FC0FBB: {
           physicalId: 'Cdkd6189Stack-TaskRole30FC0FBB-emu',
@@ -127,6 +133,25 @@ describe('bare --assume-task-role in AWS Emulator mixed mode (go-to-k/cdkd#6189)
     expect(task.taskRoleArn).toBe(EMULATOR_ARN);
     expect(task.taskRoleUnresolved).toBeUndefined();
   });
+
+  it.each([
+    ['unknown provenance', null],
+    ['the role record is the emulator copy', [] as string[]],
+  ])(
+    'IAM excepted, %s: the record is not used, and the fallback says why (go-to-k/cdkd#8382)',
+    async (_name, realSide) => {
+      setActiveWorkloadAwsWiring(mixedWiring(['STS', 'IAM']));
+      const { context } = await buildEcsImageResolutionContext(STACK, provider(realSide) as never, {
+        assumeTaskRole: true,
+      } as never);
+      const task = resolveEcsTaskTarget('Cdkd6189Stack:TaskDef', [STACK], context);
+      expect(task.taskRoleArn).not.toBe(EMULATOR_ARN);
+      expect(task.taskRoleUnresolved).toEqual({ logicalId: 'TaskRole30FC0FBB', reason: 'no-record' });
+      expect(taskRoleNameIsLogicalIdWarning('TaskRole30FC0FBB', 'mixed-mode-unverified')).toContain(
+        'came from real AWS'
+      );
+    }
+  );
 
   it('IAM on the emulator: no state is loaded for the role alone', async () => {
     setActiveWorkloadAwsWiring(mixedWiring(['STS']));

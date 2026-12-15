@@ -14,6 +14,7 @@ import { pickString } from './pick.js';
 import { resolveRoleArn } from './role-arn.js';
 import type { ResolvedEcsTask, EcsImageResolutionContext, ParsedEcsTarget } from './types.js';
 import { parseVolume } from './volume.js';
+import { mixedModeActive, stateRecordIsVerifiedReal } from '../local-aws-wiring.js';
 
 export function parseEcsTarget(target: string): ParsedEcsTarget {
   if (typeof target !== 'string' || target.length === 0) {
@@ -185,13 +186,18 @@ function extractTaskDefinitionProperties(
   // Mixed mode can make the record's roles the wrong side's (go-to-k/cdkd#6189):
   // drop its IAM roles only, so a `Fn::Join` / `Fn::Sub` role ARN over pseudo
   // parameters or other records still resolves.
+  // And with IAM excepted, a role record not PROVEN to come from real AWS may
+  // still be the emulator copy's (go-to-k/cdkd#8382): it is dropped too.
+  const provenance = { realSideLogicalIds: context?.stateRealSideLogicalIds };
   const roleSubContext =
-    context?.ignoreStateForRoles && subContext
+    subContext && (context?.ignoreStateForRoles || mixedModeActive())
       ? {
           ...subContext,
           resources: Object.fromEntries(
             Object.entries(subContext.resources).filter(
-              ([, r]) => r.resourceType !== 'AWS::IAM::Role'
+              ([id, r]) =>
+                r.resourceType !== 'AWS::IAM::Role' ||
+                (!context?.ignoreStateForRoles && stateRecordIsVerifiedReal(provenance, id))
             )
           ),
         }
