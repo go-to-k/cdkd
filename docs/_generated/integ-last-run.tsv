@@ -52,8 +52,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-15T18:33:30Z	PASS	270	verify.sh	rc ok, orph clean, us-east-1
-cc-api-fallback-transitions	2026-12-15T18:33:31Z	PASS	85	verify.sh	rc ok, orph clean, us-east-1
+cc-api-fallback	2026-12-15T20:09:43Z	PASS	260	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
+cc-api-fallback-transitions	2026-12-15T20:06:48Z	PASS	85	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
@@ -81,7 +81,7 @@ cc-to-sdk-reroute-common-types	2026-11-29T10:52:37Z	PASS	327	verify.sh	rc ok, or
 cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-11-29T11:20:11Z	PASS	188	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-common-types-2	2026-12-15T16:37:16Z	PASS	476	verify.sh	rc ok, orph clean, us-east-1
+cc-to-sdk-reroute-common-types-2	2026-12-15T20:12:59Z	PASS	456	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
 cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -107,7 +107,7 @@ cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc
 codebuild-project	2026-12-05T05:53:38Z	PASS	170	verify.sh	PR #7732 sha 96875a7ef (#7729); rc=0, orph clean
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-codedeploy-lambda-deployment-group	2026-12-15T12:28:41Z	PASS	1343	verify.sh	67ae2269a rc ok, orph clean
+codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
 cognito	2026-12-15T10:13:50Z	PASS	270	verify.sh	rc ok, orph clean
 cognito-custom-attribute-add	2026-11-29T13:56:58Z	PASS	205	verify.sh	rc ok, orph clean; #7208 full sweep
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -438,7 +438,7 @@ migrate-from-cfn	2026-12-14T08:23:55Z	PASS	391	verify.sh	PR 8297: rc ok, orph cl
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-12-15T16:56:27Z	PASS	83	standard	rc ok, orph clean, us-west-2
+multi-resource	2026-12-15T20:08:13Z	PASS	170	standard	rc ok, orph clean, us-west-2, 8e474f075
 multi-stack-deps	2026-12-15T16:59:29Z	PASS	78	standard	rc ok, orph clean, us-east-1
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -500,7 +500,7 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-sns-topic-subscriptions	2026-12-15T16:50:45Z	PASS	161	verify.sh	rc ok, orph clean, us-east-1
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-15T18:36:10Z	PASS	151	verify.sh	rc ok, orph clean, us-east-1
+recreate-via-cc-api	2026-12-15T20:07:53Z	PASS	150	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
@@ -642,7 +642,7 @@ stream-delete-redeploy	2026-12-08T13:12:46Z	PASS	1520	verify.sh	PR #7866 sha feb
 subnet-mappublicip-removal	2026-11-29T12:51:34Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 superseded-sg-destroy-order	2026-11-30T18:53:08Z	PASS	621	verify.sh	rc ok, orph clean (#7441)
 superseded-stage-equal-id	2026-11-29T11:17:15Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
-synthetics-canary	2026-12-13T16:12:50Z	PASS	170	verify.sh	rc ok, orph clean, #8232 r1 kept layer version named
+synthetics-canary	2026-12-15T20:07:09Z	PASS	201	verify.sh	8e474f075 rc ok, orph clean, #8375 verified in us-east-1 and us-west-2
 tags-propagation	2026-12-15T13:42:43Z	PASS	358	verify.sh	862a2ecf9 rc ok, orph clean
 template-rules	2026-11-30T17:51:19Z	PASS	85	verify.sh	#7438 6d8a2dff3 rc ok, orph clean
 termination-protection	2026-11-29T12:59:45Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
