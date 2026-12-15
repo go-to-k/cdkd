@@ -10,17 +10,17 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 ## Important Files
 
-- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts** runs only on AWS Emulator.
+- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**: emulator-only.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 
-- **name-lookup.ts** - helpers for `lookupNames` (#4705). `withApiLimit` is PROCESS-wide per API key (`deploy --all` shares one); a new lookup goes through it.
+- **name-lookup.ts** - `lookupNames` helpers (#4705). `withApiLimit` is PROCESS-wide per API key (`deploy --all` shares one); new lookups use it.
 
-- **import-helpers.ts** - `resolveExplicitPhysicalId` + `normalizeAwsTagsToCfn` for `import()`. It strips `aws:` tags (false drift).
+- **import-helpers.ts** - `resolveExplicitPhysicalId` + `normalizeAwsTagsToCfn` for `import()`; strips `aws:` tags (false drift).
 
 - **data-delete-intent.ts** - The CDK auto-delete tag keys. S3 auto-empties, and ECR sends `force: true`, ONLY with the tag, `EmptyOnDelete: true`, or `DeleteContext.forceDataDelete`.
 
-- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset or empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal. Physical ids are mostly NAMES.
+- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset or empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
 
 - **config-shape.ts** - Shape guards for CFn config blocks, which else default a malformed container (#1471). **A TRUTHINESS gate skips a FALSY malformed container: gate on `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, as a rollback replays `update()` with a STATE record as desired.
 
