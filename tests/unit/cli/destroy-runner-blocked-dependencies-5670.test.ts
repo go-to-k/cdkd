@@ -245,6 +245,25 @@ describe('runDestroyForStack keeps the dependencies of a resource whose delete f
     expect(lastSavedIds()).toEqual(['Deeper', 'Dep', 'Failing']);
   });
 
+  it('names the physical id a retained resource is left in AWS as, and none when it has none', async () => {
+    mockProviderDelete.mockResolvedValue(undefined);
+
+    await runDestroyForStack(
+      'TestStack',
+      makeState({
+        Kept: res([], { physicalId: 'kept-param', deletionPolicy: 'Retain' }),
+        NoId: res([], { physicalId: '', deletionPolicy: 'Retain' }),
+      }),
+      makeCtx()
+    );
+
+    const info = text(infoSpy);
+    expect(info).toContain(
+      '⊘ Kept (AWS::SSM::Parameter) retained as kept-param — DeletionPolicy: Retain'
+    );
+    expect(info).toContain('⊘ NoId (AWS::SSM::Parameter) retained — DeletionPolicy: Retain');
+  });
+
   it('does not block over a TYPE-PAIR ordering edge the failed resource never referenced', async () => {
     // The type-pair rule orders every Events::Rule before every Events::EventBus,
     // so `Bus` sits on the level after `Rule` -- but `Rule` never referenced it,

@@ -687,9 +687,15 @@ describe('replayRollback', () => {
       { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', physicalId: 'phys-B' },
     ];
     const state = { B: res({ physicalId: 'phys-B', deletionPolicy: 'Retain' as const }) };
+    const info = vi.fn();
+    ctx.logger = { ...ctx.logger, info };
     await replayRollback(ops, state, 'S', ctx);
     expect(del).not.toHaveBeenCalled();
     expect(state.B).toBeUndefined();
+    // The line names what is left in AWS: nothing else lists it.
+    expect(info.mock.calls.map((c) => String(c[0]))).toContain(
+      '  Rollback: Leaving B (AWS::S3::Bucket) in AWS (DeletionPolicy: Retain) as phys-B — removed from state'
+    );
   });
 
   it('--orphan on a CREATE leaves the resource, drops it from state', async () => {

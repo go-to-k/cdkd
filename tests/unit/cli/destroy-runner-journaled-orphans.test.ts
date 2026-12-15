@@ -335,7 +335,9 @@ describe('runDestroyForStack: proven failed-CREATE orphans in the journal (go-to
     expect(mockDeleteState).toHaveBeenCalledOnce();
     // It was acted on, not missed: listed, then kept by the policy.
     expect(info()).toMatch(/- O \(AWS::Kinesis::Stream\) {2}orphan-stream/);
-    expect(info()).toMatch(/leaving partially-created O \(AWS::Kinesis::Stream\) in AWS \(DeletionPolicy: Retain\)/);
+    expect(info()).toMatch(
+      /leaving partially-created O \(AWS::Kinesis::Stream\) in AWS \(DeletionPolicy: Retain\) as orphan-stream /
+    );
   });
 
   // A rollback-orphan record holding its id may own the resource now.

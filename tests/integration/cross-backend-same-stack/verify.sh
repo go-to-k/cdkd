@@ -812,7 +812,22 @@ echo "    OK: B's Queue create was refused before it was sent (rc ${REFUSED_RC})
 echo ""
 echo "==> Phase 6: destroy A: its RETAIN log group is kept, and recorded as kept under ${PREFIX_A}"
 CDKD_4705_RETENTION_DAYS="${RETENTION_A}" node "${LOCAL_DIST}" destroy "${STACK}" --region "${REGION}" \
-  --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX_A}" --force
+  --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX_A}" --force >"${RUN_LOG}" 2>&1 || {
+  sed 's/^/  /' "${RUN_LOG}"
+  echo "FAIL: A's destroy failed (output above)" >&2
+  exit 1
+}
+sed 's/^/  /' "${RUN_LOG}"
+# The destroy's line is the one place that names what it left in AWS. The
+# sentinel is the line's own opening, independent of the physical id.
+if ! grep -qF "(AWS::Logs::LogGroup) retained as ${LOG_GROUP_NAME} — DeletionPolicy: Retain" "${RUN_LOG}"; then
+  if grep -qF "(AWS::Logs::LogGroup) retained" "${RUN_LOG}"; then
+    echo "FAIL: A's destroy kept the log group but its line does not name ${LOG_GROUP_NAME} (wording drifted?)" >&2
+  else
+    echo "FAIL: A's destroy did not say it kept the log group (output above)" >&2
+  fi
+  exit 1
+fi
 assert_gone "state ${STATE_KEY_A} still exists after the destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY_A}"
 assert_gone "state ${STATE_KEY_B} exists at the end of the run" \
@@ -851,14 +866,10 @@ if [ "${READOPT_RC}" -ne 0 ] || grep -qF "${ADOPT_REFUSAL_NEEDLE}" "${RUN_LOG}";
   echo "FAIL: redeploying A under ${PREFIX_A} after its destroy failed or hit an adopting-create refusal (rc=${READOPT_RC}; output above): a new lifetime's names differ from the kept log group's (go-to-k/cdkd#5064)" >&2
   exit 1
 fi
-# The kept-resource warning (deploy-flow.ts, go-to-k/cdkd#5064): the marker
-# carries the count, the sentinel is its independent `cdkd import` clause.
-if ! grep -qF "adopt it with: cdkd import" "${RUN_LOG}"; then
-  echo "FAIL: the new lifetime's first deploy did not warn that an earlier deployment kept a resource (no 'cdkd import' clause; output above) (go-to-k/cdkd#5064)" >&2
-  exit 1
-fi
-if ! grep -F "adopt it with: cdkd import" "${RUN_LOG}" | grep -qF "kept 1 resource(s) here"; then
-  echo "FAIL: the kept-resource warning does not say exactly 1 resource was kept (wording drifted?) (go-to-k/cdkd#5064)" >&2
+# The kept log group is not announced: its new name is free, and the destroy
+# that kept it listed it.
+if grep -qF "adopt it with: cdkd import" "${RUN_LOG}"; then
+  echo "FAIL: the new lifetime's first deploy warned about the kept log group; it creates beside it silently (go-to-k/cdkd#5064)" >&2
   exit 1
 fi
 case "${NEW_LOG_GROUP}" in

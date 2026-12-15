@@ -56,7 +56,7 @@ Resources kept in AWS by their DeletionPolicy (1):
 Are you sure you want to destroy stack MyStack and delete all 2 resources (1 kept in AWS by their DeletionPolicy)? (Y/n): y
   ✓ Handler (AWS::Lambda::Function) deleted
   ✓ Queue (AWS::SQS::Queue) deleted
-  ⊘ Uploads (AWS::S3::Bucket) retained — DeletionPolicy: Retain
+  ⊘ Uploads (AWS::S3::Bucket) retained as mystack-uploads-1a2b3c4d5e6f — DeletionPolicy: Retain
 
 ✓ Stack MyStack destroyed (2 deleted, 1 retained, 0 errors)
 ```
@@ -200,11 +200,13 @@ cdkd state orphan MyStack --stack-region us-east-1 --state-prefix team-a
 Then run the destroy again.
 
 A successful destroy removes the marker with the record. A resource the
-destroy keeps (`RemovalPolicy.RETAIN`) is listed in `retained.json` beside
-the record's key. The next deploy starts a new lifetime of the stack, whose
-generated names differ, so it creates new resources beside the kept ones (as
-CloudFormation does) and warns once, naming `cdkd import` for adopting them.
-`cdkd state orphan` empties that list.
+destroy keeps (`RemovalPolicy.RETAIN`) is printed with the physical id it is
+left in AWS as, and listed in `retained.json` beside the record's key. The next
+deploy starts a new lifetime of the stack, whose generated names differ, so it
+creates new resources beside the kept ones without a warning, as CloudFormation
+does. To manage a kept resource again, adopt it with
+[`cdkd import`](import.md) before that deploy. `cdkd state orphan` empties
+that list.
 
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list
@@ -217,7 +219,7 @@ has the full rules.
 
 A destroy by an older cdkd wrote no `retained.json`; the next deploy then finds
 what it kept in the stack's earlier `state.json` versions and deployment
-history, and gives the same warning.
+history, and creates beside it in the same way.
 
 If S3 denies access to the marker, the destroy warns and falls back to
 listing the bucket's prefixes.

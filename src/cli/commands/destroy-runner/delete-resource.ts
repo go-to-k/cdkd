@@ -4,6 +4,7 @@
  */
 import { describeAwsFailure, safeStringify } from '../../../utils/aws-failure-text.js';
 import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { readsNoEchoDeleteValues } from '../../../deployment/noecho-delete-reresolution.js';
 import { formatResourceLine } from '../../../utils/resource-line.js';
 import {
@@ -167,8 +168,14 @@ export async function deleteStackResource(
   // is a no-op on legacy state — preserves the pre-PR "delete every
   // resource in state" behavior for users who haven't redeployed yet.
   if (shouldRetainResource(resource.deletionPolicy)) {
+    // The physical id names what is left in AWS: nothing else lists it
+    // (the next deploy creates beside it silently).
+    const keptAs =
+      typeof resource.physicalId === 'string' && resource.physicalId !== ''
+        ? safeMsg` as ${displayPhysicalId(resource.resourceType, resource.physicalId)}`
+        : '';
     logger.info(
-      `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`
+      `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained${keptAs} — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`
     );
     result.retainedCount++;
     // go-to-k/cdkd#4705: a kept resource a later create of this stack

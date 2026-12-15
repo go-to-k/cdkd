@@ -7,8 +7,7 @@ import { GeneratedNameGuard, type GeneratedNameGuardInput } from '../../generate
 import { withStackScope } from '../../../provisioning/resource-name.js';
 import { nextNameGeneration } from '../../../state/name-generation.js';
 import { loadKeptInHistory } from '../../kept-in-history.js';
-import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
-import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import {
   checkDestructivePlan,
   isNoEchoPromotionOnly,
@@ -22,8 +21,6 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
-import type { RetainedResource } from '../../../state/s3-state-backend.js';
-import type { KeptInHistory } from '../../generated-name-guard.js';
 import { keptHistorySources } from './kept-history.js';
 import { noEchoPositionSources } from '../noecho.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
@@ -99,8 +96,6 @@ export async function prepareChangeExecution(
     diffResolverContext,
     idArrivesLater,
     nameScope,
-    retainedAtFirstDeploy,
-    retainedForWarning,
     resolveStackInstanceId,
     startProvenanceCapture,
     clock,
@@ -113,8 +108,6 @@ export async function prepareChangeExecution(
     diffResolverContext: ResolverContext;
     idArrivesLater: boolean;
     nameScope: () => StackScope;
-    retainedAtFirstDeploy: Promise<RetainedResource[] | null> | undefined;
-    retainedForWarning: Promise<RetainedResource[] | KeptInHistory[] | null> | undefined;
     resolveStackInstanceId: () => Promise<void>;
     startProvenanceCapture: () => void;
     clock: PhaseClock;
@@ -151,9 +144,7 @@ export async function prepareChangeExecution(
     records: currentState.resources,
     orphans: currentState.orphans,
     loadJournal: () => engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion),
-    loadRetained: () =>
-      retainedAtFirstDeploy ??
-      engine.stateBackend.loadRetainedRecord(stackName, engine.stackRegion),
+    loadRetained: () => engine.stateBackend.loadRetainedRecord(stackName, engine.stackRegion),
     loadKeptInHistory: () =>
       loadKeptInHistory(keptHistorySources(engine), stackName, engine.stackRegion),
     accountInfo: () => getAccountInfo(engine.stackRegion),
@@ -279,19 +270,9 @@ export async function prepareChangeExecution(
 
   clock.lap('plan checks, approval');
   await resolveStackInstanceId();
-  if (idArrivesLater) {
-    startGeneratedNameGuard();
-    const kept = (await retainedForWarning) ?? [];
-    if (kept.length > 0) {
-      engine.logger.warn(
-        safeMsg`An earlier deployment of ${displayStackName(stackName)} kept ${String(kept.length)} ` +
-          'resource(s) here (DeletionPolicy: Retain). This deploy does not take ' +
-          'them back: it creates new resources under new names, as CloudFormation does. To manage a ' +
-          // With the run's flags, `--aws-emulator` included (go-to-k/cdkd#6245).
-          safeMsg`kept resource again, adopt it with: ${cdkdRemedy('cdkd import')}`
-      );
-    }
-  }
+  // What an earlier lifetime kept is not announced here: its names differ,
+  // so nothing collides, and the destroy or rollback that kept it listed it.
+  if (idArrivesLater) startGeneratedNameGuard();
   // The one intent write (review P1): past the prompt and the destructive
   // check, under the lock, before the first create (each awaits it).
   engine.generatedNameGuard?.recordPlannedIntents();

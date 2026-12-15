@@ -562,19 +562,13 @@ esac
 LG_KEPT="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_R}" --region "${REGION}" \
   --query "length(logGroups[?logGroupName=='${LOG_GROUP_R}'])" --output text)"
 [ "${LG_KEPT}" = "1" ] || { echo "FAIL: the kept log group ${LOG_GROUP_R} is gone after the redeploy (count '${LG_KEPT}')" >&2; exit 1; }
-# go-to-k/cdkd#5760: the warning, with the count the history names. The
-# second needle is a sentinel on the same line: present while the count is
-# not means the wording drifted, not that nothing was said.
-if ! grep -qF "kept 1 resource(s) here (DeletionPolicy: Retain)" "${RUN_LOG}"; then
-  if grep -qF "An earlier deployment of" "${RUN_LOG}"; then
-    echo "FAIL: the kept-resource warning's wording drifted (sentinel present, count needle absent; output above)" >&2
-  else
-    echo "FAIL: the redeploy did not say the previous release kept ${LOG_GROUP_R} (go-to-k/cdkd#5760)" >&2
-  fi
+# The kept log group is not announced: its new name is free, and the destroy
+# that kept it listed it.
+if grep -qF "adopt it with: cdkd import" "${RUN_LOG}"; then
+  echo "FAIL: the redeploy warned about the kept log group ${LOG_GROUP_R}; it creates beside it silently" >&2
   exit 1
 fi
-grep -qF "adopt it with: cdkd import" "${RUN_LOG}" || { echo "FAIL: the kept-resource warning does not name cdkd import" >&2; exit 1; }
-echo "    OK: (c)3 a new lifetime: ${LOG_GROUP_R2} created, ${LOG_GROUP_R} kept and named in the warning"
+echo "    OK: (c)3 a new lifetime: ${LOG_GROUP_R2} created, ${LOG_GROUP_R} kept, no warning"
 run_logged "(c)4 this build destroys ${RETAIN}: retained.json lists the log group" "${LOCAL_DIST}" destroy "${RETAIN}" \
   --region "${REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX_R}" --force
 [ "${CMD_RC}" -eq 0 ] || { echo "FAIL: this build's destroy of ${RETAIN} failed (output above)" >&2; exit 1; }

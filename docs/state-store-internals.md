@@ -80,8 +80,7 @@ without one reads all of them:
   one, a re-added logical id takes the generation after the one it retired at
   (`retiredNameGenerations`), so its name differs and the list licenses
   nothing; a destroy ends the lifetime, so the redeploy's generated names
-  differ too (#5064), never asks for them and warns once, naming
-  `cdkd import`. A destroy, and on such a stack a deploy that removes a
+  differ too (#5064), and it never asks for them or warns about them. A destroy, and on such a stack a deploy that removes a
   resource, list every kept resource whose name cdkd generated, except a name-adopting
   type made through Cloud Control: an entry licenses by type and physical
   id alone, and a type no create adopts licenses nothing. Another prefix or another bucket does not

@@ -21,7 +21,6 @@ import { flushKeptForReadoption } from './delete.js';
 import { adoptRollbackOrphans, producerRegionEvidence } from './rollback.js';
 import { journalCanOwnResources } from '../../state/cross-prefix-stack-scan.js';
 import { PhaseClock, phaseScopeForStack } from '../../utils/phase-timings.js';
-import { loadKeptForWarning } from '../kept-in-history.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { CreateOnlyPrefetch } from '../../provisioning/create-only-properties.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -66,7 +65,6 @@ import { deployWithoutChanges } from './deploy-flow/no-change.js';
 import { prepareChangeExecution } from './deploy-flow/change-plan.js';
 import { setUpRunValueMacs } from './deploy-flow/parameters.js';
 import { settleSuccessfulDeploy } from './deploy-flow/success-settle.js';
-import { keptHistorySources } from './deploy-flow/kept-history.js';
 import {
   healSlashedSsmParameterNames,
   slashedSsmNameHealNote,
@@ -241,27 +239,6 @@ export async function doDeployWithPrefetch(
     const idArrivesLater =
       (currentStateData === null || currentStateData === undefined) &&
       currentState.stackInstanceId === undefined;
-    // go-to-k/cdkd#5064: what an earlier lifetime of this stack kept here
-    // (`retained.json`). The new lifetime's names differ, so none of it is
-    // taken back; the deploy says so once, below. Read at once, beside the
-    // diff, and shared with the generated-name guard.
-    const retainedAtFirstDeploy =
-      idArrivesLater && !engine.options.dryRun
-        ? Promise.resolve().then(() =>
-            engine.stateBackend.loadRetainedRecord(stackName, engine.stackRegion)
-          )
-        : undefined;
-    // Its failure is the guard's to report (it refuses on unreadable
-    // evidence); the warning below only reads a successful answer. An ABSENT
-    // record is what an older cdkd's destroy leaves (it wrote none), so the
-    // warning then reads this prefix's own history of what was kept
-    // (go-to-k/cdkd#5760); an empty record is this cdkd's "nothing kept".
-    const retainedForWarning = retainedAtFirstDeploy
-      ?.then(
-        (retained) =>
-          retained ?? loadKeptForWarning(keptHistorySources(engine), stackName, engine.stackRegion)
-      )
-      .catch(() => null);
     // go-to-k/cdkd#5200: the read `resolveStackInstanceId` opens with, started
     // now so it overlaps the diff; the write-ahead itself still waits for the
     // approval. Optional for the test doubles.
@@ -715,8 +692,6 @@ export async function doDeployWithPrefetch(
       diffResolverContext,
       idArrivesLater,
       nameScope,
-      retainedAtFirstDeploy,
-      retainedForWarning,
       resolveStackInstanceId,
       startProvenanceCapture,
       clock,
