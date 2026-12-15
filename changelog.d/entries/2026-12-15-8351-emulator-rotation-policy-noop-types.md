@@ -16,7 +16,9 @@
   type in `emulator-cc-noop-types.ts`: types measured to be stored by the
   emulator's Cloud Control without being created (`AWS::Lambda::Version`,
   `AWS::Lambda::Alias`, `AWS::Logs::MetricFilter`, `AWS::Redshift::Cluster` and
-  others), naming the resources that will not exist. Unit tests cover routing,
+  others), naming the resources that will not exist, and lists once the
+  Cloud Control types measured neither way as not verified on AWS Emulator.
+  Unit tests cover routing,
   the wire requests, updates, deletes, read-back and the warning; the
   `local-aws-emulator` integration test checks rotation and the policy after
   create, update and removal, and the dashboard warning

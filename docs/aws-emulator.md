@@ -609,6 +609,11 @@ The types cdkd warns about are the ones measured on AWS Emulator, among them
 `AWS::Redshift::Cluster`. The list is `EMULATOR_CC_NOOP_TYPES` in
 [`emulator-cc-noop-types.ts`](https://github.com/go-to-k/cdkd/blob/main/src/provisioning/emulator-cc-noop-types.ts).
 
+A type that goes through the emulator's Cloud Control and has not been
+measured either way is listed once per deploy, in a line saying it is not
+verified on AWS Emulator. If your code cannot find such a resource in the
+emulator, test that part against AWS.
+
 ### An EventBridge archive is missing, or a replay finds nothing
 
 cdkd creates `AWS::Events::Archive` through its own SDK provider, so

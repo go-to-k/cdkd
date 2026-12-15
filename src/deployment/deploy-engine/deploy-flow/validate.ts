@@ -5,7 +5,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
-import { emulatorCcNoopWarnings } from '../../../provisioning/emulator-cc-noop-types.js';
+import { emulatorCcRouteWarnings } from '../../../provisioning/emulator-cc-noop-types.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 /**
@@ -36,18 +36,17 @@ export async function validateAndBuildGraph(
   );
   engine.providerRegistry.validateResourceTypes(resourceTypes);
   engine.logger.debug(`All resource types validated`);
-  // go-to-k/cdkd#8351: a type AWS Emulator's Cloud Control stores without
-  // creating is reported created while the emulator holds nothing. Warn, not
-  // refuse: a stack whose emulator test never reads it still deploys. No AWS
-  // call, and nothing at all on real AWS.
+  // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores some types
+  // without creating them, so the deploy would report resources the emulator
+  // does not hold. Warn, not refuse: a stack whose emulator test never reads
+  // them still deploys. No AWS call, and nothing at all on real AWS.
   if (awsEndpointOverrideActive()) {
     const declared = Object.entries(effectiveTemplate.Resources || {}).map(([logicalId, r]) => ({
       logicalId,
       resourceType: r.Type,
     }));
-    for (const line of emulatorCcNoopWarnings(
-      declared,
-      (type) => engine.providerRegistry.getProviderType(type) === 'sdk'
+    for (const line of emulatorCcRouteWarnings(declared, (type) =>
+      engine.providerRegistry.getProviderType(type)
     )) {
       engine.logger.warn(line);
     }
