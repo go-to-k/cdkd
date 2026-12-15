@@ -451,10 +451,10 @@ export async function resumeCreatedResource(
  * handler. A request still running is waited on through
  * {@link waitForOperation}, with its usual budget and transport fence.
  *
- * `remnant` on a FAILED create is the identifier `cleanupFailedCreateRemnant`
- * would delete in the original run: set only when the event named one and
- * the error code says it is not another owner's (`AlreadyExists`) or under
- * another operation (`ResourceConflict`).
+ * `remnant` on a FAILED create reports the event's identifier, excluding
+ * `AlreadyExists` and `ResourceConflict`. It does not establish ownership.
+ * For example, the original run leaves a multi-location canary alone
+ * because another canary can already hold that name (#8375).
  */
 export async function resumeAbandonedRequest(
   this: CloudControlProvider,

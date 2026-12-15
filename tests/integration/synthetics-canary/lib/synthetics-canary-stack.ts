@@ -106,6 +106,7 @@ export class SyntheticsCanaryStack extends cdk.Stack {
     if (replicaName && process.env.CDKD_TEST_REPLICA_REGION && process.env.CDKD_TEST_REPLICA_TAG) {
       const replicaRole = new iam.Role(this, 'ReplicaRole', {
         roleName: `${replicaName}-role`,
+        description: `cdkd replica probe ${process.env.CDKD_TEST_REPLICA_TAG}`,
         assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
       });
       const target = new synthetics.CfnCanary(this, 'ReplicaCanary', {

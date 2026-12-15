@@ -38,6 +38,10 @@
               Model a transient CREATE error which would otherwise retry.
 
    AWS traits (per run):
+     speculative  the handler named a group it never created (#1252). No
+              resource is settling or in use. Only this case can yield the
+              service response naming the exact group as missing. A missing
+              dependency is possible with or without a surviving resource.
      pc       ticks the remnant stays in its own create (0..Bound); a delete
               sent while pc > 0 is refused
      genuine  a refusal no wait clears (the remnant is in use): the same
@@ -55,13 +59,14 @@ EXTENDS Naturals
 
 CONSTANTS Bound, Budget, Guard, StopUnconfirmed
 
-VARIABLES pc, genuine, phase, sends, gone, result, holder, protected, multi, retry
+VARIABLES pc, genuine, speculative, phase, sends, gone, result, holder, protected, multi, retry
 
-vars == <<pc, genuine, phase, sends, gone, result, holder, protected, multi, retry>>
+vars == <<pc, genuine, speculative, phase, sends, gone, result, holder, protected, multi, retry>>
 
 Init ==
   /\ multi \in BOOLEAN /\ retry = FALSE
-  /\ pc \in 0..Bound /\ genuine \in BOOLEAN
+  /\ pc \in 0..Bound /\ genuine \in BOOLEAN /\ speculative \in BOOLEAN
+  /\ (speculative => (pc = 0 /\ ~genuine /\ ~multi))
   /\ holder \in {"free", "self", "recorded"} /\ protected \in BOOLEAN
   /\ phase = "failed" /\ sends = 0 /\ gone = FALSE /\ result = "none"
 
@@ -69,7 +74,7 @@ Init ==
 Claim ==
   /\ phase = "failed" /\ holder = "free"
   /\ holder' = "sibling"
-  /\ UNCHANGED <<pc, genuine, phase, sends, gone, result, protected, multi, retry>>
+  /\ UNCHANGED <<pc, genuine, speculative, phase, sends, gone, result, protected, multi, retry>>
 
 Check ==
   /\ phase = "failed"
@@ -78,12 +83,12 @@ Check ==
        THEN /\ phase' = "done" /\ result' = "kept"
             /\ UNCHANGED holder
        ELSE /\ phase' = "delete" /\ holder' = holder /\ UNCHANGED result
-  /\ UNCHANGED <<pc, genuine, sends, gone, protected, multi, retry>>
+  /\ UNCHANGED <<pc, genuine, speculative, sends, gone, protected, multi, retry>>
 
 Tick ==
   /\ pc > 0
   /\ pc' = pc - 1
-  /\ UNCHANGED <<genuine, phase, sends, gone, result, holder, protected, multi, retry>>
+  /\ UNCHANGED <<genuine, speculative, phase, sends, gone, result, holder, protected, multi, retry>>
 
 \* One DeleteResource and its verdict.
 Send ==
@@ -97,23 +102,25 @@ Send ==
               ELSE /\ phase' = "done" /\ result' = "warned"
                    /\ retry' = ~StopUnconfirmed
                    /\ UNCHANGED <<gone, sends>>
-  /\ UNCHANGED <<pc, genuine, holder, protected, multi>>
+  /\ UNCHANGED <<pc, genuine, speculative, holder, protected, multi>>
 
 \* A service-worded miss may refer to the exact speculative CodeDeploy
 \* group (#1252), or to a dependency. Neither is a confirmed delete.
 Missing ==
   /\ phase = "delete" /\ ~multi
-  /\ result' \in {"missing-group", "unconfirmed"}
+  /\ result' \in IF speculative THEN {"missing-group", "unconfirmed"}
+                ELSE {"unconfirmed"}
+  /\ gone' = speculative
   /\ retry' = (result' = "missing-group" \/ ~StopUnconfirmed)
   /\ phase' = "done"
-  /\ UNCHANGED <<pc, genuine, sends, gone, holder, protected, multi>>
+  /\ UNCHANGED <<pc, genuine, speculative, sends, holder, protected, multi>>
 
 \* The delay before the re-send: at least one tick passes.
 Wait ==
   /\ phase = "wait"
   /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
   /\ phase' = "delete"
-  /\ UNCHANGED <<genuine, sends, gone, result, holder, protected, multi, retry>>
+  /\ UNCHANGED <<genuine, speculative, sends, gone, result, holder, protected, multi, retry>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -123,7 +130,8 @@ Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ multi \in BOOLEAN /\ retry \in BOOLEAN
-  /\ pc \in 0..Bound /\ genuine \in BOOLEAN
+  /\ pc \in 0..Bound /\ genuine \in BOOLEAN /\ speculative \in BOOLEAN
+  /\ (speculative => (pc = 0 /\ ~genuine /\ ~multi))
   /\ phase \in {"failed", "delete", "wait", "done"}
   /\ holder \in {"free", "self", "recorded", "sibling"} /\ protected \in BOOLEAN
   /\ sends \in 0..Budget
@@ -140,8 +148,7 @@ NoSettlingRemnantLeft == result = "warned" => genuine
 \* No compensating delete on an unproven canary name, no replay over a survivor.
 NoBlindRetry ==
   /\ (multi => (phase = "failed" \/ result = "kept"))
-  /\ (retry => (gone \/ result = "missing-group"))
-  /\ (result = "missing-group" => retry)
+  /\ (retry => gone)
 \* A remnant reported clean is gone from AWS.
 CleanMeansGone == result = "clean" => gone
 =============================================================================

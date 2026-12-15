@@ -101,6 +101,10 @@ replica_id() {
 remove_replica_canary() {
   local current
   [ "${REPLICA_DELETE_SENT}" = false ] || return 0
+  if [ -z "${REPLICA_ID}" ] && (gone_probe aws synthetics get-canary --name "${REPLICA_NAME}" --region "${REGION}"); then
+    # Failure before CREATE: nothing to identify or delete.
+    return 0
+  fi
   current=$(replica_id) || { echo "FAIL: #8375 cannot identify the test canary, refusing teardown" >&2; return 1; }
   if [ -n "${REPLICA_ID}" ] && [ "${REPLICA_ID}" != "${current}" ]; then
     echo "FAIL: #8375 the canary ID changed, refusing teardown" >&2
@@ -119,6 +123,33 @@ wait_for_replica_removal() {
   assert_gone "test canary remains in ${location}" aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"
 }
 
+# The invalid trust policy prevents execution. A prefix alone does not
+# identify a backend resource as ours, so report any residue in either
+# region instead of deleting somebody else's function, layer or logs.
+check_replica_backend() {
+  local location="$1" left
+  left=$(aws lambda list-functions --region "${location}" \
+    --query "Functions[?starts_with(FunctionName,'cwsyn-${REPLICA_NAME}-')].FunctionName" --output text) || return 1
+  [ -z "${left}" ] || { echo "FAIL: #8375 backing Lambda in ${location}" >&2; return 1; }
+  left=$(aws lambda list-layers --region "${location}" \
+    --query "Layers[?starts_with(LayerName,'cwsyn-${REPLICA_NAME}-')].LayerName" --output text) || return 1
+  [ -z "${left}" ] || { echo "FAIL: #8375 code layer in ${location}" >&2; return 1; }
+  left=$(aws logs describe-log-groups --region "${location}" \
+    --log-group-name-prefix "/aws/lambda/cwsyn-${REPLICA_NAME}-" --query 'logGroups[].logGroupName' --output text) || return 1
+  [ -z "${left}" ] || { echo "FAIL: #8375 log group in ${location}" >&2; return 1; }
+}
+
+# A failed deploy can stop before rollback or destroy removes the test role.
+remove_replica_role() {
+  local model
+  if gone_probe aws iam get-role --role-name "${REPLICA_NAME}-role"; then return 0; fi
+  model=$(aws iam get-role --role-name "${REPLICA_NAME}-role" --output json) || return 1
+  jq -e --arg arn "${REPLICA_ROLE}" --arg marker "cdkd replica probe ${REPLICA_TAG}" \
+    '.Role.Arn == $arn and .Role.Description == $marker' <<<"${model}" >/dev/null || return 1
+  aws iam delete-role --role-name "${REPLICA_NAME}-role" || return 1
+  assert_gone "test role remains after teardown" aws iam get-role --role-name "${REPLICA_NAME}-role"
+}
+
 cleanup() {
   echo "==> Cleanup"
   set +eu
@@ -131,7 +162,9 @@ cleanup() {
     local location
     for location in "${REGION}" "${REPLICA_REGION}"; do
       (wait_for_replica_removal "${location}") || echo "FAIL: #8375 verify ${REPLICA_NAME} in ${location}" >&2
+      check_replica_backend "${location}" || echo "FAIL: #8375 check the backend for ${REPLICA_NAME} in ${location}" >&2
     done
+    (remove_replica_role) || echo "FAIL: #8375 could not verify and remove ${REPLICA_NAME}-role" >&2
   fi
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws synthetics delete-canary --name "${CANARY}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -224,6 +257,7 @@ REPLICA_ROLE="${BASE_ROLE%:role/*}:role/${REPLICA_NAME}-role"
 assert_gone "replica test role already exists" aws iam get-role --role-name "${REPLICA_NAME}-role"
 for location in "${REGION}" "${REPLICA_REGION}"; do
   assert_gone "replica test name occupied in ${location}" aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"
+  check_replica_backend "${location}"
 done
 REPLICA_LOG=$(mktemp)
 REPLICA_ARMED=true
@@ -279,15 +313,10 @@ echo "    OK: destroy named the kept layer version ${BASE_LAYER##*:}; its printe
 remove_replica_canary
 for location in "${REGION}" "${REPLICA_REGION}"; do
   wait_for_replica_removal "${location}"
-  LEFT=$(aws lambda list-functions --region "${location}" \
-    --query "Functions[?starts_with(FunctionName,'cwsyn-${REPLICA_NAME}-')].FunctionName" --output text)
-  [ -z "${LEFT}" ] || { echo "FAIL: #8375 backing Lambda remains in ${location}" >&2; exit 1; }
-  LEFT=$(aws lambda list-layers --region "${location}" \
-    --query "Layers[?starts_with(LayerName,'cwsyn-${REPLICA_NAME}-')].LayerName" --output text)
-  [ -z "${LEFT}" ] || { echo "FAIL: #8375 code layer remains in ${location}" >&2; exit 1; }
+  check_replica_backend "${location}"
 done
-REPLICA_ARMED=false
 assert_gone "test role remains after destroy" aws iam get-role --role-name "${REPLICA_NAME}-role"
+REPLICA_ARMED=false
 echo "    OK: inspected and removed this run's failed canary (#8375)"
 
 assert_gone "canary still exists after destroy" aws synthetics get-canary --name "${CANARY}" --region "${REGION}"
