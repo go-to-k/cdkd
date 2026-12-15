@@ -1764,6 +1764,12 @@ is refused because the imported routes remain live and may depend on other
 resources. Omitting SSM parameter `Policies` is also refused because an
 expiration can remain in effect. HTTP API `BasePath` and `FailOnWarnings`
 may be omitted while the inline `Body` stays declared.
+Removing a Route 53 record's `Comment` or a CodeCommit repository's
+initial `Code` leaves the record or commit in place. On an ELBv2 trust
+store, removing `CaCertificatesBundleS3ObjectVersion` loads the **latest**
+bundle. cdkd resends both write-only source fields, so this
+removal is allowed only with the S3 bucket and key still declared.
+The same condition applies to the template restored during rollback.
 The Glue data quality ruleset `ClientToken` can be omitted after creation.
 A Service Catalog product or constraint can drop its request language
 (`AcceptLanguage`). A product can also drop `ReplaceProvisioningArtifacts`.

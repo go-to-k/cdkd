@@ -1,4 +1,6 @@
 // #8310. Each input is removed from a record on the Cloud Control route.
+import { acceptedInputs, rejectedInputs } from './cc-write-only-removal-inputs.js';
+
 interface RemovalCase {
   type: string;
   key: string;
@@ -7,6 +9,7 @@ interface RemovalCase {
 }
 
 export const refused: (RemovalCase & { cause: string; next: string })[] = [
+  ...rejectedInputs,
   {
     type: 'AWS::Synthetics::Canary',
     key: 'VisualReference',
@@ -712,6 +715,7 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
 ];
 
 export const allowed: RemovalCase[] = [
+  ...acceptedInputs,
   {
     type: 'AWS::EC2::Instance',
     key: 'PropagateTagsToVolumeOnCreation',

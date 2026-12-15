@@ -15,14 +15,14 @@
  *
  * So such a removal is refused before any AWS call of the deploy
  * ({@link findCcWriteOnlyRemovalRefusals}), unless one of these says the
- * removal changes nothing CloudFormation would change:
+ * removal agrees with CloudFormation:
  *
  * - the property is a write-only DELETE parameter
  *   (`WRITE_ONLY_DELETE_PARAMETERS`, go-to-k/cdkd#7514) the update does not
  *   read: the delete reads it from the record the removal rewrites, as
  *   CloudFormation's delete reads the last template;
  * - a measured row of {@link CC_WRITE_ONLY_REMOVALS} records the removal as a
- *   no-op under CloudFormation too;
+ *   no-op under CloudFormation too, or the retained inputs reapply the same default;
  * - go-to-k/cdkd#8040's `CC_TOP_LEVEL_REMOVALS` measured the row live: its
  *   verdict decides, there ({@link ccWriteOnlyRemovalLedgerOwns}).
  *
@@ -81,6 +81,13 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly onlyWhileDeclared?: readonly string[];
     }
   | {
+      /** The handler reapplies the default only when ALL of these inputs are resent. */
+      readonly verdict: 'reapply-cfn-parity';
+      readonly reapplyWith: readonly [string, ...string[]];
+      readonly measuredOn: string;
+      readonly evidence: string;
+    }
+  | {
       /** The removal cannot be applied or recorded safely: refused with this cause. */
       readonly verdict: 'refuse';
       readonly measuredOn: string;
@@ -89,22 +96,14 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly nextStep: string;
     };
 
-/**
- * A removal measured in go-to-k/cdkd#8081 to end in the same AWS state under
- * CloudFormation and under cdkd, which sends nothing for it (a CFn A/B
- * against a Cloud Control deploy of the same two templates).
- */
+/** #8081: omitting this input leaves the same service state on both paths. */
 const MEASURED = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-12',
   evidence: '#8081',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
 
-/**
- * A write-only row go-to-k/cdkd#8040 measured as `reset` (its A/B against a
- * Cloud Control deploy ended alike), moved here because no `remove` is ever
- * sent for a write-only key: one ledger per (type, property).
- */
+/** #8040 reset rows live here because write-only keys never send a remove. */
 const MEASURED_IN_8040 = {
   verdict: 'no-op-cfn-parity',
   measuredOn: '2026-12-11',
@@ -698,18 +697,21 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
-/**
- * Whether a sibling top-level property is declared on this deploy: the
- * change's resolved desired bag when the diff carries it, else its diff row's
- * desired side, else the record's value, which an unchanged property keeps.
- */
-function siblingDeclared(sibling: string, change: ResourceChange, record: ResourceState): boolean {
+type SiblingKind = 'swap' | 'source';
+
+// Prefer the desired bag, then the diff, then the unchanged record.
+function siblingDeclared(
+  sibling: string,
+  kind: SiblingKind,
+  change: ResourceChange,
+  record: ResourceState
+): boolean {
   const desired = change.desiredProperties;
-  if (desired !== undefined) return swapKeyDeclared(desired, sibling);
+  if (desired !== undefined) return swapKeyDeclared(desired, sibling, kind);
   const top = sibling.split('.')[0]!;
   const pc = change.propertyChanges?.find((row) => row.path === top);
   const value = pc !== undefined ? pc.newValue : record.properties?.[top];
-  return swapKeyDeclared({ [top]: value }, sibling);
+  return swapKeyDeclared({ [top]: value }, sibling, kind);
 }
 
 /**
@@ -788,18 +790,18 @@ function isNoValue(value: unknown): boolean {
   );
 }
 
-/**
- * Whether `bag` declares the swap key at `path` (dot-separated, a nested
- * member such as `PostgreSqlSettings.SecretsManagerSecretId`): a value other
- * than absent, null or `false` (a managed-password flag set to false is no
- * swap). Shared with the rollback keep, whose bag is the restored record.
- */
-export function swapKeyDeclared(bag: Record<string, unknown> | undefined, path: string): boolean {
+/** Dot-separated path. A false password flag is no swap, but 'false' is a valid S3 key. */
+export function swapKeyDeclared(
+  bag: Record<string, unknown> | undefined,
+  path: string,
+  kind: SiblingKind = 'swap'
+): boolean {
   let value: unknown = bag;
   for (const segment of path.split('.')) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
     value = Object.hasOwn(value, segment) ? (value as Record<string, unknown>)[segment] : undefined;
   }
+  if (kind === 'source') return !mayVanish(value);
   return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
 }
 
@@ -811,10 +813,13 @@ export function decideCcWriteOnlyRemoval(
     string,
     Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
   > = CC_WRITE_ONLY_REMOVALS,
-  /** Whether a sibling is declared on this deploy, for a row's `onlyWhileDeclared`. */
-  declared: (sibling: string) => boolean = () => false
+  /** Whether a sibling is declared on this deploy, for a conditional row. */
+  declared: (sibling: string, kind: SiblingKind) => boolean = () => false
 ):
-  | { refused: false; why: 'not-owned' | 'delete-parameter' | 'no-op-cfn-parity' }
+  | {
+      refused: false;
+      why: 'not-owned' | 'delete-parameter' | 'no-op-cfn-parity' | 'reapply-cfn-parity';
+    }
   | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
   if (!ccWriteOnlyRemovalLedgerOwns(resourceType, property)) {
     return { refused: false, why: 'not-owned' };
@@ -822,9 +827,16 @@ export function decideCcWriteOnlyRemoval(
   const row = table.get(resourceType)?.[property];
   if (
     row?.verdict === 'no-op-cfn-parity' &&
-    (row.onlyWhileDeclared === undefined || row.onlyWhileDeclared.some(declared))
+    (row.onlyWhileDeclared === undefined ||
+      row.onlyWhileDeclared.some((key) => declared(key, 'swap')))
   ) {
     return { refused: false, why: 'no-op-cfn-parity' };
+  }
+  if (
+    row?.verdict === 'reapply-cfn-parity' &&
+    row.reapplyWith.every((key) => declared(key, 'source'))
+  ) {
+    return { refused: false, why: row.verdict };
   }
   if (row?.verdict === 'refuse') return { refused: true, measurement: row };
   if (isRemovableDeleteParameter(resourceType, property)) {
@@ -834,8 +846,7 @@ export function decideCcWriteOnlyRemoval(
 }
 
 /**
- * The plan's in-place updates through Cloud Control that remove a refused
- * write-only top-level property.
+ * In-place Cloud Control updates that remove a refused write-only property.
  *
  * A row is judged from the diff's own property change (its resolved desired
  * side is `undefined`, so a condition-collapsed `AWS::NoValue` counts) and
@@ -889,7 +900,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         change.resourceType,
         pc.path,
         input.table,
-        (sibling) => siblingDeclared(sibling, change, record)
+        (sibling, kind) => siblingDeclared(sibling, kind, change, record)
       );
       if (!decision.refused) {
         // go-to-k/cdkd#8171: not schema write-only, but the record's last

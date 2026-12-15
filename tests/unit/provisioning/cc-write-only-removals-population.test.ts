@@ -172,7 +172,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(decided).toBeGreaterThanOrEqual(189);
+    expect(decided).toBeGreaterThanOrEqual(198);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
@@ -238,6 +238,15 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ['AWS::SSM::Parameter', 'Description', true],
     ['AWS::SSM::Parameter', 'Tier', true],
     ['AWS::Cognito::UserPool', 'EnabledMfas', true],
+    ['AWS::BedrockAgentCore::Memory', 'MemoryStrategies', true],
+    ['AWS::BedrockAgentCore::Policy', 'ValidationMode', true],
+    ['AWS::BedrockAgentCore::ApiKeyCredentialProvider', 'ApiKey', true],
+    ['AWS::BedrockAgentCore::ApiKeyCredentialProvider', 'ApiKeySecretConfig', true],
+    ['AWS::BedrockAgentCore::ApiKeyCredentialProvider', 'ApiKeySecretSource', true],
+    ['AWS::BedrockAgentCore::OAuth2CredentialProvider', 'Oauth2ProviderConfigInput', true],
+    ['AWS::Route53::RecordSet', 'Comment', false],
+    ['AWS::CodeCommit::Repository', 'Code', false],
+    ['AWS::ElasticLoadBalancingV2::TrustStore', 'CaCertificatesBundleS3ObjectVersion', true],
   ] as const)(
     'classifies %s.%s with no sibling on the CC route (#8310)',
     (type, property, refused) => {
@@ -257,6 +266,46 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       why: 'no-op-cfn-parity',
     });
     expect(decideCcWriteOnlyRemoval(type, key, undefined, (s) => s !== sibling).refused).toBe(true);
+  });
+
+  it.each([
+    ['false', false],
+    ['False', false],
+    ['ca.pem', false],
+    [null, true],
+    [{ Ref: 'AWS::NoValue' }, true],
+    [{ 'Fn::If': ['Keep', 'ca.pem', { Ref: 'AWS::NoValue' }] }, true],
+    [{ 'Fn::FindInMap': ['Keys', 'Group', 'Key', { DefaultValue: { Ref: 'AWS::NoValue' } }] }, true],
+    [{ 'Fn::FindInMap': ['Keys', 'Group', 'Key', { DefaultValue: 'false' }] }, false],
+  ] as const)('checks the trust store source key %j without boolean coercion (#8310)', (value, refused) => {
+    const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
+    const version = 'CaCertificatesBundleS3ObjectVersion';
+    const source = { CaCertificatesBundleS3Bucket: 'bucket', CaCertificatesBundleS3Key: value };
+    const record = { resourceType: type, physicalId: 'p', properties: { ...source, [version]: 'old' } };
+    for (const desiredProperties of [source, undefined]) {
+      const change = {
+        logicalId: 'R', resourceType: type, changeType: 'UPDATE', desiredProperties,
+        propertyChanges: [{ path: version, oldValue: 'old', newValue: undefined, requiresReplacement: false }],
+      } as ResourceChange;
+      const rows = findCcWriteOnlyRemovalRefusals({
+        changes: new Map([['R', change]]),
+        stateResources: { R: record as unknown as ResourceState },
+        routesToCloudControl: () => true,
+      });
+      expect(rows).toHaveLength(refused ? 1 : 0);
+    }
+  });
+
+  it('reapplies the latest CA bundle only with both source fields on the desired side (#8310)', () => {
+    const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
+    const property = 'CaCertificatesBundleS3ObjectVersion';
+    const bucket = 'CaCertificatesBundleS3Bucket';
+    const key = 'CaCertificatesBundleS3Key';
+    const removal = (...present: string[]) => decideCcWriteOnlyRemoval(type, property, undefined, (s) => present.includes(s));
+    expect(removal(bucket, key)).toEqual({ refused: false, why: 'reapply-cfn-parity' });
+    for (const present of [[], [bucket], [key]]) {
+      expect(removal(...present).refused).toBe(true);
+    }
   });
 
   it('holds every measured row to a key this ledger owns (a tier-1 type on a cc-api record included)', () => {
@@ -486,7 +535,7 @@ describe('swapKeyDeclared (#8081)', () => {
   it('names a real top-level property in every measured row condition', () => {
     const conditioned = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
       Object.values(props).flatMap((m) =>
-        m.verdict === 'no-op-cfn-parity' ? (m.onlyWhileDeclared ?? []).map((p) => [type, p] as const) : []
+        (m.verdict === 'reapply-cfn-parity' ? m.reapplyWith : m.verdict === 'no-op-cfn-parity' ? m.onlyWhileDeclared ?? [] : []).map((p) => [type, p] as const)
       )
     );
     expect(conditioned.length).toBeGreaterThanOrEqual(3);
