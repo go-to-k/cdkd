@@ -87,6 +87,9 @@ sweep_canary_backend() {
 # #8375: a fresh role, a separate per-run tag and the Id we saw immediately
 # after failure constrain teardown, including the EXIT trap, to this run.
 REPLICA_ARMED=false
+REPLICA_DELETE_SENT=false
+REPLICA_LOG=""
+DESTROY_LOG=""
 REPLICA_ID=""
 replica_id() {
   local model
@@ -97,7 +100,7 @@ replica_id() {
 }
 remove_replica_canary() {
   local current
-  [ "${REPLICA_ARMED}" = true ] || return 0
+  [ "${REPLICA_DELETE_SENT}" = false ] || return 0
   current=$(replica_id) || { echo "FAIL: #8375 cannot identify the test canary, refusing teardown" >&2; return 1; }
   if [ -n "${REPLICA_ID}" ] && [ "${REPLICA_ID}" != "${current}" ]; then
     echo "FAIL: #8375 the canary ID changed, refusing teardown" >&2
@@ -105,13 +108,31 @@ remove_replica_canary() {
   fi
   REPLICA_ID="${current}"
   aws synthetics delete-canary --name "${REPLICA_NAME}" --region "${REGION}" --delete-lambda || return 1
-  REPLICA_ARMED=false
+  REPLICA_DELETE_SENT=true
+}
+wait_for_replica_removal() {
+  local location="$1" i
+  for ((i=0; i<30; i++)); do
+    if gone_probe aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"; then return 0; fi
+    sleep 5
+  done
+  assert_gone "test canary remains in ${location}" aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"
 }
 
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  remove_replica_canary
+  [ -z "${REPLICA_LOG}" ] || rm -f -- "${REPLICA_LOG}"
+  [ -z "${DESTROY_LOG}" ] || rm -f -- "${DESTROY_LOG}"
+  if [ "${REPLICA_ARMED}" = true ]; then
+    remove_replica_canary
+    # Deleting the primary also removes its replicas. Check both independently
+    # even if one probe fails, without issuing a delete by replica name.
+    local location
+    for location in "${REGION}" "${REPLICA_REGION}"; do
+      (wait_for_replica_removal "${location}") || echo "FAIL: #8375 verify ${REPLICA_NAME} in ${location}" >&2
+    done
+  fi
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws synthetics delete-canary --name "${CANARY}" --region "${REGION}" >/dev/null 2>&1 || true
   aws synthetics delete-canary --name "${LCANARY}" --region "${REGION}" --delete-lambda >/dev/null 2>&1 || true
@@ -257,11 +278,7 @@ echo "    OK: destroy named the kept layer version ${BASE_LAYER##*:}; its printe
 [ "$(replica_id)" = "${REPLICA_ID}" ] || { echo "FAIL: #8375 lost the unverified canary on destroy" >&2; exit 1; }
 remove_replica_canary
 for location in "${REGION}" "${REPLICA_REGION}"; do
-  for ((i=0; i<30; i++)); do
-    if gone_probe aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"; then break; fi
-    sleep 5
-  done
-  assert_gone "test canary remains in ${location}" aws synthetics get-canary --name "${REPLICA_NAME}" --region "${location}"
+  wait_for_replica_removal "${location}"
   LEFT=$(aws lambda list-functions --region "${location}" \
     --query "Functions[?starts_with(FunctionName,'cwsyn-${REPLICA_NAME}-')].FunctionName" --output text)
   [ -z "${LEFT}" ] || { echo "FAIL: #8375 backing Lambda remains in ${location}" >&2; exit 1; }
@@ -269,6 +286,7 @@ for location in "${REGION}" "${REPLICA_REGION}"; do
     --query "Layers[?starts_with(LayerName,'cwsyn-${REPLICA_NAME}-')].LayerName" --output text)
   [ -z "${LEFT}" ] || { echo "FAIL: #8375 code layer remains in ${location}" >&2; exit 1; }
 done
+REPLICA_ARMED=false
 assert_gone "test role remains after destroy" aws iam get-role --role-name "${REPLICA_NAME}-role"
 echo "    OK: inspected and removed this run's failed canary (#8375)"
 

@@ -137,6 +137,27 @@ export class IdScrubLog implements IdLogSink {
       .join('');
   }
 
+  private createLookup?: { error: Error; suffix: string };
+
+  /**
+   * Only the command the provider built for this exact failure may bypass
+   * identifier masking. Append it after scrubbing the handler's whole text,
+   * including any command-shaped status message (#8375). Always apply the
+   * caller's secret masker, even when the handler supplied no identifier.
+   */
+  deferCreateLookup(error: Error, suffix: string, warn: boolean): void {
+    this.createLookup = { error, suffix: this.mask(suffix) };
+    if (warn) this.base.warn(this.scrub(error.message) + this.createLookup.suffix);
+  }
+
+  scrubError(error: unknown): unknown {
+    const scrubbed = this.scrubErrorIds(error);
+    if (this.createLookup && error === this.createLookup.error && scrubbed instanceof Error) {
+      scrubbed.message += this.createLookup.suffix;
+    }
+    return scrubbed;
+  }
+
   /**
    * `error` with every link's text scrubbed, or `error` itself when this call
    * withholds nothing. The request tokens of the chain's abandoned waits are
@@ -146,7 +167,7 @@ export class IdScrubLog implements IdLogSink {
    * anchor, `isRefusedBeforeApplying`), which a short needle inside the
    * logical id would otherwise turn against their own resource.
    */
-  scrubError(error: unknown): unknown {
+  private scrubErrorIds(error: unknown): unknown {
     if (this.needles.length === 0 || !(error instanceof Error)) return error;
     const original = errorCauseChain(error);
     const tokens = abandonedRequestTokens(error);

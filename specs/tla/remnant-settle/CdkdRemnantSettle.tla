@@ -15,22 +15,25 @@
 
    Code map:
      Fail     create.ts:251 the create's catch: cleanupFailedCreateRemnant
-     Check    create.ts:321-364 a sibling's key or an unmeasured protection
+     Check    create.ts:321-373 a sibling's key or an unmeasured protection
               vetoes cleanup (#8310). A claim may precede the FAILED event.
               A multi-location canary's name cannot prove ownership
               (#8375). The same name can now belong to another canary.
-     Send     create.ts:542 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:550 a handler refusal with a settling code
+     Send     create.ts:568 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:576 a handler refusal with a settling code
               (isSettlingDeleteRefusal, handler-settle.ts:72) other than
               not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:564 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:590 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
-     Not re-sent here: a NotStabilized refusal (create.ts:553):
+     Not re-sent here: a NotStabilized refusal (create.ts:579):
               delete() spends the resource's shared re-send budget on it, so
               the two schedules never nest (handler-settle.ts:134).
-     Warn     create.ts:494 the schedule spent: the last refusal is thrown
+     Missing  create.ts:479-501 only CodeDeploy naming the missing group
+              itself permits a retry after a message-only miss (#1252).
+              No such message confirms a delete for a companion sweep.
+     Warn     create.ts:520 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
-     retry    create.ts:329 stopRetry stops a replay of CREATE after
+     retry    create.ts:341 stopRetry stops a replay of CREATE after
               unconfirmed cleanup, including skipped or abandoned deletes.
               Model a transient CREATE error which would otherwise retry.
 
@@ -96,6 +99,15 @@ Send ==
                    /\ UNCHANGED <<gone, sends>>
   /\ UNCHANGED <<pc, genuine, holder, protected, multi>>
 
+\* A service-worded miss may refer to the exact speculative CodeDeploy
+\* group (#1252), or to a dependency. Neither is a confirmed delete.
+Missing ==
+  /\ phase = "delete" /\ ~multi
+  /\ result' \in {"missing-group", "unconfirmed"}
+  /\ retry' = (result' = "missing-group" \/ ~StopUnconfirmed)
+  /\ phase' = "done"
+  /\ UNCHANGED <<pc, genuine, sends, gone, holder, protected, multi>>
+
 \* The delay before the re-send: at least one tick passes.
 Wait ==
   /\ phase = "wait"
@@ -105,7 +117,7 @@ Wait ==
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == Tick \/ Claim \/ Check \/ Send \/ Wait \/ Done
+Next == Tick \/ Claim \/ Check \/ Send \/ Missing \/ Wait \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -115,7 +127,7 @@ TypeOK ==
   /\ phase \in {"failed", "delete", "wait", "done"}
   /\ holder \in {"free", "self", "recorded", "sibling"} /\ protected \in BOOLEAN
   /\ sends \in 0..Budget
-  /\ result \in {"none", "clean", "warned", "kept"}
+  /\ result \in {"none", "clean", "warned", "kept", "missing-group", "unconfirmed"}
 
 \* Veto even the first attempt, without suppressing cleanup for our own claim.
 SafeCleanup ==
@@ -128,7 +140,8 @@ NoSettlingRemnantLeft == result = "warned" => genuine
 \* No compensating delete on an unproven canary name, no replay over a survivor.
 NoBlindRetry ==
   /\ (multi => (phase = "failed" \/ result = "kept"))
-  /\ (retry => gone)
+  /\ (retry => (gone \/ result = "missing-group"))
+  /\ (result = "missing-group" => retry)
 \* A remnant reported clean is gone from AWS.
 CleanMeansGone == result = "clean" => gone
 =============================================================================

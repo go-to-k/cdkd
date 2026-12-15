@@ -2217,9 +2217,12 @@ describe('CloudControlProvider create: failed-create remnant cleanup', () => {
         'No Deployment Group found for name: cdkd-codedeploy-integ-dg (Service: CodeDeploy, Status Code: 400)',
     });
 
-    await expect(
-      provider.create('Group', 'AWS::CodeDeploy::DeploymentGroup', { ApplicationName: 'app' })
-    ).rejects.toThrow(/CREATE failed for Group/);
+    const error = await provider
+      .create('Group', 'AWS::CodeDeploy::DeploymentGroup', { ApplicationName: 'app' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/CREATE failed for Group/);
+    expect(isMarkedNonRetryable(error)).toBe(false);
 
     expect(deleteCallIdentifiers()).toEqual(['cdkd-codedeploy-integ-dg']);
     expect(mockLoggerWarn).not.toHaveBeenCalled();

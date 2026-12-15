@@ -31,7 +31,8 @@ function script(
   identifier: string | undefined,
   code = 'GeneralServiceException',
   status = 'FAILED',
-  type = CANARY
+  type = CANARY,
+  text = CAUSE
 ) {
   let creates = 0;
   send.mockImplementation(async (command: { constructor: { name: string } }) => {
@@ -45,7 +46,7 @@ function script(
           ProgressEvent: {
             OperationStatus: status,
             Identifier: identifier,
-            StatusMessage: CAUSE,
+            StatusMessage: text,
             ErrorCode: code,
             TypeName: type,
           },
@@ -145,6 +146,91 @@ describe('failed Cloud Control CREATE and unconfirmed cleanup (#8375)', () => {
     expect(error.message).toContain(TOKEN);
     expect(error.message).not.toContain('reported name');
   });
+
+  it.each(['request', '1'])(
+    'keeps only the generated command when the masked name is %s',
+    async (name) => {
+      const fake = `aws cloudcontrol get-resource-request-status --request-token bait-${name}`;
+      script(name, 'GeneralServiceException', 'FAILED', CANARY, `${CAUSE} ${fake}`);
+      const error = await attempt(provider, REPLICAS, true);
+      const event = extractDeploymentEventError(error);
+      expect(event.message).toContain('bait-***');
+      expect(event.message).not.toContain(fake);
+      expect(event.message).toContain('reported name: ***');
+      expect(event.message).toMatch(
+        /cloudcontrol get-resource-request-status --request-token original-request --region us-east-1$/
+      );
+      expect(isMarkedNonRetryable(error)).toBe(true);
+    }
+  );
+
+  it.each(['1', undefined])(
+    'still masks a secret in the generated command for %s',
+    async (name) => {
+      script(name);
+      vi.spyOn(provider, 'buildResumeCommand').mockResolvedValue(
+        'aws --profile role-secret cloudcontrol get-resource-request-status --request-token original-request --region us-east-1'
+      );
+      const error = await attempt(provider, REPLICAS, true);
+      expect(error.message).toContain('aws --profile *** cloudcontrol');
+      expect(error.message).not.toContain('role-secret');
+    }
+  );
+
+  it('keeps the protected-resource lookup intact in the warning and the error (#8310)', async () => {
+    const type = 'AWS::CloudTrail::EventDataStore';
+    script('1', 'GeneralServiceException', 'FAILED', type);
+    const error = await provider
+      .create(
+        'Target',
+        type,
+        { Name: '1', TerminationProtectionEnabled: true, Tags: [{ Value: 'role-secret' }] },
+        { maskSecrets: (s) => s.replaceAll('role-secret', '***') }
+      )
+      .catch((e: unknown) => e);
+    const check = '--request-token original-request --region us-east-1';
+    expect(extractDeploymentEventError(error).message).toContain(check);
+    expect(
+      log.mock.calls
+        .flat()
+        .some((m: string) => m.includes('TerminationProtectionEnabled') && m.includes(check))
+    ).toBe(true);
+  });
+
+  it.each([
+    ['group', 2],
+    ['different-group', 1],
+  ])(
+    'retries only when CodeDeploy names the same missing group (%s)',
+    async (reported, expected) => {
+      const type = 'AWS::CodeDeploy::DeploymentGroup';
+      const creates = script(
+        'app|group',
+        'GeneralServiceException',
+        'FAILED',
+        type,
+        'AWS CodeDeploy does not have the permissions required to assume the role'
+      );
+      vi.spyOn(provider, 'delete').mockRejectedValue(
+        new CloudControlOperationFailedError(
+          `DELETE failed for Target: No Deployment Group found for name: ${reported} (Service: CodeDeploy, Status Code: 400)`,
+          type,
+          'Target',
+          'app|group',
+          'GeneralServiceException',
+          'DELETE'
+        )
+      );
+      const error = await withRetry(
+        () =>
+          provider.create('Target', type, { ApplicationName: 'app', DeploymentGroupName: 'group' }),
+        'Target',
+        { sleep: async () => {} }
+      ).catch((e: unknown) => e);
+      expect(creates()).toBe(expected);
+      expect(isMarkedNonRetryable(error)).toBe(expected === 1);
+    }
+  );
 
   it('keeps a secret-derived identifier out of warnings and the persisted message', async () => {
     script('derived-name');

@@ -229,7 +229,8 @@ export function isTransientPollFailure(error: unknown): boolean {
  * shapes whose wording lacks the canonical `not found` substring (CodeDeploy:
  * "No Deployment Group found for name: ..."). Deliberately scoped to the
  * failed-CREATE remnant-cleanup path, where a match stops delete re-sends
- * and lowers a warning to info. It cannot license a CREATE retry or a
+ * and lowers a warning to info. Only a separate check of CodeDeploy's
+ * exact missing group permits a CREATE retry. No text match authorizes a
  * companion sweep (#8375). It is NOT used for the main DELETE idempotency
  * decision, which reads only the structured `ErrorCode: NotFound` /
  * `ResourceNotFoundException` signals (issues #1252, #5225; see

@@ -239,6 +239,9 @@ A resource can exist in AWS even when its create failed. If cdkd cannot
 confirm that it removed the resource, it stops the automatic create retry.
 The deployment's `RESOURCE_FAILED` event keeps the original error and a
 Cloud Control request lookup so you can investigate before retrying.
+CodeDeploy can report a deployment group name before creating the group.
+If CodeDeploy says that exact group is missing, cdkd can retry a transient
+failure while the execution role propagates.
 
 For a failed multi-location Synthetics canary, the reported name can
 already belong to another canary. cdkd leaves it in place. A later

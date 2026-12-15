@@ -290,8 +290,8 @@ export async function createInIdLogScope(
  * `ErrorCode: NotFound` or `ResourceNotFoundException`), and a
  * service-worded not-found the delete path cannot recognize (CodeDeploy's
  * "No Deployment Group found for name: ...") is downgraded here to an
- * informational message (#1252). Only a confirmed delete allows a
- * retry or a companion sweep. If cleanup is
+ * informational message (#1252). CodeDeploy's exact group miss permits
+ * a retry. Only a confirmed delete permits a companion sweep. If cleanup is
  * uncertain, keep the original error and its recovery handle together in
  * the deployment event, without granting rollback a deletion right (#8375).
  */
@@ -326,12 +326,22 @@ export async function cleanupFailedCreateRemnant(
 
   // Keep the handler's typed failure. Neither the diagnostic nor the
   // original physicalId marks a resource as created before failure.
-  const stopRetry = async (detail: string): Promise<void> => {
-    const check = requestToken
-      ? `Inspect the failed CREATE with:\n  ${await this.buildResumeCommand(requestToken)}`
-      : 'Inspect the failed Cloud Control CREATE in AWS.';
+  const attachLookup = async (failure: Error, warn = false): Promise<void> => {
+    const suffix = requestToken
+      ? ` Inspect the failed CREATE with:\n  ${await this.buildResumeCommand(requestToken)}`
+      : ' Inspect the failed Cloud Control CREATE in AWS.';
+    const log = this.logger;
+    if (log instanceof IdScrubLog) {
+      log.deferCreateLookup(failure, suffix, warn);
+    } else {
+      failure.message += mask(suffix);
+      if (warn) log.warn(mask(failure.message));
+    }
+  };
+  const stopRetry = (detail: string): Promise<void> => {
     markNonRetryable(error);
-    error.message += ` ${detail} ${check}`;
+    error.message += ` ${detail}`;
+    return attachLookup(error);
   };
   if (multiLocation) {
     const reported = error.physicalId ? safeMsg` (reported name: ${error.physicalId})` : '';
@@ -353,17 +363,14 @@ export async function cleanupFailedCreateRemnant(
   if (protection) {
     // An identifier on FAILED is not proof of ownership. Do not hand it
     // to rollback as a deletable orphan or retry into a second resource.
-    const check = requestToken
-      ? `Inspect the failed request with:\n  ${await this.buildResumeCommand(requestToken)}`
-      : 'Inspect the failed Cloud Control request in AWS.';
     const message =
       safeMsg`Cloud Control CREATE of ${logicalId} (${resourceType}) failed. ${protection} may protect a resource left in AWS. ` +
-      'cdkd did not delete it. Verify ownership and reconcile it in AWS before retrying. ' +
-      check;
-    this.logger.warn(message);
-    throw markNonRetryable(
+      'cdkd did not delete it. Verify ownership and reconcile it in AWS before retrying.';
+    const refusal = markNonRetryable(
       new ProvisioningError(message, resourceType, logicalId, undefined, error)
     );
+    await attachLookup(refusal, true);
+    throw refusal;
   }
   this.logger.info(
     `CREATE of ${logicalId} failed after materializing ${error.physicalId}; deleting the remnant so a retry can re-create it`
@@ -465,10 +472,29 @@ export async function cleanupFailedCreateRemnant(
       }
       return stopRetry(unconfirmed);
     }
-    // delete() absorbs structured NotFound. A text match alone may name
-    // a missing dependency. Keep the quieter diagnostic (#1252), but do
-    // not use it as proof that a name is free or companions can be swept.
+    // delete() absorbs structured NotFound. An arbitrary text match can
+    // name a missing dependency. Only CodeDeploy's measured refusal for
+    // this very group (#1252) permits the original IAM propagation retry.
+    // A service message never authorizes a companion sweep.
     if (isNotFoundMessage(message)) {
+      if (
+        resourceType === 'AWS::CodeDeploy::DeploymentGroup' &&
+        cleanupError instanceof CloudControlOperationFailedError &&
+        cleanupError.ccOperation === 'DELETE'
+      ) {
+        const group = error.physicalId.split('|').at(-1);
+        if (
+          group &&
+          message.startsWith(
+            `DELETE failed for ${logicalId}: No Deployment Group found for name: ${group} (Service: CodeDeploy,`
+          )
+        ) {
+          this.logger.info(
+            safeMsg`CodeDeploy reported no deployment group named ${group} for ${logicalId}.`
+          );
+          return;
+        }
+      }
       this.logger.info(
         safeMsg`The delete of the remnant ${error.physicalId} left by the failed CREATE of ${logicalId} reported a missing resource. Removal is unconfirmed.`
       );
