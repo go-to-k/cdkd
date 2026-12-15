@@ -1,3 +1,4 @@
+import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import {
   DeleteTableCommand,
   DescribeTableCommand,
@@ -35,19 +36,21 @@ import type { ThroughputDiagnostic } from './throughput.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
- * `create()`'s rollback `DeleteTable` for a table declaring vector indexes
- * (go-to-k/cdkd#2762), retrying ONLY the index-busy refusal: the
+ * `create()`'s rollback `DeleteTable` waits out tag conflicts and, on a table
+ * declaring vector indexes, index contention (#2762). See also the
  * `AWS::DynamoDB::Table` provider's `rollBackCreatedTable` (go-to-k/cdkd#5574).
  * Bounded by what the enclosing per-resource deadline has left; with no room
  * left the first refusal is terminal, since that deadline does not cancel.
  * Throws what the last `DeleteTable` threw; the caller reports the table left
  * behind.
  */
-export async function rollBackCreatedVectorTable(
+export async function rollBackCreatedTable(
   this: DynamoDBGlobalTableProvider,
   logicalId: string,
   tableName: string,
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  createdTableId: string | undefined,
+  vector: boolean
 ): Promise<void> {
   const logger = maskedLogger(this.logger, maskSecrets, tableName);
   const allowanceMs = Math.min(
@@ -63,7 +66,7 @@ export async function rollBackCreatedVectorTable(
     physicalId: tableName,
     typeLabel: 'GlobalTable',
     indexNoun: TABLE_INDEX_NOUN,
-    maxRetries: GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES,
+    maxRetries: vector ? GLOBAL_TABLE_DELETE_INDEX_BUSY_MAX_RETRIES : 0,
     logger,
     deleteTable: async () => {
       await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: tableName }));
@@ -76,6 +79,14 @@ export async function rollBackCreatedVectorTable(
         ...(budget !== undefined && { budget }),
         maskSecrets,
       }),
+    confirmTagRetry: confirmTableForRetry(
+      this.dynamoDBClient,
+      tableName,
+      logicalId,
+      'AWS::DynamoDB::GlobalTable',
+      createdTableId
+    ),
+    tagWaitRemainingMs: () => budget?.remainingMs() ?? 0,
     shouldKeepRetrying: () => budget !== undefined && !budget.isExhausted(),
     retryWarning: () =>
       `DynamoDB GlobalTable ${logicalId}: AWS refused the DeleteTable rolling back the ` +

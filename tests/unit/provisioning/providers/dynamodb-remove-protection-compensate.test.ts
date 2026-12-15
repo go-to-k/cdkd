@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import {
   DescribeTableCommand,
   DeleteTableCommand,
+  ResourceInUseException,
   ResourceNotFoundException,
   UpdateTableCommand,
 } from '@aws-sdk/client-dynamodb';
@@ -217,6 +218,10 @@ interface TableShape {
 interface Behaviour extends TableShape {
   /** What `DeleteTable` does. */
   onDelete: () => Promise<unknown>;
+  /** The current identity of the table under this name. */
+  tableId?: () => string | undefined;
+  /** A read failure after the initial observation, before or during retry. */
+  describeError?: () => Error | undefined;
   /** Whether the compensating `UpdateTable(true)` itself fails. */
   reEnableFails?: boolean;
   /**
@@ -274,9 +279,12 @@ function install(behaviour: Behaviour): void {
       if (deleted && behaviour.afterDeleteDescribeError !== undefined) {
         return Promise.reject(behaviour.afterDeleteDescribeError());
       }
+      const describeError = behaviour.describeError?.();
+      if (describeError !== undefined) return Promise.reject(describeError);
       return Promise.resolve({
         Table: {
           TableName: TABLE_NAME,
+          TableId: behaviour.tableId?.(),
           TableStatus: 'ACTIVE',
           DeletionProtectionEnabled: behaviour.protectionOn && !flipped,
           GlobalSecondaryIndexes: [],
@@ -454,6 +462,193 @@ describe.each(PROVIDERS)(
       delete globalTableRetryDelays.sleep;
       disarmInterruptWatchForTests();
       delete interruptWatchTestSeam.commandOwnsInterrupts;
+    });
+
+    it.each([
+      { scenario: 'retries a refused DeleteTable for the same table', outcome: 'retry' },
+      { scenario: 'does not retry with an exhausted delete budget', outcome: 'exhausted' },
+      {
+        scenario: 'neither re-deletes nor restores protection on a replacement table',
+        outcome: 'replaced',
+      },
+    ])('$scenario after a tag conflict', async ({ outcome }) => {
+      vi.useFakeTimers();
+      let now = 0;
+      dynamoDbDeleteBudgetOverride.totalMs = 60_000;
+      dynamoDbDeleteBudgetOverride.clock = () => now;
+      try {
+        let deletes = 0;
+        let describesAfterRefusal = 0;
+        let refusedAt = Infinity;
+        const replacing = outcome === 'replaced';
+        install({
+          protectionOn: replacing,
+          tableId: () => replacing && Date.now() > refusedAt ? 'tid-replacement' : 'tid-original',
+          onDescribe: () => {
+            if (deletes === 1) describesAfterRefusal += 1;
+          },
+          onDelete: () => {
+            deletes += 1;
+            if (deletes !== 1) return Promise.resolve({});
+            refusedAt = Date.now();
+            if (outcome === 'exhausted') now += 60_000;
+            return Promise.reject(
+              new ResourceInUseException({
+                message:
+                  'Attempt to change a resource which is still in use: Table tags are being updated: example',
+                $metadata: {},
+              })
+            );
+          },
+          afterDeleteDescribeError: () => new ResourceNotFoundException({ message: 'Gone', $metadata: {} }),
+        });
+
+        const deletion = provider.make().delete(LOGICAL_ID, TABLE_NAME, provider.resourceType, {}, {
+          removeProtection: replacing,
+          ...(provider.resourceType === 'AWS::DynamoDB::Table' && {
+            recordedAttributes: { TableId: 'tid-original' },
+          }),
+        });
+        const result =
+          outcome === 'retry'
+            ? expect(deletion).resolves.toBeUndefined()
+            : expect(deletion).rejects.toThrow();
+        await vi.runAllTimersAsync();
+        await result;
+
+        expect(deletes).toBe(outcome === 'retry' ? 2 : 1);
+        if (outcome !== 'exhausted') expect(describesAfterRefusal).toBeGreaterThan(0);
+        if (replacing) {
+          expect(flipOffCalls()).toHaveLength(1);
+          expect(reEnableCalls()).toHaveLength(0);
+        }
+      } finally {
+        delete dynamoDbDeleteBudgetOverride.totalMs;
+        delete dynamoDbDeleteBudgetOverride.clock;
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      { scenario: 'retries with the pre-flip TableId absent from state', outcome: 'retry' },
+      ...(provider.resourceType === 'AWS::DynamoDB::Table' ? [{ scenario: 'retries with only the TableId proven in the journal', outcome: 'journal' }] : []),
+      { scenario: 'restores protection on the original table after the wait spends the budget', outcome: 'original' },
+      { scenario: 'leaves a replacement unprotected after the wait spends the budget', outcome: 'replacement' },
+      { scenario: 'stops when the identity read spends the rest of the budget', outcome: 'read budget' },
+      { scenario: 'stops and restores on SIGINT during the identity read', outcome: 'interrupt' },
+      { scenario: 'restores only the original table on SIGINT during the index retry', outcome: 'index interrupt' },
+      ...(provider.resourceType === 'AWS::DynamoDB::GlobalTable'
+        ? [{ scenario: 'stops before deleting a replacement observed after the protection flip', outcome: 'after flip' }]
+        : []),
+      { scenario: 'treats a table gone during the tag wait as deleted', outcome: 'gone' },
+      { scenario: 'reports the last index refusal when the mixed wait expires', outcome: 'index budget' },
+      { scenario: 'suppresses delete and restore when the identity read is denied', outcome: 'denied' },
+      { scenario: 'suppresses delete and restore when the identity read omits TableId', outcome: 'missing' },
+      { scenario: 'stops after a replacement during a subsequent index-busy retry', outcome: 'index busy' },
+    ])('$scenario after a tag conflict', async ({ outcome }) => {
+      vi.useFakeTimers();
+      let now = 0;
+      dynamoDbDeleteBudgetOverride.totalMs = 60_000;
+      dynamoDbDeleteBudgetOverride.clock = () => now;
+      try {
+        let deletes = 0;
+        let refusedAt = Infinity;
+        let rereads = 0;
+        let indexBackoffs = 0;
+        const refusal = new ResourceInUseException({
+          message:
+            'Attempt to change a resource which is still in use: Table tags are being updated: example',
+          $metadata: {},
+        });
+        const lastRefusal = indexBusyRefusal();
+        const indexBackoff = (): Promise<void> => {
+          indexBackoffs += 1;
+          if (outcome === 'index interrupt') fireInterrupt();
+          return Promise.resolve();
+        };
+        tableRetryDelays.sleep = indexBackoff;
+        globalTableRetryDelays.sleep = indexBackoff;
+        const afterTagWait = (): boolean => Date.now() > refusedAt;
+        const notFound = (): ResourceNotFoundException =>
+          new ResourceNotFoundException({ message: 'Gone', $metadata: {} });
+        const removeProtection = outcome !== 'journal';
+        install({
+          protectionOn: removeProtection,
+          tableId: () => {
+            if (outcome === 'after flip' && flipOffCalls().length) return 'tid-replacement';
+            if (!afterTagWait()) return 'tid-original';
+            if (outcome === 'missing') return undefined;
+            if (outcome === 'replacement' || (outcome === 'index busy' && indexBackoffs > 0)) return 'tid-replacement';
+            return 'tid-original';
+          },
+          describeError: () => {
+            if (!afterTagWait()) return undefined;
+            rereads += 1;
+            if (outcome === 'gone') return notFound();
+            if (outcome === 'denied') {
+              return Object.assign(new Error('DescribeTable denied'), { name: 'AccessDeniedException' });
+            }
+            if (outcome === 'read budget' || (outcome === 'index budget' && indexBackoffs > 0)) now += 60_000;
+            if (outcome === 'interrupt' && rereads === 1) fireInterrupt();
+            return undefined;
+          },
+          onDelete: () => {
+            deletes += 1;
+            if (deletes === 1) {
+              refusedAt = Date.now();
+              if (outcome === 'original' || outcome === 'replacement') {
+                setTimeout(() => { now += 60_000; }, 500);
+              }
+              return Promise.reject(refusal);
+            }
+            if (outcome.startsWith('index ') && deletes === 2) {
+              return Promise.reject(lastRefusal);
+            }
+            return Promise.resolve({});
+          },
+          afterDeleteDescribeError: notFound,
+        });
+
+        const deletion = provider.make().delete(LOGICAL_ID, TABLE_NAME, provider.resourceType, {}, {
+          expectedRegion: 'us-east-1',
+          removeProtection,
+          ...(outcome === 'journal' && { failedCreateOrphan: true, failedCreateTableId: 'tid-original' }),
+          ...(outcome !== 'journal' && outcome !== 'retry' && provider.resourceType === 'AWS::DynamoDB::Table' && {
+            recordedAttributes: { TableId: 'tid-original' },
+          }),
+        });
+        let result: Promise<void>;
+        if (outcome === 'journal' || outcome === 'retry' || outcome === 'gone') {
+          result = expect(deletion).resolves.toBeUndefined();
+        } else if (outcome === 'index budget') {
+          result = expect(deletion.catch((error: Error) => error.cause)).resolves.toBe(lastRefusal);
+        } else if (outcome === 'interrupt' || outcome === 'index interrupt') {
+          result = expect(deletion).rejects.toThrow(/interrupted by user \(SIGINT\)/);
+        } else if (outcome === 'original' || outcome === 'replacement' || outcome === 'read budget') {
+          result = expect(deletion.catch((error: Error) => error.cause)).resolves.toBe(refusal);
+        } else {
+          result = expect(deletion).rejects.toThrow();
+        }
+        await vi.runAllTimersAsync();
+        await result;
+
+        if (outcome === 'after flip') {
+          expect(deletes).toBe(0);
+          expect(flipOffCalls()).toHaveLength(1);
+          expect(reEnableCalls()).toHaveLength(0);
+          return;
+        }
+        expect(deletes).toBe(outcome === 'journal' || outcome === 'retry' || outcome.startsWith('index ') ? 2 : 1);
+        if (outcome === 'gone') expect(rereads).toBe(1);
+        else expect(rereads).toBeGreaterThan(0);
+        expect(indexBackoffs).toBe(outcome.startsWith('index ') ? 1 : 0);
+        expect(flipOffCalls()).toHaveLength(removeProtection ? 1 : 0);
+        expect(reEnableCalls()).toHaveLength(outcome.endsWith('interrupt') || outcome === 'original' || outcome.endsWith('budget') ? 1 : 0);
+      } finally {
+        delete dynamoDbDeleteBudgetOverride.totalMs;
+        delete dynamoDbDeleteBudgetOverride.clock;
+        vi.useRealTimers();
+      }
     });
 
     it('re-enables the guard when the delete fails terminally, and still reports the delete failure', async () => {

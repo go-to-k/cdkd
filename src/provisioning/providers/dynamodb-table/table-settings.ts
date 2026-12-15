@@ -1,3 +1,4 @@
+import { sendAfterTableTags } from '../../dynamodb-tag-conflict.js';
 import {
   DescribeTimeToLiveCommand,
   PutResourcePolicyCommand,
@@ -65,16 +66,24 @@ export async function applyTagDiff(
   if (tagsToRemove.length > 0 || tagsToAdd.length > 0) unsettled.beforeWrite();
 
   if (tagsToRemove.length > 0) {
-    await this.dynamoDBClient.send(
-      new UntagResourceCommand({ ResourceArn: tableArn, TagKeys: tagsToRemove })
+    await sendAfterTableTags(
+      () =>
+        this.dynamoDBClient.send(
+          new UntagResourceCommand({ ResourceArn: tableArn, TagKeys: tagsToRemove })
+        ),
+      (message) => this.logger.warn(message)
     );
     // The post-write capture re-reads only tags this update wrote (#6609).
     recordTagWrite('AWS::DynamoDB::Table', tableArn, [], tagsToRemove);
     this.logger.debug(`Removed ${tagsToRemove.length} tag(s) from DynamoDB table ${tableArn}`);
   }
   if (tagsToAdd.length > 0) {
-    await this.dynamoDBClient.send(
-      new TagResourceCommand({ ResourceArn: tableArn, Tags: tagsToAdd })
+    await sendAfterTableTags(
+      () =>
+        this.dynamoDBClient.send(
+          new TagResourceCommand({ ResourceArn: tableArn, Tags: tagsToAdd })
+        ),
+      (message) => this.logger.warn(message)
     );
     recordTagWrite(
       'AWS::DynamoDB::Table',

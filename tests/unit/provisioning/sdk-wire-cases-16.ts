@@ -304,7 +304,13 @@ function gsiShape(bag: Bag): { throws: Record<string, Throw>; silent: Record<str
   const index = (bag['GlobalSecondaryIndexes'] as Record<string, unknown>[])[0]!;
   const labels = [...gsiPaths(index, 'KeySchema'), ...gsiPaths(index, 'Projection')];
   return {
-    throws: Object.fromEntries(labels.flatMap((l) => UPDATE.map((d) => [`${d}:${l}`, GSI_SHAPE_REFUSED]))),
+    throws: {
+      'update-remove:GlobalSecondaryIndexes.0.IndexName': {
+        why: 'A missing IndexName would delete the existing index before AWS rejects the replacement (#8362)',
+        says: /every GlobalSecondaryIndexes entry must carry a string IndexName/,
+      },
+      ...Object.fromEntries(labels.flatMap((l) => UPDATE.map((d) => [`${d}:${l}`, GSI_SHAPE_REFUSED]))),
+    },
     silent: Object.fromEntries(
       labels.filter((l) => isLeafPath(index, l)).map((l) => [`update-vary:${l}`, GSI_SHAPE_VARY])
     ),

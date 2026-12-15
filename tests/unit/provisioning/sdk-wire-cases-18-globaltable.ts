@@ -549,6 +549,10 @@ const STREAM_FORCED = `a table with more than one replica needs a NEW_AND_OLD_IM
 const STREAM_VIEW_DEFAULT = `an absent StreamViewType is NEW_AND_OLD_IMAGES (${S}:952-993), the declared value`;
 const GSI_READ_SHADOWED = `the index-level read throughput is only the fallback of the deploy-region replica's own GlobalSecondaryIndexes entry, which this bag declares and which wins (${S}:10612-10618, 10770-10772, 10856); CFn precedence unmeasured`;
 const GSI_SHAPE_WARNED = `the varied index KeySchema / Projection is refused before any call like its removal (CloudFormation fails it, go-to-k/cdkd#7743), so the vary sees no wire`;
+const GSI_NAME_REFUSED: Throw = {
+  why: 'A missing IndexName would delete the existing index before AWS rejects the replacement (#8362)',
+  says: /every GlobalSecondaryIndexes entry must carry a string IndexName/,
+};
 const GSI_SHAPE_REFUSED: Throw = {
   why: `a same-named index whose KeySchema or Projection changed is refused before any call, as CloudFormation fails it ("Cannot update a GSI's KeySchema or Projection", go-to-k/cdkd#7743)`,
   says: /KeySchema or Projection changed, which DynamoDB cannot modify on an existing index/,
@@ -596,6 +600,7 @@ const PROVISIONED_THROWS: Record<string, Throw> = {
     }],
     [/^(create|update-add|update-remove)$/, /^Replicas\.0\.Tags\.\d+\.(Key|Value)$/, REPLICA_TAGS_REFUSED],
     [/^update-add$/, /^Replicas\.0\.Region$/, NO_KEY_FOR_REPLICA],
+    [REMOVE, /^GlobalSecondaryIndexes\.0\.IndexName$/, GSI_NAME_REFUSED],
     [UPD, /^GlobalSecondaryIndexes\.0\.(KeySchema|Projection)(\..*)?$/, GSI_SHAPE_REFUSED],
     [/^(create|update-remove)$/, /^TimeToLiveSpecification\.AttributeName$/, TTL_NAME_REFUSED],
   ]),
@@ -635,6 +640,7 @@ const ON_DEMAND_THROWS: Record<string, Throw> = {
       why: `a replica stream tag without its Key or Value is refused before any call (${RS}, readStreamTags; go-to-k/cdkd#5489)`,
       says: /ReplicaStreamSpecification\.Tags must be a list of tags/,
     }],
+    [REMOVE, /^GlobalSecondaryIndexes\.0\.IndexName$/, GSI_NAME_REFUSED],
     [UPD, /^GlobalSecondaryIndexes\.0\.(KeySchema|Projection)(\..*)?$/, GSI_SHAPE_REFUSED],
   ]),
 };

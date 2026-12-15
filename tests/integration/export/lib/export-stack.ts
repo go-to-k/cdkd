@@ -36,9 +36,8 @@ import { Construct } from 'constructs';
  *   - Most resources use explicit physical names (`bucketName`,
  *     `roleName`, `functionName`, `apiName`) so the post-export `cdk
  *     deploy` does NOT propose a replacement on the
- *     auto-generated-name-vs-stored-name diff. The 8-char hash suffix
- *     uses `node.addr` so multiple integ runs against the same account
- *     don't collide.
+ *     auto-generated-name-vs-stored-name diff. The fixture gives each run its own
+ *     bucket name and keeps it across syntheses.
  *
  *   - **`Topic` has NO explicit `topicName`** — exercises the auto-gen
  *     name path that issue [#319] fixed. Pre-#319 cdkd's overlay baked
@@ -63,8 +62,7 @@ export class ExportStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // 8-char suffix tied to the construct tree's address — stable across
-    // a single `cdk deploy`, unique across stack renames or branch tests.
+    // The same construct path produces the same suffix across runs.
     const suffix = cdk.Names.uniqueResourceName(this, { maxLength: 8 }).toLowerCase();
 
     // Template-declared parameter used by the `parameter-override` variant
@@ -80,7 +78,7 @@ export class ExportStack extends cdk.Stack {
 
     // ── Single-key importable resources ────────────────────────────
     const bucket = new s3.Bucket(this, 'Bucket', {
-      bucketName: `cdkd-export-test-${suffix}`,
+      bucketName: `cdkd-export-test-${process.env['CDKD_TEST_EXPORT_BUCKET_ID'] ?? suffix}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: false,
       versioned: false,

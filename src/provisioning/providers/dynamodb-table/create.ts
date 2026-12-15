@@ -1,3 +1,4 @@
+import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import { timePhase } from '../../../utils/phase-timings.js';
 import {
   CreateTableCommand,
@@ -642,7 +643,7 @@ export async function create(
     let tableLeftBehind = false;
     if (tableCreated) {
       try {
-        await this.rollBackCreatedTable(logicalId, tableName, maskSecrets);
+        await this.rollBackCreatedTable(logicalId, tableName, maskSecrets, createdTableId);
         retractCreatedResource(logicalId, resourceType, tableName);
         debug(`Rolled back partially-created DynamoDB table ${tableName}`);
       } catch (cleanupError) {
@@ -679,7 +680,7 @@ export async function create(
 
 /**
  * `create()`'s rollback `DeleteTable` of a table it created and is about to
- * fail (go-to-k/cdkd#5574), retrying ONLY the index-busy refusal, as
+ * fail (go-to-k/cdkd#5574), retrying tag and index contention, as
  * `delete()` does: the failure that brought it here can be the create-time
  * vector-index wait giving up while the index is still `CREATING`, and a
  * single refused `DeleteTable` then left the table behind as an orphan.
@@ -696,7 +697,8 @@ export async function rollBackCreatedTable(
   this: DynamoDBTableProvider,
   logicalId: string,
   tableName: string,
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  createdTableId: string | undefined
 ): Promise<void> {
   const logger = maskedLogger(this.logger, maskSecrets, tableName);
   const allowanceMs = Math.min(
@@ -732,6 +734,14 @@ export async function rollBackCreatedTable(
         proceedNote: DELETE_INDEX_WAIT_PROCEED_NOTE,
       });
     },
+    confirmTagRetry: confirmTableForRetry(
+      this.dynamoDBClient,
+      tableName,
+      logicalId,
+      'AWS::DynamoDB::Table',
+      createdTableId
+    ),
+    tagWaitRemainingMs: () => budget?.remainingMs() ?? 0,
     shouldKeepRetrying: () => budget !== undefined && !budget.isExhausted(),
     retryWarning: () =>
       `DynamoDB table ${logicalId}: AWS refused the DeleteTable rolling back the ` +

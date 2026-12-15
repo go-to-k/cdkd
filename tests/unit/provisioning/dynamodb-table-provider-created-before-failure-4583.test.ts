@@ -6,6 +6,13 @@
  * nothing behind and carry no mark.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  CreateTableCommand,
+  DeleteTableCommand,
+  DescribeTableCommand,
+  ResourceInUseException,
+  UpdateContinuousBackupsCommand,
+} from '@aws-sdk/client-dynamodb';
 
 const mockSend = vi.fn();
 
@@ -54,6 +61,7 @@ import {
   collectCreatedResources,
 } from '../../../src/provisioning/created-resource-sink.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 
 const TABLE_NAME = 'my-table';
 const TABLE_ARN = 'arn:aws:dynamodb:us-east-1:123:table/my-table';
@@ -185,6 +193,76 @@ describe('DynamoDBTableProvider create() created-before-failure mark (#4583)', (
     await collectCreatedResources(sink, () => createError());
     expect(sentNames()).toContain('DeleteTableCommand');
     expect(sink.report).toBeUndefined();
+  });
+
+  it.each([
+    { scenario: 'retries cleanup for the same table', outcome: 'retry' },
+    { scenario: 'leaves the record when there is no cleanup budget', outcome: 'no budget' },
+    {
+      scenario: 'leaves the record when a replacement table has the same name',
+      outcome: 'replaced',
+    },
+  ])('$scenario after a cleanup DeleteTable tag conflict', async ({ outcome }) => {
+    let deletes = 0;
+    let describesAfterRefusal = 0;
+    let refusedAt = Infinity;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof CreateTableCommand) {
+        return { TableDescription: { TableId: 'tid-original' } };
+      }
+      if (command instanceof UpdateContinuousBackupsCommand) {
+        throw accessDenied('UpdateContinuousBackups');
+      }
+      if (command instanceof DescribeTableCommand) {
+        if (deletes === 1) describesAfterRefusal += 1;
+        return {
+          Table: {
+            TableName: TABLE_NAME,
+            TableArn: TABLE_ARN,
+            TableStatus: 'ACTIVE',
+            TableId: outcome === 'replaced' && Date.now() > refusedAt ? 'tid-replacement' : 'tid-original',
+          },
+        };
+      }
+      if (command instanceof DeleteTableCommand && ++deletes === 1) {
+        refusedAt = Date.now();
+        throw new ResourceInUseException({
+          message:
+            'Attempt to change a resource which is still in use: Table tags are being updated: example',
+          $metadata: {},
+        });
+      }
+      return {};
+    });
+
+    vi.useFakeTimers();
+    try {
+      const sink = new CreatedResourceSink(LOGICAL_ID, RESOURCE_TYPE);
+      const creation = collectCreatedResources(sink, () =>
+        withResourceDeadline(() => createError(), {
+          warnAfterMs: 30_000,
+          timeoutMs: outcome === 'no budget' ? 60_000 : 360_000,
+          onTimeout: () => new Error('deadline'),
+        })
+      );
+      await vi.runAllTimersAsync();
+      const error = await creation;
+
+      expect(deletes).toBe(outcome === 'retry' ? 2 : 1);
+      if (outcome !== 'no budget') expect(describesAfterRefusal).toBeGreaterThan(0);
+      if (outcome === 'retry') {
+        expect(sink.report).toBeUndefined();
+        expect(createdBeforeFailure(error, LOGICAL_ID, RESOURCE_TYPE)).toBeUndefined();
+      } else {
+        expect(sink.report).toEqual({
+          physicalId: TABLE_NAME,
+          createdResourceIdentity: 'tid-original',
+        });
+        expect(createdBeforeFailure(error, LOGICAL_ID, RESOURCE_TYPE)).toBe(TABLE_NAME);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reports nothing when CreateTable's own call fails", async () => {

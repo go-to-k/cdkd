@@ -1,3 +1,5 @@
+import { isInterruptedWaitError } from '../../interrupt-watch.js';
+import { sendAfterTableTags } from '../../dynamodb-tag-conflict.js';
 import {
   DescribeTableCommand,
   DynamoDBClient,
@@ -24,6 +26,7 @@ import {
   requireConfigString,
 } from '../../config-shape.js';
 
+import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import { protectedReplacementAdvice } from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -221,6 +224,16 @@ export async function updateInScope(
   ]);
   const maskSecrets: SecretMasker = log.mask;
   const warn = log.warn;
+  const original = properties;
+  properties = guardIndexReplacements(
+    properties,
+    previousProperties,
+    context,
+    resourceType,
+    logicalId,
+    physicalId,
+    warn
+  );
   // `physicalId` is the resolved table name, so the entry line needs the
   // sink too (issue #1997) — found by a test asserting on the debug
   // stream rather than by review.
@@ -616,12 +629,8 @@ export async function updateInScope(
     }
   }
 
-  // Resolve the client region ONCE for the whole update — the Tags
-  // diff step, the BillingMode flip's capacity derivation, and the
-  // Replicas diff loop all need it. Deliberately NOT hoisted above the
-  // guards (see `replaceRemedy`): this read is fail-CLOSED, and every
-  // consumer below treats `currentRegion` as the LOCAL-replica
-  // discriminator.
+  // Resolve the region once, after the guards that must fail closed even
+  // when this client cannot resolve its region.
   const currentRegion = (await this.dynamoDBClient.config.region()) ?? '';
 
   // issue #1653: the bag actually delivered, when a warn-and-SKIP arm below
@@ -629,15 +638,10 @@ export async function updateInScope(
   // means "record the desired properties" — see the `StreamSpecification`
   // block for the full reasoning.
   //
-  // THREE arms in this method answer it, all composed rather than assigned so
-  // one cannot erase another (issue #1683, the #1653 sweep): this
-  // `StreamSpecification` skip, the `desiredGsiUnusable` skip, and the
-  // `BillingMode` warn-and-keep-the-previous-mode. Every one of them is a
-  // SKIP, so the `canonicalizeDesiredProperties` twin the rules require for a
-  // NARROWING does not apply — see each arm's own comment. A fourth site,
-  // after the final `DescribeTable`, re-records the implied stream (issue
-  // #1723); that one IS paired with the twin.
-  let effectiveProperties: Record<string, unknown> | undefined;
+  // Compose skips for an invalid index replacement (#8362), an unusable
+  // GSI list, a stream edit or a billing-mode edit. Only the implied stream
+  // recorded after DescribeTable has a canonicalization twin (#1723).
+  const effectiveProperties = properties === original ? undefined : properties;
 
   try {
     const p0 = await updatePhasePlan.call(this, {
@@ -869,6 +873,7 @@ export async function applyCrossRegionReplicaTagsDiff(
       region
     );
   } catch (tagErr) {
+    if (isInterruptedWaitError(tagErr)) throw tagErr;
     warn(
       `Could not apply Tags diff to cross-region replica ${region} of ${physicalIdForLogs}: ${describeAwsFailure(tagErr).detail}. The replica's Tags state will surface as drift until the next successful deploy.`
     );
@@ -876,12 +881,8 @@ export async function applyCrossRegionReplicaTagsDiff(
 }
 
 /**
- * Apply a Tags diff against the given `DynamoDBClient` (which may be
- * the local client or a per-region client returned by
- * `getRegionalClient`). Used by the local-replica path AND the
- * cross-region replica Tags propagation path (Issue #389 / #441). Both
- * sides are read through `planTagDiff` (go-to-k/cdkd#3994): an unreadable
- * record untags nothing. `id` names the replica in that warning.
+ * Both local and cross-region replicas use planTagDiff. An unreadable
+ * record untags nothing (#3994). The warning identifies the replica by id.
  */
 export async function applyTagDiffOnClient(
   this: DynamoDBGlobalTableProvider,
@@ -910,7 +911,10 @@ export async function applyTagDiffOnClient(
   if (tagsToRemove.length > 0 || tagsToAdd.length > 0) markUnsettled('Replicas');
 
   if (tagsToRemove.length > 0) {
-    await client.send(new UntagResourceCommand({ ResourceArn: tableArn, TagKeys: tagsToRemove }));
+    await sendAfterTableTags(
+      () => client.send(new UntagResourceCommand({ ResourceArn: tableArn, TagKeys: tagsToRemove })),
+      (message) => this.logger.warn(message)
+    );
     // The post-write capture re-reads only tags this update wrote, and only
     // a call that succeeded is noted (#6609).
     recordTagWrite('AWS::DynamoDB::GlobalTable', tableArn, [], tagsToRemove);
@@ -921,7 +925,10 @@ export async function applyTagDiffOnClient(
     );
   }
   if (tagsToAdd.length > 0) {
-    await client.send(new TagResourceCommand({ ResourceArn: tableArn, Tags: tagsToAdd }));
+    await sendAfterTableTags(
+      () => client.send(new TagResourceCommand({ ResourceArn: tableArn, Tags: tagsToAdd })),
+      (message) => this.logger.warn(message)
+    );
     recordTagWrite(
       'AWS::DynamoDB::GlobalTable',
       tableArn,

@@ -274,6 +274,19 @@ describe('a name-keyed orphan is deleted, and gets the flag, only when its ident
     expect(warned()).not.toContain('leaving deletion protection');
   });
 
+  it.each(['automatic', 'journal'])('passes the created TableId during %s rollback without state (#8354)', async (mode) => {
+    const { del, seen } = recordingDelete();
+    const { ctx } = tableCtx(del, 'tid-original');
+    await replayFailedOperations(
+      [tableOrphan({ resourceType: 'AWS::DynamoDB::Table', attemptedProperties: { TableName: 'orders' }, createdResourceIdentity: 'tid-original' })],
+      {},
+      'Stack',
+      mode === 'automatic' ? { ...ctx, foreignHolder: undefined } : ctx,
+      {}
+    );
+    expect(seen[0]!.context['failedCreateTableId']).toBe('tid-original');
+  });
+
   it('sends no delete, and warns, when the live identity is another', async () => {
     const { del } = recordingDelete();
     const { ctx, warned } = tableCtx(del, 'tok-2');

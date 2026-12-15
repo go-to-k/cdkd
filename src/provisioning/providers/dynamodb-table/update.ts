@@ -4,6 +4,7 @@ import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { requireConfigString } from '../../config-shape.js';
 import type { ResourceUpdateResult, UpdateContext, SecretMasker } from '../../../types/resource.js';
 import { clearTagWrites, isDynamoDBTableArnIn } from '../../tags-own-write-baseline.js';
+import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { planVectorIndexUpdates, vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { hasUsableTableCapacity } from './capacity.js';
@@ -67,6 +68,16 @@ export async function update(
   // idempotent, so applying both is free.
   const maskSecrets: SecretMasker = context?.maskSecrets ?? ((text) => text);
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
+  const original = properties;
+  properties = guardIndexReplacements(
+    properties,
+    previousProperties,
+    context,
+    resourceType,
+    logicalId,
+    physicalId,
+    warn
+  );
   // `physicalId` is the resolved table name, so the entry line needs the
   // sink too (issue #1997) — found by a test asserting on the debug
   // stream rather than by review.
@@ -838,6 +849,7 @@ export async function update(
     return {
       physicalId,
       wasReplaced: false,
+      ...(properties !== original ? { effectiveProperties: properties } : {}),
       attributes: {
         Arn: table?.TableArn,
         TableId: table?.TableId,

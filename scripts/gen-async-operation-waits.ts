@@ -574,9 +574,7 @@ export const SEND_SITE_EXEMPTIONS: Readonly<Record<string, string>> = {
     FAILED_CREATE,
   [`docdb:ModifyDBCluster ${P}docdb/cluster-delete.ts deleteDBCluster`]: FLIP_SITE,
   [`docdb:ModifyDBCluster ${P}docdb/cluster-delete.ts deleteDBClusterOnce`]: FLIP_SITE,
-  [`dynamodb:DeleteTable ${P}dynamodb-globaltable/create-commit.ts createPhaseCommit`]: FAILED_CREATE,
-  [`dynamodb:DeleteTable ${P}dynamodb-globaltable/create-support.ts rollBackCreatedVectorTable`]:
-    FAILED_CREATE,
+  [`dynamodb:DeleteTable ${P}dynamodb-globaltable/create-support.ts rollBackCreatedTable`]: FAILED_CREATE,
   [`dynamodb:DeleteTable ${P}dynamodb-table/create.ts rollBackCreatedTable`]: FAILED_CREATE,
   [`dynamodb:UpdateTable ${P}dynamodb-globaltable/replica-protection.ts writeReplicaDeletionProtection`]:
     'a replica protection write waits for the table to settle BEFORE the call (waitForGlobalTableSettled in its callers); after it, setReplicaDeletionProtection waits on waitForReplicaProtectionSettled and the flip or re-enable around a delete does not wait (the row note)',
