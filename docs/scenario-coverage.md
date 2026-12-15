@@ -397,6 +397,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`listener-cert-vgw-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/listener-cert-vgw-propagation/)
 - [`local-aws-emulator`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-aws-emulator/)
 - [`local-engine-role-identity`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-engine-role-identity/)
+- [`local-invoke-aws-emulator-mixed-cfn`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-invoke-aws-emulator-mixed-cfn/)
 - [`local-start-agentcore`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-start-agentcore/)
 - [`local-start-alb`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-start-alb/)
 - [`local-start-alb-cognito-from-state`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/local-start-alb-cognito-from-state/)

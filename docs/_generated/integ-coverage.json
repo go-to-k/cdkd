@@ -1902,6 +1902,7 @@
         "import-heal-prefix-record",
         "lambda",
         "local-aws-emulator",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-run-task-from-state",
         "multi-resource",
@@ -2010,6 +2011,10 @@
           "l2"
         ],
         "local-aws-emulator": [
+          "l2",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
           "l2",
           "literal"
         ],
@@ -8338,6 +8343,7 @@
         "lambda-vpc-update-while-pending",
         "lambda-web-function-revision-replace",
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-dotnet",
         "local-invoke-from-cfn-stack",
         "local-invoke-from-state",
@@ -8743,6 +8749,9 @@
         ],
         "local-engine-role-identity": [
           "l2",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
           "literal"
         ],
         "local-invoke-dotnet": [
@@ -9572,6 +9581,7 @@
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-invoke",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-buildkit",
         "local-invoke-container",
         "local-invoke-dotnet",
@@ -9978,6 +9988,10 @@
         ],
         "local-invoke": [
           "l2"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l2",
+          "literal"
         ],
         "local-invoke-buildkit": [
           "l2"
@@ -13824,6 +13838,7 @@
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
         "local-aws-emulator",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
@@ -13919,6 +13934,10 @@
         ],
         "local-aws-emulator": [
           "l1",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l2",
           "literal"
         ],
         "local-invoke-from-state": [

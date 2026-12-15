@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-local-invoke-aws-emulator-mixed-cfn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Integration test fixture for cdkd local mixed mode: a shared stack in real AWS beside a test copy in AWS Emulator, deployed by either tool",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1133.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

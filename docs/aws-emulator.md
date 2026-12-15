@@ -155,7 +155,9 @@ cdkd local start-api --from-cfn-stack --aws-emulator --port 3000
 ```
 
 So you can keep `cdk deploy` for deploying and still use `cdkd local` to run
-the code.
+the code. Under `--aws-emulator`, both state flags find the stack in the
+emulator whichever tool deployed it, and stop when both tools did
+([details](#deploy-to-both-sides-first)).
 
 ## Where a value comes from, and where a call goes
 
@@ -265,18 +267,75 @@ again with the emulator's keys, so no real-key signature reaches the emulator.
 
 ### Deploy to both sides first
 
-With an exception and `--from-state`, the names come from two copies of the
-stack: the excepted services' resources from the real copy, everything else
-from the emulator's. Deploy the same stack, with the same stack name and CDK
-context, to both sides:
+With an exception and a state flag, the names come from two copies of the
+stack: the excepted services' resources from the real copy (the shared
+stack), everything else from the emulator's (the test copy). Deploy the same
+stack, with the same stack name and CDK context, to both sides:
 
 ```bash
 cdkd deploy --aws-emulator  # the emulator copy
 cdkd deploy                 # the real copy, for the excepted services
 ```
 
-With `--from-cfn-stack`, deploy the real copy with `cdk deploy`. When a copy
-is missing, a warning says so:
+The state flag says how the **real** copy was deployed: `--from-state` for
+`cdkd deploy`, `--from-cfn-stack` for `cdk deploy`. cdkd finds the emulator
+copy itself, in cdkd's state or in the emulator's CloudFormation, so either
+tool can deploy it:
+
+| Shared stack (real AWS) | Test copy (AWS Emulator) | Flag | Real side reads | Emulator side reads |
+| --- | --- | --- | --- | --- |
+| `cdk deploy` | `cdk deploy` | `--from-cfn-stack` | CloudFormation | The emulator's CloudFormation |
+| `cdk deploy` | `cdkd deploy --aws-emulator` | `--from-cfn-stack` | CloudFormation | cdkd's state in the emulator |
+| `cdkd deploy` | `cdkd deploy --aws-emulator` | `--from-state` | cdkd's state in real AWS | cdkd's state in the emulator |
+| `cdkd deploy` | `cdk deploy` | `--from-state` | cdkd's state in real AWS | The emulator's CloudFormation |
+
+The run prints which one it read, once per stack:
+
+```text
+Stack MyStack: AWS Emulator copy read as deployed by --from-state.
+```
+
+If the emulator holds both a cdkd copy and a CloudFormation copy of the stack,
+either could be the one you meant, so the run stops and names both. Remove one
+with `cdkd destroy --aws-emulator` or `cdk destroy` against the emulator, then
+run again. An explicit `--from-cfn-stack <name>` reads the emulator's
+CloudFormation stack of that name only.
+
+For example, a handler that reads a real secret and writes to a table in the
+emulator:
+
+```ts
+const handler = new lambda.Function(this, 'Handler', {
+  // ...
+  environment: {
+    SECRET_ARN: secret.secretArn, // { Ref: Secret }
+    TABLE_NAME: table.tableName, // { Ref: Table }
+  },
+});
+```
+
+```json
+{ "Parameters": { "AWS_ENDPOINT_URL_SECRETS_MANAGER": "real-aws" } }
+```
+
+```bash
+cdk deploy MyStack                   # the shared stack, in real AWS
+cdkd deploy MyStack --aws-emulator   # the test copy
+cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env.json
+```
+
+| Variable | Referenced type | Value comes from |
+| --- | --- | --- |
+| `SECRET_ARN` | `AWS::SecretsManager::Secret` (`SECRETS_MANAGER`, marked `"real-aws"`) | The shared stack: the real secret's ARN |
+| `TABLE_NAME` | `AWS::DynamoDB::Table` (not marked) | The test copy: the emulator's table name |
+
+The handler's calls follow the same split: `GetSecretValue` goes to real AWS
+and `PutItem` to the emulator, so a test writes only to its own table. `Ref`
+values resolve as above. An `Fn::GetAtt` value (a table's ARN, say) under
+`--from-cfn-stack` is not read back from the deployed function yet, so it is
+dropped with a warning; set it with `--env-vars` meanwhile.
+
+When a copy is missing, a warning says so:
 
 | Missing copy | What happens |
 | --- | --- |
