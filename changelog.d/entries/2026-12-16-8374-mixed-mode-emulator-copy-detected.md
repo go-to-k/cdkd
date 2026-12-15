@@ -8,8 +8,10 @@
   emulator copy is found in cdkd's state or the emulator's CloudFormation,
   with one line naming which; when the emulator holds both, the run stops and
   names `cdkd destroy --aws-emulator` and `cdk destroy` against the emulator.
-  The same detection applies under `--aws-emulator` without an exception;
-  without `--aws-emulator` nothing changes. cdkd's `--from-state` factory
+  The same detection applies under `--aws-emulator` without an exception.
+  `local invoke`, `start-api` and `run-task` also take `--profile`'s
+  configured region for `--from-cfn-stack`, as `invoke-agentcore` did, so an
+  env-agnostic stack no longer fails for want of a region. cdkd's `--from-state` factory
   (`local-state-source.ts`) opts in with cdk-local's
   `withSideAwareStateProvider`, and `mixed-mode-state.ts` builds one provider
   per copy. A warning of a read that found the stack (a case-variant region

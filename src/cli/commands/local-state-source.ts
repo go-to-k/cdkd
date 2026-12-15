@@ -33,10 +33,7 @@ import {
   resolveCfnStackName,
   withSideAwareStateProvider,
 } from 'cdk-local';
-import {
-  createSideFromStateProvider,
-  emulatorCopyReadFromCdkdState,
-} from '../../local/mixed-mode-state.js';
+import { createSideFromStateProvider, emulatorCopySource } from '../../local/mixed-mode-state.js';
 import {
   S3LocalStateProvider,
   type S3LocalStateProviderOptions,
@@ -283,11 +280,14 @@ export function withDeployedStackName(
   // `--aws-emulator` the emulator copy is detected whichever flag was passed
   // (go-to-k/cdkd#8374), so the source it was READ from decides, not the flag.
   const fromCfnStack = options.fromCfnStack;
-  const readFromCdkd = emulatorCopyReadFromCdkdState(stackName);
-  // An explicit `--from-cfn-stack <name>` names a CloudFormation stack: never detected.
+  const source = emulatorCopySource(stackName);
+  // An explicit `--from-cfn-stack <name>` names a CloudFormation stack: never
+  // detected. No emulator copy found (or none asked for): the flag decides.
   const readFromCfn =
     typeof fromCfnStack === 'string' ||
-    (readFromCdkd !== undefined ? !readFromCdkd : fromCfnStack === true);
+    (source === 'cdkd' || source === 'cloudformation'
+      ? source === 'cloudformation'
+      : fromCfnStack === true);
   if (readFromCfn && stackName.includes('~')) {
     return { ...pseudo };
   }

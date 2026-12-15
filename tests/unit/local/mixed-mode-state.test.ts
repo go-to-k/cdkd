@@ -25,6 +25,25 @@ vi.mock('../../../src/cli/commands/local-state-loader.js', () => ({
   buildCrossStackResolver: resolverBuild,
 }));
 
+// cdkd's own emulator CloudFormation probe (a nested stack after a miss).
+const emuCfn = vi.hoisted(() => ({ holds: false as boolean | 'denied', asked: [] as { stack: string; endpoint: unknown }[] }));
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-cloudformation')>();
+  class CloudFormationClient {
+    readonly config: Record<string, unknown>;
+    constructor(config: Record<string, unknown>) {
+      this.config = config;
+    }
+    async send(cmd: { input: { StackName?: string } }): Promise<unknown> {
+      emuCfn.asked.push({ stack: String(cmd.input.StackName), endpoint: this.config['endpoint'] });
+      if (emuCfn.holds === true) return { Stacks: [{ StackName: cmd.input.StackName }] };
+      if (emuCfn.holds === 'denied') throw new Error('AccessDenied');
+      throw new Error(`Stack with id ${cmd.input.StackName} does not exist`);
+    }
+    destroy(): void {}
+  }
+  return { ...actual, CloudFormationClient };
+});
 const ssm = vi.hoisted(() => ({ configs: [] as Record<string, any>[] }));
 vi.mock('@aws-sdk/client-ssm', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-ssm')>();
@@ -142,6 +161,8 @@ const EMULATOR_CFN_LABEL = '--from-cfn-stack (AWS Emulator)';
 beforeEach(() => {
   calls.length = 0;
   ssm.configs.length = 0;
+  emuCfn.holds = false;
+  emuCfn.asked = [];
   resetEmulatorCopySources();
   loader.inFlight = 0;
   loader.maxInFlight = 0;
@@ -507,9 +528,12 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     // --from-state, emulator copy in CloudFormation: the generated name is unknown.
     loaderAnswers({ emulator: 'miss', real: 'hit' });
     cfn.emulator = cfnRecord('EmuCfn');
+    emuCfn.holds = true;
     const a = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
     await a.load(nested, 'us-east-1');
     expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBeUndefined();
+    // The probe asked the emulator for the top-level stack.
+    expect(emuCfn.asked).toEqual([{ stack: 'App', endpoint: EMULATOR_URL }]);
     // --from-cfn-stack (bare), emulator copy in cdkd's state: cdkd's record name.
     loaderAnswers({ emulator: 'hit', real: 'hit' });
     cfn.emulator = undefined;
@@ -519,6 +543,56 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     expect(withDeployedStackName({}, { fromCfnStack: true }, nested).stackName).toBe(nested);
     // An explicit name reads CloudFormation only: unresolved whatever was read before.
     expect(withDeployedStackName({}, { fromCfnStack: 'Other' }, nested).stackName).toBeUndefined();
+  });
+
+  it("no emulator copy anywhere keeps the flag's nested naming (cdkd's record name under --from-state)", async () => {
+    SECRET_REAL();
+    const nested = 'App~Ecs';
+    loaderAnswers({ emulator: 'miss', real: 'hit' });
+    emuCfn.holds = false;
+    const p = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
+    await p.load(nested, 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
+    // An undecidable probe (not "does not exist") also leaves the flag to decide.
+    emuCfn.holds = 'denied';
+    const q = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
+    await q.load(nested, 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
+  });
+
+  it('a top-level miss asks no CloudFormation probe (only a nested name depends on the source)', async () => {
+    SECRET_REAL();
+    loaderAnswers({ emulator: 'miss', real: 'hit' });
+    const p = createLocalStateProvider(OPTIONS as never, 'TopOnly', 'us-east-1')!;
+    await p.load('TopOnly', 'us-east-1');
+    expect(emuCfn.asked).toEqual([]);
+  });
+
+  it('a merged record names the logical IDs read from the real copy (realSideLogicalIds), excepted services only', async () => {
+    // What a mixed-mode role lookup trusts (go-to-k/cdkd#8381): a role read
+    // from state counts as real only when its logical ID is listed here.
+    loader.load.mockImplementation(async (_s: string, _r: unknown, opts: Record<string, unknown>) => {
+      const side = sideNow();
+      calls.push({ side, opts });
+      const r = record(side === 'emulator' ? 'Emu' : 'Real');
+      r.state.resources = {
+        ...r.state.resources,
+        Role: { physicalId: `${side}-role`, resourceType: 'AWS::IAM::Role', properties: {} },
+      } as typeof r.state.resources;
+      return r;
+    });
+    mixed({ Parameters: { AWS_ENDPOINT_URL_IAM: 'real-aws', AWS_ENDPOINT_URL_LAMBDA: 'real-aws' } }, ['IAM', 'LAMBDA']);
+    const excepting = createLocalStateProvider(OPTIONS as never, 'S16', 'us-east-1')!;
+    const rec = await excepting.load('S16', 'us-east-1');
+    expect([...(rec?.realSideLogicalIds ?? [])].sort()).toEqual(['Fn', 'Role']);
+    expect(rec?.resources['Role']?.physicalId).toBe('real-role');
+    expect(rec?.resources['Table']?.physicalId).toBe('Emu-Table');
+    // A workload excepting nothing: every row is the emulator's, none listed.
+    mixed({ FnA: { AWS_ENDPOINT_URL_IAM: 'real-aws' } }, ['IAM']);
+    const none = createLocalStateProvider(OPTIONS as never, 'S17', 'us-east-1', { workload: UNNAMED_WORKLOAD })!;
+    const emuOnly = await none.load('S17', 'us-east-1');
+    expect(emuOnly?.realSideLogicalIds ?? []).toEqual([]);
+    expect(emuOnly?.resources['Role']?.physicalId).toBe('emulator-role');
   });
 
   it('--aws-emulator alone: the one emulator copy, detected the same way', async () => {

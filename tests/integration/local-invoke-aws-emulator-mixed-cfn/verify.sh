@@ -64,7 +64,10 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 REGION="us-east-1"
 export AWS_REGION="${REGION}"
-STACK="CdkdLocalEmuMixedCfnFixture"
+# A name per run: this run creates, and so deletes, only stacks under it.
+CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(4).toString('hex')")"
+export CDKD_TEST_RUN_ID
+STACK="CdkdLocalEmuMixedCfnFixture-${CDKD_TEST_RUN_ID}"
 EMU_IMAGE="${CDKD_AWS_EMULATOR_IMAGE:-aws-emulator}"
 # Not the emulator's default 9297, so a developer's own emulator keeps running.
 PORT="${CDKD_AWS_EMULATOR_PORT:-9374}"

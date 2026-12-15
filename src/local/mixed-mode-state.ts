@@ -28,7 +28,7 @@
 
 import type { LocalStateProvider, LocalStateRecord, StateProviderSide } from 'cdk-local';
 import { AwsClients, runWithStackAwsClients } from '../utils/aws-clients.js';
-import { runWithRealAws } from '../utils/aws-client-defaults.js';
+import { awsClientDefaults, runWithRealAws } from '../utils/aws-client-defaults.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { describeLocalAwsFailureForWarn } from '../utils/local-aws-failure.js';
 import { getLogger } from '../utils/logger.js';
@@ -73,28 +73,63 @@ function serialQueue(): <T>(job: () => Promise<T>) => Promise<T> {
  */
 const serial = serialQueue();
 
-/**
- * Per stack name, whether the latest emulator-side read found the stack in
- * cdkd's state. cdk-local refuses a stack whose emulator copy two sources
- * hold, so a hit here means the emulator copy IS cdkd's, and a miss that it is
- * not (another source, or none). Read by `withDeployedStackName`: a nested
- * stack's `AWS::StackName` follows the source the copy was read from, not the
- * flag (go-to-k/cdkd#8374).
- */
-const emulatorCopyFromCdkd = new Map<string, boolean>();
+/** Where the emulator copy of a stack was found, as far as cdkd can tell. */
+export type EmulatorCopySource = 'cdkd' | 'cloudformation' | 'absent';
 
 /**
- * `true` / `false` when an emulator-side read of `stackName` found / did not
- * find cdkd's copy; `undefined` when none ran (outside AWS Emulator, or an
- * explicit `--from-cfn-stack <name>`, which asks CloudFormation only).
+ * Per stack name, where the latest emulator-side read found the emulator copy.
+ * cdk-local refuses a stack whose emulator copy two sources hold, so a hit in
+ * cdkd's state means the copy IS cdkd's. A miss is told apart: the emulator's
+ * CloudFormation holds the stack (cdk-local read it there), or no copy exists
+ * at all. Read by `withDeployedStackName`: a nested stack's `AWS::StackName`
+ * follows the source the copy was read from, not the flag, and an absent copy
+ * keeps the flag's naming (go-to-k/cdkd#8374).
  */
-export function emulatorCopyReadFromCdkdState(stackName: string): boolean | undefined {
-  return emulatorCopyFromCdkd.get(stackName);
+const emulatorCopySources = new Map<string, EmulatorCopySource>();
+
+/**
+ * The source of `stackName`'s emulator copy, or `undefined` when no
+ * emulator-side read ran (outside AWS Emulator, an explicit
+ * `--from-cfn-stack <name>`, which asks CloudFormation only) or the
+ * CloudFormation probe could not decide.
+ */
+export function emulatorCopySource(stackName: string): EmulatorCopySource | undefined {
+  return emulatorCopySources.get(stackName);
 }
 
-/** Test hook: forget every {@link emulatorCopyReadFromCdkdState} answer. */
+/**
+ * After a miss in cdkd's state, whether the emulator's CloudFormation holds
+ * the stack. Asked only for a nested stack (`<root>~<id>`, read through its
+ * top-level stack as cdk-local does): the one case whose `AWS::StackName`
+ * depends on the source. Goes to the emulator only (the process default
+ * there); `undefined` when the probe fails for any reason but "does not
+ * exist".
+ */
+async function emulatorCfnHolds(
+  stackName: string,
+  region: string | undefined
+): Promise<EmulatorCopySource | undefined> {
+  const root = stackName.split('~')[0]!;
+  const { CloudFormationClient, DescribeStacksCommand } =
+    await import('@aws-sdk/client-cloudformation');
+  const client = new CloudFormationClient({
+    ...awsClientDefaults(),
+    ...(region !== undefined && { region }),
+  });
+  try {
+    await client.send(new DescribeStacksCommand({ StackName: root }));
+    return 'cloudformation';
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    return /does not exist/.test(message) ? 'absent' : undefined;
+  } finally {
+    client.destroy();
+  }
+}
+
+/** Test hook: forget every {@link emulatorCopySource} answer. */
 export function resetEmulatorCopySources(): void {
-  emulatorCopyFromCdkd.clear();
+  emulatorCopySources.clear();
 }
 
 /**
@@ -150,7 +185,17 @@ export function createSideFromStateProvider(
         }
         const warnings = pending;
         pending = [];
-        if (!real) emulatorCopyFromCdkd.set(stackName, record !== undefined);
+        if (!real) {
+          let source: EmulatorCopySource | undefined = record !== undefined ? 'cdkd' : 'absent';
+          if (record === undefined && stackName.includes('~')) {
+            source = await emulatorCfnHolds(
+              stackName,
+              canonicalizeRegion(synthRegion ?? opts.region) || undefined
+            );
+          }
+          if (source === undefined) emulatorCopySources.delete(stackName);
+          else emulatorCopySources.set(stackName, source);
+        }
         if (failure !== undefined) {
           for (const w of warnings) getLogger().debug(w);
           lastLoadError = stateMissReason(failure, label);
