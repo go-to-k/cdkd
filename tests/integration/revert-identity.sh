@@ -220,6 +220,8 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws lambda get-event-source-mapping --region "${region}" --uuid "${pid}" --query 'UUID')" || rc=$? ;;
     AWS::EC2::SecurityGroup)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-security-groups --region "${region}" --group-ids "${pid}" --query 'SecurityGroups[0].GroupId')" || rc=$? ;;
+    AWS::EC2::NatGateway)
+      cls=gen-id; val="$(_revert_identity_aws ec2 describe-nat-gateways --region "${region}" --nat-gateway-ids "${pid}" --query 'NatGateways[0].NatGatewayId')" || rc=$? ;;
     AWS::EC2::Subnet)
       cls=gen-id; val="$(_revert_identity_aws ec2 describe-subnets --region "${region}" --subnet-ids "${pid}" --query 'Subnets[0].SubnetId')" || rc=$? ;;
     AWS::EC2::Instance)

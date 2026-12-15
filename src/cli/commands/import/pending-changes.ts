@@ -52,6 +52,7 @@
 import { computeDriftChanges } from '../drift/compare-changes.js';
 import { revertPathSegments } from '../drift/redaction.js';
 import { writeOnlyDriftPaths } from '../drift/baseline-keys.js';
+import { natSecondaryReadback } from '../drift/nat-secondary-readback.js';
 import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { getReadOnlyPropertyPaths } from '../../../provisioning/read-only-properties.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
@@ -95,7 +96,7 @@ export async function reconcileImportedProperties(args: {
   observed: Record<string, unknown>;
   readContext?: ReadCurrentStateContext;
 }): Promise<PendingChangeOutcome> {
-  const { logicalId, resource, provider, observed } = args;
+  const { logicalId, resource, provider } = args;
   const declared = resource.properties ?? {};
   const resourceType = resource.resourceType;
   // The TEMPLATE bag against the live one, as `cdkd drift` compares a record
@@ -108,7 +109,7 @@ export async function reconcileImportedProperties(args: {
     logicalId,
     provider,
     comparisonBaseline: declared,
-    aws: observed,
+    aws: args.observed,
     // No principal lookup: a unique id AWS reports where the template names an
     // ARN means the principal was re-created, which the template's ARN fixes.
     resolvePrincipalUniqueId: async () => undefined,
@@ -118,6 +119,8 @@ export async function reconcileImportedProperties(args: {
       writeOnlyPathsLookup: writeOnlyDriftPaths(resourceType),
     }),
   });
+  // Record the same count drift compares even when only the list was read.
+  const observed = natSecondaryReadback(resourceType, args.observed, declared);
   const differing = new Set<string>();
   let tagsCompared = false;
   for (const change of changes) {

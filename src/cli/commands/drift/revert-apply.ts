@@ -44,6 +44,7 @@ import {
   declaredSetProperties,
   declaredTrueProperties,
 } from './baseline-keys.js';
+import { natSecondaryReadback } from './nat-secondary-readback.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { keepBaselineAtUncertifiedPaths } from './revert-live-values.js';
@@ -135,9 +136,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       secrets,
     ]);
     // go-to-k/cdkd#8016: the previous side converted as the desired side is.
-    const previousSent = await convertReplayedScalars(outcome.resourceType, revertPrevious, [
-      secrets,
-    ]);
+    const previousSent = await convertReplayedScalars(
+      outcome.resourceType,
+      natSecondaryReadback(outcome.resourceType, revertPrevious, stateResource.properties),
+      [secrets]
+    );
     // A write-only graft can replace a whole list outside the planned paths,
     // and an unsettled key can have a newer previous value than detection saw.
     const refusal = siblingRevertRefusal(outcome, args.stackTypes ?? stackResourceTypes(report), {
