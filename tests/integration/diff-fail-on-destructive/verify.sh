@@ -262,6 +262,20 @@ for ((attempt=0; ; attempt++)); do
   sleep 2
 done
 
+CDKD_TEST_UPDATE=queues-move run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change "destructive=${STACK}/MovedQueue" --force-stateful-recreation
+expect_rc 1 "allowing a move destination still warns about deleting the source"
+expect_log "requires approval (--require-approval=destructive)"
+expect_log "moved to ${STACK}.MovedQueue"
+expect_log "1 to create, 0 to update, 1 to delete"
+
+CDKD_TEST_UPDATE=queues-mixed run_cdkd deploy "${STACK}" --require-approval=destructive \
+  --allow-change "destructive=${UPDATE_RULE}" --force-stateful-recreation
+expect_rc 1 "a non-destructive update remains in the summary alongside a replacement"
+expect_log "requires approval (--require-approval=destructive)"
+expect_log "0 to create, 2 to update, 0 to delete"
+expect_no_log "allowed by --allow-change"
+
 CDKD_TEST_UPDATE=queues-mixed run_cdkd deploy "${STACK}" --require-approval=any-change \
   --allow-change "${UPDATE_RULE}" --force-stateful-recreation
 expect_rc 1 "unapproved replacement alongside a permitted update"
