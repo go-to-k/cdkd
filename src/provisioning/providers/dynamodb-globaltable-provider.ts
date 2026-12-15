@@ -36,7 +36,7 @@ import {
 import { create, refuseCreateAfterReads } from './dynamodb-globaltable/create.js';
 import { createPreflight } from './dynamodb-globaltable/create-preflight.js';
 import {
-  rollBackCreatedVectorTable,
+  rollBackCreatedTable,
   reportThroughputDiagnostics,
   warmThroughputForSend,
   tableWarmThroughputForSend,
@@ -434,8 +434,8 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  rollBackCreatedVectorTable(...args: Parameters<typeof rollBackCreatedVectorTable>) {
-    return rollBackCreatedVectorTable.call(this, ...args);
+  rollBackCreatedTable(...args: Parameters<typeof rollBackCreatedTable>) {
+    return rollBackCreatedTable.call(this, ...args);
   }
 
   reportThroughputDiagnostics(...args: Parameters<typeof reportThroughputDiagnostics>) {

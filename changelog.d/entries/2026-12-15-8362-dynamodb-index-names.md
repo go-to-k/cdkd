@@ -1,0 +1,1 @@
+- **DynamoDB checks index names before replacing an index ([#8362](https://github.com/go-to-k/cdkd/issues/8362)).** A failed rename could take a working index offline while rollback rebuilt it. The SDK providers for `AWS::DynamoDB::Table` and `AWS::DynamoDB::GlobalTable` now reject invalid replacement names before deleting a vector index or global secondary index.

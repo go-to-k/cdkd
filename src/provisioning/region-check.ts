@@ -392,6 +392,10 @@ export interface DeleteContext extends SecretMaskingContext {
    */
   failedCreateOrphan?: boolean | undefined;
 
+  /** DynamoDB TableId returned by the failed CREATE, including on replay. Used
+   * only to recheck a delayed delete when there is no state record. */
+  failedCreateTableId?: string | undefined;
+
   /**
    * With {@link failedCreateOrphan}: re-resolve the attempted bag's
    * `{{resolve:...}}` references, which the journal stores redacted, for a

@@ -225,8 +225,8 @@ describe('DynamoDB table attempted items (go-to-k/cdkd#5498)', () => {
   };
 
   it('deletes a live attempted index the template dropped — live ∩ attempted ∖ template', async () => {
-    serve(['g1', 'gnew', 'gext']);
-    await converge(props('g1'), props('g1'), attempted('gnew'));
+    serve(['gsi1', 'gnew', 'gext']);
+    await converge(props('gsi1'), props('gsi1'), attempted('gnew'));
     expect(indexOps()).toEqual([{ Delete: { IndexName: 'gnew' } }]);
   });
 

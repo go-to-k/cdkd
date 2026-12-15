@@ -55,6 +55,8 @@ CI_CONFIGS="$CI_CONFIGS esm-residue/E"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere"
 CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
+CI_CONFIGS="$CI_CONFIGS table-tags/T"
+BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
@@ -104,6 +106,7 @@ module_for() {
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
+    table-tags) echo CdkdTableTags.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
     sibling-recapture) echo CdkdSiblingRecapture.tla ;;

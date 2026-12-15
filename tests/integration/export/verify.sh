@@ -74,18 +74,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # is CDK + CloudFormation behaviour (a `cdk destroy` fails the same way), not
 # cdkd's: empty the fixture bucket before every stack teardown.
 empty_fixture_bucket() {
-  local names name
-  names="$(aws s3api list-buckets --prefix cdkd-export-test- --region "${REGION}" --query 'Buckets[].Name' --output text)" || return 1
-  for name in ${names}; do
-    case "${name}" in
-      None) ;;
-      cdkd-export-test-?*) aws s3 rm "s3://${name}" --recursive --region "${REGION}" >/dev/null || return 1 ;;
-      *)
-        echo "[verify] teardown sweep refused: unexpected bucket name '${name}'" >&2
-        return 1
-        ;;
-    esac
-  done
+  local name="cdkd-export-test-${CDKD_TEST_EXPORT_BUCKET_ID}" owned
+  owned="$(aws s3api list-buckets --prefix "${name}" --region "${REGION}" --query "Buckets[?Name=='${name}'].Name" --output text)" || return 1
+  [ -n "${owned}" ] || return 0
+  [ "${owned}" = "${name}" ] || return 1
+  aws s3 rm "s3://${name}" --recursive --region "${REGION}" >/dev/null
 }
 
 # The BucketDeployment handler's own log group (`SiteHandlerLogs`, DESTROY)
@@ -290,6 +283,15 @@ VARIANT="${VARIANT:-default}"
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
+# Keep the physical name across all syntheses in this run. A name deleted
+# by a previous run can still return OperationAborted on CreateBucket.
+CDKD_TEST_EXPORT_BUCKET_ID="$(node -p 'require("node:crypto").randomBytes(12).toString("hex")')"
+[[ "${CDKD_TEST_EXPORT_BUCKET_ID}" =~ ^[0-9a-f]{24}$ ]] || {
+    echo "[verify] Failed to generate a 24-character hexadecimal bucket suffix" >&2
+    exit 1
+}
+export CDKD_TEST_EXPORT_BUCKET_ID
+echo "[verify] bucket=cdkd-export-test-${CDKD_TEST_EXPORT_BUCKET_ID}"
 STACK="CdkdExportExample"
 SITE_LOG_PREFIX="/cdkd/${STACK}-SiteHandlerLogs"
 # go-to-k/cdkd#7436: the default variant's second stack, with nothing for

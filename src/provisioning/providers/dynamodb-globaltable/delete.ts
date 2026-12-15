@@ -1,3 +1,5 @@
+import { RecordedIdentityError } from '../../recorded-identity.js';
+import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import {
   DeleteTableCommand,
   DescribeTableCommand,
@@ -302,6 +304,7 @@ export async function deleteGlobalTableResource(
     DELETE_BUDGET_REUSE_WINDOW_MS
   );
 
+  let beforeFlipId: string | undefined;
   if (context?.removeProtection === true) {
     // Idempotent flip-off — AWS accepts the no-op already-disabled case.
     try {
@@ -322,6 +325,7 @@ export async function deleteGlobalTableResource(
         const before = await this.dynamoDBClient.send(
           new DescribeTableCommand({ TableName: physicalId })
         );
+        beforeFlipId = before.Table?.TableId;
         observedProtectionOn = before.Table?.DeletionProtectionEnabled === true;
       } catch (observeError) {
         this.logger.debug(
@@ -401,6 +405,7 @@ export async function deleteGlobalTableResource(
   // below needs no second call.
   let preDeleteTable:
     | {
+        readonly TableId?: string | undefined;
         readonly GlobalSecondaryIndexes?:
           | ReadonlyArray<{ readonly IndexStatus?: string | undefined }>
           | undefined;
@@ -427,6 +432,20 @@ export async function deleteGlobalTableResource(
     // running against state whose properties are stale, and an orphaned
     // scalable target is only findable by the index that actually exists.
     preDeleteTable = describe.Table;
+    // The second describe is already required for replica teardown. If the
+    // name changed hands since the flip, neither deletion nor restoration
+    // can target the old table by that name.
+    if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
+      flip.flippedOffByThisRun = false;
+      throw markNonRetryable(
+        new ProvisioningError(
+          'Cannot confirm the GlobalTable after disabling deletion protection. Check which table holds the name and its protection before retrying.',
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      );
+    }
     // go-to-k/cdkd#6367: refuse BEFORE the first write when any copy is
     // protected. Otherwise the replica loop below strips every other region
     // and only then does `DeleteTable` (or a protected replica's drop) refuse.
@@ -751,6 +770,16 @@ export async function deleteGlobalTableResource(
       // the index-busy classifier, so an exhausted budget makes AWS's refusal
       // terminal — which is what surfaces its actionable message instead of
       // the deadline's generic one.
+      protectionFlip: flip,
+      confirmTagRetry: confirmTableForRetry(
+        this.dynamoDBClient,
+        physicalId,
+        logicalId,
+        resourceType,
+        beforeFlipId ?? preDeleteTable?.TableId,
+        'check-region'
+      ),
+      tagWaitRemainingMs: () => budget.remainingMs(),
       shouldKeepRetrying: () => {
         if (!budget.isExhausted()) return true;
         loopLogger.warn(
@@ -851,6 +880,16 @@ export async function deleteGlobalTableResource(
       // `dynamodb-remove-protection-compensate.test.ts`.
       this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       return;
+    }
+    if (error instanceof RecordedIdentityError) {
+      // Compensation writes by name and could protect a different holder.
+      if (flip.flippedOffByThisRun) {
+        flip.flippedOffByThisRun = false;
+        this.logger.warn(
+          'Could not confirm the GlobalTable after the tag wait. Check deletion protection on the table you keep.'
+        );
+      }
+      throw error;
     }
     // Deliberately NOT released on a throw: the outer retry loop may re-enter
     // `delete()` inside the SAME deadline (it classes throttles as

@@ -64,8 +64,12 @@ import {
   verbosePointerSentence,
   verbosePointerTail,
 } from '../utils/aws-failure-text.js';
+import { sendAfterTableTags } from './dynamodb-tag-conflict.js';
 import { startInterruptWatch } from './interrupt-watch.js';
-import { isThrottlingError } from '../deployment/retryable-errors.js';
+import { RecordedIdentityError } from './recorded-identity.js';
+import type { ProtectionFlipRecord } from './providers/dynamodb-delete-budget.js';
+import { enclosingDeadlineRemainingMs } from '../deployment/resource-deadline.js';
+import { markNonRetryable, isThrottlingError } from '../deployment/retryable-errors.js';
 import type { Logger } from '../types/config.js';
 import { safeMsg } from '../utils/display-safe.js';
 
@@ -741,8 +745,8 @@ export function indexBusyRetryWarning(opts: {
 }
 
 /**
- * Issue the caller's `DeleteTable`, retrying ONLY the transient index-busy
- * refusal and re-arming on the CONDITION between attempts.
+ * Issue the caller's `DeleteTable`, waiting out both tag and index contention.
+ * Only an index refusal re-arms the index poll.
  *
  * Retried here rather than by widening the shared
  * `RETRYABLE_ERROR_MESSAGE_PATTERNS`: the same `ResourceInUseException` text
@@ -750,7 +754,7 @@ export function indexBusyRetryWarning(opts: {
  * `DeleteTable` is the one call site that can legitimately wait it out. Same
  * scoping rationale as `isNameCooldownError` / `isRecreateRetryableError`.
  *
- * `reArm` runs BEFORE every retry and never before the first attempt. It is the
+ * `reArm` runs BEFORE every index retry and never before the first attempt. It is the
  * caller's because the poll needs the caller's client, but every caller is
  * expected to bound it with {@link DELETE_INDEX_BUSY_REARM_MAX_ATTEMPTS}: an
  * index backfill outlasts any fixed backoff grid, while a settle poll returns
@@ -804,6 +808,10 @@ export async function deleteTableWithIndexBusyRetry(opts: {
    * running behind the failed run.
    */
   shouldKeepRetrying?: () => boolean;
+  /** Also bounds the tag wait without issuing index-specific warnings. */
+  tagWaitRemainingMs?: () => number;
+  confirmTagRetry?: () => Promise<void>;
+  protectionFlip?: ProtectionFlipRecord;
   /** Passed to {@link indexBusyRetryWarning}; {@link GSI_INDEX_NOUN} by default. */
   indexNoun?: string;
   /**
@@ -814,6 +822,10 @@ export async function deleteTableWithIndexBusyRetry(opts: {
   retryWarning?: () => string;
 }): Promise<void> {
   let deleteAttempts = 0;
+  // An index refusal can follow a tag refusal. Keep the identity check armed
+  // across the outer loop, including a final exit that could restore protection.
+  let tagRefusal: Error | undefined;
+  let indexRefusal: Error | undefined;
   // Interruptible (issue #1952). This loop can keep re-issuing `DeleteTable`
   // for the better part of twenty minutes at the `Table` budget, and
   // `destroy-runner.ts`'s `withResourceTimeout` does NOT cancel — it abandons
@@ -843,8 +855,24 @@ export async function deleteTableWithIndexBusyRetry(opts: {
             );
           }
           await opts.reArm();
+          if (tagRefusal) {
+            await opts.confirmTagRetry?.();
+            if (watch.isInterrupted()) throw watch.onInterrupted();
+            if (
+              Math.min(opts.tagWaitRemainingMs?.() ?? Infinity, enclosingDeadlineRemainingMs()) <= 0
+            )
+              throw markNonRetryable(indexRefusal ?? tagRefusal);
+          }
         }
-        await opts.deleteTable();
+        await sendAfterTableTags(
+          opts.deleteTable,
+          (message) => opts.logger.warn(message),
+          opts.tagWaitRemainingMs,
+          opts.confirmTagRetry,
+          (error) => {
+            tagRefusal = error;
+          }
+        );
       },
       opts.logicalId,
       {
@@ -858,8 +886,11 @@ export async function deleteTableWithIndexBusyRetry(opts: {
         // is left, and an index-busy one must stop being retried once there is
         // none. Order matters only for cost — classify first so a terminal error
         // never consults the caller's clock.
-        isRetryable: (message) =>
-          isIndexBusyDeleteError(message) && (opts.shouldKeepRetrying?.() ?? true),
+        isRetryable: (message, error) => {
+          if (!isIndexBusyDeleteError(message)) return false;
+          if (error instanceof Error) indexRefusal = error;
+          return opts.shouldKeepRetrying?.() ?? true;
+        },
         logger: opts.logger,
         isInterrupted: watch.isInterrupted,
         onInterrupted: watch.onInterrupted,
@@ -869,6 +900,28 @@ export async function deleteTableWithIndexBusyRetry(opts: {
             : new Promise<void>((resolve) => setTimeout(resolve, ms)),
       }
     );
+  } catch (error) {
+    const flip = opts.protectionFlip;
+    if (
+      tagRefusal &&
+      flip?.flippedOffByThisRun &&
+      !flip.deleteAccepted &&
+      !(error instanceof ResourceNotFoundException) &&
+      !(error instanceof RecordedIdentityError) &&
+      opts.confirmTagRetry
+    ) {
+      // An interrupt or timeout can precede the first recheck. A by-name
+      // recovery write needs the same proof as a retry, even on that exit.
+      try {
+        await opts.confirmTagRetry();
+      } catch {
+        flip.flippedOffByThisRun = false;
+        opts.logger.warn(
+          'Could not confirm the table after waiting for tags. Check deletion protection on the table you keep.'
+        );
+      }
+    }
+    throw error;
   } finally {
     watch.dispose();
   }

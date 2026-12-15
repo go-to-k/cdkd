@@ -1082,7 +1082,9 @@ echo "    OK: the GSI removed in the same deploy as the flip is gone (issue #161
 # and state recorded the declared `' 14 '` -- permanent drift. Each must now
 # FAIL before any AWS call. Both keep CDKD_TEST_UPDATE=true, so the only
 # template difference from Phase 1.5 is the one under test.
-refusal_deploy() { # usage: refusal_deploy <arm>; prints the ANSI-stripped output
+# The scalar preflight rejects padded integers before the provider runs.
+INTEGER_REFUSAL='expected type: Integer, found: String (CloudFormation refuses it too)'
+refusal_deploy() { # usage: refusal_deploy <arm>
   local out rc=0
   out=$(CDKD_TEST_UPDATE=true CDKD_TEST_PITR_REFUSE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" \
@@ -1096,7 +1098,7 @@ refusal_deploy() { # usage: refusal_deploy <arm>; prints the ANSI-stripped outpu
   fi
   # here-string, not `printf | grep -q`: under pipefail an early-exiting grep
   # SIGPIPEs printf and a MATCH would read as a failure.
-  if ! grep -qF 'PointInTimeRecoverySpecification.RecoveryPeriodInDays must be an integer between 1 and 35' <<<"${out}"; then
+  if ! grep -qF "#/PointInTimeRecoverySpecification.RecoveryPeriodInDays: ${INTEGER_REFUSAL}" <<<"${out}"; then
     printf '%s\n' "${out}" >&2
     echo "FAIL (issue #3255, $1 arm): the deploy failed (rc=${rc}), but not with the RecoveryPeriodInDays refusal" >&2
     exit 1
@@ -1149,16 +1151,15 @@ ceiling_refusal_deploy() { # usage: ceiling_refusal_deploy <arm> <expected needl
   fi
   echo "    OK ($1 arm): the deploy was refused (rc=${rc}) naming $2"
 }
-CEILING_REFUSAL='must be an Integer CloudFormation accepts'
 recorded_ceiling_table() { # prints the GSI-ceiling table's recorded properties
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c --arg t "${GSI_CEILING_TABLE}" \
     '[.resources[] | select(.resourceType == "AWS::DynamoDB::Table" and .properties.TableName == $t) | .properties] | first'
 }
 
 echo "==> Phase 1.8a: re-spell the live table-level write ceiling as ' 25 ' (update arm)"
-# The leading ": " anchors the needle to the TABLE-level path: without it a
+# The leading "#/" anchors the needle to the TABLE-level path: without it a
 # per-index refusal ("GlobalSecondaryIndexes[0].OnDemandThroughput...") matches too.
-ceiling_refusal_deploy update ": OnDemandThroughput.MaxWriteRequestUnits ${CEILING_REFUSAL}"
+ceiling_refusal_deploy update "#/OnDemandThroughput.MaxWriteRequestUnits: ${INTEGER_REFUSAL}"
 TABLE_CEILING_NOW=$(aws dynamodb describe-table --table-name "${GSI_CEILING_TABLE}" --region "${REGION}" \
   --query 'Table.OnDemandThroughput' --output json)
 if [ "$(echo "${TABLE_CEILING_NOW}" | jq -r 'if type == "object" and has("MaxWriteRequestUnits") then "present" else "absent" end')" != "absent" ]; then
@@ -1174,7 +1175,7 @@ fi
 echo "    OK: neither AWS nor state carries the refused table-level write ceiling"
 
 echo "==> Phase 1.8b: re-spell the live per-index write ceiling as ' 15 ' (gsi-update arm)"
-ceiling_refusal_deploy gsi-update "GlobalSecondaryIndexes[0].OnDemandThroughput.MaxWriteRequestUnits ${CEILING_REFUSAL}"
+ceiling_refusal_deploy gsi-update "#/GlobalSecondaryIndexes[0].OnDemandThroughput.MaxWriteRequestUnits: ${INTEGER_REFUSAL}"
 RECORDED=$(recorded_ceiling_table)
 RECORDED_GSI_WRITE=$(echo "${RECORDED}" | jq -c '.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxWriteRequestUnits')
 if [ "${RECORDED_GSI_WRITE}" != "${GSI_CEILING_WRITE}" ]; then
@@ -1190,7 +1191,7 @@ fi
 echo "    OK: state and AWS still hold the per-index write ceiling ${GSI_CEILING_WRITE}"
 
 echo "==> Phase 1.8c: a NEW table whose index declares ' 25 ' (create arm)"
-ceiling_refusal_deploy create "GlobalSecondaryIndexes[0].OnDemandThroughput.MaxWriteRequestUnits ${CEILING_REFUSAL}"
+ceiling_refusal_deploy create "#/GlobalSecondaryIndexes[0].OnDemandThroughput.MaxWriteRequestUnits: ${INTEGER_REFUSAL}"
 assert_gone "issue #3286: ${CEILING_REFUSED_TABLE} exists -- the create was not refused before CreateTable" \
   aws dynamodb describe-table --table-name "${CEILING_REFUSED_TABLE}" --region "${REGION}"
 echo "    OK: ${CEILING_REFUSED_TABLE} was never created"

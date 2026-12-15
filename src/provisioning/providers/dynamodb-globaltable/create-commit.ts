@@ -1,6 +1,5 @@
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import {
-  DeleteTableCommand,
   DescribeTableCommand,
   UpdateTableCommand,
   UpdateTimeToLiveCommand,
@@ -375,14 +374,14 @@ export async function createPhaseCommit(
           maskSecrets
         );
       }
-      // go-to-k/cdkd#2762: a vector index may still be building when the
-      // failure arrives (the wait for it can be what failed), and AWS refuses
-      // `DeleteTable` during a build.
-      if (createVectorIndexes !== undefined) {
-        await this.rollBackCreatedVectorTable(logicalId, tableName, maskSecrets);
-      } else {
-        await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: tableName }));
-      }
+      // A tag write can still be pending even without a vector index.
+      await this.rollBackCreatedTable(
+        logicalId,
+        tableName,
+        maskSecrets,
+        createdTableId,
+        createVectorIndexes !== undefined
+      );
       retractCreatedResource(logicalId, resourceType, tableName);
     } catch (cleanupErr) {
       tableLeftBehind = true;

@@ -1,3 +1,5 @@
+import { guardIndexReplacements } from '../../../src/provisioning/dynamodb-index-names.js';
+import { coerceSchemaScalars } from '../../../src/provisioning/schema-scalar-coerce.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   CreateTableCommand,
@@ -526,5 +528,105 @@ describe('GlobalTable SSEType dropped beside a kept key (go-to-k/cdkd#7744)', ()
         .map((c) => c.input.SSESpecification)
         .filter((s) => s !== undefined)
     ).toEqual([expect.objectContaining({ Enabled: false })]);
+  });
+});
+
+// #8362: the scalar reader turns a numeric template name into text. Checking
+// only typeof lets Delete succeed before AWS rejects the replacement.
+describe.each([TB, GT])('%s validates an index rename before any write', (type) => {
+  const provider = () => type === GT ? new DynamoDBGlobalTableProvider() : new DynamoDBTableProvider();
+  for (const key of ['VectorIndexes', 'GlobalSecondaryIndexes']) {
+    const bag = (IndexName: string) => {
+      const index = key === 'VectorIndexes'
+        ? { IndexName, VectorAttribute: { AttributeName: 'embedding' }, Dimensions: 4, DistanceFunction: 'EUCLIDEAN', Projection: { ProjectionType: 'ALL' } }
+        : { IndexName, KeySchema: [{ AttributeName: 'gpk', KeyType: 'HASH' }], Projection: { ProjectionType: 'ALL' } };
+      const p = gtProps({ [key]: [index] });
+      if (key === 'VectorIndexes') delete p['GlobalSecondaryIndexes'];
+      if (type === TB) delete p['Replicas'];
+      return p;
+    };
+    const tagged = (name: string) => {
+      const Tags = [{ Key: 'stage', Value: 'updated' }];
+      return { ...bag(name), ...(type === TB ? { Tags } : { Replicas: [{ Region: 'us-east-1', Tags }] }) };
+    };
+    it('sends the tag edit with a valid ' + key + ' name', async () => {
+      await provider().update('T', 'gt', type, tagged('live'), bag('live'));
+      expect(sent(TagResourceCommand)).toHaveLength(1);
+    });
+    it('validates a coerced ' + key + ' name and allows legal renames', async () => {
+      const previous = bag('live');
+      const check = (desired: Record<string, unknown>) =>
+        guardIndexReplacements(desired, previous, undefined, type, 'T', 'gt', warnSpy);
+      for (const n of [7, 123]) {
+        const converted = await coerceSchemaScalars(type, { [key]: [{ IndexName: n }] });
+        expect(converted.properties[key]).toEqual([{ IndexName: String(n) }]);
+        if (n === 7) expect(() => check(converted.properties)).toThrow(/IndexName/);
+        else expect(check(converted.properties)).toBe(converted.properties);
+      }
+      for (const list of [[], [{ IndexName: 'aB_0.-' }], [{ IndexName: 'a'.repeat(255) }],
+        [{ IndexName: 'live' }, { IndexName: '7' }]]) {
+        const desired = { [key]: list };
+        expect(check(desired)).toBe(desired);
+      }
+      expect(() => check({ [key]: [{ IndexName: 'valid' }, {}] })).toThrow(/IndexName/);
+    });
+
+    it.each(['7', 'ab', 'secret/value', 'a'.repeat(256), 'abc\n'])('refuses an invalid ' + key + ' replacement (%#)', async (bad) => {
+      const pending = provider().update('T', 'gt', type, tagged(bad), bag('live'));
+      await expect(pending).rejects.toThrow(key + ' entry must carry a string IndexName');
+      await expect(pending).rejects.not.toThrow('secret/value');
+      expect(sent(UpdateTableCommand)).toEqual([]);
+      expect(sent(TagResourceCommand)).toEqual([]);
+    });
+    it.each([{ replayingState: true }, { desiredFromAwsReadback: true }])('keeps the previous ' + key + ' for an invalid state-borne replacement (%#)', async (context) => {
+      const previous = bag('live');
+      const result = await provider().update('T', 'gt', type, bag('secret/value'), previous, context);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(key + ' entry must carry a string IndexName'));
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('secret/value');
+      expect(sent(UpdateTableCommand)).toEqual([]);
+      expect(result.effectiveProperties?.[key]).toEqual(previous[key]);
+    });
+  }
+  it.each([
+    ['GlobalSecondaryIndexes', 'VectorIndexes'],
+    ['VectorIndexes', 'GlobalSecondaryIndexes'],
+  ])('protects a dropped %s entry from an invalid new %s name', async (removed, added) => {
+    const prior = gtProps();
+    delete prior['GlobalSecondaryIndexes'];
+    if (type === TB) delete prior['Replicas'];
+    const desired = { ...prior, [added]: [{ IndexName: '7' }] };
+    const before = { ...prior, [removed]: [{ IndexName: 'live' }] };
+    await expect(provider().update('T', 'gt', type, desired, before)).rejects.toThrow(
+      added + ' entry must carry a string IndexName'
+    );
+    expect(sent(UpdateTableCommand)).toEqual([]);
+    for (const context of [{ replayingState: true }, { desiredFromAwsReadback: true }]) {
+      const result = await provider().update('T', 'gt', type, desired, before, context);
+      expect(result.effectiveProperties?.[removed]).toEqual(before[removed]);
+      expect(result.effectiveProperties).not.toHaveProperty(added);
+      expect(sent(UpdateTableCommand)).toEqual([]);
+    }
+  });
+
+  it.each(type === GT ? ['7'] : ['7', 'legal'])('checks a GSI rename before deleting for a billing change (%s)', async (name) => {
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof UpdateTableCommand) throw new Error('stop on first write');
+      return { Table: { TableName: 'gt', TableStatus: 'ACTIVE',
+        BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+        GlobalSecondaryIndexes: [{ IndexName: 'live', IndexStatus: 'ACTIVE' }],
+      } };
+    });
+    const prior = gtProps({ GlobalSecondaryIndexes: [{ IndexName: 'live' }] });
+    const next = { ...prior, GlobalSecondaryIndexes: [{ IndexName: name,
+      KeySchema: [{ AttributeName: 'gpk', KeyType: 'HASH' }], Projection: { ProjectionType: 'ALL' },
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 } }], BillingMode: 'PROVISIONED',
+      ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 } };
+    if (name === 'legal') {
+      await expect(provider().update('T', 'gt', type, next, prior)).rejects.toThrow(/stop on first write/);
+      expect(sent(UpdateTableCommand)[0]?.input.GlobalSecondaryIndexUpdates).toEqual([{ Delete: { IndexName: 'live' } }]);
+      return;
+    }
+    await expect(provider().update('T', 'gt', type, next, prior)).rejects.toThrow(/GlobalSecondaryIndexes entry must carry a string IndexName/);
+    expect(sent(UpdateTableCommand)).toEqual([]);
   });
 });

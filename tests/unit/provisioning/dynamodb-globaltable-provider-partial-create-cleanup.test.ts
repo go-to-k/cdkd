@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   CreateTableCommand,
   DeleteTableCommand,
+  DescribeTableCommand,
+  ResourceInUseException,
   ResourceNotFoundException,
   UpdateTableCommand,
+  UpdateTimeToLiveCommand,
 } from '@aws-sdk/client-dynamodb';
 
 const { mockSend, regionalSend, mockAutoScalingSend, warnSpy } = vi.hoisted(() => ({
@@ -64,6 +67,12 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import {
+  CreatedResourceSink,
+  collectCreatedResources,
+} from '../../../src/provisioning/created-resource-sink.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { setPasteableAwsProfile } from '../../../src/utils/pasteable-aws-profile.js';
 
 const RESOURCE_TYPE = 'AWS::DynamoDB::GlobalTable';
@@ -90,6 +99,112 @@ describe('DynamoDBGlobalTableProvider partial-create cleanup (Issue #376-class)'
     BillingMode: 'PAY_PER_REQUEST',
     Replicas: [{ Region: 'us-east-1' }],
   };
+
+  describe.each([
+    { layout: 'without vector indexes', vectorIndexes: undefined },
+    {
+      layout: 'with a vector index',
+      vectorIndexes: [
+        {
+          IndexName: 'embedding-index',
+          VectorAttribute: { AttributeName: 'embedding' },
+          Dimensions: 3,
+          DistanceFunction: 'COSINE',
+          Projection: { ProjectionType: 'KEYS_ONLY' },
+        },
+      ],
+    },
+  ])('cleanup $layout', ({ vectorIndexes }) => {
+    it.each([
+      { scenario: 'retries cleanup for the same table', outcome: 'retry' },
+      { scenario: 'leaves the record when there is no cleanup budget', outcome: 'no budget' },
+      {
+        scenario: 'leaves the record when a replacement table has the same name',
+        outcome: 'replaced',
+      },
+    ])('$scenario after a cleanup DeleteTable tag conflict', async ({ outcome }) => {
+      const logicalId = 'MyTable';
+      let deletes = 0;
+      let describesAfterRefusal = 0;
+      let refusedAt = Infinity;
+      let ttlAttempted = false;
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (command instanceof CreateTableCommand) {
+          return { TableDescription: { TableId: 'tid-original' } };
+        }
+        if (command instanceof DescribeTableCommand) {
+          if (deletes === 1) describesAfterRefusal += 1;
+          return {
+            Table: {
+              TableName: baseProps.TableName,
+              TableArn: 'arn:aws:dynamodb:us-east-1:123:table/my-test-table-xxx',
+              TableStatus: 'ACTIVE',
+              TableId:
+                outcome === 'replaced' && Date.now() > refusedAt ? 'tid-replacement' : 'tid-original',
+              VectorIndexes: vectorIndexes?.map(({ IndexName }) => ({
+                IndexName,
+                IndexStatus: 'ACTIVE',
+              })),
+            },
+          };
+        }
+        if (command instanceof UpdateTimeToLiveCommand) {
+          ttlAttempted = true;
+          throw Object.assign(new Error('TTL setup failed'), { name: 'AccessDeniedException' });
+        }
+        if (command instanceof DeleteTableCommand && ++deletes === 1) {
+          refusedAt = Date.now();
+          throw new ResourceInUseException({
+            message:
+              'Attempt to change a resource which is still in use: Table tags are being updated: example',
+            $metadata: {},
+          });
+        }
+        return {};
+      });
+
+      vi.useFakeTimers();
+      try {
+        const sink = new CreatedResourceSink(logicalId, RESOURCE_TYPE);
+        const creation = collectCreatedResources(sink, () =>
+          withResourceDeadline(async () => {
+            try {
+              await provider.create(logicalId, RESOURCE_TYPE, {
+                ...baseProps,
+                ...(vectorIndexes && { VectorIndexes: vectorIndexes }),
+                TimeToLiveSpecification: { Enabled: true, AttributeName: 'ttl' },
+              });
+            } catch (error) {
+              return error;
+            }
+            throw new Error('create() did not throw');
+          }, {
+            warnAfterMs: 30_000,
+            timeoutMs: outcome === 'no budget' ? 60_000 : 360_000,
+            onTimeout: () => new Error('deadline'),
+          })
+        );
+        await vi.runAllTimersAsync();
+        const error = await creation;
+
+        expect(ttlAttempted).toBe(true);
+        expect(deletes).toBe(outcome === 'retry' ? 2 : 1);
+        if (outcome !== 'no budget') expect(describesAfterRefusal).toBeGreaterThan(0);
+        if (outcome === 'retry') {
+          expect(sink.report).toBeUndefined();
+          expect(createdBeforeFailure(error, logicalId, RESOURCE_TYPE)).toBeUndefined();
+        } else {
+          expect(sink.report).toEqual({
+            physicalId: baseProps.TableName,
+            createdResourceIdentity: 'tid-original',
+          });
+          expect(createdBeforeFailure(error, logicalId, RESOURCE_TYPE)).toBe(baseProps.TableName);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 
   it('issues DeleteTableCommand when waitForTableActive fails after CreateTable succeeded', async () => {
     // CreateTable succeeds → DescribeTable returns a non-ACTIVE / non-CREATING

@@ -31,10 +31,15 @@ import {
   resolveDynamoDbDeleteBudgetClock,
   resolveDynamoDbDeleteBudgetMs,
 } from '../dynamodb-delete-budget.js';
+import { confirmTableForRetry } from '../../dynamodb-retry-identity.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import { isThrottlingError, isTransientServerError } from '../../../deployment/retryable-errors.js';
+import {
+  isThrottlingError,
+  isTransientServerError,
+  markNonRetryable,
+} from '../../../deployment/retryable-errors.js';
 import {
   assertRecordedIdentity,
   recordedIdentityId,
@@ -327,6 +332,8 @@ export async function deleteTableResource(
       context
     );
 
+    let observedId = identityRead?.Table?.TableId ?? context?.failedCreateTableId;
+
     // `--remove-protection`: flip DeletionProtectionEnabled off before
     // delete. UpdateTable is async — wait for ACTIVE before issuing
     // DeleteTable so the delete doesn't race the still-UPDATING table.
@@ -348,6 +355,7 @@ export async function deleteTableResource(
           const before =
             identityRead ??
             (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId })));
+          observedId ??= before.Table?.TableId;
           observedProtectionOn = before.Table?.DeletionProtectionEnabled === true;
         } catch (observeError) {
           // Masked (#5180): the physical id can carry a dynamic-reference
@@ -517,6 +525,36 @@ export async function deleteTableResource(
       // exhausted budget makes AWS's refusal terminal — which is what
       // surfaces its actionable message instead of the deadline's generic
       // one, with nothing still polling behind the failed run.
+      protectionFlip: flip,
+      confirmTagRetry: async () => {
+        if (!identityRead)
+          return confirmTableForRetry(
+            this.dynamoDBClient,
+            physicalId,
+            logicalId,
+            resourceType,
+            observedId,
+            'check-region'
+          )();
+        try {
+          await readRecordedTableIdentity.call(this, logicalId, physicalId, resourceType, context);
+          return;
+        } catch (error) {
+          if (error instanceof RecordedIdentityError || error instanceof ResourceNotFoundException)
+            throw error;
+        }
+        throw markNonRetryable(
+          markNotGone(
+            new RecordedIdentityError(
+              'Cannot confirm the DynamoDB TableId after waiting for tags. The delete was not retried. Check the table before retrying.',
+              resourceType,
+              logicalId,
+              physicalId
+            )
+          )
+        );
+      },
+      tagWaitRemainingMs: () => budget.remainingMs(),
       shouldKeepRetrying: () => {
         if (!budget.isExhausted()) return true;
         loopLogger.warn(
@@ -568,7 +606,7 @@ export async function deleteTableResource(
   } catch (error) {
     // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) {
-      // Raised before any write. A deletion-protection flip an EARLIER
+      // Raised before the first delete or a retry. A flip an EARLIER
       // attempt made (latched on the record) is not put back: the
       // compensation re-enables BY NAME, and the resource under the name is
       // not proven ours -- another one (a mismatch), or unconfirmed (an
@@ -577,7 +615,7 @@ export async function deleteTableResource(
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
-          safeMsg`DynamoDB table ${logicalId}: an earlier attempt of this delete turned its deletion protection off, ` +
+          safeMsg`DynamoDB table ${logicalId}: this delete turned its deletion protection off, ` +
             `and cdkd did not turn it back on because it cannot confirm the DynamoDB table now under the ` +
             `name is the one it recorded; check the deletion protection of the one you keep.`
         );

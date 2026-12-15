@@ -322,13 +322,8 @@ export async function replayFailedOperationsUnbound(
 
         case 'delete-failed-create':
         case 'delete-failed-create-with-final-snapshot': {
-          // Resolve the routing layer ONCE and use it for BOTH the snapshot
-          // gate and the provider lookup (the #1358 alignment): the gate's
-          // cc-api refusal is only meaningful if it judges the route the
-          // delete actually takes. The state record wins over the journaled
-          // op for the same reason it does on the completed-CREATE path.
-          // go-to-k/cdkd#4604: none for a replacement orphan, as on the
-          // Retain arm above.
+          // Use the same route for the snapshot gate and delete (#1358).
+          // A matching record wins. A replacement orphan has none (#4604).
           const failedCreateRecord = failedOpOwnRecord(op, stateResources);
           const deleteProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
           // go-to-k/cdkd#4628: `classifyFailedOp` already skipped a falsy id
@@ -526,6 +521,10 @@ export async function replayFailedOperationsUnbound(
                   // compares it with AWS re-resolves it through this, lazily.
                   ...(op.physicalIdRecoveredFromError === true && {
                     failedCreateOrphan: true,
+                    ...(op.resourceType === 'AWS::DynamoDB::Table' &&
+                      op.createdResourceIdentity && {
+                        failedCreateTableId: op.createdResourceIdentity,
+                      }),
                     resolveAttemptedProperties: () =>
                       resolveReplayProps(
                         op.attemptedProperties,
