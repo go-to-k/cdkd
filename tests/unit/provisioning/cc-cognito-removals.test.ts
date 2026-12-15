@@ -336,7 +336,9 @@ describe('UserPool read failures and repeated changes', () => {
       provisionedBy: 'cc-api' as const,
     };
     const methods = { EnabledMfas: ['SOFTWARE_TOKEN_MFA'] };
+    const kept: string[] = [];
     const restored = keepRecordedCcRemovals({
+      held: kept,
       logicalId: 'Pool',
       resourceType: type,
       restored: { ...record, properties: {}, observedProperties: required },
@@ -349,12 +351,29 @@ describe('UserPool read failures and repeated changes', () => {
     await provider.update('Pool', 'p', type, restored.properties, methods, {
       replayingState: true,
       restoredObservedProperties: restored.observedProperties,
+      replayKeptProperties: new Set(kept),
     });
     expect(patchSent()).toContainEqual({
       op: 'add',
       path: '/WebAuthnUserVerification',
       value: 'required',
     });
+  });
+  it('leaves an external removal alone when reverting a tag on an existing factor', async () => {
+    const methods = { EnabledMfas: ['SOFTWARE_TOKEN_MFA'] };
+    wireCloudControl('p', { UserPoolId: 'p' });
+    await provider.update(
+      'Pool',
+      'p',
+      type,
+      methods,
+      { ...methods, UserPoolTags: { tag: 'v' } },
+      {
+        replayingState: true,
+        restoredObservedProperties: required,
+      }
+    );
+    expect(patchSent().some((op) => op.path === '/WebAuthnUserVerification')).toBe(false);
   });
   it('keeps a stronger live requirement on replay of a factor-only update', async () => {
     wireCloudControl('p', required);

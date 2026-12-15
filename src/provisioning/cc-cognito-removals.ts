@@ -45,10 +45,10 @@ export async function restoreCognitoVerification(
   const restored = context.restoredObservedProperties;
   const value = observedSetting(restored, physicalId);
   const explicit = has(previous, verification);
-  // Replay copies non-removable write-only EnabledMfas onto the restored
+  // Completed-op replay copies non-removable write-only EnabledMfas onto the restored
   // side too. The verification setting can still need restoring in that case.
   const factor = VERIFICATION_COMPANIONS.some(
-    (key) => has(previous, key) && (key === 'EnabledMfas' || !has(desired, key))
+    (key) => has(previous, key) && (!has(desired, key) || context.replayKeptProperties?.has(key))
   );
   if (!explicit && !(factor && validSetting(value))) return;
   const knownAbsent =

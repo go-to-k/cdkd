@@ -10,6 +10,8 @@
      src/provisioning/cc-cognito-removals.ts
      src/provisioning/cc-top-level-removals.ts
      src/provisioning/cc-top-level-removals-batch-8.ts
+     src/deployment/rollback-executor/replay-revert.ts
+     src/deployment/rollback-executor/replay-failed.ts
 
    Code map:
      Update       Forward deploy, rollback replay, and drift revert all
@@ -36,7 +38,9 @@
      Replay       Restore the saved setting when the live value still
                   matches the effect of the failed update: unset after
                   adding the factor, or the explicitly written value
-                  (cc-cognito-removals.ts:35).
+                  (cc-cognito-removals.ts:35). A factor added by the
+                  update remains an addition if replay copied it into
+                  the restored bag (replay-revert.ts:753, replay-failed.ts:805).
 
    ASSUMPTIONS: model an accepted patch and its immediate read-back. The
    single-update cases and the retained-verification sequence are separate
@@ -49,7 +53,7 @@
    before failure; other errors and routing decisions are outside this
    model. *)
 
-CONSTANTS ClearAliases, KeepLastVerification
+CONSTANTS ClearAliases, KeepLastVerification, CheckCopiedFactor
 
 VARIABLES done, last, sequence
 
@@ -189,13 +193,25 @@ ObserveForReplay ==
        LET stage == IF sequence.stage = "factor-added" THEN "factor-failed" ELSE "value-failed"
        IN sequence' = [sequence EXCEPT !.stage = stage, !.live = live]
 
+RevertWithMethods ==
+  \* Both bags now include EnabledMfas. Either a completed update introduced
+  \* the methods and rollback copied them, or only a tag changed. The saved
+  \* setting can have been cleared by the factor update or externally.
+  /\ sequence.stage = "retained" /\ sequence.capture = "confirmed"
+  /\ \E copied \in BOOLEAN, live \in {"unset", "preferred", "required"} :
+       LET stage == IF copied THEN "copied" ELSE "tags-only"
+       IN sequence' = [sequence EXCEPT !.stage = stage, !.live = live]
+
 Replay ==
-  /\ sequence.stage \in {"factor-failed", "value-failed"}
-  /\ LET factor == sequence.stage = "factor-failed"
+  /\ sequence.stage \in {"factor-failed", "value-failed", "copied", "tags-only"}
+  /\ LET factor == sequence.stage # "value-failed"
          expected == IF factor THEN "unset" ELSE "preferred"
-         stage == IF factor THEN "factor-replayed" ELSE "value-replayed"
+         unchanged == sequence.stage = "tags-only"
+         stage == IF unchanged THEN "tags-replayed"
+                  ELSE IF factor THEN "factor-replayed" ELSE "value-replayed"
          change == [prior |-> expected, desired |-> sequence.saved]
          result == IF KeepLastVerification /\ ValidVerification(sequence.saved)
+                      /\ (~CheckCopiedFactor \/ ~unchanged)
                       /\ sequence.live = expected
                    THEN ApplyVerification(change, "none", sequence.live, "unset")
                    ELSE sequence.live
@@ -205,7 +221,7 @@ Replay ==
 RetainedVerification ==
   /\ ~done
   /\ (DropDeclaration \/ ExternalWrite \/ CaptureTags \/ AddFactor \/ FailedUpdate
-      \/ ObserveForReplay \/ Replay)
+      \/ ObserveForReplay \/ RevertWithMethods \/ Replay)
   /\ UNCHANGED <<done, last>>
 
 Next == Update \/ RetainedVerification
@@ -235,6 +251,9 @@ SingleUpdateParity ==
          [] last.mfa \in {"none", "MfaConfiguration=OFF", "SmsAuthenticationMessage", "Tags"} ->
               last.verificationAfter = last.verification.prior
          [] OTHER -> last.verificationAfter = "unset"
+
+NoUnrelatedRestore ==
+  sequence.stage = "tags-replayed" => sequence.live = sequence.before
 
 VerificationParity ==
   /\ SingleUpdateParity

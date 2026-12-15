@@ -372,6 +372,8 @@ export function keepRecordedCcRemovals(input: {
   resourceType: string;
   restored: ResourceState;
   current: ResourceState;
+  /** Receives only the names copied into the returned record, as in keepLiveCcRemovals. */
+  held?: string[];
   warn: (message: string) => void;
   table?: RemovalTable;
   /** The revert goes through Cloud Control: refused write-only removals count (#8081). */
@@ -426,6 +428,7 @@ export function keepRecordedCcRemovals(input: {
     input.warn(unprovenOmissionWarning(input.logicalId, input.resourceType, property));
   }
   if (final.length === 0) return input.restored;
+  input.held?.push(...final);
   for (const property of final) {
     input.warn(
       keptRemovalWarning(input.logicalId, input.resourceType, property, table, omitted(property))

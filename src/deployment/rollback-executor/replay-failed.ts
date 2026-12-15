@@ -802,6 +802,7 @@ export async function replayFailedOperationsUnbound(
                   typedPayloadLeaves: prev.typedPayloadLeaves, // go-to-k/cdkd#6309
                   recordedCustomResourceStackId: current.customResourceStackId, // #7400
                   restoredObservedProperties: prev.observedProperties, // go-to-k/cdkd#6519
+                  ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
                   ...revertUpdatePolicyContext(op.updatePolicy),
                 },
               ],

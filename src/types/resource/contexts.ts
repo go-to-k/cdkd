@@ -296,6 +296,14 @@ export interface UpdateContext extends SecretMaskingContext {
   restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
 
   /**
+   * Names of properties rollback copied into the desired bag because AWS
+   * keeps them. Distinguishes a new write-only factor that could have
+   * cleared a setting from one already in the old template (#8326).
+   * Only on replay, only if a property was actually copied.
+   */
+  replayKeptProperties?: ReadonlySet<string> | undefined;
+
+  /**
    * go-to-k/cdkd#6437: the resource's template `UpdatePolicy` attribute, as
    * written (intrinsics unresolved), except an `AWS::Lambda::Alias`'s
    * `CodeDeployLambdaAliasUpdate`, whose names arrive resolved. Set by `cdkd deploy`'s in-place update

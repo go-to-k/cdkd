@@ -539,7 +539,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // restored below keeps the value the forward op recorded. Warned after the
   // `Restoring ...` line, once nothing below has refused.
   const keptWarnings: string[] = [];
+  const kept: string[] = [];
   const restored = keepRecordedCcRemovals({
+    held: kept,
     logicalId: op.logicalId,
     resourceType: op.resourceType,
     restored: previousState,
@@ -748,6 +750,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
           replayingState: true,
           // go-to-k/cdkd#6519: the snapshot of the record being restored.
           restoredObservedProperties: restored.observedProperties,
+          ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
           recordedAttributes: current.attributes,
           recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
           ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
