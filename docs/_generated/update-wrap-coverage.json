@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 106,
-    "wrapped": 98,
+    "classifiedCount": 108,
+    "wrapped": 100,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -732,6 +732,22 @@
     {
       "file": "scheduler-schedule-provider.ts",
       "className": "SchedulerScheduleProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "secretsmanager-resource-policy-provider.ts",
+      "className": "EmulatorSecretResourcePolicyProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "secretsmanager-rotation-schedule-provider.ts",
+      "className": "EmulatorSecretRotationScheduleProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

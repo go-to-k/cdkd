@@ -611,6 +611,9 @@ It finds an `AWS::SecretsManager::SecretTargetAttachment` by its `SecretId`
 there too, when the secret already holds the declared target's identifier
 and connection keys, and records the secret's ARN. An attachment to a
 DocumentDB elastic cluster writes no keys there, so it is never found.
+An `AWS::SecretsManager::ResourcePolicy` is found by its `SecretId` while the
+secret holds a resource policy, and an `AWS::SecretsManager::RotationSchedule`
+while the secret has rotation turned on; both record the secret's ARN.
 
 ### Found without a flag
 

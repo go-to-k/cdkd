@@ -1,0 +1,355 @@
+import {
+  CancelRotateSecretCommand,
+  DescribeSecretCommand,
+  RotateSecretCommand,
+  type ExternalSecretRotationMetadataItem,
+  type RotationRulesType,
+  type SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager';
+import {
+  RESOURCE_NOT_FOUND,
+  type CreateContext,
+  type ResourceCreateResult,
+  type ResourceImportInput,
+  type ResourceImportResult,
+  type ResourceNotFound,
+  type ResourceProvider,
+  type ResourceUpdateResult,
+  type UpdateContext,
+} from '../../types/resource.js';
+import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
+import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { getAwsClients } from '../../utils/aws-clients.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { ProvisioningError } from '../../utils/error-handler.js';
+import { getLogger } from '../../utils/logger.js';
+import { coerceCfnBoolean, requireConfigObject, requireConfigString } from '../config-shape.js';
+import { resolveExplicitPhysicalId } from '../import-helpers.js';
+import { maskerOrIdentity } from '../masked-retry-logger.js';
+import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { markNotGone } from '../not-gone.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
+import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
+
+const TYPE = 'AWS::SecretsManager::RotationSchedule';
+type Bag = Record<string, unknown>;
+
+interface RotationRequest {
+  secretId: string;
+  lambdaArn: string | undefined;
+  rules: RotationRulesType | undefined;
+  rotateImmediately: boolean;
+  hosted: boolean;
+  externalRoleArn: string | undefined;
+  externalMetadata: ExternalSecretRotationMetadataItem[] | undefined;
+}
+
+function optionalString(value: unknown, path: string): string | undefined {
+  return value == null ? undefined : requireConfigString(value, '', path);
+}
+
+/** `RotationRules` as the API takes it; `AutomaticallyAfterDays` is a number there. */
+function rotationRules(value: unknown): RotationRulesType | undefined {
+  if (value == null) return undefined;
+  const rules = requireConfigObject(value, 'RotationRules');
+  const days = rules['AutomaticallyAfterDays'];
+  const out: RotationRulesType = {};
+  if (days != null) {
+    const n = Number(
+      requireConfigString(days, '', 'RotationRules.AutomaticallyAfterDays', { coerceNumber: true })
+    );
+    if (!Number.isInteger(n))
+      throw new Error('RotationRules.AutomaticallyAfterDays must be a whole number of days.');
+    out.AutomaticallyAfterDays = n;
+  }
+  const duration = optionalString(rules['Duration'], 'RotationRules.Duration');
+  if (duration !== undefined) out.Duration = duration;
+  const expression = optionalString(
+    rules['ScheduleExpression'],
+    'RotationRules.ScheduleExpression'
+  );
+  if (expression !== undefined) out.ScheduleExpression = expression;
+  return out;
+}
+
+function externalMetadata(value: unknown): ExternalSecretRotationMetadataItem[] | undefined {
+  if (value == null) return undefined;
+  if (!Array.isArray(value)) throw new Error('ExternalSecretRotationMetadata must be a list.');
+  return value.map((item, i) => {
+    const entry = requireConfigObject(item, `ExternalSecretRotationMetadata[${i}]`);
+    return {
+      Key: requireConfigString(entry['Key'], '', `ExternalSecretRotationMetadata[${i}].Key`),
+      Value: requireConfigString(entry['Value'], '', `ExternalSecretRotationMetadata[${i}].Value`),
+    };
+  });
+}
+
+/**
+ * `AWS::SecretsManager::RotationSchedule` on AWS Emulator only
+ * (go-to-k/cdkd#8351). The emulator's Cloud Control accepts the type and
+ * returns an id, but never turns rotation on. This provider does what
+ * CloudFormation's handler does: `RotateSecret` with the declared function,
+ * rules and external-rotation settings, rotating at once unless
+ * `RotateImmediatelyOnUpdate` is `false` (the API's default, which CDK
+ * leaves unset), on create and on every update (`SecretId` is create-only,
+ * so a new secret is a replacement); `CancelRotateSecret` on delete. `Ref`
+ * is the secret ARN, as on AWS. Real AWS keeps the Cloud Control route.
+ *
+ * A `HostedRotationLambda` is the rotation function the
+ * `AWS::SecretsManager-2024-09-16` transform creates on AWS. The emulator has
+ * no such function, so the provider warns and enables nothing unless
+ * `RotationLambdaARN` names one too.
+ */
+export class EmulatorSecretRotationScheduleProvider implements ResourceProvider {
+  static isActive(): boolean {
+    return awsEndpointOverrideActive();
+  }
+
+  readonly handledProperties = new Map([
+    [
+      TYPE,
+      new Set([
+        'SecretId',
+        'RotationLambdaARN',
+        'RotationRules',
+        'RotateImmediatelyOnUpdate',
+        'HostedRotationLambda',
+        'ExternalSecretRotationMetadata',
+        'ExternalSecretRotationRoleArn',
+      ]) as ReadonlySet<string>,
+    ],
+  ]);
+
+  private readonly logger = getLogger().child('EmulatorSecretRotationScheduleProvider');
+
+  private client(): SecretsManagerClient {
+    return getAwsClients().secretsManager;
+  }
+
+  private wrap(
+    op: 'create' | 'update' | 'delete',
+    context: CreateContext | UpdateContext | DeleteContext | undefined,
+    error: unknown,
+    logicalId: string,
+    physicalId: string
+  ): ProvisioningError {
+    return wrapMaskedAwsError(
+      maskerOrIdentity(context?.maskSecrets),
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to ${op} ${logicalId}: ${text}`,
+          TYPE,
+          logicalId,
+          physicalId,
+          error instanceof Error ? error : undefined
+        )
+    );
+  }
+
+  private read(p: Bag): RotationRequest {
+    const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
+    if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
+    const immediate = p['RotateImmediatelyOnUpdate'];
+    const rotateImmediately = immediate == null ? true : coerceCfnBoolean(immediate);
+    if (rotateImmediately === undefined) {
+      throw new Error('RotateImmediatelyOnUpdate must be true or false.');
+    }
+    return {
+      secretId,
+      lambdaArn: optionalString(p['RotationLambdaARN'], 'RotationLambdaARN'),
+      rules: rotationRules(p['RotationRules']),
+      rotateImmediately,
+      hosted: p['HostedRotationLambda'] != null,
+      externalRoleArn: optionalString(
+        p['ExternalSecretRotationRoleArn'],
+        'ExternalSecretRotationRoleArn'
+      ),
+      externalMetadata: externalMetadata(p['ExternalSecretRotationMetadata']),
+    };
+  }
+
+  refuseCreate(_logicalId: string, _type: string, p: Bag): void {
+    this.read(p);
+  }
+
+  /**
+   * Turns rotation on as declared and returns the secret ARN. A hosted
+   * rotation function alone enables nothing: there is no function to call.
+   */
+  private async apply(logicalId: string, secretId: string, p: Bag): Promise<string> {
+    const r = this.read(p);
+    if (r.hosted) {
+      const outcome = r.lambdaArn
+        ? 'cdkd sets up rotation with RotationLambdaARN alone'
+        : 'rotation stays off for this secret';
+      this.logger.warn(
+        safeMsg`${logicalId}: AWS Emulator has no hosted rotation function (HostedRotationLambda, created on AWS by the AWS::SecretsManager-2024-09-16 transform), so ${outcome}. To test rotation in the emulator, deploy a rotation function in the stack and pass its ARN as RotationLambdaARN.`
+      );
+      if (!r.lambdaArn) {
+        const { ARN } = await this.client().send(new DescribeSecretCommand({ SecretId: secretId }));
+        return ARN ?? secretId;
+      }
+    }
+    const out = await this.client().send(
+      new RotateSecretCommand({
+        SecretId: secretId,
+        ...(r.lambdaArn !== undefined && { RotationLambdaARN: r.lambdaArn }),
+        ...(r.rules !== undefined && { RotationRules: r.rules }),
+        ...(r.externalRoleArn !== undefined && {
+          ExternalSecretRotationRoleArn: r.externalRoleArn,
+        }),
+        ...(r.externalMetadata !== undefined && {
+          ExternalSecretRotationMetadata: r.externalMetadata,
+        }),
+        RotateImmediately: r.rotateImmediately,
+      })
+    );
+    return out.ARN ?? secretId;
+  }
+
+  async create(
+    logicalId: string,
+    _type: string,
+    p: Bag,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { secretId } = this.read(p);
+    try {
+      return { physicalId: await this.apply(logicalId, secretId, p), attributes: {} };
+    } catch (error) {
+      throw this.wrap('create', context, error, logicalId, secretId);
+    }
+  }
+
+  async update(
+    logicalId: string,
+    physicalId: string,
+    _type: string,
+    p: Bag,
+    _previous: Bag,
+    context?: UpdateContext
+  ): Promise<ResourceUpdateResult> {
+    assertRegionMatch(
+      context?.expectedRegion ? await this.client().config.region() : undefined,
+      context?.expectedRegion,
+      TYPE,
+      logicalId,
+      physicalId,
+      'pre-update'
+    );
+    try {
+      await this.apply(logicalId, physicalId, p);
+      return { physicalId, wasReplaced: false, attributes: {} };
+    } catch (error) {
+      throw this.wrap('update', context, error, logicalId, physicalId);
+    }
+  }
+
+  /** Turns rotation off. A secret already gone, or scheduled for deletion, rotates no more. */
+  async delete(
+    logicalId: string,
+    physicalId: string,
+    _type: string,
+    _properties?: Bag,
+    context?: DeleteContext
+  ): Promise<void> {
+    try {
+      assertRegionMatch(
+        context?.expectedRegion ? await this.client().config.region() : undefined,
+        context?.expectedRegion,
+        TYPE,
+        logicalId,
+        physicalId,
+        'pre-delete'
+      );
+    } catch (error) {
+      throw markNotGone(error);
+    }
+    try {
+      await this.client().send(new CancelRotateSecretCommand({ SecretId: physicalId }));
+    } catch (error) {
+      if (secretGoneOrDeleting(error)) return;
+      throw markNotGone(this.wrap('delete', context, error, logicalId, physicalId));
+    }
+  }
+
+  getDriftReadbackKeys(): readonly string[] {
+    return ['SecretId', 'RotationLambdaARN', 'RotationRules'];
+  }
+
+  /**
+   * The rotation the secret has on: none (only `SecretId`) while rotation is
+   * off. A schedule set as `ScheduleExpression` reads back with the
+   * `AutomaticallyAfterDays` Secrets Manager derives from it; that echo is
+   * dropped unless the record declares it (go-to-k/cdkd#6497).
+   */
+  async readCurrentState(
+    physicalId: string,
+    _logicalId: string,
+    _type: string,
+    properties?: Bag
+  ): Promise<Bag | ResourceNotFound | undefined> {
+    let secret;
+    try {
+      secret = await this.client().send(new DescribeSecretCommand({ SecretId: physicalId }));
+    } catch (error) {
+      if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;
+      throw error;
+    }
+    const result: Bag = { SecretId: properties?.['SecretId'] };
+    if (secret.RotationEnabled !== true) return result;
+    if (secret.RotationLambdaARN) result['RotationLambdaARN'] = secret.RotationLambdaARN;
+    const live = secret.RotationRules;
+    if (live) {
+      const rules: Bag = { ...live };
+      const recorded = properties?.['RotationRules'];
+      const declaresDays =
+        recorded !== null &&
+        typeof recorded === 'object' &&
+        Object.hasOwn(recorded, 'AutomaticallyAfterDays');
+      if (rules['ScheduleExpression'] !== undefined && !declaresDays) {
+        delete rules['AutomaticallyAfterDays'];
+      }
+      result['RotationRules'] = rules;
+    }
+    return result;
+  }
+
+  /** go-to-k/cdkd#7977: gone with its secret; a live secret reads `false`. */
+  async readResourceAbsence(
+    physicalId: string,
+    type: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (type !== TYPE) return undefined;
+    if (!arnInRegion(physicalId, 'secretsmanager', context.expectedRegion, /^secret:[^:]+$/)) {
+      return undefined;
+    }
+    const sm = this.client();
+    return readAbsenceInRegion(
+      sm,
+      context.expectedRegion,
+      async () => {
+        const { ARN } = await sm.send(new DescribeSecretCommand({ SecretId: physicalId }));
+        return ARN === undefined || ARN === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
+  }
+
+  /** Adopts the secret only while its rotation is on. */
+  async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
+    const id = resolveExplicitPhysicalId(input, 'SecretId');
+    if (!id) return null;
+    try {
+      const secret = await this.client().send(new DescribeSecretCommand({ SecretId: id }));
+      if (secret.RotationEnabled !== true) return null;
+      return { physicalId: secret.ARN ?? id, attributes: {} };
+    } catch (error) {
+      if (errorNamed(error, 'ResourceNotFoundException')) return null;
+      throw error;
+    }
+  }
+}

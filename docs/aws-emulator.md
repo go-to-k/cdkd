@@ -562,6 +562,53 @@ An attachment that an earlier deploy created through the emulator's Cloud
 Control left the secret unchanged. Destroy that stack and deploy it again
 once, passing `--aws-emulator` both times.
 
+### A secret does not rotate, or has no resource policy
+
+With `--aws-emulator`, cdkd applies an `AWS::SecretsManager::RotationSchedule`
+and an `AWS::SecretsManager::ResourcePolicy` itself, as CloudFormation does on
+AWS. The schedule calls `RotateSecret` with your rotation function and rules
+and rotates at once unless `RotateImmediatelyOnUpdate` is `false`; removing it
+turns rotation off. The policy is attached with `PutResourcePolicy`, honoring
+`BlockPublicPolicy`; removing it deletes the policy. On real AWS, both types
+still use Cloud Control.
+
+AWS Emulator runs the rotation function. Secrets Manager refuses the schedule
+unless the function's policy lets `secretsmanager.amazonaws.com` invoke it,
+and an immediate rotation whose function does not complete every step leaves
+the secret with a pending version, so a later change fails with `A previous
+rotation isn't complete`, as on AWS.
+
+A `HostedRotationLambda` (CDK's `hostedRotation`) is a function the
+`AWS::SecretsManager-2024-09-16` transform creates on AWS, and the emulator has
+none. cdkd warns, and turns rotation on only when `RotationLambdaARN` is set
+too. To test rotation in the emulator, deploy a rotation function in the stack
+and pass its ARN.
+
+A schedule or policy that an earlier deploy created through the emulator's
+Cloud Control was never applied. Destroy that stack and deploy it again once,
+passing `--aws-emulator` both times.
+
+### The deploy warns that the emulator stores a type without creating it
+
+```text
+--aws-emulator: AWS Emulator's Cloud Control stores AWS::Lambda::Version without creating it, and cdkd has no SDK provider for it there, so MyFunctionVersion will be reported created but will not exist in the emulator. Test code that reads it against AWS, or leave it out of the stack you deploy to the emulator.
+```
+
+AWS Emulator's Cloud Control accepts some resource types and returns an
+identifier without creating anything, so the deploy would report the resource
+created while the emulator's API cannot find it. cdkd warns before the deploy
+for each such type that it has no provider for in the emulator, naming your
+resources, and deploys the stack as usual. Code that reads those resources
+gets a not-found error in the emulator; test that part against AWS, or leave
+those resources out of the stack you deploy to the emulator.
+
+The types cdkd warns about are the ones measured on AWS Emulator, among them
+`AWS::Lambda::Version`, `AWS::Lambda::Alias`, `AWS::Logs::MetricFilter`,
+`AWS::Logs::SubscriptionFilter`, `AWS::CloudWatch::Dashboard`,
+`AWS::Cognito::UserPoolClient`, `AWS::EC2::LaunchTemplate` and
+`AWS::Redshift::Cluster`. The list is `EMULATOR_CC_NOOP_TYPES` in
+[`emulator-cc-noop-types.ts`](https://github.com/go-to-k/cdkd/blob/main/src/provisioning/emulator-cc-noop-types.ts).
+
 ### An EventBridge archive is missing, or a replay finds nothing
 
 cdkd creates `AWS::Events::Archive` through its own SDK provider, so

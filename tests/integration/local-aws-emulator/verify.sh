@@ -16,6 +16,9 @@
 #      each RDS database uses its custom parameter group with rds.force_ssl=1.
 #      The secret attached to the cluster holds its engine, host, port and
 #      dbClusterIdentifier beside the credentials (go-to-k/cdkd#8349).
+#      A second secret rotates on rate(10 days) through the stack's function
+#      and holds the declared resource policy, and the deploy warned that the
+#      emulator stores the dashboard without creating it (go-to-k/cdkd#8351).
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -29,7 +32,8 @@
 #   4. UPDATE (CDKD_TEST_UPDATE=true): a GSI, more memory, a new env value,
 #      rds.force_ssl=0 on both custom RDS parameter groups, and the secret
 #      attachment moved to the instance (dbInstanceIdentifier replaces
-#      dbClusterIdentifier).
+#      dbClusterIdentifier), the rotation moved to rate(20 days) and the
+#      resource policy's statement replaced (go-to-k/cdkd#8351).
 #      Assert the table was updated in place (CreationDateTime unchanged), the
 #      GSI and memory reached the emulator, and a local invoke sees the new
 #      env value.
@@ -39,7 +43,9 @@
 #      types the emulator's registry lacks included (go-to-k/cdkd#6411).
 #   4d. Rename the secret attachment (the old record's delete keeps the new
 #      one's keys), then remove it (only the credentials remain)
-#      (go-to-k/cdkd#8349).
+#      (go-to-k/cdkd#8349); the same step removes the rotation schedule and
+#      the resource policy, which turns rotation off and deletes the policy
+#      (go-to-k/cdkd#8351).
 #   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
 #      locally again, and every resource plus the state record is gone.
 #
@@ -269,6 +275,28 @@ assert_secret_detached() {
   echo "    OK: removing the attachment left only the credentials"
 }
 
+# go-to-k/cdkd#8351: the rotation schedule and resource policy on ROTATED_SECRET.
+assert_secret_rotation() { # usage: assert_secret_rotation <schedule expression> <policy Sid>
+  local actual expected="true ${ROTATION_FN} $1"
+  actual="$(aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}" \
+    --query '[RotationEnabled, RotationLambdaARN, RotationRules.ScheduleExpression]' --output text)" || return 1
+  actual="${actual//$'\t'/ }"
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${ROTATED_SECRET} rotation reads '${actual}', expected '${expected}' (enabled function schedule)" >&2; exit 1; }
+  actual="$(aws secretsmanager get-resource-policy --secret-id "${ROTATED_SECRET}" --query ResourcePolicy --output text \
+    | jq -r '[.Statement[].Sid] | join(",")')" || return 1
+  [ "${actual}" = "$2" ] || { echo "FAIL: secret ${ROTATED_SECRET} policy statements are '${actual}', expected '$2'" >&2; exit 1; }
+  echo "    OK: the secret rotates on $1 and holds policy statement $2"
+}
+
+assert_secret_rotation_removed() {
+  local enabled policy
+  enabled="$(aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}" --query RotationEnabled --output text)" || return 1
+  [ "${enabled}" = False ] || { echo "FAIL: secret ${ROTATED_SECRET} RotationEnabled is '${enabled}' after the schedule was removed" >&2; exit 1; }
+  policy="$(aws secretsmanager get-resource-policy --secret-id "${ROTATED_SECRET}" --query ResourcePolicy --output text)" || return 1
+  [ "${policy}" = None ] || { echo "FAIL: secret ${ROTATED_SECRET} still holds a resource policy after it was removed" >&2; exit 1; }
+  echo "    OK: removing the schedule and policy turned rotation off and deleted the policy"
+}
+
 # --- Phase 0: start the emulator ---------------------------------------------
 echo "==> Phase 0: start AWS Emulator (${IMAGE}) on ${EMU}"
 mkdir -p "${EMU_HOME}"
@@ -347,7 +375,9 @@ DB_INSTANCE="$(output_value "${DEPLOY_LOG}" DbInstanceIdentifier)"
 DB_SECRET="$(output_value "${DEPLOY_LOG}" DbSecretArn)"
 DOCDB_SECRET="$(output_value "${DEPLOY_LOG}" DocDbSecretArn)"
 DOCDB_CLUSTER="$(output_value "${DEPLOY_LOG}" DocDbClusterIdentifier)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}"; do
+ROTATED_SECRET="$(output_value "${DEPLOY_LOG}" RotatedSecretArn)"
+ROTATION_FN="$(output_value "${DEPLOY_LOG}" RotationFnArn)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
@@ -355,6 +385,11 @@ done
 assert_rds_parameter_groups 1
 assert_secret_attachment cluster
 assert_docdb_secret_attachment
+assert_secret_rotation 'rate(10 days)' CdkdReadV1
+# go-to-k/cdkd#8351: the pre-flight warning for a type the emulator stores without creating.
+grep -qF "AWS Emulator's Cloud Control stores AWS::CloudWatch::Dashboard without creating it" "${DEPLOY_LOG}" \
+  || { echo "FAIL: the deploy did not warn that the emulator stores the dashboard without creating it" >&2; grep -n 'Dashboard' "${DEPLOY_LOG}" >&2; exit 1; }
+echo "    OK: the deploy warned about the dashboard the emulator does not create"
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"
@@ -511,6 +546,7 @@ strip_ansi "${UPDATE_LOG}"
 grep -q 'Changes: 0 to create, [1-9][0-9]* to update, 0 to delete' "${UPDATE_LOG}" || { echo "FAIL: the update was not in place" >&2; grep 'Changes:' "${UPDATE_LOG}" >&2; exit 1; }
 assert_rds_parameter_groups 0
 assert_secret_attachment instance
+assert_secret_rotation 'rate(20 days)' CdkdReadV2
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 [ "${CREATED_BEFORE}" = "${CREATED_AFTER}" ] || { echo "FAIL: table was replaced (CreationDateTime ${CREATED_BEFORE} -> ${CREATED_AFTER})" >&2; exit 1; }
 GSI="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.GlobalSecondaryIndexes[].IndexName' --output text)"
@@ -599,6 +635,7 @@ if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=removed node "${LOCAL_DIS
   exit 1
 fi
 assert_secret_detached
+assert_secret_rotation_removed
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
@@ -627,6 +664,7 @@ assert_gone "cluster parameter group ${CLUSTER_GROUP} still exists after destroy
 assert_gone "instance parameter group ${INSTANCE_GROUP} still exists after destroy" aws rds describe-db-parameter-groups --db-parameter-group-name "${INSTANCE_GROUP}"
 assert_gone "secret ${DB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DB_SECRET}"
 assert_gone "secret ${DOCDB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DOCDB_SECRET}"
+assert_gone "secret ${ROTATED_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}"
 assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then

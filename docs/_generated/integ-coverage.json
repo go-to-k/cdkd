@@ -146,6 +146,8 @@
     "AWS::SSM::Document",
     "AWS::SSM::Parameter",
     "AWS::Scheduler::Schedule",
+    "AWS::SecretsManager::ResourcePolicy",
+    "AWS::SecretsManager::RotationSchedule",
     "AWS::SecretsManager::Secret",
     "AWS::ServiceDiscovery::HttpNamespace",
     "AWS::ServiceDiscovery::PrivateDnsNamespace",
@@ -10208,6 +10210,7 @@
         "cognito-lambda-triggers",
         "export",
         "export-imported-bucket-notification",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "migrate-from-cfn",
         "propagation-races-2",
@@ -10239,6 +10242,10 @@
           "literal"
         ],
         "export-imported-bucket-notification": [
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-start-alb-from-state": [
@@ -13710,6 +13717,43 @@
       }
     },
     {
+      "resourceType": "AWS::SecretsManager::ResourcePolicy",
+      "integs": [
+        "drift-verbatim-readback",
+        "local-aws-emulator"
+      ],
+      "signals": {
+        "drift-verbatim-readback": [
+          "l1",
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
+        ]
+      }
+    },
+    {
+      "resourceType": "AWS::SecretsManager::RotationSchedule",
+      "integs": [
+        "drift-rotation-schedule-revert",
+        "local-aws-emulator",
+        "secrets-rotation-schedule"
+      ],
+      "signals": {
+        "drift-rotation-schedule-revert": [
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
+        ],
+        "secrets-rotation-schedule": [
+          "literal"
+        ]
+      }
+    },
+    {
       "resourceType": "AWS::SecretsManager::Secret",
       "integs": [
         "apigw-stage-props",
@@ -14298,8 +14342,6 @@
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
     "AWS::Scheduler::ScheduleGroup",
-    "AWS::SecretsManager::ResourcePolicy",
-    "AWS::SecretsManager::RotationSchedule",
     "AWS::SecretsManager::SecretTargetAttachment",
     "AWS::Serverless::Function",
     "AWS::ServiceCatalog::CloudFormationProduct",

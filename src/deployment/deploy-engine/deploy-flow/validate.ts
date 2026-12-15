@@ -5,6 +5,8 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
+import { emulatorCcNoopWarnings } from '../../../provisioning/emulator-cc-noop-types.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 /**
  * Steps 3 to 4 of a deploy: type and property validation, then the dependency
@@ -34,6 +36,22 @@ export async function validateAndBuildGraph(
   );
   engine.providerRegistry.validateResourceTypes(resourceTypes);
   engine.logger.debug(`All resource types validated`);
+  // go-to-k/cdkd#8351: a type AWS Emulator's Cloud Control stores without
+  // creating is reported created while the emulator holds nothing. Warn, not
+  // refuse: a stack whose emulator test never reads it still deploys. No AWS
+  // call, and nothing at all on real AWS.
+  if (awsEndpointOverrideActive()) {
+    const declared = Object.entries(effectiveTemplate.Resources || {}).map(([logicalId, r]) => ({
+      logicalId,
+      resourceType: r.Type,
+    }));
+    for (const line of emulatorCcNoopWarnings(
+      declared,
+      (type) => engine.providerRegistry.getProviderType(type) === 'sdk'
+    )) {
+      engine.logger.warn(line);
+    }
+  }
 
   // 3.5. Report top-level resource property routing decisions
   // (#614). For each resource using an SDK-unwired top-level property,

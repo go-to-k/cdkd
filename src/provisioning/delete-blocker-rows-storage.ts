@@ -192,6 +192,16 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
 
   // --- Secrets, data stores ---
   none(
+    'AWS::SecretsManager::ResourcePolicy',
+    'DeleteResourcePolicyCommand',
+    perms('secretsmanager:DeleteResourcePolicy, secretsmanager:GetResourcePolicy')
+  ),
+  none(
+    'AWS::SecretsManager::RotationSchedule',
+    'CancelRotateSecretCommand',
+    perms('secretsmanager:CancelRotateSecret, secretsmanager:DescribeSecret')
+  ),
+  none(
     'AWS::SecretsManager::SecretTargetAttachment',
     'PutSecretValueCommand',
     perms('secretsmanager:GetSecretValue, secretsmanager:PutSecretValue')

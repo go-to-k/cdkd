@@ -1,0 +1,262 @@
+import {
+  DeleteResourcePolicyCommand,
+  DescribeSecretCommand,
+  GetResourcePolicyCommand,
+  PutResourcePolicyCommand,
+  type SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  RESOURCE_NOT_FOUND,
+  type CreateContext,
+  type ResourceCreateResult,
+  type ResourceImportInput,
+  type ResourceImportResult,
+  type ResourceNotFound,
+  type ResourceProvider,
+  type ResourceUpdateResult,
+  type UpdateContext,
+} from '../../types/resource.js';
+import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
+import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { getAwsClients } from '../../utils/aws-clients.js';
+import { ProvisioningError } from '../../utils/error-handler.js';
+import { coerceCfnBoolean, requireConfigString } from '../config-shape.js';
+import { sentPolicyDocument, serializeResourcePolicy } from '../emulator-secure-transport.js';
+import { resolveExplicitPhysicalId } from '../import-helpers.js';
+import { maskerOrIdentity } from '../masked-retry-logger.js';
+import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { markNotGone } from '../not-gone.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
+import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
+
+const TYPE = 'AWS::SecretsManager::ResourcePolicy';
+type Bag = Record<string, unknown>;
+
+/** The policy as a JSON value, or `undefined` for text that does not parse. */
+function parsePolicy(text: string | undefined): unknown {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `AWS::SecretsManager::ResourcePolicy` on AWS Emulator only
+ * (go-to-k/cdkd#8351). The emulator's Cloud Control accepts the type and
+ * returns an id, but never attaches the policy. This provider does what
+ * CloudFormation's handler does: `PutResourcePolicy` with the declared
+ * document and `BlockPublicPolicy`, again on an update (`SecretId` is
+ * create-only, so a new secret is a replacement), and `DeleteResourcePolicy`
+ * on delete. `Ref` is the secret ARN, as on AWS. Real AWS keeps the Cloud
+ * Control route.
+ */
+export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
+  static isActive(): boolean {
+    return awsEndpointOverrideActive();
+  }
+
+  readonly handledProperties = new Map([
+    [TYPE, new Set(['SecretId', 'ResourcePolicy', 'BlockPublicPolicy']) as ReadonlySet<string>],
+  ]);
+
+  private client(): SecretsManagerClient {
+    return getAwsClients().secretsManager;
+  }
+
+  private wrap(
+    op: 'create' | 'update' | 'delete',
+    context: CreateContext | UpdateContext | DeleteContext | undefined,
+    error: unknown,
+    logicalId: string,
+    physicalId: string
+  ): ProvisioningError {
+    return wrapMaskedAwsError(
+      maskerOrIdentity(context?.maskSecrets),
+      error,
+      (text) =>
+        new ProvisioningError(
+          `Failed to ${op} ${logicalId}: ${text}`,
+          TYPE,
+          logicalId,
+          physicalId,
+          error instanceof Error ? error : undefined
+        )
+    );
+  }
+
+  private read(p: Bag): { secretId: string; blockPublicPolicy: boolean | undefined } {
+    const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
+    if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
+    if (p['ResourcePolicy'] == null) throw new Error(`${TYPE} needs ResourcePolicy.`);
+    const declared = p['BlockPublicPolicy'];
+    const blockPublicPolicy = declared == null ? undefined : coerceCfnBoolean(declared);
+    if (declared != null && blockPublicPolicy === undefined) {
+      throw new Error(`BlockPublicPolicy must be true or false.`);
+    }
+    return { secretId, blockPublicPolicy };
+  }
+
+  refuseCreate(_logicalId: string, _type: string, p: Bag): void {
+    this.read(p);
+  }
+
+  /** Puts the declared policy, or removes the one held when nothing is left to send. */
+  private async apply(logicalId: string, secretId: string, p: Bag): Promise<string> {
+    const { blockPublicPolicy } = this.read(p);
+    const policy = serializeResourcePolicy(p['ResourcePolicy'], TYPE, logicalId);
+    if (policy === undefined) {
+      const out = await this.client().send(new DeleteResourcePolicyCommand({ SecretId: secretId }));
+      return out.ARN ?? secretId;
+    }
+    const out = await this.client().send(
+      new PutResourcePolicyCommand({
+        SecretId: secretId,
+        ResourcePolicy: policy,
+        ...(blockPublicPolicy !== undefined && { BlockPublicPolicy: blockPublicPolicy }),
+      })
+    );
+    return out.ARN ?? secretId;
+  }
+
+  async create(
+    logicalId: string,
+    _type: string,
+    p: Bag,
+    context?: CreateContext
+  ): Promise<ResourceCreateResult> {
+    const { secretId } = this.read(p);
+    try {
+      return { physicalId: await this.apply(logicalId, secretId, p), attributes: {} };
+    } catch (error) {
+      throw this.wrap('create', context, error, logicalId, secretId);
+    }
+  }
+
+  async update(
+    logicalId: string,
+    physicalId: string,
+    _type: string,
+    p: Bag,
+    _previous: Bag,
+    context?: UpdateContext
+  ): Promise<ResourceUpdateResult> {
+    assertRegionMatch(
+      context?.expectedRegion ? await this.client().config.region() : undefined,
+      context?.expectedRegion,
+      TYPE,
+      logicalId,
+      physicalId,
+      'pre-update'
+    );
+    try {
+      await this.apply(logicalId, physicalId, p);
+      return { physicalId, wasReplaced: false, attributes: {} };
+    } catch (error) {
+      throw this.wrap('update', context, error, logicalId, physicalId);
+    }
+  }
+
+  /** A secret already gone, or scheduled for deletion, holds no policy. */
+  async delete(
+    logicalId: string,
+    physicalId: string,
+    _type: string,
+    _properties?: Bag,
+    context?: DeleteContext
+  ): Promise<void> {
+    try {
+      assertRegionMatch(
+        context?.expectedRegion ? await this.client().config.region() : undefined,
+        context?.expectedRegion,
+        TYPE,
+        logicalId,
+        physicalId,
+        'pre-delete'
+      );
+    } catch (error) {
+      throw markNotGone(error);
+    }
+    try {
+      await this.client().send(new DeleteResourcePolicyCommand({ SecretId: physicalId }));
+    } catch (error) {
+      if (secretGoneOrDeleting(error)) return;
+      throw markNotGone(this.wrap('delete', context, error, logicalId, physicalId));
+    }
+  }
+
+  getDriftReadbackKeys(): readonly string[] {
+    return ['SecretId', 'ResourcePolicy'];
+  }
+
+  /**
+   * The secret's policy. A live policy equal to what this run sends for the
+   * recorded one (the emulator's TLS-deny drop) reads as the recorded one.
+   * `BlockPublicPolicy` is write-only.
+   */
+  async readCurrentState(
+    physicalId: string,
+    _logicalId: string,
+    _type: string,
+    properties?: Bag
+  ): Promise<Bag | ResourceNotFound | undefined> {
+    let text: string | undefined;
+    try {
+      ({ ResourcePolicy: text } = await this.client().send(
+        new GetResourcePolicyCommand({ SecretId: physicalId })
+      ));
+    } catch (error) {
+      if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;
+      throw error;
+    }
+    const result: Bag = { SecretId: properties?.['SecretId'] };
+    const live = parsePolicy(text);
+    if (live === undefined) return result;
+    const recorded = properties?.['ResourcePolicy'];
+    const sent = sentPolicyDocument(
+      typeof recorded === 'string' ? (parsePolicy(recorded) ?? recorded) : recorded
+    );
+    result['ResourcePolicy'] =
+      recorded !== undefined && isDeepStrictEqual(live, sent) ? recorded : live;
+    return result;
+  }
+
+  /** go-to-k/cdkd#7977: gone with its secret; a live secret reads `false`. */
+  async readResourceAbsence(
+    physicalId: string,
+    type: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (type !== TYPE) return undefined;
+    if (!arnInRegion(physicalId, 'secretsmanager', context.expectedRegion, /^secret:[^:]+$/)) {
+      return undefined;
+    }
+    const sm = this.client();
+    return readAbsenceInRegion(
+      sm,
+      context.expectedRegion,
+      async () => {
+        const { ARN } = await sm.send(new DescribeSecretCommand({ SecretId: physicalId }));
+        return ARN === undefined || ARN === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
+  }
+
+  /** Adopts the secret only while it holds a policy. */
+  async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
+    const id = resolveExplicitPhysicalId(input, 'SecretId');
+    if (!id) return null;
+    try {
+      const out = await this.client().send(new GetResourcePolicyCommand({ SecretId: id }));
+      if (parsePolicy(out.ResourcePolicy) === undefined) return null;
+      return { physicalId: out.ARN ?? id, attributes: {} };
+    } catch (error) {
+      if (errorNamed(error, 'ResourceNotFoundException')) return null;
+      throw error;
+    }
+  }
+}

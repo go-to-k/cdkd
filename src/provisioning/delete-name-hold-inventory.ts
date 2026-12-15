@@ -525,6 +525,12 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   ),
 
   // --- unnamed: nothing a create could collide on ---
+  'AWS::SecretsManager::ResourcePolicy': unnamed(
+    `${API}secretsmanager/latest/apireference/API_PutResourcePolicy.html (one policy on the secret; SDK provider is emulator-only)`
+  ),
+  'AWS::SecretsManager::RotationSchedule': unnamed(
+    `${API}secretsmanager/latest/apireference/API_RotateSecret.html (rotation settings on the secret; SDK provider is emulator-only)`
+  ),
   'AWS::SecretsManager::SecretTargetAttachment': unnamed(
     `${API}secretsmanager/latest/apireference/API_PutSecretValue.html (keys in the secret's value; SDK provider is emulator-only)`
   ),
