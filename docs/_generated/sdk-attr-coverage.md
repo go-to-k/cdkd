@@ -29,17 +29,11 @@ For every SDK-backed resource type (whose CFn schema is cached under `tests/fixt
 
 ## Identifier attributes served as the physical id
 
-**8** read-only member(s) of an SDK-backed type's `primaryIdentifier` that no provider records and no resolver arm builds: `Fn::GetAtt` of one answers the physical id with a warning (go-to-k/cdkd#8241). Right only where the physical id IS that member; a type whose physical id is not belongs in `IDENTIFIER_NOT_PHYSICAL_ID_TYPES`, and a measured match in `PHYSICAL_ID_ATTRIBUTES` (`getatt-refusals.ts`).
+**2** read-only member(s) of an SDK-backed type's `primaryIdentifier` that no provider records and no resolver arm builds: `Fn::GetAtt` of one answers the physical id with a warning (go-to-k/cdkd#8241). Right only where the physical id IS that member; a type whose physical id is not belongs in `IDENTIFIER_NOT_PHYSICAL_ID_TYPES`, and a measured match in `PHYSICAL_ID_ATTRIBUTES` (`getatt-refusals.ts`).
 
 | Resource type | Attribute | Primary identifier |
 | --- | --- | --- |
 | `AWS::CloudFormation::WaitCondition` | `Id` | `Id` |
-| `AWS::DocDB::DBCluster` | `Id` | `Id` |
-| `AWS::EC2::NetworkAclEntry` | `Id` | `Id` |
-| `AWS::EC2::SecurityGroup` | `Id` | `Id` |
-| `AWS::EC2::SubnetRouteTableAssociation` | `Id` | `Id` |
-| `AWS::EC2::VPNGatewayRoutePropagation` | `Id` | `Id` |
-| `AWS::ElasticLoadBalancingV2::ListenerCertificate` | `Id` | `Id` |
 | `AWS::IAM::Policy` | `Id` | `Id` |
 
 ## Latent gaps

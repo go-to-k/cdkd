@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { CFN_REJECTED_GETATT_ATTRIBUTES } from '../../../src/deployment/intrinsic-resolver/getatt-refusals.js';
 import { AttributeFetcher } from '../../../src/analyzer/orphan-rewriter/attribute-fetcher.js';
 import type { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -66,5 +67,24 @@ describe('cdkd orphan: GetAtt of an unexposed recorded identity id (#6655)', () 
     const result = await fetcher.getAtt('X', 'StreamArn');
     expect(result.ok).toBe(true);
     expect(getAttribute).toHaveBeenCalledOnce();
+  });
+});
+
+describe('cdkd orphan: CloudFormation-rejected attributes (#8329)', () => {
+  it.each([...CFN_REJECTED_GETATT_ATTRIBUTES])('never substitutes %s, even with --force', async (key) => {
+    const [type, attribute] = key.split('.') as [string, string];
+    for (const force of [false, true]) {
+      for (const provisionedBy of ['sdk', 'cc-api'] as const) {
+        const { fetcher, getAttribute } = fetcherWith(
+          { ...record(type, { [attribute]: 'cached' }), provisionedBy },
+          force
+        );
+        await expect(fetcher.getAtt('X', attribute)).resolves.toMatchObject({
+          ok: false,
+          reason: expect.stringContaining(`CloudFormation does not support this attribute in Fn::GetAtt (${key})`),
+        });
+        expect(getAttribute).not.toHaveBeenCalled();
+      }
+    }
   });
 });

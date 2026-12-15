@@ -275,18 +275,20 @@ export function isOwnArnAttribute(resourceType: string, attributeName: string): 
 }
 
 /**
- * go-to-k/cdkd#6242: schema read-only attributes CloudFormation itself REJECTS
- * in `Fn::GetAtt` at template validation ("resource X does not support
- * attribute type Id in Fn::GetAtt", measured us-east-1, 2026-11-14). Each is
- * its type's `primaryIdentifier`, which the fallback would otherwise keep
- * serving; refused instead, for parity. A nested stack's are every read-only
- * attribute but a dotted `Outputs.<Key>` (each probed by a change set,
- * us-east-1, 2026-11-14), refused for the same parity.
+ * Schema read-only attributes CloudFormation itself rejects in `Fn::GetAtt`.
+ * At change-set validation in us-east-1, CloudFormation rejected the handle,
+ * IAM and nested stack attributes (#6242, 2026-11-14) and the listener
+ * certificate Id (#8329, 2026-12-15). Dotted `Outputs.<Key>` works.
+ * For DocDB it accepted the change set but rejected the output on execution
+ * (#8329, us-east-1, 2026-12-15). Re-measure this case by executing the
+ * change set, since successful change-set creation alone cannot prove it.
  *
  * cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
   'AWS::CloudFormation::WaitConditionHandle.Id',
+  'AWS::DocDB::DBCluster.Id',
+  'AWS::ElasticLoadBalancingV2::ListenerCertificate.Id',
   'AWS::IAM::UserToGroupAddition.Id',
   'AWS::CloudFormation::Stack.ChangeSetId',
   'AWS::CloudFormation::Stack.CreationTime',
@@ -299,20 +301,21 @@ export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * go-to-k/cdkd#6242: CloudFormation read-only attributes whose value IS the
- * physical id cdkd records, each MEASURED against a CloudFormation stack
- * deploying the same template (us-east-1, 2026-11-14): CloudFormation answers
- * the same value as the resource's own `Ref`, and so does cdkd. Anything not
- * listed here that reaches the physical-id fallback is refused (see
- * `guardedPhysicalIdFallback`, which also keeps a Cloud Control record's and
- * the type's own identifier / ARN). Measured and deliberately ABSENT:
- * `AWS::CloudFormation::WaitConditionHandle.Id` and
- * `AWS::IAM::UserToGroupAddition.Id`, which CloudFormation rejects at
- * template validation ("does not support attribute type Id").
+ * Measured in us-east-1 on paired CloudFormation and cdkd deployments:
+ * each attribute equals the resource's own `Ref` on each stack (#6242,
+ * 2026-11-14 and the four EC2 types in #8329, 2026-12-15). Generated IDs
+ * can differ between stacks. See `guardedPhysicalIdFallback` for the
+ * separate Cloud Control, identifier and ARN cases. A schema identifier
+ * which CloudFormation rejects belongs in the refusal set above even if its
+ * value appears to match `Ref` on a cdkd deployment.
  */
 export const PHYSICAL_ID_ATTRIBUTES: ReadonlySet<string> = new Set([
   'AWS::ApiGateway::Account.Id',
   'AWS::Budgets::Budget.Id',
+  'AWS::EC2::NetworkAclEntry.Id',
+  'AWS::EC2::SecurityGroup.Id',
+  'AWS::EC2::SubnetRouteTableAssociation.Id',
+  'AWS::EC2::VPNGatewayRoutePropagation.Id',
   'AWS::EFS::MountTarget.Id',
   'AWS::SQS::QueuePolicy.Id',
 ]);
@@ -359,22 +362,6 @@ export function guardedPhysicalIdFallback(
   // caller has had one since this PR renamed `_context`.
   context?: ResolverContext
 ): string {
-  // go-to-k/cdkd#6242: CloudFormation rejects these at template validation,
-  // so the verdict depends on nothing recorded: decided first, before the heal
-  // probe (a re-read cannot change it) and the strict arm (whose "drop
-  // --strict-getatt" remedy would not help).
-  // cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
-  if (CFN_REJECTED_GETATT_ATTRIBUTES.has(`${resourceType}.${attributeName}`)) {
-    throw markNonRetryable(
-      new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
-          `CloudFormation does not support this attribute in Fn::GetAtt and rejects the template at validation. ` +
-          (resourceType === 'AWS::CloudFormation::Stack'
-            ? `Remove the reference; a nested stack supports only Outputs.<Key> attributes.`
-            : `Remove the reference.`)
-      )
-    );
-  }
   // Issue #1852: under the heal wrapper's PROBE context, do not decide — the
   // record may simply be stale, and the wrapper re-reads it before any
   // verdict. Raised before the shape test on purpose: the warn-and-return
@@ -557,6 +544,36 @@ export function refuseEndpointTheEngineLacks(
         `Reference ${other} instead.`
     )
   );
+}
+
+/**
+ * CloudFormation rejects these independently of the recorded value. Both
+ * `cdkd orphan` and the resolver must check before reading any attributes
+ * or trying to heal a stale record. Dropping `--strict-getatt` cannot help.
+ */
+export function isRejectedGetAtt(resourceType: string, attributeName: string): boolean {
+  // cfn-verdict: getatt-cfn-rejected-attributes (dated in scripts/cfn-verdicts.ts, #8006)
+  return CFN_REJECTED_GETATT_ATTRIBUTES.has(`${resourceType}.${attributeName}`);
+}
+
+export function refuseRejectedGetAtt(
+  resolver: IntrinsicFunctionResolver,
+  resourceType: string,
+  logicalId: string,
+  attributeName: string,
+  context: ResolverContext | undefined
+): void {
+  if (isRejectedGetAtt(resourceType, attributeName)) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+          `CloudFormation does not support this attribute in Fn::GetAtt. ` +
+          (resourceType === 'AWS::CloudFormation::Stack'
+            ? `Remove the reference; a nested stack supports only Outputs.<Key> attributes.`
+            : `Remove the reference.`)
+      )
+    );
+  }
 }
 
 /**

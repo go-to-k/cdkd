@@ -222,12 +222,23 @@ deploy() { # usage: deploy <phase label>
   log="$(mktemp)"
   echo "==> Deploy ($1)"
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${log}"
+  if ! grep -F 'Failed to resolve output UnsupportedClusterId' "${log}" |
+    grep -F 'CloudFormation does not support this attribute'; then
+    echo "FAIL: $1 did not refuse DocDB DBCluster.Id" >&2
+    rm -f "${log}"
+    exit 1
+  fi
   if grep -E 'Unknown attribute' "${log}"; then
     echo "FAIL: a physical-id fallback warning was printed (see above)" >&2
     rm -f "${log}"
     exit 1
   fi
   rm -f "${log}"
+  state_json | jq -e '(.outputs | has("UnsupportedClusterId") | not) and
+    (.skippedOutputs | has("UnsupportedClusterId"))' >/dev/null || {
+    echo "FAIL: $1 did not record DocDB DBCluster.Id as skipped" >&2
+    exit 1
+  }
 }
 
 deploy "create"

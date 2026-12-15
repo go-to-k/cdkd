@@ -7,10 +7,4 @@
 # the file only shrinks (BASELINE_CEILING there). An entry a schema refresh or provider change adds is classified
 # there, never added here.
 AWS::CloudFormation::WaitCondition.Id
-AWS::DocDB::DBCluster.Id
-AWS::EC2::NetworkAclEntry.Id
-AWS::EC2::SecurityGroup.Id
-AWS::EC2::SubnetRouteTableAssociation.Id
-AWS::EC2::VPNGatewayRoutePropagation.Id
-AWS::ElasticLoadBalancingV2::ListenerCertificate.Id
 AWS::IAM::Policy.Id

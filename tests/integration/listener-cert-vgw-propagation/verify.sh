@@ -79,6 +79,8 @@ CA_BUCKET="cdkd-integ-lcvgw-ca-${RUN_ID}"
 export CDKD_INTEG_CA_BUCKET="${CA_BUCKET}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+PROBE_PREFIX="cdkd-integ-lcvgw-${RUN_ID}"
+PROBE_KEY="${PROBE_PREFIX}/${STACK}/${REGION}/state.json"
 WORK_DIR="$(mktemp -d)"
 unset CDKD_TEST_UPDATE
 
@@ -124,6 +126,8 @@ cleanup() {
   delete_ca_bucket "${CA_BUCKET}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/${PROBE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/${PROBE_PREFIX}/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
   rm -rf "${WORK_DIR}"
@@ -229,6 +233,12 @@ sleep 30
 
 echo "==> Phase 1: deploy v1 (certificate A; propagation into group A)"
 deploy "phase 1" v1
+# #8329: the synthetic cdkd id must never reach this output.
+grep -F 'Failed to resolve output UnsupportedCertificateId' "${WORK_DIR}/deploy.log" |
+  grep -F 'CloudFormation does not support this attribute' || {
+    echo "FAIL: phase 1: no ListenerCertificate.Id refusal" >&2; exit 1; }
+expect "phase 1: omitted ListenerCertificate.Id" "$(state_field '.outputs | has("UnsupportedCertificateId")')" false
+expect "phase 1: skipped ListenerCertificate.Id" "$(state_field '.skippedOutputs | has("UnsupportedCertificateId")')" true
 for l in "${LC_ID}" "${PROP_ID}"; do
   expect "phase 1: ${l} provisionedBy" "$(state_field ".resources.${l}.provisionedBy // \"<absent>\"")" "sdk"
 done
@@ -241,6 +251,25 @@ LC_PID="$(state_field ".resources.${LC_ID}.physicalId // \"\"")"
 PROP_PID="$(state_field ".resources.${PROP_ID}.physicalId // \"\"")"
 [ -n "${LC_PID}" ] && [ -n "${PROP_PID}" ] || { echo "FAIL: phase 1: the two resources are not recorded" >&2; exit 1; }
 TABLES_A="$(pids "${RT_A1}" "${RT_A2}")"
+
+# #8329: an import can leave an unresolved GetAtt in a sibling property.
+# Seed a copy under a separate prefix. The real deployment stays untouched.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
+  jq -e --arg target "${LC_ID}" --arg sibling "${PROP_ID}" '
+    .resources[$target].attributes.Id = "cached-id" |
+    .resources[$sibling].properties.Probe = {"Fn::GetAtt": [$target, "Id"]}' > "${WORK_DIR}/probe.json"
+aws s3 cp "${WORK_DIR}/probe.json" "s3://${STATE_BUCKET}/${PROBE_KEY}" >/dev/null
+rc=0
+CDKD_TEST_UPDATE=v1 node "${LOCAL_DIST}" orphan "${STACK}/Alb/Https/Extra1" --dry-run \
+  --stack-region "${REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${PROBE_PREFIX}" \
+  > "${WORK_DIR}/orphan.log" 2>&1 || rc=$?
+aws s3 rm "s3://${STATE_BUCKET}/${PROBE_KEY}" >/dev/null
+assert_gone "orphan probe state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PROBE_KEY}"
+assert_gone "orphan dry run took a lock" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PROBE_PREFIX}/${STACK}/${REGION}/lock.json"
+expect "phase 1: orphan refuses the GetAtt" "${rc}" 1
+grep -F "${PROP_ID}.properties.Probe: ${LC_ID}.Id" "${WORK_DIR}/orphan.log" |
+  grep -F 'CloudFormation does not support this attribute in Fn::GetAtt (AWS::ElasticLoadBalancingV2::ListenerCertificate.Id)' || {
+  echo "FAIL: phase 1: orphan did not identify the rejected ListenerCertificate.Id" >&2; exit 1; }
 TABLES_B="$(pids "${RT_B1}" "${RT_B2}")"
 TABLES_AB="$(pids "${RT_A1}" "${RT_A2}" "${RT_B1}" "${RT_B2}")"
 expect "phase 1: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
