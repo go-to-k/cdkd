@@ -302,8 +302,8 @@ if [ "${REGION}" = us-east-1 ]; then
   }
   check_standby() {
     aws cloudcontrol get-resource --output json --region "${REGION}" --type-name AWS::EC2::Volume \
-      --identifier "${VOLUME}" | jq -e --arg zone "${CDKD_TEST_STANDBY_AZ}" '
-        .ResourceDescription.Properties | fromjson | .MultiAvailabilityZoneConfiguration |
+      --identifier "${VOLUME}" | jq -e --arg zone "${CDKD_TEST_STANDBY_AZ}" --argjson gib "$1" '
+        .ResourceDescription.Properties | fromjson | select((.Size | tonumber) == $gib) | .MultiAvailabilityZoneConfiguration |
         .ConfigurationType == "multi-az-1" and [.StandbyAvailabilityZones[].AvailabilityZone] == [$zone]'
   }
 
@@ -317,7 +317,7 @@ if [ "${REGION}" = us-east-1 ]; then
   assert_ec2_state true true
   check_phase_tags seed seed
   ROOT="$(root_volume)"
-  check_standby
+  check_standby 2
 
   deploy_phase tags --pin-cc-api Tagged
   assert_ec2_state false true
@@ -325,8 +325,8 @@ if [ "${REGION}" = us-east-1 ]; then
   [ "$(root_volume)" = "${ROOT}" ] || { echo "FAIL: EC2 root volume or Name tag changed" >&2; exit 1; }
   deploy_phase volume --pin-cc-api Tagged
   assert_ec2_state false false
-  check_phase_tags tags volume
-  check_standby
+  check_phase_tags tags seed
+  check_standby 3
   drift_clean "Phase 7"
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
   aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${INSTANCE}"

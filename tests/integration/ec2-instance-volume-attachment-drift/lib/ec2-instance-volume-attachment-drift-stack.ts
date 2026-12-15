@@ -41,10 +41,10 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
       });
       const volume = new ec2.CfnVolume(this, 'Replicated', {
         availabilityZone: process.env.CDKD_TEST_PRIMARY_AZ,
-        size: 2,
+        size: phase === 'volume' ? 3 : 2,
         volumeType: 'gp3',
         encrypted: true,
-        tags: [{ key: 'Phase', value: phase === 'volume' ? 'volume' : 'seed' }],
+        tags: [{ key: 'Phase', value: 'seed' }],
       });
       // The pinned L1 does not yet expose this property.
       if (phase !== 'volume') {
