@@ -802,6 +802,7 @@ export async function replayFailedOperationsUnbound(
                   typedPayloadLeaves: prev.typedPayloadLeaves, // go-to-k/cdkd#6309
                   recordedCustomResourceStackId: current.customResourceStackId, // #7400
                   restoredObservedProperties: prev.observedProperties, // go-to-k/cdkd#6519
+                  ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
                   ...revertUpdatePolicyContext(op.updatePolicy),
                 },
               ],
@@ -881,8 +882,7 @@ export async function replayFailedOperationsUnbound(
               unsettledItemsOf(prev)
             );
           }
-          // go-to-k/cdkd#4225, the `revert` arm's twin: its previous side is
-          // the failed attempt's bag.
+          // #4225: compare policies against the failed attempt's bag.
           if (updatePartialReason(revertFailedResult) === undefined) {
             inlinePolicyWriters.record(
               op.logicalId,

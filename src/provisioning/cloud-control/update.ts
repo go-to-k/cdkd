@@ -81,6 +81,7 @@ import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
+import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
@@ -203,6 +204,23 @@ export async function updateInIdLogScope(
       resourceType,
       withoutKeys(stripNullValues(properties) as Record<string, unknown>, omit)
     );
+
+    // Lazy and shared by replay and patch corrections below.
+    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
+    if (resourceType === 'AWS::Cognito::UserPool') {
+      await restoreCognitoVerification(
+        previousProperties,
+        cleanProperties,
+        cleanPreviousProperties,
+        physicalId,
+        context,
+        () => live.readRequired('restore the Cognito verification settings', true),
+        () =>
+          idLog.warn(
+            `${logicalId}: rollback could not verify the prior WebAuthnUserVerification setting. Check the user pool and restore its verification requirement before retrying.`
+          )
+      );
+    }
 
     if (resourceType === NETWORK_INTERFACE_TYPE) {
       normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
@@ -403,7 +421,6 @@ export async function updateInIdLogScope(
     // go-to-k/cdkd#6581: this and the gap carry below share ONE GetResource;
     // nothing is written to AWS between the two reads.
     // go-to-k/cdkd#8073: throttles retried; a correction that needs it refuses on a failed read.
-    const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
     const readLiveModel = (): Promise<Record<string, unknown> | undefined> => live.read();
     if (hasCcReadBackEmptyKeys(resourceType)) {
       patch = withCcReadBackEmptyKeyRemovals(
@@ -484,6 +501,18 @@ export async function updateInIdLogScope(
         'remove the read-back spelling Cloud Control refuses beside the written one'
       )
     );
+
+    if (resourceType === 'AWS::Cognito::UserPool') {
+      patch = await withCognitoRemovals(
+        patch,
+        cleanPreviousProperties,
+        cleanProperties,
+        physicalId,
+        () => live.readRequired('identify the Cognito verification settings to remove', true),
+        context
+      );
+      if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
+    }
 
     let keptAllocations: Map<string, unknown> | undefined;
     const recordAllocations = (result: ResourceUpdateResult): ResourceUpdateResult => {

@@ -398,8 +398,8 @@ export function buildMfaConfigRequest(
   // gate would issue a wasteful SetUserPoolMfaConfig with an empty
   // EmailMfaConfiguration on every no-drift deploy of a pool that never used
   // MFA — which AWS may also reject (email-OTP needs the Essentials tier). The
-  // trade-off vs. EmailVerificationMessage's `!== undefined` gate: clearing an
-  // email-OTP template back to "" via drift-revert is not supported here, but
+  // update path also skips empty EmailVerificationMessage (#6645).
+  // Clearing an email-OTP template back to "" via drift-revert is unsupported, but
   // a no-op deploy staying a true no-op is the more important property for the
   // post-create control-plane API.
   const emailMessage =

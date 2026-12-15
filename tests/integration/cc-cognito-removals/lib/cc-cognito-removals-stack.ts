@@ -1,0 +1,53 @@
+import * as cdk from 'aws-cdk-lib';
+import type { Construct } from 'constructs';
+
+/**
+ * Cloud Control reads the same verification text under two sets of keys.
+ * WebAuthn settings live on the separate MFA configuration (#8325, #8326).
+ *
+ * covers: AWS::Cognito::UserPool
+ */
+export class CcCognitoRemovalsStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    const phase = process.env.CDKD_TEST_UPDATE ?? 'nested';
+    const nested = phase === 'nested' && process.env.CDKD_TEST_REMOVAL !== 'true';
+    const legacy = phase === 'legacy' || phase === 'siblings';
+    const factor = phase === 'factor' || phase === 'rollback' || phase === 'rollback-factor';
+    const preferred = phase === 'preferred' || phase === 'rollback-preferred';
+    const pool = new cdk.CfnResource(this, 'Pool', {
+      type: 'AWS::Cognito::UserPool',
+      properties: {
+        UserPoolName: `${id}-${process.env.CDKD_TEST_RUN_ID ?? 'standalone'}`,
+        UserPoolTier: 'ESSENTIALS',
+        AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+        UserPoolTags: { Probe: nested ? 'before' : 'after' },
+        VerificationMessageTemplate: nested
+          ? {
+              DefaultEmailOption: 'CONFIRM_WITH_CODE',
+              EmailSubject: 'Nested subject',
+              EmailMessage: 'Nested code {####}',
+            }
+          : undefined,
+        EmailVerificationMessage: legacy ? 'Legacy code {####}' : undefined,
+        EmailVerificationSubject:
+          phase === 'legacy' ? 'Legacy subject' : phase === 'rollback' ? 'Rollback subject' : undefined,
+        SmsVerificationMessage: legacy ? 'SMS code {####}' : undefined,
+        WebAuthnUserVerification: nested ? 'required' : preferred ? 'preferred' : undefined,
+        WebAuthnFactorConfiguration: factor ? 'SINGLE_FACTOR' : undefined,
+      },
+    });
+    pool.overrideLogicalId('Pool');
+    pool.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    if (phase === 'rollback' || phase === 'rollback-preferred' || phase === 'rollback-factor') {
+      // The Ref forces the update to finish first. Cognito forbids spaces
+      // in group names, so no group is created.
+      new cdk.CfnResource(this, 'InvalidGroup', {
+        type: 'AWS::Cognito::UserPoolGroup',
+        properties: { UserPoolId: pool.ref, GroupName: 'invalid group' },
+      });
+    }
+  }
+}

@@ -28,7 +28,8 @@
  *   CloudFormation only warns and its handler sends the update without the
  *   key), or a handler that turns the `remove` into a call AWS refuses (an
  *   empty EKS nodegroup config update, a patch dragging create-only members).
- *   The Cloud Control update leaves such a key out of BOTH sides of the
+ *   Cognito instead clears a setting CloudFormation would keep when the
+ *   last WebAuthn property goes away (#8326). The update omits such a key on both sides of the
  *   patch ({@link ccKeptRemovalKeysToOmit}), so no op names it and AWS keeps
  *   the value, as under CloudFormation. The record follows the template, as
  *   for every other `kept-cfn-parity` row.
@@ -109,9 +110,8 @@ export interface CcRemovalMeasurement {
    */
   readonly onlyWhileDeclared?: readonly string[];
   /**
-   * For `refuse-cfn-fails`: refused only while none of these sibling
-   * properties is declared on this deploy. CloudFormation accepts the removal
-   * beside them.
+   * The refusal or kept-value omission applies only while none of these
+   * sibling properties is declared. Otherwise send the removal.
    *
    * cfn-verdict: cc-top-level-removal-refusals (CloudFormation A/B in #8040)
    */
@@ -128,8 +128,8 @@ export interface CcRemovalMeasurement {
    */
   readonly schemaRequired?: true;
   /**
-   * For `kept-cfn-parity`: why Cloud Control cannot apply the `remove` that
-   * CloudFormation completes with the value kept (go-to-k/cdkd#8169). The
+   * For `kept-cfn-parity`: why removing the property in Cloud Control
+   * would fail or clear a value CloudFormation keeps (#8169, #8326). The
    * Cloud Control update leaves the key out of its patch
    * ({@link ccKeptRemovalKeysToOmit}).
    */
@@ -757,7 +757,7 @@ export function measuredTable(
  * with `omitRemoval` whose property the desired bag does not declare
  * (absent or `null`, as the patch's null strip reads it) while the previous
  * bag holds a value. CloudFormation completes such an update and AWS keeps
- * the value; a Cloud Control `remove` of it fails instead. A desired value is a change and is sent as one;
+ * the value. A Cloud Control removal would fail or clear it. A desired value is sent as a change;
  * a previous side holding nothing has nothing to remove. Sorted; empty for a
  * type with no such row.
  */
@@ -777,6 +777,7 @@ export function ccKeptRemovalKeysToOmit(
         ([property, measurement]) =>
           measurement.verdict === 'kept-cfn-parity' &&
           measurement.omitRemoval !== undefined &&
+          !measurement.onlyWhileUndeclared?.some((key) => held(desired, key)) &&
           !held(desired, property) &&
           held(previous, property)
       )

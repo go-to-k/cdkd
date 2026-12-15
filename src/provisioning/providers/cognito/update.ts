@@ -191,7 +191,9 @@ export function warnOnKeptRemovedMembers(
   // WebAuthn (issue #7128): with no MFA-routed property left, no full-replace
   // `SetUserPoolMfaConfig` goes out, and the factor reset carries the live
   // WebAuthn block (`resetMfaConfigOff`), so a removed WebAuthn property stays
-  // on the pool. CloudFormation's result for that removal is unmeasured.
+  // on the pool. CloudFormation also kept WebAuthnUserVerification when
+  // the last factor setting was removed (#8326). A declared EnabledMfas,
+  // even [], changed the CloudFormation result in the paired control.
   // Not on `drift --revert`: its previous side is the live readback, which
   // fills the WebAuthn keys from any live block, so it names no removal.
   if (previousIsLiveReadback || hasMfaConfigProps(properties)) return;

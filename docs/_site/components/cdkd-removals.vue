@@ -97,7 +97,13 @@ onMounted(async () => {
             <strong v-else>cdkd blocks this removal because CloudFormation rejects it.</strong>
             <div v-if="row.measurement.onlyWhileDeclared"
             >The refusal requires at least one of these settings to remain in the template — {{ row.measurement.onlyWhileDeclared.join(', ') }}.</div>
-            <div v-if="row.measurement.onlyWhileUndeclared"
+            <div
+              v-if="
+                row.measurement.onlyWhileUndeclared &&
+                row.measurement.verdict === 'kept-cfn-parity'
+              "
+            >The old value is kept only when the template omits all of these settings — {{ row.measurement.onlyWhileUndeclared.join(', ') }}. Declaring any of them resets the removed value.</div>
+            <div v-else-if="row.measurement.onlyWhileUndeclared"
             >The refusal applies only if the template omits all of the following — {{ row.measurement.onlyWhileUndeclared.join(', ') }}.</div>
             <div v-if="row.measurement.onlyWhileSetUnchanged"
             >Also requires unchanged membership in {{ row.measurement.onlyWhileSetUnchanged }}. Reordering does not change membership.</div>

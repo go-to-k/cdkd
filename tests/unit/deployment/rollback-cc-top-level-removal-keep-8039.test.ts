@@ -163,6 +163,27 @@ async function runArm(
   return { update, readCurrentState, warn, record: state['Assoc'] };
 }
 
+it.each(['revert', 'revert-failed'] as const)(
+  '%s distinguishes copied EnabledMfas from an unchanged factor (#8326)',
+  async (arm) => {
+    const methods = { EnabledMfas: ['SOFTWARE_TOKEN_MFA'] };
+    for (const copied of [true, false]) {
+      const run = await runArm(arm, {
+        type: 'AWS::Cognito::UserPool',
+        restored: copied ? {} : methods,
+        current: { ...methods, UserPoolTags: { stage: 'changed' } },
+        attempted: { ...methods, UserPoolTags: { stage: 'changed' } },
+        live: async () => methods,
+      });
+      const [, , , desired, , context] = run.update.mock.calls[0]!;
+      // Failed attempts have no confirmed write-only value to copy.
+      const held = copied && arm === 'revert';
+      expect(desired).toEqual(copied && !held ? {} : methods);
+      expect(context.replayKeptProperties).toEqual(held ? new Set(['EnabledMfas']) : undefined);
+    }
+  }
+);
+
 function warned(run: ArmRun): string {
   return run.warn.mock.calls.map((c) => String(c[0])).join('\n');
 }
@@ -495,6 +516,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       });
       expect(run.readCurrentState).toHaveBeenCalledTimes(1);
       expect(run.update.mock.calls[0]![3][property]).toEqual([SG_LIVE]);
+      expect(run.update.mock.calls[0]![5].replayKeptProperties).toEqual(new Set([property]));
       expect(run.record?.properties?.[property]).toEqual([SG_LIVE]);
       expect(warned(run)).toContain(`${property} is kept, not removed`);
       expect(warned(run)).not.toContain(SG_LIVE);

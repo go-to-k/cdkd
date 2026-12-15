@@ -208,7 +208,13 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     );
     expect(unknown, 'a condition naming no property of the type never holds').toEqual([]);
     for (const { measurement } of conditioned) {
-      expect(measurement.verdict).toBe('refuse-cfn-fails');
+      if (measurement.verdict === 'kept-cfn-parity') {
+        expect(measurement.onlyWhileUndeclared?.length).toBeGreaterThan(0);
+        expect(measurement.omitRemoval).toBeTruthy();
+        expect(measurement.onlyWhileDeclared).toBeUndefined();
+      } else {
+        expect(measurement.verdict).toBe('refuse-cfn-fails');
+      }
     }
   });
 
@@ -226,7 +232,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     expect(writeOnlyHere.length).toBeGreaterThanOrEqual(17);
   });
 
-  it('requires route-specific refusals and plain observations on SDK-backed types (#8040)', () => {
+  it('limits SDK-backed types to observations, route-specific refusals and the measured Cognito omission (#8040)', () => {
     const shared = rows.filter(({ type }) => !ccOnly.has(type));
     expect(shared.length).toBeGreaterThanOrEqual(15);
     for (const { type, property, measurement } of shared) {
@@ -234,6 +240,13 @@ describe('Cloud Control top-level removal population (#8037)', () => {
       expect(tier1WithHandlers, label).toContain(type);
       if (refusesRemoval(measurement)) {
         expect(measurement.onlyViaCloudControl, label).toBe(true);
+      } else if (label === 'AWS::Cognito::UserPool.WebAuthnUserVerification') {
+        expect(measurement.verdict).toBe('kept-cfn-parity');
+        expect(measurement.omitRemoval).toBeTruthy();
+        expect(measurement.onlyWhileUndeclared).toEqual([
+          'EnabledMfas', 'WebAuthnRelyingPartyID', 'WebAuthnFactorConfiguration',
+        ]);
+        expect(Object.keys(measurement).sort()).toEqual(['evidence', 'measuredOn', 'omitRemoval', 'onlyWhileUndeclared', 'verdict']);
       } else {
         expect(Object.keys(measurement).sort(), label).toEqual(['evidence', 'measuredOn', 'verdict']);
       }
