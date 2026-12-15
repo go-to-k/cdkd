@@ -351,6 +351,17 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # zsh (see `install zsh for the paste harness` below) installs in the
+      # background while setup-vp, install and build run. In line, apt took
+      # 13-64 s on the path of every shard, the slowest of which sets the
+      # job's wall time (main runs of 2026-12-14/15). The step exits at once:
+      # the background shell holds none of its output, outlives it, and writes
+      # apt's exit code last.
+      - name: start installing zsh in the background
+        run: |
+          ( { sudo apt-get update -qq && sudo apt-get install -y -qq zsh; } > /tmp/zsh-apt.log 2>&1
+            echo $? > /tmp/zsh-apt.rc ) < /dev/null > /dev/null 2>&1 &
+
       - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1
         with:
           node-version: "26"
@@ -376,7 +387,10 @@ jobs:
       - name: install zsh for the paste harness
         timeout-minutes: 12
         run: |
-          if ! { sudo apt-get update -qq && sudo apt-get install -y -qq zsh; }; then
+          # Waits for the background apt started after checkout.
+          while [ ! -s /tmp/zsh-apt.rc ]; do sleep 1; done
+          if [ "$(cat /tmp/zsh-apt.rc)" != 0 ]; then
+            cat /tmp/zsh-apt.log
             echo "::warning::apt could not install zsh; falling back to Homebrew"
             /home/linuxbrew/.linuxbrew/bin/brew install zsh
             sudo ln -sf /home/linuxbrew/.linuxbrew/bin/zsh /usr/local/bin/zsh
