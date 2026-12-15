@@ -38,10 +38,10 @@ const ROOT = resolve(__dirname, '../../..');
 const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 /** The baseline's pair count: shrink-only. */
 // #8286: the four ODB backup resets need an Oracle Database@AWS subscription.
-// #8318: +8 pairs a schema refresh added (IAM Role, RAM Permission, SSO TrustedTokenIssuer).
-const BASELINE_PAIRS = 12314;
+// #8318: +7 pairs a schema refresh added (IAM Role on Cloud Control, RAM Permission, SSO TrustedTokenIssuer).
+const BASELINE_PAIRS = 12313;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'f49ae1ff8d6dc5c47a363edbcfe27e629d2c1b6f477d5ce33691dd0614ed7963';
+const BASELINE_DIGEST = '230fd5dcb4e15e7a840c6923ae949aca807a3bedeac6aa5130023b8460292c9f';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

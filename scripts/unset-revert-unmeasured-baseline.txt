@@ -2057,7 +2057,7 @@ sdk AWS::IAM::Group GroupName ManagedPolicyArns Path Policies
 sdk AWS::IAM::InstanceProfile InstanceProfileName Path Roles
 sdk AWS::IAM::ManagedPolicy Description Groups ManagedPolicyName Path PolicyDocument Roles Users
 sdk AWS::IAM::Policy PolicyDocument PolicyName
-sdk AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration MaxSigninSessionDuration Path PermissionsBoundary Policies RoleName Tags
+sdk AWS::IAM::Role AssumeRolePolicyDocument Description ManagedPolicyArns MaxSessionDuration Path PermissionsBoundary Policies RoleName Tags
 sdk AWS::IAM::User Groups LoginProfile ManagedPolicyArns Path PermissionsBoundary Policies UserName
 sdk AWS::Kinesis::Stream DesiredShardLevelMetrics MaxRecordSizeInKiB Name RecordDistributionStrategy RetentionPeriodHours ShardCount StreamEncryption StreamModeDetails Tags
 sdk AWS::Kinesis::StreamConsumer ConsumerName StreamARN Tags

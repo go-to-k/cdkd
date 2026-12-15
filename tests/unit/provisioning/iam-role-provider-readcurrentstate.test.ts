@@ -119,6 +119,22 @@ describe('IAMRoleProvider.readCurrentState', () => {
     });
   });
 
+  it('reads MaxSigninSessionDuration back where the template declares it (#8318)', async () => {
+    mockSend.mockResolvedValueOnce({
+      Role: { RoleName: 'my-role', MaxSessionDuration: 3600, MaxSigninSessionDuration: 10800 },
+    });
+    mockSend.mockResolvedValueOnce({ AttachedPolicies: [] });
+    mockSend.mockResolvedValueOnce({ PolicyNames: [], IsTruncated: false });
+    mockSend.mockResolvedValueOnce({ Tags: [], IsTruncated: false });
+
+    const result = await provider.readCurrentState('my-role', 'Logical', 'AWS::IAM::Role', {
+      MaxSigninSessionDuration: 10800,
+    });
+
+    expect(mockSend).toHaveBeenCalledTimes(4);
+    expect((result as Record<string, unknown>)['MaxSigninSessionDuration']).toBe(10800);
+  });
+
   it('returns RESOURCE_NOT_FOUND when role does not exist', async () => {
     mockSend.mockRejectedValueOnce(
       new NoSuchEntityException({ message: 'gone', $metadata: {} })
