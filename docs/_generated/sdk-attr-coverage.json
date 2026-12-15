@@ -23,48 +23,6 @@
       ]
     },
     {
-      "resourceType": "AWS::DocDB::DBCluster",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::EC2::NetworkAclEntry",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::EC2::SecurityGroup",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::EC2::SubnetRouteTableAssociation",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
-      "resourceType": "AWS::ElasticLoadBalancingV2::ListenerCertificate",
-      "attribute": "Id",
-      "primaryIdentifier": [
-        "Id"
-      ]
-    },
-    {
       "resourceType": "AWS::IAM::Policy",
       "attribute": "Id",
       "primaryIdentifier": [
@@ -79,7 +37,7 @@
     "gap": 0,
     "knownGap": 0,
     "refused": 2,
-    "servedIdentifiers": 8
+    "servedIdentifiers": 2
   },
   "types": [
     {

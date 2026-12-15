@@ -14,6 +14,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { isReadableBag } from '../../types/state.js';
 import type { OrphanRewriteOptions } from './types.js';
+import { isRejectedGetAtt } from '../../deployment/intrinsic-resolver/getatt-refusals.js';
 import { isUnexposedRecordedIdentity } from '../../deployment/unexposed-identity-attribute.js';
 import { secretPhysicalIdSegment } from '../../provisioning/secret-physical-id.js';
 import {
@@ -205,6 +206,16 @@ export class AttributeFetcher {
     // read fields of the record, and the fallback would index its `attributes`.
     if (!isResolvableOrphanRecord(orphan)) {
       return { ok: false, reason: UNREADABLE_ORPHAN_RECORD_REASON };
+    }
+    // #8329: a successful read or --force fallback cannot make this a valid GetAtt.
+    if (isRejectedGetAtt(orphan.resourceType, attribute)) {
+      return {
+        ok: false,
+        reason:
+          `CloudFormation does not support this attribute in Fn::GetAtt ` +
+          `(${displaySafe(orphan.resourceType, { asciiOnly: true })}.${displaySafe(attribute, { asciiOnly: true })})` +
+          `. Remove the reference. --force leaves it unresolved.`,
+      };
     }
     // go-to-k/cdkd#6655: an identity id cdkd records but CloudFormation does
     // not expose (`TableId`) is never substituted -- neither the record, the

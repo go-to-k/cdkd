@@ -151,6 +151,20 @@ The state record can hold the other secret inside the stored reference.
 [`cdkd scrub`](cli-scrub.md) does not remove it. Deploy the corrected
 template, which rewrites the record, and rotate the secret.
 
+## "CloudFormation does not support this attribute in Fn::GetAtt"
+
+CloudFormation rejects some attributes even when they appear in a resource
+schema. For example, `Id` on `AWS::DocDB::DBCluster` and
+`AWS::ElasticLoadBalancingV2::ListenerCertificate` cannot be read with
+`Fn::GetAtt` or a `${Resource.Id}` substitution. Remove the reference. Use
+`Ref` for a DocumentDB cluster's name.
+
+cdkd checks these references before reading stored attributes or asking AWS.
+A resource property using one fails. A stack output using one is skipped with
+a warning, or fails the deploy with `--strict-getatt`. When `cdkd orphan`
+finds one in a sibling's saved properties, `--force` leaves that reference
+unresolved even if the state has a cached value.
+
 ## "Cannot resolve" a GetAtt on a resource an older cdkd deployed
 
 ```

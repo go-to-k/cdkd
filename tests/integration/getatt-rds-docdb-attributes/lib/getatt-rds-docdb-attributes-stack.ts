@@ -180,6 +180,8 @@ exports.handler = async (event) => {
     });
     echoed.node.addDependency(docInstance);
 
+    // #8329: CloudFormation accepts the change set but rejects this output during execution.
+    new cdk.CfnOutput(this, 'UnsupportedClusterId', { value: docCluster.getAtt('Id').toString() });
     new cdk.CfnOutput(this, 'Echo', { value: echoed.getAttString('Json') });
     // The dotted members, from the same record as the whole objects.
     new cdk.CfnOutput(this, 'DbEndpointAddress', { value: cfnDb.attrEndpointAddress });

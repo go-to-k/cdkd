@@ -51,6 +51,7 @@ import {
 import {
   guardedPhysicalIdFallback,
   refuseEndpointTheEngineLacks,
+  refuseRejectedGetAtt,
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
@@ -245,6 +246,9 @@ export async function resolveGetAtt(
   // an older record holds a value for it, and with no re-read for a value no
   // read can produce.
   refuseEndpointTheEngineLacks(resolver, resource, logicalId, attributeName, context);
+  // #8329: neither an older record nor a fresh provider read can make a
+  // CloudFormation-rejected attribute valid, even with --strict-getatt off.
+  refuseRejectedGetAtt(resolver, resource.resourceType, logicalId, attributeName, context);
   // go-to-k/cdkd#6655: an identity id cdkd records but CloudFormation does
   // not expose (`TableId`) is refused before the record is read.
   refuseUnexposedRecordedIdentity(

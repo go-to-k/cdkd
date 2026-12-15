@@ -99,6 +99,11 @@ export class ListenerCertVgwPropagationStack extends cdk.Stack {
       );
     }
 
+    // #8329: CloudFormation rejects this schema identifier in GetAtt.
+    if (phase === 'v1') {
+      const extra = listener.node.findChild('Extra1').node.defaultChild as elbv2.CfnListenerCertificate;
+      new cdk.CfnOutput(this, 'UnsupportedCertificateId', { value: extra.getAtt('Id').toString() });
+    }
     new cdk.CfnOutput(this, 'ListenerArn', { value: listener.listenerArn });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }

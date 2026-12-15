@@ -18,7 +18,11 @@ describe('sdk-attr-coverage refused attributes (#6242)', () => {
     );
     const set = parseResolverAttributeSet(source);
     expect(set.has('AWS::EFS::MountTarget.Id')).toBe(true);
-    expect(set.size).toBeGreaterThanOrEqual(4);
+    expect(set.has('AWS::EC2::NetworkAclEntry.Id')).toBe(true);
+    expect(set.has('AWS::EC2::SecurityGroup.Id')).toBe(true);
+    expect(set.has('AWS::EC2::SubnetRouteTableAssociation.Id')).toBe(true);
+    expect(set.has('AWS::EC2::VPNGatewayRoutePropagation.Id')).toBe(true);
+    expect(set.size).toBeGreaterThanOrEqual(8);
   });
 
   it('reads CFN_REJECTED_GETATT_ATTRIBUTES out of the real resolver source', () => {
@@ -28,6 +32,8 @@ describe('sdk-attr-coverage refused attributes (#6242)', () => {
     );
     const set = parseResolverAttributeSet(source, 'CFN_REJECTED_GETATT_ATTRIBUTES');
     expect(set.has('AWS::CloudFormation::Stack.StackId')).toBe(true);
+    expect(set.has('AWS::DocDB::DBCluster.Id')).toBe(true);
+    expect(set.has('AWS::ElasticLoadBalancingV2::ListenerCertificate.Id')).toBe(true);
     expect(set.has('AWS::EFS::MountTarget.Id')).toBe(false);
   });
 
