@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 525
+# Ceiling: 511
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -109,17 +109,14 @@ AWS::DocDB::DBInstance CertificateRotationRestart
 AWS::DocDBElastic::Cluster AdminUserPassword
 AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
-AWS::EC2::Instance AdditionalInfo BlockDeviceMappings PropagateTagsToVolumeOnCreation
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
 AWS::EC2::TransitGateway EncryptionSupport
 AWS::EC2::TransitGatewayPeeringAttachment Options
 AWS::EC2::TransitGatewayVpcAttachment AddSubnetIds RemoveSubnetIds
 AWS::EC2::VPCEncryptionControl ApiGatewayV2ExclusionInput EgressOnlyInternetGatewayExclusionInput ElasticFileSystemExclusionInput GlobalAcceleratorExclusionInput InternetGatewayExclusionInput LambdaExclusionInput NatGatewayExclusionInput VirtualPrivateGatewayExclusionInput VpcLatticeExclusionInput VpcPeeringExclusionInput
-AWS::EC2::VPCEndpointService ContributorInsightsEnabled
 AWS::EC2::VPCPeeringConnection AssumeRoleRegion PeerRoleArn
 AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions
-AWS::EC2::Volume MultiAvailabilityZoneConfiguration
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
 AWS::ECS::Service GatewayConnectors VolumeConfigurations
@@ -134,8 +131,6 @@ AWS::ElastiCache::GlobalReplicationGroup AutomaticFailoverEnabled CacheNodeType 
 AWS::ElastiCache::ReplicationGroup CacheParameterGroupName CacheSecurityGroupNames EngineVersion NodeGroupConfiguration NotificationTopicArn NumNodeGroups PreferredMaintenanceWindow PrimaryClusterId SecurityGroupIds
 AWS::ElasticBeanstalk::Environment OptionSettings TemplateName
 AWS::ElasticLoadBalancingProxy::Proxy ConfigurationArchive ConfigurationFile
-AWS::ElasticLoadBalancingV2::Listener DefaultActions
-AWS::ElasticLoadBalancingV2::LoadBalancer EnableCapacityReservationProvisionStabilize
 AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
@@ -244,7 +239,7 @@ AWS::Route53::RecordSet Comment
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
-AWS::S3::Bucket MetadataConfiguration ReplicationConfiguration
+AWS::S3::Bucket MetadataConfiguration
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod
@@ -268,7 +263,6 @@ AWS::ServerlessRepo::Application ReadmeBody
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
-AWS::Synthetics::Canary DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags VisualReference VisualReferences
 AWS::Timestream::ScheduledQuery ClientToken
 AWS::Transcribe::MedicalVocabulary VocabularyFileUri
 AWS::Transcribe::Vocabulary DataAccessRoleArn Phrases VocabularyFileUri

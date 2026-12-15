@@ -435,6 +435,10 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::S3::Bucket',
     {
+      ReplicationConfiguration: refuseOmission(
+        'CloudFormation removed the replication configuration, while Cloud Control kept the rule',
+        'keep ReplicationConfiguration declared and set each unwanted rule to Disabled'
+      ),
       AccessControl: refuseOmission(
         'omitting AccessControl does not prove that S3 removed earlier ACL grants',
         'keep AccessControl declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
@@ -580,7 +584,36 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     // Removed from `false`: both arms fall back to rotating on the update.
     { RotateImmediatelyOnUpdate: MEASURED },
   ],
-  ['AWS::Synthetics::Canary', { StartCanaryAfterCreation: MEASURED_IN_8040 }],
+  [
+    'AWS::Synthetics::Canary',
+    {
+      DeleteLambdaResourcesOnCanaryDeletion: refuseOmission(
+        'both paths kept automatic Lambda cleanup after the deletion flag was removed',
+        'keep DeleteLambdaResourcesOnCanaryDeletion explicit to preserve the intended cleanup behavior'
+      ),
+      DryRunAndUpdate: refuseOmission(
+        'both canaries stayed ready, but that does not verify whether an update ran a dry run',
+        'set DryRunAndUpdate explicitly to choose whether to test the update first'
+      ),
+      ResourcesToReplicateTags: refuseOmission(
+        'the tags stayed on the canary, but the service read did not show whether later changes would reach the Lambda function',
+        'keep ResourcesToReplicateTags declared to specify which resources receive tag changes'
+      ),
+      VisualReference: refuseOmission(
+        'neither path exposed a stored baseline for the next run, so removing VisualReference cannot be verified',
+        'keep VisualReference declared with the intended baseline'
+      ),
+      VisualReferences: refuseOmission(
+        'neither path exposed a stored baseline for the next run, so removing VisualReferences cannot be verified',
+        'keep VisualReferences declared with the intended baseline'
+      ),
+      Replicas: refuseOmission(
+        'CloudFormation removed the replica, while Cloud Control left it active in the other Region',
+        'keep Replicas declared with the intended locations'
+      ),
+      StartCanaryAfterCreation: MEASURED_IN_8040,
+    },
+  ],
   [
     'AWS::ServiceCatalog::Portfolio',
     // A request flag: `describe-portfolio` is the same on both arms.

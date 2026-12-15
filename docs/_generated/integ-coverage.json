@@ -2126,6 +2126,7 @@
           "l1"
         ],
         "ec2-instance-volume-attachment-drift": [
+          "l1",
           "l2"
         ],
         "ec2-route-targets": [
@@ -4729,6 +4730,7 @@
           "l2"
         ],
         "ec2-instance-volume-attachment-drift": [
+          "l1",
           "l2"
         ],
         "ec2-route-targets": [
@@ -5789,6 +5791,7 @@
           "l2"
         ],
         "ec2-instance-volume-attachment-drift": [
+          "l1",
           "l2"
         ],
         "ec2-route-targets": [

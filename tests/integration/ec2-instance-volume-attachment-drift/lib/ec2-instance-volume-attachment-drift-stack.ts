@@ -19,6 +19,43 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
+    // #8310 uses an unattached Multi-AZ volume and a Cloud Control instance.
+    // Keep these out of the SDK attachment drift check in phases 1–6.
+    const phase = process.env.CDKD_TEST_EC2_OMIT;
+    if (phase) {
+      const vpc = new ec2.CfnVPC(this, 'Network', { cidrBlock: '10.0.0.0/24' });
+      const subnet = new ec2.CfnSubnet(this, 'Subnet', {
+        availabilityZone: process.env.CDKD_TEST_PRIMARY_AZ,
+        vpcId: vpc.ref,
+        cidrBlock: '10.0.0.0/24',
+      });
+      new ec2.CfnInstance(this, 'Tagged', {
+        imageId: process.env.CDKD_TEST_AMI,
+        instanceType: 't3.micro',
+        subnetId: subnet.ref,
+        tags: [
+          { key: 'Name', value: this.stackName },
+          { key: 'Phase', value: phase === 'seed' ? 'seed' : 'tags' },
+        ],
+        propagateTagsToVolumeOnCreation: phase === 'seed' ? true : undefined,
+      });
+      const volume = new ec2.CfnVolume(this, 'Replicated', {
+        availabilityZone: process.env.CDKD_TEST_PRIMARY_AZ,
+        size: 2,
+        volumeType: 'gp3',
+        encrypted: true,
+        tags: [{ key: 'Phase', value: phase === 'volume' ? 'volume' : 'seed' }],
+      });
+      // The pinned L1 does not yet expose this property.
+      if (phase !== 'volume') {
+        volume.addPropertyOverride('MultiAvailabilityZoneConfiguration', {
+          ConfigurationType: 'multi-az-1',
+          StandbyAvailabilityZones: [{ AvailabilityZone: process.env.CDKD_TEST_STANDBY_AZ }],
+        });
+      }
+      return;
+    }
+
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
       natGateways: 0,

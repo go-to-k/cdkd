@@ -22,6 +22,8 @@ export const CC_WRITE_ONLY_REMOVAL_EXCLUSIONS: Readonly<Record<string, string>> 
     'Joining a multi-account global table requires another account for the source table.',
   'AWS::EC2::ClientVpnEndpoint.DevicePostureOptions':
     'KMS denied endpoint creation for the test principal, including from the AWS CLI. Changing account permissions is outside this test.',
+  'AWS::EC2::Instance.AdditionalInfo':
+    'EC2 reserves this field for internal use. It rejected the initial launch. Adding it later left CloudFormation unable to restart the test instance.',
   'AWS::EC2::Subnet.EnableLniAtDeviceIndex':
     'A local network interface requires a subnet on an Outposts server.',
   'AWS::EC2::Volume.OutpostArn':

@@ -20,6 +20,8 @@
 #      /dev/sdf attached; `cdkd drift` exits 0 again.
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
+#   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -256,6 +258,84 @@ done
 assert_gone "volume ${PLAIN_VOL} still exists after destroy" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${PLAIN_VOL}"
 assert_gone "volume ${DECLARED_VOL} still exists after destroy" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${DECLARED_VOL}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
+# Multi-AZ EBS availability is regional. Look up the zone names in this account.
+if [ "${REGION}" = us-east-1 ]; then
+  echo "==> Phase 7: omit EC2 creation settings on Cloud Control (#8310)"
+  zone_name() {
+    aws ec2 describe-availability-zones --region "${REGION}" --zone-ids "$1" \
+      --query 'AvailabilityZones[0].ZoneName' --output text
+  }
+  CDKD_TEST_PRIMARY_AZ="$(zone_name use1-az1)"
+  CDKD_TEST_STANDBY_AZ="$(zone_name use1-az2)"
+  CDKD_TEST_AMI="$(aws ssm get-parameter --region "${REGION}" \
+    --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
+    --query 'Parameter.Value' --output text)"
+  export CDKD_TEST_PRIMARY_AZ CDKD_TEST_STANDBY_AZ CDKD_TEST_AMI
+  deploy_phase() {
+    local phase="$1"
+    shift
+    CDKD_TEST_EC2_OMIT="${phase}" node "${LOCAL_DIST}" deploy "${STACK}" \
+      --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+    STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+  }
+  assert_ec2_state() {
+    jq -e --arg iid "${INSTANCE}" --arg vol "${VOLUME}" --argjson tags "$1" --argjson multi "$2" '
+      .resources |
+      (.Tagged | .provisionedBy == "cc-api" and .physicalId == $iid and
+        ((.properties | has("PropagateTagsToVolumeOnCreation")) == $tags)) and
+      (.Replicated | .provisionedBy == "cc-api" and .physicalId == $vol and
+        ((.properties | has("MultiAvailabilityZoneConfiguration")) == $multi))
+    ' <<<"${STATE_JSON}" || { echo "FAIL: unexpected EC2 route, identity or properties (#8310)" >&2; exit 1; }
+  }
+  # A second, readable change proves the handler ran on each removal.
+  check_phase_tags() {
+    aws ec2 describe-tags --region "${REGION}" --filters \
+      "Name=resource-id,Values=${INSTANCE},${VOLUME}" "Name=key,Values=Phase" |
+      jq -e --arg iid "${INSTANCE}" --arg vol "${VOLUME}" --arg it "$1" --arg vt "$2" '
+        (.Tags | map({key: .ResourceId, value: .Value}) | from_entries) == {($iid): $it, ($vol): $vt}'
+  }
+  root_volume() {
+    aws ec2 describe-volumes --region "${REGION}" \
+      --filters "Name=attachment.instance-id,Values=${INSTANCE}" "Name=tag:Name,Values=${STACK}" |
+      jq -er '.Volumes | select(length == 1) | .[0].VolumeId'
+  }
+  check_standby() {
+    aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Volume \
+      --identifier "${VOLUME}" | jq -e --arg zone "${CDKD_TEST_STANDBY_AZ}" '
+        .ResourceDescription.Properties | fromjson | .MultiAvailabilityZoneConfiguration |
+        .ConfigurationType == "multi-az-1" and [.StandbyAvailabilityZones[].AvailabilityZone] == [$zone]'
+  }
+
+  deploy_phase seed
+  SEED_INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
+  deploy_phase seed --recreate-via-cc-api Tagged --force-stateful-recreation
+  INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
+  VOLUME="$(jq -er '.resources.Replicated.physicalId' <<<"${STATE_JSON}")"
+  [ "${INSTANCE}" != "${SEED_INSTANCE}" ] || { echo "FAIL: Tagged was not recreated" >&2; exit 1; }
+  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SEED_INSTANCE}"
+  assert_ec2_state true true
+  check_phase_tags seed seed
+  ROOT="$(root_volume)"
+  check_standby
+
+  deploy_phase tags --pin-cc-api Tagged
+  assert_ec2_state false true
+  check_phase_tags tags seed
+  [ "$(root_volume)" = "${ROOT}" ] || { echo "FAIL: EC2 root volume or Name tag changed" >&2; exit 1; }
+  deploy_phase volume --pin-cc-api Tagged
+  assert_ec2_state false false
+  check_phase_tags tags volume
+  check_standby
+  drift_clean "Phase 7"
+  node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${INSTANCE}"
+  for vol in "${ROOT}" "${VOLUME}"; do
+    aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}"
+    assert_gone "volume ${vol} still exists" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}"
+  done
+  assert_gone "state file still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+fi
 
 trap - EXIT INT TERM
 echo "PASS: ec2-instance-volume-attachment-drift"

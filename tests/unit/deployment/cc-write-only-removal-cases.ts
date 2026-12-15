@@ -8,6 +8,275 @@ interface RemovalCase {
 
 export const refused: (RemovalCase & { cause: string; next: string })[] = [
   {
+    type: 'AWS::Synthetics::Canary',
+    key: 'VisualReference',
+    val: {
+      BaseCanaryRunId: 'nextrun'
+    },
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-10.0',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => { return 1; };\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      ProvisionedResourceCleanup: 'AUTOMATIC',
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'neither path exposed a stored baseline for the next run, so removing VisualReference cannot be verified',
+    next: 'keep VisualReference declared with the intended baseline'
+  },
+  {
+    type: 'AWS::Synthetics::Canary',
+    key: 'VisualReferences',
+    val: [
+      {
+        BaseCanaryRunId: 'nextrun',
+        BrowserType: 'CHROME'
+      }
+    ],
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-16.1',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => { return 1; };\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      ProvisionedResourceCleanup: 'AUTOMATIC',
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'neither path exposed a stored baseline for the next run, so removing VisualReferences cannot be verified',
+    next: 'keep VisualReferences declared with the intended baseline'
+  },
+  {
+    type: 'AWS::Synthetics::Canary',
+    key: 'Replicas',
+    val: [
+      {
+        Location: 'us-west-2'
+      }
+    ],
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-19.1',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => { return 1; };\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      ProvisionedResourceCleanup: 'AUTOMATIC',
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'CloudFormation removed the replica, while Cloud Control left it active in the other Region',
+    next: 'keep Replicas declared with the intended locations'
+  },
+  {
+    type: 'AWS::Synthetics::Canary',
+    key: 'DeleteLambdaResourcesOnCanaryDeletion',
+    val: true,
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-16.1',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => {};\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'both paths kept automatic Lambda cleanup after the deletion flag was removed',
+    next: 'keep DeleteLambdaResourcesOnCanaryDeletion explicit to preserve the intended cleanup behavior'
+  },
+  {
+    type: 'AWS::Synthetics::Canary',
+    key: 'DryRunAndUpdate',
+    val: true,
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-16.1',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => {};\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      ProvisionedResourceCleanup: 'AUTOMATIC',
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'both canaries stayed ready, but that does not verify whether an update ran a dry run',
+    next: 'set DryRunAndUpdate explicitly to choose whether to test the update first'
+  },
+  {
+    type: 'AWS::Synthetics::Canary',
+    key: 'ResourcesToReplicateTags',
+    val: [
+      'lambda-function'
+    ],
+    base: {
+      Name: 'example',
+      RuntimeVersion: 'syn-nodejs-puppeteer-16.1',
+      Code: {
+        Handler: 'index.handler',
+        Script: 'exports.handler = async () => {};\n'
+      },
+      ArtifactS3Location: 's3://example/canary',
+      ExecutionRoleArn: 'role',
+      Schedule: {
+        Expression: 'rate(1 hour)'
+      },
+      StartCanaryAfterCreation: false,
+      ProvisionedResourceCleanup: 'AUTOMATIC',
+      Tags: [
+        {
+          Key: 'Probe',
+          Value: 'canary'
+        }
+      ]
+    },
+    cause: 'the tags stayed on the canary, but the service read did not show whether later changes would reach the Lambda function',
+    next: 'keep ResourcesToReplicateTags declared to specify which resources receive tag changes'
+  },
+  {
+    type: 'AWS::EC2::Instance',
+    key: 'BlockDeviceMappings',
+    val: [
+      {
+        DeviceName: '/dev/xvda',
+        Ebs: {
+          DeleteOnTermination: true,
+          VolumeSize: 10,
+          VolumeType: 'gp3',
+          Encrypted: true
+        }
+      }
+    ],
+    base: {
+      ImageId: 'ami-example',
+      InstanceType: 't3.micro'
+    },
+    cause: 'both paths replaced the instance and its root volume when the block device mapping was removed',
+    next: 'keep BlockDeviceMappings explicit to preserve the root volume settings'
+  },
+  {
+    type: 'AWS::EC2::VPCEndpointService',
+    key: 'ContributorInsightsEnabled',
+    val: false,
+    base: {
+      NetworkLoadBalancerArns: [
+        'arn'
+      ],
+      AcceptanceRequired: true
+    },
+    cause: 'the endpoint service remained available on both paths, but the service read did not report whether Contributor Insights was enabled',
+    next: 'keep ContributorInsightsEnabled explicitly set to the intended value'
+  },
+  {
+    type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    key: 'EnableCapacityReservationProvisionStabilize',
+    val: true,
+    base: {
+      Type: 'network',
+      Scheme: 'internal',
+      Subnets: [
+        'subnet'
+      ]
+    },
+    cause: 'the load balancer stayed active on both paths, but the read does not show whether future capacity reservations will wait for stabilization',
+    next: 'keep EnableCapacityReservationProvisionStabilize explicit to control when the update completes'
+  },
+  {
+    type: 'AWS::ElasticLoadBalancingV2::Listener',
+    key: 'DefaultActions',
+    val: [
+      {
+        Type: 'forward',
+        TargetGroupArn: 'group'
+      }
+    ],
+    base: {
+      LoadBalancerArn: 'lb',
+      Port: 9001,
+      Protocol: 'TCP'
+    },
+    cause: 'both paths left the forwarding action active and lost the dependency that keeps the target group until the listener is gone',
+    next: 'keep DefaultActions declared with the intended target group'
+  },
+  {
+    type: 'AWS::S3::Bucket',
+    key: 'ReplicationConfiguration',
+    val: {
+      Role: 'role',
+      Rules: [
+        {
+          Id: 'Probe',
+          Prefix: 'unused/',
+          Status: 'Disabled',
+          Destination: {
+            Bucket: 'copy'
+          }
+        }
+      ]
+    },
+    base: {
+      VersioningConfiguration: {
+        Status: 'Enabled'
+      }
+    },
+    cause: 'CloudFormation removed the replication configuration, while Cloud Control kept the rule',
+    next: 'keep ReplicationConfiguration declared and set each unwanted rule to Disabled'
+  },
+  {
     type: 'AWS::SecretsManager::Secret',
     key: 'GenerateSecretString',
     val: {
@@ -443,6 +712,39 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
 ];
 
 export const allowed: RemovalCase[] = [
+  {
+    type: 'AWS::EC2::Instance',
+    key: 'PropagateTagsToVolumeOnCreation',
+    val: true,
+    base: {
+      ImageId: 'ami-example',
+      InstanceType: 't3.micro',
+      Tags: [
+        {
+          Key: 'Name',
+          Value: 'example'
+        }
+      ]
+    }
+  },
+  {
+    type: 'AWS::EC2::Volume',
+    key: 'MultiAvailabilityZoneConfiguration',
+    val: {
+      ConfigurationType: 'multi-az-1',
+      StandbyAvailabilityZones: [
+        {
+          AvailabilityZone: 'us-east-1b'
+        }
+      ]
+    },
+    base: {
+      AvailabilityZone: 'us-east-1a',
+      VolumeType: 'gp3',
+      Size: 2,
+      Encrypted: true
+    }
+  },
   {
     type: 'AWS::CodeStarNotifications::NotificationRule',
     key: 'EventTypeId',
