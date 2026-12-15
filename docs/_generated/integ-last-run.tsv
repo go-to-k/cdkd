@@ -258,8 +258,6 @@ eventbridge-pipes	2026-12-09T03:23:13Z	PASS	321	verify.sh	rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbus-policy	2026-12-11T13:24:05Z	PASS	200	verify.sh	rc ok, orph clean; PR #8051 1639cde4f
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
-export	2026-12-15T11:33:43Z	PASS	881	verify.sh	us-east-1, destroy 0 errors, orphans clean
-export-common-shapes	2026-12-01T03:32:21Z	PASS	331	verify.sh	rc ok, orph clean; #7467
 export	2026-12-15T12:23:26Z	PASS	896	verify.sh	6b2c478c4 rc ok, orph clean
 export-common-shapes	2026-12-15T12:23:26Z	PASS	311	verify.sh	6b2c478c4 rc ok, orph clean (rerun alone; first run lost dist/ to a parallel build)
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
