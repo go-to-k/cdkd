@@ -21,7 +21,7 @@ import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
 import { safeMsg } from '../utils/display-safe.js';
-import { scheduleDescribeType } from './describe-type.js';
+import { isAwsEmulatorRegistryMiss, scheduleDescribeType } from './describe-type.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { PROPERTY_SHAPES } from './property-shape.generated.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
@@ -150,7 +150,7 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
 }
 
 /** The bundled property-shape table's answer for a type whose schema could not be read. */
-function fallbackTarget(resourceType: string, detail: string): StackTagTarget {
+function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
   // The shape table carries no tagging flags: a type whose `Tags` is
   // create-only (`AWS::Kinesis::StreamConsumer`, `tagUpdatable: false` live)
   // would otherwise be tagged, and so REPLACED, on the fallback path only.
@@ -172,10 +172,18 @@ function fallbackTarget(resourceType: string, detail: string): StackTagTarget {
       // A generated row that does not parse: no fallback.
     }
   }
+  // Under --aws-emulator no permission is missing: the emulator's registry
+  // lacks the type or answers a stub (go-to-k/cdkd#6249, #8366).
+  if (isAwsEmulatorRegistryMiss(error)) {
+    return {
+      kind: 'unknown',
+      reason: "AWS Emulator's CloudFormation registry has no full schema for it",
+    };
+  }
   return {
     kind: 'unknown',
     reason:
-      `its registry schema could not be read (cloudformation:DescribeType: ${detail}). ` +
+      `its registry schema could not be read (cloudformation:DescribeType: ${describeAwsFailure(error).detail}). ` +
       'Grant cloudformation:DescribeType so cdkd can tell how it takes tags',
   };
 }
@@ -204,7 +212,7 @@ export function getStackTagTarget(resourceType: string): Promise<StackTagTarget>
     })
     .catch((error: unknown) => {
       if (targetCache.get(resourceType) === entry) targetCache.delete(resourceType);
-      return fallbackTarget(resourceType, describeAwsFailure(error).detail);
+      return fallbackTarget(resourceType, error);
     });
   targetCache.set(resourceType, entry);
   return entry;

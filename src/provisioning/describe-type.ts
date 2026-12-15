@@ -34,7 +34,7 @@ import {
 } from '../utils/concurrency-limiter.js';
 import { getLogger } from '../utils/logger.js';
 import { awsEndpointOverrideActive } from '../utils/aws-client-defaults.js';
-import { safeMsg } from '../utils/display-safe.js';
+import { displaySafe, safeMsg } from '../utils/display-safe.js';
 import { verboseAwareText } from '../utils/aws-failure-text.js';
 
 /**
@@ -168,7 +168,13 @@ export function scheduleDescribeType(
           sleep:
             describeTypeRetryDelays.sleep ?? ((ms: number) => backoffSleep(ms, signal, urgency)),
         }
-      ),
+      ).then((response) => {
+        // After the retries, so the stub is never retried: it is an answer.
+        if (isAwsEmulatorStubSchema(response.Schema)) {
+          throw new AwsEmulatorStubSchemaError(resourceType);
+        }
+        return response;
+      }),
     { background: background === true }
   );
 }
@@ -246,16 +252,62 @@ let emulatorRegistryMissReported = false;
 /**
  * A DescribeType failure that is the AWS Emulator's registry not knowing the
  * type (go-to-k/cdkd#6249): `TypeNotFoundException` while `--aws-emulator`
- * points the clients at the emulator. Not a permission problem, so the
+ * points the clients at the emulator, or a stub schema in place of the type's
+ * ({@link isAwsEmulatorStubSchema}). Not a permission problem, so the
  * callers' "Grant cloudformation:DescribeType" warning has no remedy to give,
  * and the emulator lacks many types, so that warning came once per type.
  * Against real AWS this is always `false` and the callers warn as before.
  */
 export function isAwsEmulatorRegistryMiss(error: unknown): boolean {
   return (
-    awsEndpointOverrideActive() &&
-    (error as { name?: unknown } | null | undefined)?.name === 'TypeNotFoundException'
+    error instanceof AwsEmulatorStubSchemaError ||
+    (awsEndpointOverrideActive() &&
+      (error as { name?: unknown } | null | undefined)?.name === 'TypeNotFoundException')
   );
+}
+
+/**
+ * AWS Emulator answers `DescribeType` for a type its registry knows with a
+ * STUB schema (go-to-k/cdkd#8366): `typeName`, a few attribute `properties`,
+ * `sourceUrl`, sometimes `primaryIdentifier` — never `createOnlyProperties`,
+ * `writeOnlyProperties`, `readOnlyProperties`, `tagging`, `definitions` or
+ * `handlers`. Read as a registry schema, each absent key says "none": a
+ * create-only change was planned in place, and the committed snapshots a
+ * failed lookup answers from were never read. So the call reports the stub as
+ * the registry miss it amounts to ({@link isAwsEmulatorRegistryMiss}), and
+ * every reader answers as for a type the emulator's registry lacks.
+ *
+ * A published schema always carries `additionalProperties` (the provider
+ * definition meta-schema requires it), so its absence tells a stub from a
+ * full schema whose type has no create-only property, where AWS omits the
+ * `createOnlyProperties` key too. Against real AWS this is always `false`.
+ * An unparsable or missing `Schema` is left to the reader, as before.
+ */
+export function isAwsEmulatorStubSchema(schema: string | undefined): boolean {
+  if (schema === undefined || !awsEndpointOverrideActive()) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(schema);
+  } catch {
+    return false;
+  }
+  return (
+    typeof parsed === 'object' &&
+    parsed !== null &&
+    !Array.isArray(parsed) &&
+    !Object.hasOwn(parsed, 'additionalProperties')
+  );
+}
+
+/** The failure {@link scheduleDescribeType} reports for an {@link isAwsEmulatorStubSchema} answer. */
+export class AwsEmulatorStubSchemaError extends Error {
+  constructor(resourceType: string) {
+    super(
+      `AWS Emulator's CloudFormation registry answered a stub schema for ${displaySafe(resourceType, { asciiOnly: true })}`
+    );
+    this.name = 'AwsEmulatorStubSchemaError';
+    Object.setPrototypeOf(this, AwsEmulatorStubSchemaError.prototype);
+  }
 }
 
 /**
@@ -265,7 +317,7 @@ export function isAwsEmulatorRegistryMiss(error: unknown): boolean {
 export function reportAwsEmulatorRegistryMiss(resourceType: string, fallback: string): void {
   const logger = getLogger().child('DescribeType');
   logger.debug(
-    safeMsg`--aws-emulator: the emulator's CloudFormation registry has no schema for ${resourceType}; ${fallback}.`
+    safeMsg`--aws-emulator: the emulator's CloudFormation registry has no full schema for ${resourceType}; ${fallback}.`
   );
   if (emulatorRegistryMissReported) return;
   emulatorRegistryMissReported = true;
@@ -274,7 +326,7 @@ export function reportAwsEmulatorRegistryMiss(resourceType: string, fallback: st
     '(each type is logged at debug level).'
   );
   logger.info(
-    safeMsg`--aws-emulator: the emulator's CloudFormation registry lacks some resource types, so cdkd uses its offline fallbacks for them instead of the live schema ${where}`
+    safeMsg`--aws-emulator: the emulator's CloudFormation registry lacks the schema of some resource types, so cdkd uses its offline fallbacks for them instead of the live schema ${where}`
   );
 }
 
