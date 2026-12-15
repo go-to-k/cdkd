@@ -43,6 +43,7 @@ export const PRIMARY_IDENTIFIER_FALLBACK: Record<string, string> = {
   'AWS::DynamoDB::Table': 'TableName',
   'AWS::RDS::DBClusterParameterGroup': 'DBClusterParameterGroupName',
   'AWS::RDS::DBParameterGroup': 'DBParameterGroupName',
+  'AWS::SecretsManager::SecretTargetAttachment': 'Id',
   'AWS::SQS::Queue': 'QueueUrl',
   'AWS::SNS::Topic': 'TopicArn',
   'AWS::Logs::LogGroup': 'LogGroupName',

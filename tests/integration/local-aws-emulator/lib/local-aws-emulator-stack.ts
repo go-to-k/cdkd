@@ -65,7 +65,8 @@ exports.handler = async (event) => {
  *   whose rds.force_ssl values change in place under CDKD_TEST_UPDATE=true.
  * - A secret attached to the cluster, then to the instance under
  *   CDKD_TEST_UPDATE=true: the attachment writes the target's connection
- *   information into the secret (go-to-k/cdkd#8349).
+ *   information into the secret (go-to-k/cdkd#8349); then renamed, then
+ *   removed, under CDKD_TEST_SECRET_ATTACHMENT.
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -203,11 +204,18 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
         '"}',
       ]),
     });
-    new secretsmanager.CfnSecretTargetAttachment(this, 'DbSecretAttachment', {
-      secretId: dbSecret.ref,
-      targetId: update ? instance.ref : cluster.ref,
-      targetType: update ? 'AWS::RDS::DBInstance' : 'AWS::RDS::DBCluster',
-    });
+    // CDKD_TEST_SECRET_ATTACHMENT=renamed gives the attachment a new logical
+    // id (created before the old one is deleted, both on one secret);
+    // =removed drops it, which removes its keys from the secret.
+    const attachmentMode = process.env.CDKD_TEST_SECRET_ATTACHMENT;
+    if (attachmentMode !== 'removed') {
+      const attachmentId = attachmentMode === 'renamed' ? 'DbSecretAttachmentRenamed' : 'DbSecretAttachment';
+      new secretsmanager.CfnSecretTargetAttachment(this, attachmentId, {
+        secretId: dbSecret.ref,
+        targetId: update ? instance.ref : cluster.ref,
+        targetType: update ? 'AWS::RDS::DBInstance' : 'AWS::RDS::DBCluster',
+      });
+    }
     dbSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

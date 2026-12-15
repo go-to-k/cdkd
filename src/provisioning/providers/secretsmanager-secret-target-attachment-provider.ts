@@ -43,9 +43,9 @@ import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { requireConfigString } from '../config-shape.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
-import { markNotGone } from '../not-gone.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
 
 const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
@@ -69,9 +69,14 @@ const IDENTIFIER_KEY: Readonly<Record<string, string | null>> = {
   'AWS::DocDBElastic::Cluster': null,
 };
 
-/** The keys an attachment of `targetType` adds; every key any target adds when unknown. */
+/**
+ * The keys an attachment of `targetType` adds: none for a target this
+ * provider leaves unwritten, every key any target adds when the type is
+ * unknown (an unreadable record).
+ */
 export function attachmentKeys(targetType: unknown): string[] {
   const known = typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType);
+  if (known && IDENTIFIER_KEY[targetType] === null) return [];
   const ids = known ? [IDENTIFIER_KEY[targetType]] : [...new Set(Object.values(IDENTIFIER_KEY))];
   return ['engine', 'host', 'port', ...ids.filter((k): k is string => k !== null)];
 }
@@ -91,20 +96,46 @@ export function rotationEngine(engine: string): string {
   return engine;
 }
 
-/** The secret's JSON object. Its text never reaches a message: it holds credentials. */
-function parseSecretObject(text: string | undefined, logicalId: string): Bag {
-  const refusal = `The secret attached by ${logicalId} must hold a JSON object in its SecretString, as CloudFormation requires. Store the credentials as JSON and deploy again.`;
-  if (text === undefined) throw new Error(refusal);
+/** The secret's JSON object, or `undefined`. Its text never reaches a message: it holds credentials. */
+function readSecretObject(text: string | undefined): Bag | undefined {
+  if (text === undefined) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error(refusal);
+    return undefined;
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(refusal);
-  }
-  return parsed as Bag;
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Bag)
+    : undefined;
+}
+
+function parseSecretObject(text: string | undefined, logicalId: string): Bag {
+  const value = readSecretObject(text);
+  if (value) return value;
+  throw new Error(
+    `The secret attached by ${logicalId} must hold a JSON object in its SecretString, as CloudFormation requires. Store the credentials as JSON and deploy again.`
+  );
+}
+
+/**
+ * Whether `value` holds an attachment of `targetType` to `targetId`: its
+ * identifier key names that id, beside a non-empty engine, host and port.
+ */
+function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean {
+  const idKey =
+    typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType)
+      ? IDENTIFIER_KEY[targetType]
+      : null;
+  if (!idKey || typeof targetId !== 'string' || value[idKey] !== targetId) return false;
+  return ['engine', 'host', 'port'].every(
+    (key) => value[key] !== undefined && value[key] !== null && value[key] !== ''
+  );
+}
+
+/** One operation's record of whether it read the secret, so a failure after that logs no AWS text. */
+interface SecretReadMark {
+  read: boolean;
 }
 
 /**
@@ -154,13 +185,18 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return this.clients;
   }
 
-  /** An AWS failure is named by its class; its text goes to debug, masked. */
+  /**
+   * An AWS failure is named by its class. Its text goes to debug, masked,
+   * only while the operation has not read the secret: the masker does not
+   * know the secret's values, so after the read AWS's text is withheld.
+   */
   private wrapOperationError(
     op: 'create' | 'update' | 'delete',
     mask: MaskerFn | undefined,
     error: unknown,
     logicalId: string,
-    physicalId: string
+    physicalId: string,
+    mark: SecretReadMark
   ): ProvisioningError {
     const m = maskerOrIdentity(mask);
     const build = (text: string) =>
@@ -173,7 +209,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       );
     const failure = describeAwsFailure(error);
     if (!failure.redacted) return wrapMaskedAwsError(m, error, build);
-    this.logger.debug(m(build(m(failure.detail)).message));
+    if (!mark.read) this.logger.debug(m(build(m(failure.detail)).message));
     const wrapped = build(m(failure.summary));
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
@@ -277,16 +313,28 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     return { engine, host, port, [idKey]: targetId };
   }
 
-  /** Reads the secret, applies `change`, and writes a new version only when the JSON changed. */
+  /**
+   * Reads the secret, applies `change`, and writes a new version only when the
+   * JSON changed. `onUnparsable` answers a secret that holds no JSON object;
+   * without it that is refused.
+   */
   private async rewrite(
     secretId: string,
     logicalId: string,
-    change: (value: Bag) => Bag
+    mark: SecretReadMark,
+    change: (value: Bag) => Bag,
+    onUnparsable?: () => void
   ): Promise<string> {
     const sm = this.getClients().sm;
     const current = await sm.send(new GetSecretValueCommand({ SecretId: secretId }));
+    mark.read = true;
     const arn = current.ARN ?? secretId;
-    const before = parseSecretObject(current.SecretString, logicalId);
+    const parsed = onUnparsable ? readSecretObject(current.SecretString) : undefined;
+    if (onUnparsable && !parsed) {
+      onUnparsable();
+      return arn;
+    }
+    const before = parsed ?? parseSecretObject(current.SecretString, logicalId);
     const after = change({ ...before });
     if (JSON.stringify(after) !== JSON.stringify(before)) {
       await sm.send(
@@ -303,14 +351,22 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     const { secretId, targetId, targetType } = this.preflight(p);
+    const mark: SecretReadMark = { read: false };
     try {
       const info = await this.connection(logicalId, targetType, targetId);
       const arn = info
-        ? await this.rewrite(secretId, logicalId, (value) => ({ ...value, ...info }))
+        ? await this.rewrite(secretId, logicalId, mark, (value) => ({ ...value, ...info }))
         : await this.secretArn(secretId);
       return { physicalId: arn, attributes: {} };
     } catch (error) {
-      throw this.wrapOperationError('create', context?.maskSecrets, error, logicalId, secretId);
+      throw this.wrapOperationError(
+        'create',
+        context?.maskSecrets,
+        error,
+        logicalId,
+        secretId,
+        mark
+      );
     }
   }
 
@@ -341,6 +397,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
    * A new target: the previous target's keys this one does not write are
    * removed, then the new information is merged, as a fresh attachment
    * would leave the secret. A rollback replays the recorded target the same way.
+   * `SecretId` is create-only (the schema snapshot), so a new secret is a
+   * replacement and never reaches here: `physicalId` is always this secret.
    */
   async update(
     logicalId: string,
@@ -352,24 +410,39 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   ): Promise<ResourceUpdateResult> {
     await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-update');
     const { targetId, targetType } = this.preflight(p);
+    const mark: SecretReadMark = { read: false };
     try {
       const info = await this.connection(logicalId, targetType, targetId);
       const kept = new Set(info ? Object.keys(info) : []);
       const stale = attachmentKeys(previous['TargetType']).filter((key) => !kept.has(key));
-      await this.rewrite(physicalId, logicalId, (value) => {
+      await this.rewrite(physicalId, logicalId, mark, (value) => {
         for (const key of stale) delete value[key];
         return { ...value, ...info };
       });
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
-      throw this.wrapOperationError('update', context?.maskSecrets, error, logicalId, physicalId);
+      throw this.wrapOperationError(
+        'update',
+        context?.maskSecrets,
+        error,
+        logicalId,
+        physicalId,
+        mark
+      );
     }
   }
 
   /**
    * CloudFormation removes the connection information with `PutSecretValue`
    * when the attachment leaves the stack. A secret already gone, or already
-   * scheduled for deletion, takes that information with it.
+   * scheduled for deletion, takes that information with it, and one holding
+   * no JSON object holds none of it.
+   *
+   * A renamed attachment leaves two records on one secret: the new record's
+   * create runs first, then the old one's delete (a rollback deletes the
+   * create instead). The other record that outlives the operation still
+   * attaches the secret, so the delete writes ITS information back after
+   * removing its own keys (`specs/tla/secret-attachment`).
    */
   async delete(
     logicalId: string,
@@ -380,11 +453,23 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   ): Promise<void> {
     await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-delete');
     const keys = attachmentKeys(properties?.['TargetType']);
+    const mark: SecretReadMark = { read: false };
     try {
-      await this.rewrite(physicalId, logicalId, (value) => {
-        for (const key of keys) delete value[key];
-        return value;
-      });
+      const keep = await this.survivorConnection(logicalId, physicalId);
+      const remove = keys.filter((key) => !keep.keys.includes(key));
+      await this.rewrite(
+        physicalId,
+        logicalId,
+        mark,
+        (value) => {
+          for (const key of remove) delete value[key];
+          return { ...value, ...keep.info };
+        },
+        () =>
+          this.logger.warn(
+            safeMsg`${logicalId}: the secret holds no JSON object, so there is no connection information to remove.`
+          )
+      );
     } catch (error) {
       if (errorNamed(error, 'ResourceNotFoundException')) return;
       if (
@@ -393,16 +478,41 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       ) {
         return;
       }
-      const thrown = this.wrapOperationError(
+      throw this.wrapOperationError(
         'delete',
         context?.maskSecrets,
         error,
         logicalId,
-        physicalId
+        physicalId,
+        mark
       );
-      throw error instanceof Error && error.name.includes('NotFound')
-        ? markNotGone(thrown)
-        : thrown;
+    }
+  }
+
+  /**
+   * What the other record attaching this secret (one that outlives the
+   * operation) keeps in it: its keys, and its target's current information.
+   * When that target cannot be read, its keys are left as they are.
+   */
+  private async survivorConnection(
+    logicalId: string,
+    physicalId: string
+  ): Promise<{ keys: string[]; info: Connection | undefined }> {
+    const holder = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
+    if (!holder) return { keys: [], info: undefined };
+    const [holderId, record] = holder;
+    const targetType = record.properties?.['TargetType'];
+    const targetId = record.properties?.['TargetId'];
+    const keys = attachmentKeys(targetType);
+    if (typeof targetType !== 'string' || typeof targetId !== 'string')
+      return { keys, info: undefined };
+    try {
+      return { keys, info: await this.connection(holderId, targetType, targetId) };
+    } catch (error) {
+      this.logger.warn(
+        safeMsg`${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}), so its keys are left as they are.`
+      );
+      return { keys, info: undefined };
     }
   }
 
@@ -437,10 +547,11 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       if (errorNamed(error, 'ResourceNotFoundException')) return RESOURCE_NOT_FOUND;
       throw error;
     }
+    // Only the recorded id is ever echoed: any other value of the key is
+    // reported as a missing attachment, so no secret text can leave here.
     const result: Bag = { SecretId: properties?.['SecretId'] };
-    const attached = ['engine', 'host', 'port'].every((key) => value[key] !== undefined);
-    if (attached && typeof value[idKey] === 'string') {
-      result['TargetId'] = value[idKey];
+    if (attachedTo(value, targetType, properties?.['TargetId'])) {
+      result['TargetId'] = properties?.['TargetId'];
       result['TargetType'] = targetType;
     }
     return result;
@@ -472,11 +583,25 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     );
   }
 
+  /**
+   * Adopts the secret only when it holds the declared target's information,
+   * so a later delete never removes keys another attachment wrote.
+   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, 'SecretId');
     if (!id) return null;
+    const targetType = input.properties['TargetType'];
+    const idKey =
+      typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType)
+        ? IDENTIFIER_KEY[targetType]
+        : undefined;
     try {
-      return { physicalId: await this.secretArn(id), attributes: {} };
+      if (idKey === undefined) return null;
+      if (idKey === null) return { physicalId: await this.secretArn(id), attributes: {} };
+      const current = await this.getClients().sm.send(new GetSecretValueCommand({ SecretId: id }));
+      const value = readSecretObject(current.SecretString);
+      if (!value || !attachedTo(value, targetType, input.properties['TargetId'])) return null;
+      return { physicalId: current.ARN ?? id, attributes: {} };
     } catch (error) {
       if (errorNamed(error, 'ResourceNotFoundException')) return null;
       throw error;

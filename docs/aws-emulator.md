@@ -547,8 +547,9 @@ With `--aws-emulator`, cdkd writes what an
 `AWS::SecretsManager::SecretTargetAttachment` adds to the secret itself, as
 CloudFormation does on AWS: `engine`, `host`, `port` and the target's
 identifier key, merged into the secret's JSON as a new version. Removing the
-attachment removes those keys again. On real AWS, the type still uses Cloud
-Control.
+attachment removes those keys again. When you rename the attachment's
+construct, the secret keeps the renamed attachment's keys. On real AWS, the
+type still uses Cloud Control.
 
 | Target type | Keys added |
 | --- | --- |

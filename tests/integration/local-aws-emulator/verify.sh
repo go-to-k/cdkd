@@ -37,6 +37,9 @@
 #      emulator has no `cdk bootstrap` SSM parameter, naming it
 #      (go-to-k/cdkd#6410), and plans every resource once the parameter exists,
 #      types the emulator's registry lacks included (go-to-k/cdkd#6411).
+#   4d. Rename the secret attachment (the old record's delete keeps the new
+#      one's keys), then remove it (only the credentials remain)
+#      (go-to-k/cdkd#8349).
 #   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
 #      locally again, and every resource plus the state record is gone.
 #
@@ -114,7 +117,7 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
 while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
-unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_ROLE_ARN
+unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
 export AWS_CA_BUNDLE="${RUN_DIR}/ca.pem"
@@ -242,6 +245,14 @@ assert_secret_attachment() { # usage: assert_secret_attachment cluster|instance
     | jq -r '[.engine, .host, (.port | tostring), (.dbClusterIdentifier // "-"), (.dbInstanceIdentifier // "-"), .username, (has("password") | tostring)] | join(" ")')" || return 1
   [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster instance username has-password)" >&2; exit 1; }
   echo "    OK: the secret holds the ${1}'s connection information beside its credentials"
+}
+
+assert_secret_detached() {
+  local actual
+  actual="$(aws secretsmanager get-secret-value --secret-id "${DB_SECRET}" --query SecretString --output text \
+    | jq -r '[(keys - ["password", "username"] | join(",")), .username, (has("password") | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = " cdkd true" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}' after the attachment was removed, expected ' cdkd true' (other keys, username, has-password)" >&2; exit 1; }
+  echo "    OK: removing the attachment left only the credentials"
 }
 
 # --- Phase 0: start the emulator ---------------------------------------------
@@ -554,6 +565,23 @@ assert_rds_parameter_groups 0
 added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
 echo "    OK: rollback restored the retained value and reset the new override"
+
+# --- Phase 4d: rename, then remove, the secret attachment (go-to-k/cdkd#8349) ---
+# The renamed attachment is created before the old one is deleted, both on one
+# secret: the old record's delete must leave the new one's keys.
+echo "==> Phase 4d: rename, then remove, the secret attachment"
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=renamed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: deploy renaming the secret attachment failed" >&2
+  tail -30 "${UPDATE_LOG}" >&2
+  exit 1
+fi
+assert_secret_attachment instance
+if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=removed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
+  echo "FAIL: deploy removing the secret attachment failed" >&2
+  tail -30 "${UPDATE_LOG}" >&2
+  exit 1
+fi
+assert_secret_detached
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
