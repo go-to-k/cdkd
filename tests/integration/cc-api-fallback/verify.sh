@@ -214,7 +214,7 @@ assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier 
 
 # --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
-node "${LOCAL_DIST}" deploy "${STACK}" \
+CC_HTTP_OPTIONS=1 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
@@ -303,6 +303,68 @@ api_field() { # usage: api_field <JMESPath>; prints the live API's value
     --query "$1" --output text)" || return 1
   printf '%s\n' "${v}"
 }
+# #8310: stop sending request options while keeping the inline definition.
+probe_deploy() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
+}
+probe_state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -
+}
+echo "==> Phase 1: omit HTTP API import options (#8310)"
+API_LOGICAL_ID="$(jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGatewayV2::Api") | .key' <<<"${STATE}")"
+if ! jq -e --arg key "${API_LOGICAL_ID}" '.resources[$key].properties |
+  .BasePath == "ignore" and .FailOnWarnings == false and has("Body")' <<<"${STATE}" >/dev/null; then
+  echo "FAIL: expected an inline HTTP API with both import options before removal (#8310)" >&2
+  exit 1
+fi
+if ! probe_deploy; then
+  echo "FAIL: could not omit the HTTP API import options with Body still declared (#8310)" >&2
+  exit 1
+fi
+if ! probe_state | jq -e --arg key "${API_LOGICAL_ID}" --arg id "${API_ID}" '
+  .resources[$key] | .physicalId == $id and .provisionedBy == "cc-api"
+    and (.properties | has("Body") and ((has("BasePath") or has("FailOnWarnings")) | not))' >/dev/null; then
+  echo "FAIL: omitting import options must keep Body and the same HTTP API on Cloud Control (#8310)" >&2
+  exit 1
+fi
+KEPT_ROUTES="$(route_count "${PROBE_ROUTE}")"
+if [ "${KEPT_ROUTES}" -ne "${ROUTE_COUNT}" ]; then
+  echo "FAIL: omitting HTTP API import options changed the number of '${PROBE_ROUTE}' routes (#8310)" >&2
+  exit 1
+fi
+
+echo "==> Phase 1: omit REST API request options alongside a description edit (#8310)"
+CC_REST_OPTIONS=seed probe_deploy
+REST_STATE="$(probe_state)"
+REST_KEY="$(jq -er '.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGateway::RestApi") | .key' <<<"${REST_STATE}")"
+if ! jq -e --arg key "${REST_KEY}" '.resources[$key].provisionedBy == "cc-api"' <<<"${REST_STATE}" >/dev/null; then
+  CC_REST_OPTIONS=seed probe_deploy --recreate-via-cc-api "${REST_KEY}" --force-stateful-recreation
+  REST_STATE="$(probe_state)"
+fi
+if ! REST_ID="$(jq -er --arg key "${REST_KEY}" '.resources[$key] |
+  select(.provisionedBy == "cc-api" and .properties.Mode == "merge" and .properties.FailOnWarnings == true
+    and .properties.Parameters.endpointConfigurationTypes == "REGIONAL") | .physicalId' <<<"${REST_STATE}")"; then
+  echo "FAIL: expected a Cloud Control REST API with all three request options before removal (#8310)" >&2
+  exit 1
+fi
+if ! CC_REST_OPTIONS=omit probe_deploy --pin-cc-api "${REST_KEY}"; then
+  echo "FAIL: could not omit the REST API request options alongside a description edit (#8310)" >&2
+  exit 1
+fi
+if ! probe_state | jq -e --arg key "${REST_KEY}" --arg id "${REST_ID}" '
+  .resources[$key] | .physicalId == $id and .provisionedBy == "cc-api"
+    and (.properties | .Description == "omit" and ((has("Mode") or has("FailOnWarnings") or has("Parameters")) | not))' >/dev/null; then
+  echo "FAIL: omitting request options must update the same Cloud Control REST API record (#8310)" >&2
+  exit 1
+fi
+REST_DESC="$(aws apigateway get-rest-api --rest-api-id "${REST_ID}" --region "${REGION}" --query description --output text)"
+if [ "${REST_DESC}" != omit ]; then
+  echo "FAIL: the REST API description edit did not reach AWS (#8310)" >&2
+  exit 1
+fi
+probe_deploy
+assert_gone "REST API ${REST_ID} still exists after removal" aws apigateway get-rest-api --rest-api-id "${REST_ID}" --region "${REGION}"
+
 for edit in 1 2 3; do
   echo "==> Phase 1a: redeploy with Body edit ${edit} (#5260)"
   if ! CC_BODY_EDIT="${edit}" node "${LOCAL_DIST}" deploy "${STACK}" \

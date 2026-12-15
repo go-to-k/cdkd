@@ -1749,8 +1749,13 @@ a Cloud Control route (the update's own route decision, a `cc-api` record of
 an SDK-provider type included) is refused at the plan and blocks `cdkd diff`,
 unless it is a write-only delete parameter (#7514) or a row of
 `CC_WRITE_ONLY_REMOVALS` (`src/provisioning/cc-write-only-removals.ts`)
-measured by a CloudFormation A/B; a SWAP row (a literal password for a
-managed one) passes only while its new key is declared on the same deploy.
+measured by a CloudFormation A/B. A conditional row passes only while its
+companion key is declared, such as a managed password in place of a literal
+one. A bare omission of an inline REST or HTTP API `Body`
+is refused because the imported routes remain live and may depend on other
+resources. Omitting SSM parameter `Policies` is also refused because an
+expiration can remain in effect. HTTP API `BasePath` and `FailOnWarnings`
+may be omitted while the inline `Body` stays declared.
 Nor is a SUPERSEDED removal refused (#8196): one whose documented alternative
 (`Body` / `BodyS3Location`, a group of `CC_WRITE_ONLY_ALTERNATIVES` in
 `src/provisioning/cc-write-only-alternatives.ts`) the same update sends with
@@ -1758,8 +1763,8 @@ a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
 sibling carries the whole definition to the handler; a bare removal, one
 beside an unchanged sibling, or one whose sibling is an `Fn::If` /
-`Fn::FindInMap` that may resolve to `AWS::NoValue`, still is. The rollback keep
-judges a revert the same way, so it never sends both definitions.
+`Fn::FindInMap` that may resolve to `AWS::NoValue`, still needs its own removal
+verdict. The rollback keep judges a revert the same way, so it never sends both definitions.
 One ledger decides each (type, property): a write-only key #8040 measured as
 kept or refused stays in `CC_TOP_LEVEL_REMOVALS`. A rollback revert through
 Cloud Control keeps the forward record's value, or warns on

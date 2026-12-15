@@ -14,6 +14,10 @@
  * still-declared or changed value, and an empty record all deploy.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  classifyCcRemovals,
+  keptRemovalWarning,
+} from '../../../src/deployment/rollback-executor/replay-cc-removal-keep.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
@@ -200,17 +204,162 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
     expect(stateBackend.saveState).not.toHaveBeenCalled();
   });
 
-  it('refuses a key holding only a nested write-only member (BackupVault LockConfiguration), with the class cause', async () => {
+  const measuredRemovals = [
+    ...['AWS::ApiGateway::RestApi', 'AWS::ApiGatewayV2::Api'].map((type) => ({
+      type,
+      key: 'Body',
+      val: { openapi: '3.0.1', paths: { '/test': { get: {} } } },
+      base: { Description: 'imported' },
+      cause: 'keeps the imported routes',
+      next: 'keep Body declared',
+    })),
+    {
+      type: 'AWS::SSM::Parameter',
+      key: 'Policies',
+      val: '[{"Type":"Expiration","Version":"1.0","Attributes":{"Timestamp":"2035-01-01T00:00:00Z"}}]',
+      base: { Tier: 'Advanced', Type: 'String', Value: 'v' },
+      cause: 'expiration can still delete the parameter',
+      next: 'keep Policies declared',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'DisableSchemaValidation',
+      val: true,
+      base: { Name: 'api', ProtocolType: 'WEBSOCKET' },
+      cause: 'does not report the validation setting',
+      next: 'keep DisableSchemaValidation declared',
+    },
+    {
+      type: 'AWS::Backup::BackupVault',
+      key: 'LockConfiguration',
+      val: {
+        MinRetentionDays: 7,
+        MaxRetentionDays: 30,
+      },
+      base: {
+        BackupVaultName: 'v',
+      },
+      cause: 'removes a governance lock',
+      next: 'keep LockConfiguration declared',
+    },
+    {
+      type: 'AWS::SES::ReceiptRule',
+      key: 'After',
+      val: 'First',
+      base: {
+        RuleSetName: 'rules',
+        Rule: {
+          Name: 'second',
+          Enabled: false,
+        },
+      },
+      cause: 'moves the rule to the head',
+      next: 'keep After declared',
+    },
+    {
+      type: 'AWS::CloudFront::KeyValueStore',
+      key: 'ImportSource',
+      val: {
+        SourceType: 'S3',
+        SourceArn: 'arn:aws:s3:::test-store/data',
+      },
+      base: {
+        Name: 'test-store',
+      },
+      cause: 'cannot reuse the store name',
+      next: 'use a new Name',
+    },
+  ];
+
+  it.each(measuredRemovals)(
+    'explains $type.$key in preview and rollback (#8310)',
+    ({ type, key, val, base, cause, next }) => {
+      const before = { ...base, [key]: val };
+      const change: ResourceChange = {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        desiredProperties: base,
+        propertyChanges: [
+          { path: key, oldValue: val, newValue: undefined, requiresReplacement: false },
+        ],
+      };
+      const { blocking } = previewTypeAndServiceTokenRefusals(
+        new Map([['R', change]]),
+        { R: record(type, before) },
+        (t) => t,
+        () => ({ provisionedBy: 'cc-api' })
+      );
+      expect(blocking).toHaveLength(1);
+      expect(blocking[0]).toContain(cause);
+      expect(blocking[0]).toContain(next);
+      expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([key]);
+      expect(classifyCcRemovals(type, base, before).keep).toEqual([]);
+      expect(keptRemovalWarning('R', type, key)).toContain(cause);
+      expect(keptRemovalWarning('R', type, key)).toContain(next);
+    }
+  );
+
+  // ImportSource removal plans a replacement before the in-place check (#8047).
+  it.each(measuredRemovals.filter((r) => r.key !== 'ImportSource'))(
+    'refuses $type.$key before the update (#8310)',
+    async ({ type, key, val, base, cause, next }) => {
+      const p = provider();
+      const { engine } = makeEngine(p, backend({ R: record(type, { ...base, [key]: val }) }));
+      const error = await deployError(engine, template(type, base));
+      expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+      expect(error.message).toContain(cause);
+      expect(error.message).toContain(next);
+      expect(p['update']).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ...[
+      { key: 'Mode', val: 'merge' },
+      { key: 'FailOnWarnings', val: true },
+      { key: 'Parameters', val: { endpointConfigurationTypes: 'REGIONAL' } },
+    ].map(({ key, val }) => ({ type: 'AWS::ApiGateway::RestApi', key, val, base: { Name: 'test' } })),
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'FailOnWarnings',
+      val: false,
+      base: { Body: { openapi: '3.0.1' } },
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'BasePath',
+      val: 'ignore',
+      base: { Body: { openapi: '3.0.1' } },
+    },
+  ])(
+    'permits the measured $type.$key omission on the CC route (#8310)',
+    async ({ type, key, val, base }) => {
+      const p = provider();
+      const before = { ...base, [key]: val };
+      const { engine } = makeEngine(p, backend({ R: record(type, before) }));
+      await engine.deploy(STACK, template(type, base));
+      expect(p['update']).toHaveBeenCalledTimes(1);
+      expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([]);
+    }
+  );
+
+  it('still refuses an unmeasured nested write-only removal with the class cause', async () => {
+    const type = 'AWS::SES::EmailIdentity';
+    const props = { EmailIdentity: 'example.invalid' };
     const p = provider();
-    const type = 'AWS::Backup::BackupVault';
-    const vault = { BackupVaultName: 'v' };
     const { engine } = makeEngine(
       p,
-      backend({ R: record(type, { ...vault, LockConfiguration: { MinRetentionDays: 1 } }) })
+      backend({
+        R: record(type, {
+          ...props,
+          DkimSigningAttributes: { NextSigningKeyLength: 'RSA_2048_BIT' },
+        }),
+      })
     );
-    const error = await deployError(engine, template(type, vault));
+    const error = await deployError(engine, template(type, props));
     expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
-    expect(error.message).toContain('LockConfiguration is write-only, so Cloud Control never reads');
+    expect(error.message).toContain('DkimSigningAttributes is write-only');
     expect(error.message).toContain('--replace-resource R');
     expect(p['update']).not.toHaveBeenCalled();
   });
