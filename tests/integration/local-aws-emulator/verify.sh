@@ -118,6 +118,8 @@ while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
 unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN
+# The DbPassword parameter's default in lib/: a dummy the emulator holds, compared, never printed.
+FIXTURE_DB_PASSWORD=cdkd-emulator-fixture-only
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
 export AWS_CA_BUNDLE="${RUN_DIR}/ca.pem"
@@ -242,16 +244,28 @@ assert_secret_attachment() { # usage: assert_secret_attachment cluster|instance
     expected="postgres ${endpoint//$'\t'/ } - ${DB_INSTANCE} cdkd true"
   fi
   actual="$(aws secretsmanager get-secret-value --secret-id "${DB_SECRET}" --query SecretString --output text \
-    | jq -r '[.engine, .host, (.port | tostring), (.dbClusterIdentifier // "-"), (.dbInstanceIdentifier // "-"), .username, (has("password") | tostring)] | join(" ")')" || return 1
-  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster instance username has-password)" >&2; exit 1; }
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[.engine, .host, (.port | tostring), (.dbClusterIdentifier // "-"), (.dbInstanceIdentifier // "-"), .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster instance username password-unchanged)" >&2; exit 1; }
   echo "    OK: the secret holds the ${1}'s connection information beside its credentials"
+}
+
+# The DocumentDB cluster's secret: engine mongo, its endpoint and identifier.
+assert_docdb_secret_attachment() {
+  local expected actual endpoint
+  endpoint="$(aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}" \
+    --query 'DBClusters[0].[Endpoint,Port]' --output text)" || return 1
+  expected="mongo ${endpoint//$'\t'/ } ${DOCDB_CLUSTER} cdkd true"
+  actual="$(aws secretsmanager get-secret-value --secret-id "${DOCDB_SECRET}" --query SecretString --output text \
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[.engine, .host, (.port | tostring), .dbClusterIdentifier, .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: secret ${DOCDB_SECRET} reads '${actual}', expected '${expected}' (engine host port cluster username password-unchanged)" >&2; exit 1; }
+  echo "    OK: the DocumentDB secret holds the cluster's connection information"
 }
 
 assert_secret_detached() {
   local actual
   actual="$(aws secretsmanager get-secret-value --secret-id "${DB_SECRET}" --query SecretString --output text \
-    | jq -r '[(keys - ["password", "username"] | join(",")), .username, (has("password") | tostring)] | join(" ")')" || return 1
-  [ "${actual}" = " cdkd true" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}' after the attachment was removed, expected ' cdkd true' (other keys, username, has-password)" >&2; exit 1; }
+    | jq -r --arg pw "${FIXTURE_DB_PASSWORD}" '[(keys - ["password", "username"] | join(",")), .username, (.password == $pw | tostring)] | join(" ")')" || return 1
+  [ "${actual}" = " cdkd true" ] || { echo "FAIL: secret ${DB_SECRET} reads '${actual}' after the attachment was removed, expected ' cdkd true' (other keys, username, password-unchanged)" >&2; exit 1; }
   echo "    OK: removing the attachment left only the credentials"
 }
 
@@ -331,13 +345,16 @@ INSTANCE_GROUP="$(output_value "${DEPLOY_LOG}" InstanceParameterGroupName)"
 DB_CLUSTER="$(output_value "${DEPLOY_LOG}" DbClusterIdentifier)"
 DB_INSTANCE="$(output_value "${DEPLOY_LOG}" DbInstanceIdentifier)"
 DB_SECRET="$(output_value "${DEPLOY_LOG}" DbSecretArn)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}"; do
+DOCDB_SECRET="$(output_value "${DEPLOY_LOG}" DocDbSecretArn)"
+DOCDB_CLUSTER="$(output_value "${DEPLOY_LOG}" DocDbClusterIdentifier)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
 done
 assert_rds_parameter_groups 1
 assert_secret_attachment cluster
+assert_docdb_secret_attachment
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"
@@ -609,6 +626,8 @@ assert_gone "instance ${DB_INSTANCE} still exists after destroy" aws rds describ
 assert_gone "cluster parameter group ${CLUSTER_GROUP} still exists after destroy" aws rds describe-db-cluster-parameter-groups --db-cluster-parameter-group-name "${CLUSTER_GROUP}"
 assert_gone "instance parameter group ${INSTANCE_GROUP} still exists after destroy" aws rds describe-db-parameter-groups --db-parameter-group-name "${INSTANCE_GROUP}"
 assert_gone "secret ${DB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DB_SECRET}"
+assert_gone "secret ${DOCDB_SECRET} still exists after destroy" aws secretsmanager describe-secret --secret-id "${DOCDB_SECRET}"
+assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2

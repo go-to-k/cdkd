@@ -5,6 +5,8 @@
  * deletes the old record, or its rollback deletes the new one. Whatever the
  * two target types and whatever else the secret holds, the secret ends with
  * the surviving record's attachment exactly, the user's own keys untouched.
+ * When the survivor's target cannot be read, the delete fails and writes
+ * nothing (`FailedWritesNothing`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -19,7 +21,7 @@ const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8349);
 const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 80);
 
 /** The fake AWS: one secret's JSON text, and each target's endpoint by id. */
-const aws = vi.hoisted(() => ({ secret: '{}' }));
+const aws = vi.hoisted(() => ({ secret: '{}', unreadId: '' }));
 const send = vi.hoisted(() =>
   vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
     const id = String(
@@ -29,6 +31,10 @@ const send = vi.hoisted(() =>
         ''
     );
     const endpoint = { Address: `${id}.local`, Port: id.length };
+    const namespace = String(cmd.input['namespaceName'] ?? '');
+    if (aws.unreadId !== '' && (id === aws.unreadId || namespace === aws.unreadId)) {
+      throw Object.assign(new Error('denied'), { name: 'AccessDeniedException', $metadata: {} });
+    }
     switch (cmd.constructor.name) {
       case 'GetSecretValueCommand':
         return { ARN: 'secret-arn', SecretString: aws.secret };
@@ -119,7 +125,9 @@ describe('a renamed secret attachment keeps the survivor (#8349, SecretMatchesSu
         fc.constantFrom(...TARGET_TYPES),
         fc.constantFrom('cleanup', 'rollback'),
         fc.dictionary(fc.constantFrom('username', 'password', 'dbname', 'note'), fc.string()),
-        async (oldType, newType, outcome, own) => {
+        fc.boolean(),
+        async (oldType, newType, outcome, own, unread) => {
+          aws.unreadId = '';
           const provider = new EmulatorSecretTargetAttachmentProvider();
           const oldProps = props(oldType, 'ns-a');
           const newProps = props(newType, 'ns-b');
@@ -136,15 +144,22 @@ describe('a renamed secret attachment keeps the survivor (#8349, SecretMatchesSu
           aws.secret = JSON.stringify(own);
           await provider.create('Old', TYPE, oldProps);
           await provider.create('New', TYPE, newProps);
-          if (outcome === 'cleanup') {
-            await withStackRecords(view({ New: record(newProps) }), () =>
-              provider.delete('Old', 'secret-arn', TYPE, oldProps)
-            );
-          } else {
-            await withStackRecords(view({ Old: record(oldProps) }), () =>
-              provider.delete('New', 'secret-arn', TYPE, newProps)
-            );
+          const afterCreate = aws.secret;
+          aws.unreadId = unread ? String(survivorProps.TargetId) : '';
+          const run =
+            outcome === 'cleanup'
+              ? withStackRecords(view({ New: record(newProps) }), () =>
+                  provider.delete('Old', 'secret-arn', TYPE, oldProps)
+                )
+              : withStackRecords(view({ Old: record(oldProps) }), () =>
+                  provider.delete('New', 'secret-arn', TYPE, newProps)
+                );
+          if (unread) {
+            await expect(run).rejects.toThrow(/still attaches the secret/);
+            expect(aws.secret).toBe(afterCreate);
+            return;
           }
+          await run;
           const final = JSON.parse(aws.secret) as Record<string, unknown>;
           // Keys the user owns that no attachment writes are untouched.
           const written = new Set(attachmentKeys(undefined));

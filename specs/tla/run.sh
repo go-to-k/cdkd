@@ -79,7 +79,7 @@ CI_CONFIGS="$CI_CONFIGS failed-create-recovery/F"
 BUG_CONFIGS="$BUG_CONFIGS failed-create-recovery/F-prefix:NeverUntracked failed-create-recovery/F-older-prefix:NeverUntracked"
 # secret-attachment/CdkdSecretAttachment.tla (#8349).
 CI_CONFIGS="$CI_CONFIGS secret-attachment/A"
-BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor"
+BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secret-attachment/A-unread-prefix:SecretMatchesSurvivor"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"

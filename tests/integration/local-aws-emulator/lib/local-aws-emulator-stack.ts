@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
@@ -82,6 +83,7 @@ exports.handler = async (event) => {
  * covers: AWS::RDS::DBInstance
  * covers: AWS::SecretsManager::Secret
  * covers: AWS::SecretsManager::SecretTargetAttachment
+ * covers: AWS::DocDB::DBCluster
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -217,6 +219,25 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
       });
     }
     dbSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // A DocumentDB cluster's attachment writes `engine: mongo` (#8349).
+    const docSecret = new secretsmanager.CfnSecret(this, 'DocDbSecret', {
+      secretString: cdk.Fn.join('', [
+        '{"username":"cdkd","password":"',
+        dbPassword.valueAsString,
+        '"}',
+      ]),
+    });
+    const docCluster = new docdb.CfnDBCluster(this, 'DocDbCluster', {
+      masterUsername: 'cdkd',
+      masterUserPassword: dbPassword.valueAsString,
+    });
+    new secretsmanager.CfnSecretTargetAttachment(this, 'DocDbSecretAttachment', {
+      secretId: docSecret.ref,
+      targetId: docCluster.ref,
+      targetType: 'AWS::DocDB::DBCluster',
+    });
+    docSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    docCluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -229,6 +250,8 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'DbClusterIdentifier', { value: cluster.ref });
     new cdk.CfnOutput(this, 'DbInstanceIdentifier', { value: instance.ref });
     new cdk.CfnOutput(this, 'DbSecretArn', { value: dbSecret.ref });
+    new cdk.CfnOutput(this, 'DocDbSecretArn', { value: docSecret.ref });
+    new cdk.CfnOutput(this, 'DocDbClusterIdentifier', { value: docCluster.ref });
   }
 }
 

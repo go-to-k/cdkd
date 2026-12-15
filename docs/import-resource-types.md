@@ -32,7 +32,7 @@ nothing. When you do pass `--resource` for one, use this form:
 | Type | `--resource` value |
 | --- | --- |
 | `AWS::RDS::DBClusterParameterGroup`, `AWS::RDS::DBParameterGroup` (on [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group) only) | The RDS group name. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
-| `AWS::SecretsManager::SecretTargetAttachment` (on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only) | The secret's ARN or name. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
+| `AWS::SecretsManager::SecretTargetAttachment` (on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only) | The secret's ARN or name; the secret must already hold the declared target's connection keys. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SSM::Parameter` | The parameter name only. |
 | `AWS::EC2::EIP` | An `eipalloc-...` allocation id, a public IP, or `<publicIp>\|<allocationId>`. |
 | `AWS::EC2::InternetGateway` | The `igw-...` id. |

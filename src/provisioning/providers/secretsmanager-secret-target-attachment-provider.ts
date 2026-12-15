@@ -35,7 +35,7 @@ import { markRedactedCause, wrapMaskedAwsError } from '../../deployment/retryabl
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
-import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { describeAwsFailure, VERBOSE_POINTER } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
@@ -44,6 +44,7 @@ import { requireConfigString } from '../config-shape.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
@@ -128,9 +129,29 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
       ? IDENTIFIER_KEY[targetType]
       : null;
   if (!idKey || typeof targetId !== 'string' || value[idKey] !== targetId) return false;
+  // The engine tells targets sharing an identifier key apart (a Redshift and
+  // an RDS cluster both write `dbClusterIdentifier`).
+  const engine = value['engine'];
+  const family = (targetType as string).startsWith('AWS::DocDB::')
+    ? engine === 'mongo'
+    : (targetType as string).startsWith('AWS::Redshift')
+      ? engine === 'redshift'
+      : engine !== 'mongo' && engine !== 'redshift';
+  if (!family) return false;
   return ['engine', 'host', 'port'].every(
     (key) => value[key] !== undefined && value[key] !== null && value[key] !== ''
   );
+}
+
+/** `error` without its message: the class and the fields retries read, nothing AWS wrote as text. */
+function withheldCause(error: Error): Error {
+  const copy = new Error(error.name);
+  copy.name = error.name;
+  const source = error as unknown as Record<string, unknown>;
+  for (const key of ['$metadata', '$fault', '$retryable', '$service', 'Code', 'code']) {
+    if (source[key] !== undefined) (copy as unknown as Record<string, unknown>)[key] = source[key];
+  }
+  return copy;
 }
 
 /** One operation's record of whether it read the secret, so a failure after that logs no AWS text. */
@@ -188,7 +209,9 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   /**
    * An AWS failure is named by its class. Its text goes to debug, masked,
    * only while the operation has not read the secret: the masker does not
-   * know the secret's values, so after the read AWS's text is withheld.
+   * know the secret's values, so after the read AWS's text is withheld
+   * everywhere, the `cause` included (a copy keeping the class and retry
+   * fields, never the message), and no `--verbose` pointer promises it.
    */
   private wrapOperationError(
     op: 'create' | 'update' | 'delete',
@@ -209,9 +232,19 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       );
     const failure = describeAwsFailure(error);
     if (!failure.redacted) return wrapMaskedAwsError(m, error, build);
-    if (!mark.read) this.logger.debug(m(build(m(failure.detail)).message));
-    const wrapped = build(m(failure.summary));
-    return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
+    if (!mark.read) {
+      this.logger.debug(m(build(m(failure.detail)).message));
+      const wrapped = build(m(failure.summary));
+      return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
+    }
+    const summary = `${failure.summary.replace(VERBOSE_POINTER, '').trim()} (AWS's message is withheld: this operation read the secret)`;
+    return new ProvisioningError(
+      `Failed to ${op} ${logicalId}: ${m(summary)}`,
+      TYPE,
+      logicalId,
+      physicalId,
+      error instanceof Error ? withheldCause(error) : undefined
+    );
   }
 
   private preflight(p: Bag) {
@@ -478,13 +511,9 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       ) {
         return;
       }
-      throw this.wrapOperationError(
-        'delete',
-        context?.maskSecrets,
-        error,
-        logicalId,
-        physicalId,
-        mark
+      // Not this resource's absence, whatever its text says (#5228).
+      throw markNotGone(
+        this.wrapOperationError('delete', context?.maskSecrets, error, logicalId, physicalId, mark)
       );
     }
   }
@@ -492,7 +521,9 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
   /**
    * What the other record attaching this secret (one that outlives the
    * operation) keeps in it: its keys, and its target's current information.
-   * When that target cannot be read, its keys are left as they are.
+   * When that target cannot be read the delete fails, writing nothing: the
+   * secret would otherwise keep the deleted record's values under the
+   * survivor's keys. The record stays, and a re-run retries.
    */
   private async survivorConnection(
     logicalId: string,
@@ -509,10 +540,13 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     try {
       return { keys, info: await this.connection(holderId, targetType, targetId) };
     } catch (error) {
-      this.logger.warn(
-        safeMsg`${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}), so its keys are left as they are.`
+      throw new ProvisioningError(
+        `${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}). The secret is unchanged; run the command again once ${holderId}'s target can be read.`,
+        TYPE,
+        logicalId,
+        physicalId,
+        error instanceof Error ? error : undefined
       );
-      return { keys, info: undefined };
     }
   }
 

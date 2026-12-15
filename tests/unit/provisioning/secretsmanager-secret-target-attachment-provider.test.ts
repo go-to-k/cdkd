@@ -15,6 +15,7 @@ import {
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
+import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import {
   attachmentKeys,
   rotationEngine,
@@ -276,10 +277,10 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
   });
 
   it.each([
-    ['both endpoint and port', { DBClusters: [{ Engine: 'aurora-postgresql' }] }],
-    ['the port alone', { DBClusters: [{ Engine: 'aurora-postgresql', Endpoint: 'c.local' }] }],
-    ['the host alone', { DBClusters: [{ Engine: 'aurora-postgresql', Port: 5432 }] }],
-  ])('fails when the target reports no %s yet', async (_label, reply) => {
+    ['its endpoint and port', { DBClusters: [{ Engine: 'aurora-postgresql' }] }],
+    ['its port', { DBClusters: [{ Engine: 'aurora-postgresql', Endpoint: 'c.local' }] }],
+    ['its host', { DBClusters: [{ Engine: 'aurora-postgresql', Port: 5432 }] }],
+  ])('fails when the target is missing %s', async (_label, reply) => {
     responses['DescribeDBClustersCommand'] = reply;
     await expect(provider().create('Attachment', TYPE, props(CLUSTER.targetType))).rejects.toThrow(
       /reports no endpoint yet/
@@ -325,7 +326,16 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     const debug = vi.spyOn(ConsoleLogger.prototype, 'debug').mockImplementation(() => {});
     const error = await failure(provider().create('Attachment', TYPE, props(CLUSTER.targetType)));
     expect(error.message).toMatch(/Failed to create Attachment: .*AccessDeniedException/);
-    expect(error.message).not.toContain(PASSWORD);
+    expect(error.message).toMatch(/withheld: this operation read the secret/);
+    expect(error.message).not.toContain('--verbose');
+    // Nothing reachable from the error, its cause chain included, carries AWS's text.
+    let link: unknown = error;
+    while (link instanceof Error) {
+      expect(link.message).not.toContain(PASSWORD);
+      expect(link.stack ?? '').not.toContain(PASSWORD);
+      link = link.cause;
+    }
+    expect((error.cause as Error).name).toBe('AccessDeniedException');
     expect(debug.mock.calls.flat().join('\n')).not.toContain(PASSWORD);
   });
 
@@ -412,11 +422,13 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       ).resolves.toBeUndefined();
     });
 
-    it('keeps the record on any other failure', async () => {
-      responses['GetSecretValueCommand'] = awsError('InvalidRequestException', 'something else');
-      await expect(provider().delete('Attachment', ARN, TYPE, { TargetType: CLUSTER.targetType })).rejects.toThrow(
-        /Failed to delete Attachment/
+    it('keeps the record on any other failure, marked not gone whatever its text', async () => {
+      responses['GetSecretValueCommand'] = awsError('AccessDeniedException', 'denied');
+      const error = await failure(
+        provider().delete('NotFoundExceptionAttachment', ARN, TYPE, { TargetType: CLUSTER.targetType })
       );
+      expect(error.message).toMatch(/Failed to delete NotFoundExceptionAttachment/);
+      expect(isMarkedNotGone(error)).toBe(true);
     });
 
     it('refuses another region before touching the secret', async () => {
@@ -448,16 +460,16 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       expect(written()).toEqual({ password: PASSWORD, ...CLUSTER.adds });
     });
 
-    it("leaves the survivor's keys when its target cannot be read", async () => {
-      const warn = vi.spyOn(ConsoleLogger.prototype, 'warn').mockImplementation(() => {});
+    it("fails, writing nothing, when the survivor's target cannot be read", async () => {
       responses['DescribeDBInstancesCommand'] = awsError('AccessDeniedException', 'denied');
       secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds, ...INSTANCE.adds });
       const view = survivors({ Renamed: record(props(INSTANCE.targetType)) });
-      await withStackRecords(view, () =>
-        provider().delete('Attachment', ARN, TYPE, props(CLUSTER.targetType))
+      const error = await failure(
+        withStackRecords(view, () => provider().delete('Attachment', ARN, TYPE, props(CLUSTER.targetType)))
       );
-      expect(written()).toEqual({ password: PASSWORD, ...CLUSTER.adds, ...INSTANCE.adds, dbClusterIdentifier: undefined });
-      expect(warn.mock.calls.flat().join('\n')).toMatch(/Renamed still attaches the secret/);
+      expect(error.message).toMatch(/Renamed still attaches the secret, but its target could not be read/);
+      expect(isMarkedNotGone(error)).toBe(true);
+      expect(commands()).not.toContain('PutSecretValueCommand');
     });
 
     it('ignores a surviving record of another secret', async () => {
@@ -513,6 +525,7 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     it.each([
       ['holds no attachment', { password: PASSWORD }],
       ['is attached to another target', { password: PASSWORD, ...CLUSTER.adds, dbClusterIdentifier: 'other' }],
+      ['is attached to a Redshift cluster of the same id', { password: PASSWORD, ...TARGETS[4].adds }],
     ])('adopts nothing when the secret %s', async (_label, value) => {
       secret = JSON.stringify(value);
       expect(await provider().import(input(props(CLUSTER.targetType)))).toBeNull();

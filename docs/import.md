@@ -608,7 +608,8 @@ cdkd also looks up RDS parameter groups by `DBClusterParameterGroupName` or
 `DBParameterGroupName`. For an unnamed group, pass its RDS name with
 `--resource`.
 It finds an `AWS::SecretsManager::SecretTargetAttachment` by its `SecretId`
-there too, and records the secret's ARN.
+there too, when the secret already holds the declared target's identifier
+and connection keys, and records the secret's ARN.
 
 ### Found without a flag
 
