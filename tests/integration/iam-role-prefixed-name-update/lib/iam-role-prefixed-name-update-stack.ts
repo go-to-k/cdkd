@@ -80,8 +80,8 @@ export class IamRolePrefixedNameUpdateStack extends cdk.Stack {
     });
     // go-to-k/cdkd#8318: MaxSigninSessionDuration through the SDK provider: 7200 on create,
     // 14400 on the update, removed with the others (CloudFormation resets it, so cdkd sends
-    // ResetMaxSigninSessionDuration and IAM reports 3600). An override: aws-cdk-lib may not
-    // model the property yet.
+    // ResetMaxSigninSessionDuration; an unset value follows MaxSessionDuration). An override:
+    // aws-cdk-lib may not model the property yet.
     if (!removal) {
       (role.node.defaultChild as iam.CfnRole).addPropertyOverride(
         'MaxSigninSessionDuration',

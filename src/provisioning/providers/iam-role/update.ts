@@ -370,13 +370,21 @@ export async function update(
       updateParams.MaxSessionDuration = maxSessionDurationInput;
     }
     // Unlike MaxSessionDuration, CloudFormation RESETS a removed
-    // MaxSigninSessionDuration (A/B in go-to-k/cdkd#8318: 14400 -> 3600, the
-    // value GetRole reports for an unset role), so a removal sends the
-    // documented clear flag. The two members cannot share a request.
+    // MaxSigninSessionDuration (A/B in go-to-k/cdkd#8318), so a removal sends
+    // the documented clear flag; the two members cannot share a request.
+    // An UNSET value follows MaxSessionDuration and GetRole reports that
+    // effective value, so a read-back cannot tell "unset" from "set to the
+    // same number". A value is therefore sent only when it differs from the
+    // previous side: `drift --revert` builds its desired bag from the
+    // read-back, and re-sending an unchanged live value would pin an unset
+    // role to it.
     const maxSigninInput = properties['MaxSigninSessionDuration'] as number | undefined;
+    const maxSigninPrevious = previousProperties['MaxSigninSessionDuration'];
     if (maxSigninInput !== undefined) {
-      updateParams.MaxSigninSessionDuration = maxSigninInput;
-    } else if (previousProperties['MaxSigninSessionDuration'] !== undefined) {
+      if (maxSigninInput !== maxSigninPrevious) {
+        updateParams.MaxSigninSessionDuration = maxSigninInput;
+      }
+    } else if (maxSigninPrevious !== undefined) {
       updateParams.ResetMaxSigninSessionDuration = true;
     }
 

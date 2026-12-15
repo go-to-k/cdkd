@@ -166,8 +166,8 @@ export function findPopulationProblems(input: PopulationInput): string[] {
     );
   }
   // Subscription exclusions stay visible as unmeasured in the report. The types are a
-  // reviewed list: ODB needs an Oracle Database\ subscription (#8286), a trusted token
-  // issuer an IAM Identity Center instance the probe account lacks (#8318).
+  // reviewed list: ODB needs an Oracle Database@AWS subscription (#8286), a trusted token
+  // issuer is not offered in us-east-1 yet (#8318).
   const subscriptionTypes = new Set(['AWS::ODB::AutonomousDatabaseBackup', 'AWS::SSO::TrustedTokenIssuer']);
   const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
   const derived = new Set(schemaNoMutable);

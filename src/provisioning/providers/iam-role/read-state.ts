@@ -462,6 +462,21 @@ function roleOwnWriteMembers(
     const value = roleDocumentMembers(resp.Role)[key];
     return value === undefined ? 'failed' : { value };
   };
+  // go-to-k/cdkd#8318: a declared MaxSigninSessionDuration is settled too, so
+  // the baseline never keeps the value the UpdateRole just replaced.
+  const signin = properties['MaxSigninSessionDuration'];
+  if (typeof signin === 'number') {
+    members.push({
+      key: 'MaxSigninSessionDuration',
+      declared: signin,
+      matches: (value) => value === signin,
+      read: async (): Promise<MemberRead<unknown>> => {
+        const resp = await this.iamClient.send(new GetRoleCommand({ RoleName: physicalId }));
+        const value = resp.Role?.MaxSigninSessionDuration;
+        return value === undefined ? 'failed' : { value };
+      },
+    });
+  }
   const trust = declaredMemberDocument(properties['AssumeRolePolicyDocument']);
   if (trust !== undefined) {
     members.push({

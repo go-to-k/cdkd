@@ -1046,7 +1046,7 @@ describe('IAMRoleProvider', () => {
       });
 
       // go-to-k/cdkd#8318: CloudFormation RESETS a removed
-      // MaxSigninSessionDuration (A/B: 14400 -> 3600, GetRole's unset value),
+      // MaxSigninSessionDuration (A/B: 14400 back to unset, which follows MaxSessionDuration),
       // unlike MaxSessionDuration above.
       it('removal: MaxSigninSessionDuration sends the documented reset flag, not a value', async () => {
         mockUpdateFlow();
@@ -1074,6 +1074,25 @@ describe('IAMRoleProvider', () => {
 
         const input = findUpdateInput() as Record<string, unknown>;
         expect(input['MaxSigninSessionDuration']).toBe(7200);
+        expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
+      });
+
+      // An unset value follows MaxSessionDuration and GetRole reports it, so a
+      // `drift --revert` desired bag (built from the read-back) carries the
+      // live number; re-sending it would pin an unset role to that value.
+      it('unchanged: an equal MaxSigninSessionDuration on both sides is not re-sent', async () => {
+        mockUpdateFlow();
+
+        await provider.update(
+          'L',
+          'my-role',
+          'AWS::IAM::Role',
+          { ...baseProps, MaxSigninSessionDuration: 3600 },
+          { ...baseProps, MaxSigninSessionDuration: 3600 }
+        );
+
+        const input = findUpdateInput() as Record<string, unknown>;
+        expect(input).not.toHaveProperty('MaxSigninSessionDuration');
         expect(input).not.toHaveProperty('ResetMaxSigninSessionDuration');
       });
 

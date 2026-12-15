@@ -601,7 +601,7 @@ Every top-level property but `Tags` is create-only or read-only in the committed
 | AWS::SSM::MaintenanceWindow | clean | Duration (UpdateMaintenanceWindow) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTarget | clean | Targets values (UpdateMaintenanceWindowTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTask | clean | MaxConcurrency (UpdateMaintenanceWindowTask) |  | #6676 | 2026-11-20 |  |
-| AWS::SSO::TrustedTokenIssuer | not-measured | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | An issuer is created inside an IAM Identity Center instance, which the probe account does not have; us-east-1 does not offer the type yet. |
+| AWS::SSO::TrustedTokenIssuer | not-measured | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one). |
 | AWS::Scheduler::ScheduleGroup | no-mutable-property | none: Name createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::SecretsManager::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::SecretsManager::RotationSchedule | clean | RotationRules.ScheduleExpression (RotateSecret) |  | #7213 | 2026-11-29 | with RotateImmediatelyOnUpdate false |

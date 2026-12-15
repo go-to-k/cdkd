@@ -448,13 +448,14 @@ if { [ "${DESC_P3}" != "None" ] && [ -n "${DESC_P3}" ]; } || [ "${MAX_P3}" != "7
 fi
 echo "    removal reset reached AWS (description cleared, maxSessionDuration retained at 7200), role identity preserved"
 # go-to-k/cdkd#8318: unlike MaxSessionDuration, CloudFormation RESETS a removed
-# MaxSigninSessionDuration; IAM reports 3600 for an unset role.
+# MaxSigninSessionDuration. An unset value follows MaxSessionDuration (still 7200 here), so
+# the reset reads back as MAX_P3; a missing reset leaves the phase-2 14400.
 SIGNIN_P3="$(aws iam get-role --role-name "${ROLE_NAME}" --query 'Role.MaxSigninSessionDuration' --output text)"
-if [ "${SIGNIN_P3}" != "3600" ]; then
-  echo "FAIL: expected MaxSigninSessionDuration reset to 3600 after the removal redeploy, got '${SIGNIN_P3}'" >&2
+if [ "${SIGNIN_P3}" != "${MAX_P3}" ]; then
+  echo "FAIL: expected MaxSigninSessionDuration reset (following MaxSessionDuration '${MAX_P3}') after the removal redeploy, got '${SIGNIN_P3}'" >&2
   exit 1
 fi
-echo "    maxSigninSessionDuration removal reset (3600)"
+echo "    maxSigninSessionDuration removal reset (follows maxSessionDuration: ${SIGNIN_P3})"
 
 # --- Phase 4: Path change replaces PathRole create-first, under a new name --
 # Issues #4739 and go-to-k/cdkd#5064 phase 2. The replacement's name is

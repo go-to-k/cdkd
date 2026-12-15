@@ -1545,10 +1545,10 @@
       "type": "AWS::SSO::TrustedTokenIssuer",
       "probe": "Name (UpdateTrustedTokenIssuer)",
       "result": "not-measured",
-      "requiresSubscription": "IAM Identity Center",
+      "requiresSubscription": "not offered in us-east-1",
       "issue": 8318,
       "measured": "",
-      "note": "An issuer is created inside an IAM Identity Center instance, which the probe account does not have; us-east-1 does not offer the type yet."
+      "note": "us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one)."
     },
     {
       "type": "AWS::Scheduler::ScheduleGroup",
