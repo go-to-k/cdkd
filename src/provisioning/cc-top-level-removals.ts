@@ -66,6 +66,7 @@
  * `cli/commands/drift/revert-unset-keys.ts`); otherwise its desired side is
  * the AWS readback overlaid with the record.
  */
+import { CC_TOP_LEVEL_REMOVALS_BATCH_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
@@ -194,12 +195,15 @@ const BATCH_1_ROWS: ReadonlyArray<
     'AWS::ApiGateway::GatewayResponse',
     {
       StatusCode: RESET,
+      ResponseParameters: RESET_9,
+      ResponseTemplates: RESET_9,
     },
   ],
   [
     'AWS::ApiGateway::Model',
     {
       Description: RESET,
+      Schema: RESET_9,
     },
   ],
   [
@@ -702,7 +706,8 @@ export const CC_TOP_LEVEL_REMOVALS: ReadonlyMap<
   CC_TOP_LEVEL_REMOVALS_BATCH_5,
   CC_TOP_LEVEL_REMOVALS_BATCH_6,
   CC_TOP_LEVEL_REMOVALS_BATCH_7,
-  CC_TOP_LEVEL_REMOVALS_BATCH_8
+  CC_TOP_LEVEL_REMOVALS_BATCH_8,
+  CC_TOP_LEVEL_REMOVALS_BATCH_9
 );
 
 /**

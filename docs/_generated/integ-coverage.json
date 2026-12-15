@@ -1403,6 +1403,7 @@
         "codedeploy-lambda-deployment-group",
         "composite-stack",
         "deep-getatt-chains",
+        "drift-cc-unset-keys",
         "drift-sdk-unset-keys",
         "ecs-service-update-props",
         "full-stack-demo",
@@ -1426,6 +1427,10 @@
         ],
         "deep-getatt-chains": [
           "l1"
+        ],
+        "drift-cc-unset-keys": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1"

@@ -1,0 +1,238 @@
+/**
+ * #8040 batch 9, us-east-1. Each comparison removed one property through
+ * Cloud Control and CloudFormation. We compared service reads on success
+ * and both handler errors on refusal. Existing types keep their own rows.
+ *
+ * cfn-verdict: cc-top-level-removal-refusals-batch-9 (dated in scripts/cfn-verdicts.ts)
+ */
+import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
+
+const BATCH_9 = { measuredOn: '2026-12-15', evidence: '#8040' } as const;
+export const RESET_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'reset' };
+export const KEPT_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'kept-cfn-parity' };
+
+// Both handlers rejected a method with just the API, resource and HTTP verb.
+const METHOD_AUTHORIZATION: CcRemovalMeasurement = {
+  ...BATCH_9,
+  verdict: 'refuse-cfn-fails',
+  onlyViaCloudControl: true,
+  cause: 'API Gateway requires an authorization type when updating a method',
+  nextStep: 'keep AuthorizationType in the template or explicitly set the new authorization type',
+};
+
+// With only Scope and the other required key left, WAF rejected the null
+// member on CloudFormation and Cloud Control rejected the missing key.
+function requiredWebAclKey(property: 'DefaultAction' | 'VisibilityConfig'): CcRemovalMeasurement {
+  return {
+    ...BATCH_9,
+    verdict: 'refuse-cfn-fails',
+    onlyViaCloudControl: true,
+    cause: `WAF requires ${property} when updating a web ACL`,
+    nextStep: `keep ${property} in the template or specify its new value`,
+  };
+}
+
+export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
+  readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
+> = [
+  ['AWS::ApiGateway::Deployment', { Description: RESET_9 }],
+  [
+    'AWS::ApiGateway::Method',
+    {
+      ApiKeyRequired: RESET_9,
+      AuthorizationType: METHOD_AUTHORIZATION,
+      Integration: RESET_9,
+      MethodResponses: RESET_9,
+      OperationName: RESET_9,
+      RequestModels: RESET_9,
+      RequestParameters: RESET_9,
+      RequestValidatorId: RESET_9,
+    },
+  ],
+  [
+    'AWS::ApiGateway::Stage',
+    { Description: KEPT_9, MethodSettings: RESET_9, Tags: RESET_9, Variables: RESET_9 },
+  ],
+  [
+    'AWS::ApiGatewayV2::Integration',
+    {
+      Description: KEPT_9,
+      PassthroughBehavior: KEPT_9,
+      RequestTemplates: KEPT_9,
+      TemplateSelectionExpression: KEPT_9,
+      TimeoutInMillis: KEPT_9,
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Route',
+    {
+      ApiKeyRequired: KEPT_9,
+      AuthorizationType: KEPT_9,
+      ModelSelectionExpression: KEPT_9,
+      OperationName: KEPT_9,
+      RequestModels: KEPT_9,
+      RouteResponseSelectionExpression: KEPT_9,
+    },
+  ],
+  ['AWS::AppSync::DataSource', { Description: RESET_9, MetricsConfig: RESET_9 }],
+  ['AWS::AppSync::Resolver', { MetricsConfig: RESET_9 }],
+  [
+    'AWS::B2BI::Transformer',
+    {
+      EdiType: KEPT_9,
+      FileFormat: KEPT_9,
+      InputConversion: KEPT_9,
+      Mapping: KEPT_9,
+      MappingTemplate: KEPT_9,
+      OutputConversion: KEPT_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::Bedrock::RetrievalInstruction', { Description: RESET_9 }],
+  [
+    'AWS::DynamoDB::Table',
+    {
+      OnDemandThroughput: RESET_9,
+      StreamSpecification: RESET_9,
+      TableClass: RESET_9,
+      Tags: RESET_9,
+      TimeToLiveSpecification: RESET_9,
+    },
+  ],
+  ['AWS::EC2::InternetGateway', { Tags: RESET_9 }],
+  ['AWS::EC2::NetworkAcl', { Tags: RESET_9 }],
+  ['AWS::EC2::RouteTable', { Tags: RESET_9 }],
+  ['AWS::EC2::SecurityGroup', { Tags: RESET_9 }],
+  ['AWS::EC2::SecurityGroupIngress', { Description: RESET_9 }],
+  [
+    'AWS::EC2::Subnet',
+    {
+      AssignIpv6AddressOnCreation: KEPT_9,
+      EnableDns64: KEPT_9,
+      MapPublicIpOnLaunch: KEPT_9,
+      PrivateDnsNameOptionsOnLaunch: KEPT_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::EC2::SubnetCidrReservation', { Tags: RESET_9 }],
+  ['AWS::EC2::VPC', { EnableDnsHostnames: RESET_9, EnableDnsSupport: RESET_9, Tags: RESET_9 }],
+  ['AWS::EC2::VPCEndpoint', { RouteTableIds: RESET_9, Tags: RESET_9 }],
+  [
+    'AWS::ECR::Repository',
+    {
+      ImageScanningConfiguration: KEPT_9,
+      ImageTagMutability: KEPT_9,
+      LifecyclePolicy: RESET_9,
+      RepositoryPolicyText: RESET_9,
+      Tags: RESET_9,
+    },
+  ],
+  [
+    'AWS::ECS::Cluster',
+    {
+      CapacityProviders: RESET_9,
+      ClusterSettings: KEPT_9,
+      Configuration: KEPT_9,
+      DefaultCapacityProviderStrategy: RESET_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::ElastiCache::SubnetGroup', { Tags: RESET_9 }],
+  [
+    'AWS::ElasticLoadBalancingV2::TargetGroup',
+    {
+      HealthCheckIntervalSeconds: KEPT_9,
+      HealthCheckPath: KEPT_9,
+      HealthCheckPort: RESET_9,
+      HealthCheckProtocol: KEPT_9,
+      HealthCheckTimeoutSeconds: KEPT_9,
+      HealthyThresholdCount: KEPT_9,
+      Matcher: KEPT_9,
+      Tags: RESET_9,
+      TargetGroupAttributes: KEPT_9,
+      UnhealthyThresholdCount: KEPT_9,
+    },
+  ],
+  [
+    'AWS::Glue::Workflow',
+    {
+      DefaultRunProperties: RESET_9,
+      Description: RESET_9,
+      MaxConcurrentRuns: RESET_9,
+      Tags: RESET_9,
+    },
+  ],
+  [
+    'AWS::InternetMonitor::Monitor',
+    { HealthEventsConfig: KEPT_9, MaxCityNetworksToMonitor: KEPT_9, Status: KEPT_9, Tags: RESET_9 },
+  ],
+  ['AWS::MediaTailor::LiveSource', { Tags: RESET_9 }],
+  ['AWS::MediaTailor::VodSource', { Tags: RESET_9 }],
+  ['AWS::MemoryDB::SubnetGroup', { Tags: RESET_9 }],
+  ['AWS::NetworkManager::ContextStore', { Description: KEPT_9, Tags: RESET_9 }],
+  [
+    'AWS::RUM::AppMonitor',
+    {
+      AppMonitorConfiguration: KEPT_9,
+      CustomEvents: KEPT_9,
+      Domain: KEPT_9,
+      DomainList: KEPT_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::Redshift::ClusterSubnetGroup', { Tags: RESET_9 }],
+  ['AWS::Rekognition::Dataset', { Tags: RESET_9 }],
+  [
+    'AWS::S3::Bucket',
+    {
+      AccelerateConfiguration: KEPT_9,
+      CorsConfiguration: RESET_9,
+      IntelligentTieringConfigurations: RESET_9,
+      MetricsConfigurations: RESET_9,
+      OwnershipControls: RESET_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::S3Tables::TableBucket', { StorageClassConfiguration: KEPT_9, Tags: RESET_9 }],
+  ['AWS::S3Vectors::VectorBucket', { Tags: RESET_9 }],
+  ['AWS::SSM::Parameter', { DataType: KEPT_9, Tags: RESET_9 }],
+  ['AWS::ServiceDiscovery::HttpNamespace', { Description: RESET_9, Tags: RESET_9 }],
+  [
+    'AWS::ServiceDiscovery::Service',
+    { Description: KEPT_9, ServiceAttributes: RESET_9, Tags: RESET_9 },
+  ],
+  ['AWS::Transcribe::CallAnalyticsCategory', { Tags: RESET_9 }],
+  ['AWS::Transcribe::Vocabulary', { Tags: RESET_9 }],
+  [
+    'AWS::WAFv2::WebACL',
+    {
+      AssociationConfig: RESET_9,
+      CaptchaConfig: RESET_9,
+      ChallengeConfig: RESET_9,
+      CustomResponseBodies: RESET_9,
+      DataProtectionConfig: RESET_9,
+      DefaultAction: requiredWebAclKey('DefaultAction'),
+      Description: RESET_9,
+      OnSourceDDoSProtectionConfig: RESET_9,
+      Rules: RESET_9,
+      Tags: RESET_9,
+      TokenDomains: RESET_9,
+      VisibilityConfig: requiredWebAclKey('VisibilityConfig'),
+    },
+  ],
+  ['AWS::WellArchitected::ReviewTemplate', { Notes: KEPT_9, Tags: RESET_9 }],
+  [
+    'AWS::WellArchitected::Workload',
+    {
+      AccountIds: KEPT_9,
+      ArchitecturalDesign: KEPT_9,
+      AwsRegions: KEPT_9,
+      IndustryType: KEPT_9,
+      NonAwsRegions: KEPT_9,
+      Notes: KEPT_9,
+      PillarPriorities: KEPT_9,
+      Tags: RESET_9,
+    },
+  ],
+  ['AWS::XRay::SamplingRule', { Tags: RESET_9 }],
+];

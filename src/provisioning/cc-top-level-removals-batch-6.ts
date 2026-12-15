@@ -4,6 +4,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
  */
+import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
@@ -125,7 +126,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
     },
   ],
   ['AWS::MediaLive::CloudWatchAlarmTemplateGroup', { Description: KEPT }],
-  ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT }],
+  ['AWS::MediaLive::EventBridgeRuleTemplate', { Description: KEPT, EventTargets: RESET_9 }],
   ['AWS::MediaLive::EventBridgeRuleTemplateGroup', { Description: KEPT }],
   ['AWS::MediaLive::InputSecurityGroup', { Tags: RESET }],
   // Batch 7 added input switching and output headers.
@@ -139,5 +140,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
     },
   ],
   ['AWS::MediaPackageV2::ChannelGroup', { Description: RESET, Tags: RESET }],
-  ['AWS::MediaTailor::SourceLocation', { SegmentDeliveryConfigurations: RESET, Tags: RESET }],
+  [
+    'AWS::MediaTailor::SourceLocation',
+    {
+      SegmentDeliveryConfigurations: RESET,
+      Tags: RESET,
+      DefaultSegmentDeliveryConfiguration: RESET_9,
+    },
+  ],
 ];

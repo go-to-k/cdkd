@@ -39,9 +39,9 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 /** The baseline's pair count: shrink-only. */
 // #8286: the four ODB backup resets need an Oracle Database@AWS subscription.
 // #8318: +7 pairs a schema refresh added (IAM Role on Cloud Control, RAM Permission, SSO TrustedTokenIssuer).
-const BASELINE_PAIRS = 12313;
+const BASELINE_PAIRS = 12183;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '230fd5dcb4e15e7a840c6923ae949aca807a3bedeac6aa5130023b8460292c9f';
+const BASELINE_DIGEST = 'c11a33a0954519be53472478814d5530e6b9e0f1b745042d8d96b6560850caf3';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -90,6 +90,17 @@ function verdictOf(row: string, key: string, provider: ResourceProvider | undefi
 }
 
 describe('the unset-key revert population (#8280)', () => {
+  it('uses a measured Cloud Control reset only on that route (#8040)', () => {
+    const type = 'AWS::CloudWatch::Alarm';
+    const key = 'ActionConfiguration';
+    expect(verdictOf(`cc-api ${type}`, key, undefined)).toMatchObject({
+      verdict: 'reset-by-operation',
+      evidence: '#8040',
+    });
+    expect(verdictOf(`sdk ${type}`, key, registry.getProvider(type))).toBeUndefined();
+    expect(verdictOf('cc-api AWS::ApiGateway::RestApi', 'Name', undefined)).toBeUndefined();
+  });
+
   it('covers both routes (floors)', () => {
     const cc = [...POPULATION.keys()].filter((k) => k.startsWith('cc-api ')).length;
     const sdk = [...POPULATION.keys()].filter((k) => k.startsWith('sdk ')).length;

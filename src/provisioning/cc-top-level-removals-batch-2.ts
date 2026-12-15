@@ -13,6 +13,7 @@
  *
  * cfn-verdict: cc-top-level-removal-refusals-batch-2 (dated in scripts/cfn-verdicts.ts, #8006)
  */
+import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 /** The live A/Bs of go-to-k/cdkd#8040's second batch. */
@@ -210,10 +211,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::CodeArtifact::Domain', { Tags: RESET }],
+  ['AWS::CodeArtifact::Domain', { Tags: RESET, PermissionsPolicyDocument: RESET_9 }],
   [
     'AWS::CodeArtifact::Repository',
-    { Description: KEPT, ExternalConnections: RESET, Tags: RESET, Upstreams: RESET },
+    {
+      Description: KEPT,
+      ExternalConnections: RESET,
+      Tags: RESET,
+      Upstreams: RESET,
+      PermissionsPolicyDocument: RESET_9,
+    },
   ],
   ['AWS::CodeBuild::ReportGroup', { Tags: RESET }],
   ['AWS::CodeDeploy::Application', { Tags: RESET }],
@@ -499,7 +506,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       Protocol: requiredProperty('Protocol'),
     },
   ],
-  ['AWS::Glue::DataQualityRuleset', { Description: KEPT, Ruleset: KEPT, TargetTable: KEPT }],
+  [
+    'AWS::Glue::DataQualityRuleset',
+    { Description: KEPT, Ruleset: KEPT, TargetTable: KEPT, Tags: RESET_9 },
+  ],
   ['AWS::IVS::PublicKey', { Tags: RESET }],
   ['AWS::IVS::Stage', { AutoParticipantRecordingConfiguration: KEPT, Name: KEPT, Tags: RESET }],
   [

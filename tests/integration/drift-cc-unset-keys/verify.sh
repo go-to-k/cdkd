@@ -98,21 +98,22 @@ absent = sys.argv[2] not in (r.get('observedProperties') or {})
 print(r.get('provisionedBy', ''), r['physicalId'], 'listed' if listed and absent else 'unlisted')" "$1" "$2"
 }
 
-echo "[verify] step 2: cdkd deploy (phase v1: bucket and topic on the SDK route)"
+echo "[verify] step 2: cdkd deploy (phase v1: bucket, topic and alarm on the SDK route)"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never -c phase=v1 </dev/null
 
-echo "[verify] step 3: move the bucket and topic to Cloud Control (phase v2)"
+echo "[verify] step 3: move the bucket, topic and alarm to Cloud Control (phase v2)"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never -c phase=v2 \
-  --recreate-via-cc-api CcBucket --recreate-via-cc-api CcTopic \
+  --recreate-via-cc-api CcBucket --recreate-via-cc-api CcTopic --recreate-via-cc-api CcAlarm \
   --force-stateful-recreation --yes </dev/null
 
 read -r BUCKET_ROUTE BUCKET BUCKET_LISTED <<<"$(record_of CcBucket VersioningConfiguration)"
 read -r TOPIC_ROUTE TOPIC TOPIC_LISTED <<<"$(record_of CcTopic DisplayName)"
+read -r ALARM_ROUTE ALARM ALARM_LISTED <<<"$(record_of CcAlarm ActionConfiguration)"
 read -r WG_ROUTE _WG_ID WG_LISTED <<<"$(record_of Wg Description)"
 echo "[verify] bucket=${BUCKET} (${BUCKET_ROUTE}, ${BUCKET_LISTED}) topic=${TOPIC} (${TOPIC_ROUTE}, ${TOPIC_LISTED}) workgroup (${WG_ROUTE}, ${WG_LISTED})"
-# The premise, true before the fix too: all three on Cloud Control, each
+# The premise, true before the fix too: all four on Cloud Control, each
 # property absent from the snapshot (the Cloud Control read omits it unset).
-for pair in "CcBucket:${BUCKET_ROUTE}:VersioningConfiguration" "CcTopic:${TOPIC_ROUTE}:DisplayName" "Wg:${WG_ROUTE}:Description"; do
+for pair in "CcBucket:${BUCKET_ROUTE}:VersioningConfiguration" "CcTopic:${TOPIC_ROUTE}:DisplayName" "CcAlarm:${ALARM_ROUTE}:ActionConfiguration" "Wg:${WG_ROUTE}:Description"; do
   IFS=: read -r lid route key <<<"${pair}"
   [ "${route}" = "cc-api" ] || { echo "[verify] FAIL: ${lid} is not routed through Cloud Control (${route})"; exit 1; }
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
@@ -125,29 +126,51 @@ done
 echo "[verify] step 4: cdkd drift is clean after the deploy (no phantom drift on unset keys)"
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
-echo "[verify] step 5: set the three properties out of band"
+echo "[verify] step 5: set the four properties out of band"
 aws s3api put-bucket-versioning --bucket "${BUCKET}" --versioning-configuration Status=Enabled --region "${REGION}" </dev/null
 aws sns set-topic-attributes --topic-arn "${TOPIC}" --attribute-name DisplayName --attribute-value oob --region "${REGION}" </dev/null
 aws athena update-work-group --work-group "${WORKGROUP}" --description oob --region "${REGION}" </dev/null
+# PutMetricAlarm replaces the entire definition. Keep the monitored metric
+# and every other setting unchanged, with actions disabled throughout.
+aws cloudwatch put-metric-alarm --alarm-name "${ALARM}" --region "${REGION}" --cli-input-json '{
+  "ActionsEnabled": false,
+  "MetricName": "NoPublishedSamples",
+  "Namespace": "CdkdRemovalAudit",
+  "Statistic": "Sum",
+  "Period": 300,
+  "EvaluationPeriods": 2,
+  "Threshold": 17,
+  "ComparisonOperator": "GreaterThanThreshold",
+  "ActionConfiguration": {"AlarmTagsPropagation": {"Enabled": true, "IncludedTagKeys": ["audit"]}}
+}' </dev/null
 
-echo "[verify] step 6: cdkd drift reports all three (#8224)"
+read_alarm() {
+  aws cloudwatch describe-alarms --alarm-names "${ALARM}" --region "${REGION}" --output json
+}
+read_alarm | jq -e '.MetricAlarms | length == 1 and .[0].ActionConfiguration.AlarmTagsPropagation.Enabled == true' >/dev/null \
+  || { echo "[verify] FAIL: alarm tag propagation was not enabled"; exit 1; }
+
+echo "[verify] step 6: cdkd drift reports all four (#8224)"
 expect_exit 1 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
-for needle in "CcBucket (AWS::S3::Bucket)" "VersioningConfiguration" "CcTopic (AWS::SNS::Topic)" "DisplayName" "Wg (AWS::Athena::WorkGroup)" "Description"; do
+for needle in "CcBucket (AWS::S3::Bucket)" "VersioningConfiguration" "CcTopic (AWS::SNS::Topic)" "DisplayName" "CcAlarm (AWS::CloudWatch::Alarm)" "ActionConfiguration" "Wg (AWS::Athena::WorkGroup)" "Description"; do
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8224)"; exit 1; }
 done
 
 # The fix's proof, after the user-visible assertion above: each capture
 # recorded the unset property (#8224).
-for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "Wg:${WG_LISTED}"; do
+for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "CcAlarm:${ALARM_LISTED}" "Wg:${WG_LISTED}"; do
   IFS=: read -r lid listed <<<"${pair}"
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8224)"; exit 1; }
 done
 
-echo "[verify] step 7: revert the workgroup description and topic display name, refuse the bucket"
+echo "[verify] step 7: revert the workgroup, topic and alarm, refuse the bucket"
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 grep -qF "⊘ CcBucket (AWS::S3::Bucket): NOT reverted — VersioningConfiguration was not set when cdkd recorded this resource and cannot be unset again: S3 cannot turn versioning off" "${LOG}" \
   || { echo "[verify] FAIL: no unset-key refusal for CcBucket"; exit 1; }
 grep -qF "provider.update on CcTopic" "${LOG}" || { echo "[verify] FAIL: the topic was not reverted"; exit 1; }
+grep -qF "provider.update on CcAlarm" "${LOG}" || { echo "[verify] FAIL: the alarm was not reverted"; exit 1; }
+read_alarm | jq -e '.MetricAlarms | length == 1 and .[0].ActionConfiguration == null and .[0].ActionsEnabled == false' >/dev/null \
+  || { echo "[verify] FAIL: the alarm did not return to its original configuration"; exit 1; }
 grep -qF "provider.update on Wg" "${LOG}" || { echo "[verify] FAIL: the workgroup was not reverted"; exit 1; }
 if grep -qF "provider.update on CcBucket" "${LOG}"; then
   echo "[verify] FAIL: the plan announced an update for a refused resource"
@@ -174,6 +197,7 @@ echo "[verify] step 9: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force </dev/null
 assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}" --region "${REGION}"
 assert_gone "topic ${TOPIC} leaked" aws sns get-topic-attributes --topic-arn "${TOPIC}" --region "${REGION}"
+read_alarm | jq -e '.MetricAlarms == []' >/dev/null || { echo "[verify] FAIL: alarm survived destroy"; exit 1; }
 assert_gone "workgroup ${WORKGROUP} leaked" aws athena get-work-group --work-group "${WORKGROUP}" --region "${REGION}"
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
   echo "[verify] FAIL: state.json survived the destroy"
