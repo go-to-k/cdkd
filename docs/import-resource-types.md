@@ -31,6 +31,8 @@ nothing. When you do pass `--resource` for one, use this form:
 
 | Type | `--resource` value |
 | --- | --- |
+| `AWS::Lambda::Version` (on [AWS Emulator](aws-emulator.md#a-lambda-version-or-alias-is-missing) only) | The version ARN (`arn:aws:lambda:<region>:<account>:function:<name>:<version>`). On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
+| `AWS::Lambda::Alias` (on [AWS Emulator](aws-emulator.md#a-lambda-version-or-alias-is-missing) only) | The alias ARN (`arn:aws:lambda:<region>:<account>:function:<name>:<alias>`). On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::RDS::DBClusterParameterGroup`, `AWS::RDS::DBParameterGroup` (on [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group) only) | The RDS group name. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SecretsManager::SecretTargetAttachment` (on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only) | The secret's ARN or name; the secret must already hold the declared target's connection keys. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SecretsManager::ResourcePolicy`, `AWS::SecretsManager::RotationSchedule` (on [AWS Emulator](aws-emulator.md#a-secret-does-not-rotate-or-has-no-resource-policy) only) | The secret's ARN or name; the secret must already hold a resource policy, or have rotation turned on, respectively. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |

@@ -86,6 +86,7 @@ part of the type name.
 | Neptune | `AWS::Neptune::DBCluster`, `AWS::Neptune::DBInstance`, `AWS::Neptune::DBSubnetGroup` |
 | Pipes | `AWS::Pipes::Pipe` |
 | RDS | `AWS::RDS::DBCluster`, `AWS::RDS::DBInstance`, `AWS::RDS::DBProxy`, `AWS::RDS::DBProxyEndpoint`, `AWS::RDS::DBProxyTargetGroup`, `AWS::RDS::DBSubnetGroup` |
+| Lambda on [AWS Emulator](aws-emulator.md#a-lambda-version-or-alias-is-missing) only | `AWS::Lambda::Alias`, `AWS::Lambda::Version`. On real AWS they use Cloud Control. |
 | RDS on [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group) only | `AWS::RDS::DBClusterParameterGroup`, `AWS::RDS::DBParameterGroup`. On real AWS both use Cloud Control. |
 | Route53 | `AWS::Route53::HostedZone`, `AWS::Route53::RecordSet`, `AWS::Route53::RecordSetGroup` |
 | S3 | `AWS::S3::Bucket`, `AWS::S3::BucketPolicy` |
