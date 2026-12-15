@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 586
+# Ceiling: 567
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -24,8 +24,6 @@ AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
 AWS::AmplifyGen3::IntegrationConfiguration EnvironmentVariables
 AWS::ApiGateway::Deployment StageDescription StageName
-AWS::ApiGateway::RestApi BodyS3Location
-AWS::ApiGatewayV2::Api BodyS3Location CredentialsArn RouteKey Target
 AWS::AppConfig::Extension LatestVersionNumber
 AWS::AppFabric::AppAuthorization Credential
 AWS::AppFlow::ConnectorProfile ConnectorProfileConfig KMSArn
@@ -34,9 +32,6 @@ AWS::AppStream::AppBlockBuilder AppBlockArns
 AWS::AppStream::Application AttributesToDelete
 AWS::AppStream::Fleet AttributesToDelete
 AWS::AppStream::Stack AttributesToDelete DeleteStorageConnectors
-AWS::AppSync::ChannelNamespace CodeS3Location
-AWS::AppSync::FunctionConfiguration RequestMappingTemplateS3Location ResponseMappingTemplateS3Location
-AWS::AppSync::Resolver CodeS3Location RequestMappingTemplateS3Location ResponseMappingTemplateS3Location
 AWS::ApplicationAutoScaling::ScalableTarget RoleARN
 AWS::ApplicationInsights::Application AttachMissingPermission ComponentMonitoringSettings CustomComponents LogPatternSets OpsItemSNSTopicArn SNSNotificationArn
 AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
@@ -134,10 +129,9 @@ AWS::EC2::VPCEndpointService ContributorInsightsEnabled
 AWS::EC2::VPCPeeringConnection AssumeRoleRegion PeerRoleArn
 AWS::EC2::VerifiedAccessTrustProvider NativeApplicationOidcOptions
 AWS::EC2::Volume MultiAvailabilityZoneConfiguration
-AWS::ECS::Cluster ServiceConnectDefaults
 AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn DeploymentConfiguration EnableECSManagedTags EnableExecuteCommand PropagateTags
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
-AWS::ECS::Service ForceNewDeployment GatewayConnectors Monitoring ServiceConnectConfiguration VolumeConfigurations
+AWS::ECS::Service GatewayConnectors VolumeConfigurations
 AWS::ECS::TaskDefinition TrustedExecutionConfiguration
 AWS::EFS::FileSystem ReplicationConfiguration
 AWS::EKS::Addon PodIdentityAssociations ResolveConflicts
@@ -156,7 +150,7 @@ AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3ObjectVersion
 AWS::Elasticsearch::Domain AdvancedSecurityOptions
 AWS::ElementalInference::Dictionary Entries
 AWS::Events::EventBus EventSourceName
-AWS::Events::EventBusPolicy Action Condition Principal
+AWS::Events::EventBusPolicy Condition
 AWS::EventsV2::Subscriber ResumePosition
 AWS::FSx::StorageVirtualMachine ActiveDirectoryConfiguration SvmAdminPassword
 AWS::FSx::Volume OntapConfiguration OpenZFSConfiguration
@@ -265,7 +259,7 @@ AWS::Route53::RecordSet Comment
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
-AWS::S3::Bucket AccessControl MetadataConfiguration ReplicationConfiguration
+AWS::S3::Bucket MetadataConfiguration ReplicationConfiguration
 AWS::SES::EmailIdentity DkimSigningAttributes
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
 AWS::SNS::Subscription Region
@@ -297,7 +291,6 @@ AWS::ServiceCatalog::LaunchTemplateConstraint AcceptLanguage
 AWS::ServiceCatalog::ResourceUpdateConstraint AcceptLanguage
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::ServiceCatalog::StackSetConstraint AcceptLanguage
-AWS::StepFunctions::StateMachine DefinitionS3Location
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
 AWS::Synthetics::Canary DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags VisualReference VisualReferences
