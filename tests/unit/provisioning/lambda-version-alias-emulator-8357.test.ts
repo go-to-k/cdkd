@@ -383,3 +383,23 @@ describe('AWS Emulator Lambda Alias (#8357)', () => {
     expect(await aliasProvider().readResourceAbsence(ALIAS_ARN, ALIAS_TYPE, { expectedRegion: 'us-east-1' })).toBe(true);
   });
 });
+
+describe('cdkd export identifies both types when the emulator registry has no primaryIdentifier (#8357)', () => {
+  it.each([
+    [VERSION_TYPE, 'FunctionArn'],
+    [ALIAS_TYPE, 'AliasArn'],
+  ])('%s -> %s', async (type, field) => {
+    const { fetchPrimaryIdentifier } = await import('../../../src/cli/commands/export.js');
+    // AWS Emulator 1.0.1237 answers DescribeType for both with a schema that
+    // lists only the read-only properties, and no primaryIdentifier.
+    const registry = {
+      async send() {
+        return { Schema: JSON.stringify({ typeName: type, properties: { [field]: { type: 'string' } } }) };
+      },
+    };
+    expect(await fetchPrimaryIdentifier(type, registry as never)).toEqual({
+      fields: [field],
+      importSupport: 'unknown',
+    });
+  });
+});
