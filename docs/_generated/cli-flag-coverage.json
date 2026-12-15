@@ -149,6 +149,7 @@
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
+        "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
@@ -688,6 +689,7 @@
     {
       "flag": "--force-stateful-recreation",
       "integs": [
+        "api-gateway-retained-references",
         "appconfig",
         "backup",
         "cache-streaming",
@@ -897,6 +899,7 @@
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
+        "api-gateway-retained-references",
         "apigateway",
         "apigatewayv2-update-removal",
         "apigw-cloudwatch-role-redeploy",
@@ -1487,6 +1490,7 @@
     {
       "flag": "--pin-cc-api",
       "integs": [
+        "api-gateway-retained-references",
         "cc-to-sdk-reroute",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
@@ -1539,6 +1543,7 @@
       "flag": "--recreate-via-cc-api",
       "integs": [
         "alb",
+        "api-gateway-retained-references",
         "app-autoscaling-recreate",
         "cc-final-snapshot-handlers",
         "cc-required-name-generation",
@@ -1612,6 +1617,7 @@
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
+        "api-gateway-retained-references",
         "apigateway",
         "apigatewayv2-update-removal",
         "apigw-cloudwatch-role-redeploy",
@@ -2392,6 +2398,7 @@
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
+        "api-gateway-retained-references",
         "apigateway",
         "apigatewayv2-update-removal",
         "apigw-cloudwatch-role-redeploy",
@@ -2988,6 +2995,7 @@
     {
       "flag": "--state-prefix",
       "integs": [
+        "api-gateway-retained-references",
         "cdk-cross-account-lookup-role",
         "cross-backend-same-stack",
         "cross-backend-same-stack-migration",
@@ -3073,6 +3081,7 @@
       "flag": "--verbose",
       "integs": [
         "agentcore-tools",
+        "api-gateway-retained-references",
         "appsync-schema-update-drift",
         "asg-update-policy",
         "athena-workgroup-update",
@@ -3199,6 +3208,7 @@
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
+        "api-gateway-retained-references",
         "apigateway",
         "apigatewayv2-update-removal",
         "apigw-cloudwatch-role-redeploy",

@@ -438,6 +438,11 @@
       "scenarios": []
     },
     {
+      "name": "api-gateway-retained-references",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "apigateway",
       "annotated": true,
       "scenarios": [
@@ -4841,6 +4846,7 @@
     "access-key-cloudmap-fix-forward-orphan",
     "acm-certificate",
     "alb-listener-rule-update",
+    "api-gateway-retained-references",
     "apigatewayv2-update-removal",
     "apigw-parallel-deployments",
     "apigw-restapi-spec",

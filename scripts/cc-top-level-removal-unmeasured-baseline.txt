@@ -46,12 +46,12 @@ AWS::ApiGateway::DomainName CertificateArn EndpointAccessMode EndpointConfigurat
 AWS::ApiGateway::DomainNameV2 Policy
 AWS::ApiGateway::Method AuthorizationScopes AuthorizerId
 AWS::ApiGateway::RestApi EndpointAccessMode EndpointConfiguration Policy SecurityPolicy
-AWS::ApiGateway::Stage AccessLogSetting CacheClusterEnabled CacheClusterSize CanarySetting ClientCertificateId DeploymentId DocumentationVersion TracingEnabled
+AWS::ApiGateway::Stage AccessLogSetting CacheClusterEnabled CacheClusterSize CanarySetting ClientCertificateId DocumentationVersion TracingEnabled
 AWS::ApiGatewayV2::ApiMapping ApiMappingKey
 AWS::ApiGatewayV2::Authorizer IdentitySource IdentityValidationExpression JwtConfiguration
 AWS::ApiGatewayV2::DomainName DomainNameConfigurations MutualTlsAuthentication RoutingMode Tags
 AWS::ApiGatewayV2::Integration ConnectionId ConnectionType ContentHandlingStrategy CredentialsArn IntegrationMethod IntegrationSubtype IntegrationUri PayloadFormatVersion RequestParameters ResponseParameters TlsConfig
-AWS::ApiGatewayV2::Route AuthorizationScopes Target
+AWS::ApiGatewayV2::Route AuthorizationScopes
 AWS::ApiGatewayV2::RouteResponse ResponseModels ResponseParameters
 AWS::ApiGatewayV2::Stage AccessLogSettings ClientCertificateId DeploymentId
 AWS::ApiGatewayV2::VpcLink Tags

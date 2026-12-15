@@ -15,7 +15,7 @@
    readback, no conflicting recorded order, and successful app deletes.
    The scheduler may finish
    any ready delete first, including an unrelated policy. Waits models
-   the shared per-resource edge (implicit-delete-deps.ts:241), used in
+   the shared per-resource edge (implicit-delete-deps.ts:273), used in
    reverse creation order on destroy and directly by deploy removals
    (dependencies.ts:153). Project models the ordering imposed by the slots
    for paths crossing old copies (superseded-schedule.ts:37). The current
@@ -35,9 +35,8 @@ vars == <<live, observed, declared, apps, policies, old, user, base, refused>>
 Apps == {"App1", "App2"}
 Policies == {"Policy1", "Policy2"}
 
-Start(links) ==
+Init(links) ==
   /\ live \in [Apps -> Policies]
-  /\ observed = live
   /\ declared = links
   /\ apps = Apps
   /\ policies = Policies
@@ -46,13 +45,18 @@ Start(links) ==
   /\ base = TRUE
   /\ refused = FALSE
 
+Start(links) ==
+  /\ Init(links)
+  /\ observed = [holders |-> live, targets |-> [p \in Policies |-> p]]
+
 Drop ==
   /\ declared = Apps
   /\ declared' \in (SUBSET Apps) \ {Apps}
   /\ UNCHANGED <<live, observed, apps, policies, old, user, base, refused>>
 
 Uses(a, p) ==
-  IF a \in declared THEN live[a] = p ELSE Recover /\ observed[a] = p
+  IF a \in declared THEN live[a] = p
+  ELSE Recover /\ observed.holders[a] = observed.targets[p]
 
 HeldApp(a) == a \in old /\ a = "App1" /\ user
 
@@ -104,4 +108,29 @@ NoDeleteInUse ==
   /\ ~refused
   /\ user => "App1" \in apps
   /\ "Policy1" \in policies => base
+
+(* #8328: each run represents one target type. A Route retains Target
+   integrations/<id>, or a Stage retains DeploymentId. After parsing, the
+   holder names <<ApiId (or RestApiId), id>>. A physical target copy has
+   either a bare id and a recorded parent, or a Cloud Control api|id pair.
+   The two copies share either the API or the child id, never both. *)
+ApiTargetKey(record) ==
+  IF "pair" \in DOMAIN record THEN record.pair ELSE <<record.api, record.id>>
+
+ApiStart ==
+  /\ Init(Apps)
+  /\ \E sameApi \in BOOLEAN, bare \in SUBSET Policies :
+       LET api[p \in Policies] == IF sameApi THEN "api" ELSE p
+           child[p \in Policies] == IF sameApi THEN p ELSE "id"
+           target[p \in Policies] ==
+             IF p \in bare THEN [api |-> api[p], id |-> child[p]]
+             ELSE [pair |-> <<api[p], child[p]>>]
+       IN observed =
+            [holders |-> [a \in Apps |-> <<api[live[a]], child[live[a]]>>],
+             targets |-> [p \in Policies |-> ApiTargetKey(target[p])]]
+
+ApiSpec == ApiStart /\ [][Next]_vars
+
+ExactApiEdges ==
+  \A a \in apps, p \in policies : Uses(a, p) <=> live[a] = p
 ===========================================================================

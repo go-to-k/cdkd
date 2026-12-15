@@ -222,6 +222,7 @@
       "resourceType": "AWS::ApiGateway::Deployment",
       "integs": [
         "api-cognito",
+        "api-gateway-retained-references",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
@@ -237,6 +238,10 @@
       ],
       "signals": {
         "api-cognito": [
+          "literal"
+        ],
+        "api-gateway-retained-references": [
+          "l1",
           "literal"
         ],
         "apigateway": [
@@ -389,6 +394,7 @@
     {
       "resourceType": "AWS::ApiGateway::RestApi",
       "integs": [
+        "api-gateway-retained-references",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
         "apigw-parallel-deployments",
@@ -410,6 +416,10 @@
         "wafv2"
       ],
       "signals": {
+        "api-gateway-retained-references": [
+          "l1",
+          "literal"
+        ],
         "apigw-cloudwatch-role-redeploy": [
           "literal"
         ],
@@ -484,6 +494,7 @@
       "resourceType": "AWS::ApiGateway::Stage",
       "integs": [
         "api-cognito",
+        "api-gateway-retained-references",
         "apigateway",
         "apigw-cloudwatch-role-redeploy",
         "apigw-gateway-response",
@@ -497,6 +508,10 @@
       ],
       "signals": {
         "api-cognito": [
+          "literal"
+        ],
+        "api-gateway-retained-references": [
+          "l1",
           "literal"
         ],
         "apigateway": [
@@ -538,6 +553,7 @@
     {
       "resourceType": "AWS::ApiGatewayV2::Api",
       "integs": [
+        "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "apigw-stage-api-replacement",
         "cc-api-fallback",
@@ -559,6 +575,10 @@
         "serverless-api"
       ],
       "signals": {
+        "api-gateway-retained-references": [
+          "l1",
+          "literal"
+        ],
         "apigatewayv2-update-removal": [
           "l1",
           "literal"
@@ -661,6 +681,7 @@
     {
       "resourceType": "AWS::ApiGatewayV2::Integration",
       "integs": [
+        "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
         "export",
@@ -675,6 +696,10 @@
         "serverless-api"
       ],
       "signals": {
+        "api-gateway-retained-references": [
+          "l1",
+          "literal"
+        ],
         "apigatewayv2-update-removal": [
           "l1"
         ],
@@ -721,6 +746,7 @@
     {
       "resourceType": "AWS::ApiGatewayV2::Route",
       "integs": [
+        "api-gateway-retained-references",
         "apigatewayv2-update-removal",
         "cc-to-sdk-reroute-common-types-8",
         "export",
@@ -735,6 +761,10 @@
         "serverless-api"
       ],
       "signals": {
+        "api-gateway-retained-references": [
+          "l1",
+          "literal"
+        ],
         "apigatewayv2-update-removal": [
           "l1"
         ],

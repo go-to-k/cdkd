@@ -1,0 +1,1 @@
+- **API Gateway routes and stages are deleted before the integrations and deployments they still use** ([#8328](https://github.com/go-to-k/cdkd/issues/8328)). When AWS keeps a WebSocket route's `Target` or a REST stage's `DeploymentId` after you remove it from the template, cdkd uses the observed reference to order cleanup and avoid a deletion conflict.
