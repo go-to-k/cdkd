@@ -555,12 +555,15 @@ describe('fix round 2: survivor safeguards, hosted-only updates, revert of Block
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("RotationSchedule: a hosted-only survivor over a deleted record that turned rotation on turns it off", async () => {
-    await withStackRecords(view({ SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } }, ROTATION_TYPE), () =>
-      rotationProvider().delete('Old', ARN, ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: LAMBDA })
-    );
-    expect(commands()).toEqual(['CancelRotateSecretCommand']);
-  });
+  it.each([false, true])(
+    'RotationSchedule: a hosted-only survivor (written this deploy: %s) over a deleted record that turned rotation on turns it off',
+    async (fresh) => {
+      await withStackRecords(view({ SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } }, ROTATION_TYPE, fresh), () =>
+        rotationProvider().delete('Old', ARN, ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: LAMBDA })
+      );
+      expect(commands()).toEqual(['CancelRotateSecretCommand']);
+    }
+  );
 
   it('RotationSchedule: a hosted-only to hosted-only update leaves rotation as it is', async () => {
     const hosted = { SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } };

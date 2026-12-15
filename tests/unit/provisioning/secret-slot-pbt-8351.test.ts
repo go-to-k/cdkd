@@ -71,11 +71,26 @@ beforeEach(() => {
 });
 afterEach(() => setAwsEndpointOverrideSource(undefined));
 
-const view = (logicalId: string, type: string, properties: Record<string, unknown>): StackRecordsView => {
+/**
+ * The stack's records as the delete sees them. On the forward rename (the
+ * deploy's cleanup) the surviving New record was written by this deploy, as a
+ * real deploy marks it (`writtenFreshThisRun`); on a rollback the surviving
+ * Old record was not.
+ */
+const view = (
+  logicalId: string,
+  type: string,
+  properties: Record<string, unknown>,
+  fresh: boolean
+): StackRecordsView => {
   const records: [string, ResourceState][] = [
     [logicalId, { resourceType: type, physicalId: ARN, properties, attributes: {}, dependencies: [] } as ResourceState],
   ];
-  return { live: () => records, survivors: () => records } as unknown as StackRecordsView;
+  return {
+    live: () => records,
+    survivors: () => records,
+    writtenFreshThisRun: (id: string) => fresh && id === logicalId,
+  } as unknown as StackRecordsView;
 };
 
 const sid = fc.stringMatching(/^[A-Za-z0-9]{1,8}$/);
@@ -102,10 +117,12 @@ describe('secret-slot property twin (#8351)', () => {
           ? ['New', newBag, 'Old', oldBag]
           : ['Old', oldBag, 'New', newBag];
         const recorded = unusableSurvivor ? { SecretId: ARN } : survivorBag;
-        const run = withStackRecords(view(survivorId, type, recorded), () =>
+        const run = withStackRecords(view(survivorId, type, recorded, !rollback), () =>
           provider.delete(deleted, ARN, type, deletedBag)
         );
-        if (unusableSurvivor) {
+        // A survivor this deploy wrote (the forward rename) already holds the
+        // slot and is left; only a restore reads its record.
+        if (unusableSurvivor && rollback) {
           await expect(run).rejects.toThrow();
           expect(aws.policy).toBe(JSON.stringify(newBag.ResourcePolicy));
         } else {
@@ -154,11 +171,14 @@ describe('secret-slot property twin (#8351)', () => {
           // Unusable: the record lacks its required SecretId.
           const { SecretId: _dropped, ...withoutSecretId } = survivorBag;
           const recorded = s.unusableSurvivor ? withoutSecretId : survivorBag;
-          const run = withStackRecords(view(survivorId, type, recorded), () =>
+          const run = withStackRecords(view(survivorId, type, recorded, !s.rollback), () =>
             provider.delete(deleted, ARN, type, deletedBag)
           );
           const deletedTurnedNothingOn = deletedBag['RotationLambdaARN'] === undefined;
-          if (s.unusableSurvivor && !deletedTurnedNothingOn) {
+          // A fresh survivor (the forward rename) whose create set the slot is
+          // left as it is; a hosted-only one set nothing, so it is restored.
+          const survivorHolds = !s.rollback && survivorBag['RotationLambdaARN'] !== undefined;
+          if (s.unusableSurvivor && !deletedTurnedNothingOn && !survivorHolds) {
             await expect(run).rejects.toThrow();
             expect(aws.rotation).toEqual(afterCreate);
           } else {

@@ -26,7 +26,9 @@ export function secretGoneOrDeleting(error: unknown): boolean {
  *
  * - `clear`: no such record; the delete clears the slot.
  * - `leave`: the record was written by this very deploy, after the deleted
- *   one, so the slot already holds it; or its recorded bag holds a redacted
+ *   one, and that write set the slot (`writesSlot`: a hosted-only rotation
+ *   schedule's create sets nothing), so the slot already holds it; or its
+ *   recorded bag holds a redacted
  *   or unresolved value (`***`, `{{resolve:`), which must never reach AWS,
  *   so the slot is left as it is with a warning naming the two logical ids.
  * - `restore`: the delete writes the record's bag back to the slot.
@@ -35,13 +37,16 @@ export function secretSlotSurvivor(
   type: string,
   logicalId: string,
   physicalId: string,
-  warn: (message: string) => void
+  warn: (message: string) => void,
+  writesSlot: (bag: Bag) => boolean = () => true
 ): { kind: 'clear' } | { kind: 'leave' } | { kind: 'restore'; holder: string; bag: Bag } {
   const survivor = survivingHolderOfPhysicalId(type, logicalId, physicalId);
   if (!survivor) return { kind: 'clear' };
   const [holder, record] = survivor;
-  if (getStackRecords()?.writtenFreshThisRun?.(holder) === true) return { kind: 'leave' };
   const bag = record.properties ?? {};
+  if (getStackRecords()?.writtenFreshThisRun?.(holder) === true && writesSlot(bag)) {
+    return { kind: 'leave' };
+  }
   if (holdsUnresolvedValue(bag)) {
     warn(
       safeMsg`${logicalId}: ${holder} still holds this secret's ${type}, but its recorded properties hold a secret reference cdkd does not send back, so the secret is left as it is. Deploy ${holder} again to write its value.`

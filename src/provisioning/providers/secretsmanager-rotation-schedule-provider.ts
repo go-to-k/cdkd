@@ -329,7 +329,13 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     }
     // A hosted-only record turned nothing on, so its delete changes nothing.
     if (hostedOnly(properties)) return;
-    const survivor = secretSlotSurvivor(TYPE, logicalId, physicalId, (m) => this.logger.warn(m));
+    const survivor = secretSlotSurvivor(
+      TYPE,
+      logicalId,
+      physicalId,
+      (m) => this.logger.warn(m),
+      (bag) => !hostedOnly(bag)
+    );
     if (survivor.kind === 'leave') return;
     try {
       if (survivor.kind === 'restore') {
