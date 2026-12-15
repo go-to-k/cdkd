@@ -1800,6 +1800,18 @@ to `Statement`, use a new `StatementId` for the replacement. Do not combine
 `Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
 bucket does not establish that earlier ACL grants were removed.
 
+On a CodeStar Notifications rule, cdkd allows removal of the singular
+`EventTypeId` while `EventTypeIds` is present and of `TargetAddress` while
+`Targets` is present. The service reads the lists even when the singular
+values disagree with them.
+
+Keep a Logs delivery destination's policy explicit. Omitting it can leave
+permissions active through Cloud Control after CloudFormation would have
+removed them. Keep a Firehose stream's only destination explicit too. An
+update can appear to succeed and continue delivering to the same destination.
+Removing a secret's value source alone keeps its current version. To change
+sources, declare the new source in the same update.
+
 For a top-level resource with a valid new template, you can [preview a replacement](cli-deploy-safety.md#replace-resource-deploy)
 using the diff command with `--replace-resource <LogicalId>`. This also applies
 when switching an AppSync function or resolver between code and mapping templates. Review the effects on data

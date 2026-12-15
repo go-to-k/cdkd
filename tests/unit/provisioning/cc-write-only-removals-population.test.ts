@@ -145,6 +145,8 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       }
     }
     expect(undecided).toEqual([]);
+    // Count decisions before separating exclusions from the pending baseline.
+    const decided = population.length - refusedUnmeasured.size;
     // Each exclusion must still be an owned, refused, unmeasured removal.
     // Subtracting it before the exact comparison rejects baseline overlap.
     for (const [key, reason] of Object.entries(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS)) {
@@ -170,7 +172,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(population.length - refusedUnmeasured.size - Object.keys(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS).length).toBeGreaterThanOrEqual(158);
+    expect(decided).toBeGreaterThanOrEqual(176);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
@@ -454,6 +456,18 @@ describe('a swap row is not refused only while its new key is declared (#8081)',
 });
 
 describe('swapKeyDeclared (#8081)', () => {
+  it.each([
+    ['EventTypeId', 'EventTypeIds', 'Targets'],
+    ['TargetAddress', 'Targets', 'EventTypeIds'],
+  ])('requires the corresponding list to drop %s (#8310)', (key, list, other) => {
+    const type = 'AWS::CodeStarNotifications::NotificationRule';
+    const removal = (declared?: string) =>
+      decideCcWriteOnlyRemoval(type, key, CC_WRITE_ONLY_REMOVALS, (sibling) => sibling === declared);
+    expect(removal().refused).toBe(true);
+    expect(removal(other).refused).toBe(true);
+    expect(removal(list)).toEqual({ refused: false, why: 'no-op-cfn-parity' });
+  });
+
   it.each([
     [{ ManageAdminPassword: true }, 'ManageAdminPassword', true],
     [{ ManageAdminPassword: false }, 'ManageAdminPassword', false],

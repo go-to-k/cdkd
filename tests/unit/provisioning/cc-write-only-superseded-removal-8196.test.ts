@@ -546,8 +546,10 @@ describe('the alternative population (#8196)', () => {
   });
 
   // A bare removal is refused on measured evidence (#8310). Only these
-  // specific replacements still supply a whole definition to the handler.
+  // specific replacements still supply a complete alternative to the handler.
   const replacements: [string, string, string][] = [
+    ['AWS::SecretsManager::Secret', 'GenerateSecretString', 'SecretString'],
+    ['AWS::SecretsManager::Secret', 'SecretString', 'GenerateSecretString'],
     ['AWS::ApiGateway::RestApi', 'Body', 'BodyS3Location'],
     ['AWS::ApiGateway::RestApi', 'BodyS3Location', 'Body'],
     ['AWS::ApiGatewayV2::Api', 'Body', 'BodyS3Location'],

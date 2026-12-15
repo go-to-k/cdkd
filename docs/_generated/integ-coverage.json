@@ -14160,6 +14160,7 @@
     "AWS::CodePipeline::CustomActionType",
     "AWS::CodePipeline::Pipeline",
     "AWS::CodeStarConnections::Connection",
+    "AWS::CodeStarNotifications::NotificationRule",
     "AWS::Cognito::IdentityPool",
     "AWS::Cognito::ManagedLoginBranding",
     "AWS::Cognito::UserPoolClient",

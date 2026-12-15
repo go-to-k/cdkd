@@ -255,6 +255,10 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::Glue::Table',
     {
+      OpenTableFormatInput: refuseOmission(
+        'both update paths removed the Iceberg metadata reference from the table',
+        'keep OpenTableFormatInput declared to preserve the Iceberg table'
+      ),
       TableInput: refuseOmission(
         'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
         'keep TableInput declared with the intended table metadata'
