@@ -95,6 +95,7 @@ part of the type name.
 | Scheduler | `AWS::Scheduler::Schedule` |
 | SecretsManager | `AWS::SecretsManager::Secret` |
 | SecretsManager on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only | `AWS::SecretsManager::SecretTargetAttachment`. On real AWS it uses Cloud Control. |
+| SecretsManager on [AWS Emulator](aws-emulator.md#a-secret-does-not-rotate-or-has-no-resource-policy) only | `AWS::SecretsManager::ResourcePolicy`, `AWS::SecretsManager::RotationSchedule`. On real AWS they use Cloud Control. |
 | ServiceDiscovery | `AWS::ServiceDiscovery::HttpNamespace`, `AWS::ServiceDiscovery::PrivateDnsNamespace`, `AWS::ServiceDiscovery::PublicDnsNamespace`, `AWS::ServiceDiscovery::Service` |
 | SNS | `AWS::SNS::Subscription`, `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy` |
 | SQS | `AWS::SQS::Queue`, `AWS::SQS::QueuePolicy` |

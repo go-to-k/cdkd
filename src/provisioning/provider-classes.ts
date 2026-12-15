@@ -40,6 +40,8 @@ export { LightsailAlarmProvider } from './providers/lightsail-alarm-provider.js'
 export { CloudWatchAnomalyDetectorProvider } from './providers/cloudwatch-anomaly-detector-provider.js';
 export { SecretsManagerSecretProvider } from './providers/secretsmanager-secret-provider.js';
 export { EmulatorSecretTargetAttachmentProvider } from './providers/secretsmanager-secret-target-attachment-provider.js';
+export { EmulatorSecretResourcePolicyProvider } from './providers/secretsmanager-resource-policy-provider.js';
+export { EmulatorSecretRotationScheduleProvider } from './providers/secretsmanager-rotation-schedule-provider.js';
 export { SSMParameterProvider } from './providers/ssm-parameter-provider.js';
 export { SSMDocumentProvider } from './providers/ssm-document-provider.js';
 export { EventBridgeRuleProvider } from './providers/eventbridge-rule-provider.js';

@@ -10208,6 +10208,7 @@
         "cognito-lambda-triggers",
         "export",
         "export-imported-bucket-notification",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "migrate-from-cfn",
         "propagation-races-2",
@@ -10239,6 +10240,10 @@
           "literal"
         ],
         "export-imported-bucket-notification": [
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-start-alb-from-state": [

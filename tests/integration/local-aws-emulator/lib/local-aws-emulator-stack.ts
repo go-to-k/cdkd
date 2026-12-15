@@ -12,6 +12,7 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 import type { Construct } from 'constructs';
 
 /**
@@ -68,6 +69,11 @@ exports.handler = async (event) => {
  *   CDKD_TEST_UPDATE=true: the attachment writes the target's connection
  *   information into the secret (go-to-k/cdkd#8349); then renamed, then
  *   removed, under CDKD_TEST_SECRET_ATTACHMENT.
+ * - A second secret with a rotation schedule and a resource policy, both
+ *   changed under CDKD_TEST_UPDATE=true and removed under
+ *   CDKD_TEST_SECRET_ATTACHMENT=removed (go-to-k/cdkd#8351).
+ * - A Step Functions activity, a type AWS Emulator's Cloud Control stores without creating:
+ *   the deploy warns about it (go-to-k/cdkd#8351).
  *
  * covers: AWS::DynamoDB::Table
  * covers: AWS::Lambda::Function
@@ -84,6 +90,10 @@ exports.handler = async (event) => {
  * covers: AWS::SecretsManager::Secret
  * covers: AWS::SecretsManager::SecretTargetAttachment
  * covers: AWS::DocDB::DBCluster
+ * covers: AWS::SecretsManager::RotationSchedule
+ * covers: AWS::SecretsManager::ResourcePolicy
+ * covers: AWS::Lambda::Permission
+ * covers: AWS::StepFunctions::Activity
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -238,6 +248,53 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     });
     docSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     docCluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    // go-to-k/cdkd#8351: rotation and a resource policy reach the secret.
+    // RotateImmediatelyOnUpdate false: this function only answers the test
+    // step, so an immediate rotation would never finish.
+    const rotatedSecret = new secretsmanager.CfnSecret(this, 'RotatedSecret', {
+      secretString: '{"username":"cdkd"}',
+    });
+    rotatedSecret.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const rotationFn = new lambda.Function(this, 'RotationFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: HOST_ARCHITECTURE,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+    });
+    const rotationInvoke = new lambda.CfnPermission(this, 'RotationFnInvoke', {
+      action: 'lambda:InvokeFunction',
+      functionName: rotationFn.functionArn,
+      principal: 'secretsmanager.amazonaws.com',
+    });
+    if (attachmentMode !== 'removed') {
+      const rotation = new secretsmanager.CfnRotationSchedule(this, 'SecretRotation', {
+        secretId: rotatedSecret.ref,
+        rotationLambdaArn: rotationFn.functionArn,
+        rotateImmediatelyOnUpdate: false,
+        rotationRules: { scheduleExpression: update ? 'rate(20 days)' : 'rate(10 days)' },
+      });
+      rotation.addDependency(rotationInvoke);
+      new secretsmanager.CfnResourcePolicy(this, 'SecretPolicy', {
+        secretId: rotatedSecret.ref,
+        blockPublicPolicy: true,
+        resourcePolicy: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Sid: update ? 'CdkdReadV2' : 'CdkdReadV1',
+              Effect: 'Allow',
+              Principal: { AWS: `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:root` },
+              Action: 'secretsmanager:GetSecretValue',
+              Resource: '*',
+            },
+          ],
+        },
+      });
+    }
+    // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores an activity
+    // without creating it, so the deploy warns. Its registry knows the type,
+    // so `cdkd export --dry-run` (Phase 4b) can still plan it.
+    new stepfunctions.CfnActivity(this, 'NoopActivity', { name: `${this.stackName}-noop` });
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -252,6 +309,8 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'DbSecretArn', { value: dbSecret.ref });
     new cdk.CfnOutput(this, 'DocDbSecretArn', { value: docSecret.ref });
     new cdk.CfnOutput(this, 'DocDbClusterIdentifier', { value: docCluster.ref });
+    new cdk.CfnOutput(this, 'RotatedSecretArn', { value: rotatedSecret.ref });
+    new cdk.CfnOutput(this, 'RotationFnArn', { value: rotationFn.functionArn });
   }
 }
 

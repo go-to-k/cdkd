@@ -65,9 +65,13 @@ describe('fetchPrimaryIdentifier falls back to the schema snapshot (go-to-k/cdkd
     }
   );
 
-  it('uses the secret ARN (Id) for a secret attachment when AWS Emulator has no schema (#8349)', async () => {
+  it.each([
+    'AWS::SecretsManager::SecretTargetAttachment',
+    'AWS::SecretsManager::ResourcePolicy',
+    'AWS::SecretsManager::RotationSchedule',
+  ])('uses the secret ARN (Id) for %s when AWS Emulator has no schema (#8349, #8351)', async (type) => {
     const entry = await fetchPrimaryIdentifier(
-      'AWS::SecretsManager::SecretTargetAttachment',
+      type,
       registryWithoutSchemas()
     );
     expect(entry).toEqual({ fields: ['Id'], importSupport: 'unknown' });
