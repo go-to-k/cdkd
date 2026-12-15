@@ -135,6 +135,9 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 LOWER="$(echo "${STACK}" | tr '[:upper:]' '[:lower:]')"
+CDKD_TEST_RULESET_ID="$(node -p 'require("node:crypto").randomUUID()')"
+export CDKD_TEST_RULESET_ID
+RULESET_NAME="${LOWER}-${CDKD_TEST_RULESET_ID}"
 JOB_NAME_FALLBACK="${LOWER}-etl-job"
 WORKFLOW_NAME_FALLBACK="${LOWER}-workflow"
 CRAWLER_NAME_FALLBACK="${LOWER}-crawler"
@@ -223,6 +226,9 @@ cleanup() {
       --region "${REGION}" >/dev/null 2>&1
     destroy_rc=$?
   fi
+  # A failed deploy may have created the ruleset before saving its ID.
+  aws glue delete-data-quality-ruleset --name "${RULESET_NAME}" \
+    --region "${REGION}" >/dev/null 2>&1
   # The ScriptBucket's auto-delete custom-resource Lambda runs on destroy and
   # leaves its /aws/lambda/${STACK}* log group behind (not stack-managed; CFn
   # leaves it too). Sweep it so the run is orphan-zero, refusing an empty or
@@ -294,6 +300,24 @@ if [ -z "${STATE}" ]; then
   echo "FAIL: no state file at s3://${STATE_BUCKET}/${STATE_KEY} after deploy" >&2
   exit 1
 fi
+
+# Issue #8310: verify the route and recorded key before exercising its removal.
+check_ruleset() {
+  local state="$1" present="$2"
+  jq -e --arg name "${RULESET_NAME}" --arg token "${CDKD_TEST_RULESET_ID}" --argjson present "${present}" '
+    .resources.QualityRules |
+    .resourceType == "AWS::Glue::DataQualityRuleset" and
+    .provisionedBy == "cc-api" and .physicalId == $name and
+    .properties.Name == $name and .properties.Ruleset == "Rules = [ RowCount > 1 ]" and
+    (if $present then .properties.ClientToken == $token else (.properties | has("ClientToken") | not) end)
+  ' <<<"${state}" >/dev/null || {
+    echo "FAIL: expected Glue ruleset on Cloud Control with ClientToken present=${present} (#8310)" >&2
+    exit 1
+  }
+  aws glue get-data-quality-ruleset --name "${RULESET_NAME}" --region "${REGION}" |
+    jq -er --arg name "${RULESET_NAME}" 'select(.Name == $name and .Ruleset == "Rules = [ RowCount > 1 ]") | .CreatedOn // empty'
+}
+CREATED_ON="$(check_ruleset "${STATE}" true)" || { echo "FAIL: initial Glue ruleset (#8310)" >&2; exit 1; }
 
 JOB_NAME=$(echo "${STATE}" | jq -r '.outputs.JobName // empty')
 [ -z "${JOB_NAME}" ] && JOB_NAME="${JOB_NAME_FALLBACK}"
@@ -746,7 +770,11 @@ echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (trigger desc + job time
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --yes
+  --yes || { echo "FAIL: Phase 2 deploy including Glue ClientToken removal (#8310)" >&2; exit 1; }
+UPDATED_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet)"
+UPDATED_CREATION="$(check_ruleset "${UPDATED_STATE}" false)" || { echo "FAIL: updated Glue ruleset (#8310)" >&2; exit 1; }
+[ "${UPDATED_CREATION}" = "${CREATED_ON}" ] || { echo "FAIL: Glue ruleset replaced (#8310)" >&2; exit 1; }
+echo "    OK: removed ClientToken without replacing the Cloud Control ruleset (#8310)"
 NEW_TIMEOUT=$(aws glue get-job --job-name "${JOB_NAME}" --region "${REGION}" \
   --query 'Job.Timeout' --output text)
 if [ "${NEW_TIMEOUT}" != "90" ]; then
@@ -1420,6 +1448,7 @@ for chk in \
   "get-database --name ${PIPE_DB_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${VIEW_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${SCHEMA_TABLE_NAME}" \
+  "get-data-quality-ruleset --name ${RULESET_NAME}" \
   "get-registry --registry-id RegistryName=${REGISTRY_NAME}"; do
   # Route through gone_probe (issue #1097 pattern 2): Glue get-* not-found is
   # EntityNotFoundException, which matches the canonical signature; any other

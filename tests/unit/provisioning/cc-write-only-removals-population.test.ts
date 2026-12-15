@@ -115,7 +115,7 @@ function refusedByFinder(type: string, property: string, viaCloudControl: boolea
 describe('Cloud Control write-only removal population (#8081)', () => {
   it('reads a population of the size the snapshots carry (a floor, so a dead parser fails)', () => {
     expect(ccRouted.length).toBeGreaterThanOrEqual(1800);
-    expect(population.length).toBeGreaterThanOrEqual(700);
+    expect(population.length).toBeGreaterThanOrEqual(720);
     // A type the snapshot does not carry would add no row, silently (#8241).
     expect(ccRouted.filter((type) => !WRITE_ONLY_PATHS_SNAPSHOT.has(type))).toEqual([]);
     // The measured instance, and a key holding only a nested write-only member.
@@ -159,10 +159,9 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       baseline.keys.size,
       `${BASELINE_FILE} must hold exactly its \`# Ceiling\`; lower the ceiling when a row leaves`
     ).toBe(baseline.ceiling);
-    // Most rows are refused; a few are delete parameters or measured.
-    // 627 after #8241 widened the population to every Cloud Control-routed type.
-    expect(refusedUnmeasured.size).toBeGreaterThanOrEqual(600);
-    expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(15);
+    // #8310 shrinks the unmeasured set. Pin the decided population,
+    // including delete parameters, instead of requiring undecided rows.
+    expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(126);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
@@ -177,6 +176,23 @@ describe('Cloud Control write-only removal population (#8081)', () => {
   });
 
   it.each([
+    ['AWS::ApiGateway::RestApi', 'CloneFrom', true],
+    ['AWS::ApiGatewayV2::Authorizer', 'AuthorizerCredentialsArn', true],
+    ['AWS::ApiGatewayV2::Authorizer', 'AuthorizerPayloadFormatVersion', true],
+    ['AWS::ApiGatewayV2::Authorizer', 'AuthorizerResultTtlInSeconds', true],
+    ['AWS::ApiGatewayV2::Authorizer', 'AuthorizerUri', true],
+    ['AWS::ApiGatewayV2::Authorizer', 'EnableSimpleResponses', true],
+    ['AWS::ApiGatewayV2::Route', 'AuthorizerId', true],
+    ['AWS::ApiGatewayV2::Route', 'RequestParameters', true],
+    ['AWS::Glue::Table', 'TableInput', true],
+    ['AWS::Glue::Trigger', 'StartOnCreation', true],
+    ['AWS::Logs::DeliverySource', 'ResourceArn', true],
+    ['AWS::StepFunctions::StateMachine', 'Definition', true],
+    ['AWS::Lambda::Function', 'SnapStart', true],
+    ['AWS::EC2::NatGateway', 'MaxDrainDurationSeconds', true],
+    ['AWS::EFS::FileSystem', 'BypassPolicyLockoutSafetyCheck', true],
+    ['AWS::StepFunctions::StateMachine', 'DefinitionSubstitutions', true],
+    ['AWS::Glue::DataQualityRuleset', 'ClientToken', false],
     ['AWS::SSM::Parameter', 'Policies', true],
     ['AWS::ApiGateway::RestApi', 'Body', true],
     ['AWS::ApiGateway::RestApi', 'FailOnWarnings', false],

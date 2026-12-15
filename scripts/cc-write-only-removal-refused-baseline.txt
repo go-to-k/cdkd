@@ -8,7 +8,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 611
+# Ceiling: 594
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -23,10 +23,8 @@ AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
 AWS::AmplifyGen3::IntegrationConfiguration EnvironmentVariables
 AWS::ApiGateway::Deployment StageDescription StageName
-AWS::ApiGateway::RestApi BodyS3Location CloneFrom
+AWS::ApiGateway::RestApi BodyS3Location
 AWS::ApiGatewayV2::Api BodyS3Location CredentialsArn RouteKey Target
-AWS::ApiGatewayV2::Authorizer AuthorizerCredentialsArn AuthorizerPayloadFormatVersion AuthorizerResultTtlInSeconds AuthorizerUri EnableSimpleResponses
-AWS::ApiGatewayV2::Route AuthorizerId RequestParameters
 AWS::AppConfig::Extension LatestVersionNumber
 AWS::AppFabric::AppAuthorization Credential
 AWS::AppFlow::ConnectorProfile ConnectorProfileConfig KMSArn
@@ -127,7 +125,6 @@ AWS::EC2::CapacityReservation UnusedReservationBillingOwnerId
 AWS::EC2::CapacityReservationFleet NoRemoveEndDate RemoveEndDate
 AWS::EC2::ClientVpnEndpoint DevicePostureOptions
 AWS::EC2::Instance AdditionalInfo BlockDeviceMappings PropagateTagsToVolumeOnCreation
-AWS::EC2::NatGateway MaxDrainDurationSeconds
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
 AWS::EC2::Subnet EnableLniAtDeviceIndex
@@ -144,7 +141,7 @@ AWS::ECS::Daemon CapacityProviderArns Critical DaemonTaskDefinitionArn Deploymen
 AWS::ECS::ExpressGatewayService Cpu ExecutionRoleArn HealthCheckPath Memory NetworkConfiguration PrimaryContainer ScalingTarget TaskDefinitionArn TaskRoleArn
 AWS::ECS::Service ForceNewDeployment GatewayConnectors Monitoring ServiceConnectConfiguration VolumeConfigurations
 AWS::ECS::TaskDefinition TrustedExecutionConfiguration
-AWS::EFS::FileSystem BypassPolicyLockoutSafetyCheck ReplicationConfiguration
+AWS::EFS::FileSystem ReplicationConfiguration
 AWS::EKS::Addon PodIdentityAssociations ResolveConflicts
 AWS::EKS::Cluster AccessConfig ActiveCertificateAuthorityId Force RollbackConfig
 AWS::EKS::Nodegroup ForceUpdateEnabled
@@ -171,9 +168,7 @@ AWS::GameLift::Fleet ApplyCapacity
 AWS::GlobalAccelerator::CrossAccountAttachment Resources
 AWS::Glue::Catalog CatalogProperties OverwriteChildResourcePermissionsWithDefault
 AWS::Glue::CustomEntityType Tags
-AWS::Glue::DataQualityRuleset ClientToken
-AWS::Glue::Table OpenTableFormatInput TableInput
-AWS::Glue::Trigger StartOnCreation
+AWS::Glue::Table OpenTableFormatInput
 AWS::GuardDuty::IPSet Activate
 AWS::GuardDuty::Member DisableEmailNotification Message
 AWS::GuardDuty::ThreatEntitySet Activate
@@ -198,7 +193,7 @@ AWS::Kinesis::Stream WarmThroughputMiBps
 AWS::KinesisAnalyticsV2::Application RunConfiguration
 AWS::KinesisFirehose::DeliveryStream AmazonOpenSearchServerlessDestinationConfiguration AmazonopensearchserviceDestinationConfiguration ElasticsearchDestinationConfiguration ExtendedS3DestinationConfiguration HttpEndpointDestinationConfiguration IcebergDestinationConfiguration RedshiftDestinationConfiguration S3DestinationConfiguration SnowflakeDestinationConfiguration SplunkDestinationConfiguration
 AWS::LakeFormation::DataLakeSettings MutationType
-AWS::Lambda::Function PublishToLatestPublished SnapStart
+AWS::Lambda::Function PublishToLatestPublished
 AWS::Lambda::MicrovmImage AdditionalOsCapabilities BaseImageArn BaseImageVersion BuildRoleArn CodeArtifact CpuConfigurations Description EgressNetworkConnectors EnvironmentVariables Hooks KmsKeyIdentifier Logging Resources
 AWS::LaunchWizard::Deployment Specifications
 AWS::Lex::Bot AutoBuildBotLocales BotFileS3Location BotLocales BotMembers Replication TestBotAliasSettings TestBotAliasTags
@@ -207,7 +202,6 @@ AWS::Lightsail::Database MasterUserPassword RelationalDatabaseParameters RotateM
 AWS::Lightsail::Instance UserData
 AWS::Location::APIKey ForceUpdate NoExpiry
 AWS::Logs::DeliveryDestination DeliveryDestinationPolicy
-AWS::Logs::DeliverySource ResourceArn
 AWS::Logs::LogAnomalyDetector AccountId
 AWS::M2::Application Definition
 AWS::MSK::Cluster ZookeeperAccess
@@ -307,7 +301,7 @@ AWS::ServiceCatalog::PortfolioShare AcceptLanguage
 AWS::ServiceCatalog::ResourceUpdateConstraint AcceptLanguage
 AWS::ServiceCatalog::ServiceAction AcceptLanguage
 AWS::ServiceCatalog::StackSetConstraint AcceptLanguage
-AWS::StepFunctions::StateMachine Definition DefinitionS3Location DefinitionSubstitutions
+AWS::StepFunctions::StateMachine DefinitionS3Location
 AWS::StepFunctions::StateMachineAlias DeploymentPreference
 AWS::SupportApp::SlackWorkspaceConfiguration VersionId
 AWS::Synthetics::Canary DeleteLambdaResourcesOnCanaryDeletion DryRunAndUpdate Replicas ResourcesToReplicateTags VisualReference VisualReferences
