@@ -587,3 +587,17 @@ describe('RotationSchedule: a hosted-only create on a secret that is gone', () =
     expect(error.message).toMatch(/Failed to create Rotation: .*cannot find the specified secret/);
   });
 });
+
+describe('ResourcePolicy: a create whose policy is only the TLS deny', () => {
+  it.each([{}, { replayingState: true }])('removes any policy instead of putting one (%o)', async (context) => {
+    warnings();
+    const result = await policyProvider().create(
+      'Policy',
+      POLICY_TYPE,
+      { SecretId: 'db', ResourcePolicy: { Version: '2012-10-17', Statement: [TLS_DENY] } },
+      context
+    );
+    expect(result.physicalId).toBe(ARN);
+    expect(commands()).toEqual(['DeleteResourcePolicyCommand']);
+  });
+});
