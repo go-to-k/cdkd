@@ -79,7 +79,7 @@ cleanup() {
     *) echo "WARN: teardown sweep refused for ${NAME}" >&2; return ;;
   esac
   if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
-    echo "WARN: lock present or unreadable, preserving ${NAME} for inspection" >&2
+    echo "WARN: lock present or unreadable, preserving ${NAME} for inspection under state prefix ${STATE_PREFIX}" >&2
     return
   fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
@@ -132,7 +132,7 @@ state | jq -e --arg arn "${RULE}" '
 check_rule
 
 echo "==> Destroy and verify all resources are gone"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+node "${LOCAL_DIST}" destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --purge-events
 assert_gone "notification rule still present" aws codestar-notifications describe-notification-rule \
   --arn "${RULE}" --region "${REGION}"
 assert_empty
