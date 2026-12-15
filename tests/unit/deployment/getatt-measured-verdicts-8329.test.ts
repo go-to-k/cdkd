@@ -59,7 +59,11 @@ describe('measured GetAtt verdicts (#8329)', () => {
             const error: unknown = await resolver.resolve(read, ctx).catch((e: unknown) => e);
             expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
             expect(isMarkedNonRetryable(error)).toBe(true);
-            expect((error as Error).message).toContain(
+            const message = (error as Error).message;
+            expect(message.includes('a nested stack supports only Outputs.<Key> attributes.')).toBe(
+              type === 'AWS::CloudFormation::Stack'
+            );
+            expect(message).toContain(
               `Cannot resolve Fn::GetAtt [X, ${attribute}] for ${type}: CloudFormation does not support this attribute`
             );
           }
