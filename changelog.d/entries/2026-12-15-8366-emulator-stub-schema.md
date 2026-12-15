@@ -7,10 +7,12 @@
   in-place update: the old resource stayed and the deploy reported success.
   `describe-type.ts` now reports a schema without `additionalProperties`
   (which every published registry schema carries) under `--aws-emulator` as
-  the registry miss it amounts to, so the create-only, write-only and
-  read-only resolvers, stack tags, the undeclared-property check and the
-  Cloud Control patch guards answer from cdkd's committed snapshots, as they
-  already did for a type the emulator lacks. Real AWS is unchanged. A unit
+  the registry miss it amounts to: create-only, read-only and the diff's
+  write-only properties, stack tags and primary identifiers come from cdkd's
+  committed snapshots, the undeclared-property check and the Cloud Control
+  patch guards stand down, and the Cloud Control update keeps its minimal
+  patch, as for a type the emulator lacks. A read-only answer is cached for
+  the run. Real AWS is unchanged. A unit
   test drives every registry type and each `DescribeType` reader through a
   stub; the `local-aws-emulator` integration test renames an event bus and
   checks it was replaced

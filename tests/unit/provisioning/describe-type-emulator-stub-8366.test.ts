@@ -447,3 +447,92 @@ describe('DiffCalculator under the emulator (go-to-k/cdkd#8366)', () => {
     expect((await nameChange())?.requiresReplacement).toBe(false);
   });
 });
+
+describe('read-only and write-only answers for an emulator miss come from the snapshot (go-to-k/cdkd#8366)', () => {
+  it.each(['stub', 'TypeNotFoundException'])(
+    'certifies the snapshot read-only names once per run (%s)',
+    async (kind) => {
+      setAwsEndpointOverrideSource(EMULATOR);
+      const type = 'AWS::StepFunctions::Activity';
+      if (kind === 'stub') {
+        mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema(type, true) });
+      } else {
+        mockCloudFormationSend.mockRejectedValue(typeNotFound(type));
+      }
+      expect([...((await getTopLevelReadOnlyProperties(type)) ?? [])].sort()).toEqual(['Arn']);
+      // `Name` is also a writable GetAtt attribute: the import keeps it clear.
+      expect([...((await getTopLevelAttributeNames(type)) ?? [])]).toContain('Name');
+      await getReadOnlyPropertyPaths(type);
+      expect(mockCloudFormationSend).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['stub', 'TypeNotFoundException'])(
+    'answers the snapshot write-only names to the diff (%s)',
+    async (kind) => {
+      setAwsEndpointOverrideSource(EMULATOR);
+      const type = 'AWS::DirectoryService::SimpleAD';
+      if (kind === 'stub') {
+        mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema(type, false) });
+      } else {
+        mockCloudFormationSend.mockRejectedValue(typeNotFound(type));
+      }
+      expect([...((await tryGetTopLevelWriteOnlyProperties(type)) ?? [])]).toContain('Password');
+      // The Cloud Control update keeps #6249's minimal patch.
+      expect([...(await getTopLevelWriteOnlyProperties(type))]).toEqual([]);
+    }
+  );
+
+  it('replaces an event bus whose Name follows a replaced resource attribute', async () => {
+    setAwsEndpointOverrideSource(EMULATOR);
+    mockCloudFormationSend.mockImplementation(async (cmd: { input: { TypeName: string } }) => ({
+      Schema: stubSchema(cmd.input.TypeName, false),
+    }));
+    const state: StackState = {
+      version: 1,
+      stackName: 'TestStack',
+      resources: {
+        Cr: {
+          physicalId: 'cr-1',
+          resourceType: 'Custom::Thing',
+          properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', Seed: 'a' },
+          attributes: { Text: 'bus-a' },
+        },
+        Bus: {
+          physicalId: 'bus-a',
+          resourceType: 'AWS::Events::EventBus',
+          properties: { Name: 'bus-a' },
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    };
+    const template: CloudFormationTemplate = {
+      Resources: {
+        Cr: {
+          Type: 'Custom::Thing',
+          Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', Seed: 'b' },
+        },
+        Bus: { Type: 'AWS::Events::EventBus', Properties: { Name: { 'Fn::GetAtt': ['Cr', 'Text'] } } },
+      },
+    };
+    const resolve = async (value: unknown): Promise<unknown> => {
+      if (value !== null && typeof value === 'object' && 'Fn::GetAtt' in value) {
+        const [id, attr] = (value as { 'Fn::GetAtt': [string, string] })['Fn::GetAtt'];
+        const found = state.resources[id]?.attributes?.[attr];
+        if (found === undefined) throw new Error('unresolved');
+        return found;
+      }
+      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value)) out[k] = await resolve(v);
+        return out;
+      }
+      return value;
+    };
+    const changes = await new DiffCalculator().calculateDiff(state, template, resolve);
+    const pc = changes.get('Bus')?.propertyChanges?.find((c) => c.path === 'Name');
+    expect(pc?.inPlacePropagated).toBe(true);
+    expect(pc?.requiresReplacement).toBe(true);
+  });
+});

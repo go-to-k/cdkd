@@ -277,6 +277,8 @@ export function getReadOnlyPropertyPaths(
   // is not cached, so a later live lookup still wins. Only this exact-paths
   // reader takes it: the top-level certifications above feed redaction and
   // uniqueness decisions whose `undefined` arm is their documented answer.
+  // An AWS Emulator registry miss is the exception (go-to-k/cdkd#8366): no
+  // live schema will ever answer, so every reader takes the snapshot.
   return readOnlySchemaPaths(resourceType).then(
     (schema) => schema?.paths ?? getSnapshotReadOnlyPropertyPaths(resourceType)
   );
@@ -295,6 +297,13 @@ export function getReadOnlyPropertyPaths(
 async function getSnapshotReadOnlyPropertyPaths(
   resourceType: string
 ): Promise<readonly string[] | undefined> {
+  return (await getSnapshotReadOnlySchemaPaths(resourceType))?.paths;
+}
+
+/** {@link getSnapshotReadOnlyPropertyPaths} with the top-level names too. Never throws. */
+async function getSnapshotReadOnlySchemaPaths(
+  resourceType: string
+): Promise<ReadOnlySchemaPaths | undefined> {
   let snapshot: ReadonlyMap<string, ReadonlyArray<readonly string[]>>;
   try {
     snapshot = (await import('./read-only-snapshot.generated.js')).READ_ONLY_PATHS_SNAPSHOT;
@@ -309,7 +318,7 @@ async function getSnapshotReadOnlyPropertyPaths(
       `Using cdkd's bundled read-only snapshot for ${displaySafe(resourceType, { asciiOnly: true })}: ` +
         `the cloudformation:DescribeType lookup failed.`
     );
-  return readOnlyPathsFromSegments(segments).paths;
+  return readOnlyPathsFromSegments(segments);
 }
 
 function readOnlySchemaPaths(resourceType: string): Promise<ReadOnlySchemaPaths | undefined> {
@@ -322,9 +331,16 @@ function readOnlySchemaPaths(resourceType: string): Promise<ReadOnlySchemaPaths 
   // keeps a failure from being cached. Storing the raw promise instead would
   // hand a REJECTION to any second caller that arrived inside the failure
   // window, out of a function documented never to throw (see the header).
-  const entry = fetchTopLevelReadOnlyProperties(resourceType).catch((error) => {
+  const entry = fetchTopLevelReadOnlyProperties(resourceType).catch(async (error) => {
+    if (isAwsEmulatorRegistryMiss(error)) {
+      // go-to-k/cdkd#8366: the emulator's registry lacks the type or answers a
+      // stub, the same for the whole run, so the committed snapshot (AWS's
+      // registry) answers every reader and stays cached. `undefined` only for
+      // a type the snapshot does not carry. Never set against real AWS.
+      emulatorRegistryMissTypes.add(resourceType);
+      return getSnapshotReadOnlySchemaPaths(resourceType);
+    }
     if (!isDefinitiveRefusal(error)) readOnlyPropertiesCache.delete(resourceType);
-    if (isAwsEmulatorRegistryMiss(error)) emulatorRegistryMissTypes.add(resourceType);
     const message = describeAwsFailure(error).detail;
     getLogger()
       .child('ReadOnlyProperties')

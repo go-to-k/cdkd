@@ -147,6 +147,8 @@ export function scheduleDescribeType(
   // rely on getting a promise to settle.
   let cfn: AwsClients['cloudFormation'] | undefined;
   let clientError: unknown;
+  // The caller's scope too, for the same reason as the client.
+  const emulator = awsEndpointOverrideActive();
   try {
     cfn = client ?? getAwsClients().cloudFormation;
   } catch (error) {
@@ -170,7 +172,7 @@ export function scheduleDescribeType(
         }
       ).then((response) => {
         // After the retries, so the stub is never retried: it is an answer.
-        if (isAwsEmulatorStubSchema(response.Schema)) {
+        if (isAwsEmulatorStubSchema(response.Schema, emulator)) {
           throw new AwsEmulatorStubSchemaError(resourceType);
         }
         return response;
@@ -283,8 +285,11 @@ export function isAwsEmulatorRegistryMiss(error: unknown): boolean {
  * `createOnlyProperties` key too. Against real AWS this is always `false`.
  * An unparsable or missing `Schema` is left to the reader, as before.
  */
-export function isAwsEmulatorStubSchema(schema: string | undefined): boolean {
-  if (schema === undefined || !awsEndpointOverrideActive()) return false;
+export function isAwsEmulatorStubSchema(
+  schema: string | undefined,
+  emulator: boolean = awsEndpointOverrideActive()
+): boolean {
+  if (schema === undefined || !emulator) return false;
   let parsed: unknown;
   try {
     parsed = JSON.parse(schema);
