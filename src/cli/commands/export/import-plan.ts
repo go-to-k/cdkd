@@ -460,8 +460,7 @@ export async function buildImportPlan(
         continue;
       }
       // The measured list needs no schema, so it is consulted BEFORE the
-      // DescribeType fetch: a type on it has no PRIMARY_IDENTIFIER_FALLBACK
-      // row, and a fetch failure (permissions, throttle) would otherwise
+      // DescribeType fetch: a fetch failure (permissions, throttle) would otherwise
       // report `could not resolve resource identifier` in place of the
       // refusal that actually applies.
       const measuredRefusal = cfnRefusesImportDespiteRegistry(resourceType);

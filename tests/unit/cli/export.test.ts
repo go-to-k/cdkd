@@ -5153,11 +5153,11 @@ describe('buildImportPlan — nested-stack rows (issue #464 PR B1)', () => {
     };
     // Stubbed `send` only fires for the Bucket's DescribeType lookup; the
     // nested-stack row short-circuits BEFORE identifier resolution. Return
-    // a schema that resolves AWS::S3::Bucket via the PRIMARY_IDENTIFIER_FALLBACK
-    // path (i.e. throw to force fallback to the BucketName entry).
+    // a failure, so AWS::S3::Bucket resolves from the committed snapshot's
+    // BucketName entry.
     const cfnClient = {
       send: async () => {
-        throw new Error('DescribeType simulated failure — falls back to PRIMARY_IDENTIFIER_FALLBACK');
+        throw new Error('DescribeType simulated failure — falls back to the committed snapshot');
       },
     } as unknown as AwsClients['cloudFormation'];
     const result = await buildImportPlan(state, template, cfnClient, 'Root');

@@ -14,6 +14,7 @@ import {
   extractNestedRequiredOrNull,
   extractTopLevelRequiredPaths,
   extractUnreachedNestedRequired,
+  extractPrimaryIdentifierPointers,
 } from '../../../scripts/refresh-registry-create-only-paths.ts';
 
 const schema = (typeName: string, required?: unknown): string =>
@@ -172,5 +173,17 @@ describe('extractTopLevelDefaults (#8171)', () => {
     const snapshot = buildTopLevelDefaultsSnapshot(entries);
     expect(snapshot.types['AWS::T::N0']).toEqual({ A: 3 });
     expect(snapshot.types['AWS::T::N1']).toEqual({});
+  });
+});
+
+describe('extractPrimaryIdentifierPointers (go-to-k/cdkd#8359)', () => {
+  it('keeps the pointers as published, in schema order, and [] for none', () => {
+    const id = (primaryIdentifier?: unknown): string =>
+      JSON.stringify({ typeName: 'AWS::X::Y', properties: {}, ...(primaryIdentifier === undefined ? {} : { primaryIdentifier }) });
+    expect(extractPrimaryIdentifierPointers(id(['/properties/Z', '/properties/A/B', 3]))).toEqual([
+      '/properties/Z',
+      '/properties/A/B',
+    ]);
+    expect(extractPrimaryIdentifierPointers(id())).toEqual([]);
   });
 });

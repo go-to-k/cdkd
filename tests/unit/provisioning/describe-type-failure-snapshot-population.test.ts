@@ -50,7 +50,11 @@ import {
   cachedTypeSchemaInfo,
   fetchPrimaryIdentifier,
 } from '../../../src/cli/commands/export/type-schema.js';
-import { PRIMARY_IDENTIFIER_FALLBACK } from '../../../src/cli/commands/export/composite-id-splitters.js';
+import {
+  clearPrimaryIdentifierCache,
+  getPrimaryIdentifierFields,
+} from '../../../src/provisioning/cc-import-identifier.js';
+import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../src/provisioning/primary-identifier-snapshot.generated.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-only-snapshot.generated.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { readOnlyPathsFromSegments } from '../../../src/provisioning/read-only-paths.js';
@@ -75,13 +79,16 @@ type Row =
 
 const SQS = 'AWS::SQS::Queue';
 const CONNECTION = 'AWS::Events::Connection';
-// In the committed schema coverage, outside `PRIMARY_IDENTIFIER_FALLBACK`.
-const PRIMARY_ID_TYPE = 'AWS::ApiGateway::Account';
+// A Cloud Control routed type with a composite identifier: the snapshot must
+// keep the schema's ORDER, which Cloud Control joins the identifier in (#8359).
+const PRIMARY_ID_TYPE = 'AWS::EC2::VPCCidrBlock';
 const rejectingClient = { send: mockSend } as unknown as AwsClients['cloudFormation'];
 const writeOnlyTopLevel = (type: string): ReadonlySet<string> =>
   new Set(WRITE_ONLY_PATHS_SNAPSHOT.get(type)!.map((path) => path[0]!));
+const snapshotFields = (type: string): string[] =>
+  PRIMARY_IDENTIFIER_SNAPSHOT.get(type)!.map((p) => p.replace(/^\/properties\//, ''));
 const primaryIdentifierFromSnapshot = (type: string): unknown => ({
-  fields: [...PROPERTY_COVERAGE_BY_TYPE.get(type)!.primaryIdentifier],
+  fields: snapshotFields(type),
   importSupport: 'unknown',
 });
 const sqsTagsShape = (): unknown =>
@@ -188,10 +195,9 @@ const RESOLVERS: Record<string, Row> = {
     expected: () => primaryIdentifierFromSnapshot(PRIMARY_ID_TYPE),
   },
   'provisioning/cc-import-identifier.ts#getPrimaryIdentifierFields': {
-    kind: 'no-snapshot',
-    reason:
-      'Cloud Control joins a composite identifier in SCHEMA order, which the snapshot (a set) ' +
-      'does not hold; a wrong order is a wrong identifier, while undefined passes the id unchanged',
+    kind: 'snapshot',
+    call: async () => getPrimaryIdentifierFields(PRIMARY_ID_TYPE),
+    expected: () => snapshotFields(PRIMARY_ID_TYPE),
   },
   'provisioning/undeclared-properties.ts#liveRegistrySchemaProperties': {
     kind: 'no-snapshot',
@@ -377,6 +383,7 @@ describe('DescribeType-backed resolvers answer a failed lookup from the committe
       clearReadOnlyPropertiesCache();
       clearWriteOnlyPropertiesCache();
       clearStackTagTargetCache();
+      clearPrimaryIdentifierCache();
     });
     afterEach(() => {
       delete describeTypeRetryDelays.sleep;
@@ -396,8 +403,8 @@ describe('DescribeType-backed resolvers answer a failed lookup from the committe
     expect(CREATE_ONLY_PATHS_SNAPSHOT.get(SQS)?.length).toBeGreaterThan(0);
     expect(READ_ONLY_PATHS_SNAPSHOT.get(SQS)?.length).toBeGreaterThan(0);
     expect(WRITE_ONLY_PATHS_SNAPSHOT.get(CONNECTION)?.length).toBeGreaterThan(0);
-    expect(PROPERTY_COVERAGE_BY_TYPE.get(PRIMARY_ID_TYPE)?.primaryIdentifier.size).toBeGreaterThan(0);
-    expect(Object.hasOwn(PRIMARY_IDENTIFIER_FALLBACK, PRIMARY_ID_TYPE)).toBe(false);
+    expect(PRIMARY_IDENTIFIER_SNAPSHOT.get(PRIMARY_ID_TYPE)?.length).toBeGreaterThan(1);
+    expect(PROPERTY_COVERAGE_BY_TYPE.has(PRIMARY_ID_TYPE)).toBe(false);
     expect(PROPERTY_SHAPES.get(SQS)).toBeDefined();
   });
 });

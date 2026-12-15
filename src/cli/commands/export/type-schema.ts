@@ -8,13 +8,9 @@ import {
   type IdentifierBackfillDeps,
   resolveIdentifierValue,
 } from './composite-physical-id.js';
-import {
-  COMPOSITE_ID_SPLITTERS,
-  type CompositeIdResult,
-  PRIMARY_IDENTIFIER_FALLBACK,
-} from './composite-id-splitters.js';
+import { COMPOSITE_ID_SPLITTERS, type CompositeIdResult } from './composite-id-splitters.js';
 import { quotedOrNotShown, safeDetail } from './render.js';
-import { PROPERTY_COVERAGE_BY_TYPE } from '../../../provisioning/property-coverage.generated.js';
+import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../provisioning/primary-identifier-snapshot.generated.js';
 
 /**
  * Per-type cached registry-schema facts from `cloudformation:DescribeType`.
@@ -29,8 +25,8 @@ import { PROPERTY_COVERAGE_BY_TYPE } from '../../../provisioning/property-covera
  * - `unsupported` — no `read` handler AND `ProvisioningType:
  *   NON_PROVISIONABLE`. Two independent fields must positively agree before
  *   cdkd refuses.
- * - `unknown` — anything else, including the `PRIMARY_IDENTIFIER_FALLBACK`
- *   path when DescribeType is unusable. Never blocks: a permissions gap, a
+ * - `unknown` — anything else, including the committed-snapshot path when
+ *   DescribeType is unusable. Never blocks: a permissions gap, a
  *   throttle, or a partial response must not be read as "AWS cannot import
  *   this" — those keep the pre-existing behavior of letting CreateChangeSet
  *   answer.
@@ -72,9 +68,9 @@ export const UNBUILDABLE_IDENTIFIER_REMEDY =
  *
  * `entry` is the caller's already-resolved registry-schema info — see
  * {@link cachedTypeSchemaInfo}, which prefers `DescribeType` (the authoritative
- * AWS-internal registry) and falls back to a hardcoded single-key table when
- * DescribeType fails (insufficient permissions, throttling, obscure type
- * without a registry entry). Taking it as a parameter rather than fetching is
+ * AWS-internal registry) and falls back to cdkd's committed registry snapshot
+ * when DescribeType fails or names no identifier (insufficient permissions,
+ * throttling, AWS Emulator's registry). Taking it as a parameter rather than fetching is
  * what keeps `buildImportPlan` to ONE DescribeType per type across both the
  * IMPORT pre-flight and this resolution.
  */
@@ -323,9 +319,23 @@ export const MEASURED_WITHOUT_READ_HANDLER: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Fetch the primary identifier field names for a resource type, with a
- * hardcoded single-key fallback when DescribeType is unavailable. Exported
- * for unit testing.
+ * A schema's `primaryIdentifier` as field names (the JSON-pointer prefix
+ * `/properties/` stripped), or `undefined` when it names none. One parse for
+ * the live schema and the committed snapshot, so the snapshot answers exactly
+ * what DescribeType would have.
+ */
+function primaryIdentifierFields(primary: unknown): string[] | undefined {
+  if (!Array.isArray(primary) || primary.length === 0) return undefined;
+  if (!primary.every((p): p is string => typeof p === 'string')) return undefined;
+  return primary.map((p) => p.replace(/^\/properties\//, ''));
+}
+
+/**
+ * Fetch the primary identifier field names for a resource type. The live
+ * `DescribeType` schema wins; when it fails, or answers a schema without a
+ * `primaryIdentifier` (AWS Emulator's registry, go-to-k/cdkd#8359), the
+ * committed snapshot of every registry type answers. Exported for unit
+ * testing.
  */
 export async function fetchPrimaryIdentifier(
   resourceType: string,
@@ -333,24 +343,15 @@ export async function fetchPrimaryIdentifier(
 ): Promise<PrimaryIdentifierCacheEntry> {
   try {
     // Throttle-shaped DescribeType failures retry with backoff (issue #1236
-    // follow-up) instead of instantly degrading to the hardcoded fallback
-    // table — a type absent from the table would otherwise abort the export
-    // on a transient throttle.
+    // follow-up) instead of instantly degrading to the committed snapshot.
     const resp = await describeTypeWithThrottleRetry(resourceType, cfnClient);
     if (resp.Schema) {
       const parsed = JSON.parse(resp.Schema) as {
         primaryIdentifier?: unknown;
         handlers?: unknown;
       };
-      const primary = parsed.primaryIdentifier;
-      if (
-        Array.isArray(primary) &&
-        primary.length > 0 &&
-        primary.every((p) => typeof p === 'string')
-      ) {
-        // Schema entries look like "/properties/BucketName" — strip the
-        // JSON-pointer prefix to get the property name.
-        const fields = primary.map((p) => p.replace(/^\/properties\//, ''));
+      const fields = primaryIdentifierFields(parsed.primaryIdentifier);
+      if (fields !== undefined) {
         // A missing `handlers` block is how the legacy types (Glue::Table,
         // Route53::RecordSet, AppSync::GraphQLSchema) render, so its absence is
         // meaningful — but only in combination with NON_PROVISIONABLE, per
@@ -381,25 +382,14 @@ export async function fetchPrimaryIdentifier(
     );
   }
 
-  const fallback = PRIMARY_IDENTIFIER_FALLBACK[resourceType];
-  if (fallback) {
-    // The fallback table carries identifier names only — nothing is known
-    // about handlers here, so the IMPORT pre-flight must not fire.
-    return { fields: [fallback], importSupport: 'unknown' };
-  }
-  // Then cdkd's committed schema snapshot (go-to-k/cdkd#6411), which deploy
-  // already falls back to when the registry has no schema (AWS Emulator's
-  // lacks many types). The fields are matched by name, so the snapshot's
-  // sorted order is harmless. The snapshot holds no `handlers`, so a type
-  // measured without a read handler is not answered here: its IMPORT would
-  // fail after the lock, and the refusal below keeps it blocked up front.
-  const snapshot = PROPERTY_COVERAGE_BY_TYPE.get(resourceType)?.primaryIdentifier;
-  if (
-    snapshot !== undefined &&
-    snapshot.size > 0 &&
-    !MEASURED_WITHOUT_READ_HANDLER.has(resourceType)
-  ) {
-    return { fields: [...snapshot], importSupport: 'unknown' };
+  // cdkd's committed snapshot of every registry type (go-to-k/cdkd#6411,
+  // #8359). It holds no `handlers`, so nothing is known about IMPORT support
+  // and the pre-flight must not fire; a type measured without a read handler
+  // is not answered here: its IMPORT would fail after the lock, and the
+  // refusal below keeps it blocked up front.
+  const snapshot = primaryIdentifierFields(PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType));
+  if (snapshot !== undefined && !MEASURED_WITHOUT_READ_HANDLER.has(resourceType)) {
+    return { fields: snapshot, importSupport: 'unknown' };
   }
   throw new Error(
     `primary identifier unknown: DescribeType returned no usable schema for ` +
