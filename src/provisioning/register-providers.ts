@@ -68,6 +68,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     LightsailAlarmProvider,
     CloudWatchAnomalyDetectorProvider,
     SecretsManagerSecretProvider,
+    EmulatorSecretTargetAttachmentProvider,
     SSMParameterProvider,
     SSMDocumentProvider,
     EventBridgeRuleProvider,
@@ -192,6 +193,14 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
 
   // Secrets / Config
   registry.register('AWS::SecretsManager::Secret', new SecretsManagerSecretProvider());
+  // On AWS this remains a Cloud Control type. The emulator's Cloud Control
+  // returns an id but never writes the connection information (#8349).
+  if (EmulatorSecretTargetAttachmentProvider.isActive()) {
+    registry.register(
+      'AWS::SecretsManager::SecretTargetAttachment',
+      new EmulatorSecretTargetAttachmentProvider()
+    );
+  }
   registry.register('AWS::SSM::Parameter', new SSMParameterProvider());
   registry.register('AWS::SSM::Document', new SSMDocumentProvider());
 
