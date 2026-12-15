@@ -170,3 +170,71 @@ describe('bare --assume-task-role in AWS Emulator mixed mode (go-to-k/cdkd#6189)
     expect(taskRoleRecordIsEmulatorSide()).toBe(false);
   });
 });
+
+/**
+ * go-to-k/cdkd#8382: a composite TaskRoleArn (`Fn::Join` / `Fn::Sub`) over a
+ * state record is held to the same rule as a `Ref`: in mixed mode every record
+ * it reads must be proven to come from real AWS, whatever its type, or the bare
+ * `--assume-task-role` gets no ARN (`taskRoleUnproven`).
+ */
+describe.each([
+  [
+    'Fn::Join',
+    { 'Fn::Join': ['', ['arn:aws:iam::111111111111:role/', { 'Fn::GetAtt': ['Names', 'RoleName'] }]] },
+  ],
+  ['Fn::Sub', { 'Fn::Sub': 'arn:aws:iam::111111111111:role/${Names.RoleName}' }],
+])('a %s task role over a custom resource attribute in mixed mode (#8382)', (_name, roleArn) => {
+  const stack = () => {
+    const s = structuredClone(STACK);
+    s.template.Resources!['Names'] = { Type: 'Custom::Names', Properties: {} };
+    const td = s.template.Resources!['TaskDef']!.Properties as Record<string, unknown>;
+    td['TaskRoleArn'] = roleArn;
+    return s;
+  };
+  const withRecord = (realSideLogicalIds: string[] | null) => {
+    const p = provider(realSideLogicalIds);
+    p.load.mockResolvedValue({
+      region: 'us-east-1',
+      ...(realSideLogicalIds !== null && { realSideLogicalIds }),
+      resources: {
+        Names: {
+          physicalId: 'names',
+          resourceType: 'Custom::Names',
+          properties: {},
+          attributes: { RoleName: 'emulator-role' },
+          dependencies: [],
+        },
+      },
+    });
+    return p;
+  };
+
+  it.each([
+    ['the record is the emulator copy', [] as string[]],
+    ['provenance unknown', null],
+  ])('%s: no ARN, and the task role is marked unproven', async (_n, realSide) => {
+    setActiveWorkloadAwsWiring(mixedWiring(['STS', 'IAM']));
+    const { context } = await buildEcsImageResolutionContext(stack(), withRecord(realSide) as never, {
+      assumeTaskRole: true,
+    } as never);
+    const task = resolveEcsTaskTarget('Cdkd6189Stack:TaskDef', [stack()], context);
+    expect(task.taskRoleArn).toBeUndefined();
+    expect(task.taskRoleUnproven).toBe(true);
+  });
+
+  it('the record proven real: the ARN resolves', async () => {
+    setActiveWorkloadAwsWiring(mixedWiring(['STS', 'IAM']));
+    const { context } = await buildEcsImageResolutionContext(stack(), withRecord(['Names']) as never, {
+      assumeTaskRole: true,
+    } as never);
+    const task = resolveEcsTaskTarget('Cdkd6189Stack:TaskDef', [stack()], context);
+    expect(task.taskRoleArn).toBe('arn:aws:iam::111111111111:role/emulator-role');
+    expect(task.taskRoleUnproven).toBeUndefined();
+  });
+
+  it('the bare flag warns that it assumes no task role', () => {
+    expect(
+      taskRoleNameIsLogicalIdWarning('TaskDef', 'mixed-mode-unverified-expression')
+    ).toContain('assumes no task role');
+  });
+});

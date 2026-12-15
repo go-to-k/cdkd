@@ -58,6 +58,12 @@ export interface ResolvedEcsTask {
    * right only if the role's name is its logical id (go-to-k/cdkd#6189).
    */
   taskRoleUnresolved?: { logicalId: string; reason: TaskRoleUnresolvedReason };
+  /**
+   * AWS Emulator mixed mode: the `TaskRoleArn` resolves only through a state
+   * record not proven to come from real AWS (go-to-k/cdkd#8382), so the bare
+   * `--assume-task-role` assumes no role.
+   */
+  taskRoleUnproven?: boolean;
   /** Resolved execution role ARN. Follows the same shape as `taskRoleArn`. */
   executionRoleArn?: string;
   containers: ResolvedEcsContainer[];

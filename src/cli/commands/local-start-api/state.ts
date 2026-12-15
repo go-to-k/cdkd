@@ -26,6 +26,7 @@ import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import type { LocalStartApiOptions } from './types.js';
 import { reachedLambdas, lambdaOwners } from './served-lambdas.js';
 import { getTemplateEnv } from './env.js';
+import { deployedEnvWithheldByFinch } from '../../../local/deployed-env-fill.js';
 import {
   awsEmulatorRealServices,
   groupWorkloadsRoutedApart,
@@ -89,6 +90,8 @@ export interface StackStateBundle {
    * unresolved from it.
    */
   deployedEnvByLambda?: ReadonlyMap<string, Record<string, string>>;
+  /** The readback was withheld under finch (`deployedEnvWithheldByFinch`). */
+  deployedEnvWithheld?: boolean;
 }
 
 /**
@@ -287,7 +290,11 @@ export async function loadStateForRoutedStacks(
       // (`--from-state` records carry attributes, so `Fn::GetAtt` resolves
       // statically). One read per reachable Lambda of THIS record whose env
       // is intrinsic-valued (go-to-k/cdkd#8377).
-      if (provider.resolveDeployedFunctionEnv) {
+      // Under finch without the opt-in, a filled value would reach finch's own
+      // argv: nothing is read, and `buildContainerSpec` warns which keys drop.
+      if (provider.resolveDeployedFunctionEnv && deployedEnvWithheldByFinch()) {
+        bundle.deployedEnvWithheld = true;
+      } else if (provider.resolveDeployedFunctionEnv) {
         const deployedEnvByLambda = new Map<string, Record<string, string>>();
         const read = new Set<string>();
         for (const l of lambdas) {

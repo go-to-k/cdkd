@@ -718,8 +718,10 @@ of the function. Only a value that is exactly an excepted resource's physical
 ID is swapped for the real one: an ARN or URL that embeds the name keeps the
 emulator's form, so a `"real-aws"` table's name can arrive real while its ARN
 arrives from the emulator. When the workload excepts Lambda itself, the read
-misses and the variable is dropped with a warning. Pass such values with
-`--env-vars`.
+still goes to the emulator, for the function named like the real one: when
+the names differ (CDK's generated names do) it misses and the variable is
+dropped with a warning, and when they match (a fixed `functionName`) the
+emulator function's value arrives. Pass such values with `--env-vars`.
 
 #### One env.json, with and without the flag
 
@@ -743,7 +745,7 @@ is refused with the SDK spelling (`AWS_ENDPOINT_URL_SECRETS_MANAGER`).
 | What | In mixed mode |
 | --- | --- |
 | A container that keeps an exception | Your real identity: the default chain, `--profile` or `--assume-role`, as env keys. For `run-task`, `--assume-task-role` assumes the role in real AWS and gives it only to a container that also excepts STS. |
-| A bare role flag (`--assume-role`, `--assume-role-auto`, `--assume-task-role`) | The role is assumed in real AWS, so cdkd reads it from the state record only when `Parameters` excepts IAM (`AWS_ENDPOINT_URL_IAM`) AND the state source shows that the records it reads (the role's, or the function's when it names the role directly) came from the real copy of the stack. A record kept from the emulator copy, or one whose source is unknown, is not used. Otherwise cdkd warns and does not assume one: pass the role's real ARN to the flag. cdkd never reads the role back from the deployed function or runtime in mixed mode, since it cannot tell an emulator role from a real one. |
+| A bare role flag (`--assume-role`, `--assume-role-auto`, `--assume-task-role`) | The role is assumed in real AWS, so cdkd reads it from the state record only when `Parameters` excepts IAM (`AWS_ENDPOINT_URL_IAM`) AND the state source shows that the records it reads (the role's, or the function's when it names the role directly) came from the real copy of the stack, as must every record a `Fn::Join` / `Fn::Sub` task role ARN reads. A record kept from the emulator copy, or one whose source is unknown, is not used. Otherwise cdkd warns and assumes no role (`--assume-task-role` included): pass the role's real ARN to the flag. cdkd never reads the role back from the deployed function or runtime in mixed mode, since it cannot tell an emulator role from a real one. |
 | A container that keeps none | The emulator's keys only, as with `--aws-emulator` alone: no real credential and no `--profile` credentials file. |
 | Calls to non-excepted services | Through a re-signing sidecar in the workload's network namespace (`AWS_ENDPOINT_URL=https://127.0.0.1:47297`), which drops the request's signature and signs it again with the emulator's keys. No real-key signature reaches the emulator. |
 | Calls to excepted services | Straight to real AWS: each gets its real regional endpoint in its own `AWS_ENDPOINT_URL_<SERVICE>`. |

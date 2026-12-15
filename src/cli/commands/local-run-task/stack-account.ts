@@ -142,6 +142,7 @@ export type TaskRoleFallbackReason =
   | 'state-not-read'
   | 'mixed-mode-emulator-iam'
   | 'mixed-mode-unverified'
+  | 'mixed-mode-unverified-expression'
   | 'no-record'
   | 'path-not-literal';
 
@@ -176,14 +177,20 @@ export function taskRoleNameIsLogicalIdWarning(
     case 'mixed-mode-emulator-iam':
       return (
         `--assume-task-role: in AWS Emulator mixed mode the task role is assumed in real AWS, but the state record's ` +
-        `IAM roles are the emulator's, so cdkd does not read ${id} from it and assumes a role named ${id}. ` +
+        `IAM roles are the emulator's, so cdkd does not read ${id} from it and assumes no task role. ` +
         `Mark IAM as a "real-aws" exception under Parameters (AWS_ENDPOINT_URL_IAM), or pass the ARN explicitly: --assume-task-role '<arn>'.`
       );
     case 'mixed-mode-unverified':
       return (
         `--assume-task-role: in AWS Emulator mixed mode the task role is assumed in real AWS, and the state source ` +
         `does not show that its record of ${id} came from real AWS (it may be the emulator copy's), so cdkd does not read ` +
-        `${id} from it and assumes a role named ${id}. Pass the ARN explicitly: --assume-task-role '<arn>'.`
+        `${id} from it and assumes no task role. Pass the ARN explicitly: --assume-task-role '<arn>'.`
+      );
+    case 'mixed-mode-unverified-expression':
+      return (
+        `--assume-task-role: in AWS Emulator mixed mode the task role is assumed in real AWS, and the TaskRoleArn of ${id} ` +
+        `reads a state record the state source does not show came from real AWS (it may be the emulator copy's), so cdkd ` +
+        `assumes no task role. Pass the ARN explicitly: --assume-task-role '<arn>'.`
       );
     case 'no-record':
       return (

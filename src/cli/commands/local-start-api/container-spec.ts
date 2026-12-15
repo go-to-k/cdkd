@@ -47,7 +47,7 @@ import { resolveLambdaByLogicalId, type ResolvedStartApiImageLambda } from './la
 import { materializeInlineCode, getTemplateEnv, forwardAwsEnv } from './env.js';
 import { assumeLambdaExecutionRole } from './credentials.js';
 import { stateBundleKey, type StackStateBundle } from './state.js';
-import { applyDeployedEnvFill } from '../../../local/deployed-env-fill.js';
+import { applyDeployedEnvFill, warnDeployedEnvWithheld } from '../../../local/deployed-env-fill.js';
 
 /**
  * Build the per-Lambda container spec — code dir, env vars (template +
@@ -265,6 +265,12 @@ export async function buildContainerSpec(args: {
       `Lambda ${logicalId}`
     );
     if (fill.filled.length > 0) templateEnv = fill.env;
+    if (stateBundle.deployedEnvWithheld) {
+      warnDeployedEnvWithheld(
+        `Lambda ${logicalId}`,
+        audit.unresolved.map((u) => u.key)
+      );
+    }
     for (const key of fill.filled) deployedFilledKeys.add(key);
     stateAudit = {
       resolvedKeys: [...audit.resolvedKeys, ...fill.filled],

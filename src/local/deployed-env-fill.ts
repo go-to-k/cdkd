@@ -1,6 +1,8 @@
 import type { LocalStateProvider } from 'cdk-local';
 import { applyDeployedEnvFallback } from 'cdk-local/internal';
 import { getLogger } from '../utils/logger.js';
+import { ALLOW_SECRETS_ON_ARGV_ENV, finchSecretArgvRefusal } from '../utils/docker-cmd.js';
+import { displayIdent } from '../utils/display-safe.js';
 
 /**
  * The `--from-cfn-stack` deployed-env fallback for cdkd's own `local invoke`
@@ -23,9 +25,30 @@ import { getLogger } from '../utils/logger.js';
  * can declare something else today, or reach a secret through a nested
  * stack's parameter — and SECURITY.md puts a secret on a command line in
  * scope. Under finch on macOS / Windows, which re-emits value-less flags on
- * its own argv (an `--env-file` too), the run is refused unless the operator
- * opts in (`finchSecretArgvRefusal`).
+ * its own argv (an `--env-file` too), no fill is made unless the operator
+ * opts in ({@link deployedEnvWithheldByFinch}): the keys are dropped with one
+ * warning, as before the readback existed, and the run goes ahead.
  */
+
+/**
+ * Whether the container client would put a filled value on a command line
+ * anyway (finch on macOS / Windows without `CDKD_ALLOW_SECRETS_ON_ARGV=1`), so
+ * the deployed env is neither read nor filled.
+ */
+export function deployedEnvWithheldByFinch(): boolean {
+  return finchSecretArgvRefusal(['-'], '') !== undefined;
+}
+
+/** The one warning for keys {@link deployedEnvWithheldByFinch} leaves unfilled. */
+export function warnDeployedEnvWithheld(label: string, keys: readonly string[]): void {
+  if (keys.length === 0) return;
+  getLogger().warn(
+    `${label}: under CDK_DOCKER=finch on macOS / Windows, values read back from the deployed function ` +
+      `would land on finch's own command line, so cdkd does not read them and drops ` +
+      `${keys.map((k) => displayIdent(k)).join(', ')}. Pass them with --env-vars, or set ` +
+      `${ALLOW_SECRETS_ON_ARGV_ENV}=1 to read them back and accept that exposure.`
+  );
+}
 
 /** The result of filling unresolved keys from a deployed function's env. */
 export interface DeployedEnvFill {
@@ -55,6 +78,13 @@ export async function fillFromDeployedFunctionEnv(
   label: string
 ): Promise<DeployedEnvFill> {
   if (unresolved.length === 0 || !physicalId || !provider.resolveDeployedFunctionEnv) {
+    return { env, filled: [], stillUnresolved: [...unresolved] };
+  }
+  if (deployedEnvWithheldByFinch()) {
+    warnDeployedEnvWithheld(
+      label,
+      unresolved.map((u) => u.key)
+    );
     return { env, filled: [], stillUnresolved: [...unresolved] };
   }
   return applyDeployedEnvFill(

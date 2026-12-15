@@ -316,10 +316,10 @@ The third row works because CloudFormation resolved every intrinsic when it
 deployed the function. The deployed function's configuration already holds
 the final values, and cdkd reads them from there. It holds what the LAST
 deploy put there, so redeploy after changing a variable. Every value read
-back is treated as a secret, because nothing shows which ones are; under
+back is treated as a secret, because nothing shows which ones are. Under
 `CDK_DOCKER=finch` on macOS or Windows, which puts such values on its own
-command line, cdkd refuses to run unless you set
-`CDKD_ALLOW_SECRETS_ON_ARGV=1`.
+command line, cdkd does not read them back: the variables are dropped with one
+warning, unless you set `CDKD_ALLOW_SECRETS_ON_ARGV=1`.
 
 ### Intrinsics that are not resolved
 

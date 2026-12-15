@@ -87,7 +87,8 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'NoPermissionRoleArn', { value: noPermissionRole.roleArn });
 
-    // Issue #8382: AgentCore requires an ARM64 image.
+    // Issue #8382: AgentCore Runtime accepts only ARM64 images, so this one
+    // stays ARM64 on any host (an x86 host builds it through buildx / QEMU).
     const agent = new Runtime(this, 'EchoAgent', {
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(path.join(__dirname, '..', 'agent'), {
         platform: Platform.LINUX_ARM64,

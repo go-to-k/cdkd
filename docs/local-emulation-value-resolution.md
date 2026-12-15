@@ -157,8 +157,9 @@ deployed configuration, the read uses your own credentials, never the
 what the last deploy put there, and every one reaches the container without
 appearing on the `docker run` command line, since nothing shows which are
 secrets. Under `CDK_DOCKER=finch` on macOS or Windows, which puts such values
-on its own command line, cdkd refuses the run unless you set
-`CDKD_ALLOW_SECRETS_ON_ARGV=1`.
+on its own command line, cdkd does not read them: the variables are dropped
+with one warning and the run goes ahead. Set `CDKD_ALLOW_SECRETS_ON_ARGV=1` to
+read them back and accept that exposure, or pass them with `--env-vars`.
 
 An SSM-typed parameter is a template parameter of type
 `AWS::SSM::Parameter::Value<String>` or

@@ -42,6 +42,17 @@ vi.mock('@aws-sdk/client-sts', () => ({
   GetCallerIdentityCommand: vi.fn((input: unknown) => ({ input })),
 }));
 const stateSource = vi.hoisted(() => ({ createLocalStateProvider: vi.fn() }));
+// finch on macOS / Windows without the opt-in: what `finchSecretArgvRefusal`
+// answers (the opt-in itself is fenced with that function).
+const finch = vi.hoisted(() => ({ refuses: false }));
+vi.mock('../../../src/utils/docker-cmd.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/utils/docker-cmd.js')>();
+  return {
+    ...actual,
+    finchSecretArgvRefusal: (names: readonly string[], subject: string) =>
+      finch.refuses ? 'finch-refusal' : actual.finchSecretArgvRefusal(names, subject),
+  };
+});
 vi.mock('../../../src/cli/commands/local-state-source.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createLocalStateProvider: stateSource.createLocalStateProvider,
@@ -55,6 +66,7 @@ import {
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 import type { DiscoveredRoute } from '../../../src/local/route-discovery.js';
 import { createMixedModeStateProvider } from 'cdk-local/internal';
+import { getLogger } from '../../../src/utils/logger.js';
 
 const TABLE_ARN = 'arn:aws:dynamodb:us-east-1:111111111111:table/S-Table-8377';
 const SECRET = 'deployed-secret-8377';
@@ -135,6 +147,8 @@ beforeEach(() => {
   h.smSend.mockReset();
 });
 afterEach(() => {
+  finch.refuses = false;
+  vi.restoreAllMocks();
   rmSync(workDir, { recursive: true, force: true });
   stateSource.createLocalStateProvider.mockReset();
 });
@@ -266,6 +280,47 @@ describe('local invoke --from-cfn-stack (#8377)', () => {
     expect(out.env['TABLE_NAME']).toBe('S-Table-8377');
     expect(out.env['TABLE_ARN']).toBe(emuArn);
   });
+
+  it.each([
+    ['names differ: the emulator has no such function, the read misses, the key drops', undefined],
+    ["names match (a fixed functionName): the EMULATOR function's value arrives", 'emulator-value'],
+  ])('mixed mode, Lambda excepted (current upstream limit): %s', async (_name, emulatorValue) => {
+    // The merged record holds the REAL function's id, and the readback still
+    // goes to the emulator, asking for the function of that name.
+    const emulator = {
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({
+        region: 'us-east-1',
+        outputs: {},
+        resources: {
+          Table: { physicalId: 'S-Table-8377', resourceType: 'AWS::DynamoDB::Table', properties: {} },
+          Fn: { physicalId: 'S-Fn-emu', resourceType: 'AWS::Lambda::Function', properties: {} },
+        },
+      })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+      resolveDeployedFunctionEnv: vi.fn(async () =>
+        emulatorValue === undefined ? undefined : { TABLE_ARN: emulatorValue }
+      ),
+    };
+    const real = {
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: RESOURCES })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+    stateSource.createLocalStateProvider.mockReturnValue(
+      createMixedModeStateProvider({
+        emulator: emulator as never,
+        real: real as never,
+        realServices: ['LAMBDA'],
+      })
+    );
+    const out = await invoke();
+    expect(emulator.resolveDeployedFunctionEnv).toHaveBeenCalledExactlyOnceWith(FN_PHYSICAL_ID);
+    if (emulatorValue === undefined) expect(out.env).not.toHaveProperty('TABLE_ARN');
+    else expect(out.env['TABLE_ARN']).toBe(emulatorValue);
+  });
 });
 
 describe('local start-api --from-cfn-stack (#8377)', () => {
@@ -378,6 +433,41 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     expect(reads).toEqual([[FN_PHYSICAL_ID]]);
   });
 
+  it("two stacks sharing a logical id: each record reads only ITS routed function", async () => {
+    // S routes Other, T routes Fn; both stacks declare both functions. S's
+    // unrouted Fn shares T's routed id and must not be read off S's record.
+    const reads: string[] = [];
+    stateSource.createLocalStateProvider.mockImplementation(
+      (_o: unknown, stackName: string) => ({
+        label: '--from-cfn-stack',
+        load: vi.fn(async () => ({
+          region: 'us-east-1',
+          outputs: {},
+          resources: {
+            Fn: { physicalId: `${stackName}-Fn`, resourceType: 'AWS::Lambda::Function', properties: {} },
+            Other: { physicalId: `${stackName}-Other`, resourceType: 'AWS::Lambda::Function', properties: {} },
+          },
+        })),
+        buildCrossStackResolver: vi.fn(async () => undefined),
+        dispose: vi.fn(),
+        resolveDeployedFunctionEnv: vi.fn(async (id: string) => {
+          reads.push(id);
+          return {};
+        }),
+      })
+    );
+    await loadStateForRoutedStacks(
+      [stack(ENV, 'S'), stack(ENV, 'T')],
+      [
+        { lambdaLogicalId: 'Other', apiStackName: 'S' } as unknown as DiscoveredRoute,
+        { lambdaLogicalId: 'Fn', apiStackName: 'T' } as unknown as DiscoveredRoute,
+      ],
+      [],
+      { fromState: false, fromCfnStack: true } as never
+    );
+    expect(reads.sort()).toEqual(['S-Other', 'T-Fn']);
+  });
+
   it('a key an --env-vars override replaces is neither read back nor sensitive', async () => {
     const p = provider({ KEY_SECRET: SECRET });
     stateSource.createLocalStateProvider.mockReturnValue(p);
@@ -412,5 +502,71 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     });
     expect(built.env['KEY_SECRET']).toBe('local-value');
     expect(built.sensitiveEnvKeys).toBeUndefined();
+  });
+});
+
+describe('finch on macOS / Windows (#8377)', () => {
+  const route = { lambdaLogicalId: 'Fn', apiStackName: 'S' } as unknown as DiscoveredRoute;
+  const warnings = () => {
+    const spy = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
+    return () => (spy.mock.calls as unknown[][]).map((c) => String(c[0])).join('\n');
+  };
+  const invoke = () => {
+    const s = stack();
+    return resolveInvokeTemplateEnv(
+      { logicalId: 'Fn', resource: s.template.Resources!['Fn'], stack: s } as never,
+      { fromState: false, fromCfnStack: true, statePrefix: 'cdkd' } as never
+    );
+  };
+  const startApi = async () => {
+    const bundles = await loadStateForRoutedStacks([stack()], [route], [], {
+      fromState: false,
+      fromCfnStack: true,
+    } as never);
+    return buildContainerSpec({
+      logicalId: 'Fn',
+      stacks: [stack()],
+      overrides: undefined,
+      assumeRole: undefined,
+      containerHost: '127.0.0.1',
+      stsRegion: undefined,
+      inlineTmpDirs: new Set([workDir]),
+      layerTmpDirs: new Set(),
+      stateByStack: bundles,
+      skipPull: true,
+    });
+  };
+
+  it('without the opt-in, local invoke reads nothing back, drops the key, and the run goes ahead', async () => {
+    finch.refuses = true;
+    const text = warnings();
+    const p = provider({ TABLE_ARN: TABLE_ARN });
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    const out = await invoke();
+    expect(p.resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+    expect(out.env).toEqual({ TABLE_NAME: 'S-Table-8377', GREETING: 'hi' });
+    expect([...out.sensitiveEnvKeys]).toEqual([]);
+    expect(text()).toContain('CDKD_ALLOW_SECRETS_ON_ARGV=1');
+    expect(text()).toContain('TABLE_ARN');
+  });
+
+  it('without the opt-in, local start-api reads nothing back and drops the key with the same warning', async () => {
+    finch.refuses = true;
+    const text = warnings();
+    const p = provider({ TABLE_ARN: TABLE_ARN });
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    const built = await startApi();
+    expect(p.resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+    expect(built.env).not.toHaveProperty('TABLE_ARN');
+    expect(built.sensitiveEnvKeys).toBeUndefined();
+    expect(text()).toContain('CDKD_ALLOW_SECRETS_ON_ARGV=1');
+  });
+
+  it('with the opt-in (or another client), both fill, off the argv', async () => {
+    finch.refuses = false;
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ TABLE_ARN: TABLE_ARN }));
+    expect([...(await invoke()).sensitiveEnvKeys]).toEqual(['TABLE_ARN']);
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ TABLE_ARN: TABLE_ARN }));
+    expect([...((await startApi()).sensitiveEnvKeys ?? [])]).toEqual(['TABLE_ARN']);
   });
 });

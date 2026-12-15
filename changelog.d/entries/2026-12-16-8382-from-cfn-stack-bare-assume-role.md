@@ -9,9 +9,11 @@
   the commands do, except in AWS Emulator mixed mode. There, every bare role
   flag (`local invoke`, `local start-api --assume-role-auto`,
   `local invoke-agentcore`, `local run-task --assume-task-role`) now assumes a
-  role read from state only when the state source shows its record came from
-  real AWS, so an emulator role read off the emulator copy never reaches real
-  STS. `local invoke`'s bare `--assume-role` no
+  role read from state only when the state source shows that every record it
+  reads came from real AWS (for `run-task`, every record a `Fn::Join` /
+  `Fn::Sub` role ARN reads too), so an emulator value never reaches real STS;
+  otherwise it warns and assumes no role (`run-task` no longer falls back to a
+  role named after the logical id there). `local invoke`'s bare `--assume-role` no
   longer requires `--from-state`. Unit tests for both paths and an arm of the
   `local-invoke-from-cfn-stack` integration test
   ([#8382](https://github.com/go-to-k/cdkd/issues/8382)).

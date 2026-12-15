@@ -183,26 +183,37 @@ function extractTaskDefinitionProperties(
   const resources = stack.template.Resources ?? {};
 
   const subContext = buildSubstitutionContextFromImageContext(context);
-  // Mixed mode can make the record's roles the wrong side's (go-to-k/cdkd#6189):
-  // drop its IAM roles only, so a `Fn::Join` / `Fn::Sub` role ARN over pseudo
-  // parameters or other records still resolves.
-  // And with IAM excepted, a role record not PROVEN to come from real AWS may
-  // still be the emulator copy's (go-to-k/cdkd#8382): it is dropped too.
+  // AWS Emulator mixed mode: the role is assumed in REAL AWS, while a record
+  // may be the emulator copy's. Every record a role expression reads (an IAM
+  // role's ARN, or any component of a `Fn::Join` / `Fn::Sub` ARN) must be
+  // PROVEN to come from real AWS (go-to-k/cdkd#8382); with IAM on the
+  // emulator side no IAM role record is used at all (go-to-k/cdkd#6189).
   const provenance = { realSideLogicalIds: context?.stateRealSideLogicalIds };
+  const mixed = mixedModeActive();
   const roleSubContext =
-    subContext && (context?.ignoreStateForRoles || mixedModeActive())
+    subContext && (context?.ignoreStateForRoles || mixed)
       ? {
           ...subContext,
           resources: Object.fromEntries(
             Object.entries(subContext.resources).filter(
               ([id, r]) =>
-                r.resourceType !== 'AWS::IAM::Role' ||
-                (!context?.ignoreStateForRoles && stateRecordIsVerifiedReal(provenance, id))
+                (r.resourceType !== 'AWS::IAM::Role' || !context?.ignoreStateForRoles) &&
+                stateRecordIsVerifiedReal(provenance, id)
             )
           ),
         }
       : subContext;
   const taskRole = resolveRoleArn(props['TaskRoleArn'], resources, roleSubContext);
+  // A role the full record resolves but the proven records do not reads an
+  // unproven record: the CLI assumes none (go-to-k/cdkd#8382).
+  const taskRoleUnproven =
+    mixed &&
+    roleSubContext !== subContext &&
+    (taskRole.arn === undefined || taskRole.unresolved !== undefined) &&
+    (() => {
+      const full = resolveRoleArn(props['TaskRoleArn'], resources, subContext);
+      return full.arn !== undefined && full.unresolved === undefined;
+    })();
   const taskRoleArn = taskRole.arn;
   const executionRoleArn = resolveRoleArn(props['ExecutionRoleArn'], resources, roleSubContext).arn;
 
@@ -253,6 +264,7 @@ function extractTaskDefinitionProperties(
   };
   if (taskRoleArn !== undefined) out.taskRoleArn = taskRoleArn;
   if (taskRole.unresolved !== undefined) out.taskRoleUnresolved = taskRole.unresolved;
+  if (taskRoleUnproven) out.taskRoleUnproven = true;
   if (executionRoleArn !== undefined) out.executionRoleArn = executionRoleArn;
   if (runtimePlatform !== undefined) out.runtimePlatform = runtimePlatform;
   return out;
