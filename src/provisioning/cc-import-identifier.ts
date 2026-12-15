@@ -120,9 +120,11 @@ async function fetchPrimaryIdentifierFields(
     // A failed lookup answers from the committed snapshot (go-to-k/cdkd#8359),
     // which keeps the schema's ORDER; a type it lacks keeps the old
     // "unknown" (the caller's debug note, then the id unchanged).
+    // Not cached, as a failure is not: a later call asks the live registry again.
     const snapshot = await snapshotPrimaryIdentifierFields(resourceType);
-    if (snapshot !== undefined) return snapshot;
-    throw error;
+    if (snapshot === undefined) throw error;
+    primaryIdentifierCache.delete(resourceType);
+    return snapshot;
   }
   if (!response.Schema) return snapshotPrimaryIdentifierFields(resourceType);
   const parsed = JSON.parse(response.Schema) as { primaryIdentifier?: unknown };

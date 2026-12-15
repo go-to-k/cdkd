@@ -134,13 +134,30 @@ describe('CloudControlProvider.import composite identifier (issue #3672)', () =>
     expect(result?.physicalId).toBe(`${ASSOC_ID}|${VPC_ID}`);
   });
 
-  it('passes the id through unchanged when the schema cannot be read (the pre-#3672 behaviour)', async () => {
+  it('completes the id from the committed snapshot when the schema cannot be read (#8359)', async () => {
     mockCloudFormationSend.mockRejectedValue(new Error('AccessDenied'));
     wireGetResource();
 
     const result = await new CloudControlProvider().import({
       logicalId: 'VpcIpv6Cidr',
       resourceType: CIDR_TYPE,
+      stackName: 'S',
+      region: 'us-east-1',
+      properties: { VpcId: VPC_ID },
+      knownPhysicalId: ASSOC_ID,
+    });
+
+    expect(sentIdentifiers()).toEqual([`${ASSOC_ID}|${VPC_ID}`]);
+    expect(result?.physicalId).toBe(`${ASSOC_ID}|${VPC_ID}`);
+  });
+
+  it('passes the id through unchanged when neither the schema nor the snapshot names one', async () => {
+    mockCloudFormationSend.mockRejectedValue(new Error('AccessDenied'));
+    wireGetResource();
+
+    const result = await new CloudControlProvider().import({
+      logicalId: 'Thing',
+      resourceType: 'AWS::Nope::Thing',
       stackName: 'S',
       region: 'us-east-1',
       properties: { VpcId: VPC_ID },
@@ -191,11 +208,17 @@ describe('getPrimaryIdentifierFields', () => {
     expect(await getPrimaryIdentifierFields('AWS::X::Y')).toBeUndefined();
   });
 
-  it('does not cache a failed lookup', async () => {
+  it('does not cache a failed lookup, whether or not the snapshot answers it', async () => {
     mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
-    expect(await getPrimaryIdentifierFields(CIDR_TYPE)).toBeUndefined();
-    mockCloudFormationSend.mockResolvedValueOnce({ Schema: CIDR_SCHEMA });
+    expect(await getPrimaryIdentifierFields('AWS::Nope::Thing')).toBeUndefined();
+    mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
+    // #8359: answered from the committed snapshot, in schema order.
     expect(await getPrimaryIdentifierFields(CIDR_TYPE)).toEqual(['Id', 'VpcId']);
+    mockCloudFormationSend.mockResolvedValueOnce({
+      Schema: JSON.stringify({ primaryIdentifier: ['/properties/Live'] }),
+    });
+    expect(await getPrimaryIdentifierFields(CIDR_TYPE)).toEqual(['Live']);
+    expect(mockCloudFormationSend).toHaveBeenCalledTimes(3);
   });
 
   it('caches a successful lookup: a second call issues no DescribeType', async () => {
