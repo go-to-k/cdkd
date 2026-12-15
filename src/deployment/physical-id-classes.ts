@@ -348,7 +348,25 @@ const MINTED_SDK_TYPES: ReadonlySet<string> = new Set(
   SDK_PHYSICAL_ID_CLASSES.filter(([, cls]) => cls === 'minted').map(([type]) => type)
 );
 
-/** Whether an SDK-created record of `resourceType` holds an AWS-minted physical id. */
-export function sdkPhysicalIdIsMinted(resourceType: string): boolean {
-  return MINTED_SDK_TYPES.has(resourceType);
+/**
+ * `minted` types whose provider also takes an id that is NOT the minted one,
+ * so a record proves the resource only in this shape.
+ */
+const MINTED_ID_SHAPES: Readonly<Record<string, RegExp>> = {
+  // `parseEipPhysicalId` tolerates a bare public IP, which AWS can hand to
+  // another allocation once released; the allocation id is the minted part.
+  'AWS::EC2::EIP': /(?:^|\|)eipalloc-[0-9a-f]+$/,
+  // `import()` records an explicit id verbatim after `DescribeKey`, which
+  // also accepts an alias name or alias ARN that can point at another key.
+  'AWS::KMS::Key':
+    /^(?:arn:aws[\w-]*:kms:[a-z0-9-]+:\d{12}:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
+};
+
+/** Whether an SDK-created record's `physicalId` is the AWS-minted id of `resourceType`. */
+export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string): boolean {
+  if (physicalId === '' || !MINTED_SDK_TYPES.has(resourceType)) return false;
+  const shape = Object.hasOwn(MINTED_ID_SHAPES, resourceType)
+    ? MINTED_ID_SHAPES[resourceType]
+    : undefined;
+  return shape === undefined || shape.test(physicalId);
 }

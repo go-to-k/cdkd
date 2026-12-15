@@ -116,7 +116,7 @@ export function physicalIdIsIdentity(
     ? PHYSICAL_ID_IS_IDENTITY_TYPES[resourceType]
     : undefined;
   if (prefix !== undefined) return physicalId.startsWith(prefix);
-  return provisionedBy === 'sdk' && physicalId !== '' && sdkPhysicalIdIsMinted(resourceType);
+  return provisionedBy === 'sdk' && sdkPhysicalIdIsMinted(resourceType, physicalId);
 }
 
 /**

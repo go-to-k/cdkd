@@ -48,8 +48,21 @@ const UNPROVEN = SDK_PHYSICAL_ID_CLASSES.filter(
     !Object.hasOwn(SURVIVOR_LIVE_READ_TYPES, t)
 ).map(([t]) => t);
 
+/** Ids for the types whose minted id has a required shape. */
+const SHAPED_IDS: Readonly<Record<string, Record<string, string>>> = {
+  'AWS::EC2::EIP': {
+    old: '203.0.113.1|eipalloc-0aaaaaaaaaaaaaaaa',
+    new: '203.0.113.2|eipalloc-0bbbbbbbbbbbbbbbb',
+  },
+  'AWS::KMS::Key': {
+    old: '1234abcd-12ab-34cd-56ef-1234567890ab',
+    new: 'mrk-0123456789abcdef0123456789abcdef',
+  },
+};
+
 /** An id of the shape the type records: its #7378 prefix where it has one. */
 const idFor = (type: string, tag: string): string =>
+  SHAPED_IDS[type]?.[tag] ??
   `${Object.hasOwn(PHYSICAL_ID_IS_IDENTITY_TYPES, type) ? PHYSICAL_ID_IS_IDENTITY_TYPES[type] : ''}${tag}-0123456789abcdef`;
 
 describe('the population (go-to-k/cdkd#8320)', () => {
@@ -91,6 +104,23 @@ describe('the population (go-to-k/cdkd#8320)', () => {
     for (const type of UNPROVEN) {
       expect(physicalIdIsIdentity(type, idFor(type, 'old'), 'sdk'), type).toBe(false);
     }
+  });
+
+  it('proves a shaped type only in its minted shape', () => {
+    // A bare public IP: AWS can hand a released one to another allocation.
+    expect(physicalIdIsIdentity('AWS::EC2::EIP', '203.0.113.1', 'sdk')).toBe(false);
+    expect(physicalIdIsIdentity('AWS::EC2::EIP', 'eipalloc-0aaaaaaaaaaaaaaaa', 'sdk')).toBe(true);
+    // An alias an explicit import recorded can point at another key.
+    for (const id of ['alias/app', 'arn:aws:kms:us-east-1:123456789012:alias/app']) {
+      expect(physicalIdIsIdentity('AWS::KMS::Key', id, 'sdk'), id).toBe(false);
+    }
+    expect(
+      physicalIdIsIdentity(
+        'AWS::KMS::Key',
+        'arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab',
+        'sdk'
+      )
+    ).toBe(true);
   });
 });
 
@@ -145,16 +175,17 @@ describe('reverse replacement of a survivor, every SDK type (go-to-k/cdkd#8320)'
     provisionedBy: route,
   });
 
-  const reverse = async (type: string, route: 'sdk' | 'cc-api') => {
+  /** `route` is the OLD record's; `newRoute` the replacement's (the op's). */
+  const reverse = async (type: string, route: 'sdk' | 'cc-api', newRoute = route) => {
     const oldId = idFor(type, 'old');
     const newId = idFor(type, 'new');
     live = new Set([oldId, newId]);
-    const s = { Res: rec(type, newId, route) };
+    const s = { Res: rec(type, newId, newRoute) };
     const op: CompletedOperation = {
       logicalId: 'Res',
       changeType: 'UPDATE',
       resourceType: type,
-      provisionedBy: route,
+      provisionedBy: newRoute,
       physicalId: newId,
       previousState: rec(type, oldId, route),
       oldResourceRetained: false,
@@ -187,5 +218,15 @@ describe('reverse replacement of a survivor, every SDK type (go-to-k/cdkd#8320)'
     const r = await reverse('AWS::ECS::TaskDefinition', 'cc-api');
     expect(r.readopted).toBe(true);
     expect(r.unverified).toHaveLength(1);
+  });
+
+  // The OLD record's route decides, not the replacement's: it is the old
+  // physical id that is being proven.
+  it('reads the route off the old record, not the replacement', async () => {
+    const ccOld = await reverse('AWS::ECS::TaskDefinition', 'cc-api', 'sdk');
+    expect(ccOld.unverified).toHaveLength(1);
+    warns = [];
+    const sdkOld = await reverse('AWS::ECS::TaskDefinition', 'sdk', 'cc-api');
+    expect(sdkOld.unverified).toEqual([]);
   });
 });
