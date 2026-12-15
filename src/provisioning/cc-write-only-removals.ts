@@ -588,7 +588,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     'AWS::Synthetics::Canary',
     {
       DeleteLambdaResourcesOnCanaryDeletion: refuseOmission(
-        'both paths kept automatic Lambda cleanup after the deletion flag was removed',
+        'both paths kept automatic Lambda cleanup when the flag was true, but that does not establish what happens when it was false',
         'keep DeleteLambdaResourcesOnCanaryDeletion explicit to preserve the intended cleanup behavior'
       ),
       DryRunAndUpdate: refuseOmission(

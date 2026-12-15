@@ -203,8 +203,8 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
     'AWS::EC2::Instance',
     {
       BlockDeviceMappings: refuse(
-        'both paths replaced the instance and its root volume when the block device mapping was removed',
-        'keep BlockDeviceMappings explicit to preserve the root volume settings'
+        'removing BlockDeviceMappings requires replacing the instance and its root volume',
+        'keep BlockDeviceMappings explicit or preview replacement with cdkd diff --replace-resource <LogicalId> for a top-level instance'
       ),
       PropagateTagsToVolumeOnCreation: NO_OP,
     },

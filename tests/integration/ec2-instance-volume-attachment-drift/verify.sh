@@ -335,6 +335,8 @@ if [ "${REGION}" = us-east-1 ]; then
     assert_gone "volume ${vol} still exists" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}"
   done
   assert_gone "state file still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+else
+  echo "SKIP: Phase 7 requires the us-east-1 Multi-AZ EBS pair (#8310)"
 fi
 
 trap - EXIT INT TERM

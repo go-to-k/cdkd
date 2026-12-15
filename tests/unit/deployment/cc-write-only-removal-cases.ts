@@ -126,7 +126,7 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
         }
       ]
     },
-    cause: 'both paths kept automatic Lambda cleanup after the deletion flag was removed',
+    cause: 'both paths kept automatic Lambda cleanup when the flag was true, but that does not establish what happens when it was false',
     next: 'keep DeleteLambdaResourcesOnCanaryDeletion explicit to preserve the intended cleanup behavior'
   },
   {
@@ -205,8 +205,8 @@ export const refused: (RemovalCase & { cause: string; next: string })[] = [
       ImageId: 'ami-example',
       InstanceType: 't3.micro'
     },
-    cause: 'both paths replaced the instance and its root volume when the block device mapping was removed',
-    next: 'keep BlockDeviceMappings explicit to preserve the root volume settings'
+    cause: 'removing BlockDeviceMappings requires replacing the instance and its root volume',
+    next: 'keep BlockDeviceMappings explicit or preview replacement with cdkd diff --replace-resource R for a top-level instance'
   },
   {
     type: 'AWS::EC2::VPCEndpointService',
