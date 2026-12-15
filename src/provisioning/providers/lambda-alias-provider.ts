@@ -20,7 +20,9 @@ import {
 import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
 import { requireConfigObject, requireConfigString } from '../config-shape.js';
@@ -28,6 +30,7 @@ import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
+import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import {
   buildCodeDeployAliasClients,
@@ -40,6 +43,8 @@ import {
   provisionedConcurrency,
   putProvisionedConcurrency,
   readProvisionedConcurrency,
+  recordedWithSkipped,
+  assertArnInClientRegion,
   splitQualifiedArn,
 } from './lambda-emulator-qualified.js';
 
@@ -177,6 +182,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     description: string | undefined;
     routing: { usable: boolean; value: AliasRoutingConfiguration | undefined };
     concurrency: { usable: boolean; value: number | undefined };
+    /** The state-borne keys left out as unusable. */
+    skipped: string[];
   } {
     const functionName = requireConfigString(p['FunctionName'], '', 'FunctionName');
     const name = requireConfigString(p['Name'], '', 'Name');
@@ -186,13 +193,15 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     if (!functionName.trim() || !name.trim() || !functionVersion.trim()) {
       throw new Error(`${TYPE} needs FunctionName, FunctionVersion and Name.`);
     }
+    const skipped: string[] = [];
     const optional = <T>(key: string, parse: (value: unknown) => T) => {
       try {
         return { usable: true, value: parse(p[key]) };
       } catch (error) {
         if (!stateBorne) throw error;
+        skipped.push(key);
         this.logger.warn(
-          safeMsg`${logicalId}: the recorded ${key} is unusable (${error instanceof Error ? error.message : String(error)}), so it is left out.`
+          safeMsg`${logicalId}: the recorded ${key} is unusable (${describeAwsFailure(error).detail}), so it is left out.`
         );
         return { usable: false, value: undefined };
       }
@@ -207,11 +216,12 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
       description: description.value,
       routing: optional('RoutingConfig', routingConfig),
       concurrency: optional('ProvisionedConcurrencyConfig', provisionedConcurrency),
+      skipped,
     };
   }
 
-  refuseCreate(logicalId: string, _type: string, p: Bag): void {
-    this.read(logicalId, p);
+  refuseCreate(logicalId: string, _type: string, p: Bag, context?: CreateContext): void {
+    this.read(logicalId, p, context?.replayingState === true);
   }
 
   /**
@@ -247,7 +257,12 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
           req.concurrency.value
         );
       }
-      return { physicalId: out.AliasArn, attributes: { AliasArn: out.AliasArn } };
+      const effectiveProperties = recordedWithSkipped(p, req.skipped);
+      return {
+        physicalId: out.AliasArn,
+        attributes: { AliasArn: out.AliasArn },
+        ...(effectiveProperties !== undefined && { effectiveProperties }),
+      };
     } catch (error) {
       const wrapped = this.wrapCallError('create', context, error, logicalId, created ?? req.name);
       if (created !== undefined) {
@@ -257,8 +272,12 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
           );
         } catch (cleanup) {
           this.logger.warn(
-            safeMsg`${logicalId}: the alias was created but its provisioned concurrency failed, and deleting the alias failed too (${cleanup instanceof Error ? cleanup.message : String(cleanup)}). Delete alias ${req.name} of ${req.functionName} by hand.`
+            maskerOrIdentity(context?.maskSecrets)(
+              safeMsg`${logicalId}: the alias was created but setting it up did not finish, and deleting it failed too (${describeAwsFailure(cleanup).summary}). The failed deploy records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}, or delete it by hand.`
+            )
           );
+          // The alias exists and nothing records it: name it for --revert-failed (#4583).
+          markCreatedBeforeFailure(wrapped, logicalId, TYPE, created);
         }
       }
       throw wrapped;
@@ -283,6 +302,7 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     );
     const split = splitQualifiedArn(physicalId);
     if (!split) throw new Error(safeMsg`${logicalId}: ${physicalId} is not a Lambda alias ARN.`);
+    await assertArnInClientRegion(this.client(), physicalId, `Lambda alias ${logicalId}`);
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     const req = this.read(logicalId, p, stateBorne);
     const mask = maskerOrIdentity(context?.maskSecrets);
@@ -330,7 +350,14 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
           await deleteProvisionedConcurrency(this.client(), split.functionArn, split.qualifier);
         }
       }
-      return { physicalId, wasReplaced: false, attributes: { AliasArn: physicalId } };
+      // A skipped block was not sent: the alias keeps the previous record's.
+      const effectiveProperties = recordedWithSkipped(p, req.skipped, previous);
+      return {
+        physicalId,
+        wasReplaced: false,
+        attributes: { AliasArn: physicalId },
+        ...(effectiveProperties !== undefined && { effectiveProperties }),
+      };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);
     }
@@ -368,6 +395,11 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
       );
     }
     try {
+      await assertArnInClientRegion(this.client(), physicalId, `Lambda alias ${logicalId}`);
+    } catch (error) {
+      throw markNotGone(error);
+    }
+    try {
       await this.client().send(
         new DeleteAliasCommand({ FunctionName: split.functionArn, Name: split.qualifier })
       );
@@ -386,6 +418,16 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
       'RoutingConfig',
       'ProvisionedConcurrencyConfig',
     ];
+  }
+
+  /**
+   * An alias with no routing or provisioned concurrency reads back without
+   * the key, and `update()` clears either on removal, as CloudFormation does:
+   * an out-of-band addition is drift that `drift --revert` removes, while the
+   * template declares neither.
+   */
+  getDriftAbsentMeansDefaultKeys(_type: string, properties: Bag): readonly string[] {
+    return ['RoutingConfig', 'ProvisionedConcurrencyConfig'].filter((k) => properties[k] == null);
   }
 
   getDriftUnorderedPaths(): string[] {

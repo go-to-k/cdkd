@@ -596,10 +596,14 @@ With `--aws-emulator`, cdkd creates an `AWS::Lambda::Version` and an
 `AWS::Lambda::Alias` itself, as CloudFormation does on AWS: a version with
 `PublishVersion`, then its runtime policy, provisioned concurrency and
 scaling configuration; an alias with `CreateAlias`, then its provisioned
-concurrency. Both wait until provisioned concurrency is `READY`. An alias
+concurrency. Both wait until provisioned concurrency is `READY`. Only a
+version's scaling configuration changes in place, and removing it resets the
+version to Lambda's default; any other change publishes a new version. An
+alias
 update moves `FunctionVersion` and changes its description and routing with
 `UpdateAlias`; removing `RoutingConfig` or the provisioned concurrency clears
-it, and removing `Description` keeps the old one, as in CloudFormation.
+it, and removing `Description` keeps the old one, as in CloudFormation. A
+changed `Name` or `FunctionName` replaces the alias.
 `Ref` returns the version or alias ARN, and `Fn::GetAtt` returns `Version`,
 `FunctionArn` and `AliasArn`. With `--update-policy`, a
 `CodeDeployLambdaAliasUpdate` policy starts the CodeDeploy deployment it names

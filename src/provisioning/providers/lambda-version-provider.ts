@@ -22,6 +22,7 @@ import {
 import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
@@ -36,6 +37,8 @@ import {
   provisionedConcurrency,
   putProvisionedConcurrency,
   readProvisionedConcurrency,
+  recordedWithSkipped,
+  assertArnInClientRegion,
   splitQualifiedArn,
   waitForVersionSettled,
 } from './lambda-emulator-qualified.js';
@@ -152,16 +155,20 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     concurrency: number | undefined;
     runtime: ReturnType<typeof runtimePolicy>;
     scaling: ReturnType<typeof scalingConfig>;
+    /** The state-borne keys left out as unusable. */
+    skipped: string[];
   } {
     const functionName = requireConfigString(p['FunctionName'], '', 'FunctionName');
     if (!functionName.trim()) throw new Error(`${TYPE} needs FunctionName.`);
+    const skipped: string[] = [];
     const optional = <T>(key: string, parse: (value: unknown) => T): T | undefined => {
       try {
         return parse(p[key]);
       } catch (error) {
         if (!stateBorne) throw error;
+        skipped.push(key);
         this.logger.warn(
-          safeMsg`${logicalId}: the recorded ${key} is unusable (${error instanceof Error ? error.message : String(error)}), so it is left out.`
+          safeMsg`${logicalId}: the recorded ${key} is unusable (${describeAwsFailure(error).detail}), so it is left out.`
         );
         return undefined;
       }
@@ -173,11 +180,12 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
       concurrency: optional('ProvisionedConcurrencyConfig', provisionedConcurrency),
       runtime: optional('RuntimePolicy', runtimePolicy),
       scaling: optional('FunctionScalingConfig', scalingConfig),
+      skipped,
     };
   }
 
-  refuseCreate(logicalId: string, _type: string, p: Bag): void {
-    this.read(logicalId, p);
+  refuseCreate(logicalId: string, _type: string, p: Bag, context?: CreateContext): void {
+    this.read(logicalId, p, context?.replayingState === true);
   }
 
   /**
@@ -235,9 +243,11 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
         );
         await waitForVersionSettled(this.client(), out.FunctionArn);
       }
+      const effectiveProperties = recordedWithSkipped(p, req.skipped);
       return {
         physicalId: out.FunctionArn,
         attributes: { Version: out.Version, FunctionArn: out.FunctionArn },
+        ...(effectiveProperties !== undefined && { effectiveProperties }),
       };
     } catch (error) {
       throw this.wrapCallError('create', context, error, logicalId, physicalId);
@@ -245,8 +255,8 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
   }
 
   /**
-   * Only `FunctionScalingConfig` updates in place. A removed one is left as
-   * it is, with a warning: the API has no call that clears it.
+   * Only `FunctionScalingConfig` updates in place; a removed one is reset to
+   * Lambda's default with an empty config.
    */
   async update(
     logicalId: string,
@@ -268,24 +278,27 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     if (isDeepStrictEqual(desired, previous['FunctionScalingConfig'])) {
       return { physicalId, wasReplaced: false };
     }
-    if (desired == null) {
-      this.logger.warn(
-        safeMsg`${logicalId}: FunctionScalingConfig was removed from the template; the version keeps the scaling it has.`
-      );
-      return { physicalId, wasReplaced: false, sentNothing: true };
-    }
     const split = splitQualifiedArn(physicalId);
     if (!split) throw new Error(safeMsg`${logicalId}: ${physicalId} is not a Lambda version ARN.`);
+    await assertArnInClientRegion(this.client(), physicalId, `Lambda version ${logicalId}`);
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
+    // A removed block resets the version to Lambda's default with an empty
+    // config, as the function's own FunctionScalingConfig removal does
+    // (lambda-function/create.ts, go-to-k/cdkd#5637).
     let scaling: NonNullable<ReturnType<typeof scalingConfig>>;
     try {
-      scaling = scalingConfig(desired)!;
+      scaling = scalingConfig(desired) ?? {};
     } catch (error) {
       if (!stateBorne) throw error;
       this.logger.warn(
-        safeMsg`${logicalId}: the recorded FunctionScalingConfig is unusable (${error instanceof Error ? error.message : String(error)}), so the version keeps the scaling it has.`
+        safeMsg`${logicalId}: the recorded FunctionScalingConfig is unusable (${describeAwsFailure(error).detail}), so the version keeps the scaling it has.`
       );
-      return { physicalId, wasReplaced: false, sentNothing: true };
+      return {
+        physicalId,
+        wasReplaced: false,
+        sentNothing: true,
+        effectiveProperties: recordedWithSkipped(p, ['FunctionScalingConfig'], previous)!,
+      };
     }
     try {
       await this.client().send(
@@ -326,7 +339,7 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
     } catch (error) {
       throw markNotGone(error);
     }
-    if (!splitQualifiedArn(physicalId)) {
+    if (!/^\d+$/.test(splitQualifiedArn(physicalId)?.qualifier ?? '')) {
       throw markNotGone(
         new ProvisioningError(
           safeMsg`Failed to delete ${logicalId}: its physical id is not a Lambda version ARN, so cdkd cannot address the version.`,
@@ -335,6 +348,11 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
           physicalId
         )
       );
+    }
+    try {
+      await assertArnInClientRegion(this.client(), physicalId, `Lambda version ${logicalId}`);
+    } catch (error) {
+      throw markNotGone(error);
     }
     try {
       await this.client().send(new DeleteFunctionCommand({ FunctionName: physicalId }));
@@ -417,12 +435,12 @@ export class EmulatorLambdaVersionProvider implements ResourceProvider {
   /** Adopts a version named by its ARN (`--resource`); a bare function name is refused. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, null);
-    if (!id || !splitQualifiedArn(id)) return null;
+    if (!id || !/^\d+$/.test(splitQualifiedArn(id)?.qualifier ?? '')) return null;
     try {
       const out = await this.client().send(
         new GetFunctionConfigurationCommand({ FunctionName: id })
       );
-      if (!out.FunctionArn || !out.Version || out.Version === '$LATEST') return null;
+      if (out.FunctionArn !== id || out.Version !== splitQualifiedArn(id)?.qualifier) return null;
       return {
         physicalId: out.FunctionArn,
         attributes: { Version: out.Version, FunctionArn: out.FunctionArn },

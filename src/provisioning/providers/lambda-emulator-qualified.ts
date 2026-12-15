@@ -5,6 +5,10 @@ import {
   PutProvisionedConcurrencyConfigCommand,
   type LambdaClient,
 } from '@aws-sdk/client-lambda';
+import { describeAwsStatusReason } from '../../utils/aws-failure-text.js';
+import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
+import { getLogger } from '../../utils/logger.js';
 import { configIntegerRefusal, coerceCfnInteger } from '../config-shape.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { errorNamed } from '../resource-absence.js';
@@ -22,6 +26,46 @@ export function splitQualifiedArn(
 ): { functionArn: string; qualifier: string } | undefined {
   const match = /^(arn:[^:]+:lambda:[^:]+:[^:]*:function:[^:]+):([^:]+)$/.exec(arn);
   return match ? { functionArn: match[1]!, qualifier: match[2]! } : undefined;
+}
+
+/**
+ * Refuses (non-retryable) a qualified ARN naming another region than the
+ * client's: the call would miss it, and a not-found there reads as deleted.
+ */
+export async function assertArnInClientRegion(
+  client: LambdaClient,
+  arn: string,
+  what: string
+): Promise<void> {
+  const arnRegion = canonicalizeRegion(arn.split(':')[3] ?? '');
+  const clientRegion = canonicalizeRegion((await client.config.region())?.trim() ?? '');
+  if (arnRegion === '' || arnRegion !== clientRegion) {
+    throw markNonRetryable(
+      new Error(
+        `${what} is in region ${arnRegion || 'unknown'}, but this run's Lambda client is in ${clientRegion || 'an unknown region'}, so cdkd cannot address it. Re-run with --region set to the stack's region.`
+      )
+    );
+  }
+}
+
+/**
+ * The bag a create or update RECORDS when a state-borne block was unusable and
+ * skipped: each skipped key takes the value AWS still holds for it (`kept`,
+ * the previous record's on an update) or is left out (a create sent nothing).
+ * `undefined` when nothing was skipped (record the desired bag).
+ */
+export function recordedWithSkipped(
+  desired: Record<string, unknown>,
+  skipped: readonly string[],
+  kept: Record<string, unknown> = {}
+): Record<string, unknown> | undefined {
+  if (skipped.length === 0) return undefined;
+  const out = { ...desired };
+  for (const key of skipped) {
+    if (kept[key] !== undefined) out[key] = kept[key];
+    else delete out[key];
+  }
+  return out;
 }
 
 /**
@@ -43,6 +87,16 @@ export function provisionedConcurrency(value: unknown): number | undefined {
     throw new Error('ProvisionedConcurrencyConfig needs ProvisionedConcurrentExecutions.');
   }
   return n;
+}
+
+/**
+ * A failed status, AWS's reason at `debug` and its code plus the `--verbose`
+ * pointer in the message (go-to-k/cdkd#2319: a thrown message is persisted).
+ */
+function statusFailure(head: string, reason: string | undefined, code?: string): Error {
+  const text = describeAwsStatusReason({ code, message: reason }, 'no reason given');
+  if (text.redacted) getLogger().debug(`${head}: ${text.detail}`);
+  return new Error(`${head}. ${text.summary}`);
 }
 
 /** The poll interval while provisioned concurrency is allocated, or a version settles. */
@@ -80,9 +134,7 @@ export async function putProvisionedConcurrency(
       );
       if (out.Status === 'READY') return;
       if (out.Status === 'FAILED') {
-        throw new Error(
-          `provisioned concurrency on ${qualifier} FAILED: ${out.StatusReason ?? 'no reason given'}`
-        );
+        throw statusFailure(`provisioned concurrency on ${qualifier} FAILED`, out.StatusReason);
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       if (Date.now() >= deadline) {
@@ -115,8 +167,10 @@ export async function waitForVersionSettled(
         new GetFunctionConfigurationCommand({ FunctionName: versionArn })
       );
       if (cfg.State === 'Failed' || cfg.LastUpdateStatus === 'Failed') {
-        throw new Error(
-          `version ${versionArn} is Failed: ${cfg.StateReason ?? cfg.LastUpdateStatusReason ?? 'no reason given'}`
+        throw statusFailure(
+          `version ${versionArn} is Failed`,
+          cfg.State === 'Failed' ? cfg.StateReason : cfg.LastUpdateStatusReason,
+          cfg.State === 'Failed' ? cfg.StateReasonCode : cfg.LastUpdateStatusReasonCode
         );
       }
       if (cfg.State !== 'Pending' && cfg.LastUpdateStatus !== 'InProgress') return;

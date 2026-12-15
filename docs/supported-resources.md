@@ -81,12 +81,12 @@ part of the type name.
 | KinesisFirehose | `AWS::KinesisFirehose::DeliveryStream` |
 | KMS | `AWS::KMS::Alias`, `AWS::KMS::Key` |
 | Lambda | `AWS::Lambda::EventInvokeConfig`, `AWS::Lambda::EventSourceMapping`, `AWS::Lambda::Function`, `AWS::Lambda::LayerVersion`, `AWS::Lambda::MicrovmImage`, `AWS::Lambda::NetworkConnector`, `AWS::Lambda::Permission`, `AWS::Lambda::Url`, `AWS::Lambda::WebFunctionEndpoint`, `AWS::Lambda::WebFunctionRevision` |
+| Lambda on [AWS Emulator](aws-emulator.md#a-lambda-version-or-alias-is-missing) only | `AWS::Lambda::Alias`, `AWS::Lambda::Version`. On real AWS they use Cloud Control. |
 | Lightsail | `AWS::Lightsail::Alarm` |
 | Logs | `AWS::Logs::Delivery`, `AWS::Logs::DeliveryDestination`, `AWS::Logs::DeliverySource`, `AWS::Logs::LogGroup` |
 | Neptune | `AWS::Neptune::DBCluster`, `AWS::Neptune::DBInstance`, `AWS::Neptune::DBSubnetGroup` |
 | Pipes | `AWS::Pipes::Pipe` |
 | RDS | `AWS::RDS::DBCluster`, `AWS::RDS::DBInstance`, `AWS::RDS::DBProxy`, `AWS::RDS::DBProxyEndpoint`, `AWS::RDS::DBProxyTargetGroup`, `AWS::RDS::DBSubnetGroup` |
-| Lambda on [AWS Emulator](aws-emulator.md#a-lambda-version-or-alias-is-missing) only | `AWS::Lambda::Alias`, `AWS::Lambda::Version`. On real AWS they use Cloud Control. |
 | RDS on [AWS Emulator](aws-emulator.md#rds-cannot-find-a-parameter-group) only | `AWS::RDS::DBClusterParameterGroup`, `AWS::RDS::DBParameterGroup`. On real AWS both use Cloud Control. |
 | Route53 | `AWS::Route53::HostedZone`, `AWS::Route53::RecordSet`, `AWS::Route53::RecordSetGroup` |
 | S3 | `AWS::S3::Bucket`, `AWS::S3::BucketPolicy` |

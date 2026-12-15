@@ -125,11 +125,13 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
       vi.useRealTimers();
     }
     expect(commands().filter((c) => c === 'GetFunctionConfigurationCommand')).toHaveLength(2);
-    responses['GetFunctionConfigurationCommand'] = { State: 'Failed', StateReason: 'image gone' };
+    responses['GetFunctionConfigurationCommand'] = { State: 'Failed', StateReason: 'image gone', StateReasonCode: 'ImageDeleted' };
     send.mockImplementation(async (cmd: { constructor: { name: string } }) => responses[cmd.constructor.name] ?? {});
     expect((await failure(versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }))).message).toMatch(
-      /Failed to create V: .*is Failed: image gone/
+      /Failed to create V: .*is Failed\. ImageDeleted/
     );
+    // AWS's reason text never reaches a thrown (persisted) message (#2319).
+    expect((await failure(versionProvider().create('V', VERSION_TYPE, { FunctionName: 'f1' }))).message).not.toContain('image gone');
   });
 
   it('applies RuntimePolicy, provisioned concurrency (waiting for READY) and scaling to the new version', async () => {
@@ -170,7 +172,8 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
         ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 },
       })
     );
-    expect(error.message).toMatch(/Failed to create V: .*FAILED: no capacity/);
+    expect(error.message).toMatch(/Failed to create V: .*provisioned concurrency on 3 FAILED/);
+    expect(error.message).not.toContain('no capacity');
     expect(commands()).not.toContain('DeleteFunctionCommand');
   });
 
@@ -201,8 +204,7 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
     });
   });
 
-  it('warns and sends nothing when FunctionScalingConfig is removed, and sends nothing for an unchanged bag', async () => {
-    const logged = warnings();
+  it('resets a removed FunctionScalingConfig with an empty config, and sends nothing for an unchanged bag', async () => {
     const removed = await versionProvider().update(
       'V',
       VERSION_ARN,
@@ -210,8 +212,9 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
       { FunctionName: 'f1' },
       { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 2 } }
     );
-    expect(removed).toEqual({ physicalId: VERSION_ARN, wasReplaced: false, sentNothing: true });
-    expect(logged()).toMatch(/V: FunctionScalingConfig was removed/);
+    expect(removed).toEqual({ physicalId: VERSION_ARN, wasReplaced: false });
+    expect(input('PutFunctionScalingConfigCommand')).toEqual({ FunctionName: FN, Qualifier: '3', FunctionScalingConfig: {} });
+    send.mockClear();
     await versionProvider().update('V', VERSION_ARN, VERSION_TYPE, { FunctionName: 'f1' }, { FunctionName: 'f1' });
     expect(commands()).toEqual([]);
   });
@@ -231,9 +234,11 @@ describe('AWS Emulator Lambda Version (#8357)', () => {
   });
 
   it('refuses to delete an id that is not a version ARN, marked not gone, sending nothing', async () => {
-    const error = await failure(versionProvider().delete('V', 'f1', VERSION_TYPE));
-    expect(error.message).toMatch(/not a Lambda version ARN/);
-    expect(isMarkedNotGone(error)).toBe(true);
+    for (const id of ['f1', `${FN}:$LATEST`, ALIAS_ARN]) {
+      const error = await failure(versionProvider().delete('V', id, VERSION_TYPE));
+      expect(error.message).toMatch(/not a Lambda version ARN/);
+      expect(isMarkedNotGone(error)).toBe(true);
+    }
     expect(commands()).toEqual([]);
   });
 
@@ -298,7 +303,7 @@ describe('AWS Emulator Lambda Alias (#8357)', () => {
     const error = await failure(
       aliasProvider().create('A', ALIAS_TYPE, { ...ALIAS, ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 } })
     );
-    expect(error.message).toMatch(/Failed to create A: .*no capacity/);
+    expect(error.message).toMatch(/Failed to create A: .*provisioned concurrency on live FAILED/);
     expect(input('DeleteAliasCommand')).toEqual({ FunctionName: 'f1', Name: 'live' });
   });
 
@@ -428,5 +433,221 @@ describe('cdkd export identifies both types when the emulator registry has no pr
       fields: [field],
       importSupport: 'unknown',
     });
+  });
+});
+
+describe('fix round 1 (#8357): unchanged, state-borne and settle arms', () => {
+  const ALIAS = { FunctionName: 'f1', Name: 'live', FunctionVersion: '3' };
+
+  it('replaces an alias whose Name or FunctionName changes, whatever the registry says (the emulator schema has no createOnlyProperties)', async () => {
+    const { ReplacementRulesRegistry } = await import('../../../src/analyzer/replacement-rules.js');
+    const rules = new ReplacementRulesRegistry();
+    expect(rules.requiresReplacement(ALIAS_TYPE, 'Name', 'live', 'prod')).toBe(true);
+    expect(rules.requiresReplacement(ALIAS_TYPE, 'FunctionName', 'f1', 'f2')).toBe(true);
+    for (const key of ['FunctionVersion', 'Description', 'RoutingConfig', 'ProvisionedConcurrencyConfig']) {
+      expect(rules.isClassified(ALIAS_TYPE, key)).toBe(false);
+    }
+  });
+
+  it('does not Put provisioned concurrency again when it is unchanged', async () => {
+    const pc = { ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 2 } };
+    await aliasProvider().update('A', ALIAS_ARN, ALIAS_TYPE, { ...ALIAS, ...pc }, { ...ALIAS, ...pc });
+    expect(commands()).toEqual(['UpdateAliasCommand']);
+  });
+
+  it('keeps live routing and provisioned concurrency when a state-borne bag holds unusable ones, and warns', async () => {
+    const logged = warnings();
+    for (const flag of ['replayingState', 'desiredFromAwsReadback'] as const) {
+      send.mockClear();
+      await aliasProvider().update(
+        'A',
+        ALIAS_ARN,
+        ALIAS_TYPE,
+        { ...ALIAS, RoutingConfig: 'junk', ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 'x' } },
+        {
+          ...ALIAS,
+          RoutingConfig: { AdditionalVersionWeights: [{ FunctionVersion: '2', FunctionWeight: 0.5 }] },
+          ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 },
+        },
+        { [flag]: true }
+      );
+      expect(input('UpdateAliasCommand')).toEqual({ FunctionName: FN, Name: 'live', FunctionVersion: '3' });
+      expect(commands()).toEqual(['UpdateAliasCommand']);
+    }
+    // The record keeps what the alias still holds for the skipped blocks.
+    const result = await aliasProvider().update(
+      'A',
+      ALIAS_ARN,
+      ALIAS_TYPE,
+      { ...ALIAS, RoutingConfig: 'junk' },
+      { ...ALIAS, RoutingConfig: { AdditionalVersionWeights: [] } },
+      { replayingState: true }
+    );
+    expect(result.effectiveProperties).toEqual({ ...ALIAS, RoutingConfig: { AdditionalVersionWeights: [] } });
+    expect(logged()).toMatch(/A: the recorded RoutingConfig is unusable/);
+    expect(logged()).toMatch(/A: the recorded ProvisionedConcurrencyConfig is unusable/);
+    // The template path refuses the same bag before any call.
+    send.mockClear();
+    await failure(aliasProvider().update('A', ALIAS_ARN, ALIAS_TYPE, { ...ALIAS, RoutingConfig: 'junk' }, ALIAS));
+    expect(commands()).toEqual([]);
+  });
+
+  it('treats an already-removed provisioned concurrency as removed', async () => {
+    responses['DeleteProvisionedConcurrencyConfigCommand'] = awsError('ProvisionedConcurrencyConfigNotFoundException', 'none');
+    await aliasProvider().update('A', ALIAS_ARN, ALIAS_TYPE, ALIAS, {
+      ...ALIAS,
+      ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 },
+    });
+    expect(commands()).toContain('DeleteProvisionedConcurrencyConfigCommand');
+  });
+
+  it('warns and sends nothing for an unusable state-borne FunctionScalingConfig, refusing it on the template path', async () => {
+    const logged = warnings();
+    const bag = { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 'many' } };
+    const prev = { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 2 } };
+    expect(await versionProvider().update('V', VERSION_ARN, VERSION_TYPE, bag, prev, { replayingState: true })).toEqual({
+      physicalId: VERSION_ARN,
+      wasReplaced: false,
+      sentNothing: true,
+      // The version keeps the previous scaling, so the record does too.
+      effectiveProperties: prev,
+    });
+    expect(logged()).toMatch(/V: the recorded FunctionScalingConfig is unusable/);
+    await failure(versionProvider().update('V', VERSION_ARN, VERSION_TYPE, bag, prev));
+    expect(commands()).toEqual([]);
+  });
+
+  it('reads back an alias without routing (or with an empty map) with no RoutingConfig key', async () => {
+    responses['GetProvisionedConcurrencyConfigCommand'] = awsError('ProvisionedConcurrencyConfigNotFoundException', 'none');
+    for (const RoutingConfig of [undefined, { AdditionalVersionWeights: {} }]) {
+      responses['GetAliasCommand'] = { AliasArn: ALIAS_ARN, Name: 'live', FunctionVersion: '3', Description: '', RoutingConfig };
+      expect(await aliasProvider().readCurrentState(ALIAS_ARN, 'A', ALIAS_TYPE, ALIAS)).toEqual(ALIAS);
+    }
+  });
+
+  it('reads CodeSha256 back when declared', async () => {
+    responses['GetProvisionedConcurrencyConfigCommand'] = awsError('ProvisionedConcurrencyConfigNotFoundException', 'none');
+    expect(
+      await versionProvider().readCurrentState(VERSION_ARN, 'V', VERSION_TYPE, { FunctionName: 'f1', CodeSha256: 'x' })
+    ).toEqual({ FunctionName: 'f1', CodeSha256: 'sha' });
+  });
+
+  it.each([
+    ['LastUpdateStatus InProgress', { State: 'Active', LastUpdateStatus: 'InProgress' }],
+    ['State Pending', { State: 'Pending' }],
+  ])('waits after a scaling update while %s', async (_label, unsettled) => {
+    const reads = [unsettled, { State: 'Active', LastUpdateStatus: 'Successful' }];
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'GetFunctionConfigurationCommand' ? (reads.shift() ?? {}) : {}
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const run = versionProvider().update(
+        'V',
+        VERSION_ARN,
+        VERSION_TYPE,
+        { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 4 } },
+        { FunctionName: 'f1' }
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(commands().filter((c) => c === 'GetFunctionConfigurationCommand')).toHaveLength(2);
+  });
+
+  it('fails a scaling update whose LastUpdateStatus is Failed', async () => {
+    responses['GetFunctionConfigurationCommand'] = { State: 'Active', LastUpdateStatus: 'Failed', LastUpdateStatusReasonCode: 'InternalError' };
+    const error = await failure(
+      versionProvider().update(
+        'V',
+        VERSION_ARN,
+        VERSION_TYPE,
+        { FunctionName: 'f1', FunctionScalingConfig: { MaxExecutionEnvironments: 4 } },
+        { FunctionName: 'f1' }
+      )
+    );
+    expect(error.message).toMatch(/Failed to update V: .*is Failed\..*InternalError/);
+  });
+
+  it('answers undefined, not false, for an absence read that finds a different ARN', async () => {
+    responses['GetFunctionConfigurationCommand'] = { FunctionArn: `${FN}:9` };
+    expect(await versionProvider().readResourceAbsence(VERSION_ARN, VERSION_TYPE, { expectedRegion: 'us-east-1' })).toBeUndefined();
+    responses['GetAliasCommand'] = { AliasArn: `${FN}:other` };
+    expect(await aliasProvider().readResourceAbsence(ALIAS_ARN, ALIAS_TYPE, { expectedRegion: 'us-east-1' })).toBeUndefined();
+  });
+
+  it('imports only a numbered version ARN', async () => {
+    const base = { logicalId: 'V', resourceType: VERSION_TYPE, stackName: 's', region: 'us-east-1', properties: {} };
+    expect(await versionProvider().import({ ...base, knownPhysicalId: ALIAS_ARN })).toBeNull();
+    expect(commands()).toEqual([]);
+  });
+
+  it('names a created alias for --revert-failed when its cleanup fails too', async () => {
+    const { createdBeforeFailure } = await import('../../../src/provisioning/auxiliary-failure.js');
+    warnings();
+    responses['GetProvisionedConcurrencyConfigCommand'] = { Status: 'FAILED' };
+    responses['DeleteAliasCommand'] = awsError('ServiceException', 'boom');
+    const error = await failure(
+      aliasProvider().create('A', ALIAS_TYPE, { ...ALIAS, ProvisionedConcurrencyConfig: { ProvisionedConcurrentExecutions: 1 } })
+    );
+    expect(createdBeforeFailure(error, 'A', ALIAS_TYPE)).toBe(ALIAS_ARN);
+  });
+});
+
+describe('fix round 1 (#8357): replay create, regions and drift defaults', () => {
+  const ALIAS = { FunctionName: 'f1', Name: 'live', FunctionVersion: '3' };
+
+  it('records a replayed create without the block it skipped, and refuseCreate downgrades on a replay too', async () => {
+    warnings();
+    const bag = { ...ALIAS, RoutingConfig: 'junk' };
+    expect(() => aliasProvider().refuseCreate('A', ALIAS_TYPE, bag)).toThrow(/RoutingConfig/);
+    expect(() => aliasProvider().refuseCreate('A', ALIAS_TYPE, bag, { replayingState: true })).not.toThrow();
+    const alias = await aliasProvider().create('A', ALIAS_TYPE, bag, { replayingState: true });
+    expect(alias.effectiveProperties).toEqual(ALIAS);
+    const vbag = { FunctionName: 'f1', RuntimePolicy: 'junk' };
+    expect(() => versionProvider().refuseCreate('V', VERSION_TYPE, vbag)).toThrow(/RuntimePolicy/);
+    expect(() => versionProvider().refuseCreate('V', VERSION_TYPE, vbag, { replayingState: true })).not.toThrow();
+    const version = await versionProvider().create('V', VERSION_TYPE, vbag, { replayingState: true });
+    expect(version.effectiveProperties).toEqual({ FunctionName: 'f1' });
+    // A clean create records the desired bag as it is.
+    expect((await aliasProvider().create('A', ALIAS_TYPE, ALIAS)).effectiveProperties).toBeUndefined();
+  });
+
+  it.each([
+    ['version', () => versionProvider(), VERSION_TYPE, 'arn:aws:lambda:eu-west-1:000000000000:function:f1:3'],
+    ['alias', () => aliasProvider(), ALIAS_TYPE, 'arn:aws:lambda:eu-west-1:000000000000:function:f1:live'],
+  ] as const)('refuses to delete a %s whose ARN names another region than the client, marked not gone', async (_l, provider, type, arn) => {
+    const error = await failure(provider().delete('X', arn, type));
+    expect(error.message).toMatch(/is in region eu-west-1, but this run's Lambda client is in us-east-1/);
+    expect(isMarkedNotGone(error)).toBe(true);
+    expect(commands()).toEqual([]);
+  });
+
+  it('refuses to update an alias whose ARN names another region than the client', async () => {
+    await failure(
+      aliasProvider().update('A', 'arn:aws:lambda:eu-west-1:000000000000:function:f1:live', ALIAS_TYPE, ALIAS, ALIAS)
+    );
+    expect(commands()).toEqual([]);
+  });
+
+  it('names routing and provisioned concurrency as absent-means-default only while the template declares neither', () => {
+    expect(aliasProvider().getDriftAbsentMeansDefaultKeys(ALIAS_TYPE, ALIAS)).toEqual([
+      'RoutingConfig',
+      'ProvisionedConcurrencyConfig',
+    ]);
+    expect(
+      aliasProvider().getDriftAbsentMeansDefaultKeys(ALIAS_TYPE, {
+        ...ALIAS,
+        RoutingConfig: { AdditionalVersionWeights: [] },
+      })
+    ).toEqual(['ProvisionedConcurrencyConfig']);
+  });
+
+  it('imports a version only when the read returns that same version', async () => {
+    const base = { logicalId: 'V', resourceType: VERSION_TYPE, stackName: 's', region: 'us-east-1', properties: {} };
+    responses['GetFunctionConfigurationCommand'] = { FunctionArn: `${FN}:4`, Version: '4' };
+    expect(await versionProvider().import({ ...base, knownPhysicalId: VERSION_ARN })).toBeNull();
   });
 });
