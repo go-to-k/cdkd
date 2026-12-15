@@ -13,7 +13,9 @@ function scopedId(
   const api = declared ?? observed;
   if (typeof api !== 'string' || !/^[a-z0-9]+$/.test(api) || !/^[a-z0-9]+$/.test(child))
     return undefined;
-  return `${api}|${child}`;
+  // Cloud Control primaryIdentifier order differs between REST Deployment
+  // (DeploymentId first) and WebSocket Integration (ApiId first).
+  return parent === 'RestApiId' ? `${child}|${api}` : `${api}|${child}`;
 }
 
 const integration = 'AWS::ApiGatewayV2::Integration';

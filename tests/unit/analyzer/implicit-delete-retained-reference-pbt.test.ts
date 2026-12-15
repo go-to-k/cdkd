@@ -1,10 +1,11 @@
 /**
  * NoDeleteInUse (CdkdRetainedReference.tla:107) -> each policy waits for every
  * live app naming it, including after the template removed the reference.
- * ExactApiEdges (:134) checks the retained API and child id together.
+ * ExactApiEdges (:135) checks the retained API and child id together.
  * The model's Drop and DeletePolicy have no equivalent in the MBT harnesses.
  */
 import fc from 'fast-check';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
   computeImplicitDeleteEdges,
@@ -25,6 +26,13 @@ import { supersededDependentsFirst } from '../../../src/deployment/superseded-re
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const logger = { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
+// Build the oracle from the schema. REST Deployment and V2 Integration
+// place the parent at opposite ends of the Cloud Control identifier.
+function schemaId(type: string, parent: string, api: string, child: string) {
+  const schema = new URL(`../../fixtures/cfn-schemas/${type.replaceAll('::', '-')}.json`, import.meta.url);
+  const { primaryIdentifier } = JSON.parse(readFileSync(schema, 'utf8')) as { primaryIdentifier: string[] };
+  return primaryIdentifier.map(field => field === parent ? api : child).join('|');
+}
 const apiPairs = [
   ['AWS::ApiGatewayV2::Route', 'ApiId', 'Target', 'integrations/', 'AWS::ApiGatewayV2::Integration'],
   ['AWS::ApiGateway::Stage', 'RestApiId', 'DeploymentId', '', 'AWS::ApiGateway::Deployment'],
@@ -126,7 +134,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     const kms = '00000000-0000-0000-0000-000000000001';
     const cases = new Map<string, [string, string, string] | undefined>([
       ['AWS::ApiGatewayV2::Route.Target', ['AWS::ApiGatewayV2::Integration', 'integrations/abc1234', 'abcdefghij|abc1234']],
-      ['AWS::ApiGateway::Stage.DeploymentId', ['AWS::ApiGateway::Deployment', 'abc1234', 'abcdefghij|abc1234']],
+      ['AWS::ApiGateway::Stage.DeploymentId', ['AWS::ApiGateway::Deployment', 'abc1234', 'abc1234|abcdefghij']],
       // User and account metadata and a build image, not physical ids of stack resources.
       ['AWS::ApiGateway::ApiKey.CustomerId', undefined],
       ['AWS::IoTSiteWise::Asset.AssetExternalId', undefined],
@@ -209,7 +217,7 @@ describe('delete a retained reference before its target (#8260)', () => {
           observedProperties: { [parent]: api, [key]: prefix + id },
         };
         const child = (owner: string, localId: string) => ({
-          resourceType: childType, physicalId: composite ? owner + '|' + localId : localId,
+          resourceType: childType, physicalId: composite ? schemaId(childType, parent, owner, localId) : localId,
           properties: composite || observedOnly ? {} : { [parent]: owner },
           observedProperties: observedOnly && !composite ? { [parent]: owner } : {},
         });

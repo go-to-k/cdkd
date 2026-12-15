@@ -87,24 +87,6 @@ deploy() {
     --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes "$@"
 }
 
-echo "==> Deploy with both references and recreate their owners via Cloud Control"
-unset CDKD_TEST_REMOVAL
-deploy
-deploy --recreate-via-cc-api Route --recreate-via-cc-api Stage --force-stateful-recreation
-BEFORE="$(state)"
-WS="$(jq -er '.WebSocketApi.physicalId' <<<"${BEFORE}")"
-REST="$(jq -er '.RestApi.physicalId' <<<"${BEFORE}")"
-ROUTE="$(jq -er '.Route.physicalId | split("|")[1]' <<<"${BEFORE}")"
-TARGET="integrations/$(jq -er '.Integration.physicalId' <<<"${BEFORE}")"
-DEPLOYMENT="$(jq -er '.Deployment.physicalId' <<<"${BEFORE}")"
-jq -e --arg name "${NAME}" --arg target "${TARGET}" --arg deployment "${DEPLOYMENT}" '
-  .Route.provisionedBy == "cc-api" and .Stage.provisionedBy == "cc-api" and
-  .Route.properties.Target == $target and .Stage.properties.DeploymentId == $deployment and
-  (.Route.dependencies | index("Integration") != null) and
-  (.Stage.dependencies | index("Deployment") != null) and
-  .Stage.physicalId == (.RestApi.physicalId + "|" + $name)
-' <<<"${BEFORE}" >/dev/null || fail "expected both Cloud Control resources with direct dependencies: ${BEFORE}"
-
 assert_live_references() {
   local route stage deployment created
   route="$(aws apigatewayv2 get-route --region "${REGION}" --api-id "${WS}" --route-id "${ROUTE}" --query Target --output text)" || return 1
@@ -117,36 +99,79 @@ assert_live_references() {
   [ "${STAGE_CREATED:-${created}}" = "${created}" ] || fail "stage recreated: ${STAGE_CREATED} -> ${created}"
   STAGE_CREATED="${created}"
 }
-unset STAGE_CREATED
-assert_live_references
 
-echo "==> Drop only Route.Target and Stage.DeploymentId, keeping both owners on Cloud Control"
-CDKD_TEST_REMOVAL=true deploy --pin-cc-api Route --pin-cc-api Stage
-AFTER="$(state)"
-jq -e --argjson before "${BEFORE}" '
-  (map_values(.physicalId) == ($before | map_values(.physicalId))) and
-  .Route.provisionedBy == "cc-api" and .Stage.provisionedBy == "cc-api" and
-  (.Route.properties | has("Target") | not) and (.Stage.properties | has("DeploymentId") | not) and
-  ((.Route.dependencies // []) | index("Integration") == null) and
-  ((.Stage.dependencies // []) | index("Deployment") == null) and
-  .Route.observedProperties.Target == $before.Route.properties.Target and
-  .Stage.observedProperties.DeploymentId == $before.Stage.properties.DeploymentId
-' <<<"${AFTER}" >/dev/null || fail "expected unchanged IDs and both references only in observed properties: ${AFTER}"
-assert_live_references
+with_targets() {
+  if [ "$mode" = cc ]; then
+    deploy --pin-cc-api Integration --pin-cc-api Deployment "$@"
+  else
+    deploy "$@"
+  fi
+}
 
-echo "==> Destroy must recover both dependencies even if concurrent deletes happen to succeed"
-if ! OUT="$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force --verbose 2>&1 | sed $'s/\033\\[[0-9;]*m//g')"; then
-  fail "destroy failed with retained API Gateway references: ${OUT}"
-fi
-for edge in \
-  'Route (AWS::ApiGatewayV2::Route) must be deleted before Integration (AWS::ApiGatewayV2::Integration)' \
-  'Stage (AWS::ApiGateway::Stage) must be deleted before Deployment (AWS::ApiGateway::Deployment)'; do
-  grep -Fq "Implicit delete dependency: ${edge}" <<<"${OUT}" || fail "missing delete order: ${edge}; destroy output: ${OUT}"
+for mode in cc sdk; do
+  echo "==> Verify retained references with $mode targets"
+  echo "==> Deploy with both references and recreate their owners via Cloud Control"
+  unset CDKD_TEST_REMOVAL CDKD_TEST_TARGETS_ONLY
+  if [ "$mode" = cc ]; then
+    CDKD_TEST_TARGETS_ONLY=true deploy
+    CDKD_TEST_TARGETS_ONLY=true deploy --recreate-via-cc-api Integration --recreate-via-cc-api Deployment --force-stateful-recreation
+  fi
+  with_targets
+  with_targets --recreate-via-cc-api Route --recreate-via-cc-api Stage --force-stateful-recreation
+  BEFORE="$(state)"
+  WS="$(jq -er '.WebSocketApi.physicalId' <<<"${BEFORE}")"
+  REST="$(jq -er '.RestApi.physicalId' <<<"${BEFORE}")"
+  ROUTE="$(jq -er '.Route.physicalId | split("|")[1]' <<<"${BEFORE}")"
+  INTEGRATION="$(jq -er '.Integration.physicalId' <<<"${BEFORE}")"
+  DEPLOYMENT="$(jq -er '.Deployment.physicalId' <<<"${BEFORE}")"
+  if [ "$mode" = cc ]; then
+    jq -e '.Integration.provisionedBy == "cc-api" and .Deployment.provisionedBy == "cc-api"' <<<"${BEFORE}" >/dev/null || fail "targets did not move to Cloud Control"
+    # Integration is api|id. Deployment is id|api.
+    [[ "$INTEGRATION" = "$WS|"* && "$DEPLOYMENT" = *"|$REST" ]] || fail "unexpected composite target ids"
+    INTEGRATION="${INTEGRATION#*|}"
+    DEPLOYMENT="${DEPLOYMENT%|*}"
+  fi
+  [[ "$INTEGRATION" =~ ^[a-z0-9]+$ && "$DEPLOYMENT" =~ ^[a-z0-9]+$ ]] || fail "expected bare child ids"
+  TARGET="integrations/$INTEGRATION"
+  jq -e --arg name "${NAME}" --arg target "${TARGET}" --arg deployment "${DEPLOYMENT}" '
+    .Route.provisionedBy == "cc-api" and .Stage.provisionedBy == "cc-api" and
+    .Route.properties.Target == $target and .Stage.properties.DeploymentId == $deployment and
+    (.Route.dependencies | index("Integration") != null) and
+    (.Stage.dependencies | index("Deployment") != null) and
+    .Stage.physicalId == (.RestApi.physicalId + "|" + $name)
+  ' <<<"${BEFORE}" >/dev/null || fail "expected both Cloud Control resources with direct dependencies: ${BEFORE}"
+
+  unset STAGE_CREATED
+  assert_live_references
+
+  echo "==> Drop only Route.Target and Stage.DeploymentId, keeping both owners on Cloud Control"
+  CDKD_TEST_REMOVAL=true with_targets --pin-cc-api Route --pin-cc-api Stage
+  AFTER="$(state)"
+  jq -e --argjson before "${BEFORE}" '
+    (map_values(.physicalId) == ($before | map_values(.physicalId))) and
+    .Route.provisionedBy == "cc-api" and .Stage.provisionedBy == "cc-api" and
+    (.Route.properties | has("Target") | not) and (.Stage.properties | has("DeploymentId") | not) and
+    ((.Route.dependencies // []) | index("Integration") == null) and
+    ((.Stage.dependencies // []) | index("Deployment") == null) and
+    .Route.observedProperties.Target == $before.Route.properties.Target and
+    .Stage.observedProperties.DeploymentId == $before.Stage.properties.DeploymentId
+  ' <<<"${AFTER}" >/dev/null || fail "expected unchanged IDs and both references only in observed properties: ${AFTER}"
+  assert_live_references
+
+  echo "==> Destroy must recover both dependencies even if concurrent deletes happen to succeed"
+  if ! OUT="$(node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force --verbose 2>&1 | sed $'s/\033\\[[0-9;]*m//g')"; then
+    fail "destroy failed with retained API Gateway references: ${OUT}"
+  fi
+  for edge in \
+    'Route (AWS::ApiGatewayV2::Route) must be deleted before Integration (AWS::ApiGatewayV2::Integration)' \
+    'Stage (AWS::ApiGateway::Stage) must be deleted before Deployment (AWS::ApiGateway::Deployment)'; do
+    grep -Fq "Implicit delete dependency: ${edge}" <<<"${OUT}" || fail "missing delete order: ${edge}; destroy output: ${OUT}"
+  done
+  assert_gone "WebSocket API ${WS} still exists" aws apigatewayv2 get-api --api-id "${WS}" --region "${REGION}"
+  assert_gone "REST API ${REST} still exists" aws apigateway get-rest-api --rest-api-id "${REST}" --region "${REGION}"
+  assert_gone "state ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
+  assert_gone "lock ${LOCK_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" --region "${REGION}"
 done
-assert_gone "WebSocket API ${WS} still exists" aws apigatewayv2 get-api --api-id "${WS}" --region "${REGION}"
-assert_gone "REST API ${REST} still exists" aws apigateway get-rest-api --rest-api-id "${REST}" --region "${REGION}"
-assert_gone "state ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
-assert_gone "lock ${LOCK_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" --region "${REGION}"
 trap - EXIT INT TERM
 echo "[verify] PASS — destroy ordered both retained API Gateway references and removed both APIs"

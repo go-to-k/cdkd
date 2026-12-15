@@ -20,6 +20,7 @@ export class ApiGatewayRetainedReferencesStack extends cdk.Stack {
 
     const name = `${id}-${process.env.CDKD_TEST_RUN_ID ?? 'standalone'}`;
     const remove = process.env.CDKD_TEST_REMOVAL === 'true';
+    const targetsOnly = process.env.CDKD_TEST_TARGETS_ONLY === 'true';
     const websocket = new ws.CfnApi(this, 'WebSocketApi', {
       name: `${name}-ws`,
       protocolType: 'WEBSOCKET',
@@ -30,12 +31,6 @@ export class ApiGatewayRetainedReferencesStack extends cdk.Stack {
       apiId: websocket.ref,
       integrationType: 'MOCK',
     });
-    new ws.CfnRoute(this, 'Route', {
-      apiId: websocket.ref,
-      routeKey: 'audit',
-      target: remove ? undefined : cdk.Fn.join('/', ['integrations', integration.ref]),
-    });
-
     // A REST deployment needs a method. Import it with the API so only
     // the Stage's DeploymentId contributes a dependency on the deployment.
     const api = new rest.CfnRestApi(this, 'RestApi', {
@@ -58,6 +53,13 @@ export class ApiGatewayRetainedReferencesStack extends cdk.Stack {
       },
     });
     const deployment = new rest.CfnDeployment(this, 'Deployment', { restApiId: api.ref });
+    // Move the targets to Cloud Control before attaching any users.
+    if (targetsOnly) return;
+    new ws.CfnRoute(this, 'Route', {
+      apiId: websocket.ref,
+      routeKey: 'audit',
+      target: remove ? undefined : cdk.Fn.join('/', ['integrations', integration.ref]),
+    });
     new rest.CfnStage(this, 'Stage', {
       restApiId: api.ref,
       stageName: name,

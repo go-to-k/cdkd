@@ -110,24 +110,25 @@ NoDeleteInUse ==
   /\ "Policy1" \in policies => base
 
 (* #8328: each run represents one target type. A Route retains Target
-   integrations/<id>, or a Stage retains DeploymentId. After parsing, the
-   holder names <<ApiId (or RestApiId), id>>. A physical target copy has
-   either a bare id and a recorded parent, or a Cloud Control api|id pair.
+   integrations/<id>, or a Stage retains DeploymentId. A physical copy has
+   either a bare id and recorded parent or a Cloud Control composite ID.
+   REST puts DeploymentId first. V2 puts ApiId first.
    The two copies share either the API or the child id, never both. *)
-ApiTargetKey(record) ==
-  IF "pair" \in DOMAIN record THEN record.pair ELSE <<record.api, record.id>>
+ApiKey(rest, api, id) == IF rest THEN <<id, api>> ELSE <<api, id>>
+ApiTargetKey(rest, record) ==
+  IF "pair" \in DOMAIN record THEN record.pair ELSE ApiKey(rest, record.api, record.id)
 
 ApiStart ==
   /\ Init(Apps)
-  /\ \E sameApi \in BOOLEAN, bare \in SUBSET Policies :
+  /\ \E rest, sameApi \in BOOLEAN, bare \in SUBSET Policies :
        LET api[p \in Policies] == IF sameApi THEN "api" ELSE p
            child[p \in Policies] == IF sameApi THEN p ELSE "id"
            target[p \in Policies] ==
              IF p \in bare THEN [api |-> api[p], id |-> child[p]]
-             ELSE [pair |-> <<api[p], child[p]>>]
+             ELSE [pair |-> IF rest THEN <<child[p], api[p]>> ELSE <<api[p], child[p]>>]
        IN observed =
-            [holders |-> [a \in Apps |-> <<api[live[a]], child[live[a]]>>],
-             targets |-> [p \in Policies |-> ApiTargetKey(target[p])]]
+            [holders |-> [a \in Apps |-> ApiKey(rest, api[live[a]], child[live[a]])],
+             targets |-> [p \in Policies |-> ApiTargetKey(rest, target[p])]]
 
 ApiSpec == ApiStart /\ [][Next]_vars
 
