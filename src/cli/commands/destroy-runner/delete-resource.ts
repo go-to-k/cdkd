@@ -53,6 +53,7 @@ import {
   withStackRecords,
 } from '../../../deployment/stack-records-scope.js';
 import { createUnionSecretMasker } from '../../../deployment/secret-redaction.js';
+import { boundPrintingBags } from '../../../deployment/resource-secrets-scope.js';
 import { convertDeleteBag } from '../../../deployment/scalar-coerce.js';
 import type { DestroyPrintingBags } from './under-lock-steps.js';
 import type { DestroyRunnerContext, DestroyRunnerResult, DestroyLogger } from './types.js';
@@ -169,12 +170,12 @@ export async function deleteStackResource(
   // resource in state" behavior for users who haven't redeployed yet.
   if (shouldRetainResource(resource.deletionPolicy)) {
     // The physical id names what is left in AWS: nothing else lists it
-    // (the next deploy creates beside it silently). Masked on its own by the
-    // resource's printing bag: the sink's masker skips a short needle, and a
+    // (the next deploy creates beside it silently). Masked on its own by every
+    // bound printing bag (the sink's set): the sink skips a short needle, and a
     // name derived from a secret can be one.
     const keptAs =
       typeof resource.physicalId === 'string' && resource.physicalId !== ''
-        ? safeMsg` as ${createUnionSecretMasker([printingBagOf(logicalId)])(String(displayPhysicalId(resource.resourceType, resource.physicalId)))}`
+        ? safeMsg` as ${createUnionSecretMasker(boundPrintingBags())(String(displayPhysicalId(resource.resourceType, resource.physicalId)))}`
         : '';
     logger.info(
       `  ⊘ ${displaySafe(logicalId)} (${displaySafe(resource.resourceType)}) retained${keptAs} — DeletionPolicy: ${displaySafe(resource.deletionPolicy)}`

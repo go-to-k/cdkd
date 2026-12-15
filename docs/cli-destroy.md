@@ -211,7 +211,9 @@ that list.
 A destroy that keeps nothing still leaves a `retained.json`: when the stack
 had none, it writes one holding an empty list
 (`{"retainedVersion":1,"resources":[]}`), and an existing one stays as it is.
-The file is never deleted. Leave the file alone;
+The file is never deleted: on a stack first deployed before generated names
+carried a suffix, its absence sends the next deploy to the stack's earlier
+`state.json` versions and deployment history instead. Leave the file alone;
 [One stack name per account and region, internals](state-store-internals.md)
 has the full rules.
 

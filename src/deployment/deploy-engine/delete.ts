@@ -1,5 +1,6 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
+import { boundPrintingBags } from '../resource-secrets-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
 import { prepareFinalSnapshotForDelete, type ReplacementDeps } from './replacement.js';
@@ -107,11 +108,11 @@ export async function provisionDelete(
     currentResource.deletionPolicy ?? template?.Resources?.[logicalId]?.DeletionPolicy;
   if (shouldRetainResource(deletionPolicy)) {
     // The physical id names what is left in AWS: nothing else lists it.
-    // Masked on its own: the sink's masker skips a short needle, and a name
-    // derived from a secret can be one.
+    // Masked on its own by every bound printing bag (the sink's set): the sink
+    // skips a short needle, and a name derived from a secret can be one.
     const keptAs =
       typeof currentResource.physicalId === 'string' && currentResource.physicalId !== ''
-        ? safeMsg` as ${createUnionSecretMasker([secretNameBagFor(deps.secretsRun(), logicalId)])(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)))}`
+        ? safeMsg` as ${createUnionSecretMasker(boundPrintingBags())(String(displayPhysicalId(currentResource.resourceType, currentResource.physicalId)))}`
         : '';
     deps.logger.info(
       safeMsg`Retaining ${logicalId} (${resourceType})` +
