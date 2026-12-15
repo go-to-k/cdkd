@@ -17,6 +17,10 @@ import type { ResourceState } from '../../../src/types/state.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 import {
+  isRetryableTransientError,
+  retryClassificationText,
+} from '../../../src/deployment/retryable-errors.js';
+import {
   attachmentKeys,
   rotationEngine,
 } from '../../../src/provisioning/providers/secretsmanager-secret-target-attachment-provider.js';
@@ -350,6 +354,20 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
     const cause = error.cause as Error;
     expect(cause.message).toBe('AccessDeniedException: not authorized to perform');
     expect(cause.message).not.toContain(PASSWORD);
+    // The retry layer reads it: a propagation-shaped denial stays retryable.
+    expect(isRetryableTransientError(error, retryClassificationText(error))).toBe(true);
+    expect(retryClassificationText(error)).not.toContain(PASSWORD);
+  });
+
+  it('keeps an explicit deny non-retryable after the secret was read', async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    responses['PutSecretValueCommand'] = awsError(
+      'AccessDeniedException',
+      `${PASSWORD} is not authorized to perform: secretsmanager:PutSecretValue with an explicit deny in an identity-based policy`
+    );
+    const error = await failure(provider().create('Attachment', TYPE, props(CLUSTER.targetType)));
+    expect(isRetryableTransientError(error, retryClassificationText(error))).toBe(false);
+    expect(retryClassificationText(error)).not.toContain(PASSWORD);
   });
 
   it('logs AWS text, masked, for a failure before the secret is read', async () => {
@@ -471,6 +489,24 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
         provider().delete('Renamed', ARN, TYPE, props(INSTANCE.targetType))
       );
       expect(written()).toEqual({ password: PASSWORD, ...CLUSTER.adds });
+    });
+
+    it("masks the stack's other names in the survivor failure, message and debug", async () => {
+      const debug = vi.spyOn(ConsoleLogger.prototype, 'debug').mockImplementation(() => {});
+      responses['DescribeDBInstancesCommand'] = { DBInstances: [{ Engine: 'mysql' }] };
+      secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds, ...INSTANCE.adds });
+      const view = survivors({ Renamed: record(props(INSTANCE.targetType, 'secret-derived-db')) });
+      const maskStackSecretNames = (text: string) => text.replaceAll('secret-derived-db', '***');
+      const error = await failure(
+        withStackRecords(view, () =>
+          provider().delete('Attachment', ARN, TYPE, props(CLUSTER.targetType), { maskStackSecretNames })
+        )
+      );
+      expect(error.message).toMatch(/still attaches the secret/);
+      expect(error.message).not.toContain('secret-derived-db');
+      const lines = debug.mock.calls.flat().join('\n');
+      expect(lines).toMatch(/target read failed/);
+      expect(lines).not.toContain('secret-derived-db');
     });
 
     it("fails, writing nothing, when the survivor's target cannot be read", async () => {

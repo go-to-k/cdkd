@@ -32,6 +32,7 @@ import {
   type UpdateContext,
 } from '../../types/resource.js';
 import {
+  isExplicitDenyError,
   markRedactedCause,
   RETRYABLE_ERROR_MESSAGE_PATTERNS,
   wrapMaskedAwsError,
@@ -47,7 +48,7 @@ import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { requireConfigString } from '../config-shape.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
-import { assertRegionMatch, type DeleteContext } from '../region-check.js';
+import { assertRegionMatch, holderRefusalMask, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
@@ -147,6 +148,9 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
   );
 }
 
+/** What `isExplicitDenyError` matches: fixed AWS wording, kept beside the retryable phrases. */
+const EXPLICIT_DENY_PHRASE = 'with an explicit deny';
+
 /**
  * `error` without its message: the class and the fields retries read, plus
  * any of cdkd's own retryable phrases the message held (fixed text, so a
@@ -154,6 +158,8 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
  */
 function withheldCause(error: Error): Error {
   const phrases = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((p) => error.message.includes(p));
+  // The veto on those phrases (#4969) reads this one; keep it with them.
+  if (isExplicitDenyError(error.message)) phrases.push(EXPLICIT_DENY_PHRASE);
   const copy = new Error([error.name, ...phrases].join(': '));
   copy.name = error.name;
   const source = error as unknown as Record<string, unknown>;
@@ -247,13 +253,15 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
     }
     const summary = `${failure.summary.replace(VERBOSE_POINTER, '').trim()} (AWS's message is withheld: this operation read the secret)`;
-    return new ProvisioningError(
+    const wrapped = new ProvisioningError(
       `Failed to ${op} ${logicalId}: ${m(summary)}`,
       TYPE,
       logicalId,
       physicalId,
       error instanceof Error ? withheldCause(error) : undefined
     );
+    // The retry classifiers read the cause chain only behind this mark.
+    return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
   private preflight(p: Bag) {
@@ -501,7 +509,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     const keys = attachmentKeys(properties?.['TargetType']);
     const mark: SecretReadMark = { read: false };
     try {
-      const keep = await this.survivorConnection(logicalId, physicalId);
+      const keep = await this.survivorConnection(logicalId, physicalId, context);
       const remove = keys.filter((key) => !keep.keys.includes(key));
       await this.rewrite(
         physicalId,
@@ -540,7 +548,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
    */
   private async survivorConnection(
     logicalId: string,
-    physicalId: string
+    physicalId: string,
+    context: DeleteContext | undefined
   ): Promise<{ keys: string[]; info: Connection | undefined }> {
     const holder = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
     if (!holder) return { keys: [], info: undefined };
@@ -553,12 +562,18 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     try {
       return { keys, info: await this.connection(holderId, targetType, targetId) };
     } catch (error) {
-      // Before any read of the secret, so AWS's text may go to debug (`--verbose`).
+      // Before any read of the secret, so AWS's text may go to debug
+      // (`--verbose`), masked for names of the stack's other records (#6772).
+      const mask = holderRefusalMask(context, maskerOrIdentity(context?.maskSecrets));
       this.logger.debug(
-        safeMsg`${logicalId}: ${holderId}'s target read failed: ${describeAwsFailure(error).detail}`
+        mask(
+          safeMsg`${logicalId}: ${holderId}'s target read failed: ${describeAwsFailure(error).detail}`
+        )
       );
       throw new ProvisioningError(
-        `${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}). The secret is unchanged; run the command again once ${holderId}'s target can be read.`,
+        mask(
+          `${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}). The secret is unchanged; run the command again once ${holderId}'s target can be read.`
+        ),
         TYPE,
         logicalId,
         physicalId,
