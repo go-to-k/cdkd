@@ -27,10 +27,11 @@ What you no longer maintain:
 
 - **No `.env` file.** Table names, queue URLs and ARNs come from the
   deployed stacks.
-- **No secret values in your files or your CI settings.** A secret is read
-  from the shared stack when the handler runs and handed to the container.
-  It is never written to a file, and the test needs only permission to read
-  it.
+- **No secret values in your files or your CI settings.** Secrets stay in
+  the shared stack. The handler reads one there through its ARN, or cdkd
+  resolves a `{{resolve:secretsmanager:...}}` reference when the container
+  starts. cdkd never writes the value to a file, and the test needs only
+  permission to read it.
 - **No real AWS resources created by the test.** Everything the test writes
   lands in the emulator, which keeps nothing after it stops.
 
@@ -129,6 +130,7 @@ background and send requests to it; see
 | Call | Goes to |
 | --- | --- |
 | cdkd reading the shared stack's state | Real AWS, read only |
+| cdkd's own lookups for a marked service, such as a `{{resolve:...}}` reference | Real AWS; see [cdkd's own calls follow the same routing](local-emulation.md#cdkd-s-own-calls-follow-the-same-routing) |
 | The handler calling a service marked `"real-aws"` | Real AWS, with real credentials, writes included |
 | The handler calling any other service | The emulator |
 | `cdkd deploy --aws-emulator` | The emulator |
@@ -145,9 +147,12 @@ The test's identity needs only reads:
 | For | Permissions |
 | --- | --- |
 | Reading the shared stack's state | `s3:ListBucket`, `s3:GetObject` and `s3:GetBucketLocation` on cdkd's state bucket |
-| A secret the handler reads | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
-| A `{{resolve:ssm:...}}` reference | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
-| An SSM-typed template parameter | `ssm:GetParameters` |
+| A secret, with `SECRETS_MANAGER` marked | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
+| A `{{resolve:ssm:...}}` reference, with `SSM` marked | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
+| An SSM-typed template parameter, with `SSM` marked | `ssm:GetParameters` |
+
+A service you do not mark is read from the emulator, so it needs no
+permission in real AWS.
 
 The account and region lookup, `sts:GetCallerIdentity`, needs no permission.
 
@@ -175,7 +180,8 @@ jobs:
           aws-region: us-east-1
       # test/emulator/Dockerfile is the one from the emulator's Docker guide
       - run: docker build -t aws-emulator test/emulator
-      - run: ./test/start-emulator.sh   # the Linux command from "Run the emulator"
+      # the Linux command from "Run the emulator", with -d, then wait for the port
+      - run: ./test/start-emulator.sh
       - run: npx cdkd deploy MyStack --aws-emulator
       - run: ./test/integration.sh      # the cdkd local invoke assertions
 ```
@@ -192,7 +198,7 @@ permissions live:
 | | GitHub Actions runner | Lambda MicroVM |
 | --- | --- | --- |
 | Holds the test's AWS permissions | The job's role | The MicroVM's execution role |
-| Credentials on the CI runner | The job's session | Only the permission to start the MicroVM |
+| Credentials on the CI runner | The job's session | Only the permissions to start, reach and stop the MicroVM |
 | The same identity from your machine | A separate setup | Start the same MicroVM |
 
 This is not a stronger boundary: whoever starts the MicroVM chooses what it
