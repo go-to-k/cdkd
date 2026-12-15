@@ -1,6 +1,5 @@
 import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
-import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
@@ -13,6 +12,7 @@ import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as stepfunctions from 'aws-cdk-lib/aws-stepfunctions';
 import type { Construct } from 'constructs';
 
 /**
@@ -72,7 +72,7 @@ exports.handler = async (event) => {
  * - A second secret with a rotation schedule and a resource policy, both
  *   changed under CDKD_TEST_UPDATE=true and removed under
  *   CDKD_TEST_SECRET_ATTACHMENT=removed (go-to-k/cdkd#8351).
- * - A dashboard, a type AWS Emulator's Cloud Control stores without creating:
+ * - A Step Functions activity, a type AWS Emulator's Cloud Control stores without creating:
  *   the deploy warns about it (go-to-k/cdkd#8351).
  *
  * covers: AWS::DynamoDB::Table
@@ -93,7 +93,7 @@ exports.handler = async (event) => {
  * covers: AWS::SecretsManager::RotationSchedule
  * covers: AWS::SecretsManager::ResourcePolicy
  * covers: AWS::Lambda::Permission
- * covers: AWS::CloudWatch::Dashboard
+ * covers: AWS::StepFunctions::Activity
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -291,9 +291,10 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
         },
       });
     }
-    // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores a dashboard
-    // without creating it, so the deploy warns.
-    new cloudwatch.CfnDashboard(this, 'NoopDashboard', { dashboardBody: '{"widgets":[]}' });
+    // go-to-k/cdkd#8351: AWS Emulator's Cloud Control stores an activity
+    // without creating it, so the deploy warns. Its registry knows the type,
+    // so `cdkd export --dry-run` (Phase 4b) can still plan it.
+    new stepfunctions.CfnActivity(this, 'NoopActivity', { name: `${this.stackName}-noop` });
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     cluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

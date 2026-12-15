@@ -18,7 +18,7 @@
 #      dbClusterIdentifier beside the credentials (go-to-k/cdkd#8349).
 #      A second secret rotates on rate(10 days) through the stack's function
 #      and holds the declared resource policy, and the deploy warned that the
-#      emulator stores the dashboard without creating it (go-to-k/cdkd#8351).
+#      emulator stores the activity without creating it (go-to-k/cdkd#8351).
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -387,9 +387,9 @@ assert_secret_attachment cluster
 assert_docdb_secret_attachment
 assert_secret_rotation 'rate(10 days)' CdkdReadV1
 # go-to-k/cdkd#8351: the pre-flight warning for a type the emulator stores without creating.
-grep -qF "AWS Emulator's Cloud Control stores AWS::CloudWatch::Dashboard without creating it" "${DEPLOY_LOG}" \
-  || { echo "FAIL: the deploy did not warn that the emulator stores the dashboard without creating it" >&2; grep -n 'Dashboard' "${DEPLOY_LOG}" >&2; exit 1; }
-echo "    OK: the deploy warned about the dashboard the emulator does not create"
+grep -qF "AWS Emulator's Cloud Control stores AWS::StepFunctions::Activity without creating it" "${DEPLOY_LOG}" \
+  || { echo "FAIL: the deploy did not warn that the emulator stores the activity without creating it" >&2; grep -n 'Activity' "${DEPLOY_LOG}" >&2; exit 1; }
+echo "    OK: the deploy warned about the activity the emulator does not create"
 aws s3api head-object --bucket "${BUCKET}" --key index.html >/dev/null
 INNER_TABLE="$(aws dynamodb list-tables --query "TableNames[?starts_with(@, '${STACK}-Inner')] | [0]" --output text)"
 QUEUE_NAME="$(aws sqs list-queues --queue-name-prefix "${STACK}-Queue" --query 'QueueUrls[0]' --output text)"

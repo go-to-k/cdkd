@@ -22,5 +22,5 @@
   Unit tests cover routing,
   the wire requests, updates, deletes, read-back and the warning; the
   `local-aws-emulator` integration test checks rotation and the policy after
-  create, update and removal, and the dashboard warning
+  create, update and removal, and the warning for a Step Functions activity
   ([#8351](https://github.com/go-to-k/cdkd/issues/8351)).
