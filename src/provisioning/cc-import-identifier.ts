@@ -124,6 +124,12 @@ async function fetchPrimaryIdentifierFields(
     const snapshot = await snapshotPrimaryIdentifierFields(resourceType);
     if (snapshot === undefined) throw error;
     primaryIdentifierCache.delete(resourceType);
+    getLogger()
+      .child('CcImportIdentifier')
+      .debug(
+        `cloudformation:DescribeType failed for ${displaySafe(resourceType, { asciiOnly: true })} ` +
+          `(${describeAwsFailure(error).detail}); using cdkd's committed primary identifier.`
+      );
     return snapshot;
   }
   if (!response.Schema) return snapshotPrimaryIdentifierFields(resourceType);

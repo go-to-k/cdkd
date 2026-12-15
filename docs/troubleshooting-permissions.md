@@ -280,8 +280,9 @@ worse:
   it could drop those values.
 - **`cdkd export`.** The export takes primary identifiers from the schema and
   uses it to check for types CloudFormation cannot import. Without it the
-  export runs off a fallback table, and a type that cannot be imported
-  surfaces later as `ResourceTypes [<T>] are not supported for Import`.
+  export takes identifiers from the registry snapshot bundled with the
+  binary, and a type that cannot be imported surfaces later as
+  `ResourceTypes [<T>] are not supported for Import`.
 
 ## Related
 

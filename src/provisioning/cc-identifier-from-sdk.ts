@@ -20,7 +20,8 @@
  * #4904's remedy) is no worse than it was.
  *
  * The field ORDER comes from the live schema (`getPrimaryIdentifierFields`,
- * one cached `DescribeType` per type), read only on the deploy that moves a
+ * one cached `DescribeType` per type, else the committed snapshot in the same
+ * order), read only on the deploy that moves a
  * resource: the generated coverage table sorts the names, and Cloud Control
  * joins them in schema order.
  */

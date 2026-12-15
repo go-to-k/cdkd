@@ -381,8 +381,10 @@ export function buildClosedObjectsSnapshot(
  */
 export function extractPrimaryIdentifierPointers(schemaJson: string): string[] {
   const primary = (JSON.parse(schemaJson) as { primaryIdentifier?: unknown }).primaryIdentifier;
-  if (!Array.isArray(primary)) return [];
-  return primary.filter((p): p is string => typeof p === 'string');
+  // A non-string member makes the whole list unusable, as the live parse
+  // treats it: dropping it would turn a composite into a shorter identifier.
+  if (!Array.isArray(primary) || !primary.every((p) => typeof p === 'string')) return [];
+  return primary as string[];
 }
 
 /** The primary-identifier twin of {@link buildSnapshot} (go-to-k/cdkd#8359). */

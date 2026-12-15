@@ -10,7 +10,6 @@ import {
 } from './composite-physical-id.js';
 import { COMPOSITE_ID_SPLITTERS, type CompositeIdResult } from './composite-id-splitters.js';
 import { quotedOrNotShown, safeDetail } from './render.js';
-import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../provisioning/primary-identifier-snapshot.generated.js';
 
 /**
  * Per-type cached registry-schema facts from `cloudformation:DescribeType`.
@@ -383,10 +382,13 @@ export async function fetchPrimaryIdentifier(
   }
 
   // cdkd's committed snapshot of every registry type (go-to-k/cdkd#6411,
-  // #8359). It holds no `handlers`, so nothing is known about IMPORT support
-  // and the pre-flight must not fire; a type measured without a read handler
-  // is not answered here: its IMPORT would fail after the lock, and the
-  // refusal below keeps it blocked up front.
+  // #8359), loaded only here so no other command pays for it. It holds no
+  // `handlers`, so nothing is known about IMPORT support and the pre-flight
+  // must not fire; a type measured without a read handler is not answered
+  // here: its IMPORT would fail after the lock, and the refusal below keeps it
+  // blocked up front.
+  const { PRIMARY_IDENTIFIER_SNAPSHOT } =
+    await import('../../../provisioning/primary-identifier-snapshot.generated.js');
   const snapshot = primaryIdentifierFields(PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType));
   if (snapshot !== undefined && !MEASURED_WITHOUT_READ_HANDLER.has(resourceType)) {
     return { fields: snapshot, importSupport: 'unknown' };

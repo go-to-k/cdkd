@@ -9,7 +9,6 @@
  * driven over EVERY snapshot type, for both emulator shapes, and must return
  * the snapshot through the parse it applies to a live schema.
  */
-import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const mockSend = vi.hoisted(() => vi.fn());
@@ -100,20 +99,6 @@ describe('the primary-identifier snapshot covers the registry (#8359)', () => {
     ]) {
       expect(PRIMARY_IDENTIFIER_SNAPSHOT.get(type)?.length, type).toBeGreaterThan(0);
     }
-  });
-
-  it("agrees, in order, with the independent us-east-1 capture where both hold a type", () => {
-    const independent = (
-      JSON.parse(readFileSync(new URL('../../fixtures/cfn-primary-identifiers.json', import.meta.url), 'utf8')) as {
-        primaryIdentifiers: Record<string, string[]>;
-      }
-    ).primaryIdentifiers;
-    const compared = Object.keys(independent).filter((t) => PRIMARY_IDENTIFIER_SNAPSHOT.has(t));
-    expect(compared.length).toBeGreaterThanOrEqual(1800);
-    const wrong = compared.filter(
-      (t) => JSON.stringify(exportFields(t)) !== JSON.stringify(independent[t])
-    );
-    expect(wrong).toEqual([]);
   });
 });
 

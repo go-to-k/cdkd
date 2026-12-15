@@ -180,10 +180,12 @@ describe('extractPrimaryIdentifierPointers (go-to-k/cdkd#8359)', () => {
   it('keeps the pointers as published, in schema order, and [] for none', () => {
     const id = (primaryIdentifier?: unknown): string =>
       JSON.stringify({ typeName: 'AWS::X::Y', properties: {}, ...(primaryIdentifier === undefined ? {} : { primaryIdentifier }) });
-    expect(extractPrimaryIdentifierPointers(id(['/properties/Z', '/properties/A/B', 3]))).toEqual([
+    expect(extractPrimaryIdentifierPointers(id(['/properties/Z', '/properties/A/B']))).toEqual([
       '/properties/Z',
       '/properties/A/B',
     ]);
+    // A non-string member voids the list rather than shortening a composite.
+    expect(extractPrimaryIdentifierPointers(id(['/properties/Z', 3]))).toEqual([]);
     expect(extractPrimaryIdentifierPointers(id())).toEqual([]);
   });
 });
