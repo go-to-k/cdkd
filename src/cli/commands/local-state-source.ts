@@ -33,7 +33,10 @@ import {
   resolveCfnStackName,
   withSideAwareStateProvider,
 } from 'cdk-local';
-import { createSideFromStateProvider } from '../../local/mixed-mode-state.js';
+import {
+  createSideFromStateProvider,
+  emulatorCopyReadFromCdkdState,
+} from '../../local/mixed-mode-state.js';
 import {
   S3LocalStateProvider,
   type S3LocalStateProviderOptions,
@@ -276,9 +279,16 @@ export function withDeployedStackName(
   // (`<parent>-<id>NestedStack...-<suffix>`), never its `<parent>~<id>`
   // record name nor the top-level `--from-cfn-stack <name>`: leave it
   // unresolved there (go-to-k/cdk-local#986). cdkd's own deploy names the
-  // nested stack by its record name, so `--from-state` keeps it.
+  // nested stack by its record name, so `--from-state` keeps it. Under
+  // `--aws-emulator` the emulator copy is detected whichever flag was passed
+  // (go-to-k/cdkd#8374), so the source it was READ from decides, not the flag.
   const fromCfnStack = options.fromCfnStack;
-  if (fromCfnStack !== undefined && fromCfnStack !== false && stackName.includes('~')) {
+  const readFromCdkd = emulatorCopyReadFromCdkdState(stackName);
+  // An explicit `--from-cfn-stack <name>` names a CloudFormation stack: never detected.
+  const readFromCfn =
+    typeof fromCfnStack === 'string' ||
+    (readFromCdkd !== undefined ? !readFromCdkd : fromCfnStack === true);
+  if (readFromCfn && stackName.includes('~')) {
     return { ...pseudo };
   }
   return {

@@ -25,6 +25,23 @@ vi.mock('../../../src/cli/commands/local-state-loader.js', () => ({
   buildCrossStackResolver: resolverBuild,
 }));
 
+const ssm = vi.hoisted(() => ({ configs: [] as Record<string, any>[] }));
+vi.mock('@aws-sdk/client-ssm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-ssm')>();
+  class SSMClient {
+    readonly config: Record<string, unknown>;
+    constructor(config: Record<string, unknown>) {
+      this.config = config;
+      ssm.configs.push(config);
+    }
+    async send(): Promise<unknown> {
+      return { Parameters: [{ Name: '/cdkd-8374/p', Type: 'String', Value: 'ssm-value' }], InvalidParameters: [] };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, SSMClient };
+});
+
 import {
   AmbiguousEmulatorStateError,
   CfnLocalStateProvider,
@@ -41,13 +58,16 @@ import {
 import {
   cdkdExtraStateProviders,
   createLocalStateProvider,
+  withDeployedStackName,
 } from '../../../src/cli/commands/local-state-source.js';
 import { mixedModeEmulatorOverride } from '../../../src/local/local-aws-wiring.js';
 import {
   EMULATOR_FROM_STATE_LABEL,
   REAL_FROM_STATE_LABEL,
+  resetEmulatorCopySources,
   stateMissReason,
 } from '../../../src/local/mixed-mode-state.js';
+import { StateError } from '../../../src/utils/error-handler/base-errors.js';
 import { S3LocalStateProvider } from '../../../src/local/s3-local-state-provider.js';
 import {
   awsEndpointOverrideUrl,
@@ -121,6 +141,8 @@ const EMULATOR_CFN_LABEL = '--from-cfn-stack (AWS Emulator)';
 
 beforeEach(() => {
   calls.length = 0;
+  ssm.configs.length = 0;
+  resetEmulatorCopySources();
   loader.inFlight = 0;
   loader.maxInFlight = 0;
   warn.mockReset();
@@ -176,6 +198,23 @@ function loaderAnswers(answer: Record<'emulator' | 'real', 'hit' | 'miss' | Erro
       return undefined;
     }
     return record(side === 'emulator' ? 'Emu' : 'Real');
+  });
+}
+
+const SSM_TEMPLATE = {
+  Parameters: { P: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/cdkd-8374/p' } },
+  Resources: {
+    Fn: { Type: 'AWS::Lambda::Function', Properties: { Environment: { Variables: { V: { Ref: 'P' } } } } },
+  },
+};
+
+/** The emulator copy in us-east-1, the real one in eu-west-1: each SSM read must use its own. */
+function regionPerSide(): void {
+  loader.load.mockImplementation(async (_s: string, _r: unknown, opts: Record<string, unknown>) => {
+    const side = sideNow();
+    calls.push({ side, opts });
+    const r = record(side === 'emulator' ? 'Emu' : 'Real');
+    return side === 'emulator' ? r : { ...r, region: 'eu-west-1' };
   });
 }
 
@@ -245,12 +284,17 @@ describe('the side-aware --from-state factory', () => {
       expect(provider.getLastLoadError?.()).toBe("no cdkd state found for stack 'S' in bucket 'b'");
     });
 
-    it(`a ${side} read that throws is a miss with that reason`, async () => {
+    it(`a ${side} read that throws is a miss: cdkd's own error verbatim, any other text withheld`, async () => {
       mixed({}, []);
-      loaderAnswers({ emulator: new Error('could not access state bucket'), real: new Error('could not access state bucket') });
+      const own = new StateError('could not access state bucket');
+      loaderAnswers({ emulator: own, real: own });
       const provider = cdkdExtraStateProviders['fromState']!(OPTIONS as never, { side });
       expect(await provider.load('S', 'us-east-1')).toBeUndefined();
       expect(provider.getLastLoadError?.()).toBe('could not access state bucket');
+      const raw = new Error('raw text naming secret-value-8374');
+      loaderAnswers({ emulator: raw, real: raw });
+      expect(await provider.load('S', 'us-east-1')).toBeUndefined();
+      expect(provider.getLastLoadError?.()).not.toContain('secret-value-8374');
       // The next read starts clean.
       loaderAnswers({ emulator: 'hit', real: 'hit' });
       expect(await provider.load('S', 'us-east-1')).toBeDefined();
@@ -267,22 +311,30 @@ describe('the side-aware --from-state factory', () => {
       expect(await provider.load('S', 'us-east-1')).toBeDefined();
       expect(warn).toHaveBeenCalledWith('case-variant region pick');
     });
+
+    it(`a ${side} miss reports its terminal warning, not an earlier informational one`, async () => {
+      mixed({}, []);
+      loader.load.mockImplementation(async (_s: string, _r: unknown, opts: Record<string, unknown>) => {
+        const w = opts['warn'] as (m: string) => void;
+        w(`${String(opts['logPrefix'])}: stack 'S' has state under 2 case-variant spellings. Reading 'us-east-1'.`);
+        w(`${String(opts['logPrefix'])}: state record for 'S' (us-east-1) returned empty. Falling back.`);
+        return undefined;
+      });
+      const provider = cdkdExtraStateProviders['fromState']!(OPTIONS as never, { side });
+      expect(await provider.load('S', 'us-east-1')).toBeUndefined();
+      expect(provider.getLastLoadError?.()).toBe("state record for 'S' (us-east-1) returned empty");
+    });
   }
 
-  it('the SSM-typed parameter read stays on the side asked for, in that copy\'s region', async () => {
+  it("each side reads SSM-typed parameters in its own copy's region", async () => {
     mixed({}, []);
-    const seen: string[] = [];
-    vi.spyOn(S3LocalStateProvider.prototype, 'resolveTemplateSsmParameters').mockImplementation(async function (
-      this: S3LocalStateProvider
-    ) {
-      seen.push(this.label);
-      return { values: {}, secureStringLogicalIds: [] };
-    });
+    regionPerSide();
     for (const side of ['real', 'emulator'] as const) {
       const provider = cdkdExtraStateProviders['fromState']!(OPTIONS as never, { side });
-      await provider.resolveTemplateSsmParameters!({});
+      await provider.load('S', 'us-east-1');
+      await provider.resolveTemplateSsmParameters!(SSM_TEMPLATE);
     }
-    expect(seen).toEqual([REAL_FROM_STATE_LABEL, EMULATOR_FROM_STATE_LABEL]);
+    expect(ssm.configs.map((c) => c.region)).toEqual(['eu-west-1', 'us-east-1']);
   });
 });
 
@@ -358,16 +410,15 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     }
   });
 
-  it('no emulator copy anywhere: one detection warning naming each source', async () => {
+  it('no emulator copy anywhere: ONE warning, naming each source', async () => {
     SECRET_REAL();
     loaderAnswers({ emulator: 'miss', real: 'hit' });
     const provider = createLocalStateProvider(OPTIONS as never, 'S6', 'us-east-1')!;
     await provider.load('S6', 'us-east-1');
-    const emulatorWarnings = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('no AWS Emulator copy'));
-    // One line per source family: the detection's, then the merge's (cdk-local's).
-    expect(emulatorWarnings[0]).toContain("--from-state: no cdkd state found for stack 'S6'");
-    expect(emulatorWarnings[0]).toContain('--from-cfn-stack: no record of the stack');
-    expect(emulatorWarnings.filter((m) => m.includes('Falling back'))).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const text = String(warn.mock.calls[0]![0]);
+    expect(text).toContain("--from-state: no cdkd state found for stack 'S6'");
+    expect(text).toContain('--from-cfn-stack: no record of the stack');
   });
 
   it('a stack missing from real AWS keeps the emulator names, with ONE warning carrying the reason', async () => {
@@ -425,26 +476,49 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     expect((await forA.load('S11', 'us-east-1'))?.resources['Table']?.physicalId).toBe('Real-Table');
   });
 
-  it('SSM-typed parameters: the real copy when SSM is excepted, else the emulator copy', async () => {
-    const seen: string[] = [];
-    vi.spyOn(S3LocalStateProvider.prototype, 'resolveTemplateSsmParameters').mockImplementation(async function (
-      this: S3LocalStateProvider
-    ) {
-      seen.push(this.label);
-      return { values: {}, secureStringLogicalIds: [] };
-    });
+  it('SSM-typed parameters: real AWS in the real copy\'s region when SSM is excepted, else the emulator in its region', async () => {
+    regionPerSide();
     mixed({ Parameters: { AWS_ENDPOINT_URL_SSM: 'real-aws', AWS_ENDPOINT_URL_DYNAMODB: 'real-aws' } }, [
       'SSM',
       'DYNAMODB',
     ]);
     const ssmReal = createLocalStateProvider(OPTIONS as never, 'S12', 'us-east-1')!;
     await ssmReal.load('S12', 'us-east-1');
-    await ssmReal.resolveTemplateSsmParameters!({});
+    const realValues = await ssmReal.resolveTemplateSsmParameters!(SSM_TEMPLATE);
     DDB_REAL();
     const ssmEmu = createLocalStateProvider(OPTIONS as never, 'S12', 'us-east-1')!;
     await ssmEmu.load('S12', 'us-east-1');
-    await ssmEmu.resolveTemplateSsmParameters!({});
-    expect(seen).toEqual([REAL_FROM_STATE_LABEL, EMULATOR_FROM_STATE_LABEL]);
+    await ssmEmu.resolveTemplateSsmParameters!(SSM_TEMPLATE);
+    const [realCfg, emuCfg] = ssm.configs;
+    // Real: no emulator endpoint or keys, in the real record's region.
+    expect(realCfg?.region).toBe('eu-west-1');
+    expect(realCfg?.endpoint).toBeUndefined();
+    expect(JSON.stringify(realCfg?.credentials ?? null)).not.toContain('EMULATORKEY');
+    // Emulator: its endpoint and keys, in the emulator record's region.
+    expect(emuCfg?.region).toBe('us-east-1');
+    expect(String(emuCfg?.endpoint)).toContain(EMULATOR_URL);
+    expect(JSON.stringify(emuCfg?.credentials)).toContain('EMULATORKEY');
+    expect(realValues.values['P']).toBe('ssm-value');
+  });
+
+  it("a nested stack's AWS::StackName follows the source its emulator copy was read from, not the flag", async () => {
+    SECRET_REAL();
+    const nested = 'App~Inner';
+    // --from-state, emulator copy in CloudFormation: the generated name is unknown.
+    loaderAnswers({ emulator: 'miss', real: 'hit' });
+    cfn.emulator = cfnRecord('EmuCfn');
+    const a = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
+    await a.load(nested, 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBeUndefined();
+    // --from-cfn-stack (bare), emulator copy in cdkd's state: cdkd's record name.
+    loaderAnswers({ emulator: 'hit', real: 'hit' });
+    cfn.emulator = undefined;
+    cfn.real = cfnRecord('Real');
+    const b = createLocalStateProvider(CFN_OPTIONS as never, nested, 'us-east-1')!;
+    await b.load(nested, 'us-east-1');
+    expect(withDeployedStackName({}, { fromCfnStack: true }, nested).stackName).toBe(nested);
+    // An explicit name reads CloudFormation only: unresolved whatever was read before.
+    expect(withDeployedStackName({}, { fromCfnStack: 'Other' }, nested).stackName).toBeUndefined();
   });
 
   it('--aws-emulator alone: the one emulator copy, detected the same way', async () => {
@@ -493,9 +567,24 @@ describe('every cdkd consumer reaches the side-aware factory (go-to-k/cdkd#8374)
   walk('src');
   const SHIM = 'src/cli/commands/local-state-source.ts';
 
+  it('nothing outside the shim takes createLocalStateProvider from cdk-local (alias or namespace)', () => {
+    for (const f of files.filter((f) => f !== SHIM)) {
+      const text = readFileSync(f, 'utf8');
+      expect(text, f).not.toMatch(/import\s*\{[^}]*\bcreateLocalStateProvider\b[^}]*\}\s*from\s*'cdk-local(?:\/[^']*)?'/);
+      expect(text, f).not.toMatch(/\.createLocalStateProvider\(/);
+    }
+  });
+
   it('each createLocalStateProvider call is the shim (cdkd map wired in)', () => {
     const callers = files.filter((f) => f !== SHIM && /\bcreateLocalStateProvider\(/.test(readFileSync(f, 'utf8')));
     expect(callers.length).toBeGreaterThanOrEqual(4); // invoke, start-api, run-task (2 calls), invoke-agentcore
+    // Each call hands cdk-local a region the CloudFormation read can use, the
+    // --profile's included, so the emulator copy's detection asks it too.
+    const calls = callers.flatMap((f) =>
+      [...readFileSync(f, 'utf8').matchAll(/\bcreateLocalStateProvider\(([\s\S]*?)\n\s*\);?/g)].map((m) => [f, m[1]!])
+    );
+    expect(calls.length).toBeGreaterThanOrEqual(5);
+    for (const [f, args] of calls) expect(args, f).toMatch(/^\s*[^,]+,\s*[^,]+,\s*(?:\/\/[^\n]*\n\s*)*await resolveCfnFallbackRegion\(/);
     for (const f of callers) {
       expect(readFileSync(f, 'utf8'), f).toMatch(
         /import \{[^}]*\bcreateLocalStateProvider\b[^}]*\} from '\.\.?\/(?:\.\.\/)?(?:commands\/)?local-state-source\.js'/
@@ -509,10 +598,22 @@ describe('every cdkd consumer reaches the side-aware factory (go-to-k/cdkd#8374)
     );
     expect(sites.length).toBeGreaterThanOrEqual(4);
     for (const [f, value] of sites) expect(value, f).toBe('cdkdExtraStateProviders');
-    // The six engine commands hand it over (by option or argument).
+    // No inline map: a literal could hold an unmarked factory.
+    const code = (f: string): string =>
+      readFileSync(f, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+    for (const f of files) expect(code(f), f).not.toMatch(/\bextraStateProviders:\s*\{/);
+    // The six engine commands hand it over: as the option, or as
+    // runEcsServiceEmulator's 4th argument (targets, options, strategy, map).
     const engines = files.filter((f) => /src\/cli\/commands\/local-start-(?!api)[\w-]+\.ts$/.test(f));
     expect(engines.length).toBeGreaterThanOrEqual(6);
-    for (const f of engines) expect(readFileSync(f, 'utf8'), f).toContain('cdkdExtraStateProviders');
+    const ecsArg = /runEcsServiceEmulator\(\s*[\w$]+,\s*[\w$]+,\s*[\w$]+\([^()]*\),\s*cdkdExtraStateProviders\s*,/;
+    for (const f of engines) {
+      const text = readFileSync(f, 'utf8');
+      const passed = /\bextraStateProviders:\s*cdkdExtraStateProviders\b/.test(text) || ecsArg.test(text);
+      expect(passed, f).toBe(true);
+    }
   });
 
   it('the map hands cdk-local a side-aware factory each time it is read', async () => {

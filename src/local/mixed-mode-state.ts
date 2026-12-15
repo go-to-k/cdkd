@@ -30,6 +30,7 @@ import type { LocalStateProvider, LocalStateRecord, StateProviderSide } from 'cd
 import { AwsClients, runWithStackAwsClients } from '../utils/aws-clients.js';
 import { runWithRealAws } from '../utils/aws-client-defaults.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
+import { describeLocalAwsFailureForWarn } from '../utils/local-aws-failure.js';
 import { getLogger } from '../utils/logger.js';
 import {
   S3LocalStateProvider,
@@ -64,8 +65,46 @@ function serialQueue(): <T>(job: () => Promise<T>) => Promise<T> {
   };
 }
 
-/** Shared by every side provider: the two sides of one read, and every workload's. */
+/**
+ * Module-global on purpose: shared by EVERY side provider in the process, the
+ * two sides of one read and every workload's, because what it guards is
+ * process-global too (the `AwsClients` an emulator-side read publishes). A
+ * queue per provider would let two providers' reads overlap.
+ */
 const serial = serialQueue();
+
+/**
+ * Per stack name, whether the latest emulator-side read found the stack in
+ * cdkd's state. cdk-local refuses a stack whose emulator copy two sources
+ * hold, so a hit here means the emulator copy IS cdkd's, and a miss that it is
+ * not (another source, or none). Read by `withDeployedStackName`: a nested
+ * stack's `AWS::StackName` follows the source the copy was read from, not the
+ * flag (go-to-k/cdkd#8374).
+ */
+const emulatorCopyFromCdkd = new Map<string, boolean>();
+
+/**
+ * `true` / `false` when an emulator-side read of `stackName` found / did not
+ * find cdkd's copy; `undefined` when none ran (outside AWS Emulator, or an
+ * explicit `--from-cfn-stack <name>`, which asks CloudFormation only).
+ */
+export function emulatorCopyReadFromCdkdState(stackName: string): boolean | undefined {
+  return emulatorCopyFromCdkd.get(stackName);
+}
+
+/** Test hook: forget every {@link emulatorCopyReadFromCdkdState} answer. */
+export function resetEmulatorCopySources(): void {
+  emulatorCopyFromCdkd.clear();
+}
+
+/**
+ * The reason a miss reports: the loader's TERMINAL warning (the one ending
+ * "Falling back."), not an earlier informational one such as a case-variant
+ * region pick.
+ */
+function missWarning(warnings: readonly string[]): string | undefined {
+  return [...warnings].reverse().find((w) => /Falling back\.\s*$/.test(w)) ?? warnings.at(-1);
+}
 
 /**
  * cdkd's `--from-state` provider for ONE copy of the stack (cdk-local's
@@ -105,19 +144,22 @@ export function createSideFromStateProvider(
         } catch (err) {
           // An unreadable copy is a miss with this reason (cdk-local's
           // warning quotes it), instead of failing the command.
-          failure = err instanceof Error ? err.message : String(err);
+          // cdkd's own errors print as written; any other text is withheld at
+          // warn level (logged at debug), as a raw AWS message can carry values.
+          failure = describeLocalAwsFailureForWarn(err, `${label} state read`);
         }
         const warnings = pending;
         pending = [];
+        if (!real) emulatorCopyFromCdkd.set(stackName, record !== undefined);
         if (failure !== undefined) {
-          for (const w of [...warnings, failure]) getLogger().debug(w);
+          for (const w of warnings) getLogger().debug(w);
           lastLoadError = stateMissReason(failure, label);
           return undefined;
         }
         if (record === undefined) {
           for (const w of warnings) getLogger().debug(w);
-          const first = warnings[0];
-          if (first !== undefined) lastLoadError = stateMissReason(first, label);
+          const terminal = missWarning(warnings);
+          if (terminal !== undefined) lastLoadError = stateMissReason(terminal, label);
           return undefined;
         }
         for (const w of warnings) getLogger().warn(w);

@@ -7,18 +7,17 @@
 # (the test copy). SECRETS_MANAGER is marked "real-aws". The state flag names
 # how the REAL copy was deployed; cdkd finds the emulator copy itself.
 #
-#   A. shared stack `cdk deploy`, test copy `cdkd deploy --aws-emulator`,
-#      `--from-cfn-stack`: SECRET_ARN is the real secret's ARN (real
-#      CloudFormation), TABLE_NAME the emulator table's name (cdkd state in the
-#      emulator); the handler writes only to the emulator table and reads the
-#      real secret.
+#   A. shared `cdk deploy`, test copy `cdkd deploy --aws-emulator`,
+#      `--from-cfn-stack`: SECRET_ARN is the real secret's ARN, TABLE_NAME the
+#      emulator table's; the handler writes only to the emulator table and
+#      reads the real secret.
 #   B. the emulator ALSO holds a CloudFormation copy: refused under both flags,
 #      naming `cdkd destroy` and `cdk destroy against AWS Emulator`.
-#   C. shared stack `cdkd deploy`, test copy `cdkd deploy --aws-emulator`,
-#      `--from-state`: SECRET_ARN from the real cdkd state, TABLE_NAME from the
-#      emulator's.
-#   D. shared stack `cdkd deploy`, test copy `cdk deploy` into the emulator,
-#      `--from-state`: TABLE_NAME from the emulator's CloudFormation.
+#   E. shared `cdk deploy`, test copy `cdk deploy` into the emulator,
+#      `--from-cfn-stack`: TABLE_NAME from the emulator's CloudFormation.
+#   D. shared `cdkd deploy`, test copy `cdk deploy`, `--from-state`.
+#   C. shared `cdkd deploy`, test copy `cdkd deploy --aws-emulator`,
+#      `--from-state`.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -77,6 +76,13 @@ EMU_HOME="${HOME}/.aws/emulator"
 RUN_DIR="${EMU_HOME}/${PORT}"
 CONTAINER="cdkd-integ-emu-mixed-cfn"
 
+# Nothing inherited may redirect a command: a role to assume, an emulator
+# for the real-AWS steps, another state bucket, or a per-service endpoint.
+unset CDKD_ROLE_ARN CDKD_AWS_EMULATOR CDKD_STATE_BUCKET AWS_ENDPOINT_URL AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
+while IFS= read -r ENDPOINT_VAR; do
+  unset "${ENDPOINT_VAR}"
+done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
+
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOCAL_DIST="$(cd "${TEST_DIR}/../../../dist" && pwd)/cli.js"
 [ -x "${TEST_DIR}/node_modules/.bin/cdk" ] || (cd "${TEST_DIR}" && npm install)
@@ -96,6 +102,9 @@ emu() {
 }
 
 CDK_FLAGS=(--require-approval never --no-version-reporting --no-asset-metadata --no-path-metadata)
+# Ownership, each set only once this run owns the thing (the name proven
+# absent first): cleanup removes nothing else.
+WE_STARTED_EMULATOR=0
 REAL_CFN=0
 REAL_CDKD=0
 REAL_SECRETS=()
@@ -128,12 +137,14 @@ cleanup_body() { (
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}"
   fi
   for arn in "${REAL_SECRETS[@]+"${REAL_SECRETS[@]}"}"; do purge_secret "${arn}"; done
-  # The emulator keeps everything in memory: removing it discards its copies.
-  docker rm -f "${CONTAINER}" >/dev/null 2>&1
-  case "${PORT}" in
-    [0-9]*) if [ -d "${RUN_DIR}" ]; then (cd "${EMU_HOME}" && rm -rf "./${PORT}"); fi ;;
-    *) echo "WARN: teardown sweep refused: PORT '${PORT}' is not a port number" >&2 ;;
-  esac
+  if [ "${WE_STARTED_EMULATOR}" = 1 ]; then
+    # The emulator keeps everything in memory: removing it discards its copies.
+    docker rm -f "${CONTAINER}" >/dev/null 2>&1
+    case "${PORT}" in
+      [0-9]*) if [ -d "${RUN_DIR}" ]; then (cd "${EMU_HOME}" && rm -rf "./${PORT}"); fi ;;
+      *) echo "WARN: teardown sweep refused: PORT '${PORT}' is not a port number" >&2 ;;
+    esac
+  fi
   rm -rf "${WORK}"
   exit 0
 ) }
@@ -148,31 +159,41 @@ echo "[verify] step 1: pre-flight"
 docker info >/dev/null 2>&1 || fail "Docker is not running"
 docker image inspect "${EMU_IMAGE}" >/dev/null 2>&1 \
   || fail "no AWS Emulator image '${EMU_IMAGE}'. Build one per docs/aws-emulator.md \"Run the emulator\", or set CDKD_AWS_EMULATOR_IMAGE."
-ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)" || fail "no usable AWS credentials"
 STATE_BUCKET_REAL="cdkd-state-${ACCOUNT}"
 if [ -n "${STATE_BUCKET:-}" ] && [ "${STATE_BUCKET}" != "${STATE_BUCKET_REAL}" ]; then
   fail "STATE_BUCKET must be the default ${STATE_BUCKET_REAL}: a --state-bucket would name the emulator's bucket too"
 fi
-unset STATE_BUCKET CDKD_STATE_BUCKET
+unset STATE_BUCKET
 aws s3api head-bucket --bucket "${STATE_BUCKET_REAL}" --region "${REGION}" >/dev/null \
-  || fail "the default cdkd state bucket ${STATE_BUCKET_REAL} is missing; run 'cdkd bootstrap' first"
+  || fail "the default cdkd state bucket ${STATE_BUCKET_REAL} is missing or unreadable; run 'cdkd bootstrap' first"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-if aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" >/dev/null 2>&1; then
+# Strict: only the service's own not-found proves a name free; any other
+# failure (credentials, throttling, network) stops the run.
+if PROBE="$(aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" 2>&1 >/dev/null)"; then
   fail "${STACK} already exists in CloudFormation; delete it first"
 fi
-if aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${STATE_KEY}" >/dev/null 2>&1; then
+case "${PROBE}" in
+  *"Stack with id ${STACK} does not exist"*) ;;
+  *) fail "could not prove CloudFormation stack ${STACK} absent: ${PROBE}" ;;
+esac
+if PROBE="$(aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
   fail "cdkd state ${STATE_KEY} already exists; destroy ${STACK} first"
+fi
+case "${PROBE}" in
+  *"(404)"* | *"Not Found"*) ;;
+  *) fail "could not prove cdkd state ${STATE_KEY} absent: ${PROBE}" ;;
+esac
+if docker container inspect "${CONTAINER}" >/dev/null 2>&1 || [ -e "${RUN_DIR}" ]; then
+  fail "${CONTAINER} or ${RUN_DIR} already exists (another emulator on port ${PORT}?). Stop it, or set CDKD_AWS_EMULATOR_PORT."
 fi
 
 echo "[verify] step 2: start AWS Emulator (${EMU_IMAGE}) on ${EMU}"
-cleanup
-CLEANED_UP=0
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-emu-mixed-cfn.XXXXXX")"
-LOG="${WORK}/invoke.log"
 mkdir -p "${EMU_HOME}"
 docker run -d --rm --name "${CONTAINER}" --memory=2g --memory-swap=2g \
   -p "127.0.0.1:${PORT}:${PORT}" -e HOME="${HOME}" -v "${EMU_HOME}:${EMU_HOME}" \
   "${EMU_IMAGE}" -p "${PORT}" >/dev/null
+WE_STARTED_EMULATOR=1
 HEALTHY=0
 for _ in $(seq 1 60); do
   if [ -f "${RUN_DIR}/ca.pem" ] && curl -fsS --cacert "${RUN_DIR}/ca.pem" "${EMU}/__admin/health" >/dev/null 2>&1; then
@@ -185,13 +206,17 @@ done
 EMU_ACCOUNT="$(emu aws sts get-caller-identity --query Account --output text)"
 EMU_STATE_BUCKET="cdkd-state-${EMU_ACCOUNT}"
 
-# usage: state_id <real|emu> <logical id> -- a physical id from a cdkd state record.
-state_id() {
+# usage: state_json <real|emu> -- a cdkd state record.
+state_json() {
   if [ "$1" = real ]; then
     aws s3 cp "s3://${STATE_BUCKET_REAL}/${STATE_KEY}" - --region "${REGION}"
   else
     emu aws s3 cp "s3://${EMU_STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
-  fi | jq -r --arg id "$2" '.resources[$id].physicalId // empty'
+  fi
+}
+# usage: state_id <real|emu> <logical id> -- a physical id from a cdkd state record.
+state_id() {
+  state_json "$1" | jq -r --arg id "$2" '.resources[$id].physicalId // empty'
 }
 # usage: cfn_id <real|emu> <logical id> -- a physical id from a CloudFormation stack.
 cfn_id() {
@@ -235,15 +260,31 @@ emu_item_count() { # usage: emu_item_count <table>
 real_item_count() { # usage: real_item_count <table>
   aws dynamodb scan --table-name "$1" --region "${REGION}" --select COUNT --query Count --output text
 }
+# usage: check_arm <json> <secret arn> <table> <real table> -- the split every arm asserts.
+check_arm() {
+  echo "[verify]   response: $1"
+  expect_field "$1" secretArn "$2"
+  expect_field "$1" tableName "$3"
+  expect_field "$1" errors ""
+  expect_field "$1" wrote true
+  expect_field "$1" secretRead true
+  [ "$(emu_item_count "$3")" = 1 ] || fail "the handler's item is not in the emulator table $3"
+  [ "$(real_item_count "$4")" = 0 ] || fail "the handler wrote to the REAL table $4"
+}
 
 echo "[verify] step 3: shared stack with cdk deploy (real AWS)"
+# Owned from the deploy on: step 1 proved the name absent, and a deploy that
+# fails part-way still leaves a stack only this run made.
 REAL_CFN=1
 cdk deploy "${STACK}" "${CDK_FLAGS[@]}" --region "${REGION}"
 REAL_CFN_SECRET="$(cfn_id real Secret)"
-REAL_CFN_TABLE="$(cfn_id real Table)"
 require REAL_CFN_SECRET
-require REAL_CFN_TABLE
 REAL_SECRETS+=("${REAL_CFN_SECRET}")
+REAL_CFN_TABLE="$(cfn_id real Table)"
+REAL_CFN_FN="$(cfn_id real Handler)"
+REAL_CFN_ROLE="$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::IAM::Role`].PhysicalResourceId | [0]' --output text)"
+for v in REAL_CFN_TABLE REAL_CFN_FN REAL_CFN_ROLE; do require "${v}"; done
 
 echo "[verify] step 4: test copy with cdkd deploy --aws-emulator"
 node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}"
@@ -253,15 +294,8 @@ echo "[verify]   real table ${REAL_CFN_TABLE}, emulator table ${EMU_TABLE}"
 
 echo "[verify] step A: cdk / cdkd, --from-cfn-stack"
 OUT="$(invoke --from-cfn-stack)"
-echo "[verify]   response: ${OUT}"
-expect_field "${OUT}" secretArn "${REAL_CFN_SECRET}"
-expect_field "${OUT}" tableName "${EMU_TABLE}"
-expect_field "${OUT}" errors ""
-expect_field "${OUT}" wrote true
-expect_field "${OUT}" secretRead true
+check_arm "${OUT}" "${REAL_CFN_SECRET}" "${EMU_TABLE}" "${REAL_CFN_TABLE}"
 expect_log "AWS Emulator copy read as deployed by --from-state."
-[ "$(emu_item_count "${EMU_TABLE}")" = 1 ] || fail "the handler's item is not in the emulator table"
-[ "$(real_item_count "${REAL_CFN_TABLE}")" = 0 ] || fail "the handler wrote to the REAL table"
 
 echo "[verify] step B: a CloudFormation copy in the emulator too -> refused"
 emu cdk deploy "${STACK}" "${CDK_FLAGS[@]}" --region "${REGION}"
@@ -273,8 +307,14 @@ for flag in --from-cfn-stack --from-state; do
   expect_log "cdkd destroy"
   expect_log "cdk destroy against AWS Emulator"
 done
-emu aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}"
-emu aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}"
+
+echo "[verify] step E: cdk / cdk, --from-cfn-stack"
+node "${LOCAL_DIST}" destroy "${STACK}" --force --aws-emulator="${EMU}"
+EMU_CFN_TABLE="$(cfn_id emu Table)"
+require EMU_CFN_TABLE
+OUT="$(invoke --from-cfn-stack)"
+check_arm "${OUT}" "${REAL_CFN_SECRET}" "${EMU_CFN_TABLE}" "${REAL_CFN_TABLE}"
+expect_log "AWS Emulator copy read as deployed by --from-cfn-stack."
 
 echo "[verify] step 5: replace the shared stack: cdk destroy, then cdkd deploy (real AWS)"
 cdk destroy "${STACK}" --force --region "${REGION}" --no-version-reporting --no-asset-metadata --no-path-metadata
@@ -283,43 +323,42 @@ purge_secret "${REAL_CFN_SECRET}"
 REAL_CDKD=1
 node "${LOCAL_DIST}" deploy "${STACK}" --region "${REGION}"
 REAL_CDKD_SECRET="$(state_id real Secret)"
-REAL_CDKD_TABLE="$(state_id real Table)"
 require REAL_CDKD_SECRET
-require REAL_CDKD_TABLE
 REAL_SECRETS+=("${REAL_CDKD_SECRET}")
-
-echo "[verify] step C: cdkd / cdkd, --from-state"
-emu aws dynamodb delete-item --table-name "${EMU_TABLE}" --key '{"pk":{"S":"cdkd-8374"}}' --region "${REGION}"
-OUT="$(invoke --from-state)"
-echo "[verify]   response: ${OUT}"
-expect_field "${OUT}" secretArn "${REAL_CDKD_SECRET}"
-expect_field "${OUT}" tableName "${EMU_TABLE}"
-expect_field "${OUT}" errors ""
-expect_field "${OUT}" secretRead true
-[ "$(emu_item_count "${EMU_TABLE}")" = 1 ] || fail "the handler's item is not in the emulator table"
-[ "$(real_item_count "${REAL_CDKD_TABLE}")" = 0 ] || fail "the handler wrote to the REAL table"
+REAL_CDKD_TABLE="$(state_id real Table)"
+REAL_CDKD_FN="$(state_id real Handler)"
+REAL_CDKD_ROLE="$(state_json real | jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId][0] // empty')"
+for v in REAL_CDKD_TABLE REAL_CDKD_FN REAL_CDKD_ROLE; do require "${v}"; done
 
 echo "[verify] step D: cdkd / cdk, --from-state"
-node "${LOCAL_DIST}" destroy "${STACK}" --force --aws-emulator="${EMU}"
-emu cdk deploy "${STACK}" "${CDK_FLAGS[@]}" --region "${REGION}"
-EMU_CFN_TABLE="$(cfn_id emu Table)"
-require EMU_CFN_TABLE
+emu aws dynamodb delete-item --table-name "${EMU_CFN_TABLE}" --key '{"pk":{"S":"cdkd-8374"}}' --region "${REGION}"
 OUT="$(invoke --from-state)"
-echo "[verify]   response: ${OUT}"
-expect_field "${OUT}" secretArn "${REAL_CDKD_SECRET}"
-expect_field "${OUT}" tableName "${EMU_CFN_TABLE}"
-expect_field "${OUT}" errors ""
+check_arm "${OUT}" "${REAL_CDKD_SECRET}" "${EMU_CFN_TABLE}" "${REAL_CDKD_TABLE}"
 expect_log "AWS Emulator copy read as deployed by --from-cfn-stack."
-[ "$(real_item_count "${REAL_CDKD_TABLE}")" = 0 ] || fail "the handler wrote to the REAL table"
+
+echo "[verify] step C: cdkd / cdkd, --from-state"
+emu aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}"
+emu aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}"
+node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}"
+EMU_TABLE="$(state_id emu Table)"
+require EMU_TABLE
+OUT="$(invoke --from-state)"
+check_arm "${OUT}" "${REAL_CDKD_SECRET}" "${EMU_TABLE}" "${REAL_CDKD_TABLE}"
+expect_log "AWS Emulator copy read as deployed by --from-state."
 
 echo "[verify] step 6: destroy the shared stack and confirm nothing is left in real AWS"
 node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
 REAL_CDKD=0
 for arn in "${REAL_SECRETS[@]}"; do purge_secret "${arn}"; done
-assert_gone "table ${REAL_CDKD_TABLE} still exists after destroy" \
-  aws dynamodb describe-table --table-name "${REAL_CDKD_TABLE}" --region "${REGION}"
-assert_gone "table ${REAL_CFN_TABLE} still exists after cdk destroy" \
-  aws dynamodb describe-table --table-name "${REAL_CFN_TABLE}" --region "${REGION}"
+for t in "${REAL_CDKD_TABLE}" "${REAL_CFN_TABLE}"; do
+  assert_gone "table ${t} still exists" aws dynamodb describe-table --table-name "${t}" --region "${REGION}"
+done
+for fn in "${REAL_CDKD_FN}" "${REAL_CFN_FN}"; do
+  assert_gone "function ${fn} still exists" aws lambda get-function --function-name "${fn}" --region "${REGION}"
+done
+for role in "${REAL_CDKD_ROLE}" "${REAL_CFN_ROLE}"; do
+  assert_gone "role ${role} still exists" aws iam get-role --role-name "${role}"
+done
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${STATE_KEY}"
 assert_gone "CloudFormation stack ${STACK} still exists" \

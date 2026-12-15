@@ -331,9 +331,10 @@ cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env
 
 The handler's calls follow the same split: `GetSecretValue` goes to real AWS
 and `PutItem` to the emulator, so a test writes only to its own table. `Ref`
-values resolve as above. An `Fn::GetAtt` value (a table's ARN, say) under
-`--from-cfn-stack` is not read back from the deployed function yet, so it is
-dropped with a warning; set it with `--env-vars` meanwhile.
+values resolve as above. An `Fn::GetAtt` value (a table's ARN, say) resolves
+from a copy read from cdkd's state, which records the attributes. From a copy
+read from CloudFormation it is not read back yet: it is dropped with a
+warning, so set it with `--env-vars` meanwhile.
 
 When a copy is missing, a warning says so:
 

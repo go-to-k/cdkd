@@ -1,6 +1,11 @@
 import { rmSync } from 'node:fs';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
-import { createWatchPredicates, resolveWatchConfig, UNNAMED_WORKLOAD } from 'cdk-local/internal';
+import {
+  createWatchPredicates,
+  getActiveWorkloadAwsWiring,
+  resolveWatchConfig,
+  UNNAMED_WORKLOAD,
+} from 'cdk-local/internal';
 import { parseContextOptions, normalizeStartApiAssumeRole } from '../../options.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -356,8 +361,13 @@ export async function localStartApiCommand(
     // so the emission is gated by `fromCfnTipEmitted.value` (one-shot per
     // server lifetime) — see `tryEmitFromCfnRedundancyTipOnce`.
     const routedStackNames = targetStacks.map((s) => s.stackName);
+    // Under AWS Emulator the bare flag is NOT the same read: it detects the
+    // emulator copy (cdkd's state or CloudFormation), where an explicit name
+    // reads CloudFormation only (go-to-k/cdkd#8374). No tip there.
+    const wiring = getActiveWorkloadAwsWiring();
+    const emulatorActive = wiring?.mode === 'emulator' || wiring?.mixed !== undefined;
     tryEmitFromCfnRedundancyTipOnce(
-      options.fromCfnStack,
+      emulatorActive ? undefined : options.fromCfnStack,
       routedStackNames,
       fromCfnTipEmitted,
       (routedStackName) => {

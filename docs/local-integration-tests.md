@@ -186,7 +186,6 @@ The test's identity needs only reads:
 | A `{{resolve:ssm:...}}` reference, with `SSM` marked | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
 | An SSM-typed template parameter, with `SSM` marked | `ssm:GetParameters` |
 | Reading a shared stack deployed with `cdk deploy` (`--from-cfn-stack`) | `cloudformation:ListStackResources` and `cloudformation:DescribeStacks` on the stack |
-| An `Fn::GetAtt` value in the function's environment, under `--from-cfn-stack` | `lambda:GetFunctionConfiguration` on the deployed function, for a cdkd version that reads the value back from it |
 
 The handler's calls to a service you do not mark go to the emulator, so they
 need no permission in real AWS. The account lookup, `sts:GetCallerIdentity`,

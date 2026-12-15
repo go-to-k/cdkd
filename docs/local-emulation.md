@@ -703,9 +703,10 @@ cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env
 | `TABLE_NAME` | `AWS::DynamoDB::Table`: not marked | The test copy (AWS Emulator) |
 
 The handler's calls follow the same split: `GetSecretValue` reaches real AWS,
-`PutItem` the emulator. Under `--from-cfn-stack`, an `Fn::GetAtt` value is not
-read back from the deployed function yet: it is dropped with a warning, so set
-it with `--env-vars` meanwhile.
+`PutItem` the emulator. An `Fn::GetAtt` value resolves from a copy read from
+cdkd's state, which records the attributes; from a copy read from
+CloudFormation it is not read back yet, so it is dropped with a warning: set it
+with `--env-vars` meanwhile.
 
 When one side has no copy, the names of its resources cannot be resolved, and
 a warning names the side and why; the excepted resources then keep the
