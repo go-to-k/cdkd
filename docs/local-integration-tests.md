@@ -186,6 +186,7 @@ permissions: {}
 jobs:
   integration:
     runs-on: ubuntu-latest
+    environment: integration-tests   # the role's trust policy names this environment
     permissions: { id-token: write, contents: read }
     steps:
       - uses: actions/checkout@v7

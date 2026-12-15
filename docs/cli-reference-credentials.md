@@ -119,7 +119,7 @@ you cannot. A function whose environment holds
 the role, start with the password in its environment, so the function's code
 would receive a value its run was never meant to have. Resolved with your own
 identity, the lookup is refused and the command stops before any container
-starts, unless an `--env-vars` file sets that variable.
+starts, unless an `--env-vars` file gives that variable a value of its own.
 
 What cdkd does for itself still uses the role. That means synthesis, reading
 state with `--from-state`, and pulling the container image, which leaves an ECR
