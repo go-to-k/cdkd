@@ -260,7 +260,11 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
   ['AWS::Lambda::EventSourceMapping', 'minted', 'AWS-assigned mapping UUID'],
   ['AWS::Lambda::Function', 'name', 'function name, unique per account and region'],
   ['AWS::Lambda::LayerVersion', 'minted', 'layer version ARN with AWS-assigned version number'],
-  ['AWS::Lambda::MicrovmImage', 'minted', 'AWS-assigned image ARN'],
+  [
+    'AWS::Lambda::MicrovmImage',
+    'name',
+    'image ARN ending in the image name; unique per account and region',
+  ],
   ['AWS::Lambda::NetworkConnector', 'minted', 'AWS-assigned connector ARN'],
   ['AWS::Lambda::Permission', 'hook', 'statement id scoped to function; function not in id'],
   [
@@ -268,7 +272,11 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
     'composite',
     'ARN from CreateFunctionUrlConfig, qualified for alias (live-probed), so qualifier is in id',
   ],
-  ['AWS::Lambda::WebFunctionEndpoint', 'minted', 'AWS-assigned endpoint ARN'],
+  [
+    'AWS::Lambda::WebFunctionEndpoint',
+    'composite',
+    'endpoint ARN carries the function and the endpoint name',
+  ],
   ['AWS::Lambda::WebFunctionRevision', 'minted', 'AWS-assigned revision ARN'],
   ['AWS::Lightsail::Alarm', 'name', 'alarm name, unique per account and region'],
   ['AWS::Logs::Delivery', 'minted', 'AWS-assigned delivery id'],
@@ -308,7 +316,11 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
     'composite',
     'tableBucketARN|namespace covers both create-only properties',
   ],
-  ['AWS::S3Tables::Table', 'minted', 'table ARN with AWS-assigned table identifier'],
+  [
+    'AWS::S3Tables::Table',
+    'composite',
+    'tableBucketARN|namespace|name carries every selector, no AWS-assigned id',
+  ],
   ['AWS::S3Tables::TableBucket', 'name', 'table bucket ARN with account, region and name'],
   ['AWS::S3Vectors::VectorBucket', 'name', 'vector bucket name, unique per account and region'],
   [
@@ -362,9 +374,24 @@ const MINTED_ID_SHAPES: Readonly<Record<string, RegExp>> = {
     /^(?:arn:aws[\w-]*:kms:[a-z0-9-]+:\d{12}:key\/)?(?:mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
 };
 
-/** Whether an SDK-created record's `physicalId` is the AWS-minted id of `resourceType`. */
+/**
+ * `minted` types whose provider's existence read does not look the resource
+ * up by that id, so a resource found by it is not proven the recorded one.
+ */
+const MINTED_ID_NOT_READ: Readonly<Record<string, string>> = {
+  'AWS::RDS::DBProxyTargetGroup':
+    'read by proxy and target group name from the record, not the ARN',
+  'AWS::BedrockAgentCore::Browser': 'its read makes no AWS call',
+  'AWS::BedrockAgentCore::CodeInterpreter': 'its read makes no AWS call',
+};
+
+/**
+ * Whether an SDK-created record's `physicalId` is the AWS-minted id of
+ * `resourceType`, and the SDK provider's existence read looks it up by it.
+ */
 export function sdkPhysicalIdIsMinted(resourceType: string, physicalId: string): boolean {
   if (physicalId === '' || !MINTED_SDK_TYPES.has(resourceType)) return false;
+  if (Object.hasOwn(MINTED_ID_NOT_READ, resourceType)) return false;
   const shape = Object.hasOwn(MINTED_ID_SHAPES, resourceType)
     ? MINTED_ID_SHAPES[resourceType]
     : undefined;

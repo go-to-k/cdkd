@@ -79,6 +79,7 @@ const ID_SPELLING: ReadonlyMap<string, readonly string[]> = new Map([
   ['AWS::Glue::Job', ['JobName']],
   ['AWS::IAM::ManagedPolicy', ['PolicyArn']],
   ['AWS::Kinesis::Stream', ['StreamName', 'StreamARN', 'StreamId']],
+  ['AWS::Lambda::MicrovmImage', ['imageIdentifier']],
   ['AWS::S3::Bucket', ['Bucket']],
   ['AWS::S3Express::DirectoryBucket', ['Bucket']],
   ['AWS::S3Tables::TableBucket', ['tableBucketARN']],

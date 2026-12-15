@@ -36,14 +36,24 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 const typesOf = (cls: string): string[] =>
   SDK_PHYSICAL_ID_CLASSES.filter(([, c]) => c === cls).map(([t]) => t);
-const MINTED = typesOf('minted');
+/**
+ * `minted` types whose existence read does not look the resource up by its
+ * id (audited per provider, #8322 review): a literal, so a type dropped from
+ * the src exclusion fails here.
+ */
+const MINTED_NOT_READ_BY_ID = [
+  'AWS::BedrockAgentCore::Browser',
+  'AWS::BedrockAgentCore::CodeInterpreter',
+  'AWS::RDS::DBProxyTargetGroup',
+];
+const MINTED = typesOf('minted').filter((t) => !MINTED_NOT_READ_BY_ID.includes(t));
 /**
  * Types whose id never proves the survivor and no identity attribute or live
  * read (an S3 bucket's holder, #6621) proves it either.
  */
 const UNPROVEN = SDK_PHYSICAL_ID_CLASSES.filter(
   ([t, c]) =>
-    c !== 'minted' &&
+    (c !== 'minted' || MINTED_NOT_READ_BY_ID.includes(t)) &&
     !Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, t) &&
     !Object.hasOwn(SURVIVOR_LIVE_READ_TYPES, t)
 ).map(([t]) => t);
@@ -69,7 +79,8 @@ describe('the population (go-to-k/cdkd#8320)', () => {
   // Literal floors: a classification that loses its rows must fail, not
   // walk an empty set.
   it('walks every class', () => {
-    expect(MINTED.length).toBeGreaterThanOrEqual(65);
+    expect(MINTED.length).toBeGreaterThanOrEqual(59);
+    for (const t of MINTED_NOT_READ_BY_ID) expect(typesOf('minted'), t).toContain(t);
     expect(UNPROVEN.length).toBeGreaterThanOrEqual(60);
     expect(typesOf('generated').sort()).toEqual([
       'AWS::CloudFormation::WaitCondition',
