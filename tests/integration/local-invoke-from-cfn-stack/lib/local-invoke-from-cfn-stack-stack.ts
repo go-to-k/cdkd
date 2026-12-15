@@ -6,6 +6,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
+import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
+import { Runtime, AgentRuntimeArtifact } from 'aws-cdk-lib/aws-bedrockagentcore';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +27,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * resource listing does not carry. `local invoke` and `local start-api`
  * (through `EchoApi`) read it back from the deployed function's own
  * `Environment.Variables`.
+ *
+ * Issue #8382: `EchoAgent` is an AgentCore Runtime whose `RoleArn` is an
+ * `Fn::GetAtt` on its auto-created role; a bare `--assume-role` reads it back
+ * from the deployed runtime (`GetAgentRuntime`), and the Lambda's from the
+ * deployed function (`GetFunctionConfiguration`).
  *
  * Table carries `removalPolicy: DESTROY` so the integ teardown is
  * fully self-contained on `cdk destroy`.
@@ -56,6 +63,10 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
         STATIC_VALUE: 'always-the-same',
       },
       timeout: cdk.Duration.seconds(10),
+      // The HOST architecture: the local container runs under `--platform`
+      // pinned to it (.claude/rules/testing.md).
+      architecture:
+        process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64,
     });
 
     // Issue #8377: the same handler behind GET /echo, for the
@@ -75,5 +86,14 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       description: 'cdkd integ local-invoke-from-cfn-stack: a --role-arn with no permissions',
     });
     new cdk.CfnOutput(this, 'NoPermissionRoleArn', { value: noPermissionRole.roleArn });
+
+    // Issue #8382: AgentCore requires an ARM64 image.
+    const agent = new Runtime(this, 'EchoAgent', {
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(path.join(__dirname, '..', 'agent'), {
+        platform: Platform.LINUX_ARM64,
+      }),
+    });
+    new cdk.CfnOutput(this, 'AgentRoleArn', { value: agent.role.roleArn });
+    new cdk.CfnOutput(this, 'HandlerRoleArn', { value: handler.role!.roleArn });
   }
 }

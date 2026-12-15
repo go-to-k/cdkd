@@ -7,7 +7,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import {
   firstUsableRegion,
   keysNotFromTemplate,
+  keysOverriddenBy,
   resolveDynamicReferencesInEnv,
+  withoutKeys,
   type AwsEmulatorWorkload,
 } from 'cdk-local/internal';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
@@ -218,7 +220,17 @@ export async function buildContainerSpec(args: {
   // unsupported intrinsic shape) warn-and-drop with context. Keys the
   // state-resolver already warned about are suppressed in the downstream
   // env-resolver's generic warn loop so the user sees one warn per key.
-  let templateEnv = getTemplateEnv(lambda.resource);
+  const lambdaCdkPath = readCdkPathOrUndefined(lambda.resource);
+  // Keys an `--env-vars` override replaces never reach state substitution or
+  // the deployed-env readback, as in `local invoke`: an override is the
+  // user's own plaintext, never a filled value judged secret by the template
+  // it replaces (go-to-k/cdkd#8377).
+  const declaredEnv = getTemplateEnv(lambda.resource);
+  const overriddenKeys = keysOverriddenBy(
+    declaredEnv,
+    (env) => resolveEnvVars(logicalId, lambdaCdkPath, env, overrides).resolved
+  );
+  let templateEnv = declaredEnv && withoutKeys(declaredEnv, overriddenKeys);
   // Keyed by stack AND, in mixed mode, this function's routed services.
   const stateBundle = stateByStack.get(
     stateBundleKey(lambda.stack.stackName, {
@@ -250,8 +262,9 @@ export async function buildContainerSpec(args: {
       templateEnv ?? {},
       audit.unresolved,
       stateBundle.deployedEnvByLambda?.get(logicalId),
-      getTemplateEnv(lambda.resource),
-      lambda.stack.template
+      declaredEnv,
+      lambda.stack.template,
+      stateBundle.state.resources
     );
     if (fill.filled.length > 0) templateEnv = fill.env;
     for (const key of fill.filled) {
@@ -270,7 +283,6 @@ export async function buildContainerSpec(args: {
       );
     }
   }
-  const lambdaCdkPath = readCdkPathOrUndefined(lambda.resource);
   const envResult = resolveEnvVars(logicalId, lambdaCdkPath, templateEnv, overrides);
   for (const key of envResult.unresolved) {
     // The state-resolver already warned for keys it tried + failed on

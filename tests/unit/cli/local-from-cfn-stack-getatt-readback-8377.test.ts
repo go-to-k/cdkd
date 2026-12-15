@@ -13,7 +13,7 @@
  * is fenced in tests/unit/local/local-role-arn-from-cfn-stack.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,7 @@ import {
 } from '../../../src/cli/commands/local-start-api.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 import type { DiscoveredRoute } from '../../../src/local/route-discovery.js';
+import { createMixedModeStateProvider } from 'cdk-local/internal';
 
 const TABLE_ARN = 'arn:aws:dynamodb:us-east-1:111111111111:table/S-Table-8377';
 const SECRET = 'deployed-secret-8377';
@@ -65,27 +66,34 @@ const ENV: Record<string, unknown> = {
   GREETING: 'hi',
 };
 
-function stack(env: Record<string, unknown> = ENV): StackInfo {
+function fn(env: Record<string, unknown>, path = 'S/Fn/Resource') {
   return {
-    stackName: 'S',
-    displayName: 'S',
-    artifactId: 'S',
+    Type: 'AWS::Lambda::Function',
+    Properties: {
+      Runtime: 'nodejs20.x',
+      Handler: 'index.handler',
+      Code: { ZipFile: 'exports.handler = async () => ({});' },
+      Environment: { Variables: env },
+    },
+    Metadata: { 'aws:cdk:path': path },
+  };
+}
+
+function stack(env: Record<string, unknown> = ENV, name = 'S'): StackInfo {
+  return {
+    stackName: name,
+    displayName: name,
+    artifactId: name,
     region: 'us-east-1',
     dependencyNames: [],
     template: {
       Resources: {
         Table: { Type: 'AWS::DynamoDB::Table', Properties: {} },
         Key: { Type: 'AWS::IAM::AccessKey', Properties: {} },
-        Fn: {
-          Type: 'AWS::Lambda::Function',
-          Properties: {
-            Runtime: 'nodejs20.x',
-            Handler: 'index.handler',
-            Code: { ZipFile: 'exports.handler = async () => ({});' },
-            Environment: { Variables: env },
-          },
-          Metadata: { 'aws:cdk:path': 'S/Fn/Resource' },
-        },
+        StreamKey: { Type: 'AWS::IVS::StreamKey', Properties: {} },
+        Fn: fn(env, `${name}/Fn/Resource`),
+        // Not routed: its configuration is never read.
+        Other: fn({ OTHER_ARN: { 'Fn::GetAtt': ['Table', 'Arn'] } }, `${name}/Other/Resource`),
       },
     },
   } as unknown as StackInfo;
@@ -95,6 +103,12 @@ function stack(env: Record<string, unknown> = ENV): StackInfo {
 const RESOURCES = {
   Table: { physicalId: 'S-Table-8377', resourceType: 'AWS::DynamoDB::Table', properties: {} },
   Key: { physicalId: 'AKIA8377', resourceType: 'AWS::IAM::AccessKey', properties: {} },
+  StreamKey: {
+    physicalId: 'arn:aws:ivs:us-east-1:111111111111:stream-key/k8377',
+    resourceType: 'AWS::IVS::StreamKey',
+    properties: {},
+  },
+  Other: { physicalId: 'S-Other-8377', resourceType: 'AWS::Lambda::Function', properties: {} },
   Fn: { physicalId: FN_PHYSICAL_ID, resourceType: 'AWS::Lambda::Function', properties: {} },
 };
 
@@ -181,6 +195,74 @@ describe('local invoke --from-cfn-stack (#8377)', () => {
     stateSource.createLocalStateProvider.mockReturnValue(provider({ TABLE_ARN: TABLE_ARN }, false));
     expect((await invoke()).env).toEqual({ TABLE_NAME: 'S-Table-8377', GREETING: 'hi' });
   });
+
+  it("a credential attribute cdkd's table names (IVS StreamKey.Value) is kept off the docker argv", async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ STREAM_KEY: SECRET }));
+    const out = await invoke({ STREAM_KEY: { 'Fn::GetAtt': ['StreamKey', 'Value'] } });
+    expect(out.env).toEqual({ STREAM_KEY: SECRET });
+    expect([...out.sensitiveEnvKeys]).toEqual(['STREAM_KEY']);
+  });
+
+  it('a credential attribute inside Fn::Sub is judged too', async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ STREAM_URL: `rtmps://x/${SECRET}` }));
+    const out = await invoke({ STREAM_URL: { 'Fn::Sub': 'rtmps://x/${StreamKey.Value}' } });
+    expect([...out.sensitiveEnvKeys]).toEqual(['STREAM_URL']);
+  });
+
+  it('a key an --env-vars override replaces is neither read back nor sensitive', async () => {
+    const p = provider({ KEY_SECRET: SECRET });
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    const file = join(workDir, 'env.json');
+    writeFileSync(file, JSON.stringify({ Fn: { KEY_SECRET: 'local-value' } }));
+    const s = stack({ KEY_SECRET: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] } });
+    const out = await resolveInvokeTemplateEnv(
+      { logicalId: 'Fn', resource: s.template.Resources!['Fn'], stack: s } as never,
+      { fromState: false, fromCfnStack: true, statePrefix: 'cdkd', envVars: file } as never
+    );
+    expect(out.env).toEqual({ KEY_SECRET: 'local-value' });
+    expect([...out.sensitiveEnvKeys]).toEqual([]);
+    expect(p.resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+  });
+
+  it('mixed mode (current upstream limit): the emulator function env is read, and only exact physical ids are swapped', async () => {
+    // DynamoDB is "real-aws" for this workload: TABLE_NAME (a Ref) takes the
+    // REAL table's name, while TABLE_ARN, read back from the EMULATOR
+    // function's env, keeps the emulator table's ARN, since cdk-local's merged
+    // provider swaps only values equal to an excepted physical id.
+    const emuArn = 'arn:aws:dynamodb:us-east-1:000000000000:table/S-Table-emu';
+    const emulator = {
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({
+        region: 'us-east-1',
+        outputs: {},
+        resources: {
+          Table: { physicalId: 'S-Table-emu', resourceType: 'AWS::DynamoDB::Table', properties: {} },
+          Fn: { physicalId: 'S-Fn-emu', resourceType: 'AWS::Lambda::Function', properties: {} },
+        },
+      })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+      resolveDeployedFunctionEnv: vi.fn(async () => ({ TABLE_ARN: emuArn })),
+    };
+    const real = {
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: RESOURCES })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    };
+    stateSource.createLocalStateProvider.mockReturnValue(
+      createMixedModeStateProvider({
+        emulator: emulator as never,
+        real: real as never,
+        realServices: ['DYNAMODB'],
+      })
+    );
+    const out = await invoke();
+    // The function's own id is the emulator's (Lambda is not excepted).
+    expect(emulator.resolveDeployedFunctionEnv).toHaveBeenCalledExactlyOnceWith('S-Fn-emu');
+    expect(out.env['TABLE_NAME']).toBe('S-Table-8377');
+    expect(out.env['TABLE_ARN']).toBe(emuArn);
+  });
 });
 
 describe('local start-api --from-cfn-stack (#8377)', () => {
@@ -251,5 +333,80 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     const { bundles, built } = await spec();
     expect(bundles.get('S')?.deployedEnvByLambda).toBeUndefined();
     expect(built.env).not.toHaveProperty('TABLE_ARN');
+  });
+
+  it("a credential attribute cdkd's table names (IVS StreamKey.Value) is kept off the docker argv", async () => {
+    stateSource.createLocalStateProvider.mockReturnValue(provider({ STREAM_KEY: SECRET }));
+    const { built } = await spec({ STREAM_KEY: { 'Fn::GetAtt': ['StreamKey', 'Value'] } });
+    expect(built.env['STREAM_KEY']).toBe(SECRET);
+    expect([...(built.sensitiveEnvKeys ?? [])]).toEqual(['STREAM_KEY']);
+  });
+
+  it('a WebSocket-only Lambda reads its deployed env too', async () => {
+    const p = provider({ TABLE_ARN: TABLE_ARN });
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    const ws = [{ routes: [{ lambdaStackName: 'S', targetLambdaLogicalId: 'Fn' }] }] as never;
+    const bundles = await loadStateForRoutedStacks(
+      [stack()],
+      [],
+      [],
+      { fromState: false, fromCfnStack: true } as never,
+      ws
+    );
+    expect(p.resolveDeployedFunctionEnv).toHaveBeenCalledExactlyOnceWith(FN_PHYSICAL_ID);
+    expect(bundles.get('S')?.deployedEnvByLambda?.get('Fn')).toEqual({ TABLE_ARN: TABLE_ARN });
+    // Its intrinsic env gates the stack's pseudo-parameter bag too.
+    expect(bundles.get('S')?.pseudoParameters).toBeDefined();
+  });
+
+  it('only routed functions are read: an unrouted sibling and an unrouted stack are not', async () => {
+    const providers: Array<ReturnType<typeof provider>> = [];
+    stateSource.createLocalStateProvider.mockImplementation(() => {
+      const p = provider({ TABLE_ARN: TABLE_ARN });
+      providers.push(p);
+      return p;
+    });
+    await loadStateForRoutedStacks([stack(), stack(ENV, 'T')], [route], [], {
+      fromState: false,
+      fromCfnStack: true,
+    } as never);
+    const reads = providers.flatMap((p) => p.resolveDeployedFunctionEnv!.mock.calls);
+    expect(reads).toEqual([[FN_PHYSICAL_ID]]);
+  });
+
+  it('a key an --env-vars override replaces is neither read back nor sensitive', async () => {
+    const p = provider({ KEY_SECRET: SECRET });
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    const env = { KEY_SECRET: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] } };
+    const overrides = { Fn: { KEY_SECRET: 'local-value' } } as never;
+    const bundles = await loadStateForRoutedStacks(
+      [stack(env)],
+      [route],
+      [],
+      { fromState: false, fromCfnStack: true } as never,
+      [],
+      overrides
+    );
+    expect(p.resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+    // Even a bundle that carries the deployed value never fills an overridden key.
+    const withDeployed = new Map(bundles);
+    withDeployed.set('S', {
+      ...bundles.get('S')!,
+      deployedEnvByLambda: new Map([['Fn', { KEY_SECRET: SECRET }]]),
+    });
+    const built = await buildContainerSpec({
+      logicalId: 'Fn',
+      stacks: [stack(env)],
+      overrides,
+      assumeRole: undefined,
+      containerHost: '127.0.0.1',
+      stsRegion: undefined,
+      inlineTmpDirs: new Set([workDir]),
+      layerTmpDirs: new Set(),
+      stateByStack: withDeployed,
+      skipPull: true,
+    });
+    expect(built.env['KEY_SECRET']).toBe('local-value');
+    expect(built.sensitiveEnvKeys).toBeUndefined();
   });
 });

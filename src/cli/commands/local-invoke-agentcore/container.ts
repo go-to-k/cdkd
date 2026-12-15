@@ -25,7 +25,7 @@ import {
   type ContainerLogStream,
 } from '../../../local/docker-runner.js';
 import { type ProfileCredentialsFile } from '../local-profile-credentials-file.js';
-import { buildContainerEnv } from './env.js';
+import { buildContainerEnv, primeDeployedRuntimeRoleArn } from './env.js';
 import {
   resolveAgentCoreImage,
   resolveFromS3BucketIntrinsic,
@@ -138,6 +138,10 @@ export async function bootAgentCoreContainer(args: {
     isA2a,
     startGuard,
   } = args;
+
+  // Bare `--assume-role` under `--from-cfn-stack`: the deployed runtime's role,
+  // read before anything asks `resolveAssumeRoleArn` (go-to-k/cdkd#8382).
+  await primeDeployedRuntimeRoleArn(options, resolved, loadedState, stateProvider);
 
   // If the fromS3 bundle's Code.S3.Bucket is an intrinsic, resolve it against
   // --from-state / --from-cfn-stack state BEFORE the image step (which needs a literal bucket

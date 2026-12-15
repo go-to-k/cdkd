@@ -4,13 +4,19 @@ import { parseContextOptions } from '../../options.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { onShutdownSignals, shutdownSignalExitCode } from '../../../utils/shutdown-signals.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/display-safe.js';
+import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
 import {
   activateLocalAwsAndRoleArn,
   profileCredentialsForWorkload,
+  stateRoleRecordIsEmulatorSide,
   warnAwsEmulatorStateSourceHint,
 } from '../../../local/local-aws-wiring.js';
-import { assertFlagRoleArn, explicitRoleArnOrThrow } from '../../../utils/role-arn.js';
+import {
+  assertFlagRoleArn,
+  explicitRoleArnOrThrow,
+  isIamRoleArn,
+} from '../../../utils/role-arn.js';
 import { checkEmulateRoleVia } from '../../options/emulate-role-via.js';
 import { synthesisStatusMessage, type SynthesisOptions } from '../../../synthesis/synthesizer.js';
 import { localCommandSynthesizer } from '../local-host-synthesizer.js';
@@ -73,7 +79,12 @@ import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { fillFromDeployedFunctionEnv } from '../../../local/deployed-env-fill.js';
 import { applyLambdaCredentialEnv } from './credentials.js';
 import { readEvent } from './event.js';
-import { maybeSuggestAssumeRole, resolveBareAssumeRoleFromState } from './execution-role.js';
+import {
+  classifyExecutionRoleArnFromState,
+  maybeSuggestAssumeRole,
+  resolveBareAssumeRoleFromState,
+} from './execution-role.js';
+import type { LocalStateProvider } from 'cdk-local';
 import {
   type ImagePlan,
   resolveLocalBuildPlan,
@@ -403,6 +414,7 @@ export async function localInvokeCommand(
       sensitiveEnvKeys,
       stateForRoleHint,
       stateRegion,
+      deployedRoleArn,
     } = await resolveInvokeTemplateEnv(lambda, options);
 
     // Auto-resolve the execution-role ARN from state when the user passed
@@ -429,11 +441,15 @@ export async function localInvokeCommand(
       if (!stateForRoleHint) {
         logger.warn(
           '--assume-role passed without an ARN, but no cdkd state was loaded. ' +
-            "Pair it with --from-state, or pass the ARN explicitly: --assume-role '<arn>'. " +
+            "Pair it with --from-state or --from-cfn-stack, or pass the ARN explicitly: --assume-role '<arn>'. " +
             "Falling back to the developer's shell credentials."
         );
       } else {
-        resolvedAssumeRoleArn = resolveBareAssumeRoleFromState(stateForRoleHint, lambda.logicalId);
+        resolvedAssumeRoleArn = resolveBareAssumeRoleFromState(
+          stateForRoleHint,
+          lambda.logicalId,
+          deployedRoleArn
+        );
       }
     } else {
       // `--no-assume-role` (false) and an absent flag (undefined) BOTH land
@@ -614,6 +630,12 @@ export interface InvokeTemplateEnvResult {
   /** The loaded state, when a state-source flag loaded one (the `--assume-role` hint path). */
   stateForRoleHint?: StackState;
   /**
+   * Bare `--assume-role` under `--from-cfn-stack`: the deployed function's
+   * role (`GetFunctionConfiguration.Role`), read only when the record carries
+   * none, as cdk-local's `local invoke` does (go-to-k/cdkd#8382).
+   */
+  deployedRoleArn?: string;
+  /**
    * The loaded state record's region: where the stack was deployed. A fallback
    * for the container's `AWS_REGION` (go-to-k/cdkd#6200).
    */
@@ -675,6 +697,7 @@ async function resolveInvokeTemplateEnvWith(
   // Keys filled from the deployed function's env: already plaintext.
   const deployedFilledKeys = new Set<string>();
   let stateForRoleHint: StackState | undefined;
+  let deployedRoleArn: string | undefined;
   // Region of the stack that owns the env: the loaded state record's.
   let ownerRegion: string | undefined;
   const declaredEnv = getTemplateEnv(lambda.resource);
@@ -723,6 +746,16 @@ async function resolveInvokeTemplateEnvWith(
           outputs: loaded.outputs,
           lastModified: 0,
         };
+        // Bare `--assume-role`: a CloudFormation listing names the role but
+        // carries no `Arn` attribute, so read the deployed function's own role
+        // while the provider is alive. A `--from-cfn-stack` read, so it runs as
+        // the caller (go-to-k/cdkd#8382).
+        deployedRoleArn = await deployedExecutionRoleArn(
+          options,
+          stateProvider,
+          stateForRoleHint,
+          lambda.logicalId
+        );
         const subContext: SubstitutionContext = {
           resources: loaded.resources,
           consumerRegion: loaded.region,
@@ -783,6 +816,7 @@ async function resolveInvokeTemplateEnvWith(
           audit.unresolved,
           declaredEnv,
           lambda.stack.template,
+          loaded.resources,
           label
         );
         templateEnv = fill.env;
@@ -858,8 +892,45 @@ async function resolveInvokeTemplateEnvWith(
     env: dynamic.env,
     sensitiveEnvKeys: new Set([...(stateAudit?.sensitiveKeys ?? []), ...dynamic.resolvedKeys]),
     ...(stateForRoleHint !== undefined && { stateForRoleHint }),
+    ...(deployedRoleArn !== undefined && { deployedRoleArn }),
     ...(ownerRegion !== undefined && { stateRegion: ownerRegion }),
   };
+}
+
+/**
+ * The deployed function's execution role for a bare `--assume-role`, read
+ * through the provider's `resolveLambdaExecutionRoleArn` only when the state
+ * record cannot answer (no ARN in it, or a mixed-mode record whose roles are
+ * the emulator's). Only the CFn provider implements the read.
+ */
+async function deployedExecutionRoleArn(
+  options: LocalInvokeOptions,
+  stateProvider: Pick<LocalStateProvider, 'resolveLambdaExecutionRoleArn'>,
+  state: StackState,
+  logicalId: string
+): Promise<string | undefined> {
+  if (options.assumeRole !== true || !stateProvider.resolveLambdaExecutionRoleArn) return undefined;
+  if (
+    !stateRoleRecordIsEmulatorSide() &&
+    classifyExecutionRoleArnFromState(state, logicalId).kind !== 'miss'
+  ) {
+    return undefined;
+  }
+  const physicalId = Object.hasOwn(state.resources, logicalId)
+    ? state.resources[logicalId]?.physicalId
+    : undefined;
+  if (!physicalId) return undefined;
+  const arn = await stateProvider.resolveLambdaExecutionRoleArn(physicalId);
+  if (arn === undefined) return undefined;
+  // Shape-checked: the provider is an interface a host may implement.
+  if (!isIamRoleArn(arn)) {
+    getLogger().warn(
+      safeMsg`--assume-role: GetFunctionConfiguration for ${quotedOrDescribed(logicalId, 'logical id')} produced a value that is not a well-formed IAM role ARN: ` +
+        safeMsg`${shellBoundedDisplay(displayIdent(arn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS }))}. Ignoring it.`
+    );
+    return undefined;
+  }
+  return arn;
 }
 
 /**

@@ -439,6 +439,59 @@ export function resolveAssumeRoleArn(
   return value;
 }
 
+/**
+ * The deployed runtime's `roleArn` (`GetAgentRuntime`), read once per run by
+ * {@link primeDeployedRuntimeRoleArn} before the synchronous
+ * {@link resolveAssumeRoleArn} is first asked (go-to-k/cdkd#8382).
+ */
+const deployedRuntimeRoleArn = new WeakMap<ResolvedAgentCoreRuntime, string>();
+
+/**
+ * Bare `--assume-role` under `--from-cfn-stack`: when neither the template
+ * nor the state record carries the runtime's role ARN (CDK's `RoleArn` is an
+ * `Fn::GetAtt`, and a CloudFormation listing carries no attributes), read it
+ * from the deployed runtime through the provider's
+ * `resolveAgentCoreRuntimeRoleArn` (`bedrock-agentcore-control:GetAgentRuntime`),
+ * as cdk-local's `local invoke-agentcore` does (go-to-k/cdkd#8382). The read
+ * is a `--from-cfn-stack` read, so cdk-local's provider makes it as the
+ * CALLER, never the `--role-arn` role; in AWS Emulator mixed mode its merged
+ * provider reads the real runtime. Only the CFn provider implements it.
+ * Called before every container boot; a no-op unless the lookup will miss.
+ */
+export async function primeDeployedRuntimeRoleArn(
+  options: LocalInvokeAgentCoreOptions,
+  resolved: ResolvedAgentCoreRuntime,
+  loaded: LocalStateRecord | undefined,
+  stateProvider: Pick<LocalStateProvider, 'resolveAgentCoreRuntimeRoleArn'> | undefined
+): Promise<void> {
+  if (options.assumeRole !== true || !loaded || !stateProvider?.resolveAgentCoreRuntimeRoleArn) {
+    return;
+  }
+  if (deployedRuntimeRoleArn.has(resolved)) return;
+  if (resolved.roleArn !== undefined && isIamRoleArn(resolved.roleArn)) return;
+  if (
+    !stateRoleRecordIsEmulatorSide() &&
+    resolveExecutionRoleArnFromState(loaded, resolved.logicalId, 'RoleArn')
+  ) {
+    return;
+  }
+  const physicalId = Object.hasOwn(loaded.resources, resolved.logicalId)
+    ? loaded.resources[resolved.logicalId]?.physicalId
+    : undefined;
+  if (!physicalId) return;
+  const liveArn = await stateProvider.resolveAgentCoreRuntimeRoleArn(physicalId);
+  if (liveArn === undefined) return;
+  // Shape-checked here too: the provider is an interface a host may implement.
+  if (!isIamRoleArn(liveArn)) {
+    getLogger().warn(
+      safeMsg`--assume-role: GetAgentRuntime for ${quotedOrDescribed(resolved.logicalId, 'logical id')} produced a value that is not a well-formed IAM role ARN: ` +
+        safeMsg`${shellBoundedDisplay(displayIdent(liveArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS }))}. Ignoring it.`
+    );
+    return;
+  }
+  deployedRuntimeRoleArn.set(resolved, liveArn);
+}
+
 const assumeRoleResolutionMemo = new WeakMap<
   ResolvedAgentCoreRuntime,
   {
@@ -472,6 +525,15 @@ function resolveAssumeRoleArnUncached(
         safeMsg`--assume-role: the template RoleArn for ${quotedOrDescribed(resolved.logicalId, 'logical id')} is not a well-formed IAM role ARN: ` +
           safeMsg`${shellBoundedDisplay(displayIdent(resolved.roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS }))}. Ignoring it.`
       );
+    }
+    // The deployed runtime's role, read by `primeDeployedRuntimeRoleArn` only
+    // when the template and the record carry none (go-to-k/cdkd#8382).
+    const live = deployedRuntimeRoleArn.get(resolved);
+    if (live !== undefined) {
+      getLogger().info(
+        safeMsg`--assume-role: auto-resolved execution role from GetAgentRuntime: ${shellBoundedDisplay(displayIdent(live, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS }))}`
+      );
+      return live;
     }
     // Mixed mode: the record's roles are the emulator's, and the role is
     // assumed in real AWS (go-to-k/cdkd#6252).

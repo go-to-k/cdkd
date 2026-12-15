@@ -132,10 +132,23 @@ export function mixedModeEmulatorRoleWarning(pin: string): string {
  */
 export function resolveBareAssumeRoleFromState(
   state: Pick<StackState, 'resources'>,
-  logicalId: string
+  logicalId: string,
+  /**
+   * The deployed function's role (`GetFunctionConfiguration.Role`), read under
+   * `--from-cfn-stack` when the record carries none (go-to-k/cdkd#8382).
+   */
+  deployedRoleArn?: string
 ): string | undefined {
   const logger = getLogger();
+  const fromDeployed = (): string => {
+    logger.info(
+      safeMsg`--assume-role: auto-resolved execution role from GetFunctionConfiguration: ${shellBoundedDisplay(displayIdent(deployedRoleArn!, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS }))}`
+    );
+    return deployedRoleArn!;
+  };
   if (stateRoleRecordIsEmulatorSide()) {
+    // cdk-local's mixed-mode provider reads the REAL function's role.
+    if (deployedRoleArn !== undefined) return fromDeployed();
     logger.warn(mixedModeEmulatorRoleWarning("--assume-role '<arn>'"));
     return undefined;
   }
@@ -146,8 +159,9 @@ export function resolveBareAssumeRoleFromState(
     );
     return arn;
   }
+  if (deployedRoleArn !== undefined) return fromDeployed();
   logger.warn(
-    safeMsg`--assume-role: could not resolve the execution role ARN from cdkd state for ${quotedOrDescribed(logicalId, 'logical id')}. ` +
+    safeMsg`--assume-role: could not resolve the execution role ARN from the deployed stack for ${quotedOrDescribed(logicalId, 'logical id')}. ` +
       "Pass the ARN explicitly: --assume-role '<arn>'. Falling back to the developer's shell credentials."
   );
   return undefined;

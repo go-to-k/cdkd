@@ -337,14 +337,16 @@ cdkd assume the function's execution role and pass those temporary
 credentials to the container, so a missing IAM permission shows up locally.
 
 ```bash
-# the function's own role, read from cdkd state
+# the function's own role, read from the deployed stack
 cdkd local invoke MyStack/Handler --from-state --assume-role
 cdkd local invoke MyStack/Handler \
   --assume-role arn:aws:iam::123456789012:role/HandlerRole
 ```
 
-- The bare `--assume-role` reads the function's role from cdkd state, so it
-  requires `--from-state`.
+- The bare `--assume-role` reads the function's role from the deployed stack,
+  so it requires `--from-state` or `--from-cfn-stack`. Under
+  `--from-cfn-stack` the role ARN comes from the deployed function's
+  configuration, read with your own credentials (`lambda:GetFunctionConfiguration`).
 - `--assume-role <arn>` assumes the role you name. The ARN must be a
   well-formed role ARN (`arn:<partition>:iam::<account>:role/<name>`, at most
   2048 characters).

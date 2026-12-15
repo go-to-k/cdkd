@@ -15,6 +15,8 @@ import { derivePartitionAndUrlSuffix } from '../../../local/ecs-task-resolver.js
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { namedEnvAwsRegion } from '../../../utils/emulator-default-region.js';
 import type { DiscoveredRoute } from '../../../local/route-discovery.js';
+import type { DiscoveredWebSocketApi } from '../../../local/websocket-route-discovery.js';
+import { resolveEnvVars, type EnvOverrideFile } from '../../../local/env-resolver.js';
 import type { RouteWithAuth } from '../../../local/authorizer-resolver.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import type { LocalStartApiOptions } from './types.js';
@@ -23,7 +25,9 @@ import { getTemplateEnv } from './env.js';
 import {
   awsEmulatorRealServices,
   groupWorkloadsRoutedApart,
+  keysOverriddenBy,
   UNNAMED_WORKLOAD,
+  withoutKeys,
   type AwsEmulatorWorkload,
 } from 'cdk-local/internal';
 import { readCdkPathOrUndefined } from '../../cdk-path.js';
@@ -120,7 +124,11 @@ export async function loadStateForRoutedStacks(
   stacks: readonly StackInfo[],
   routes: readonly DiscoveredRoute[],
   routesWithAuth: readonly RouteWithAuth[],
-  options: LocalStartApiOptions
+  options: LocalStartApiOptions,
+  /** WebSocket APIs served too: their Lambdas read state like any routed one. */
+  webSocketApis: readonly DiscoveredWebSocketApi[] = [],
+  /** `--env-vars`: a key it replaces needs no deployed-env readback. */
+  overrides?: EnvOverrideFile
 ): Promise<Map<string, StackStateBundle>> {
   const logger = getLogger();
   const out = new Map<string, StackStateBundle>();
@@ -135,7 +143,7 @@ export async function loadStateForRoutedStacks(
   // Per stack: does any reachable Lambda in it have an intrinsic-valued env
   // map — gates the per-stack STS hop.
   const intrinsicEnvStacks = new Set<string>();
-  for (const ref of reachedLambdas(routes, routesWithAuth)) {
+  for (const ref of reachedLambdas(routes, routesWithAuth, webSocketApis)) {
     for (const owner of lambdaOwners(ref, stacks)) {
       reachableStackNames.add(owner.stackName);
       const resource = owner.template.Resources?.[ref.logicalId];
@@ -202,7 +210,7 @@ export async function loadStateForRoutedStacks(
   // its record by `stateBundleKey`.
   const loads = new Map<string, { stackName: string; workload: AwsEmulatorWorkload }>();
   const lambdas: { stackName: string; workload: AwsEmulatorWorkload }[] = [];
-  for (const ref of reachedLambdas(routes, routesWithAuth)) {
+  for (const ref of reachedLambdas(routes, routesWithAuth, webSocketApis)) {
     for (const owner of lambdaOwners(ref, stacks)) {
       const resource = owner.template.Resources?.[ref.logicalId];
       lambdas.push({
@@ -280,7 +288,14 @@ export async function loadStateForRoutedStacks(
           if (l.stackName !== stackName || stateBundleKey(stackName, l.workload) !== key) continue;
           const resource = stack.template.Resources?.[logicalId];
           if (!resource || resource.Type !== 'AWS::Lambda::Function') continue;
-          if (!envHasIntrinsicValue(getTemplateEnv(resource))) continue;
+          // Keys an `--env-vars` override replaces are never filled, as in
+          // `buildContainerSpec`.
+          const declared = getTemplateEnv(resource);
+          const overridden = keysOverriddenBy(
+            declared,
+            (env) => resolveEnvVars(logicalId, l.workload.cdkPath, env, overrides).resolved
+          );
+          if (!envHasIntrinsicValue(declared && withoutKeys(declared, overridden))) continue;
           const physicalId = loaded.resources[logicalId]?.physicalId;
           if (!physicalId) continue;
           read.add(logicalId);
