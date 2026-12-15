@@ -509,6 +509,22 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       expect(lines).not.toContain('secret-derived-db');
     });
 
+    it("masks the delete's own secrets in the survivor failure's debug line", async () => {
+      const debug = vi.spyOn(ConsoleLogger.prototype, 'debug').mockImplementation(() => {});
+      responses['DescribeDBInstancesCommand'] = awsError('AccessDeniedException', 'denied for resolved-token');
+      secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds, ...INSTANCE.adds });
+      const view = survivors({ Renamed: record(props(INSTANCE.targetType)) });
+      const maskSecrets = (text: string) => text.replaceAll('resolved-token', '***');
+      await failure(
+        withStackRecords(view, () =>
+          provider().delete('Attachment', ARN, TYPE, props(CLUSTER.targetType), { maskSecrets })
+        )
+      );
+      const lines = debug.mock.calls.flat().join('\n');
+      expect(lines).toContain('denied for ***');
+      expect(lines).not.toContain('resolved-token');
+    });
+
     it("fails, writing nothing, when the survivor's target cannot be read", async () => {
       responses['DescribeDBInstancesCommand'] = awsError('AccessDeniedException', 'denied');
       secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds, ...INSTANCE.adds });
