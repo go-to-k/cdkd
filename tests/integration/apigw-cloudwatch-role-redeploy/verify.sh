@@ -13,8 +13,8 @@
 #     kept), redeploy -> FAILS on the IAM name the kept role holds.
 #   B (this build): a fresh deploy, destroy (the role is kept and still exists),
 #     redeploy -> succeeds: the new role's name differs from the kept one, the
-#     account's cloudwatchRoleArn points at the new role, and the deploy warns
-#     that it does not take the kept resources back, naming `cdkd import`.
+#     account's cloudwatchRoleArn points at the new role, and neither the
+#     destroy (which names the kept role) nor the redeploy warns.
 #   C (teardown): every kept role is deleted by direct IAM calls, and the
 #     account's cloudwatchRoleArn is put back to what it was before the run.
 #
@@ -330,9 +330,14 @@ assert_eq "B1: the account points at the deployed role" "${B_ARN1##*/}" "${B_ROL
 
 destroy_stack ok "B2 destroy" "${LOCAL_DIST}" "${NEW_STACK}"
 assert_role_exists "B2 (DeletionPolicy: Retain)" "${B_ROLE1}"
+assert_log_has "B2: the destroy names the kept role" "(AWS::IAM::Role) retained as ${B_ROLE1}" "DeletionPolicy: Retain"
 
 deploy_stack ok "B3 redeploy" "${LOCAL_DIST}" "${NEW_STACK}"
-assert_log_has "B3: the warning names the remedy" "adopt it with: cdkd import" "This deploy does not take"
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${DEPLOY_LOG}"; then
+  tail -60 "${DEPLOY_LOG}" >&2
+  fail "B3: the redeploy warned about the kept role; it creates beside it silently"
+fi
+pass "B3: no warning about the kept role"
 B_ROLE2="$(role_name_in_state "${NEW_STACK}")" || fail "B3: could not read the state"
 [ -n "${B_ROLE2}" ] || fail "B3: state records no ${ROLE_ID}"
 assert_ne "B3: the new role's name differs from the kept one" "${B_ROLE2}" "${B_ROLE1}"
@@ -364,4 +369,4 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${REL_PREFIX}" "apigw-cloudwatch-rol
 s3_assert_versions_swept "${STATE_BUCKET}" "${NEW_PREFIX}" "apigw-cloudwatch-role-redeploy state teardown"
 
 echo ""
-echo "==> apigw-cloudwatch-role-redeploy test passed (a released cdkd's redeploy collides with the role destroy kept; this build creates a new role, points the account at it, and names 'cdkd import' for the kept one)"
+echo "==> apigw-cloudwatch-role-redeploy test passed (a released cdkd's redeploy collides with the role destroy kept; this build creates a new role, points the account at it, and leaves the kept one alone without a warning)"

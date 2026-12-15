@@ -47,8 +47,8 @@
 #      record and its stack instance id, so this is a NEW lifetime with new
 #      names (go-to-k/cdkd#5064): it creates a NEW log group beside the kept
 #      one, takes nothing back (before #5064 it took the kept log group back),
-#      leaves the kept one untouched and still recorded, and warns once naming
-#      `cdkd import`. Destroy A again and delete both retained log groups.
+#      leaves the kept one untouched and still recorded, and prints no warning
+#      about it. Destroy A again and delete both retained log groups.
 #   7. Seed an EMPTY record, a failed first deploy's journal and a registry
 #      marker naming PREFIX_B (what a failed first deploy there leaves): a fresh
 #      deploy under PREFIX_A must re-claim the stale marker, print the note
@@ -868,7 +868,7 @@ if [ "${READOPT_RC}" -ne 0 ] || grep -qF "${ADOPT_REFUSAL_NEEDLE}" "${RUN_LOG}";
 fi
 # The kept log group is not announced: its new name is free, and the destroy
 # that kept it listed it.
-if grep -qF "adopt it with: cdkd import" "${RUN_LOG}"; then
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${RUN_LOG}"; then
   echo "FAIL: the new lifetime's first deploy warned about the kept log group; it creates beside it silently (go-to-k/cdkd#5064)" >&2
   exit 1
 fi
@@ -909,7 +909,7 @@ assert_gone "state ${STATE_KEY_A} still exists after the Phase 6b destroy" \
 aws logs delete-log-group --log-group-name "${LOG_GROUP_NAME}" --region "${REGION}"
 aws logs delete-log-group --log-group-name "${NEW_LOG_GROUP}" --region "${REGION}"
 aws s3 rm "s3://${STATE_BUCKET}/${RETAINED_KEY_A}" >/dev/null
-echo "    OK: the new lifetime created ${NEW_LOG_GROUP} beside the untouched kept ${LOG_GROUP_NAME} and warned; destroyed again, both log groups are deleted"
+echo "    OK: the new lifetime created ${NEW_LOG_GROUP} beside the untouched kept ${LOG_GROUP_NAME} without a warning; destroyed again, both log groups are deleted"
 
 echo ""
 echo "==> Phase 7: an EMPTY leftover record under ${PREFIX_B} (a failed first deploy's) does not block ${PREFIX_A}"

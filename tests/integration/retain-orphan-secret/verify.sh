@@ -341,9 +341,9 @@ CDKD_TEST_SECRET_ORPHAN=fixed node "${LOCAL_DIST}" deploy "${STACK}" \
   exit 1
 }
 # Its new name is free, so the redeploy says nothing about the orphan.
-if grep -qF "adopt it with: cdkd import" "${LOG}"; then
+if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${LOG}"; then
   echo "FAIL: the redeploy warned about the rollback's orphan; it creates beside it silently"
-  grep -F "adopt it with: cdkd import" "${LOG}" | sed 's/^/  /'
+  grep -F -e "adopt it with: cdkd import" -e "This deploy does not take" "${LOG}" | sed 's/^/  /'
   exit 1
 fi
 if grep -q "Adopting " "${LOG}"; then
@@ -369,7 +369,7 @@ if [ "$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}" \
   echo "FAIL: the redeploy wrote to the orphan ${PARAM_NAME} — it must leave it alone"
   exit 1
 fi
-echo "    OK: ${PARAM_NAME_2} created beside the untouched orphan ${PARAM_NAME}, with the warning"
+echo "    OK: ${PARAM_NAME_2} created beside the untouched orphan ${PARAM_NAME}, without a warning"
 
 echo "==> Phase 6: the REDEPLOY's writes must not leak either"
 # The redeploy re-persists the carried orphan record and writes the new

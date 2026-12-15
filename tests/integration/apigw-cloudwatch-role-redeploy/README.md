@@ -11,8 +11,8 @@ CloudFormation does.
   name the kept role still holds.
 - **This build**: a fresh stack names the role `{stack}-{logicalId}-{12 hex}`.
   After destroy keeps it, the redeploy creates a new role under a new name,
-  points the account's `cloudwatchRoleArn` at it, and warns that it does not
-  take the kept resource back, naming `cdkd import`.
+  points the account's `cloudwatchRoleArn` at it, and leaves the kept role
+  alone without a warning; the destroy names the kept role.
 - **Teardown**: every kept role is deleted by direct IAM calls, and the
   account's `cloudwatchRoleArn` is put back to its value before the run.
 
