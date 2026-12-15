@@ -20,7 +20,9 @@ import {
 import { wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { getLogger } from '../../utils/logger.js';
 import { coerceCfnBoolean, requireConfigString } from '../config-shape.js';
 import { sentPolicyDocument, serializeResourcePolicy } from '../emulator-secure-transport.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
@@ -63,6 +65,8 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     [TYPE, new Set(['SecretId', 'ResourcePolicy', 'BlockPublicPolicy']) as ReadonlySet<string>],
   ]);
 
+  private readonly logger = getLogger().child('EmulatorSecretResourcePolicyProvider');
+
   private client(): SecretsManagerClient {
     return getAwsClients().secretsManager;
   }
@@ -88,25 +92,42 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     );
   }
 
-  private read(p: Bag): { secretId: string; blockPublicPolicy: boolean | undefined } {
+  /**
+   * The declared request. A malformed `BlockPublicPolicy` is refused on the
+   * template path; a state-borne bag (a rollback replay, `drift --revert`)
+   * cannot be fixed by editing the template, so there it is warned about and
+   * left to AWS's default.
+   */
+  private read(
+    logicalId: string,
+    p: Bag,
+    stateBorne = false
+  ): { secretId: string; blockPublicPolicy: boolean | undefined } {
     const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
     if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
     if (p['ResourcePolicy'] == null) throw new Error(`${TYPE} needs ResourcePolicy.`);
     const declared = p['BlockPublicPolicy'];
     const blockPublicPolicy = declared == null ? undefined : coerceCfnBoolean(declared);
     if (declared != null && blockPublicPolicy === undefined) {
-      throw new Error(`BlockPublicPolicy must be true or false.`);
+      if (!stateBorne) throw new Error(`BlockPublicPolicy must be true or false.`);
+      this.logger.warn(
+        safeMsg`${logicalId}: the recorded BlockPublicPolicy is not true or false, so it is left to the Secrets Manager default.`
+      );
     }
     return { secretId, blockPublicPolicy };
   }
 
-  refuseCreate(_logicalId: string, _type: string, p: Bag): void {
-    this.read(p);
+  refuseCreate(logicalId: string, _type: string, p: Bag): void {
+    this.read(logicalId, p);
   }
 
   /** Puts the declared policy, or removes the one held when nothing is left to send. */
-  private async apply(logicalId: string, secretId: string, p: Bag): Promise<string> {
-    const { blockPublicPolicy } = this.read(p);
+  private async apply(
+    logicalId: string,
+    secretId: string,
+    p: Bag,
+    blockPublicPolicy: boolean | undefined
+  ): Promise<string> {
     const policy = serializeResourcePolicy(p['ResourcePolicy'], TYPE, logicalId);
     if (policy === undefined) {
       const out = await this.client().send(new DeleteResourcePolicyCommand({ SecretId: secretId }));
@@ -128,9 +149,16 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     p: Bag,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    const { secretId } = this.read(p);
+    const { secretId, blockPublicPolicy } = this.read(
+      logicalId,
+      p,
+      context?.replayingState === true
+    );
     try {
-      return { physicalId: await this.apply(logicalId, secretId, p), attributes: {} };
+      return {
+        physicalId: await this.apply(logicalId, secretId, p, blockPublicPolicy),
+        attributes: {},
+      };
     } catch (error) {
       throw this.wrap('create', context, error, logicalId, secretId);
     }
@@ -152,8 +180,10 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       physicalId,
       'pre-update'
     );
+    const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
+    const { blockPublicPolicy } = this.read(logicalId, p, stateBorne);
     try {
-      await this.apply(logicalId, physicalId, p);
+      await this.apply(logicalId, physicalId, p, blockPublicPolicy);
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
       throw this.wrap('update', context, error, logicalId, physicalId);

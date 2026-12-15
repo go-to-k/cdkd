@@ -148,38 +148,60 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     );
   }
 
-  private read(p: Bag): RotationRequest {
+  /**
+   * The declared request. A malformed member is refused on the template path.
+   * A state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
+   * editing the template, so there the member is warned about and left out:
+   * `RotateSecret` keeps the secret's current function, rules and external
+   * settings, and does not rotate at once.
+   */
+  private read(logicalId: string, p: Bag, stateBorne = false): RotationRequest {
     const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
     if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
-    const immediate = p['RotateImmediatelyOnUpdate'];
-    const rotateImmediately = immediate == null ? true : coerceCfnBoolean(immediate);
-    if (rotateImmediately === undefined) {
-      throw new Error('RotateImmediatelyOnUpdate must be true or false.');
-    }
+    const member = <T>(name: string, fallback: T, readValue: () => T): T => {
+      try {
+        return readValue();
+      } catch (error) {
+        if (!stateBorne) throw error;
+        this.logger.warn(
+          safeMsg`${logicalId}: the recorded ${name} is malformed, so it is left out and the secret keeps its current setting.`
+        );
+        return fallback;
+      }
+    };
     return {
       secretId,
-      lambdaArn: optionalString(p['RotationLambdaARN'], 'RotationLambdaARN'),
-      rules: rotationRules(p['RotationRules']),
-      rotateImmediately,
-      hosted: p['HostedRotationLambda'] != null,
-      externalRoleArn: optionalString(
-        p['ExternalSecretRotationRoleArn'],
-        'ExternalSecretRotationRoleArn'
+      lambdaArn: member('RotationLambdaARN', undefined, () =>
+        optionalString(p['RotationLambdaARN'], 'RotationLambdaARN')
       ),
-      externalMetadata: externalMetadata(p['ExternalSecretRotationMetadata']),
+      rules: member('RotationRules', undefined, () => rotationRules(p['RotationRules'])),
+      rotateImmediately: member('RotateImmediatelyOnUpdate', false, () => {
+        const immediate = p['RotateImmediatelyOnUpdate'];
+        const value = immediate == null ? true : coerceCfnBoolean(immediate);
+        if (value === undefined)
+          throw new Error('RotateImmediatelyOnUpdate must be true or false.');
+        return value;
+      }),
+      hosted: p['HostedRotationLambda'] != null,
+      externalRoleArn: member('ExternalSecretRotationRoleArn', undefined, () =>
+        optionalString(p['ExternalSecretRotationRoleArn'], 'ExternalSecretRotationRoleArn')
+      ),
+      externalMetadata: member('ExternalSecretRotationMetadata', undefined, () =>
+        externalMetadata(p['ExternalSecretRotationMetadata'])
+      ),
     };
   }
 
-  refuseCreate(_logicalId: string, _type: string, p: Bag): void {
-    this.read(p);
+  refuseCreate(logicalId: string, _type: string, p: Bag): void {
+    this.read(logicalId, p);
   }
 
   /**
    * Turns rotation on as declared and returns the secret ARN. A hosted
    * rotation function alone enables nothing: there is no function to call.
    */
-  private async apply(logicalId: string, secretId: string, p: Bag): Promise<string> {
-    const r = this.read(p);
+  private async apply(logicalId: string, r: RotationRequest): Promise<string> {
+    const secretId = r.secretId;
     if (r.hosted) {
       const outcome = r.lambdaArn
         ? 'cdkd sets up rotation with RotationLambdaARN alone'
@@ -215,11 +237,11 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     p: Bag,
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
-    const { secretId } = this.read(p);
+    const request = this.read(logicalId, p, context?.replayingState === true);
     try {
-      return { physicalId: await this.apply(logicalId, secretId, p), attributes: {} };
+      return { physicalId: await this.apply(logicalId, request), attributes: {} };
     } catch (error) {
-      throw this.wrap('create', context, error, logicalId, secretId);
+      throw this.wrap('create', context, error, logicalId, request.secretId);
     }
   }
 
@@ -239,8 +261,11 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
       physicalId,
       'pre-update'
     );
+    const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
+    // `SecretId` is create-only: the update addresses the recorded secret.
+    const request = { ...this.read(logicalId, p, stateBorne), secretId: physicalId };
     try {
-      await this.apply(logicalId, physicalId, p);
+      await this.apply(logicalId, request);
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
       throw this.wrap('update', context, error, logicalId, physicalId);

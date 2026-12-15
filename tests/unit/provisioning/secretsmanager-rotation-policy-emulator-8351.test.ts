@@ -328,3 +328,55 @@ describe('AWS Emulator RotationSchedule (#8351)', () => {
     expect(await rotationProvider().import(importInput)).toEqual({ physicalId: ARN, attributes: {} });
   });
 });
+
+describe('a state-borne update (rollback replay, drift --revert) warns where the template path refuses', () => {
+  it.each([{ replayingState: true }, { desiredFromAwsReadback: true }])(
+    'ResourcePolicy: a malformed recorded BlockPublicPolicy is left to AWS (%o)',
+    async (context) => {
+      const warn = warnings();
+      await policyProvider().update(
+        'Policy',
+        ARN,
+        POLICY_TYPE,
+        { SecretId: ARN, ResourcePolicy: POLICY, BlockPublicPolicy: 'maybe' },
+        {},
+        context
+      );
+      expect(input('PutResourcePolicyCommand')).toEqual({ SecretId: ARN, ResourcePolicy: JSON.stringify(POLICY) });
+      expect(warn()).toMatch(/Policy: the recorded BlockPublicPolicy/);
+    }
+  );
+
+  it('ResourcePolicy: the template path refuses it before any call', async () => {
+    await expect(
+      policyProvider().update('Policy', ARN, POLICY_TYPE, { SecretId: ARN, ResourcePolicy: POLICY, BlockPublicPolicy: 'maybe' }, {})
+    ).rejects.toThrow(/BlockPublicPolicy must be true or false/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([{ replayingState: true }, { desiredFromAwsReadback: true }])(
+    'RotationSchedule: malformed recorded members are left out and nothing rotates at once (%o)',
+    async (context) => {
+      const warn = warnings();
+      await rotationProvider().update(
+        'Rotation',
+        ARN,
+        ROTATION_TYPE,
+        { SecretId: ARN, RotationLambdaARN: LAMBDA, RotationRules: 'weekly', RotateImmediatelyOnUpdate: 'soon' },
+        {},
+        context
+      );
+      expect(input('RotateSecretCommand')).toEqual({ SecretId: ARN, RotationLambdaARN: LAMBDA, RotateImmediately: false });
+      expect(warn()).toMatch(/recorded RotationRules is malformed[\s\S]*recorded RotateImmediatelyOnUpdate is malformed/);
+    }
+  );
+
+  it('RotationSchedule: the template path refuses them before any call, addressing the recorded secret otherwise', async () => {
+    await expect(
+      rotationProvider().update('Rotation', ARN, ROTATION_TYPE, { SecretId: ARN, RotationRules: 'weekly' }, {})
+    ).rejects.toThrow(/RotationRules/);
+    expect(send).not.toHaveBeenCalled();
+    await rotationProvider().update('Rotation', ARN, ROTATION_TYPE, { SecretId: 'db', RotationLambdaARN: LAMBDA }, {});
+    expect(input('RotateSecretCommand')!['SecretId']).toBe(ARN);
+  });
+});
