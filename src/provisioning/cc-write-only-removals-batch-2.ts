@@ -199,4 +199,47 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       ),
     },
   ],
+  [
+    'AWS::EC2::Instance',
+    {
+      BlockDeviceMappings: refuse(
+        'removing BlockDeviceMappings requires replacing the instance and its root volume',
+        'keep BlockDeviceMappings explicit or preview replacement using the diff command with --replace-resource <LogicalId> for a top-level instance'
+      ),
+      PropagateTagsToVolumeOnCreation: NO_OP,
+    },
+  ],
+  [
+    'AWS::EC2::Volume',
+    {
+      MultiAvailabilityZoneConfiguration: NO_OP,
+    },
+  ],
+  [
+    'AWS::EC2::VPCEndpointService',
+    {
+      ContributorInsightsEnabled: refuse(
+        'the endpoint service remained available on both paths, but the service read did not report whether Contributor Insights was enabled',
+        'keep ContributorInsightsEnabled explicitly set to the intended value'
+      ),
+    },
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::Listener',
+    {
+      DefaultActions: refuse(
+        'both paths left the forwarding action active and lost the dependency that keeps the target group until the listener is gone',
+        'keep DefaultActions declared with the intended target group'
+      ),
+    },
+  ],
+  [
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    {
+      EnableCapacityReservationProvisionStabilize: refuse(
+        'the load balancer stayed active on both paths, but the read does not show whether future capacity reservations will wait for stabilization',
+        'keep EnableCapacityReservationProvisionStabilize explicit to control when the update completes'
+      ),
+    },
+  ],
 ];

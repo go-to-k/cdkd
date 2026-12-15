@@ -714,6 +714,7 @@
         "diff-fail-on-destructive",
         "drift-cc-unset-keys",
         "dynamodb-autoscaling",
+        "ec2-instance-volume-attachment-drift",
         "efs-immutable-replacement",
         "elasticache-replicationgroup-getatt",
         "emr-cluster",
@@ -1519,6 +1520,7 @@
         "cc-to-sdk-reroute-rest-api",
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-write-only-kept-beside",
+        "ec2-instance-volume-attachment-drift",
         "eventbridge-archive"
       ]
     },
@@ -1579,6 +1581,7 @@
         "cc-write-only-kept-beside",
         "codebuild-project",
         "drift-cc-unset-keys",
+        "ec2-instance-volume-attachment-drift",
         "eventbridge-archive",
         "foreign-holder-creates",
         "generated-name-lifecycle",
