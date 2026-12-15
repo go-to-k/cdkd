@@ -1,4 +1,8 @@
-import { DescribeDBClustersCommand, DescribeDBInstancesCommand, RDSClient } from '@aws-sdk/client-rds';
+import {
+  DescribeDBClustersCommand,
+  DescribeDBInstancesCommand,
+  RDSClient,
+} from '@aws-sdk/client-rds';
 import {
   DescribeDBClustersCommand as DescribeDocDBClustersCommand,
   DescribeDBInstancesCommand as DescribeDocDBInstancesCommand,
@@ -14,7 +18,7 @@ import {
   DescribeSecretCommand,
   GetSecretValueCommand,
   PutSecretValueCommand,
-  SecretsManagerClient,
+  type SecretsManagerClient,
 } from '@aws-sdk/client-secrets-manager';
 import {
   RESOURCE_NOT_FOUND,
@@ -30,6 +34,7 @@ import {
 import { markRedactedCause, wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
+import { getAwsClients } from '../../utils/aws-clients.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -40,7 +45,8 @@ import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
-import { errorNamed } from '../resource-absence.js';
+import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { arnInRegion } from './orphan-absence-ids.js';
 
 const TYPE = 'AWS::SecretsManager::SecretTargetAttachment';
 type Bag = Record<string, unknown>;
@@ -66,9 +72,7 @@ const IDENTIFIER_KEY: Readonly<Record<string, string | null>> = {
 /** The keys an attachment of `targetType` adds; every key any target adds when unknown. */
 export function attachmentKeys(targetType: unknown): string[] {
   const known = typeof targetType === 'string' && Object.hasOwn(IDENTIFIER_KEY, targetType);
-  const ids = known
-    ? [IDENTIFIER_KEY[targetType]]
-    : [...new Set(Object.values(IDENTIFIER_KEY))];
+  const ids = known ? [IDENTIFIER_KEY[targetType]] : [...new Set(Object.values(IDENTIFIER_KEY))];
   return ['engine', 'host', 'port', ...ids.filter((k): k is string => k !== null)];
 }
 
@@ -137,23 +141,21 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
 
   private getClients(): NonNullable<typeof this.clients> {
     if (!this.clients) {
-      const config = () => ({
-        ...ambientClientDefaults(),
-        ...(this.region ? { region: this.region } : {}),
-      });
+      const region = this.region ? { region: this.region } : {};
       this.clients = {
-        sm: new SecretsManagerClient(config()),
-        rds: new RDSClient(config()),
-        docdb: new DocDBClient(config()),
-        redshift: new RedshiftClient(config()),
-        serverless: new RedshiftServerlessClient(config()),
+        // The deploy bag's client, as AWS::SecretsManager::Secret's provider uses.
+        sm: getAwsClients().secretsManager,
+        rds: new RDSClient({ ...ambientClientDefaults(), ...region }),
+        docdb: new DocDBClient({ ...ambientClientDefaults(), ...region }),
+        redshift: new RedshiftClient({ ...ambientClientDefaults(), ...region }),
+        serverless: new RedshiftServerlessClient({ ...ambientClientDefaults(), ...region }),
       };
     }
     return this.clients;
   }
 
   /** An AWS failure is named by its class; its text goes to debug, masked. */
-  private wrap(
+  private wrapOperationError(
     op: 'create' | 'update' | 'delete',
     mask: MaskerFn | undefined,
     error: unknown,
@@ -185,7 +187,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     }
     if (!Object.hasOwn(IDENTIFIER_KEY, targetType)) {
       throw new Error(
-        `TargetType must be one of ${Object.keys(IDENTIFIER_KEY).join(', ')} (got ${JSON.stringify(targetType)}).`
+        `TargetType must be one of ${Object.keys(IDENTIFIER_KEY).join(', ')} (got '${targetType}').`
       );
     }
     return { secretId, targetId, targetType };
@@ -287,7 +289,9 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     const before = parseSecretObject(current.SecretString, logicalId);
     const after = change({ ...before });
     if (JSON.stringify(after) !== JSON.stringify(before)) {
-      await sm.send(new PutSecretValueCommand({ SecretId: arn, SecretString: JSON.stringify(after) }));
+      await sm.send(
+        new PutSecretValueCommand({ SecretId: arn, SecretString: JSON.stringify(after) })
+      );
     }
     return arn;
   }
@@ -306,12 +310,14 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
         : await this.secretArn(secretId);
       return { physicalId: arn, attributes: {} };
     } catch (error) {
-      throw this.wrap('create', context?.maskSecrets, error, logicalId, secretId);
+      throw this.wrapOperationError('create', context?.maskSecrets, error, logicalId, secretId);
     }
   }
 
   private async secretArn(secretId: string): Promise<string> {
-    const { ARN } = await this.getClients().sm.send(new DescribeSecretCommand({ SecretId: secretId }));
+    const { ARN } = await this.getClients().sm.send(
+      new DescribeSecretCommand({ SecretId: secretId })
+    );
     return ARN ?? secretId;
   }
 
@@ -356,7 +362,7 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       });
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
-      throw this.wrap('update', context?.maskSecrets, error, logicalId, physicalId);
+      throw this.wrapOperationError('update', context?.maskSecrets, error, logicalId, physicalId);
     }
   }
 
@@ -387,8 +393,16 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       ) {
         return;
       }
-      const thrown = this.wrap('delete', context?.maskSecrets, error, logicalId, physicalId);
-      throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+      const thrown = this.wrapOperationError(
+        'delete',
+        context?.maskSecrets,
+        error,
+        logicalId,
+        physicalId
+      );
+      throw error instanceof Error && error.name.includes('NotFound')
+        ? markNotGone(thrown)
+        : thrown;
     }
   }
 
@@ -430,6 +444,32 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
       result['TargetType'] = targetType;
     }
     return result;
+  }
+
+  /**
+   * go-to-k/cdkd#7977: the attachment is gone when its secret is (the keys go
+   * with it). A live secret reads `false`: whether it still holds the keys
+   * says nothing about another record writing them.
+   */
+  async readResourceAbsence(
+    physicalId: string,
+    type: string,
+    context: { expectedRegion: string }
+  ): Promise<boolean | undefined> {
+    if (type !== TYPE) return undefined;
+    if (!arnInRegion(physicalId, 'secretsmanager', context.expectedRegion, /^secret:[^:]+$/)) {
+      return undefined;
+    }
+    const sm = this.getClients().sm;
+    return readAbsenceInRegion(
+      sm,
+      context.expectedRegion,
+      async () => {
+        const { ARN } = await sm.send(new DescribeSecretCommand({ SecretId: physicalId }));
+        return ARN === undefined || ARN === physicalId ? false : undefined;
+      },
+      (error) => errorNamed(error, 'ResourceNotFoundException')
+    );
   }
 
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 105,
-    "wrapped": 97,
+    "classifiedCount": 106,
+    "wrapped": 98,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -740,6 +740,14 @@
     {
       "file": "secretsmanager-secret-provider.ts",
       "className": "SecretsManagerSecretProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "secretsmanager-secret-target-attachment-provider.ts",
+      "className": "EmulatorSecretTargetAttachmentProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

@@ -541,6 +541,26 @@ Cloud Control ID. If you still get `DBClusterParameterGroupNotFoundFault`
 or `DBParameterGroupNotFoundFault` for that ID, destroy the affected
 emulator stack and deploy it again, passing `--aws-emulator` both times.
 
+### A secret attachment adds no host or port
+
+With `--aws-emulator`, cdkd writes what an
+`AWS::SecretsManager::SecretTargetAttachment` adds to the secret itself, as
+CloudFormation does on AWS: `engine`, `host`, `port` and the target's
+identifier key, merged into the secret's JSON as a new version. Removing the
+attachment removes those keys again. On real AWS, the type still uses Cloud
+Control.
+
+| Target type | Keys added |
+| --- | --- |
+| `AWS::RDS::DBCluster`, `AWS::DocDB::DBCluster`, `AWS::Redshift::Cluster` | `engine`, `host`, `port`, `dbClusterIdentifier` |
+| `AWS::RDS::DBInstance`, `AWS::DocDB::DBInstance` | `engine`, `host`, `port`, `dbInstanceIdentifier` |
+| `AWS::RedshiftServerless::Namespace` | `engine`, `host`, `port` (from its workgroup), `namespaceName` |
+| `AWS::DocDBElastic::Cluster` | Nothing; cdkd warns and leaves the secret unchanged |
+
+An attachment that an earlier deploy created through the emulator's Cloud
+Control left the secret unchanged. Destroy that stack and deploy it again
+once, passing `--aws-emulator` both times.
+
 ### An EventBridge archive is missing, or a replay finds nothing
 
 cdkd creates `AWS::Events::Archive` through its own SDK provider, so

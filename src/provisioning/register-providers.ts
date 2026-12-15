@@ -196,10 +196,8 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
   // On AWS this remains a Cloud Control type. The emulator's Cloud Control
   // returns an id but never writes the connection information (#8349).
   if (EmulatorSecretTargetAttachmentProvider.isActive()) {
-    registry.register(
-      'AWS::SecretsManager::SecretTargetAttachment',
-      new EmulatorSecretTargetAttachmentProvider()
-    );
+    const attachment = new EmulatorSecretTargetAttachmentProvider();
+    for (const type of attachment.handledProperties.keys()) registry.register(type, attachment);
   }
   registry.register('AWS::SSM::Parameter', new SSMParameterProvider());
   registry.register('AWS::SSM::Document', new SSMDocumentProvider());
