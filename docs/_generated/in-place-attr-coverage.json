@@ -1,16 +1,16 @@
 {
   "specVersion": "0.1.241",
   "summary": {
-    "sdkTypes": 136,
+    "sdkTypes": 134,
     "sdkPairs": 395,
     "sdkMoving": 88,
-    "ccTypes": 1621,
-    "ccPairs": 5819,
+    "ccTypes": 1623,
+    "ccPairs": 5821,
     "ccByRule": {
       "no-in-place-update": 997,
       "creation-timestamp": 398,
-      "own-identity": 656,
-      "primary-identifier": 585,
+      "own-identity": 657,
+      "primary-identifier": 586,
       "arn-template": 125,
       "update-timestamp": 387,
       "creator": 26,

@@ -202,17 +202,14 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     for (const type of attachment.handledProperties.keys()) registry.register(type, attachment);
   }
   // The same for a secret's resource policy and rotation schedule (#8351).
-  if (EmulatorSecretResourcePolicyProvider.isActive()) {
-    registry.register(
-      'AWS::SecretsManager::ResourcePolicy',
-      new EmulatorSecretResourcePolicyProvider()
-    );
-  }
-  if (EmulatorSecretRotationScheduleProvider.isActive()) {
-    registry.register(
-      'AWS::SecretsManager::RotationSchedule',
-      new EmulatorSecretRotationScheduleProvider()
-    );
+  // Registered by `handledProperties`, as above: not Tier 1 on real AWS.
+  for (const Emulated of [
+    EmulatorSecretResourcePolicyProvider,
+    EmulatorSecretRotationScheduleProvider,
+  ]) {
+    if (!Emulated.isActive()) continue;
+    const provider = new Emulated();
+    for (const type of provider.handledProperties.keys()) registry.register(type, provider);
   }
   registry.register('AWS::SSM::Parameter', new SSMParameterProvider());
   registry.register('AWS::SSM::Document', new SSMDocumentProvider());
