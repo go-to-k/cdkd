@@ -37,7 +37,7 @@ asset-migration	2026-11-29T14:02:00Z	PASS	647	verify.sh	rc ok, orph clean; #7208
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
 athena-workgroup-update	2026-12-13T12:11:44Z	PASS	160	verify.sh	rc ok, orph clean, PR #8221
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-backup	2026-12-12T07:41:12Z	PASS	126	verify.sh	rc ok, orph clean; Phase 1d/1e vault lock removal refused (#8081)
+backup	2026-12-15T07:58:21Z	PASS	110	verify.sh	us-east-1; governance lock removal refused before AWS call; destroy 0 errors, 0 orphans; bucket purged
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
@@ -51,8 +51,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-15T07:41:28Z	PASS	205	verify.sh	rc ok, orph clean
-cc-api-fallback-transitions	2026-12-15T07:33:27Z	PASS	85	verify.sh	rc ok, orph clean
+cc-api-fallback	2026-12-15T07:56:05Z	PASS	265	verify.sh	us-east-1; HTTP and REST option omissions verified; destroy 0 errors, 0 orphans; bucket purged
+cc-api-fallback-transitions	2026-12-15T07:53:36Z	PASS	90	verify.sh	us-east-1; both API paths and replacement verified; destroy 0 errors, 0 orphans; bucket purged
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-ec2-volume-iops	2026-11-29T11:15:47Z	PASS	168	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -343,7 +343,7 @@ kinesis-esm-filter	2026-11-28T20:23:02Z	PASS	117	verify.sh	lane B #7208 destroy-
 kinesis-stream-mode-switch	2026-12-03T09:56:24Z	PASS	426	verify.sh	rc ok, orph clean (#7634)
 kinesisvideo-empty-tags-update	2026-12-13T13:32:46Z	PASS	191	verify.sh	rc ok, orph clean, PR #8223
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
-kvs-import-source-replace	2026-12-11T13:29:22Z	PASS	85	verify.sh	rc ok, orph clean (#8054)
+kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; ImportSource removal refused as replacement; destroy 0 errors, 0 orphans; bucket purged
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-15T05:26:43Z	PASS	110	verify.sh	us-east-1, no orphans, dedicated bucket removed
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -496,7 +496,7 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-sns-topic-subscriptions	2026-12-13T14:42:53Z	PASS	170	verify.sh	rc ok, orph clean
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-15T07:36:44Z	PASS	151	verify.sh	rc ok, orph clean
+recreate-via-cc-api	2026-12-15T07:56:55Z	PASS	160	verify.sh	us-east-1; SDK to Cloud Control and S3 preflight verified; destroy 0 errors, 0 orphans; bucket purged
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

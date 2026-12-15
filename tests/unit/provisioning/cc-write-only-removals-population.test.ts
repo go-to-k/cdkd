@@ -176,6 +176,43 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     expect(wrong).toEqual([]);
   });
 
+  it.each([
+    ['AWS::SSM::Parameter', 'Policies', true],
+    ['AWS::ApiGateway::RestApi', 'Body', true],
+    ['AWS::ApiGateway::RestApi', 'FailOnWarnings', false],
+    ['AWS::ApiGateway::RestApi', 'Mode', false],
+    ['AWS::ApiGateway::RestApi', 'Parameters', false],
+    ['AWS::ApiGatewayV2::Api', 'DisableSchemaValidation', true],
+    ['AWS::ApiGatewayV2::Api', 'Body', true],
+    ['AWS::ApiGatewayV2::Api', 'BasePath', true],
+    ['AWS::ApiGatewayV2::Api', 'FailOnWarnings', true],
+    ['AWS::EC2::SecurityGroup', 'SecurityGroupIngress', true],
+    ['AWS::S3::Bucket', 'LifecycleConfiguration', true],
+    ['AWS::SSM::Parameter', 'AllowedPattern', true],
+    ['AWS::SSM::Parameter', 'Description', true],
+    ['AWS::SSM::Parameter', 'Tier', true],
+    ['AWS::Cognito::UserPool', 'EnabledMfas', true],
+  ] as const)(
+    'classifies %s.%s with no sibling on the CC route (#8310)',
+    (type, property, refused) => {
+      const row = CC_WRITE_ONLY_REMOVALS.get(type)?.[property];
+      expect(row?.evidence).toBe('#8310');
+      expect(refusedByFinder(type, property, true)).toBe(refused);
+      expect(refusedByFinder(type, property, false)).toBe(false);
+    }
+  );
+
+  it.each([
+    ['AWS::ApiGatewayV2::Api', 'BasePath', 'Body'],
+    ['AWS::ApiGatewayV2::Api', 'FailOnWarnings', 'Body'],
+  ])('only allows %s.%s with %s present (#8310)', (type, key, sibling) => {
+    expect(decideCcWriteOnlyRemoval(type, key, undefined, (s) => s === sibling)).toEqual({
+      refused: false,
+      why: 'no-op-cfn-parity',
+    });
+    expect(decideCcWriteOnlyRemoval(type, key, undefined, (s) => s !== sibling).refused).toBe(true);
+  });
+
   it('holds every measured row to a key this ledger owns (a tier-1 type on a cc-api record included)', () => {
     const rows = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
       Object.keys(props).map((property) => [type, property] as const)

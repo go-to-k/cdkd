@@ -403,6 +403,7 @@
         "apigw-stage-props",
         "apigw-stage-throttling",
         "apigw-vpclink-integration-target",
+        "cc-api-fallback",
         "cc-to-sdk-reroute-common-types-7",
         "cc-to-sdk-reroute-rest-api",
         "destroy-nested-cross-region",
@@ -447,6 +448,9 @@
         ],
         "apigw-vpclink-integration-target": [
           "l1"
+        ],
+        "cc-api-fallback": [
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-7": [
           "l1"

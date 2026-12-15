@@ -545,7 +545,7 @@ describe('the alternative population (#8196)', () => {
     expect([...NOT_ALTERNATIVES.keys()].filter((key) => !candidates.includes(key))).toEqual([]);
   });
 
-  it('holds each group to real top-level properties, at least one write-only, none a measured refusal', () => {
+  it('holds each group to real top-level properties, at least one write-only, no unexpected measured refusal', () => {
     const bad: string[] = [];
     for (const [type, groups] of CC_WRITE_ONLY_ALTERNATIVES) {
       const keys = new Set(topLevel(top[type]));
@@ -554,8 +554,14 @@ describe('the alternative population (#8196)', () => {
         if (!group.some((m) => writeOnlyTop(type).has(m))) bad.push(`${type} ${group} (no write-only)`);
         for (const member of group) {
           if (!keys.has(member)) bad.push(`${type}.${member} (unknown)`);
-          // A measured refusal names its own cause; supersession must not skip it.
-          if (CC_WRITE_ONLY_REMOVALS.get(type)?.[member]?.verdict === 'refuse') {
+          // The #8310 Body refusal covers retained routes only. A new
+          // BodyS3Location imports their replacement (#5264, #8196).
+          const replacesRoutes =
+            (type === 'AWS::ApiGateway::RestApi' || type === 'AWS::ApiGatewayV2::Api') &&
+            member === 'Body' &&
+            group.length === 2 &&
+            group.includes('BodyS3Location');
+          if (!replacesRoutes && CC_WRITE_ONLY_REMOVALS.get(type)?.[member]?.verdict === 'refuse') {
             bad.push(`${type}.${member} (measured refusal)`);
           }
         }

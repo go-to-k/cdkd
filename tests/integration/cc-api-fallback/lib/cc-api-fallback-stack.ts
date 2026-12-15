@@ -93,7 +93,23 @@ export class CcApiFallbackStack extends cdk.Stack {
     const s3Key = process.env.CC_BODY_S3_KEY;
     const fromS3 = s3Bucket !== undefined && s3Key !== undefined;
     const declares = fromS3 || (bodyEdit !== undefined && Number(bodyEdit) >= 2);
+    const rest = process.env.CC_REST_OPTIONS;
+    if (rest === 'seed' || rest === 'omit') {
+      new cdk.CfnResource(this, 'RestProbe', {
+        type: 'AWS::ApiGateway::RestApi',
+        properties: {
+          Name: 'cdkd-cc-api-fallback-rest-probe',
+          Description: rest,
+          DisableExecuteApiEndpoint: true,
+          EndpointConfiguration: { Types: ['REGIONAL'] },
+          ...(rest === 'seed'
+            ? { Mode: 'merge', FailOnWarnings: true, Parameters: { endpointConfigurationTypes: 'REGIONAL' } }
+            : {}),
+        },
+      });
+    }
     new apigwv2.CfnApi(this, 'SdkUnwiredApi', {
+      ...(process.env.CC_HTTP_OPTIONS === '1' ? { basePath: 'ignore', failOnWarnings: false } : {}),
       ...(declares
         ? {
             description: 'cdkd-5260-declared',

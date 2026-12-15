@@ -8,7 +8,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 629
+# Ceiling: 611
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -23,8 +23,8 @@ AWS::AmplifyGen3::App SourceConfig
 AWS::AmplifyGen3::Environment EnvironmentVariables
 AWS::AmplifyGen3::IntegrationConfiguration EnvironmentVariables
 AWS::ApiGateway::Deployment StageDescription StageName
-AWS::ApiGateway::RestApi Body BodyS3Location CloneFrom FailOnWarnings Mode Parameters
-AWS::ApiGatewayV2::Api BasePath Body BodyS3Location CredentialsArn DisableSchemaValidation FailOnWarnings RouteKey Target
+AWS::ApiGateway::RestApi BodyS3Location CloneFrom
+AWS::ApiGatewayV2::Api BodyS3Location CredentialsArn RouteKey Target
 AWS::ApiGatewayV2::Authorizer AuthorizerCredentialsArn AuthorizerPayloadFormatVersion AuthorizerResultTtlInSeconds AuthorizerUri EnableSimpleResponses
 AWS::ApiGatewayV2::Route AuthorizerId RequestParameters
 AWS::AppConfig::Extension LatestVersionNumber
@@ -43,7 +43,6 @@ AWS::ApplicationInsights::Application AttachMissingPermission ComponentMonitorin
 AWS::Athena::WorkGroup WorkGroupConfiguration WorkGroupConfigurationUpdates
 AWS::AuditManager::Assessment Delegations Description Name Scope
 AWS::AutoScaling::AutoScalingGroup SkipZonalShiftValidation
-AWS::Backup::BackupVault LockConfiguration
 AWS::BackupGateway::Hypervisor LogGroupArn Name Password Username
 AWS::Batch::ComputeEnvironment ReplaceComputeEnvironment UpdatePolicy
 AWS::Batch::JobDefinition ResourceRetentionPolicy
@@ -70,7 +69,6 @@ AWS::CloudFormation::TypeActivation AutoUpdate ExecutionRoleArn MajorVersion Typ
 AWS::CloudFront::AnycastIpList IpamCidrConfigs
 AWS::CloudFront::ConnectionFunction AutoPublish
 AWS::CloudFront::DistributionTenant ManagedCertificateRequest OnDomainTakeover
-AWS::CloudFront::KeyValueStore ImportSource
 AWS::CloudFront::TrustStore CaCertificatesBundleSource
 AWS::CloudWatch::Integration Credential
 AWS::CodeBuild::Project Triggers
@@ -80,7 +78,6 @@ AWS::CodePipeline::Webhook RegisterWithThirdParty TargetPipelineVersion
 AWS::CodeStarNotifications::NotificationRule EventTypeId TargetAddress
 AWS::Cognito::IdentityPool CognitoEvents CognitoStreams PushSync
 AWS::Cognito::ManagedLoginBranding ReturnMergedResources
-AWS::Cognito::UserPool EnabledMfas
 AWS::Config::ConformancePack TemplateBody TemplateS3Uri TemplateSSMDocumentDetails
 AWS::Config::OrganizationConformancePack TemplateBody TemplateS3Uri
 AWS::Connect::Prompt S3Uri
@@ -133,7 +130,6 @@ AWS::EC2::Instance AdditionalInfo BlockDeviceMappings PropagateTagsToVolumeOnCre
 AWS::EC2::NatGateway MaxDrainDurationSeconds
 AWS::EC2::NetworkInterface PublicIpDnsHostnameTypeSpecification
 AWS::EC2::RouteServer PersistRoutesDuration
-AWS::EC2::SecurityGroup SecurityGroupIngress
 AWS::EC2::Subnet EnableLniAtDeviceIndex
 AWS::EC2::TransitGateway EncryptionSupport
 AWS::EC2::TransitGatewayPeeringAttachment Options
@@ -278,14 +274,12 @@ AWS::Route53::RecordSet Comment
 AWS::Route53GlobalResolver::FirewallDomainList DomainFileUrl Domains
 AWS::Route53Profiles::ProfileAssociation Arn
 AWS::Route53Resolver::FirewallDomainList DomainFileUrl Domains
-AWS::S3::Bucket AccessControl LifecycleConfiguration MetadataConfiguration ReplicationConfiguration
+AWS::S3::Bucket AccessControl MetadataConfiguration ReplicationConfiguration
 AWS::SES::EmailIdentity DkimSigningAttributes
 AWS::SES::MailManagerIngressPoint IngressPointConfiguration
-AWS::SES::ReceiptRule After
 AWS::SNS::Subscription Region
 AWS::SSM::Association WaitForSuccessTimeoutSeconds
 AWS::SSM::Document Attachments UpdateMethod
-AWS::SSM::Parameter AllowedPattern Description Policies Tier
 AWS::SSMContacts::Contact Plan
 AWS::SSMContacts::ContactChannel DeferActivation
 AWS::SSMContacts::Plan RotationIds
