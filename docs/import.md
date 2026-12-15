@@ -609,7 +609,8 @@ cdkd also looks up RDS parameter groups by `DBClusterParameterGroupName` or
 `--resource`.
 It finds an `AWS::SecretsManager::SecretTargetAttachment` by its `SecretId`
 there too, when the secret already holds the declared target's identifier
-and connection keys, and records the secret's ARN.
+and connection keys, and records the secret's ARN. An attachment to a
+DocumentDB elastic cluster writes no keys there, so it is never found.
 
 ### Found without a flag
 

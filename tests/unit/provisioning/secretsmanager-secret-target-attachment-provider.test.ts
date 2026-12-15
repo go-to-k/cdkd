@@ -336,7 +336,20 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       link = link.cause;
     }
     expect((error.cause as Error).name).toBe('AccessDeniedException');
+    expect((error.cause as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode).toBe(400);
     expect(debug.mock.calls.flat().join('\n')).not.toContain(PASSWORD);
+  });
+
+  it("keeps a retryable phrase of the withheld text, never the rest", async () => {
+    responses[CLUSTER.reply[0]] = CLUSTER.reply[1];
+    responses['PutSecretValueCommand'] = awsError(
+      'AccessDeniedException',
+      `${PASSWORD} is not authorized to perform: secretsmanager:PutSecretValue`
+    );
+    const error = await failure(provider().create('Attachment', TYPE, props(CLUSTER.targetType)));
+    const cause = error.cause as Error;
+    expect(cause.message).toBe('AccessDeniedException: not authorized to perform');
+    expect(cause.message).not.toContain(PASSWORD);
   });
 
   it('logs AWS text, masked, for a failure before the secret is read', async () => {
@@ -431,10 +444,10 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       expect(isMarkedNotGone(error)).toBe(true);
     });
 
-    it('refuses another region before touching the secret', async () => {
-      await expect(provider().delete('Attachment', ARN, TYPE, {}, { expectedRegion: 'eu-west-1' })).rejects.toThrow(
-        /region/i
-      );
+    it('refuses another region before touching the secret, marked not gone', async () => {
+      const error = await failure(provider().delete('Attachment', ARN, TYPE, {}, { expectedRegion: 'eu-west-1' }));
+      expect(error.message).toMatch(/region/i);
+      expect(isMarkedNotGone(error)).toBe(true);
       expect(send).not.toHaveBeenCalled();
     });
 
@@ -536,9 +549,14 @@ describe('AWS Emulator SecretTargetAttachment (#8349)', () => {
       expect(await provider().import(input(props(CLUSTER.targetType)))).toBeNull();
     });
 
-    it('adopts an elastic cluster attachment by the secret alone', async () => {
-      expect(await provider().import(input(props(ELASTIC)))).toEqual({ physicalId: ARN, attributes: {} });
-      expect(commands()).toEqual(['DescribeSecretCommand']);
+    it('adopts no elastic cluster attachment: it writes nothing that would prove one', async () => {
+      expect(await provider().import(input(props(ELASTIC)))).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('adopts nothing for a DocumentDB target whose secret names an RDS cluster of the same id', async () => {
+      secret = JSON.stringify({ password: PASSWORD, ...CLUSTER.adds });
+      expect(await provider().import(input(props('AWS::DocDB::DBCluster')))).toBeNull();
     });
   });
 

@@ -31,7 +31,11 @@ import {
   type ResourceUpdateResult,
   type UpdateContext,
 } from '../../types/resource.js';
-import { markRedactedCause, wrapMaskedAwsError } from '../../deployment/retryable-errors.js';
+import {
+  markRedactedCause,
+  RETRYABLE_ERROR_MESSAGE_PATTERNS,
+  wrapMaskedAwsError,
+} from '../../deployment/retryable-errors.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -143,9 +147,14 @@ function attachedTo(value: Bag, targetType: unknown, targetId: unknown): boolean
   );
 }
 
-/** `error` without its message: the class and the fields retries read, nothing AWS wrote as text. */
+/**
+ * `error` without its message: the class and the fields retries read, plus
+ * any of cdkd's own retryable phrases the message held (fixed text, so a
+ * transient failure stays retryable), nothing else AWS wrote.
+ */
 function withheldCause(error: Error): Error {
-  const copy = new Error(error.name);
+  const phrases = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter((p) => error.message.includes(p));
+  const copy = new Error([error.name, ...phrases].join(': '));
   copy.name = error.name;
   const source = error as unknown as Record<string, unknown>;
   for (const key of ['$metadata', '$fault', '$retryable', '$service', 'Code', 'code']) {
@@ -484,7 +493,11 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     properties?: Bag,
     context?: DeleteContext
   ): Promise<void> {
-    await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-delete');
+    try {
+      await this.assertRegion(logicalId, physicalId, context?.expectedRegion, 'pre-delete');
+    } catch (error) {
+      throw markNotGone(error);
+    }
     const keys = attachmentKeys(properties?.['TargetType']);
     const mark: SecretReadMark = { read: false };
     try {
@@ -540,6 +553,10 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
     try {
       return { keys, info: await this.connection(holderId, targetType, targetId) };
     } catch (error) {
+      // Before any read of the secret, so AWS's text may go to debug (`--verbose`).
+      this.logger.debug(
+        safeMsg`${logicalId}: ${holderId}'s target read failed: ${describeAwsFailure(error).detail}`
+      );
       throw new ProvisioningError(
         `${logicalId}: ${holderId} still attaches the secret, but its target could not be read (${describeAwsFailure(error).summary}). The secret is unchanged; run the command again once ${holderId}'s target can be read.`,
         TYPE,
@@ -630,8 +647,8 @@ export class EmulatorSecretTargetAttachmentProvider implements ResourceProvider 
         ? IDENTIFIER_KEY[targetType]
         : undefined;
     try {
-      if (idKey === undefined) return null;
-      if (idKey === null) return { physicalId: await this.secretArn(id), attributes: {} };
+      // An elastic cluster's attachment writes nothing, so nothing proves it.
+      if (!idKey) return null;
       const current = await this.getClients().sm.send(new GetSecretValueCommand({ SecretId: id }));
       const value = readSecretObject(current.SecretString);
       if (!value || !attachedTo(value, targetType, input.properties['TargetId'])) return null;
