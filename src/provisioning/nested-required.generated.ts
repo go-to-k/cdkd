@@ -4391,7 +4391,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ['AWS::ObservabilityAdmin::DatasetIntegration', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::ObservabilityAdmin::OrganizationCentralizationRule',
-    '{"Rule":{"$":["Destination","Source"],"Destination":{"$":["Region"],"DestinationLogsConfiguration":{"BackupConfiguration":{"$":["Region"]},"LogGroupNameConfiguration":{"$":["LogGroupNamePattern"]},"LogsEncryptionConfiguration":{"$":["EncryptionStrategy"]},"TagPropagationConfiguration":{"$":["DestinationRoleArn"]}},"DestinationMetricsConfiguration":{"BackupConfiguration":{"$":["Region"]}}},"Source":{"$":["Regions"],"SourceLogsConfiguration":{"$":["EncryptedLogGroupStrategy"]}}},"Tags":{"$":["Key","Value"]}}',
+    '{"Rule":{"$":["Destination","Source"],"Destination":{"$":["Region"],"DestinationLogsConfiguration":{"BackupConfiguration":{"$":["Region"]},"LogGroupNameConfiguration":{"$":["LogGroupNamePattern"]},"LogsEncryptionConfiguration":{"$":["EncryptionStrategy"]},"TagPropagationConfiguration":{"$":["DestinationRoleArn"]}},"DestinationMetricsConfiguration":{"BackupConfiguration":{"$":["Region"]}},"DestinationProfilesConfiguration":{"BackupConfiguration":{"$":["Region"]}}},"Source":{"$":["Regions"],"SourceLogsConfiguration":{"$":["EncryptedLogGroupStrategy"]}}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::ObservabilityAdmin::OrganizationTelemetryRule',
@@ -4589,8 +4589,15 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     '{"CustomInstructions":{"$":["CustomInstructionsString"]},"DataSetRelations":{"$":["Left","Right"],"Left":{"$":["ColumnNames","DataSetArn"]},"Right":{"$":["ColumnNames","DataSetArn"]}},"DataSets":{"$":["DataSetArn"]},"Permissions":{"$":["Actions","Principal"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::QuickSight::VPCConnection', '{"Tags":{"$":["Key","Value"]}}'],
-  ['AWS::RAM::Permission', '{"Tags":{"$":["Key","Value"]}}'],
-  ['AWS::RAM::ResourceShare', '{"Tags":{"$":["Key","Value"]}}'],
+  [
+    'AWS::RAM::Permission',
+    '{"PermissionTemplateParameters":{"$":["Description","Name","Type"]},"Tags":{"$":["Key","Value"]}}',
+  ],
+  ['AWS::RAM::PermissionAssociation', '{"PermissionTemplateParameters":{"$":["Name","Values"]}}'],
+  [
+    'AWS::RAM::ResourceShare',
+    '{"PermissionTemplateParameters":{"$":["PermissionArn"],"PermissionTemplateParameters":{"$":["Name","Values"]}},"Tags":{"$":["Key","Value"]}}',
+  ],
   [
     'AWS::Rbin::Rule',
     '{"ExcludeResourceTags":{"$":["ResourceTagKey","ResourceTagValue"]},"ResourceTags":{"$":["ResourceTagKey","ResourceTagValue"]},"RetentionPeriod":{"$":["RetentionPeriodUnit","RetentionPeriodValue"]},"Tags":{"$":["Key","Value"]}}',

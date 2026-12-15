@@ -1,7 +1,7 @@
 {
   "_comment": ["Per type of tests/fixtures/cfn-registry-top-level-required.json with a required list: the","properties a CREATE change set of `Properties: {}` named as `Required property [X] not","found` (early validation; nothing executed). Written by scripts/measure-top-level-required.ts","(go-to-k/cdkd#8082); read by scripts/gen-top-level-required.ts."],
   "region": "us-east-1",
-  "measuredOn": "2026-12-13",
+  "measuredOn": "2026-12-15",
   "evidence": "#8082",
   "types": {
     "Alexa::ASK::Skill": {"required":["AuthenticationConfiguration","SkillPackage","VendorId"],"refused":[]},
@@ -385,7 +385,7 @@
     "AWS::Comprehend::Flywheel": {"required":["DataAccessRoleArn","DataLakeS3Uri","FlywheelName"],"refused":["DataAccessRoleArn","DataLakeS3Uri","FlywheelName"]},
     "AWS::ComputeOptimizer::AutomationRule": {"required":["Name","RecommendedActionTypes","RuleType","Schedule","Status"],"refused":["Name","RecommendedActionTypes","RuleType","Schedule","Status"]},
     "AWS::Config::AggregationAuthorization": {"required":["AuthorizedAccountId","AuthorizedAwsRegion"],"refused":["AuthorizedAccountId","AuthorizedAwsRegion"]},
-    "AWS::Config::ConfigRule": {"required":["Source"],"refused":["Source"],"other":["CONFIG_RECORDER_VALIDATION: Configuration Recorder not found. AWS Config resources require a Configuration Recorder to be created before deployment. For more information, see: https://docs.aws.amazon.com/config/latest/developerguide/"]},
+    "AWS::Config::ConfigRule": {"required":["Source"],"refused":["Source"]},
     "AWS::Config::ConfigurationRecorder": {"required":["RoleARN"],"refused":["RoleARN"]},
     "AWS::Config::ConformancePack": {"required":["ConformancePackName"],"refused":[]},
     "AWS::Config::Connector": {"required":["ConnectorConfiguration"],"refused":["ConnectorConfiguration"]},
@@ -1597,6 +1597,7 @@
     "AWS::SSO::Assignment": {"required":["InstanceArn","PermissionSetArn","PrincipalId","PrincipalType","TargetId","TargetType"],"refused":[]},
     "AWS::SSO::InstanceAccessControlAttributeConfiguration": {"required":["InstanceArn"],"refused":["InstanceArn"]},
     "AWS::SSO::PermissionSet": {"required":["InstanceArn","Name"],"refused":[]},
+    "AWS::SSO::TrustedTokenIssuer": {"required":["InstanceArn","Name","TrustedTokenIssuerConfiguration","TrustedTokenIssuerType"],"unrecognized":true},
     "AWS::StepFunctions::Activity": {"required":["Name"],"refused":["Name"]},
     "AWS::StepFunctions::StateMachine": {"required":["RoleArn"],"refused":[]},
     "AWS::StepFunctions::StateMachineVersion": {"required":["StateMachineArn"],"refused":["StateMachineArn"]},

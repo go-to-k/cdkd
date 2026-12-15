@@ -3919,6 +3919,10 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"PermissionTemplateParameters":{"$":"array","[]":{"$":"object"}},"PolicyTemplate":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
+    'AWS::RAM::PermissionAssociation',
+    '{"PermissionTemplateParameters":{"$":"array","[]":{"$":"object","Values":{"$":"array"}}}}',
+  ],
+  [
     'AWS::RAM::ResourceShare',
     '{"PermissionArns":{"$":"array"},"PermissionTemplateParameters":{"$":"array","[]":{"$":"object","PermissionTemplateParameters":{"$":"array","[]":{"$":"object","Values":{"$":"array"}}}}},"Principals":{"$":"array"},"ResourceArns":{"$":"array"},"ResourceShareConfiguration":{"$":"object"},"Sources":{"$":"array"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],

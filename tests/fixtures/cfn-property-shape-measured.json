@@ -1,7 +1,7 @@
 {
   "_comment": ["Per type of tests/fixtures/cfn-registry-property-shapes.json with a fixed-kind path: the path a","CREATE change set (never executed) declared with the opposite JSON kind, and whether","CloudFormation refused it (`expected type: JSONArray` / `JSONObject`). Written by","scripts/measure-property-shape.ts (go-to-k/cdkd#8099); read by scripts/gen-property-shape.ts."],
   "region": "us-east-1",
-  "measuredOn": "2026-12-12",
+  "measuredOn": "2026-12-15",
   "evidence": "#8099",
   "types": {
     "AWS::AccessAnalyzer::Analyzer": {"path":"AnalyzerConfiguration","expected":"object","refused":true},
@@ -1256,7 +1256,8 @@
     "AWS::QuickSight::Topic": {"path":"ConfigOptions","expected":"object","refused":true},
     "AWS::QuickSight::TopicV2": {"path":"CustomInstructions","expected":"object","refused":true},
     "AWS::QuickSight::VPCConnection": {"path":"DnsResolvers","expected":"array","refused":true},
-    "AWS::RAM::Permission": {"path":"PolicyTemplate","expected":"object","refused":true},
+    "AWS::RAM::Permission": {"path":"PermissionTemplateParameters","expected":"array","refused":true},
+    "AWS::RAM::PermissionAssociation": {"path":"PermissionTemplateParameters","expected":"array","refused":true},
     "AWS::RAM::ResourceShare": {"path":"PermissionArns","expected":"array","refused":true},
     "AWS::Rbin::Rule": {"path":"ExcludeResourceTags","expected":"array","refused":true},
     "AWS::RDS::ClusterSnapshot": {"path":"AvailabilityZones","expected":"array","refused":true},
@@ -1540,6 +1541,7 @@
     "AWS::SSO::Instance": {"path":"Tags","expected":"array","refused":true},
     "AWS::SSO::InstanceAccessControlAttributeConfiguration": {"path":"AccessControlAttributes","expected":"array","refused":true},
     "AWS::SSO::PermissionSet": {"path":"CustomerManagedPolicyReferences","expected":"array","refused":false},
+    "AWS::SSO::TrustedTokenIssuer": {"unrecognized":true},
     "AWS::StepFunctions::Activity": {"path":"EncryptionConfiguration","expected":"object","refused":true},
     "AWS::StepFunctions::StateMachine": {"path":"Definition","expected":"object","refused":false},
     "AWS::StepFunctions::StateMachineAlias": {"path":"DeploymentPreference","expected":"object","refused":true},

@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5944
+# Ceiling: 5945
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -29,6 +29,7 @@ nested-required AWS::IoTManagedIntegrations::ManagedThing 5a88618898f5
 nested-required AWS::IoTManagedIntegrations::OtaTask d7a6a0490a2e
 nested-required AWS::NimbleStudio::Studio 8dd322761b39
 nested-required AWS::RTBFabric::LinkRoutingRule ad572303a6c7
+nested-required AWS::SSO::TrustedTokenIssuer 30be701aff97
 nested-required AWS::SageMaker::ExperimentTrialComponent d7a6a0490a2e
 nested-required-combinator AWS::ARCRegionSwitch::Plan Workflows.Steps.ExecutionBlockConfiguration.ArcRoutingControlConfig RegionAndRoutingControls
 nested-required-combinator AWS::ARCRegionSwitch::Plan Workflows.Steps.ExecutionBlockConfiguration.AuroraProvisionedScalingConfig GlobalClusterIdentifier,InstanceArns,RegionDatabaseClusterArns
@@ -825,10 +826,6 @@ nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSetRelations 
 nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSetRelations.Left ColumnNames,DataSetArn
 nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSetRelations.Right ColumnNames,DataSetArn
 nested-required-orphan AWS::QuickSight::TopicV2 TopicV2Details.DataSets DataSetArn
-nested-required-orphan AWS::RAM::Permission PermissionTemplateParameterDeclaration Description,Name,Type
-nested-required-orphan AWS::RAM::PermissionAssociation PermissionTemplateParameter Name,Values
-nested-required-orphan AWS::RAM::ResourceShare PermissionArnTemplateParameters PermissionArn
-nested-required-orphan AWS::RAM::ResourceShare PermissionArnTemplateParameters.PermissionTemplateParameters Name,Values
 nested-required-orphan AWS::SSMContacts::Rotation DailySetting HandOffTime
 nested-required-orphan AWS::SecurityHub::AutomationRule BooleanFilter Value
 nested-required-orphan AWS::ServiceCatalog::CloudFormationProduct ConnectionParameters.CodeStar ArtifactPath,Branch,ConnectionArn,Repository
@@ -4411,6 +4408,7 @@ property-shape AWS::IoTManagedIntegrations::OtaTask abe3f9a5b113
 property-shape AWS::IoTManagedIntegrations::ProvisioningProfile 5ae0101f70cf
 property-shape AWS::NimbleStudio::Studio 8a0a522d8de1
 property-shape AWS::QuickSight::Account 36eedd235963
+property-shape AWS::SSO::TrustedTokenIssuer 340609f19fbd
 property-shape-unprobed AWS::ACMPCA::Certificate 23 831d3a7b410e
 property-shape-unprobed AWS::ACMPCA::CertificateAuthority 20 2b6a70488666
 property-shape-unprobed AWS::AIOps::InvestigationGroup 8 595c2dbff9a5
@@ -5484,7 +5482,7 @@ property-shape-unprobed AWS::Oam::Link 4 a972ed912bd9
 property-shape-unprobed AWS::Oam::Sink 1 0848298ed88c
 property-shape-unprobed AWS::ObservabilityAdmin::Connector 30 b0c1e6a7fe1d
 property-shape-unprobed AWS::ObservabilityAdmin::DatasetIntegration 1 b4b29323506a
-property-shape-unprobed AWS::ObservabilityAdmin::OrganizationCentralizationRule 14 2fbfb269aaae
+property-shape-unprobed AWS::ObservabilityAdmin::OrganizationCentralizationRule 17 29fa71fafd0e
 property-shape-unprobed AWS::ObservabilityAdmin::OrganizationTelemetryRule 34 f09823c0c9b4
 property-shape-unprobed AWS::ObservabilityAdmin::S3TableIntegration 4 4ee4f368607f
 property-shape-unprobed AWS::ObservabilityAdmin::TelemetryPipelines 8 d439ff346629
@@ -5567,8 +5565,9 @@ property-shape-unprobed AWS::QuickSight::Theme 83 92a18303fa5f
 property-shape-unprobed AWS::QuickSight::Topic 67 6a6d52dab7c1
 property-shape-unprobed AWS::QuickSight::TopicV2 14 8850299bd48a
 property-shape-unprobed AWS::QuickSight::VPCConnection 6 5363b172a305
-property-shape-unprobed AWS::RAM::Permission 2 706b7fbcabfa
-property-shape-unprobed AWS::RAM::ResourceShare 6 e880ca741df2
+property-shape-unprobed AWS::RAM::Permission 4 2eabffc4e3bf
+property-shape-unprobed AWS::RAM::PermissionAssociation 2 9e3f42b64cd2
+property-shape-unprobed AWS::RAM::ResourceShare 11 364b7a0cd1d3
 property-shape-unprobed AWS::RDS::ClusterSnapshot 2 706b7fbcabfa
 property-shape-unprobed AWS::RDS::CustomDBEngineVersion 2 706b7fbcabfa
 property-shape-unprobed AWS::RDS::DBCluster 11 feb9cce87334
@@ -5935,6 +5934,7 @@ top-level-required AWS::IoTManagedIntegrations::OtaTask aa9be6ef3bc0
 top-level-required AWS::IoTManagedIntegrations::ProvisioningProfile c6b03b036f80
 top-level-required AWS::NimbleStudio::Studio f3c12e4f310e
 top-level-required AWS::QuickSight::Account 0d673498106d
+top-level-required AWS::SSO::TrustedTokenIssuer e346b498f34e
 top-level-required AWS::SageMaker::ExperimentTrialComponent 0ff67c6a31a0
 undeclared AWS::CustomerProfiles::IntentDefinition 2fa80bb2b58a
 undeclared AWS::DeviceFarm::DevicePool 81fdda837662
@@ -5954,4 +5954,5 @@ undeclared AWS::IoTManagedIntegrations::OtaTask ff05252f11eb
 undeclared AWS::IoTManagedIntegrations::ProvisioningProfile e0dbaee531a0
 undeclared AWS::NimbleStudio::Studio 08799d48fd46
 undeclared AWS::QuickSight::Account 6ecee73342db
+undeclared AWS::SSO::TrustedTokenIssuer 14dde31627dd
 undeclared AWS::SageMaker::ExperimentTrialComponent 041ea22b4337

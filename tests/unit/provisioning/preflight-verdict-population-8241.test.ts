@@ -60,7 +60,7 @@ const BASELINE = 'scripts/preflight-unmeasured-baseline.txt';
 /** Literal, so raising it shows in review: the baseline only shrinks. */
 // #8286: the one-path capture stores Tags. A separate CREATE change set
 // also refused an array at Tags[], which the capture cannot store.
-const CEILING = 5944;
+const CEILING = 5945;
 
 const capture = (name: string): Record<string, unknown> => readTypes<unknown>(`tests/fixtures/cfn-registry-${name}.json`);
 const unreachedCapture = readTypes<Unreached>('tests/fixtures/cfn-registry-unreached-nested-required.json');

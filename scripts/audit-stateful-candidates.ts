@@ -661,6 +661,13 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'endpoints. The source and target databases hold the data, and the replication ' +
       'tasks are separate resources.',
   ],
+  [
+    'AWS::SSO::TrustedTokenIssuer',
+    '(a) DECLARED CONTENT: an Identity Center trust in an external OIDC issuer — its ' +
+      'name, type and `OidcJwtConfiguration` (issuer URL, claim and attribute paths, JWKS ' +
+      'option) are all written in the template. Users and tokens stay with the issuer and ' +
+      'the instance; a recreate loses only the minted ARN.',
+  ],
 ]);
 
 /**
