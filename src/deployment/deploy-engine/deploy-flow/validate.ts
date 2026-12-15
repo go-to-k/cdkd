@@ -5,7 +5,10 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { validateUndeclaredProperties } from '../../../provisioning/undeclared-properties.js';
 import { resolveCfnIgnoredProperties } from '../../../provisioning/cfn-ignored-properties.js';
 import { validateScalarTypes } from '../../../provisioning/schema-scalar-coerce.js';
-import { emulatorCcRouteWarnings } from '../../../provisioning/emulator-cc-noop-types.js';
+import {
+  emulatorCcRouteWarnings,
+  type EmulatorRoute,
+} from '../../../provisioning/emulator-cc-noop-types.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 /**
@@ -44,10 +47,21 @@ export async function validateAndBuildGraph(
     const declared = Object.entries(effectiveTemplate.Resources || {}).map(([logicalId, r]) => ({
       logicalId,
       resourceType: r.Type,
+      properties: r.Properties,
+      provisionedBy: currentState.resources[logicalId]?.provisionedBy,
+      previousProperties: currentState.resources[logicalId]?.properties,
     }));
-    for (const line of emulatorCcRouteWarnings(declared, (type) =>
-      engine.providerRegistry.getProviderType(type)
-    )) {
+    for (const line of emulatorCcRouteWarnings(declared, (resource): EmulatorRoute => {
+      try {
+        const { provisionedBy } = engine.providerRegistry.getProviderFor({
+          ...resource,
+          quiet: true,
+        });
+        return provisionedBy === 'cc-api' ? 'cloud-control' : 'sdk';
+      } catch {
+        return null; // An unroutable type is refused elsewhere, not warned about here.
+      }
+    })) {
       engine.logger.warn(line);
     }
   }

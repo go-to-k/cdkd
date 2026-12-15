@@ -6,8 +6,9 @@
   `secretsmanager-rotation-schedule-provider.ts` (`RotateSecret`, rotating at
   once unless `RotateImmediatelyOnUpdate` is `false`; `CancelRotateSecret` on
   removal) and `secretsmanager-resource-policy-provider.ts` (`PutResourcePolicy`
-  with `BlockPublicPolicy`; `DeleteResourcePolicy` on removal), as
-  CloudFormation does. `Ref` stays the secret ARN, and real AWS keeps the Cloud
+  blocking public policies unless `BlockPublicPolicy` is `false`;
+  `DeleteResourcePolicy` on removal), as CloudFormation does; a renamed
+  construct keeps its policy or rotation. `Ref` stays the secret ARN, and real AWS keeps the Cloud
   Control route. A `HostedRotationLambda` has no function in the emulator: cdkd
   warns, and enables rotation only when `RotationLambdaARN` is declared too.
   A resource an earlier deploy created through the emulator's Cloud Control

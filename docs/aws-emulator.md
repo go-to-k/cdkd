@@ -568,9 +568,11 @@ With `--aws-emulator`, cdkd applies an `AWS::SecretsManager::RotationSchedule`
 and an `AWS::SecretsManager::ResourcePolicy` itself, as CloudFormation does on
 AWS. The schedule calls `RotateSecret` with your rotation function and rules
 and rotates at once unless `RotateImmediatelyOnUpdate` is `false`; removing it
-turns rotation off. The policy is attached with `PutResourcePolicy`, honoring
-`BlockPublicPolicy`; removing it deletes the policy. On real AWS, both types
-still use Cloud Control.
+turns rotation off. The policy is attached with `PutResourcePolicy`; as in
+CloudFormation, a policy granting broad access is refused unless
+`BlockPublicPolicy` is `false`. Removing it deletes the policy. When you
+rename the construct, the secret keeps the renamed resource's policy or
+rotation. On real AWS, both types still use Cloud Control.
 
 AWS Emulator runs the rotation function. Secrets Manager refuses the schedule
 unless the function's policy lets `secretsmanager.amazonaws.com` invoke it,
@@ -581,7 +583,7 @@ rotation isn't complete`, as on AWS.
 A `HostedRotationLambda` (CDK's `hostedRotation`) is a function the
 `AWS::SecretsManager-2024-09-16` transform creates on AWS, and the emulator has
 none. cdkd warns, and turns rotation on only when `RotationLambdaARN` is set
-too. To test rotation in the emulator, deploy a rotation function in the stack
+too; changing a schedule to a hosted function alone turns rotation off. To test rotation in the emulator, deploy a rotation function in the stack
 and pass its ARN.
 
 A schedule or policy that an earlier deploy created through the emulator's

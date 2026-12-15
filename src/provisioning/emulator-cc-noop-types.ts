@@ -58,24 +58,32 @@ export const EMULATOR_CC_APPLIED_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::Logs::LogStream', 'logs describe-log-streams lists it'],
 ]);
 
-/** Where a type goes in this run: an SDK provider, Cloud Control, or neither (custom, unsupported). */
+/** Where a resource goes in this run: an SDK provider, Cloud Control, or neither (unsupported). */
 export type EmulatorRoute = 'sdk' | 'cloud-control' | null;
 
+/** A template resource, with whatever its route is decided from. */
+export interface EmulatorRoutedResource {
+  logicalId: string;
+  resourceType: string;
+}
+
 /**
- * The pre-flight warnings for the template's Cloud Control types: one per
- * measured no-op type, naming its resources, then one line listing every
+ * The pre-flight warnings for the template's resources routed to Cloud
+ * Control, by each resource's own route (a recorded `provisionedBy: 'cc-api'`
+ * or an SDK-unwired property sends an SDK type there too): one per measured
+ * no-op type, naming its resources, then one line listing every other
  * Cloud Control type in neither table. Pure: the caller gates it on
  * `--aws-emulator` and logs the lines.
  */
-export function emulatorCcRouteWarnings(
-  resources: ReadonlyArray<{ logicalId: string; resourceType: string }>,
-  routeOf: (resourceType: string) => EmulatorRoute
+export function emulatorCcRouteWarnings<R extends EmulatorRoutedResource>(
+  resources: ReadonlyArray<R>,
+  routeOf: (resource: R) => EmulatorRoute
 ): string[] {
   const noop = new Map<string, string[]>();
   const unverified = new Set<string>();
-  for (const { logicalId, resourceType } of resources) {
-    if (resourceType === 'AWS::CDK::Metadata' || routeOf(resourceType) !== 'cloud-control')
-      continue;
+  for (const resource of resources) {
+    const { logicalId, resourceType } = resource;
+    if (resourceType === 'AWS::CDK::Metadata' || routeOf(resource) !== 'cloud-control') continue;
     if (EMULATOR_CC_NOOP_TYPES.has(resourceType)) {
       noop.set(resourceType, [...(noop.get(resourceType) ?? []), logicalId]);
     } else if (!EMULATOR_CC_APPLIED_TYPES.has(resourceType)) {

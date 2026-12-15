@@ -24,12 +24,17 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
 import { coerceCfnBoolean, requireConfigString } from '../config-shape.js';
-import { sentPolicyDocument, serializeResourcePolicy } from '../emulator-secure-transport.js';
+import {
+  sendsNoPolicy,
+  sentPolicyDocument,
+  serializeResourcePolicy,
+} from '../emulator-secure-transport.js';
 import { resolveExplicitPhysicalId } from '../import-helpers.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
 import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
 
@@ -93,28 +98,30 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * The declared request. A malformed `BlockPublicPolicy` is refused on the
-   * template path; a state-borne bag (a rollback replay, `drift --revert`)
-   * cannot be fixed by editing the template, so there it is warned about and
-   * left to AWS's default.
+   * The declared request. An undeclared `BlockPublicPolicy` is `true`:
+   * CloudFormation blocks broad-access policies by default, where the API
+   * alone does not. A malformed one is refused on the template path; a
+   * state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
+   * editing the template, so there it is warned about and taken as `true`
+   * (fail closed).
    */
   private read(
     logicalId: string,
     p: Bag,
     stateBorne = false
-  ): { secretId: string; blockPublicPolicy: boolean | undefined } {
+  ): { secretId: string; blockPublicPolicy: boolean } {
     const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
     if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
     if (p['ResourcePolicy'] == null) throw new Error(`${TYPE} needs ResourcePolicy.`);
     const declared = p['BlockPublicPolicy'];
-    const blockPublicPolicy = declared == null ? undefined : coerceCfnBoolean(declared);
-    if (declared != null && blockPublicPolicy === undefined) {
+    const parsed = declared == null ? true : coerceCfnBoolean(declared);
+    if (parsed === undefined) {
       if (!stateBorne) throw new Error(`BlockPublicPolicy must be true or false.`);
       this.logger.warn(
-        safeMsg`${logicalId}: the recorded BlockPublicPolicy is not true or false, so it is left to the Secrets Manager default.`
+        safeMsg`${logicalId}: the recorded BlockPublicPolicy is not true or false, so public policies are blocked, as CloudFormation does by default.`
       );
     }
-    return { secretId, blockPublicPolicy };
+    return { secretId, blockPublicPolicy: parsed ?? true };
   }
 
   refuseCreate(logicalId: string, _type: string, p: Bag): void {
@@ -126,7 +133,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     logicalId: string,
     secretId: string,
     p: Bag,
-    blockPublicPolicy: boolean | undefined
+    blockPublicPolicy: boolean
   ): Promise<string> {
     const policy = serializeResourcePolicy(p['ResourcePolicy'], TYPE, logicalId);
     if (policy === undefined) {
@@ -137,7 +144,7 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       new PutResourcePolicyCommand({
         SecretId: secretId,
         ResourcePolicy: policy,
-        ...(blockPublicPolicy !== undefined && { BlockPublicPolicy: blockPublicPolicy }),
+        BlockPublicPolicy: blockPublicPolicy,
       })
     );
     return out.ARN ?? secretId;
@@ -190,7 +197,14 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     }
   }
 
-  /** A secret already gone, or scheduled for deletion, holds no policy. */
+  /**
+   * Removes the policy. A secret already gone, or scheduled for deletion,
+   * holds none. A renamed construct leaves two records on one secret (the new
+   * record's create runs first, then the old one's delete; a rollback deletes
+   * the new one instead): while another record of the secret outlives the
+   * operation, the delete puts THAT record's policy back rather than removing
+   * the secret's only policy (`specs/tla/secret-slot`).
+   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -210,7 +224,15 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     } catch (error) {
       throw markNotGone(error);
     }
+    const survivor = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
     try {
+      if (survivor) {
+        const [survivorId, record] = survivor;
+        const bag = record.properties ?? {};
+        const { blockPublicPolicy } = this.read(survivorId, bag, true);
+        await this.apply(survivorId, physicalId, bag, blockPublicPolicy);
+        return;
+      }
       await this.client().send(new DeleteResourcePolicyCommand({ SecretId: physicalId }));
     } catch (error) {
       if (secretGoneOrDeleting(error)) return;
@@ -222,10 +244,16 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
     return ['SecretId', 'ResourcePolicy'];
   }
 
+  /** `BlockPublicPolicy` is write-only: no read returns it. */
+  getDriftUnknownPaths(): string[] {
+    return ['BlockPublicPolicy'];
+  }
+
   /**
    * The secret's policy. A live policy equal to what this run sends for the
-   * recorded one (the emulator's TLS-deny drop) reads as the recorded one.
-   * `BlockPublicPolicy` is write-only.
+   * recorded one reads as the recorded one, and so does no policy where this
+   * run sends none (the emulator's TLS-deny drop, #6636). A policy that does
+   * not parse is returned as its text. `BlockPublicPolicy` is write-only.
    */
   async readCurrentState(
     physicalId: string,
@@ -243,9 +271,16 @@ export class EmulatorSecretResourcePolicyProvider implements ResourceProvider {
       throw error;
     }
     const result: Bag = { SecretId: properties?.['SecretId'] };
-    const live = parsePolicy(text);
-    if (live === undefined) return result;
     const recorded = properties?.['ResourcePolicy'];
+    if (text === undefined) {
+      if (sendsNoPolicy(recorded)) result['ResourcePolicy'] = recorded;
+      return result;
+    }
+    const live = parsePolicy(text);
+    if (live === undefined) {
+      result['ResourcePolicy'] = text;
+      return result;
+    }
     const sent = sentPolicyDocument(
       typeof recorded === 'string' ? (parsePolicy(recorded) ?? recorded) : recorded
     );

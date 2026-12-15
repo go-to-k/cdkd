@@ -352,6 +352,8 @@ gates:
       - "src/provisioning/providers/lambda-eventsource/kms-restore.ts"
       - "src/provisioning/providers/pipes/create.ts"
       - "src/provisioning/providers/secretsmanager-secret-target-attachment-provider.ts"
+      - "src/provisioning/providers/secretsmanager-resource-policy-provider.ts"
+      - "src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts"
       - "src/provisioning/providers/pipes/key-referent-detach.ts"
       - "src/provisioning/providers/pipes/removal-restore.ts"
       - "src/provisioning/providers/pipes/settle.ts"

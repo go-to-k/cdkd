@@ -277,7 +277,7 @@ assert_secret_detached() {
 
 # go-to-k/cdkd#8351: the rotation schedule and resource policy on ROTATED_SECRET.
 assert_secret_rotation() { # usage: assert_secret_rotation <schedule expression> <policy Sid>
-  local actual expected="true ${ROTATION_FN} $1"
+  local actual expected="True ${ROTATION_FN} $1"
   actual="$(aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}" \
     --query '[RotationEnabled, RotationLambdaARN, RotationRules.ScheduleExpression]' --output text)" || return 1
   actual="${actual//$'\t'/ }"

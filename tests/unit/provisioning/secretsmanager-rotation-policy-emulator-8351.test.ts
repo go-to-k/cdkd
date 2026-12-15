@@ -11,6 +11,10 @@ import {
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ConsoleLogger } from '../../../src/utils/logger.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
+import {
+  withStackRecords,
+  type StackRecordsView,
+} from '../../../src/deployment/stack-records-scope.js';
 
 const send = vi.fn();
 vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
@@ -106,9 +110,18 @@ describe('AWS Emulator ResourcePolicy (#8351)', () => {
     });
   });
 
-  it('sends a string policy as given and leaves BlockPublicPolicy to AWS when undeclared', async () => {
+  it("sends a string policy as given, and blocks public policies when BlockPublicPolicy is undeclared (CloudFormation's default)", async () => {
     await policyProvider().create('Policy', POLICY_TYPE, { SecretId: 'db', ResourcePolicy: '{"a":1}' });
-    expect(input('PutResourcePolicyCommand')).toEqual({ SecretId: 'db', ResourcePolicy: '{"a":1}' });
+    expect(input('PutResourcePolicyCommand')).toEqual({
+      SecretId: 'db',
+      ResourcePolicy: '{"a":1}',
+      BlockPublicPolicy: true,
+    });
+  });
+
+  it('sends BlockPublicPolicy false only when declared so', async () => {
+    await policyProvider().create('Policy', POLICY_TYPE, { SecretId: 'db', ResourcePolicy: POLICY, BlockPublicPolicy: 'false' });
+    expect(input('PutResourcePolicyCommand')!['BlockPublicPolicy']).toBe(false);
   });
 
   it('refuses a malformed BlockPublicPolicy or a missing policy before any call', async () => {
@@ -197,6 +210,32 @@ describe('AWS Emulator ResourcePolicy (#8351)', () => {
       });
     });
 
+    it('reads a policy recorded as a JSON string, TLS deny included, as the record', async () => {
+      const recorded = JSON.stringify({ Version: '2012-10-17', Statement: [...POLICY.Statement, TLS_DENY] });
+      responses['GetResourcePolicyCommand'] = { ARN, ResourcePolicy: JSON.stringify(POLICY) };
+      expect(await policyProvider().readCurrentState(ARN, 'Policy', POLICY_TYPE, { SecretId: 'db', ResourcePolicy: recorded })).toEqual({
+        SecretId: 'db',
+        ResourcePolicy: recorded,
+      });
+    });
+
+    it('reads no policy as the record when this run sends none for it (only the TLS deny, #6636)', async () => {
+      const recorded = { Version: '2012-10-17', Statement: [TLS_DENY] };
+      responses['GetResourcePolicyCommand'] = { ARN };
+      expect(await policyProvider().readCurrentState(ARN, 'Policy', POLICY_TYPE, { SecretId: 'db', ResourcePolicy: recorded })).toEqual({
+        SecretId: 'db',
+        ResourcePolicy: recorded,
+      });
+    });
+
+    it('reads a live policy that does not parse as its text, never as removed', async () => {
+      responses['GetResourcePolicyCommand'] = { ARN, ResourcePolicy: 'not json' };
+      expect(await policyProvider().readCurrentState(ARN, 'Policy', POLICY_TYPE, { SecretId: 'db', ResourcePolicy: POLICY })).toEqual({
+        SecretId: 'db',
+        ResourcePolicy: 'not json',
+      });
+    });
+
     it('reads no policy as an absent ResourcePolicy, and a deleted secret as not found', async () => {
       responses['GetResourcePolicyCommand'] = { ARN };
       expect(await policyProvider().readCurrentState(ARN, 'Policy', POLICY_TYPE, { SecretId: 'db' })).toEqual({ SecretId: 'db' });
@@ -255,7 +294,7 @@ describe('AWS Emulator RotationSchedule (#8351)', () => {
     });
     expect(result.physicalId).toBe(ARN);
     expect(commands()).toEqual(['DescribeSecretCommand']);
-    expect(warn()).toMatch(/Rotation: .*HostedRotationLambda.*rotation stays off.*RotationLambdaARN/);
+    expect(warn()).toMatch(/Rotation: .*HostedRotationLambda.*does not turn rotation on.*RotationLambdaARN/);
   });
 
   it('warns and uses RotationLambdaARN alone when both are declared', async () => {
@@ -342,8 +381,12 @@ describe('a state-borne update (rollback replay, drift --revert) warns where the
         {},
         context
       );
-      expect(input('PutResourcePolicyCommand')).toEqual({ SecretId: ARN, ResourcePolicy: JSON.stringify(POLICY) });
-      expect(warn()).toMatch(/Policy: the recorded BlockPublicPolicy/);
+      expect(input('PutResourcePolicyCommand')).toEqual({
+        SecretId: ARN,
+        ResourcePolicy: JSON.stringify(POLICY),
+        BlockPublicPolicy: true,
+      });
+      expect(warn()).toMatch(/Policy: the recorded BlockPublicPolicy .*blocked/);
     }
   );
 
@@ -378,5 +421,107 @@ describe('a state-borne update (rollback replay, drift --revert) warns where the
     expect(send).not.toHaveBeenCalled();
     await rotationProvider().update('Rotation', ARN, ROTATION_TYPE, { SecretId: 'db', RotationLambdaARN: LAMBDA }, {});
     expect(input('RotateSecretCommand')!['SecretId']).toBe(ARN);
+  });
+});
+
+describe('a renamed construct: two records on one secret (specs/tla/secret-slot)', () => {
+  const survivorOf = (type: string, properties: Record<string, unknown>): StackRecordsView => {
+    const records = [['Survivor', { resourceType: type, physicalId: ARN, properties }]] as const;
+    return { live: () => records, survivors: () => records } as unknown as StackRecordsView;
+  };
+
+  it("ResourcePolicy: the old record's delete puts the surviving record's policy back", async () => {
+    const survivorPolicy = { Version: '2012-10-17', Statement: [{ ...POLICY.Statement[0], Sid: 'New' }] };
+    await withStackRecords(survivorOf(POLICY_TYPE, { SecretId: ARN, ResourcePolicy: survivorPolicy }), () =>
+      policyProvider().delete('Old', ARN, POLICY_TYPE, { SecretId: ARN, ResourcePolicy: POLICY })
+    );
+    expect(commands()).toEqual(['PutResourcePolicyCommand']);
+    expect(input('PutResourcePolicyCommand')).toEqual({
+      SecretId: ARN,
+      ResourcePolicy: JSON.stringify(survivorPolicy),
+      BlockPublicPolicy: true,
+    });
+  });
+
+  it('ResourcePolicy: an unreadable survivor fails the delete, marked not gone, writing nothing', async () => {
+    const error = await failure(
+      withStackRecords(survivorOf(POLICY_TYPE, { SecretId: ARN }), () =>
+        policyProvider().delete('Old', ARN, POLICY_TYPE, { SecretId: ARN, ResourcePolicy: POLICY })
+      )
+    );
+    expect(isMarkedNotGone(error)).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("RotationSchedule: the delete re-applies the surviving record's rotation, never rotating at once", async () => {
+    await withStackRecords(
+      survivorOf(ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: LAMBDA, RotationRules: { AutomaticallyAfterDays: 7 } }),
+      () => rotationProvider().delete('Old', ARN, ROTATION_TYPE, { SecretId: ARN, RotationLambdaARN: LAMBDA })
+    );
+    expect(commands()).toEqual(['RotateSecretCommand']);
+    expect(input('RotateSecretCommand')).toEqual({
+      SecretId: ARN,
+      RotationLambdaARN: LAMBDA,
+      RotationRules: { AutomaticallyAfterDays: 7 },
+      RotateImmediately: false,
+    });
+  });
+
+  it('ignores a surviving record of another secret', async () => {
+    const records = [['Survivor', { resourceType: ROTATION_TYPE, physicalId: `${ARN}x`, properties: { SecretId: 'x' } }]] as const;
+    const other = { live: () => records, survivors: () => records } as unknown as StackRecordsView;
+    await withStackRecords(other, () => rotationProvider().delete('Old', ARN, ROTATION_TYPE, { SecretId: ARN }));
+    expect(commands()).toEqual(['CancelRotateSecretCommand']);
+  });
+});
+
+describe('RotationSchedule: a hosted rotation function alone, and drift --revert', () => {
+  it('an update to a hosted function alone turns rotation off, as its warning says', async () => {
+    const warn = warnings();
+    await rotationProvider().update('Rotation', ARN, ROTATION_TYPE, { SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } }, {});
+    expect(commands()).toEqual(['CancelRotateSecretCommand']);
+    expect(warn()).toMatch(/turns rotation off/);
+  });
+
+  it('the delete of a hosted-only record changes nothing: it turned nothing on', async () => {
+    await rotationProvider().delete('Rotation', ARN, ROTATION_TYPE, { SecretId: ARN, HostedRotationLambda: { RotationType: 'x' } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a revert from a readback (no RotateImmediatelyOnUpdate) never rotates at once', async () => {
+    await rotationProvider().update(
+      'Rotation',
+      ARN,
+      ROTATION_TYPE,
+      { SecretId: ARN, RotationLambdaARN: LAMBDA, RotationRules: { AutomaticallyAfterDays: 7 } },
+      {},
+      { desiredFromAwsReadback: true }
+    );
+    expect(input('RotateSecretCommand')!['RotateImmediately']).toBe(false);
+  });
+
+  it('reads back the external-rotation settings, and declares the write-only members unknown', async () => {
+    responses['DescribeSecretCommand'] = {
+      ARN,
+      RotationEnabled: true,
+      ExternalSecretRotationRoleArn: 'arn:aws:iam::000000000000:role/r',
+      ExternalSecretRotationMetadata: [{ Key: 'k', Value: 'v' }],
+    };
+    expect(await rotationProvider().readCurrentState(ARN, 'Rotation', ROTATION_TYPE, { SecretId: 'db' })).toEqual({
+      SecretId: 'db',
+      ExternalSecretRotationRoleArn: 'arn:aws:iam::000000000000:role/r',
+      ExternalSecretRotationMetadata: [{ Key: 'k', Value: 'v' }],
+    });
+    expect(rotationProvider().getDriftUnknownPaths()).toEqual(['RotateImmediatelyOnUpdate', 'HostedRotationLambda']);
+    expect(policyProvider().getDriftUnknownPaths()).toEqual(['BlockPublicPolicy']);
+  });
+
+  it('refuses an update or delete in another region before any call', async () => {
+    await expect(
+      rotationProvider().update('Rotation', ARN, ROTATION_TYPE, { SecretId: ARN }, {}, { expectedRegion: 'eu-west-1' })
+    ).rejects.toThrow(/region/i);
+    const error = await failure(rotationProvider().delete('Rotation', ARN, ROTATION_TYPE, {}, { expectedRegion: 'eu-west-1' }));
+    expect(isMarkedNotGone(error)).toBe(true);
+    expect(send).not.toHaveBeenCalled();
   });
 });

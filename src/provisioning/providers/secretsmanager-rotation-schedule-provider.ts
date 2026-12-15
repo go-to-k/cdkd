@@ -29,6 +29,7 @@ import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
+import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { arnInRegion } from './orphan-absence-ids.js';
 import { secretGoneOrDeleting } from './secretsmanager-secret-gone.js';
 
@@ -198,18 +199,32 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
 
   /**
    * Turns rotation on as declared and returns the secret ARN. A hosted
-   * rotation function alone enables nothing: there is no function to call.
+   * rotation function alone has no function to call: a create turns nothing
+   * on, and an update (or a delete restoring such a record) turns rotation
+   * off, so the secret never keeps an earlier function's schedule.
    */
-  private async apply(logicalId: string, r: RotationRequest): Promise<string> {
+  private async apply(
+    logicalId: string,
+    r: RotationRequest,
+    op: 'create' | 'update'
+  ): Promise<string> {
     const secretId = r.secretId;
     if (r.hosted) {
       const outcome = r.lambdaArn
         ? 'cdkd sets up rotation with RotationLambdaARN alone'
-        : 'rotation stays off for this secret';
+        : op === 'create'
+          ? 'cdkd does not turn rotation on'
+          : 'cdkd turns rotation off for this secret';
       this.logger.warn(
         safeMsg`${logicalId}: AWS Emulator has no hosted rotation function (HostedRotationLambda, created on AWS by the AWS::SecretsManager-2024-09-16 transform), so ${outcome}. To test rotation in the emulator, deploy a rotation function in the stack and pass its ARN as RotationLambdaARN.`
       );
       if (!r.lambdaArn) {
+        if (op === 'update') {
+          const out = await this.client().send(
+            new CancelRotateSecretCommand({ SecretId: secretId })
+          );
+          return out.ARN ?? secretId;
+        }
         const { ARN } = await this.client().send(new DescribeSecretCommand({ SecretId: secretId }));
         return ARN ?? secretId;
       }
@@ -239,7 +254,7 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
   ): Promise<ResourceCreateResult> {
     const request = this.read(logicalId, p, context?.replayingState === true);
     try {
-      return { physicalId: await this.apply(logicalId, request), attributes: {} };
+      return { physicalId: await this.apply(logicalId, request, 'create'), attributes: {} };
     } catch (error) {
       throw this.wrapCallError('create', context, error, logicalId, request.secretId);
     }
@@ -264,20 +279,33 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
     // `SecretId` is create-only: the update addresses the recorded secret.
     const request = { ...this.read(logicalId, p, stateBorne), secretId: physicalId };
+    // `drift --revert` restores the configuration from a readback, which
+    // never holds the write-only `RotateImmediatelyOnUpdate`: it must not
+    // rotate the secret as a side effect (go-to-k/cdkd#6498 on Cloud Control).
+    if (context?.desiredFromAwsReadback === true) request.rotateImmediately = false;
     try {
-      await this.apply(logicalId, request);
+      await this.apply(logicalId, request, 'update');
       return { physicalId, wasReplaced: false, attributes: {} };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);
     }
   }
 
-  /** Turns rotation off. A secret already gone, or scheduled for deletion, rotates no more. */
+  /**
+   * Turns rotation off. A secret already gone, or scheduled for deletion,
+   * rotates no more; a record with only a hosted rotation function turned
+   * nothing on. A renamed construct leaves two records on one secret (the
+   * new record's create runs first, then the old one's delete; a rollback
+   * deletes the new one instead): while another record of the secret
+   * outlives the operation, the delete applies THAT record's rotation again,
+   * without rotating at once, rather than turning rotation off
+   * (`specs/tla/secret-slot`).
+   */
   async delete(
     logicalId: string,
     physicalId: string,
     _type: string,
-    _properties?: Bag,
+    properties?: Bag,
     context?: DeleteContext
   ): Promise<void> {
     try {
@@ -292,7 +320,25 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     } catch (error) {
       throw markNotGone(error);
     }
+    const survivor = survivingHolderOfPhysicalId(TYPE, logicalId, physicalId);
+    if (
+      !survivor &&
+      properties?.['HostedRotationLambda'] != null &&
+      properties['RotationLambdaARN'] == null
+    ) {
+      return;
+    }
     try {
+      if (survivor) {
+        const [survivorId, record] = survivor;
+        const request = {
+          ...this.read(survivorId, record.properties ?? {}, true),
+          secretId: physicalId,
+        };
+        request.rotateImmediately = false;
+        await this.apply(survivorId, request, 'update');
+        return;
+      }
       await this.client().send(new CancelRotateSecretCommand({ SecretId: physicalId }));
     } catch (error) {
       if (secretGoneOrDeleting(error)) return;
@@ -301,7 +347,18 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
   }
 
   getDriftReadbackKeys(): readonly string[] {
-    return ['SecretId', 'RotationLambdaARN', 'RotationRules'];
+    return [
+      'SecretId',
+      'RotationLambdaARN',
+      'RotationRules',
+      'ExternalSecretRotationRoleArn',
+      'ExternalSecretRotationMetadata',
+    ];
+  }
+
+  /** Write-only: no read returns them. */
+  getDriftUnknownPaths(): string[] {
+    return ['RotateImmediatelyOnUpdate', 'HostedRotationLambda'];
   }
 
   /**
@@ -326,6 +383,14 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     const result: Bag = { SecretId: properties?.['SecretId'] };
     if (secret.RotationEnabled !== true) return result;
     if (secret.RotationLambdaARN) result['RotationLambdaARN'] = secret.RotationLambdaARN;
+    if (secret.ExternalSecretRotationRoleArn) {
+      result['ExternalSecretRotationRoleArn'] = secret.ExternalSecretRotationRoleArn;
+    }
+    if (secret.ExternalSecretRotationMetadata?.length) {
+      result['ExternalSecretRotationMetadata'] = secret.ExternalSecretRotationMetadata.map(
+        ({ Key, Value }) => ({ Key, Value })
+      );
+    }
     const live = secret.RotationRules;
     if (live) {
       const rules: Bag = { ...live };
