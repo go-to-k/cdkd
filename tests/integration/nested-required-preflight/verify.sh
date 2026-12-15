@@ -6,8 +6,8 @@
 # unresolved `Fn::If` must NOT be refused.
 #
 # Phases:
-#   1. Fresh stack, CDKD_TEST_PARTIAL=true (Queue tag without Value): deploy
-#      must fail with the refusal naming Queue and the missing member; neither
+#   1. Fresh stack, CDKD_TEST_PARTIAL=true (partial Queue tag and Gateway):
+#      deploy must name the missing members in both resources; neither
 #      queue exists afterwards and no state file was written.
 #   2. Clean deploy: both queues exist, Queue carries owner=cdkd, and
 #      GuardedQueue (partial tag only in the unused Fn::If arm) deployed with
@@ -118,12 +118,30 @@ assert_refused() { # usage: assert_refused <phase>
     echo "FAIL: ${phase}: refusal did not name Queue / Tags[0] / Value" >&2
     exit 1
   fi
+  local jwt=AuthorizerConfiguration.CustomJWTAuthorizer expected missing=0
+  for expected in \
+    "${jwt} is missing required member DiscoveryUrl" \
+    "${jwt}.CertificateConfigurations[0].S3 is missing required member Uri" \
+    "${jwt}.CertificateConfigurations[1].SecretsManager is missing required member SecretArn" \
+    "${jwt}.CustomClaims[0] is missing required members AuthorizingClaimMatchValue, InboundTokenClaimName, InboundTokenClaimValueType" \
+    "${jwt}.CustomClaims[1].AuthorizingClaimMatchValue is missing required members ClaimMatchOperator, ClaimMatchValue" \
+    "${jwt}.PrivateEndpoint.ManagedVpcResource is missing required members EndpointIpAddressType, SubnetIds, VpcIdentifier" \
+    "InterceptorConfigurations[0].Interceptor.Lambda is missing required member Arn"; do
+    if ! grep -qF "Gateway (AWS::BedrockAgentCore::Gateway): ${expected}" "${LOG}"; then
+      echo "FAIL: ${phase}: expected Gateway refusal for ${expected}" >&2
+      missing=1
+    fi
+  done
+  if [ "${missing}" -ne 0 ]; then
+    cat "${LOG}" >&2
+    exit 1
+  fi
   if grep -qF 'GuardedQueue' "${LOG}"; then
     cat "${LOG}" >&2
     echo "FAIL: ${phase}: GuardedQueue (partial only behind an unresolved Fn::If) was refused" >&2
     exit 1
   fi
-  echo "    ${phase}: refused at pre-flight (rc=${rc}), naming Queue Tags[0] Value only"
+  echo "    ${phase}: refused at pre-flight (rc=${rc}), naming Queue Tags[0] Value and all seven Gateway blocks"
 }
 
 # --- Phase 1: refusal on a fresh stack -----------------------------------

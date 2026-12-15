@@ -79,27 +79,24 @@ export function wrongKindProperties(path: string, expected: Kind): Record<string
 
 /** True when a failing event refuses the wrong kind at `path`. */
 export function refusesKind(events: readonly OperationEvent[], path: string, expected: Kind): boolean {
-  const want = path.replace(/\[\]/g, '');
+  // wrongKindProperties creates a single item at every array level.
+  // A failure at the parent cannot attest to the kind of its first item.
+  const want = '/' + path.replaceAll('.', '/').replaceAll('[]', '/0');
   const kind = expected === 'array' ? 'Array' : 'Object';
-  const at = (pointer: string): string =>
-    pointer
-      .split('/')
-      .filter((s) => s !== '' && !/^\d+$/.test(s))
-      .join('.');
   for (const e of events) {
     if (e.EventType !== 'VALIDATION_ERROR' || e.ValidationFailureMode === 'WARN') continue;
     const reason = e.ValidationStatusReason ?? '';
     const prefix = '/Resources/R/Properties';
     const pointer = e.ValidationPath ?? '';
-    const own = KIND_MESSAGE.exec(reason);
-    if (own && own[1] === kind && pointer.startsWith(prefix) && at(pointer.slice(prefix.length)) === want) {
-      return true;
-    }
     const aggregated = /^Resource failed early property validation due to: \[(.*)\]$/s.exec(reason);
-    for (const item of aggregated?.[1]!.split(/, (?=#)/) ?? []) {
+    if (!aggregated) {
+      if (pointer === prefix + want && KIND_MESSAGE.exec(reason)?.[1] === kind) return true;
+      continue;
+    }
+    for (const item of aggregated[1]!.split(/, (?=#)/)) {
       const m = /^#([^:\s]*): (.*)$/.exec(item);
       const k = m && KIND_MESSAGE.exec(m[2]!);
-      if (m && k && k[1] === kind && at(m[1]!) === want) return true;
+      if (m && k && k[1] === kind && m[1] === want) return true;
     }
   }
   return false;

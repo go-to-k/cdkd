@@ -41,7 +41,7 @@ backup	2026-12-12T07:41:12Z	PASS	126	verify.sh	rc ok, orph clean; Phase 1d/1e va
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
 batch	2026-11-28T19:04:50Z	PASS	211	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
-bedrock-agentcore	2026-12-10T04:05:44Z	PASS	1108	verify.sh	rc ok, orph clean; #7969 gateway copied-tags arm ok (PR #7972)
+bedrock-agentcore	2026-12-15T05:39:40Z	PASS	1052	verify.sh	us-west-2; Cloud Control gateway arm, runtime CREATE/UPDATE, clean destroy; 3 log groups, S3/ECR assets and dedicated state versions removed
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
 bench-cdk-sample	2026-12-14T16:12:18Z	PASS	1553	standard	PR 8314, destroy 0 errors, 3 Lambda log groups swept, AWS cleanup verified
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
@@ -443,7 +443,7 @@ nested-approval-order	2026-12-15T00:41:45Z	PASS	121	verify.sh	Issue 8319: nested
 nested-child-first-deploy-failure	2026-11-29T12:26:56Z	PASS	133	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-cleanup-at-root	2026-11-29T11:31:19Z	PASS	197	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
-nested-required-preflight	2026-11-29T13:00:04Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
+nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean

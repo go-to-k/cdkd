@@ -400,7 +400,7 @@ measurement is re-run:
 | `cfn-registry-top-level-required.json` | `scripts/measure-top-level-required.ts` | `vp run gen:all-matrices` | `top-level-required-population` |
 | `cfn-registry-top-level-properties.json`, `cfn-registry-nested-required.json`, `cfn-registry-closed-objects.json` | `scripts/measure-undeclared-and-nested-required.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
 | `cfn-registry-property-shapes.json` | `scripts/measure-property-shape.ts` | `vp run gen:all-matrices` | `undeclared-and-nested-required-population` |
-| `cfn-registry-unreached-nested-required.json`; a capture row of a type a measurement above recorded `unrecognized` or `notValidated`; a property-shape path other than the probed one | a combinator / orphan path has no script: measure it with a CREATE change set and list it in `src/provisioning/nested-required.ts`. The scripts measure us-east-1 only, so a type it does not recognise stays unmeasured. An entry no measurement reaches gets its line in `scripts/preflight-unmeasured-baseline.txt`, raising the ceiling in a reviewed PR | `vp run gen:all-matrices` | `preflight-verdict-population-8241` |
+| `cfn-registry-unreached-nested-required.json`, unsent sites of a `notValidated` type, or property-shape paths beyond the first | `scripts/measure-preflight-paths.ts` (below). Probe orphan paths manually when reachable. A type us-east-1 does not recognise stays unmeasured. An entry no measurement reaches gets its line in `scripts/preflight-unmeasured-baseline.txt`, raising the ceiling in a reviewed PR | `vp run gen:all-matrices` | `preflight-verdict-population-8241` |
 | `cfn-registry-optional-names.json` | Decide each new row and test an unnamed create where the handler may generate a name. See the subscription exception below. | — | `cc-handler-name-first-letter-8086`, `cc-handler-un-named-create-8071` |
 
 Each measure script needs AWS credentials and runs against us-east-1:
@@ -411,6 +411,26 @@ created, and it deletes its stack shells at the end. Two of them take
 the rows without writing; the script headers say what each run writes.
 Run it on the refresh branch before merging. Merging the capture without
 it leaves `main` red.
+
+For a supplemental measurement, run
+`node scripts/measure-preflight-paths.ts combinators AWS::BedrockAgentCore::Gateway`,
+substituting the affected type and choosing `shapes` for the remaining
+array/object paths, `sites` for the chunks after the first, or `combinators`
+for required lists reached through schema alternatives. Review the output
+and update that field of the type in `tests/fixtures/cfn-preflight-paths-measured.json`.
+Shape probes match the full validation pointer, including array indices.
+For example, the `AWS::ApiGatewayV2::Route` probe for `RequestParameters[]`
+sends `{"RequestParameters":[[]]}`. CloudFormation reports a wrong kind at
+both `/RequestParameters` and `/RequestParameters/0` under the resource's
+properties. Only the second error establishes the item verdict. A parent-only
+error stops the measurement for review.
+List enforced combinator paths in `src/provisioning/nested-required.ts`.
+For a combinator, `refused: false` means early validation named no missing
+member at the probed path. The type may lack early validation, or CloudFormation
+may have named only missing top-level properties. The probe never deploys.
+The script stops if a shape disagrees with the first verdict, a previously
+unsent chunk fails validation, or a combinator refusal is ambiguous. Inspect
+the change set errors and resolve the disagreement before updating the row.
 
 An optional-name row is decided in
 `tests/unit/provisioning/cc-handler-name-first-letter-8086.test.ts`: cdkd

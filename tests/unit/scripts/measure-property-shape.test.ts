@@ -37,6 +37,26 @@ describe('wrongKindProperties', () => {
 });
 
 describe('refusesKind', () => {
+  it.each([
+    ['RequestParameters', 'object', 'JSONObject, found: JSONArray'],
+    ['Triggers.FilterGroups', 'array', 'JSONArray, found: JSONObject'],
+  ] as const)('separates %s from its first item in both validation formats', (path, kind, mismatch) => {
+    const pointer = '/' + path.replaceAll('.', '/');
+    const message = 'expected type: ' + mismatch;
+    for (const aggregated of [false, true]) {
+      const at = (suffix: string, key: string) => aggregated
+        ? event(pointer, `Resource failed early property validation due to: [#${pointer}${suffix}: ${message}]`)
+        : event(pointer + suffix, `Property [${key}] ${message}`);
+      const parent = at('', path.split('.').at(-1)!);
+      const child = at('/0', '0');
+      expect(refusesKind([parent], path + '[]', kind)).toBe(false);
+      expect(refusesKind([child], path, kind)).toBe(false);
+      expect(refusesKind([child], path + '[]', kind)).toBe(true);
+      expect(refusesKind([parent], path, kind)).toBe(true);
+      expect(refusesKind([at('/1', '1')], path + '[]', kind)).toBe(false);
+    }
+  });
+
   it('reads the per-property and the aggregated forms, at the probed path and kind only', () => {
     const own = event('/Tags', 'Property [Tags] expected type: JSONArray, found: JSONObject');
     expect(refusesKind([own], 'Tags', 'array')).toBe(true);
