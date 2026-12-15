@@ -146,8 +146,7 @@ TABLE3="${STACK}-table3"
 TABLE4="${STACK}-table4"
 TABLE5="${STACK}-table5"
 TABLE6="${STACK}-table6"
-# go-to-k/cdkd#5604: flat capacity on a single-region table, literal and auto-scaled
-# write.
+# go-to-k/cdkd#5604: single-region tables with a fixed or a variable write target.
 TABLE7="${STACK}-table7"
 TABLE8="${STACK}-table8"
 # Two regions, each with its own read capacity.
@@ -1376,9 +1375,35 @@ expect_replica_index_read() { # usage: expect_replica_index_read <table> <read> 
     exit 1
   fi
 }
+write_bounds() { # usage: write_bounds <table> <region>
+  aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+    --resource-ids "table/$1" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "$2" --query 'ScalableTargets[].[MinCapacity,MaxCapacity]' --output text
+}
+replica_write_state() {
+  local r
+  for r in "${REGION}" "${SECOND_REGION}"; do
+    aws dynamodb describe-table --table-name "${TABLE9}" --region "${r}" \
+      --query 'Table.ProvisionedThroughput.WriteCapacityUnits' --output text || return 1
+    write_bounds "${TABLE9}" "${r}" || return 1
+  done
+}
 expect_capacity() { # usage: expect_capacity <table> <read> <write> <message>
   expect_table_field "$1" 'Table.ProvisionedThroughput.ReadCapacityUnits' "$2" "$4"
-  expect_table_field "$1" 'Table.ProvisionedThroughput.WriteCapacityUnits' "$3" "$4"
+  # RegisterScalableTarget can return while DynamoDB is still adjusting capacity.
+  local writes bounds=""
+  for _ in $(seq 1 60); do
+    writes="$(aws dynamodb describe-table --table-name "$1" --region "${REGION}" \
+      --query 'Table.ProvisionedThroughput.WriteCapacityUnits' --output text)" || return 1
+    if [ "${writes}" = "$3" ]; then
+      if [ "$1" != "${TABLE7}" ]; then return 0; fi
+      bounds="$(write_bounds "$1" "${REGION}")" || return 1
+      if [ "${bounds}" = "$(printf '%s\t%s' "$3" "$3")" ]; then return 0; fi
+    fi
+    sleep 2
+  done
+  echo "FAIL: $4: $1 write capacity is ${writes} (bounds: ${bounds}), expected $3" >&2
+  exit 1
 }
 expect_replica_read() { # usage: expect_replica_read <table> <local read> <second region read> <message>
   local got
@@ -1411,6 +1436,19 @@ expect_table_field "${TABLE9}" 'Table.ProvisionedThroughput.ReadCapacityUnits' 3
 # go-to-k/cdkd#5615: created with its second region on the first deploy.
 expect_replica_read "${TABLE10}" 3 2 "Phase 6b (go-to-k/cdkd#5615)"
 expect_replica_index_read "${TABLE10}" 6 "Phase 6b (go-to-k/cdkd#5615)"
+# Check the saved observation before another deploy or drift comparison (#8348).
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  node -e '
+    const records = JSON.parse(require("fs").readFileSync(0, "utf8")).resources;
+    const table = Object.entries(records).find(([id]) => id.startsWith("TwoRegionCreateTable"))?.[1];
+    const replica = table?.observedProperties?.Replicas?.find(r => r.Region === process.argv[1]);
+    const index = replica?.GlobalSecondaryIndexes?.find(i => i.IndexName === "gsi1");
+    if (replica?.ReadProvisionedThroughputSettings?.ReadCapacityUnits !== 2 ||
+        index?.ReadProvisionedThroughputSettings?.ReadCapacityUnits !== 6) {
+      console.error("FAIL: Phase 6b: the saved replica reads did not settle to 2 and 6 (#8348)");
+      process.exit(1);
+    }
+  ' "${SECOND_REGION}"
 await_write_target "${TABLE10}" 1 "Phase 6b: ${TABLE10} has no write scalable target"
 await_write_target "${TABLE10}" 1 "Phase 6b: ${TABLE10} has no write scalable target in the second region" "${SECOND_REGION}"
 await_write_target "${TABLE10}/index/gsi1" 1 "Phase 6b: ${TABLE10}'s index has no write scalable target"
@@ -1443,6 +1481,12 @@ if grep -qE "${GT_ROW}" "${DRIFT_OUT}"; then
 fi
 echo "    OK: vec2 in both regions, both values raised, no drift"
 
+echo "==> Phase 6c: lower both capacities, then restore the pair (go-to-k/cdkd#8340)"
+deploy "${TS_BASE},ts2,tsdown" "${LOG_DIR}/phase6c-down.log"
+expect_capacity "${TABLE7}" 3 3 "Phase 6c (paired decrease)"
+deploy "${TS_BASE},ts2" "${LOG_DIR}/phase6c-restore.log"
+expect_capacity "${TABLE7}" 4 4 "Phase 6c (restored)"
+
 echo "==> Phase 6d: the refusals (go-to-k/cdkd#2762)"
 deploy_refused "${TS_BASE},ts2,tsshape" "${LOG_DIR}/phase6d-shape.log" \
   "VectorIndexes vec1 changed definition, which DynamoDB cannot modify in place" \
@@ -1461,12 +1505,13 @@ await_vector_indexes "${SECOND_REGION}" "vec1" "Phase 6e"
 expect_table_field "${TABLE4}" 'Table.WarmThroughput.ReadUnitsPerSecond' 14000 "Phase 6e"
 expect_table_field "${TABLE5}" 'Table.OnDemandThroughput.MaxReadRequestUnits' 50 "Phase 6e"
 expect_table_field "${TABLE6}" 'Table.ProvisionedThroughput.ReadCapacityUnits' 7 "Phase 6e"
-# go-to-k/cdkd#5604: the write literal alone moves; the read side stays.
+# go-to-k/cdkd#5604: the write target alone moves; the read side stays.
 expect_capacity "${TABLE7}" 4 3 "Phase 6e (go-to-k/cdkd#5604)"
 expect_capacity "${TABLE8}" 3 1 "Phase 6e (go-to-k/cdkd#5604)"
 # The local read moves; the second region keeps the capacity it declares, which
 # a `ProvisionedThroughput` send would have cleared.
 expect_replica_read "${TABLE9}" 4 2 "Phase 6e (go-to-k/cdkd#5604)"
+expect_capacity "${TABLE9}" 4 6 "Phase 6e (replicated write adjustment, go-to-k/cdkd#8340)"
 run_drift 0 "Phase 6e"
 if grep -qE "${GT_ROW}" "${DRIFT_OUT}"; then
   echo "FAIL: Phase 6e: drift reports a table just deployed (go-to-k/cdkd#5604)" >&2
@@ -1484,12 +1529,18 @@ if grep -qE "${GT_ROW}" "${DRIFT_OUT}"; then
 fi
 echo "    OK: both regions read 5 after one deploy, no drift"
 
-echo "==> Phase 6g: a literal write side on a two-region table is refused (go-to-k/cdkd#5604)"
+before_refusal="$(replica_write_state)"
+echo "==> Phase 6g: the schema rejects literal write capacity before deployment (go-to-k/cdkd#5604)"
 deploy_refused "${TS_BASE},ts3,ts4,ts6" "${LOG_DIR}/phase6g.log" \
-  "a table with a cross-region replica needs an auto-scaled write side" \
+  "property WriteProvisionedThroughputSettings.WriteCapacityUnits" \
   "Phase 6g (ts6)"
 expect_replica_read "${TABLE9}" 5 5 "Phase 6g"
 await_write_target "${TABLE9}" 1 "Phase 6g: ${TABLE9} lost its write scalable target"
+after_refusal="$(replica_write_state)"
+if [ "${before_refusal}" != "${after_refusal}" ]; then
+  echo "FAIL: Phase 6g: the refused deploy changed write capacity or scaling bounds" >&2
+  exit 1
+fi
 echo "    OK: refused, and the table is as it was"
 
 # --- Phase 7: destroy --remove-protection ---------------------------------
@@ -1524,6 +1575,7 @@ for t in "${TABLE4}" "${TABLE5}" "${TABLE6}" "${TABLE7}" "${TABLE8}" "${TABLE9}"
   done
 done
 await_write_target "${TABLE6}" 0 "Phase 7: ${TABLE6}'s write scalable target outlived the table"
+await_write_target "${TABLE7}" 0 "Phase 7: ${TABLE7}'s write scalable target outlived the table"
 await_write_target "${TABLE8}" 0 "Phase 7: ${TABLE8}'s write scalable target outlived the table"
 await_write_target "${TABLE9}" 0 "Phase 7: ${TABLE9}'s write scalable target outlived the table"
 await_write_target "${TABLE10}" 0 "Phase 7: ${TABLE10}'s write scalable target outlived the table"

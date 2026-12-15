@@ -53,6 +53,8 @@ BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E"
 BUG_CONFIGS="$BUG_CONFIGS esm-residue/E-prefix:NoSgFailure esm-residue/E-wait-prefix:NoSgFailure esm-residue/E-clean-prefix:NoStrandedEni esm-residue/E-late-foreign-prefix:NoStrandedEniAnywhere"
+CI_CONFIGS="$CI_CONFIGS global-table-capacity/C global-table-capacity/R"
+BUG_CONFIGS="$BUG_CONFIGS global-table-capacity/C-prefix:CapacityOrder global-table-capacity/R-prefix:ReplicaBaseline"
 CI_CONFIGS="$CI_CONFIGS remnant-settle/R"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-prefix:NoSettlingRemnantLeft"
 CI_CONFIGS="$CI_CONFIGS table-tags/T"
@@ -105,6 +107,7 @@ module_for() {
     create-settle) echo CdkdCreateSettle.tla ;;
     delete-in-flight) echo CdkdDeleteInFlight.tla ;;
     esm-residue) echo CdkdEsmResidue.tla ;;
+    global-table-capacity) echo CdkdGlobalTableCapacity.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;

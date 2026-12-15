@@ -160,9 +160,11 @@ function serve(live: Live = {}): void {
   serveProvisioned(live);
   if (live.onDemand !== true) return;
   const provisioned = mockSend.getMockImplementation()!;
+  let onDemand = true;
   mockSend.mockImplementation(async (cmd: { constructor: { name: string } }, region: string) => {
+    if (cmd instanceof UpdateTableCommand && cmd.input.BillingMode === 'PROVISIONED') onDemand = false;
     const answer = (await provisioned(cmd, region)) as { Table?: Record<string, unknown> };
-    return cmd.constructor.name === 'DescribeTableCommand' && answer.Table
+    return onDemand && cmd.constructor.name === 'DescribeTableCommand' && answer.Table
       ? { Table: asOnDemand(answer.Table) }
       : answer;
   });
@@ -602,6 +604,36 @@ describe('GlobalTable provisioned capacity drift (go-to-k/cdkd#7462)', () => {
     const aws = { BillingMode: 'PROVISIONED', WriteProvisionedThroughputSettings: { WriteCapacityUnits: 5 } };
     const baseline = { BillingMode: 'PAY_PER_REQUEST', WriteProvisionedThroughputSettings: {} };
     expect(completeCapacityBaseline(baseline, aws, RECORD)).toBe(baseline);
+  });
+
+  it('preserves accepted replica reads even if they match the source (#8348)', async () => {
+    const replica = (Region: string, units: number) => ({
+      Region,
+      ReadProvisionedThroughputSettings: { ReadCapacityUnits: units },
+      GlobalSecondaryIndexes: [
+        { IndexName: 'byG', ReadProvisionedThroughputSettings: { ReadCapacityUnits: units } },
+      ],
+    });
+    const bag = (remote: number) => ({
+      BillingMode: 'PROVISIONED',
+      Replicas: [replica('us-east-1', 1), replica('us-west-2', remote)],
+    });
+    const saved = bag(1);
+    const actual = bag(2);
+    // A past --accept and an early capture from an older release can
+    // produce identical observations. The live value matching the template
+    // is still a change from an explicitly accepted observation.
+    for (const [table, index] of [[1, 1], [1, 2], [2, 1], [7, 7]] as const) {
+      const accepted = bag(table);
+      accepted.Replicas[1]!.GlobalSecondaryIndexes[0]!.ReadProvisionedThroughputSettings.ReadCapacityUnits = index;
+      const expected = structuredClone(accepted);
+      const pair = await provider.canonicalizeDriftPair(TYPE, accepted, actual, RECORD);
+      expect(pair.baseline['Replicas']).toEqual(expected.Replicas);
+      expect(pair.aws).toEqual(bag(2));
+    }
+    const changed = await provider.canonicalizeDriftPair(TYPE, saved, bag(6), RECORD);
+    expect(changed.baseline['Replicas']).toEqual(saved.Replicas);
+    expect(changed.aws['Replicas']).toEqual(bag(6).Replicas);
   });
 
   it('adds a replica index entry only for an index the baseline itself records', () => {

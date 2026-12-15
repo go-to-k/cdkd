@@ -147,9 +147,10 @@ const warnings = (): string[] => warnSpy.mock.calls.map((c) => String(c[0]));
  * `DescribeTable` until the region shows up in `Replicas[]`, so the default
  * single-region response makes the call hang rather than fail.
  */
-const withActiveCrossRegionReplica = (): void => {
+const withActiveCrossRegionReplica = (read?: number): void => {
   mockSend.mockResolvedValue({
     Table: {
+      ...(read !== undefined && { ProvisionedThroughput: { ReadCapacityUnits: read } }),
       TableName: 'od-table',
       TableArn: TABLE_ARN,
       TableStatus: 'ACTIVE',
@@ -298,7 +299,7 @@ describe('DynamoDB GlobalTable throughput cluster', () => {
     });
 
     it('wires a NON-LOCAL replica read CAPACITY as ProvisionedThroughputOverride', async () => {
-      withActiveCrossRegionReplica();
+      withActiveCrossRegionReplica(9);
       const props = clone(OD_PROPS);
       props['BillingMode'] = 'PROVISIONED';
       (props['Replicas'] as Record<string, unknown>[]).push({
@@ -356,7 +357,7 @@ describe('DynamoDB GlobalTable throughput cluster', () => {
     });
 
     it('sends no reset across a billing flip, where the removal is the translation', async () => {
-      withActiveCrossRegionReplica();
+      withActiveCrossRegionReplica(3);
       const previous = clone(OD_PROPS);
       (previous['Replicas'] as Record<string, unknown>[]).push({
         Region: 'eu-west-1',

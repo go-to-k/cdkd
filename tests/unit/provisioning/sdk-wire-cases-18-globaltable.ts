@@ -80,7 +80,27 @@ function armGlobalTable(_physicalId: string, bag: Bag): void {
     ...gsis.map((g) => `table/${TABLE}/index/${String(g['IndexName'])}`),
   ];
   const scope = (id: string): 'table' | 'index' => (id.includes('/index/') ? 'index' : 'table');
+  // Start below the declared targets. A successful registration adjusts
+  // only this table's write capacity, never a GSI or read dimension.
+  let writeUnits = 1;
+  // The harness shares a DescribeTable response across clients. After
+  // each replica update, model the regional view the waiter reads next.
+  let readUnits = 1;
+  const indexReads = new Map<unknown, number>();
   setOutputOverrides({
+    RegisterScalableTargetCommand: (input) => {
+      if (
+        input['ResourceId'] === `table/${TABLE}` &&
+        input['ScalableDimension'] === 'dynamodb:table:WriteCapacityUnits'
+      ) {
+        const min = Number(input['MinCapacity']);
+        const max = Number(input['MaxCapacity']);
+        // A removal probe can omit a bound (sent as zero). A wire double
+        // records even that request, but an inverted range cannot scale.
+        if (min <= max) writeUnits = Math.min(max, Math.max(writeUnits, min));
+      }
+      return {};
+    },
     DescribeTableCommand: () => ({
       Table: {
         TableName: TABLE,
@@ -96,11 +116,10 @@ function armGlobalTable(_physicalId: string, bag: Bag): void {
           bag['WriteOnDemandThroughputSettings']
         ),
         ...(bag['WarmThroughput'] ? { WarmThroughput: { ...rec(bag['WarmThroughput']), Status: 'ACTIVE' } } : {}),
-        ...(bag['BillingMode'] === 'PROVISIONED'
+        ...(bag['BillingMode'] === 'PROVISIONED' || readUnits !== 1
           ? {
-              // A capacity no bag declares: an update sends a read capacity
-              // AWS does not already hold.
-              ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 },
+              // The initial capacity differs from every declared read.
+              ProvisionedThroughput: { ReadCapacityUnits: readUnits, WriteCapacityUnits: writeUnits },
             }
           : {}),
         ...(bag['VectorIndexes']
@@ -112,8 +131,16 @@ function armGlobalTable(_physicalId: string, bag: Bag): void {
           sse['SSEEnabled'] === true
             ? { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: keyOf(local) }
             : { Status: 'DISABLED' },
-        GlobalSecondaryIndexes: gsis.map((g) => ({
+        GlobalSecondaryIndexes: [
+          ...gsis,
+          // A varied probe may change an index name on only one side.
+          ...[...indexReads.keys()].filter((name) => !gsis.some((g) => g['IndexName'] === name))
+            .map((IndexName): Rec => ({ IndexName })),
+        ].map((g) => ({
           IndexName: g['IndexName'],
+          ...(indexReads.has(g['IndexName']) && {
+            ProvisionedThroughput: { ReadCapacityUnits: indexReads.get(g['IndexName']) },
+          }),
           IndexStatus: 'ACTIVE',
           KeySchema: g['KeySchema'],
           Projection: g['Projection'],
@@ -139,6 +166,15 @@ function armGlobalTable(_physicalId: string, bag: Bag): void {
     UpdateTableCommand: (input) => {
       for (const u of (input['ReplicaUpdates'] as Record<string, Rec>[] | undefined) ?? []) {
         if (u['Create']) replicas.add(String(u['Create']['RegionName']));
+        const update = u['Update'];
+        if (update) {
+          const read = rec(update['ProvisionedThroughputOverride'])['ReadCapacityUnits'];
+          if (typeof read === 'number') readUnits = read;
+          for (const g of (update['GlobalSecondaryIndexes'] as Rec[] | undefined) ?? []) {
+            const units = rec(g['ProvisionedThroughputOverride'])['ReadCapacityUnits'];
+            if (typeof units === 'number') indexReads.set(g['IndexName'], units);
+          }
+        }
         if (u['Delete']) replicas.delete(String(u['Delete']['RegionName']));
       }
       if (typeof input['DeletionProtectionEnabled'] === 'boolean') {

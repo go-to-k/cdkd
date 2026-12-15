@@ -68,6 +68,7 @@ export interface DynamoDBGlobalTableReplicaSettingsStackProps extends cdk.StackP
  *                `ReadProvisionedThroughputSettings`;
  *   - `ts2`:     with `ts`, add a second vector index, raise the warm
  *                throughput, the read ceiling and the read capacity;
+ *   - `tsdown`: with `ts2`, lower both capacities on `table7` alone;
  *   - `ts3`:     with `ts`, go-to-k/cdkd#5604: keep `table7`'s `ts2` read capacity
  *                while its write capacity moves back;
  *   - `ts4`:     with `ts3`, `table9`'s second region declares no capacity of its own, so
@@ -283,31 +284,25 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
       cfnCapacity.addPropertyOverride('ReadProvisionedThroughputSettings', {
         ReadCapacityUnits: update2 ? 8 : 7,
       });
-      // go-to-k/cdkd#5604: `ts2` moves both sides at once, `ts3` the write side alone.
-      const localCapacityTable = new ddb.TableV2(this, 'LocalCapacityTable', {
+      // go-to-k/cdkd#5604: moving from `ts2` to `ts3` lowers the write target alone.
+      // Keep the write target at a single value so both a rise and a drop
+      // change provisioned capacity even with no traffic. CloudFormation
+      // only accepts auto-scaling settings on this write side.
+      const writes = update2 && !modes.has('tsdown') ? 4 : 3;
+      new ddb.TableV2(this, 'LocalCapacityTable', {
         tableName: `${this.stackName}-table7`,
         partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
         billing: ddb.Billing.provisioned({
-          readCapacity: ddb.Capacity.fixed(update2 || modes.has('ts3') ? 4 : 3),
-          writeCapacity: ddb.Capacity.autoscaled({ maxCapacity: 5 }),
+          readCapacity: ddb.Capacity.fixed(modes.has('ts3') ? 4 : writes),
+          writeCapacity: ddb.Capacity.autoscaled({ minCapacity: writes, maxCapacity: writes }),
         }),
         removalPolicy: cdk.RemovalPolicy.DESTROY,
       });
-      // The literal CloudFormation refuses and cdkd honors (`deriveWriteCapacityUnits`);
-      // a block keeping the auto-scaling member stays auto-scaled, so it goes.
-      const cfnLocalCapacity = localCapacityTable.node.defaultChild as ddb.CfnGlobalTable;
-      cfnLocalCapacity.addPropertyDeletionOverride(
-        'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings'
-      );
-      cfnLocalCapacity.addPropertyOverride(
-        'WriteProvisionedThroughputSettings.WriteCapacityUnits',
-        update2 ? 4 : 3
-      );
       // `ts2` adds a second region holding its own read capacity, which
       // `ProvisionedThroughput` would clear; `ts3` moves the local read beside it;
       // `ts4` declares none on the second region, so CDK renders the primary's read on it
       // and both move in one deploy; `ts6` turns
-      // the write side literal, which cdkd refuses on a two-region table.
+      // the write side literal, which the closed schema refuses before deployment.
       const replicaReadCapacity = modes.has('ts4')
         ? {}
         : {
@@ -320,7 +315,10 @@ export class DynamoDBGlobalTableReplicaSettingsStack extends cdk.Stack {
         partitionKey: { name: 'pk', type: ddb.AttributeType.STRING },
         billing: ddb.Billing.provisioned({
           readCapacity: ddb.Capacity.fixed(localRead),
-          writeCapacity: ddb.Capacity.autoscaled({ maxCapacity: 5 }),
+          // ts3 forces a write adjustment alongside the local read override.
+          writeCapacity: ddb.Capacity.autoscaled(
+            modes.has('ts3') ? { minCapacity: 6, maxCapacity: 6 } : { maxCapacity: 5 }
+          ),
         }),
         dynamoStream: ddb.StreamViewType.NEW_AND_OLD_IMAGES,
         globalSecondaryIndexes: [
