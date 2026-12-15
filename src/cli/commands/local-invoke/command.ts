@@ -831,7 +831,10 @@ async function resolveInvokeTemplateEnvWith(
           unresolved: fill.stillUnresolved,
           sensitiveKeys: [...audit.sensitiveKeys, ...fill.filled],
         };
+        // A key the finch warning already named draws no second line.
+        const withheld = new Set(fill.withheld ?? []);
         for (const { key, reason } of stateAudit.unresolved) {
+          if (withheld.has(key)) continue;
           logger.warn(
             `${label}: could not substitute env var ${key} (${reason}). ` +
               `Override it via --env-vars or it will be dropped.`

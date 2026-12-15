@@ -14,6 +14,7 @@ import { pickString } from './pick.js';
 import { resolveRoleArn } from './role-arn.js';
 import type { ResolvedEcsTask, EcsImageResolutionContext, ParsedEcsTarget } from './types.js';
 import { parseVolume } from './volume.js';
+import type { SubstitutionContext } from '../state-resolver.js';
 import { mixedModeActive, stateRecordIsVerifiedReal } from '../local-aws-wiring.js';
 
 export function parseEcsTarget(target: string): ParsedEcsTarget {
@@ -190,10 +191,13 @@ function extractTaskDefinitionProperties(
   // emulator side no IAM role record is used at all (go-to-k/cdkd#6189).
   const provenance = { realSideLogicalIds: context?.stateRealSideLogicalIds };
   const mixed = mixedModeActive();
+  // SSM-typed template parameters carry no provenance (they may be read from
+  // the emulator's SSM), so in mixed mode a role expression gets none, as
+  // cdk-local's run-task drops them (go-to-k/cdk-local#1055).
   const roleSubContext =
     subContext && (context?.ignoreStateForRoles || mixed)
       ? {
-          ...subContext,
+          ...withoutParameters(subContext, mixed),
           resources: Object.fromEntries(
             Object.entries(subContext.resources).filter(
               ([id, r]) =>
@@ -338,4 +342,11 @@ function resourcesWithNestedStacks(
     }
   }
   return merged;
+}
+
+/** `subContext` without its SSM-typed parameters when `drop` (mixed mode). */
+function withoutParameters(subContext: SubstitutionContext, drop: boolean): SubstitutionContext {
+  if (!drop) return subContext;
+  const { parameters: _p, sensitiveParameters: _s, ...rest } = subContext;
+  return rest;
 }

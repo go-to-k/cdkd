@@ -237,6 +237,40 @@ describe('local run-task --assume-task-role routing (go-to-k/cdkd#6147)', () => 
     expect(resolveHostDefaultCredentials).not.toHaveBeenCalled();
   });
 
+  it('mixed mode, a role cdkd refuses (unproven record): no AssumeRole, and the STS-excepting container keeps the caller (go-to-k/cdkd#8382)', async () => {
+    activeWiring.current = mixedWiring();
+    const { resolveEcsTaskTarget } = await import('../../../src/local/ecs-task-resolver.js');
+    const resolved = vi.mocked(resolveEcsTaskTarget).getMockImplementation()!('' as never, [] as never);
+    vi.mocked(resolveEcsTaskTarget).mockReturnValueOnce({ ...resolved, taskRoleUnproven: true });
+    const file = envVarsFile({ Parameters: { AWS_ENDPOINT_URL_STS: 'real-aws' } });
+    const runOpts = await runTask(['--assume-task-role', '--env-vars', file]);
+    expect(sentKinds()).not.toContain('AssumeRole');
+    expect(runOpts?.mixedModeRealTaskCredentials).toBeUndefined();
+    // As if no role flag had been passed: the caller's own identity.
+    expect(runOpts?.mixedModeRealCredentials?.accessKeyId).toBe('caller-key');
+  });
+
+  it('mixed mode with no state source: the refusal names the state flags (go-to-k/cdkd#8382)', async () => {
+    activeWiring.current = mixedWiring();
+    const { resolveEcsTaskTarget } = await import('../../../src/local/ecs-task-resolver.js');
+    const { taskRoleNameIsLogicalIdWarning } = await import(
+      '../../../src/cli/commands/local-run-task/stack-account.js'
+    );
+    const resolved = vi.mocked(resolveEcsTaskTarget).getMockImplementation()!('' as never, [] as never);
+    vi.mocked(resolveEcsTaskTarget).mockReturnValueOnce({
+      ...resolved,
+      taskRoleUnresolved: { logicalId: 'TaskRole', reason: 'no-state' },
+    });
+    const warned: string[] = [];
+    vi.spyOn(getLogger(), 'warn').mockImplementation((m: unknown) => {
+      warned.push(String(m));
+    });
+    const file = envVarsFile({ Parameters: { AWS_ENDPOINT_URL_STS: 'real-aws' } });
+    await runTask(['--assume-task-role', '--env-vars', file]);
+    expect(sentKinds()).not.toContain('AssumeRole');
+    expect(warned).toContain(taskRoleNameIsLogicalIdWarning('TaskRole', 'mixed-mode-no-state-source'));
+  });
+
   it('mixed mode with no STS exception: no STS call, a warning, and no TaskRoleArn needed', async () => {
     activeWiring.current = mixedWiring();
     const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => {});

@@ -548,6 +548,8 @@ describe('finch on macOS / Windows (#8377)', () => {
     expect([...out.sensitiveEnvKeys]).toEqual([]);
     expect(text()).toContain('CDKD_ALLOW_SECRETS_ON_ARGV=1');
     expect(text()).toContain('TABLE_ARN');
+    // One warning for the key: no per-key "could not substitute" line.
+    expect(text()).not.toContain('could not substitute env var TABLE_ARN');
   });
 
   it('without the opt-in, local start-api reads nothing back and drops the key with the same warning', async () => {
@@ -560,6 +562,7 @@ describe('finch on macOS / Windows (#8377)', () => {
     expect(built.env).not.toHaveProperty('TABLE_ARN');
     expect(built.sensitiveEnvKeys).toBeUndefined();
     expect(text()).toContain('CDKD_ALLOW_SECRETS_ON_ARGV=1');
+    expect(text()).not.toContain('could not substitute env var TABLE_ARN');
   });
 
   it('with the opt-in (or another client), both fill, off the argv', async () => {

@@ -265,12 +265,12 @@ export async function buildContainerSpec(args: {
       `Lambda ${logicalId}`
     );
     if (fill.filled.length > 0) templateEnv = fill.env;
-    if (stateBundle.deployedEnvWithheld) {
-      warnDeployedEnvWithheld(
-        `Lambda ${logicalId}`,
-        audit.unresolved.map((u) => u.key)
-      );
-    }
+    // Under finch the readback was withheld: one warning names the keys, and
+    // they draw no per-key line below.
+    const withheld = new Set(
+      stateBundle.deployedEnvWithheld ? audit.unresolved.map((u) => u.key) : []
+    );
+    warnDeployedEnvWithheld(`Lambda ${logicalId}`, [...withheld]);
     for (const key of fill.filled) deployedFilledKeys.add(key);
     stateAudit = {
       resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
@@ -280,6 +280,7 @@ export async function buildContainerSpec(args: {
       sensitiveKeys: [...audit.sensitiveKeys, ...fill.filled],
     };
     for (const { key, reason } of stateAudit.unresolved) {
+      if (withheld.has(key)) continue;
       getLogger().warn(
         `Lambda ${logicalId}: --from-state could not substitute env var ${key} (${reason}). ` +
           `Override it via --env-vars or it will be dropped.`

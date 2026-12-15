@@ -238,3 +238,42 @@ describe.each([
     ).toContain('assumes no task role');
   });
 });
+
+describe('a Fn::Join task role over an SSM-typed parameter in mixed mode (#8382)', () => {
+  // A parameter carries no provenance: its value may be read from the
+  // emulator's SSM, so a role expression gets none in mixed mode.
+  const stack = () => {
+    const s = structuredClone(STACK);
+    (s.template as unknown as Record<string, unknown>)["Parameters"] = {
+      RoleNameParam: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/app/role' },
+    };
+    const td = s.template.Resources!['TaskDef']!.Properties as Record<string, unknown>;
+    td['TaskRoleArn'] = {
+      'Fn::Join': ['', ['arn:aws:iam::111111111111:role/', { Ref: 'RoleNameParam' }]],
+    };
+    return s;
+  };
+  const context = { stateResources: {}, stateParameters: { RoleNameParam: 'emulator-role' } };
+
+  it('mixed mode: no ARN, and the task role is marked unproven', () => {
+    setActiveWorkloadAwsWiring(mixedWiring(['STS', 'IAM']));
+    const task = resolveEcsTaskTarget('Cdkd6189Stack:TaskDef', [stack()], {
+      ...context,
+      stateRealSideLogicalIds: [],
+    } as never);
+    expect(task.taskRoleArn).toBeUndefined();
+    expect(task.taskRoleUnproven).toBe(true);
+  });
+
+  it('outside mixed mode the parameter resolves the ARN', () => {
+    const task = resolveEcsTaskTarget('Cdkd6189Stack:TaskDef', [stack()], context as never);
+    expect(task.taskRoleArn).toBe('arn:aws:iam::111111111111:role/emulator-role');
+  });
+
+  it('with no state source the mixed-mode warning names the state flags, not a record', () => {
+    const text = taskRoleNameIsLogicalIdWarning('TaskRole30FC0FBB', 'mixed-mode-no-state-source');
+    expect(text).toContain('--from-cfn-stack');
+    expect(text).toContain('assumes no task role');
+    expect(text).not.toContain('state source does not show');
+  });
+});

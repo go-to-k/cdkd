@@ -509,11 +509,13 @@ async function runTask(
       logger.warn(
         taskRoleNameIsLogicalIdWarning(
           task.taskRoleUnresolved?.logicalId ?? task.taskDefinitionLogicalId,
-          taskRoleRecordIsEmulatorSide()
-            ? 'mixed-mode-emulator-iam'
-            : task.taskRoleUnresolved === undefined
-              ? 'mixed-mode-unverified-expression'
-              : 'mixed-mode-unverified'
+          !stateProvider
+            ? 'mixed-mode-no-state-source'
+            : taskRoleRecordIsEmulatorSide()
+              ? 'mixed-mode-emulator-iam'
+              : task.taskRoleUnresolved === undefined
+                ? 'mixed-mode-unverified-expression'
+                : 'mixed-mode-unverified'
         )
       );
     }
@@ -572,7 +574,12 @@ async function runTask(
         credsHostPath = undefined;
       },
       emulatorTaskCredentials,
-      callerIdentityNeeded: plan.callerIdentityNeeded,
+      // A refused role (go-to-k/cdkd#8382) leaves an STS-excepting container
+      // its caller identity, as if no role flag had been passed.
+      callerIdentityNeeded: (mixedRoleRefused
+        ? planTaskRoleCredentials(task.containers, envOverrides, false)
+        : plan
+      ).callerIdentityNeeded,
     });
 
     const runOpts = buildRunEcsTaskOptions(options, channels, {

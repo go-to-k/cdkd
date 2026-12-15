@@ -61,6 +61,12 @@ export interface DeployedEnvFill {
   filled: string[];
   /** Keys the deployed env did not carry: still warned about and dropped. */
   stillUnresolved: Array<{ key: string; reason: string }>;
+  /**
+   * Keys left unfilled under finch ({@link deployedEnvWithheldByFinch}),
+   * already named by {@link warnDeployedEnvWithheld}: the caller's per-key
+   * warning skips them, so each key draws one warning.
+   */
+  withheld?: string[];
 }
 
 /**
@@ -81,11 +87,9 @@ export async function fillFromDeployedFunctionEnv(
     return { env, filled: [], stillUnresolved: [...unresolved] };
   }
   if (deployedEnvWithheldByFinch()) {
-    warnDeployedEnvWithheld(
-      label,
-      unresolved.map((u) => u.key)
-    );
-    return { env, filled: [], stillUnresolved: [...unresolved] };
+    const withheld = unresolved.map((u) => u.key);
+    warnDeployedEnvWithheld(label, withheld);
+    return { env, filled: [], stillUnresolved: [...unresolved], withheld };
   }
   return applyDeployedEnvFill(
     env,
