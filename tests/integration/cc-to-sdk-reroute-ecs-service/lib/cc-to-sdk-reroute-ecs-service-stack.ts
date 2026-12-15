@@ -82,6 +82,15 @@ export class CcToSdkRerouteEcsServiceStack extends cdk.Stack {
       },
     });
 
+    // #8310: remove a one-shot trigger on the pinned update before the
+    // subsequent move back to the SDK.
+    if (phase === 'seed') {
+      service.addPropertyOverride('ForceNewDeployment', {
+        EnableForceNewDeployment: true,
+        ForceNewDeploymentNonce: 'seed',
+      });
+    }
+
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.ref });
     new cdk.CfnOutput(this, 'ServiceRef', { value: service.ref });
     new cdk.CfnOutput(this, 'ServiceNameAttr', { value: service.attrName });

@@ -207,6 +207,193 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   const measuredRemovals = [
     {
       type: 'AWS::ApiGateway::RestApi',
+      key: 'BodyS3Location',
+      val: { Bucket: 'example', Key: 'rest.json' },
+      base: {
+        Name: 'example',
+        DisableExecuteApiEndpoint: true,
+        EndpointConfiguration: { Types: ['REGIONAL'] },
+      },
+      cause:
+        'API Gateway keeps the imported routes and cdkd could lose the dependencies of their integrations',
+      next: 'keep BodyS3Location declared or provide a new Body',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'BodyS3Location',
+      val: { Bucket: 'example', Key: 'http.json' },
+      base: {},
+      cause:
+        'API Gateway keeps the imported routes and cdkd could lose the dependencies of their integrations',
+      next: 'keep BodyS3Location declared or provide a new Body',
+    },
+    {
+      type: 'AWS::StepFunctions::StateMachine',
+      key: 'DefinitionS3Location',
+      val: { Bucket: 'example', Key: 'sfn.json' },
+      base: { RoleArn: 'role', StateMachineType: 'STANDARD' },
+      cause:
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+      next: 'keep DefinitionS3Location declared or supply a new DefinitionString',
+    },
+    {
+      type: 'AWS::AppSync::FunctionConfiguration',
+      key: 'RequestMappingTemplateS3Location',
+      val: 's3://example/req.vtl',
+      base: {
+        ApiId: 'api',
+        DataSourceName: 'Local',
+        Name: 'ProbeFn',
+        FunctionVersion: '2018-05-29',
+        ResponseMappingTemplate: '$util.toJson($ctx.result.value)',
+      },
+      cause: 'AppSync needs the request template in a mapping pair, and cdkd cannot verify a switch to code',
+      next: 'keep RequestMappingTemplateS3Location, send a new RequestMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::AppSync::FunctionConfiguration',
+      key: 'ResponseMappingTemplateS3Location',
+      val: 's3://example/resp.vtl',
+      base: {
+        ApiId: 'api',
+        DataSourceName: 'Local',
+        Name: 'ProbeFn',
+        FunctionVersion: '2018-05-29',
+        RequestMappingTemplate: '{"version":"2018-05-29","payload":{"value":"probe"}}',
+      },
+      cause: 'AppSync needs the response template in a mapping pair, and cdkd cannot verify a switch to code',
+      next: 'keep ResponseMappingTemplateS3Location, send a new ResponseMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::AppSync::Resolver',
+      key: 'RequestMappingTemplateS3Location',
+      val: 's3://example/req.vtl',
+      base: {
+        ApiId: 'api',
+        DataSourceName: 'Local',
+        FieldName: 'hello',
+        TypeName: 'Query',
+        ResponseMappingTemplate: '$util.toJson($ctx.result.value)',
+      },
+      cause: 'AppSync needs the request template in a mapping pair, and cdkd cannot verify a switch to code',
+      next: 'keep RequestMappingTemplateS3Location, send a new RequestMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::AppSync::Resolver',
+      key: 'ResponseMappingTemplateS3Location',
+      val: 's3://example/resp.vtl',
+      base: {
+        ApiId: 'api',
+        DataSourceName: 'Local',
+        FieldName: 'hello',
+        TypeName: 'Query',
+        RequestMappingTemplate: '{"version":"2018-05-29","payload":{"value":"probe"}}',
+      },
+      cause: 'AppSync needs the response template in a mapping pair, and cdkd cannot verify a switch to code',
+      next: 'keep ResponseMappingTemplateS3Location, send a new ResponseMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::AppSync::Resolver',
+      key: 'CodeS3Location',
+      val: 's3://example/resolver.js',
+      base: {
+        ApiId: 'api',
+        DataSourceName: 'Local',
+        FieldName: 'hello',
+        TypeName: 'Query',
+        Runtime: { Name: 'APPSYNC_JS', RuntimeVersion: '1.0.0' },
+      },
+      cause: 'CloudFormation needs code with a runtime, and cdkd cannot verify a switch to mapping templates',
+      next: 'keep CodeS3Location, provide new Code or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::AppSync::ChannelNamespace',
+      key: 'CodeS3Location',
+      val: 's3://example/channel.js',
+      base: { ApiId: 'api', Name: 'demo' },
+      cause:
+        'CloudFormation clears the namespace handlers, while Cloud Control can keep running the old code',
+      next: 'keep CodeS3Location declared or provide new CodeHandlers',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'CredentialsArn',
+      val: 'role',
+      base: { Name: 'example', ProtocolType: 'HTTP', Target: 'function' },
+      cause: 'CloudFormation clears the integration role, while Cloud Control can keep using it',
+      next: 'keep CredentialsArn declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'RouteKey',
+      val: 'GET /check',
+      base: { Name: 'example', ProtocolType: 'HTTP', Target: 'target' },
+      cause: 'API Gateway keeps the quick-create route active after RouteKey is removed',
+      next: 'keep RouteKey declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::ApiGatewayV2::Api',
+      key: 'Target',
+      val: 'function',
+      base: { Name: 'example', ProtocolType: 'HTTP' },
+      cause:
+        'API Gateway keeps the quick-create integration, so dropping Target can lose a live dependency',
+      next: 'keep Target declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::ECS::Cluster',
+      key: 'ServiceConnectDefaults',
+      val: { Namespace: 'example' },
+      base: { Configuration: { ExecuteCommandConfiguration: { Logging: 'NONE' } } },
+      cause: 'the cluster keeps its default namespace, which new services can still use',
+      next: 'keep ServiceConnectDefaults declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::ECS::Service',
+      key: 'Monitoring',
+      val: { MetricConfigurations: [{ MetricNames: ['CPUUtilization'], ResolutionSeconds: 20 }] },
+      base: { DesiredCount: 0, DeploymentConfiguration: { MaximumPercent: 200 } },
+      cause:
+        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
+      next: 'set Monitoring.MetricConfigurations explicitly',
+    },
+    {
+      type: 'AWS::ECS::Service',
+      key: 'ServiceConnectConfiguration',
+      val: { Enabled: true, Namespace: 'example' },
+      base: { DesiredCount: 0 },
+      cause:
+        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
+      next: 'set ServiceConnectConfiguration.Enabled to false to disable it',
+    },
+    {
+      type: 'AWS::Events::EventBusPolicy',
+      key: 'Action',
+      val: 'events:PutEvents',
+      base: { StatementId: 'grant', Principal: 'account' },
+      cause:
+        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
+      next: 'keep Action without Statement, or use a new StatementId to replace the policy with a Statement',
+    },
+    {
+      type: 'AWS::Events::EventBusPolicy',
+      key: 'Principal',
+      val: 'account',
+      base: { StatementId: 'grant', Action: 'events:PutEvents' },
+      cause:
+        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
+      next: 'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement',
+    },
+    {
+      type: 'AWS::S3::Bucket',
+      key: 'AccessControl',
+      val: 'Private',
+      base: { OwnershipControls: { Rules: [{ ObjectOwnership: 'BucketOwnerPreferred' }] } },
+      cause: 'omitting AccessControl does not prove that S3 removed earlier ACL grants',
+      next: 'keep AccessControl declared or for a top-level resource, preview replacement using the diff command with --replace-resource R',
+    },
+    {
+      type: 'AWS::ApiGateway::RestApi',
       key: 'CloneFrom',
       val: 'source-api',
       base: { Name: 'example' },
@@ -444,6 +631,24 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
     },
   ];
 
+  it('does not promise that Statement supersedes the individual grant fields (#8310)', async () => {
+    const type = 'AWS::Events::EventBusPolicy';
+    const p = provider();
+    const grant = { Action: 'events:PutEvents', Principal: 'account' };
+    const { engine } = makeEngine(
+      p,
+      backend({ R: record(type, { StatementId: 'grant', ...grant }) })
+    );
+    const error = await deployError(
+      engine,
+      template(type, { StatementId: 'grant', Statement: { ...grant, Effect: 'Allow' } })
+    );
+    expect(error.code).toBe(CC_WRITE_ONLY_REMOVAL_REFUSED);
+    expect(error.message).toContain('cannot verify a switch to Statement');
+    expect(error.message).toContain('use a new StatementId to replace the policy with a Statement');
+    expect(p['update']).not.toHaveBeenCalled();
+  });
+
   it.each(measuredRemovals)(
     'explains $type $key in preview and rollback (#8310)',
     ({ type, key, val, base, cause, next }) => {
@@ -488,6 +693,12 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
   );
 
   it.each([
+    {
+      type: 'AWS::ECS::Service',
+      key: 'ForceNewDeployment',
+      val: { EnableForceNewDeployment: true, ForceNewDeploymentNonce: 'once' },
+      base: { DesiredCount: 0, TaskDefinition: 'task' },
+    },
     {
       type: 'AWS::Glue::DataQualityRuleset',
       key: 'ClientToken',

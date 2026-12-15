@@ -545,6 +545,30 @@ describe('the alternative population (#8196)', () => {
     expect([...NOT_ALTERNATIVES.keys()].filter((key) => !candidates.includes(key))).toEqual([]);
   });
 
+  // A bare removal is refused on measured evidence (#8310). Only these
+  // specific replacements still supply a whole definition to the handler.
+  const replacements: [string, string, string][] = [
+    ['AWS::ApiGateway::RestApi', 'Body', 'BodyS3Location'],
+    ['AWS::ApiGateway::RestApi', 'BodyS3Location', 'Body'],
+    ['AWS::ApiGatewayV2::Api', 'Body', 'BodyS3Location'],
+    ['AWS::ApiGatewayV2::Api', 'BodyS3Location', 'Body'],
+    ['AWS::StepFunctions::StateMachine', 'Definition', 'DefinitionString'],
+    ['AWS::StepFunctions::StateMachine', 'DefinitionS3Location', 'DefinitionString'],
+    ['AWS::AppSync::ChannelNamespace', 'CodeS3Location', 'CodeHandlers'],
+    ['AWS::AppSync::FunctionConfiguration', 'RequestMappingTemplateS3Location', 'RequestMappingTemplate'],
+    ['AWS::AppSync::FunctionConfiguration', 'ResponseMappingTemplateS3Location', 'ResponseMappingTemplate'],
+    ['AWS::AppSync::Resolver', 'RequestMappingTemplateS3Location', 'RequestMappingTemplate'],
+    ['AWS::AppSync::Resolver', 'ResponseMappingTemplateS3Location', 'ResponseMappingTemplate'],
+    ['AWS::AppSync::Resolver', 'CodeS3Location', 'Code'],
+  ];
+
+  it.each(replacements)('refuses %s.%s alone but accepts a new %s', (type, removed, sent) => {
+    expect(CC_WRITE_ONLY_REMOVALS.get(type)?.[removed]?.verdict).toBe('refuse');
+    expect(refused(type, removed)).toBe(true);
+    expect(refused(type, removed, sent)).toBe(false);
+    expect(refused(type, removed, sent, false)).toBe(true);
+  });
+
   it('holds each group to real top-level properties, at least one write-only, no unexpected measured refusal', () => {
     const bad: string[] = [];
     for (const [type, groups] of CC_WRITE_ONLY_ALTERNATIVES) {
@@ -554,24 +578,12 @@ describe('the alternative population (#8196)', () => {
         if (!group.some((m) => writeOnlyTop(type).has(m))) bad.push(`${type} ${group} (no write-only)`);
         for (const member of group) {
           if (!keys.has(member)) bad.push(`${type}.${member} (unknown)`);
-          // The #8310 Body refusal covers retained routes only. A new
-          // BodyS3Location imports their replacement (#5264, #8196).
-          const replacesRoutes =
-            (type === 'AWS::ApiGateway::RestApi' || type === 'AWS::ApiGatewayV2::Api') &&
-            member === 'Body' &&
-            group.length === 2 &&
-            group.includes('BodyS3Location');
-          // #8310: a new DefinitionString supersedes Definition. A new
-          // S3 location still competes with the read-back DefinitionString.
-          const replacesStates =
-            type === 'AWS::StepFunctions::StateMachine' &&
-            member === 'Definition' &&
-            group.length === 3 &&
-            group.includes('DefinitionString') &&
-            group.includes('DefinitionS3Location');
+          const replacement = replacements.find(([t, key]) => t === type && key === member);
           if (
-            !replacesRoutes &&
-            !replacesStates &&
+            (!replacement || !group.includes(replacement[2]) ||
+              (type === 'AWS::StepFunctions::StateMachine'
+                ? group.length !== 3 || !group.includes('DefinitionS3Location') || !group.includes('Definition')
+                : group.length !== 2)) &&
             CC_WRITE_ONLY_REMOVALS.get(type)?.[member]?.verdict === 'refuse'
           ) {
             bad.push(`${type}.${member} (measured refusal)`);

@@ -193,6 +193,10 @@ LIVE_ARN=$(describe_service "${P1_ARN}" | jq -r '.serviceArn')
 assert_min_healthy "phase 2 (CC recreate)" "${P1_ARN}" 50
 echo "    OK: pinned to Cloud Control under the composite ${P1}"
 
+[ "$(record '.properties.ForceNewDeployment.ForceNewDeploymentNonce')" = seed ] || { echo "FAIL: missing rollout trigger in the CC seed" >&2; exit 1; }
+aws ecs wait services-stable --cluster "${CLUSTER}" --services "${P1_ARN}" --region "${REGION}"
+ROLLOUT=$(describe_service "${P1_ARN}" | jq -er '.deployments[] | select(.status == "PRIMARY") | .id | select(length > 0)')
+
 echo "==> Phase 3: the plan ANNOUNCES the return"
 # `pinned`, not `flip`: the seed already declares flip's value, and cdkd diff
 # renders the routing token only on a changed resource.
@@ -218,6 +222,8 @@ LAYER_PINNED=$(record '.provisionedBy')
 [ "$(record '.physicalId')" = "${P1}" ] || { echo "FAIL: the pinned deploy changed the id" >&2; exit 1; }
 # Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_min_healthy "phase 4 (CC update)" "${P1_ARN}" 100
+[ "$(record '.properties | has("ForceNewDeployment")')" = false ] || { echo "FAIL: phase 4 kept the rollout trigger in state" >&2; exit 1; }
+[ "$(describe_service "${P1_ARN}" | jq -er '.deployments[] | select(.status == "PRIMARY") | .id')" = "${ROLLOUT}" ] || { echo "FAIL: phase 4 started a new deployment on trigger removal" >&2; exit 1; }
 CREATED1=$(describe_service "${P1_ARN}" | jq -r '.createdAt')
 [ -n "${CREATED1}" ] && [ "${CREATED1}" != "null" ] || { echo "FAIL: no createdAt on ${P1_ARN}" >&2; exit 1; }
 echo "    OK: still on Cloud Control, update applied via CC (createdAt ${CREATED1})"

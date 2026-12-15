@@ -52,8 +52,8 @@ budgets	2026-12-03T15:38:23Z	PASS	151	verify.sh	PR #7650 sha 0a5090851 (#7627 b4
 budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 full sweep
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
-cc-api-fallback	2026-12-15T10:04:05Z	PASS	270	verify.sh	rc ok, orph clean
-cc-api-fallback-transitions	2026-12-15T09:55:23Z	PASS	90	verify.sh	rc ok, orph clean
+cc-api-fallback	2026-12-15T11:55:20Z	PASS	266	verify.sh	us-east-1; HTTP and REST import/request options omission; inline/S3 Body updates; denied-delete masking; destroy 0 errors and 0 orphans; dedicated bucket removed
+cc-api-fallback-transitions	2026-12-15T11:52:19Z	PASS	85	verify.sh	us-east-1; SDK override and SDK-to-Cloud-Control transition; both stack/prefix variants and all three API identities cleaned; dedicated bucket removed
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
@@ -87,7 +87,7 @@ cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, 
 cc-to-sdk-reroute-common-types-6	2026-11-29T10:41:35Z	PASS	570	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-7	2026-11-29T14:49:12Z	PASS	118	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-8	2026-11-29T11:41:31Z	PASS	143	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-to-sdk-reroute-ecs-service	2026-11-29T11:05:40Z	PASS	244	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-ecs-service	2026-12-15T11:48:57Z	PASS	256	verify.sh	us-east-1; Phase 4 trigger absent, primary deployment unchanged; Phase 5 in-place SDK reroute; destroy 0 errors and 0 orphans; dedicated bucket removed
 cc-to-sdk-reroute-hosted-zone	2026-12-09T20:42:38Z	PASS	188	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 cc-to-sdk-reroute-mount-target	2026-11-29T10:58:36Z	PASS	303	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-rest-api	2026-11-29T10:57:38Z	PASS	237	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -498,7 +498,7 @@ recreate-parent-child-permission	2026-11-29T12:40:00Z	PASS	122	verify.sh	rc ok, 
 recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-sns-topic-subscriptions	2026-12-13T14:42:53Z	PASS	170	verify.sh	rc ok, orph clean
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-15T09:58:41Z	PASS	150	verify.sh	rc ok, orph clean
+recreate-via-cc-api	2026-12-15T11:53:24Z	PASS	150	verify.sh	us-east-1; Lambda SDK-to-Cloud-Control recreate and configuration-only update; S3 refusal arms; destroy 0 errors and 0 orphans; dedicated bucket removed
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

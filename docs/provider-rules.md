@@ -1759,18 +1759,42 @@ unless it is a write-only delete parameter (#7514) or a row of
 `CC_WRITE_ONLY_REMOVALS` (`src/provisioning/cc-write-only-removals.ts`)
 measured by a CloudFormation A/B. A conditional row passes only while its
 companion key is declared, such as a managed password in place of a literal
-one. A bare omission of an inline REST or HTTP API `Body`
+one. A bare omission of a REST or HTTP API `Body` or `BodyS3Location`
 is refused because the imported routes remain live and may depend on other
 resources. Omitting SSM parameter `Policies` is also refused because an
 expiration can remain in effect. HTTP API `BasePath` and `FailOnWarnings`
 may be omitted while the inline `Body` stays declared.
 The Glue data quality ruleset `ClientToken` can be omitted after creation.
+On an ECS service, omitting `ForceNewDeployment` leaves the running
+deployment in place. If another resource then fails and rollback restores
+the enabled trigger, ECS starts another rollout, as on CloudFormation.
+Removing `ServiceConnectConfiguration` alone can leave
+Service Connect enabled on Cloud Control. To disable it, set
+`ServiceConnectConfiguration.Enabled` to `false`. Removing `Monitoring` can
+leave the previous sampling interval in effect. Declare the desired metrics in
+`Monitoring.MetricConfigurations`.
 Removing only Lambda `SnapStart` leaves it enabled on Cloud Control, so set
 `SnapStart.ApplyOn` to `None` explicitly. As with imported routes, a bare
-Step Functions `Definition` removal can leave references in use.
-Nor is a SUPERSEDED removal refused (#8196): one whose documented alternative
+Step Functions `Definition` or `DefinitionS3Location` removal can leave references in use.
+
+Cloud Control can keep an HTTP API's quick-create route, target or integration
+role, or an AppSync channel namespace's handler code. AppSync functions and
+resolvers need both halves of a mapping pair. Supply the new inline template
+when switching from S3. To switch an EventBridge grant from individual fields
+to `Statement`, use a new `StatementId` for the replacement. Do not combine
+`Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
+bucket does not establish that earlier ACL grants were removed.
+
+For a top-level resource with a valid new template, you can [preview a replacement](cli-deploy-safety.md#replace-resource-deploy)
+using the diff command with `--replace-resource <LogicalId>`. This also applies
+when switching an AppSync function or resolver between code and mapping templates. Review the effects on data
+and dependent resources before deploying. Replacing a stateful resource can lose data.
+Unless `UpdateReplacePolicy: Retain` keeps the old resource, deployment requires
+`--force-stateful-recreation`.
+
+cdkd allows a SUPERSEDED removal (#8196) when the documented alternative
 (`Body` / `BodyS3Location`, a group of `CC_WRITE_ONLY_ALTERNATIVES` in
-`src/provisioning/cc-write-only-alternatives.ts`) the same update sends with
+`src/provisioning/cc-write-only-alternatives.ts`) is sent by the same update with
 a new value, every other member of the group being write-only (or a
 read-back key `cc-read-back-exclusive-keys.ts` drops beside it), since that
 sibling carries the whole definition to the handler; a bare removal, one

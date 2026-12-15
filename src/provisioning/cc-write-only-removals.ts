@@ -130,10 +130,14 @@ const OMISSION_8310 = {
   evidence: '#8310',
 } as const;
 
-// A bare removal kept the routes in both CloudFormation and Cloud Control.
+function refuseOmission(cause: string, nextStep: string) {
+  return { ...OMISSION_8310, cause, nextStep };
+}
+
+// Both inline and S3 imports kept the routes after a bare removal.
 // Dropping their definition from the record could lose dependencies on a
 // VPC link or another integration target still in use. An actual switch
-// to BodyS3Location is handled by the supersession check before this row.
+// between Body and BodyS3Location is handled by the supersession check first.
 const KEEP_IMPORTED_ROUTES = {
   verdict: 'refuse',
   measuredOn: '2026-12-15',
@@ -142,6 +146,23 @@ const KEEP_IMPORTED_ROUTES = {
     'API Gateway keeps the imported routes and cdkd could lose the dependencies of their integrations',
   nextStep: 'keep Body declared or switch to a new definition with BodyS3Location',
 } as const satisfies CcWriteOnlyRemovalMeasurement;
+
+const KEEP_S3_ROUTES = {
+  ...KEEP_IMPORTED_ROUTES,
+  nextStep: 'keep BodyS3Location declared or provide a new Body',
+} as const;
+
+// CloudFormation requires the other half of an AppSync mapping pair.
+const MAPPING_TEMPLATES = {
+  RequestMappingTemplateS3Location: refuseOmission(
+    'AppSync needs the request template in a mapping pair, and cdkd cannot verify a switch to code',
+    'keep RequestMappingTemplateS3Location, send a new RequestMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+  ),
+  ResponseMappingTemplateS3Location: refuseOmission(
+    'AppSync needs the response template in a mapping pair, and cdkd cannot verify a switch to code',
+    'keep ResponseMappingTemplateS3Location, send a new ResponseMappingTemplate or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+  ),
+} as const;
 
 /**
  * The measured rows, by resource type then top-level property. A row moves
@@ -154,138 +175,150 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
   [
+    'AWS::ECS::Cluster',
+    {
+      ServiceConnectDefaults: refuseOmission(
+        'the cluster keeps its default namespace, which new services can still use',
+        'keep ServiceConnectDefaults declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+    },
+  ],
+  [
+    'AWS::ECS::Service',
+    {
+      Monitoring: refuseOmission(
+        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
+        'set Monitoring.MetricConfigurations explicitly'
+      ),
+      ServiceConnectConfiguration: refuseOmission(
+        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
+        'set ServiceConnectConfiguration.Enabled to false to disable it'
+      ),
+      // Removal kept the primary deployment. A later failure rolled the
+      // service again when rollback restored the enabled trigger on both paths.
+      ForceNewDeployment: MEASURED_IN_8310,
+    },
+  ],
+  [
+    'AWS::Events::EventBusPolicy',
+    {
+      Action: refuseOmission(
+        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Action without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+      Principal: refuseOmission(
+        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+    },
+  ],
+  [
     'AWS::ApiGatewayV2::Authorizer',
     {
-      AuthorizerCredentialsArn: {
-        ...OMISSION_8310,
-        cause:
-          'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
-        nextStep: 'keep AuthorizerCredentialsArn declared with the intended role',
-      },
-      AuthorizerPayloadFormatVersion: {
-        ...OMISSION_8310,
-        cause:
-          'the authorizer keeps its payload format, which determines how the function interprets requests',
-        nextStep: 'set AuthorizerPayloadFormatVersion explicitly',
-      },
-      AuthorizerResultTtlInSeconds: {
-        ...OMISSION_8310,
-        cause: 'the authorizer keeps the cache lifetime and can still reuse a cached decision',
-        nextStep: 'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching',
-      },
-      AuthorizerUri: {
-        ...OMISSION_8310,
-        cause:
-          'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
-        nextStep: 'keep AuthorizerUri declared with the intended target',
-      },
-      EnableSimpleResponses: {
-        ...OMISSION_8310,
-        cause: 'the authorizer keeps the response format used to decide access',
-        nextStep: 'set EnableSimpleResponses explicitly',
-      },
+      AuthorizerCredentialsArn: refuseOmission(
+        'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
+        'keep AuthorizerCredentialsArn declared with the intended role'
+      ),
+      AuthorizerPayloadFormatVersion: refuseOmission(
+        'the authorizer keeps its payload format, which determines how the function interprets requests',
+        'set AuthorizerPayloadFormatVersion explicitly'
+      ),
+      AuthorizerResultTtlInSeconds: refuseOmission(
+        'the authorizer keeps the cache lifetime and can still reuse a cached decision',
+        'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching'
+      ),
+      AuthorizerUri: refuseOmission(
+        'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
+        'keep AuthorizerUri declared with the intended target'
+      ),
+      EnableSimpleResponses: refuseOmission(
+        'the authorizer keeps the response format used to decide access',
+        'set EnableSimpleResponses explicitly'
+      ),
     },
   ],
   [
     'AWS::ApiGatewayV2::Route',
     {
-      AuthorizerId: {
-        ...OMISSION_8310,
-        cause:
-          'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
-        nextStep: 'keep AuthorizerId declared while the route uses that authorizer',
-      },
-      RequestParameters: {
-        ...OMISSION_8310,
-        cause:
-          'the route keeps the required request parameters and may still reject requests without them',
-        nextStep: 'declare the intended RequestParameters explicitly',
-      },
+      AuthorizerId: refuseOmission(
+        'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
+        'keep AuthorizerId declared while the route uses that authorizer'
+      ),
+      RequestParameters: refuseOmission(
+        'the route keeps the required request parameters and may still reject requests without them',
+        'declare the intended RequestParameters explicitly'
+      ),
     },
   ],
   [
     'AWS::Glue::Table',
     {
-      TableInput: {
-        ...OMISSION_8310,
-        cause:
-          'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
-        nextStep: 'keep TableInput declared with the intended table metadata',
-      },
+      TableInput: refuseOmission(
+        'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
+        'keep TableInput declared with the intended table metadata'
+      ),
     },
   ],
   [
     'AWS::Glue::Trigger',
     {
-      StartOnCreation: {
-        ...OMISSION_8310,
-        cause:
-          'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
-        nextStep:
-          'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs',
-      },
+      StartOnCreation: refuseOmission(
+        'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
+        'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs'
+      ),
     },
   ],
   [
     'AWS::Logs::DeliverySource',
     {
-      ResourceArn: {
-        ...OMISSION_8310,
-        cause:
-          'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
-        nextStep: 'keep ResourceArn declared with the intended source',
-      },
+      ResourceArn: refuseOmission(
+        'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
+        'keep ResourceArn declared with the intended source'
+      ),
     },
   ],
   [
     'AWS::StepFunctions::StateMachine',
     {
-      Definition: {
-        ...OMISSION_8310,
-        cause:
-          'the state machine keeps its definition and can still invoke resources referenced by its states',
-        nextStep: 'keep Definition declared or supply a new DefinitionString',
-      },
-      DefinitionSubstitutions: {
-        ...OMISSION_8310,
-        cause:
-          'removing substitutions can leave literal placeholders in the state machine definition',
-        nextStep:
-          'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match',
-      },
+      Definition: refuseOmission(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep Definition declared or supply a new DefinitionString'
+      ),
+      DefinitionS3Location: refuseOmission(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep DefinitionS3Location declared or supply a new DefinitionString'
+      ),
+      DefinitionSubstitutions: refuseOmission(
+        'removing substitutions can leave literal placeholders in the state machine definition',
+        'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match'
+      ),
     },
   ],
   [
     'AWS::Lambda::Function',
     {
-      SnapStart: {
-        ...OMISSION_8310,
-        cause:
-          'removing SnapStart alone resets ApplyOn in CloudFormation, while Cloud Control can keep PublishedVersions unless another property changes',
-        nextStep: 'set SnapStart.ApplyOn to None to disable it and keep that setting declared',
-      },
+      SnapStart: refuseOmission(
+        'removing SnapStart alone resets ApplyOn in CloudFormation, while Cloud Control can keep PublishedVersions unless another property changes',
+        'set SnapStart.ApplyOn to None to disable it and keep that setting declared'
+      ),
     },
   ],
   [
     'AWS::EC2::NatGateway',
     {
-      MaxDrainDurationSeconds: {
-        ...OMISSION_8310,
-        cause:
-          'the gateway status does not confirm the drain interval used when an address is removed',
-        nextStep: 'keep MaxDrainDurationSeconds declared with the intended interval',
-      },
+      MaxDrainDurationSeconds: refuseOmission(
+        'the gateway status does not confirm the drain interval used when an address is removed',
+        'keep MaxDrainDurationSeconds declared with the intended interval'
+      ),
     },
   ],
   [
     'AWS::EFS::FileSystem',
     {
-      BypassPolicyLockoutSafetyCheck: {
-        ...OMISSION_8310,
-        cause:
-          'the file system read does not confirm how omitting the lockout check option affects later policy updates',
-        nextStep: 'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check',
-      },
+      BypassPolicyLockoutSafetyCheck: refuseOmission(
+        'the file system read does not confirm how omitting the lockout check option affects later policy updates',
+        'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check'
+      ),
     },
   ],
   ['AWS::Glue::DataQualityRuleset', { ClientToken: MEASURED_IN_8310 }],
@@ -329,14 +362,13 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::ApiGateway::RestApi',
     {
+      BodyS3Location: KEEP_S3_ROUTES,
       Body: KEEP_IMPORTED_ROUTES,
       FailOnWarnings: MEASURED_IN_8310,
-      CloneFrom: {
-        ...OMISSION_8310,
-        cause:
-          'CloudFormation rejects changes to CloneFrom, while Cloud Control can apply other changes and lose the source from the record',
-        nextStep: 'keep CloneFrom declared for the cloned API',
-      },
+      CloneFrom: refuseOmission(
+        'CloudFormation rejects changes to CloneFrom, while Cloud Control can apply other changes and lose the source from the record',
+        'keep CloneFrom declared for the cloned API'
+      ),
       Mode: MEASURED_IN_8310,
       Parameters: MEASURED_IN_8310,
     },
@@ -344,6 +376,19 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::ApiGatewayV2::Api',
     {
+      BodyS3Location: KEEP_S3_ROUTES,
+      RouteKey: refuseOmission(
+        'API Gateway keeps the quick-create route active after RouteKey is removed',
+        'keep RouteKey declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+      Target: refuseOmission(
+        'API Gateway keeps the quick-create integration, so dropping Target can lose a live dependency',
+        'keep Target declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+      CredentialsArn: refuseOmission(
+        'CloudFormation clears the integration role, while Cloud Control can keep using it',
+        'keep CredentialsArn declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
       Body: KEEP_IMPORTED_ROUTES,
       // Both arms applied a description edit, but GetApi omitted the flag.
       DisableSchemaValidation: {
@@ -384,6 +429,10 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::S3::Bucket',
     {
+      AccessControl: refuseOmission(
+        'omitting AccessControl does not prove that S3 removed earlier ACL grants',
+        'keep AccessControl declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
       LifecycleConfiguration: {
         verdict: 'refuse',
         measuredOn: '2026-12-15',
@@ -494,7 +543,26 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::AppSync::FunctionConfiguration',
     // Both arms end with the inline code (`get-function`).
-    { CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
+    { ...MAPPING_TEMPLATES, CodeS3Location: { ...MEASURED, onlyWhileDeclared: ['Code'] } },
+  ],
+  [
+    'AWS::AppSync::Resolver',
+    {
+      ...MAPPING_TEMPLATES,
+      CodeS3Location: refuseOmission(
+        'CloudFormation needs code with a runtime, and cdkd cannot verify a switch to mapping templates',
+        'keep CodeS3Location, provide new Code or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+    },
+  ],
+  [
+    'AWS::AppSync::ChannelNamespace',
+    {
+      CodeS3Location: refuseOmission(
+        'CloudFormation clears the namespace handlers, while Cloud Control can keep running the old code',
+        'keep CodeS3Location declared or provide new CodeHandlers'
+      ),
+    },
   ],
   [
     'AWS::CodePipeline::Pipeline',
@@ -838,7 +906,7 @@ export function ccWriteOnlyRemovalText(
         `removal: AWS would keep the value last sent while the record drops it, where ` +
         `CloudFormation hands the handler the previous value to act on`,
     nextStep:
-      measured?.nextStep ??
+      measured?.nextStep.replace('<LogicalId>', () => displayIdent(logicalId)) ??
       `keep ${name} declared with the value AWS should hold, or replace the resource ` +
         `(--replace-resource ${displayIdent(logicalId)}, with --force-stateful-recreation ` +
         `where cdkd refuses that as stateful) to create it without ${name}`,
