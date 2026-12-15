@@ -12,11 +12,12 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **331**
+- Types: **336**
 - clean: **259**
 - refuses: **26**
 - no-mutable-property: **43**
-- not-measured: **3**
+- not-measured: **0**
+- excluded: **8**
 
 ## Population
 
@@ -24,20 +25,10 @@ Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resou
 
 - Population: **1860**
 - Measured: **328**
-- Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **2**
+- Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **342**
-- Not yet measured, attempted (frozen): **5**
-- Not yet measured (baseline): **1183**
-
-<details><summary>Not yet measured, attempted</summary>
-
-- AWS::AppSync::DomainName
-- AWS::AppSync::DomainNameApiAssociation
-- AWS::EC2::ClientVpnEndpoint
-- AWS::Glue::Catalog
-- AWS::ServiceCatalog::PortfolioShare
-
-</details>
+- Not yet measured, attempted (frozen): **0**
+- Not yet measured (baseline): **1182**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -428,6 +419,8 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::AppSync::ApiKey | clean | Description (UpdateApiKey) |  | #8310 | 2026-12-15 |  |
 | AWS::AppSync::ChannelNamespace | clean | CodeHandlers (UpdateChannelNamespace) |  | #7213 | 2026-11-29 |  |
 | AWS::AppSync::DataSource | clean | Description (UpdateDataSource) |  | #8310 | 2026-12-15 |  |
+| AWS::AppSync::DomainName | excluded | none: prerequisite unavailable |  | #7213 |  | AppSync requires a publicly trusted certificate. The test environment has no domain approved for issuance. |
+| AWS::AppSync::DomainNameApiAssociation | excluded | none: prerequisite unavailable |  | #7213 |  | The association requires an AppSync domain with a publicly trusted certificate. |
 | AWS::AppSync::FunctionConfiguration | refuses | Description beside CodeS3Location / Request\|ResponseMappingTemplateS3Location (UpdateFunction) | `cc-read-back-exclusive-keys` | #8046 | 2026-12-11 | read-back Code / mapping template sent beside the declared *S3Location |
 | AWS::AppSync::GraphQLApi | clean | IntrospectionConfig (UpdateGraphqlApi) |  | #8310 | 2026-12-15 |  |
 | AWS::AppSync::Resolver | clean | RequestMappingTemplate (UpdateResolver) |  | #8310 | 2026-12-15 |  |
@@ -464,7 +457,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::BedrockAgentCore::RuntimeEndpoint | clean | Description (UpdateAgentRuntimeEndpoint) |  | #7213 | 2026-11-29 |  |
 | AWS::BedrockAgentCore::WorkloadIdentity | clean | AllowedResourceOauth2ReturnUrls (UpdateWorkloadIdentity) |  | #7213 | 2026-11-29 |  |
 | AWS::Cassandra::Table | refuses | BillingMode removed, PROVISIONED 5/5 -> on-demand (UpdateTable) | `cc-read-back-default-paths` | #8078 | 2026-12-12 | read-back WarmThroughput {5, 5} computed from the provisioned BillingMode the template omits; UpdateTable refuses it beside on-demand ("WarmThroughput ReadUnitsPerSecond cannot be less than on-demand default (12000)"), measured twice in #8040 batch 2; CloudFormation completes. DefaultTimeToLive / PointInTimeRecoveryEnabled updates and their drift --revert were measured clean (#7798, 2026-12-06) |
-| AWS::CertificateManager::Certificate | not-measured | CertificateTransparencyLoggingPreference (UpdateCertificateOptions) |  | #8310 |  | ACM rejected the probe because the disposable certificate was not issued. A valid measurement needs a domain approved for validation. This row remains in the unmeasured baseline. |
+| AWS::CertificateManager::Certificate | excluded | CertificateTransparencyLoggingPreference (UpdateCertificateOptions) |  | #8310 |  | ACM rejected the update on a pending certificate. Issuing a test certificate requires a domain approved for validation. |
 | AWS::Chatbot::SlackChannelConfiguration | clean | LoggingLevel (UpdateSlackChannelConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::CloudFrontOriginAccessIdentity | clean | CloudFrontOriginAccessIdentityConfig.Comment (UpdateCloudFrontOriginAccessIdentity) |  | #8310 | 2026-12-15 |  |
@@ -521,6 +514,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::DocDB::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |
 | AWS::DynamoDB::Table | clean | ProvisionedThroughput.ReadCapacityUnits (UpdateTable) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::ClientVpnAuthorizationRule | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::EC2::ClientVpnEndpoint | excluded | none: prerequisite unavailable |  | #7213 |  | KMS denied endpoint creation for the test principal, including from the AWS CLI. Changing account permissions is outside this test. |
 | AWS::EC2::ClientVpnRoute | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::ClientVpnTargetNetworkAssociation | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::CustomerGateway | no-mutable-property | none: only Tags are mutable |  | #7213 | 2026-11-29 |  |
@@ -584,6 +578,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::GlobalAccelerator::Accelerator | clean | Enabled (UpdateAccelerator) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::EndpointGroup | clean | HealthCheckIntervalSeconds (UpdateEndpointGroup) |  | #7213 | 2026-11-29 |  |
 | AWS::GlobalAccelerator::Listener | clean | ClientAffinity (UpdateListener) |  | #7213 | 2026-11-29 |  |
+| AWS::Glue::Catalog | excluded | none: prerequisite unavailable |  | #7213 |  | Glue rejected the native catalog from the L2 construct. The test environment has no Lake Formation and Redshift setup for a federated catalog. |
 | AWS::Glue::Connection | clean | ConnectionInput.Description (UpdateConnection) |  | #8310 | 2026-12-15 |  |
 | AWS::Glue::DataCatalogEncryptionSettings | refuses | EncryptionAtRest.CatalogEncryptionMode SSE-KMS -> DISABLED and ConnectionPasswordEncryption.ReturnConnectionPasswordEncrypted true -> false (drift --revert, raw Cloud Control patch) (PutDataCatalogEncryptionSettings) | `cc-read-back-default-paths` | #7241 | 2026-11-29 | read-back SseAwsKmsKeyId beside DISABLED ("EncryptionMode is NONE but KmsKeyId is specified") and ConnectionPasswordEncryption.KmsKeyId beside false (InvalidInputException) are refused |
 | AWS::Glue::DataQualityRuleset | clean | Description (UpdateDataQualityRuleset) |  | #7213 | 2026-11-29 |  |
@@ -644,7 +639,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Neptune::DBClusterParameterGroup | clean | Parameters.neptune_enable_audit_log (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::Neptune::DBParameterGroup | clean | Parameters.neptune_query_timeout (ModifyDBParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::NeptuneGraph::Graph | clean | PublicConnectivity (UpdateGraph) |  | #6676 | 2026-11-20 |  |
-| AWS::ODB::AutonomousDatabaseBackup | not-measured | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
+| AWS::ODB::AutonomousDatabaseBackup | excluded | RetentionPeriodInDays (UpdateAutonomousDatabaseBackup) |  | #8286 |  | Creating the source database requires an Oracle Database@AWS subscription. |
 | AWS::OpenSearchService::Domain | refuses | AccessPolicies (UpdateDomainConfig) | `cc-read-back-default-paths` | #6676 | 2026-11-20 | read-back AdvancedOptions.override_main_response_version "false" and AIMLOptions defaults |
 | AWS::RAM::Permission | clean | Status (UpdatePermission) |  | #8318 | 2026-12-15 |  |
 | AWS::RDS::DBCluster | clean | BackupRetentionPeriod (ModifyDBCluster) |  | #8310 | 2026-12-15 |  |
@@ -686,7 +681,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::SSM::MaintenanceWindowTarget | clean | Targets values (UpdateMaintenanceWindowTarget) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::MaintenanceWindowTask | clean | MaxConcurrency (UpdateMaintenanceWindowTask) |  | #6676 | 2026-11-20 |  |
 | AWS::SSM::Parameter | clean | Value (PutParameter) |  | #8310 | 2026-12-15 |  |
-| AWS::SSO::TrustedTokenIssuer | not-measured | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | us-east-1 does not offer the type yet. Once it does, measure it inside a temporary IAM Identity Center account instance (an issuer needs one). |
+| AWS::SSO::TrustedTokenIssuer | excluded | Name (UpdateTrustedTokenIssuer) |  | #8318 |  | The type is unavailable in the test region, us-east-1. It also requires an IAM Identity Center account instance. |
 | AWS::Scheduler::ScheduleGroup | no-mutable-property | none: Name createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
 | AWS::SecretsManager::ResourcePolicy | clean | ResourcePolicy (PutResourcePolicy) |  | #7213 | 2026-11-29 |  |
 | AWS::SecretsManager::RotationSchedule | clean | RotationRules.ScheduleExpression (RotateSecret) |  | #7213 | 2026-11-29 | with RotateImmediatelyOnUpdate false |
@@ -699,6 +694,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::ServiceCatalog::Portfolio | clean | Description (UpdatePortfolio) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::PortfolioPrincipalAssociation | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::PortfolioProductAssociation | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
+| AWS::ServiceCatalog::PortfolioShare | excluded | none: prerequisite unavailable |  | #7213 |  | Sharing the portfolio requires a recipient in a second account. |
 | AWS::ServiceCatalog::ResourceUpdateConstraint | clean | TagUpdateOnProvisionedProduct (UpdateConstraint); revert probed on Description |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::StackSetConstraint | clean | Description (UpdateConstraint) |  | #7213 | 2026-11-29 |  |
 | AWS::ServiceCatalog::TagOption | clean | Active (UpdateTagOption) |  | #7213 | 2026-11-29 |  |

@@ -115,7 +115,7 @@ export function reconcileUnmeasuredBaseline(
 ): { kept: string[]; stale: string[] } {
   const owed = new Set(input.population);
   for (const t of input.schemaNoMutable) owed.delete(t);
-  for (const r of input.rows) if (r.result !== 'not-measured' || r.requiresSubscription) owed.delete(r.type);
+  for (const r of input.rows) if (r.result !== 'not-measured') owed.delete(r.type);
   for (const t of input.frozen) owed.delete(t);
   const kept: string[] = [];
   const stale: string[] = [];
@@ -165,21 +165,32 @@ export function findPopulationProblems(input: PopulationInput): string[] {
       `population: ${schemaNoMutable.length} types with no mutable property read from the registry captures, below the floor ${POPULATION_FLOORS.schemaNoMutable} (capture shape changed?)`
     );
   }
-  // Subscription exclusions stay visible as unmeasured in the report. The types are a
-  // reviewed list: ODB needs an Oracle Database@AWS subscription (#8286), a trusted token
-  // issuer is not offered in us-east-1 yet (#8318).
-  const subscriptionTypes = new Set(['AWS::ODB::AutonomousDatabaseBackup', 'AWS::SSO::TrustedTokenIssuer']);
-  const measured = new Set(rows.filter((r) => r.result !== 'not-measured').map((r) => r.type));
+  // Reviewed exceptions only. An excluded probe cannot cover another type.
+  const excludedTypes = new Set([
+    'AWS::AppSync::DomainName',
+    'AWS::AppSync::DomainNameApiAssociation',
+    'AWS::CertificateManager::Certificate',
+    'AWS::EC2::ClientVpnEndpoint',
+    'AWS::Glue::Catalog',
+    'AWS::ServiceCatalog::PortfolioShare',
+    'AWS::ODB::AutonomousDatabaseBackup',
+    'AWS::SSO::TrustedTokenIssuer',
+  ]);
+  const measured = new Set(rows.filter(isMeasured).map((r) => r.type));
   const derived = new Set(schemaNoMutable);
   const inPopulation = new Set(population);
   const frozenSet = new Set(frozen);
   const baselineSet = new Set(baseline);
   const excluded = new Set<string>();
   for (const row of rows) {
-    if (!row.requiresSubscription) continue;
-    if (row.result !== 'not-measured' || row.measured || !inPopulation.has(row.type) ||
-        derived.has(row.type) || frozenSet.has(row.type) || !subscriptionTypes.has(row.type)) {
-      problems.push(`${row.type}: invalid or stale subscription exclusion`);
+    if ((row.result === 'clean' || row.result === 'refuses') && !isMeasured(row)) {
+      problems.push(`${row.type}: ${row.result} requires a measurement date`);
+    }
+    if (row.result !== 'excluded') continue;
+    if (row.measured || !row.note?.trim() || row.fix || row.exemption || row.noUpdateHandler ||
+        !inPopulation.has(row.type) || derived.has(row.type) || frozenSet.has(row.type) ||
+        !excludedTypes.has(row.type)) {
+      problems.push(`${row.type}: invalid or stale measurement exclusion`);
     } else {
       excluded.add(row.type);
     }
@@ -253,11 +264,17 @@ export function findPopulationProblems(input: PopulationInput): string[] {
 
 export type HelperTexts = Readonly<Record<CcUpdateFix, string>>;
 
+function isMeasured(row: CcUpdateMeasurement): boolean {
+  return row.result === 'no-mutable-property' ||
+    ((row.result === 'clean' || row.result === 'refuses') && /^\d{4}-\d{2}-\d{2}$/.test(row.measured));
+}
+
 const RESULTS: readonly CcUpdateMeasurement['result'][] = [
   'clean',
   'refuses',
   'no-mutable-property',
   'not-measured',
+  'excluded',
 ];
 
 /**
@@ -473,7 +490,7 @@ export function buildReport(
   const summary = { types: sorted.length } as Record<CcUpdateMeasurement['result'] | 'types', number>;
   for (const result of RESULTS) summary[result] = sorted.filter((r) => r.result === result).length;
   const measuredTypes = new Set(
-    sorted.filter((r) => r.result !== 'not-measured').map((r) => r.type)
+    sorted.filter(isMeasured).map((r) => r.type)
   );
   return {
     summary,
@@ -522,17 +539,19 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '',
     `- Population: **${report.population.types}**`,
     `- Measured: **${report.population.measured}**`,
-    `- Unmeasured because the probe cannot reach the type (a separate subscription, or a type us-east-1 does not offer): **${report.rows.filter((r) => r.requiresSubscription).length}**`,
+    `- Excluded from measurement (see each row for the missing prerequisite): **${report.summary.excluded}**`,
     `- No mutable property, read from the schema (no row): **${report.population.schemaNoMutable.length}**`,
     `- Not yet measured, attempted (frozen): **${report.population.notYetMeasured.length}**`,
     `- Not yet measured (baseline): **${report.population.unmeasuredBaseline}**`,
     '',
-    '<details><summary>Not yet measured, attempted</summary>',
-    '',
-    ...report.population.notYetMeasured.map((t) => `- ${t}`),
-    '',
-    '</details>',
-    '',
+    ...(report.population.notYetMeasured.length ? [
+      '<details><summary>Not yet measured, attempted</summary>',
+      '',
+      ...report.population.notYetMeasured.map((t) => `- ${t}`),
+      '',
+      '</details>',
+      '',
+    ] : []),
     '<details><summary>No mutable property, read from the schema</summary>',
     '',
     'Every top-level property except the tag list (`AccessPointTags` on EFS access points, `Tags` elsewhere) is create-only or read-only in the committed registry ' +

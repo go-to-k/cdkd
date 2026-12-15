@@ -42,7 +42,8 @@
  * `tests/unit/provisioning/cc-write-only-removals-population.test.ts` derives
  * every write-only top-level property of every Cloud Control-routed type
  * (go-to-k/cdkd#8241: SDK-provider types a record can route there included)
- * and requires each to be a delete parameter, a measured row, or named in
+ * and accounts for delete parameters, measured rows, exclusions from
+ * measurement (`scripts/cc-write-only-removal-exclusions.ts`) and rows in
  * `scripts/cc-write-only-removal-refused-baseline.txt` (exact, shrink-only
  * ceiling), so a new write-only property fails until it is decided.
  *

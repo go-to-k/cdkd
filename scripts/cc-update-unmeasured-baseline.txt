@@ -3,7 +3,7 @@
 # the L2-synthesized types to every Cloud Control-routed one. Regenerating only removes lines
 # (a type measured, derived from its schema, or gone) and lowers the ceiling with them; a type
 # a registry or coverage refresh adds is measured into scripts/cc-update-measurements.ts.
-# Ceiling: 1183
+# Ceiling: 1182
 AWS::ACMPCA::CertificateAuthority
 AWS::ACMPCA::CertificateAuthorityActivation
 AWS::AIOps::InvestigationGroup
@@ -159,7 +159,6 @@ AWS::Cassandra::Keyspace
 AWS::CertificateManager::Account
 AWS::CertificateManager::AcmeDomainValidation
 AWS::CertificateManager::AcmeEndpoint
-AWS::CertificateManager::Certificate
 AWS::Chatbot::CustomAction
 AWS::Chatbot::MicrosoftTeamsChannelConfiguration
 AWS::Chime::AppInstance

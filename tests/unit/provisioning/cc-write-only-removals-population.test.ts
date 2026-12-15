@@ -18,7 +18,7 @@
  * - Every row is a write-only delete parameter, a measured row of
  *   `CC_WRITE_ONLY_REMOVALS` or of #8040's `CC_TOP_LEVEL_REMOVALS` (which then
  *   decides it), a removal the top-level required pre-flight decides
- *   (go-to-k/cdkd#8100), or named in {@link BASELINE_FILE} (refused,
+ *   (go-to-k/cdkd#8100), excluded from measurement, or named in {@link BASELINE_FILE} (refused,
  *   unmeasured), and nothing else is named there. A write-only property a
  *   snapshot refresh adds fails, naming the exact `<Type>.<Property>`, until
  *   it is decided.
@@ -44,6 +44,7 @@ import {
   topLevelRequiredDecides,
 } from '../../../src/provisioning/cc-top-level-removals.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
+import { CC_WRITE_ONLY_REMOVAL_EXCLUSIONS } from '../../../scripts/cc-write-only-removal-exclusions.ts';
 import { readCcRoutedTypes } from '../../../scripts/cc-update-population.ts';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -127,7 +128,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     expect(population).toContain('AWS::DeviceFarm::TestGridProject.VpcConfig');
   });
 
-  it('decides every row: a delete parameter, a measured row, or a refused baseline name', () => {
+  it('decides every row: a delete parameter, a measurement, an exclusion or a refused baseline name', () => {
     const undecided: string[] = [];
     const refusedUnmeasured = new Set<string>();
     for (const key of population) {
@@ -144,6 +145,14 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       }
     }
     expect(undecided).toEqual([]);
+    // Each exclusion must still be an owned, refused, unmeasured removal.
+    // Subtracting it before the exact comparison rejects baseline overlap.
+    for (const [key, reason] of Object.entries(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS)) {
+      const [type, property] = split(key);
+      expect(reason.trim(), key).not.toBe('');
+      expect(ccWriteOnlyRemovalLedgerOwns(type, property), key).toBe(true);
+      expect(refusedUnmeasured.delete(key), key).toBe(true);
+    }
     const missing = [...refusedUnmeasured].filter((key) => !baseline.keys.has(key)).sort();
     const stale = [...baseline.keys].filter((key) => !refusedUnmeasured.has(key)).sort();
     expect(
@@ -161,7 +170,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(population.length - refusedUnmeasured.size).toBeGreaterThanOrEqual(126);
+    expect(population.length - refusedUnmeasured.size - Object.keys(CC_WRITE_ONLY_REMOVAL_EXCLUSIONS).length).toBeGreaterThanOrEqual(126);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
