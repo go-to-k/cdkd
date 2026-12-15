@@ -418,6 +418,12 @@ substituting the affected type and choosing `shapes` for the remaining
 array/object paths, `sites` for the chunks after the first, or `combinators`
 for required lists reached through schema alternatives. Review the output
 and update that field of the type in `tests/fixtures/cfn-preflight-paths-measured.json`.
+Shape probes match the full validation pointer, including array indices.
+For example, the `AWS::ApiGatewayV2::Route` probe for `RequestParameters[]`
+sends `{"RequestParameters":[[]]}`. CloudFormation reports a wrong kind at
+both `/RequestParameters` and `/RequestParameters/0` under the resource's
+properties. Only the second error establishes the item verdict. A parent-only
+error stops the measurement for review.
 List enforced combinator paths in `src/provisioning/nested-required.ts`.
 For a combinator, `refused: false` means early validation named no missing
 member at the probed path. The type may lack early validation, or CloudFormation

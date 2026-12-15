@@ -287,11 +287,10 @@ function unprobedShapes(): string[] {
           const properties = wrongKindProperties(path, kind as 'array' | 'object');
           const violations = findPropertyShapeViolations(type, properties);
           const expected = explicit ? explicit[path] === kind : row.refused;
-          // ApiGatewayV2::Route captures RequestParameters as an object
-          // and RequestParameters[] too. The parent fails before the item.
-          const parent = path.slice(0, -2);
-          const refusedAt =
-            path.endsWith('[]') && shapes[type]?.[parent] === 'object' ? parent : path;
+          // CloudFormation reported both /RequestParameters and
+          // /RequestParameters/0 for this probe. cdkd stops at the parent.
+          const refusedAt = type === 'AWS::ApiGatewayV2::Route' && path === 'RequestParameters[]'
+            ? 'RequestParameters' : path;
           expect(
             violations.map((v) => v.path),
             `${type} ${path}`

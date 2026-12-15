@@ -50,6 +50,40 @@ describe('supplemental pre-flight measurements (#8310)', () => {
     );
   });
 
+  it('counts the Route item only with the separate /0 error observed on the same change set', async () => {
+    const original = { path: 'AuthorizationScopes', refused: true };
+    const shapes = {
+      AuthorizationScopes: 'array',
+      RequestParameters: 'object',
+      'RequestParameters[]': 'object',
+    };
+    const root = '/Resources/R/Properties/RequestParameters';
+    const parent = {
+      ...error('Property [RequestParameters] expected type: JSONObject, found: JSONArray'),
+      ValidationPath: root,
+    };
+    const item = {
+      ...error('Property [0] expected type: JSONObject, found: JSONArray'),
+      ValidationPath: root + '/0',
+    };
+    const result = await measureShapes(shapes, original, async (props) => {
+      if (Array.isArray(props.RequestParameters) && props.RequestParameters.length === 0)
+        return [parent];
+      expect(props).toEqual({ RequestParameters: [[]] });
+      return [parent, item];
+    });
+    expect(result).toEqual({
+      ...fingerprint([
+        ['RequestParameters', 'object'],
+        ['RequestParameters[]', 'object'],
+      ]),
+      refused: true,
+    });
+    await expect(measureShapes(shapes, original, async () => [parent])).rejects.toThrow(
+      'RequestParameters[]'
+    );
+  });
+
   it('sends the chunks after the first and fails on a validation error or an unbuilt site', async () => {
     const sites = {
       required: { A: ['X'], 'A.B': ['Z', 'Y'] },
