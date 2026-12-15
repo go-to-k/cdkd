@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import fc from 'fast-check';
+import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/marks.js';
 import { deployStackRecordsView, withStackRecords } from '../../../src/deployment/stack-records-scope.js';
 
 const mockCloudControlSend = vi.fn();
@@ -260,7 +261,7 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
     expect(warnings().filter((w) => w.includes('Failed to delete the remnant'))).toHaveLength(1);
   });
 
-  it('a not-found refusal is not re-sent: the remnant is already gone', async () => {
+  it('a message-only not-found stops re-sends without claiming the remnant is gone', async () => {
     const cc = scriptCloudControl([refused('Target group tg-0a3eac54f25124307 not found', 'InvalidRequest')]);
     await failedCreate(provider);
     expect(cc.deleteCalls()).toBe(1);
@@ -332,7 +333,7 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
           if (owner === 'sibling' || owner === 'self') {
             view.ccCreateKeys?.holder(TYPE, REMNANT, owner === 'self' ? 'LatticeTargetGroup' : 'Other');
           }
-          await withStackRecords(view, () => failedCreate(provider, owner === 'protected'));
+          const error = await withStackRecords(view, () => failedCreate(provider, owner === 'protected'));
           if (owner !== 'free' && owner !== 'self') {
             expect(cc.deleteCalls()).toBe(0);
             return;
@@ -340,6 +341,7 @@ describe('a failed CREATE whose remnant is still being created (#8063)', () => {
           const left = warnings().some((w) => w.includes('Failed to delete the remnant'));
           const sends = REMNANT_DELETE_RETRY_DELAYS_MS.length + 1;
           expect(left).toBe(genuine || settlingRefusals >= sends);
+          expect(isMarkedNonRetryable(error)).toBe(genuine || settlingRefusals >= sends);
           expect(cc.deleteCalls()).toBe(genuine ? sends : Math.min(settlingRefusals + 1, sends));
         }
       ),

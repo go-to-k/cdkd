@@ -276,11 +276,9 @@ export async function createInIdLogScope(
  * ALSO invisible to rollback (the create never returned, so it is not in
  * state) — an orphan CloudFormation would have deleted on rollback.
  *
- * Deleting the remnant here restores both behaviors: the next retry starts
- * with a free name (and succeeds once AWS stabilizes), and a final failure
- * leaves nothing behind. What the SERVICE created for the remnant (a canary's
- * code layer) survives that delete, so it is read first and removed after
- * (`remnant-companions.ts`, #7997).
+ * When cleanup succeeds the next retry starts with a free name.
+ * A canary's code layer can survive even that delete, so it is read first
+ * and removed afterwards (`remnant-companions.ts`, #7997).
  *
  * Safety: never fires when the handler reported `ErrorCode: AlreadyExists`
  * — there the identifier names a resource that pre-dates this create (our
@@ -289,12 +287,13 @@ export async function createInIdLogScope(
  * also stuff a speculative identifier into a FAILED event without having
  * materialized anything (observed on `AWS::CodeDeploy::DeploymentGroup`);
  * the delete then no-ops via the NotFound-idempotent path (structured
- * `ErrorCode: NotFound` or the canonical message substrings), and a
+ * `ErrorCode: NotFound` or `ResourceNotFoundException`), and a
  * service-worded not-found the delete path cannot recognize (CodeDeploy's
  * "No Deployment Group found for name: ...") is downgraded here to an
- * already-gone info instead of the misleading "remove it manually" warning
- * (issue #1252). Real cleanup failures are warned, not thrown — the
- * original create error must surface.
+ * informational message (#1252). Only a confirmed delete allows a
+ * retry or a companion sweep. If cleanup is
+ * uncertain, keep the original error and its recovery handle together in
+ * the deployment event, without granting rollback a deletion right (#8375).
  */
 export async function cleanupFailedCreateRemnant(
   this: CloudControlProvider,
@@ -307,13 +306,47 @@ export async function cleanupFailedCreateRemnant(
   requestToken?: string
 ): Promise<void> {
   if (!(error instanceof CloudControlOperationFailedError)) return;
-  if (error.ccOperation !== 'CREATE' || !error.physicalId) return;
+  if (error.ccOperation !== 'CREATE') return;
   if (error.ccErrorCode === 'AlreadyExists') return;
   // ResourceConflict means the identifier is undergoing ANOTHER in-flight
   // operation — the identifier may name a resource this request did not
   // materialize, so deleting it is not ours to do either.
   if (error.ccErrorCode === 'ResourceConflict') return;
-  refuseHeldCreateKey(logicalId, resourceType, error.physicalId, 'failure');
+  // A multi-location canary can be left in ERROR with a replica that the
+  // handler cannot remove (#8375). Its Identifier is the reusable Name.
+  // Reading an Id by that name now would identify only the current holder,
+  // even if its role and replica settings match. Do not send the first
+  // delete, sweep its Lambda resources, or retry over an unresolved name.
+  const replicas = properties?.['Replicas'];
+  const multiLocation =
+    resourceType === 'AWS::Synthetics::Canary' &&
+    replicas != null &&
+    !(Array.isArray(replicas) && replicas.length === 0);
+  if (error.physicalId) refuseHeldCreateKey(logicalId, resourceType, error.physicalId, 'failure');
+
+  // Keep the handler's typed failure. Neither the diagnostic nor the
+  // original physicalId marks a resource as created before failure.
+  const stopRetry = async (detail: string): Promise<void> => {
+    const check = requestToken
+      ? `Inspect the failed CREATE with:\n  ${await this.buildResumeCommand(requestToken)}`
+      : 'Inspect the failed Cloud Control CREATE in AWS.';
+    markNonRetryable(error);
+    error.message += ` ${detail} ${check}`;
+  };
+  if (multiLocation) {
+    const reported = error.physicalId ? safeMsg` (reported name: ${error.physicalId})` : '';
+    const detail =
+      `A multi-location canary${reported} may remain in AWS. cdkd cannot verify ownership by name, ` +
+      'so it did not delete or retry. Before retrying, compare the canary ID and execution role ' +
+      'with the CreateCanary event in CloudTrail and check each replica region. ' +
+      'Remove only resources you verify belong to this request.';
+    this.logger.warn(detail);
+    return stopRetry(detail);
+  }
+  if (!error.physicalId) return;
+  const unconfirmed =
+    'cdkd could not confirm removal of the failed CREATE remnant. ' +
+    'Verify ownership and reconcile it in AWS before retrying.';
 
   // This compensating delete has no state record or delete bag.
   const protection = unmeasuredProtectionPath(resourceType, properties);
@@ -358,31 +391,14 @@ export async function cleanupFailedCreateRemnant(
       resourceType,
       mask
     );
-    // Issue #1778 confirmed the ACCOUNTING half of "the result is
-    // uninteresting here": this is a CREATE path, so nothing it returns
-    // reaches the destroy runner's deleted/skipped counters, and the only
-    // consumer of a failure is the warning below (the original create error
-    // must surface either way). What is NOT uninteresting is the MESSAGE:
-    // the debug line below asserts the remnant was removed, so a skip made
-    // it say the opposite of what happened. A skip is also the one outcome
-    // that means the name is still taken, which is exactly what the caller's
-    // retry is about to trip over — so it takes the same warning a failed
-    // cleanup takes.
-    //
-    // Reachability note: the delegating branch in `delete` (the only
-    // producer of a skip on this provider today) is gated on
-    // `context.removeProtection`, and this call passes a context carrying no
-    // `removeProtection` (only the create's masker, go-to-k/cdkd#2007), so
-    // the branch below is unreachable from here as the code stands. It is
-    // kept because the reachability is a property of a DIFFERENT method's
-    // internals, not of this call site, and the cost of being wrong about it
-    // is a false "removed" line over an occupied name.
+    // A skip is unconfirmed even if the provider returned normally. Do
+    // not report success, replay the create or sweep its companions.
     if (cleanupResult?.outcome === 'skipped') {
       this.logger.warn(
         `Skipped deleting the remnant ${error.physicalId} left by the failed CREATE of ${logicalId} ` +
           `(a retry may fail with AlreadyExists until it is removed manually): ${displaySafe(cleanupResult.reason)}`
       );
-      return;
+      return stopRetry(unconfirmed);
     }
     this.logger.debug(`Removed failed-create remnant ${error.physicalId} for ${logicalId}`);
     if (companions !== undefined) {
@@ -415,7 +431,7 @@ export async function cleanupFailedCreateRemnant(
     //    `ProvisioningError` carrying no `$fault` and no numeric
     //    `httpStatusCode`, so `describePollFailure` hands back the raw
     //    message anyway. The risk is real but LATENT: `message` feeds
-    //    `isNotFoundMessage` five lines down, which matches service PROSE
+    //    `isNotFoundMessage` below, which matches service PROSE
     //    ("No Deployment Group found for name: ..."), so on any future path
     //    where an AWS-authored error reaches this catch the reduction would
     //    silently stop that classifier recognising the shapes it exists for.
@@ -428,11 +444,8 @@ export async function cleanupFailedCreateRemnant(
     // issue go-to-k/cdkd#3236 the cleanup delete can abandon its own wait,
     // and that message interpolates the transport cause: a
     // `getaddrinfo ENOTFOUND cloudcontrolapi...` contains `NOTFOUND`, which
-    // `/not\s*found/i` matches (measured). The arm would then log "was
-    // already gone; nothing to clean up" and SUPPRESS the
-    // "remove it manually / a retry may fail with AlreadyExists" warning —
-    // over a remnant still occupying the name, which is the one thing the
-    // caller's retry is about to trip over.
+    // `/not\s*found/i` matches. Suppressing that warning would lose
+    // the recovery command for the pending DELETE.
     if (isWaitAbandonedError(cleanupError)) {
       // The clause goes BEFORE the interpolated message, not after it: that
       // message ends with the abandonment's pasteable `aws cloudcontrol` line
@@ -450,21 +463,16 @@ export async function cleanupFailedCreateRemnant(
       } else {
         log.warn(line);
       }
-      return;
+      return stopRetry(unconfirmed);
     }
-    // A not-found on the remnant delete means the remnant is ALREADY gone —
-    // the failed CREATE never actually materialized it, or it vanished
-    // before the delete landed. delete() absorbs the structured
-    // `ErrorCode: NotFound` shape itself; this fallback catches handlers
-    // that report a non-NotFound code with a service-worded message.
+    // delete() absorbs structured NotFound. A text match alone may name
+    // a missing dependency. Keep the quieter diagnostic (#1252), but do
+    // not use it as proof that a name is free or companions can be swept.
     if (isNotFoundMessage(message)) {
       this.logger.info(
-        `The remnant ${error.physicalId} left by the failed CREATE of ${logicalId} was already gone (not found); nothing to clean up`
+        safeMsg`The delete of the remnant ${error.physicalId} left by the failed CREATE of ${logicalId} reported a missing resource. Removal is unconfirmed.`
       );
-      if (companions !== undefined) {
-        await sweepRemnantCompanions(companions, error.physicalId, companionDeps, this.logger);
-      }
-      return;
+      return stopRetry(unconfirmed);
     }
     // `displaySafe` for the same reason its siblings in this function carry
     // it: the message is an AWS failure, not cdkd-authored text, and
@@ -486,6 +494,7 @@ export async function cleanupFailedCreateRemnant(
       `Failed to delete the remnant ${error.physicalId} left by the failed CREATE of ${logicalId} ` +
         `(a retry may fail with AlreadyExists until it is removed manually): ${displaySafe(message)}`
     );
+    return stopRetry(unconfirmed);
   }
 }
 
@@ -506,8 +515,8 @@ export async function cleanupFailedCreateRemnant(
  * refusal that does not clear only costs this bounded wait before the same
  * warning as before. How long a remnant stays in its own create is NOT
  * measured beyond that 15 s, so the 60 s is a bound on the cost, not a
- * proof that every remnant settles inside it. A create error the engine
- * retries pays it once per attempt.
+ * proof that every remnant settles inside it. An exhausted schedule
+ * stops the outer create retry as well.
  */
 export const REMNANT_DELETE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 15_000, 30_000];
 
@@ -515,9 +524,9 @@ export const REMNANT_DELETE_RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000,
  * Delete a failed create's remnant, re-sending the delete on the
  * {@link REMNANT_DELETE_RETRY_DELAYS_MS} schedule while the handler refuses
  * it with a code that can mean "not settled yet" ({@link isSettlingDeleteRefusal},
- * go-to-k/cdkd#8063). A not-found refusal is not re-sent: the remnant is
- * gone, and the caller reports it so. A Ctrl-C ends the waits. The last
- * refusal is thrown.
+ * go-to-k/cdkd#8063). A not-found message or Ctrl-C ends the waits.
+ * The last refusal is thrown. Only a structured not-found confirms
+ * that the remnant is gone.
  */
 async function deleteRemnantOnceSettled(
   this: CloudControlProvider,

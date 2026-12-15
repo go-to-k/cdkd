@@ -68,7 +68,6 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       artifactS3Location: `s3://${artifacts.bucketName}/canary`,
       executionRoleArn: role.roleArn,
       runtimeVersion: 'syn-nodejs-puppeteer-16.1',
-      handler: 'index.handler',
       code: {
         handler: 'index.handler',
         script:
@@ -100,5 +99,30 @@ export class SyntheticsCanaryStack extends cdk.Stack {
       startCanaryAfterCreation: false,
       provisionedResourceCleanup: 'AUTOMATIC',
     });
+
+    // #8375: reproduce the handler's Lambda trust refusal deterministically.
+    // The primary canary should stay stopped even if the handler changes.
+    const replicaName = process.env.CDKD_TEST_REPLICA_NAME;
+    if (replicaName && process.env.CDKD_TEST_REPLICA_REGION && process.env.CDKD_TEST_REPLICA_TAG) {
+      const replicaRole = new iam.Role(this, 'ReplicaRole', {
+        roleName: `${replicaName}-role`,
+        assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
+      });
+      const target = new synthetics.CfnCanary(this, 'ReplicaCanary', {
+        name: replicaName,
+        artifactS3Location: `s3://${artifacts.bucketName}/replica`,
+        executionRoleArn: replicaRole.roleArn,
+        runtimeVersion: 'syn-nodejs-puppeteer-19.1',
+        code: { handler: 'index.handler', script: "exports.handler = async () => { return 'ok'; };\n" },
+        schedule: { expression: 'rate(1 hour)' },
+        runConfig: { timeoutInSeconds: 60 },
+        startCanaryAfterCreation: false,
+        provisionedResourceCleanup: 'AUTOMATIC',
+        tags: [{ key: 'Probe', value: process.env.CDKD_TEST_REPLICA_TAG }],
+      });
+      // Keep the measured Cloud Control shape on every supported CDK version.
+      target.addPropertyOverride('Replicas', [{ Location: process.env.CDKD_TEST_REPLICA_REGION }]);
+      target.overrideLogicalId('ReplicaCanary');
+    }
   }
 }

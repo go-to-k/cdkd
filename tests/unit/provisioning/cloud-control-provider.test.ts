@@ -2208,7 +2208,7 @@ describe('CloudControlProvider create: failed-create remnant cleanup', () => {
     expect(mockLoggerWarn).not.toHaveBeenCalled();
   });
 
-  it('downgrades a service-worded not-found remnant delete failure (non-NotFound code) to already-gone, no warning (issue #1252)', async () => {
+  it('downgrades a service-worded not-found remnant delete failure (non-NotFound code) to info, no warning (issue #1252)', async () => {
     wireFailedCreate({
       identifier: 'cdkd-codedeploy-integ-dg',
       deleteStatus: 'FAILED',

@@ -196,18 +196,13 @@ describe('failed-CREATE remnant cleanup removes what the service created for it 
     }
   });
 
-  it('sweeps after the "already gone" arm too (the remnant vanished before its delete landed)', async () => {
+  it('does not sweep when only the delete message suggests the remnant is gone (#8375)', async () => {
     failedCreate(CANARY, { Name: REMNANT, Id: CANARY_ID });
     vi.spyOn(provider, 'delete').mockRejectedValue(new Error('No canary found for name: my-canary'));
 
     expect(await runCreate()).toBeInstanceOf(Error);
 
-    expect(lambdaCalls().map((c) => c.name)).toEqual([
-      'DeleteFunctionCommand',
-      'ListLayerVersionsCommand',
-      'DeleteLayerVersionCommand',
-      'DeleteLayerVersionCommand',
-    ]);
+    expect(mockLambdaSend).not.toHaveBeenCalled();
   });
 
   it('collects every layer page before deleting any version', async () => {

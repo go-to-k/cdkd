@@ -233,6 +233,20 @@ three ways.
 
 ## Name collisions
 
+### Failed Cloud Control creates
+
+A resource can exist in AWS even when its create failed. If cdkd cannot
+confirm that it removed the resource, it stops the automatic create retry.
+The deployment's `RESOURCE_FAILED` event keeps the original error and a
+Cloud Control request lookup so you can investigate before retrying.
+
+For a failed multi-location Synthetics canary, the reported name can
+already belong to another canary. cdkd leaves it in place. A later
+`cdkd destroy` cannot clean it up from the name alone. Compare the canary
+ID and execution role with the `CreateCanary` event in CloudTrail, check
+the replica regions and remove only resources you can attribute to that
+request. Check for remaining Lambda functions and layers in each region.
+
 ### Creates that adopt a taken name
 
 Some create APIs do not collide at all: SQS `CreateQueue`, SNS `CreateTopic`,

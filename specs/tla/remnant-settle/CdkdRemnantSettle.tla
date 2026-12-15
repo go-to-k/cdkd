@@ -15,20 +15,24 @@
 
    Code map:
      Fail     create.ts:251 the create's catch: cleanupFailedCreateRemnant
-     Check    create.ts:316-331 a sibling's key or an unmeasured protection
+     Check    create.ts:321-364 a sibling's key or an unmeasured protection
               vetoes cleanup (#8310). A claim may precede the FAILED event.
-              A resumed event may also name a recorded sibling's key.
-     Send     create.ts:533 deleteRemnantOnceSettled: one delete per attempt
-     Refused  create.ts:541 a handler refusal with a settling code
+              A multi-location canary's name cannot prove ownership
+              (#8375). The same name can now belong to another canary.
+     Send     create.ts:542 deleteRemnantOnceSettled: one delete per attempt
+     Refused  create.ts:550 a handler refusal with a settling code
               (isSettlingDeleteRefusal, handler-settle.ts:72) other than
               not-found is re-sent after the next
-              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:555 (Budget =
+              REMNANT_DELETE_RETRY_DELAYS_MS delay, create.ts:564 (Budget =
               its length, 4); a Ctrl-C during that wait ends it
-     Not re-sent here: a NotStabilized refusal (create.ts:544):
+     Not re-sent here: a NotStabilized refusal (create.ts:553):
               delete() spends the resource's shared re-send budget on it, so
               the two schedules never nest (handler-settle.ts:134).
-     Warn     create.ts:547 the schedule spent: the last refusal is thrown
+     Warn     create.ts:494 the schedule spent: the last refusal is thrown
               and warned "Failed to delete the remnant"
+     retry    create.ts:329 stopRetry stops a replay of CREATE after
+              unconfirmed cleanup, including skipped or abandoned deletes.
+              Model a transient CREATE error which would otherwise retry.
 
    AWS traits (per run):
      pc       ticks the remnant stays in its own create (0..Bound); a delete
@@ -46,13 +50,14 @@
    may also fire anywhere else (env). *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Budget, Guard
+CONSTANTS Bound, Budget, Guard, StopUnconfirmed
 
-VARIABLES pc, genuine, phase, sends, gone, result, holder, protected
+VARIABLES pc, genuine, phase, sends, gone, result, holder, protected, multi, retry
 
-vars == <<pc, genuine, phase, sends, gone, result, holder, protected>>
+vars == <<pc, genuine, phase, sends, gone, result, holder, protected, multi, retry>>
 
 Init ==
+  /\ multi \in BOOLEAN /\ retry = FALSE
   /\ pc \in 0..Bound /\ genuine \in BOOLEAN
   /\ holder \in {"free", "self", "recorded"} /\ protected \in BOOLEAN
   /\ phase = "failed" /\ sends = 0 /\ gone = FALSE /\ result = "none"
@@ -61,40 +66,42 @@ Init ==
 Claim ==
   /\ phase = "failed" /\ holder = "free"
   /\ holder' = "sibling"
-  /\ UNCHANGED <<pc, genuine, phase, sends, gone, result, protected>>
+  /\ UNCHANGED <<pc, genuine, phase, sends, gone, result, protected, multi, retry>>
 
 Check ==
   /\ phase = "failed"
-  /\ IF Guard /\ (holder \in {"recorded", "sibling"} \/ protected)
+  /\ IF (Guard /\ (holder \in {"recorded", "sibling"} \/ protected))
+        \/ (StopUnconfirmed /\ multi)
        THEN /\ phase' = "done" /\ result' = "kept"
             /\ UNCHANGED holder
        ELSE /\ phase' = "delete" /\ holder' = holder /\ UNCHANGED result
-  /\ UNCHANGED <<pc, genuine, sends, gone, protected>>
+  /\ UNCHANGED <<pc, genuine, sends, gone, protected, multi, retry>>
 
 Tick ==
   /\ pc > 0
   /\ pc' = pc - 1
-  /\ UNCHANGED <<genuine, phase, sends, gone, result, holder, protected>>
+  /\ UNCHANGED <<genuine, phase, sends, gone, result, holder, protected, multi, retry>>
 
 \* One DeleteResource and its verdict.
 Send ==
   /\ phase = "delete"
   /\ IF pc = 0 /\ ~genuine
        THEN /\ gone' = TRUE /\ phase' = "done" /\ result' = "clean"
-            /\ UNCHANGED sends
+            /\ retry' = TRUE /\ UNCHANGED sends
        ELSE IF sends < Budget
               THEN /\ phase' = "wait" /\ sends' = sends + 1
-                   /\ UNCHANGED <<gone, result>>
+                   /\ UNCHANGED <<gone, result, retry>>
               ELSE /\ phase' = "done" /\ result' = "warned"
+                   /\ retry' = ~StopUnconfirmed
                    /\ UNCHANGED <<gone, sends>>
-  /\ UNCHANGED <<pc, genuine, holder, protected>>
+  /\ UNCHANGED <<pc, genuine, holder, protected, multi>>
 
 \* The delay before the re-send: at least one tick passes.
 Wait ==
   /\ phase = "wait"
   /\ pc' = IF pc > 0 THEN pc - 1 ELSE 0
   /\ phase' = "delete"
-  /\ UNCHANGED <<genuine, sends, gone, result, holder, protected>>
+  /\ UNCHANGED <<genuine, sends, gone, result, holder, protected, multi, retry>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -103,6 +110,7 @@ Next == Tick \/ Claim \/ Check \/ Send \/ Wait \/ Done
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
+  /\ multi \in BOOLEAN /\ retry \in BOOLEAN
   /\ pc \in 0..Bound /\ genuine \in BOOLEAN
   /\ phase \in {"failed", "delete", "wait", "done"}
   /\ holder \in {"free", "self", "recorded", "sibling"} /\ protected \in BOOLEAN
@@ -111,11 +119,16 @@ TypeOK ==
 
 \* Veto even the first attempt, without suppressing cleanup for our own claim.
 SafeCleanup ==
-  IF holder \in {"free", "self"} /\ ~protected THEN result # "kept"
+  IF holder \in {"free", "self"} /\ ~protected /\ ~multi THEN result # "kept"
   ELSE ~gone /\ sends = 0 /\ (phase = "failed" \/ result = "kept")
 
 \* A remnant only still in its own create is never left behind.
 NoSettlingRemnantLeft == result = "warned" => genuine
+
+\* No compensating delete on an unproven canary name, no replay over a survivor.
+NoBlindRetry ==
+  /\ (multi => (phase = "failed" \/ result = "kept"))
+  /\ (retry => gone)
 \* A remnant reported clean is gone from AWS.
 CleanMeansGone == result = "clean" => gone
 =============================================================================
