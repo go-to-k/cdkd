@@ -136,6 +136,73 @@ describe('isAwsEmulatorStubSchema (go-to-k/cdkd#8366)', () => {
   });
 });
 
+/**
+ * `AWS::ApiGateway::Account` as real AWS's `DescribeType` returns it (us-east-1,
+ * verbatim): a type with no create-only property, so no `createOnlyProperties`
+ * key. Every one of the 1,955 schemas in the public registry bundle carries
+ * `additionalProperties` (241 of them no `createOnlyProperties`).
+ */
+const REAL_SCHEMA_WITHOUT_CREATE_ONLY = JSON.stringify({
+  sourceUrl: 'https://github.com/aws-cloudformation/aws-cloudformation-resource-providers-apigateway',
+  tagging: { taggable: false },
+  handlers: {
+    read: { permissions: ['apigateway:GET'] },
+    create: { permissions: ['apigateway:PATCH', 'iam:GetRole', 'iam:PassRole'] },
+    update: { permissions: ['apigateway:PATCH', 'iam:GetRole', 'iam:PassRole'] },
+    delete: { permissions: ['apigateway:GET'] },
+  },
+  typeName: 'AWS::ApiGateway::Account',
+  readOnlyProperties: ['/properties/Id'],
+  description: 'The ``AWS::ApiGateway::Account`` resource specifies the IAM role that Amazon API Gateway uses to write API logs to Amazon CloudWatch Logs.',
+  additionalProperties: false,
+  primaryIdentifier: ['/properties/Id'],
+  properties: {
+    Id: { description: '', type: 'string' },
+    CloudWatchRoleArn: { description: '', type: 'string' },
+  },
+});
+
+describe('a real-AWS schema is never a stub (go-to-k/cdkd#8366)', () => {
+  it.each([false, true])(
+    'reads a real schema with no createOnlyProperties as none (emulator %s)',
+    async (emulator) => {
+      if (emulator) setAwsEndpointOverrideSource(EMULATOR);
+      expect(isAwsEmulatorStubSchema(REAL_SCHEMA_WITHOUT_CREATE_ONLY)).toBe(false);
+      mockCloudFormationSend.mockResolvedValue({ Schema: REAL_SCHEMA_WITHOUT_CREATE_ONLY });
+      await expect(describeTypeWithThrottleRetry('AWS::ApiGateway::Account')).resolves.toEqual({
+        Schema: REAL_SCHEMA_WITHOUT_CREATE_ONLY,
+      });
+      expect(await getCreateOnlyPropertyPaths('AWS::ApiGateway::Account')).toEqual(
+        withSpecReplacementPaths('AWS::ApiGateway::Account', [])
+      );
+      expect([...((await getTopLevelReadOnlyProperties('AWS::ApiGateway::Account')) ?? [])]).toEqual(['Id']);
+      expect(isAwsEmulatorRegistryMissType('AWS::ApiGateway::Account')).toBe(false);
+    }
+  );
+
+  it('under the emulator, every type the snapshot records with no create-only path reads a full schema as none', async () => {
+    setAwsEndpointOverrideSource(EMULATOR);
+    const none = [...CREATE_ONLY_PATHS_SNAPSHOT]
+      .filter(([type, paths]) => paths.length === 0 && !hasNoRegistrySchema(type))
+      .map(([type]) => type);
+    // A literal floor, not read from the population it guards.
+    expect(none.length).toBeGreaterThanOrEqual(150);
+    mockCloudFormationSend.mockImplementation(async (cmd: { input: { TypeName: string } }) => ({
+      Schema: JSON.stringify({
+        ...(JSON.parse(REAL_SCHEMA_WITHOUT_CREATE_ONLY) as object),
+        typeName: cmd.input.TypeName,
+      }),
+    }));
+    const mismatched: string[] = [];
+    for (const type of none) {
+      const paths = await getCreateOnlyPropertyPaths(type);
+      if (JSON.stringify(paths) !== JSON.stringify(withSpecReplacementPaths(type, [])))
+        mismatched.push(type);
+    }
+    expect(mismatched).toEqual([]);
+  });
+});
+
 describe('the shared DescribeType call reports a stub as a registry miss (go-to-k/cdkd#8366)', () => {
   it.each([true, false])(
     'rejects a stub (primaryIdentifier %s) under the emulator, once, as an emulator registry miss',
