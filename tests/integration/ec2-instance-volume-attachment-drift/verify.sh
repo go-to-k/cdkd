@@ -18,6 +18,9 @@
 #      the Plain instance (a declared list is still compared).
 #   5. `cdkd drift --revert -y` restores DeleteOnTermination=true and leaves
 #      /dev/sdf attached; `cdkd drift` exits 0 again.
+#   5b. Drop the Declared record's read-back baseline: its template, which
+#      also suppresses /dev/sdb (NoDevice, never listed by DescribeInstances),
+#      reports no BlockDeviceMappings drift (go-to-k/cdkd#8438).
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
 #   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
@@ -239,6 +242,32 @@ if [ "${attached}" != "attached" ]; then
 fi
 drift_clean "Phase 5"
 echo "    reverted; drift clean again"
+
+# --- Phase 5b: the Declared instance against its template (#8438) -----------
+echo "==> Phase 5b: the Declared instance's template baseline, NoDevice /dev/sdb included (#8438)"
+# A record with no read-back baseline (an older cdkd's, or an import that
+# recorded none) is compared against its template.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq --arg id "${DECLARED_LID}" 'del(.resources[$id].observedProperties)' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -e --arg id "${DECLARED_LID}" '.resources[$id] | (has("observedProperties") | not)
+    and (.properties.BlockDeviceMappings | map(select(.DeviceName == "/dev/sdb" and has("NoDevice") and (has("Ebs") | not))) | length == 1)' >/dev/null \
+  || { echo "FAIL: premise (#8438): the Declared record keeps a read-back baseline or declares no NoDevice /dev/sdb" >&2; exit 1; }
+BDM_DRIFT_RC=0
+BDM_DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || BDM_DRIFT_RC=$?
+# Exit 1 is drift on another template-baseline property; 2+ is a failed run.
+[ "${BDM_DRIFT_RC}" -le 1 ] || { echo "FAIL: Phase 5b: cdkd drift --json exited ${BDM_DRIFT_RC}" >&2; exit 1; }
+BDM_PATHS="$(jq -r --arg stack "${STACK}" --arg id "${DECLARED_LID}" \
+  '[.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == $id) | .changes[].path | select(startswith("BlockDeviceMappings"))] | join(",")' \
+  <<<"${BDM_DRIFT_JSON}")" || { echo "FAIL: Phase 5b: unreadable drift --json report" >&2; exit 1; }
+# Sentinel: the report names the Declared instance as compared (clean or drifted).
+jq -e --arg stack "${STACK}" --arg id "${DECLARED_LID}" \
+  '[.[] | select(.stack == $stack) | (.clean[]?, .drifted[]?) | select(.logicalId == $id)] | length == 1' \
+  <<<"${BDM_DRIFT_JSON}" >/dev/null \
+  || { echo "FAIL: Phase 5b: the drift report does not list the Declared instance as compared" >&2; exit 1; }
+[ -z "${BDM_PATHS}" ] || { echo "FAIL: #8438: drift reports the template-baseline Declared instance's ${BDM_PATHS}" >&2; exit 1; }
+echo "    the template baseline's NoDevice /dev/sdb is no drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"

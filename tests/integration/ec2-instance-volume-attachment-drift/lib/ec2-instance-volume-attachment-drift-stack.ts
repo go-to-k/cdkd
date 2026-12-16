@@ -14,6 +14,8 @@ import type { Construct } from 'constructs';
  *    does not compare the list at all;
  *  - `Declared` declares its root device (`blockDevices`), so drift compares
  *    the declared device only, and an out-of-band change to it is still drift.
+ *    It also suppresses `/dev/sdb` (`NoDevice`), which no read lists, so its
+ *    template baseline compares clean (go-to-k/cdkd#8438).
  */
 export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -79,6 +81,9 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
             deleteOnTermination: true,
           }),
         },
+        // go-to-k/cdkd#8438: a suppressed device, which DescribeInstances
+        // never lists.
+        { deviceName: '/dev/sdb', volume: ec2.BlockDeviceVolume.ephemeral(0), mappingEnabled: false },
       ],
     });
 
