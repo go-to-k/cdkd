@@ -37,8 +37,8 @@ const measuredElsewhere = new Set([
   ...Object.keys(REMNANT_COMPANION_READERS),
   ...STATEFUL_REPLACE_LEFTOVERS.keys(),
 ]);
-// A type whose Cloud Control route is closed (no handlers in the registry) is never sent a
-// `DeleteResource`: its SDK provider deletes it.
+// A type whose Cloud Control route is closed (no handlers in the registry) is never routed to
+// Cloud Control (no cc-api record can exist): its SDK provider deletes it.
 const population = new Set(
   [...capture.keys(), ...measuredElsewhere].filter((t) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
 );

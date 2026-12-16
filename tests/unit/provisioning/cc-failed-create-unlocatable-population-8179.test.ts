@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { FAILED_CREATE_RECOVERY_TYPES } from '../../../src/provisioning/cloud-control/failed-create-recovery.js';
+import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 
 const root = resolve(__dirname, '../../..');
 const BASELINE = resolve(__dirname, 'cc-failed-create-unlocatable-baseline.txt');
@@ -39,6 +40,9 @@ function unlocatablePopulation(): string[] {
     }
   ).types;
   return Object.entries(ids)
+    // A type whose Cloud Control route is closed is never routed to Cloud Control (no cc-api
+    // record can exist), so no CreateResource of it can fail.
+    .filter(([type]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type))
     .filter(([type, members]) => {
       const top = new Set((readOnly[type] ?? []).filter((p) => p.length === 1).map((p) => p[0]));
       return members.length > 0 && members.every((m) => top.has(m));
