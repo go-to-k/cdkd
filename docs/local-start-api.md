@@ -294,8 +294,11 @@ Three things are specific to this command:
   `Fn::GetStackOutput`) are dropped. With `--watch`, state is read again on
   every reload.
 - Under `--from-cfn-stack`, `Ref` and `Fn::ImportValue` are resolved. A
-  Lambda's own `Fn::GetAtt` variables are read back from the deployed
-  function's configuration. `Fn::GetAtt` elsewhere is dropped with a warning.
+  Lambda's other intrinsic variables (`Fn::GetAtt` and the rest) are read back
+  from the deployed function's configuration and kept off the `docker run`
+  command line, as for
+  [`local invoke`](local-invoke.md#what-from-cfn-stack-recovers). A variable
+  the deployed function lacks is dropped with a warning.
 
 ### `--assume-role` and `--assume-role-auto`
 

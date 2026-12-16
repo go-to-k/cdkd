@@ -476,8 +476,20 @@ export async function localStartApiCommand(
     // warn-and-fall-back (the PR 1 behavior is preserved) so a missing
     // or unreadable state file never aborts the server boot.
     const stateSourceActive = options.fromState || isCfnFlagPresent(options);
+    // The SERVED routes, after the target filter, as cdk-local passes them to
+    // the state load and the spec build: an unserved API's handlers get no
+    // spec, read no state and no deployed configuration (go-to-k/cdkd#8377).
+    const servedRoutes = routesWithAuth.map((r) => r.route);
     const stateByStack = stateSourceActive
-      ? await loadStateForRoutedStacks(targetStacks, routes, routesWithAuth, options)
+      ? await loadStateForRoutedStacks(
+          targetStacks,
+          // WebSocket APIs' Lambdas read state too.
+          servedRoutes,
+          routesWithAuth,
+          options,
+          webSocketApis,
+          overrides
+        )
       : new Map<string, StackStateBundle>();
     // An HTTP API JWT authorizer's intrinsic Issuer / Audience
     // (`HttpUserPoolAuthorizer`, go-to-k/cdkd#6419) and a REST v1 Cognito
@@ -570,7 +582,7 @@ export async function localStartApiCommand(
     // their own Lambda.
     const specs = await buildServedLambdaSpecs(
       targetStacks,
-      routes,
+      servedRoutes,
       routesWithAuth,
       webSocketApis,
       ({ logicalId, stacks, index }) =>

@@ -14,6 +14,7 @@ import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal'
 import {
   activateLocalAwsAndRoleArn,
   getActiveWorkloadAwsWiring,
+  mixedModeActive,
 } from '../../../local/local-aws-wiring.js';
 import { assertFlagRoleArn } from '../../../utils/role-arn.js';
 import { checkEmulateRoleVia } from '../../options/emulate-role-via.js';
@@ -494,8 +495,32 @@ async function runTask(
     let emulatorTaskCredentials: RunEcsTaskOptions['taskCredentials'];
     let resolvedRoleArn: string | undefined;
     const assumes = plan.assumeInRealAws || plan.assumeInEmulator;
+    // AWS Emulator mixed mode: the bare flag assumes in REAL AWS, so a role
+    // that only an unproven record (the emulator copy's, or one of unknown
+    // provenance) or no record names is not assumed at all: warn and run with
+    // no task role (go-to-k/cdkd#8382), as `local invoke` does.
+    const mixedRoleRefused =
+      options.assumeTaskRole === true &&
+      assumes &&
+      plan.assumeInRealAws &&
+      mixedModeActive() &&
+      (task.taskRoleUnproven === true || task.taskRoleUnresolved !== undefined);
+    if (mixedRoleRefused) {
+      logger.warn(
+        taskRoleNameIsLogicalIdWarning(
+          task.taskRoleUnresolved?.logicalId ?? task.taskDefinitionLogicalId,
+          !stateProvider
+            ? 'mixed-mode-no-state-source'
+            : taskRoleRecordIsEmulatorSide()
+              ? 'mixed-mode-emulator-iam'
+              : task.taskRoleUnresolved === undefined
+                ? 'mixed-mode-unverified-expression'
+                : 'mixed-mode-unverified'
+        )
+      );
+    }
     // A flag mixed mode ignores (warned above) needs no TaskRoleArn either.
-    if (options.assumeTaskRole === true && !task.taskRoleArn && assumes) {
+    if (options.assumeTaskRole === true && !task.taskRoleArn && assumes && !mixedRoleRefused) {
       throw new Error(
         `--assume-task-role passed without an ARN but the task definition has no resolvable TaskRoleArn. ` +
           `Either the task definition does not set TaskRoleArn, or it points at a resource cdkd cannot resolve to an IAM Role at synth time. ` +
@@ -509,7 +534,7 @@ async function runTask(
           ? options.assumeTaskRole
           : undefined;
     // At most one STS: the emulator's under `--aws-emulator`, real otherwise.
-    if (roleArnTemplate !== undefined && assumes) {
+    if (roleArnTemplate !== undefined && assumes && !mixedRoleRefused) {
       const realAws = plan.assumeInRealAws;
       // The deployed name came from no state record (go-to-k/cdkd#6189).
       if (options.assumeTaskRole === true && task.taskRoleUnresolved !== undefined) {
@@ -517,13 +542,7 @@ async function runTask(
         logger.warn(
           taskRoleNameIsLogicalIdWarning(
             logicalId,
-            !stateProvider
-              ? 'no-state-source'
-              : taskRoleRecordIsEmulatorSide()
-                ? 'mixed-mode-emulator-iam'
-                : reason === 'no-state'
-                  ? 'state-not-read'
-                  : reason
+            !stateProvider ? 'no-state-source' : reason === 'no-state' ? 'state-not-read' : reason
           )
         );
       }
@@ -555,7 +574,12 @@ async function runTask(
         credsHostPath = undefined;
       },
       emulatorTaskCredentials,
-      callerIdentityNeeded: plan.callerIdentityNeeded,
+      // A refused role (go-to-k/cdkd#8382) leaves an STS-excepting container
+      // its caller identity, as if no role flag had been passed.
+      callerIdentityNeeded: (mixedRoleRefused
+        ? planTaskRoleCredentials(task.containers, envOverrides, false)
+        : plan
+      ).callerIdentityNeeded,
     });
 
     const runOpts = buildRunEcsTaskOptions(options, channels, {

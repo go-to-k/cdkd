@@ -491,6 +491,43 @@ export function mixedModeActive(): boolean {
 }
 
 /**
+ * Provenance of a state record (go-to-k/cdkd#8382): the logical IDs whose
+ * records were read from the REAL-AWS copy of the stack, which cdk-local's
+ * mixed-mode providers set (`LocalStateRecord.realSideLogicalIds`,
+ * go-to-k/cdk-local#1054). Absent when the provider did not say.
+ */
+export interface StateRecordProvenance {
+  realSideLogicalIds?: readonly string[] | undefined;
+}
+
+/**
+ * Whether a role read off `logicalId`'s record may be sent to real STS. Outside
+ * AWS Emulator mixed mode, always. In mixed mode the role is assumed in real
+ * AWS while a record may be the emulator copy's (a merged record keeps the
+ * emulator's for every non-excepted service, and a provider may be the
+ * emulator's alone), so only a record the provider PROVES came from real AWS
+ * is used: unknown provenance is not real.
+ */
+export function stateRecordIsVerifiedReal(
+  record: StateRecordProvenance | undefined,
+  logicalId: string
+): boolean {
+  if (!mixedModeActive()) return true;
+  return record?.realSideLogicalIds?.includes(logicalId) === true;
+}
+
+/** The provenance a state record carries, read structurally (cdk-local may not type it yet). */
+export function stateRecordProvenance(record: unknown): StateRecordProvenance {
+  const ids =
+    record && typeof record === 'object'
+      ? (record as { realSideLogicalIds?: unknown }).realSideLogicalIds
+      : undefined;
+  return Array.isArray(ids) && ids.every((i) => typeof i === 'string')
+    ? { realSideLogicalIds: ids as string[] }
+    : {};
+}
+
+/**
  * Whether a cdkd call to `service` (an endpoint service id: `SECRETS_MANAGER`,
  * `SSM`, `STS`) goes to REAL AWS in AWS Emulator mixed mode
  * (go-to-k/cdkd#6150): a `"real-aws"` exception names it — for `workload`, by

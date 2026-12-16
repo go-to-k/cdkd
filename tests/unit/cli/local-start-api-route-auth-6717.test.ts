@@ -91,6 +91,7 @@ const h = vi.hoisted(() => {
     poolCalls: [] as Array<{ specs: unknown; opts: unknown }>,
     routeTables: [] as unknown[],
     loaders: [] as unknown[],
+    stateLoads: [] as unknown[][],
     startCalls: [] as Array<Record<string, unknown>>,
     started: [] as Array<{ close: ReturnType<typeof vi.fn>; port: number }>,
     pools: [] as Array<{ dispose: ReturnType<typeof vi.fn> }>,
@@ -128,7 +129,10 @@ vi.mock('../../../src/cli/commands/local-start-api/state.js', async (importOrigi
   ...(await importOriginal<object>()),
   // No `pseudoParameters`, as for a stack whose only state need is an
   // authorizer: the pool's region must come from `bundle.region`.
-  loadStateForRoutedStacks: vi.fn(async () => new Map([['StackA', h.bundle]])),
+  loadStateForRoutedStacks: vi.fn(async (...args: unknown[]) => {
+    h.stateLoads.push(args);
+    return new Map([['StackA', h.bundle]]);
+  }),
 }));
 vi.mock('../../../src/local/api-server-grouping.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -297,5 +301,13 @@ describe('local start-api --from-state: REST v1 CognitoUserPoolsAuthorizer (go-t
 
   it('warns nothing about the resolved pool', () => {
     expect(warnings.filter((w) => w.includes('ProviderARNs'))).toEqual([]);
+  });
+});
+
+describe('local start-api: what the state load is handed (go-to-k/cdkd#8377)', () => {
+  it('the served routes and the WebSocket APIs, so a WebSocket-only Lambda reads its state', () => {
+    const call = h.stateLoads[0]!;
+    expect(call[1]).toEqual([h.route]);
+    expect(call[4]).toEqual([h.wsApi]);
   });
 });

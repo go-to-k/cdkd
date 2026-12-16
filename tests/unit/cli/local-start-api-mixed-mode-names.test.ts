@@ -80,6 +80,56 @@ describe('local start-api names per function in mixed mode', () => {
     expect(workloads).toEqual([{}, { logicalId: 'FnA1234', cdkPath: 'Api/FnA/Resource' }]);
   });
 
+  it('the deployed-env readback reads each function off its OWN record (go-to-k/cdkd#8377)', async () => {
+    setAwsEmulatorServiceRouting({
+      realServices: ['DYNAMODB'],
+      override: { endpoint: 'https://127.0.0.1:9381' },
+      envOverrides: { 'Api/FnA': { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws' } },
+    });
+    const withEnv = (path: string) => ({
+      ...fn(path),
+      Properties: {
+        ...fn(path).Properties,
+        Environment: { Variables: { ARN: { 'Fn::GetAtt': ['Table', 'Arn'] } } },
+      },
+    });
+    const stack = {
+      ...STACK,
+      template: { Resources: { FnA1234: withEnv('FnA'), FnB5678: withEnv('FnB') } },
+    } as unknown as StackInfo;
+    const reads: Array<[string, string]> = [];
+    stateSource.createLocalStateProvider.mockImplementation(
+      (_o: unknown, _s: string, _r: string, behavior: { workload?: { logicalId?: string } }) => ({
+        label: '--from-cfn-stack',
+        load: vi.fn(async () => ({
+          region: 'us-east-1',
+          outputs: {},
+          resources: {
+            FnA1234: { resourceType: 'AWS::Lambda::Function', physicalId: 'fn-a', properties: {} },
+            FnB5678: { resourceType: 'AWS::Lambda::Function', physicalId: 'fn-b', properties: {} },
+          },
+        })),
+        buildCrossStackResolver: vi.fn(async () => undefined),
+        resolveDeployedFunctionEnv: vi.fn(async (id: string) => {
+          reads.push([behavior.workload?.logicalId ?? 'shared', id]);
+          return {};
+        }),
+        dispose: vi.fn(),
+      })
+    );
+    const route = (id: string) =>
+      ({ lambdaLogicalId: id, apiStackName: 'Api' }) as unknown as DiscoveredRoute;
+    await loadStateForRoutedStacks([stack], [route('FnA1234'), route('FnB5678')], [], {
+      fromState: false,
+      fromCfnStack: true,
+    } as never);
+    // A's group reads A; the shared record reads only B, which rides it.
+    expect(reads.sort()).toEqual([
+      ['FnA1234', 'fn-a'],
+      ['shared', 'fn-b'],
+    ]);
+  });
+
   it('outside mixed mode the key is the stack name alone (one load per stack)', () => {
     expect(stateBundleKey('Api', { logicalId: 'FnA1234' })).toBe('Api');
   });

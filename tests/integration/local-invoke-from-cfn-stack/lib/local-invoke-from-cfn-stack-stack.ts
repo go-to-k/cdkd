@@ -5,6 +5,9 @@ import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as apigw from 'aws-cdk-lib/aws-apigateway';
+import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
+import { Runtime, AgentRuntimeArtifact } from 'aws-cdk-lib/aws-bedrockagentcore';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -20,6 +23,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * `DescribeStackResources` and substituted, so the Lambda echoes the
  * literal physical table name back.
  *
+ * Issue #8377: `TABLE_ARN` is an `Fn::GetAtt`, which a CloudFormation
+ * resource listing does not carry. `local invoke` and `local start-api`
+ * (through `EchoApi`) read it back from the deployed function's own
+ * `Environment.Variables`.
+ *
+ * Issue #8382: `EchoAgent` is an AgentCore Runtime whose `RoleArn` is an
+ * `Fn::GetAtt` on its auto-created role; a bare `--assume-role` reads it back
+ * from the deployed runtime (`GetAgentRuntime`), and the Lambda's from the
+ * deployed function (`GetFunctionConfiguration`).
+ *
  * Table carries `removalPolicy: DESTROY` so the integ teardown is
  * fully self-contained on `cdk destroy`.
  */
@@ -33,7 +46,7 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    new lambda.Function(this, 'EchoTableHandler', {
+    const handler = new lambda.Function(this, 'EchoTableHandler', {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: 'index.handler',
       code: lambda.Code.fromAsset(path.join(__dirname, '../lambda')),
@@ -42,12 +55,25 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
         // var. Without --from-cfn-stack it would be dropped (warn-and-drop).
         // With --from-cfn-stack, the deployed table name flows through.
         TABLE_NAME: table.tableName,
+        // Issue #8377: an `Fn::GetAtt`, filled from the deployed function's
+        // configuration rather than the stack's resource listing.
+        TABLE_ARN: table.tableArn,
         // A literal env var to confirm --from-cfn-stack doesn't break
         // normal-case behavior on its way through.
         STATIC_VALUE: 'always-the-same',
       },
       timeout: cdk.Duration.seconds(10),
+      // The HOST architecture: the local container runs under `--platform`
+      // pinned to it (.claude/rules/testing.md).
+      architecture:
+        process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64,
     });
+
+    // Issue #8377: the same handler behind GET /echo, for the
+    // `local start-api --from-cfn-stack` arm. No CloudWatch role: it is an
+    // account-wide setting the teardown would have to undo.
+    const api = new apigw.RestApi(this, 'EchoApi', { cloudWatchRole: false });
+    api.root.addResource('echo').addMethod('GET', new apigw.LambdaIntegration(handler));
 
     // Issue #3240: a role with NO permissions, assumable from this account,
     // passed as `--role-arn`. `--from-cfn-stack` must read the stack with the
@@ -60,5 +86,15 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       description: 'cdkd integ local-invoke-from-cfn-stack: a --role-arn with no permissions',
     });
     new cdk.CfnOutput(this, 'NoPermissionRoleArn', { value: noPermissionRole.roleArn });
+
+    // Issue #8382: AgentCore Runtime accepts only ARM64 images, so this one
+    // stays ARM64 on any host (an x86 host builds it through buildx / QEMU).
+    const agent = new Runtime(this, 'EchoAgent', {
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(path.join(__dirname, '..', 'agent'), {
+        platform: Platform.LINUX_ARM64,
+      }),
+    });
+    new cdk.CfnOutput(this, 'AgentRoleArn', { value: agent.role.roleArn });
+    new cdk.CfnOutput(this, 'HandlerRoleArn', { value: handler.role!.roleArn });
   }
 }

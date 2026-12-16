@@ -58,6 +58,12 @@ export interface ResolvedEcsTask {
    * right only if the role's name is its logical id (go-to-k/cdkd#6189).
    */
   taskRoleUnresolved?: { logicalId: string; reason: TaskRoleUnresolvedReason };
+  /**
+   * AWS Emulator mixed mode: the `TaskRoleArn` resolves only through a state
+   * record not proven to come from real AWS (go-to-k/cdkd#8382), so the bare
+   * `--assume-task-role` assumes no role.
+   */
+  taskRoleUnproven?: boolean;
   /** Resolved execution role ARN. Follows the same shape as `taskRoleArn`. */
   executionRoleArn?: string;
   containers: ResolvedEcsContainer[];
@@ -230,6 +236,13 @@ export type EcsImageResolutionContext = ImageResolutionContext & {
    * rest of the record still serves a `Fn::Join` / `Fn::Sub` role ARN.
    */
   ignoreStateForRoles?: boolean;
+  /**
+   * The state record's provenance in AWS Emulator mixed mode
+   * (`LocalStateRecord.realSideLogicalIds`): only an IAM role record named
+   * here is used for the task / execution role, which is assumed in real AWS
+   * (go-to-k/cdkd#8382). Unknown provenance in mixed mode uses none.
+   */
+  stateRealSideLogicalIds?: readonly string[];
 };
 
 /**

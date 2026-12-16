@@ -7,7 +7,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import {
   firstUsableRegion,
   keysNotFromTemplate,
+  keysOverriddenBy,
   resolveDynamicReferencesInEnv,
+  withoutKeys,
   type AwsEmulatorWorkload,
 } from 'cdk-local/internal';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
@@ -45,6 +47,7 @@ import { resolveLambdaByLogicalId, type ResolvedStartApiImageLambda } from './la
 import { materializeInlineCode, getTemplateEnv, forwardAwsEnv } from './env.js';
 import { assumeLambdaExecutionRole } from './credentials.js';
 import { stateBundleKey, type StackStateBundle } from './state.js';
+import { applyDeployedEnvFill, warnDeployedEnvWithheld } from '../../../local/deployed-env-fill.js';
 
 /**
  * Build the per-Lambda container spec — code dir, env vars (template +
@@ -217,7 +220,17 @@ export async function buildContainerSpec(args: {
   // unsupported intrinsic shape) warn-and-drop with context. Keys the
   // state-resolver already warned about are suppressed in the downstream
   // env-resolver's generic warn loop so the user sees one warn per key.
-  let templateEnv = getTemplateEnv(lambda.resource);
+  const lambdaCdkPath = readCdkPathOrUndefined(lambda.resource);
+  // Keys an `--env-vars` override replaces never reach state substitution or
+  // the deployed-env readback, as in `local invoke`: an override is the
+  // user's own plaintext, never a filled value judged secret by the template
+  // it replaces (go-to-k/cdkd#8377).
+  const declaredEnv = getTemplateEnv(lambda.resource);
+  const overriddenKeys = keysOverriddenBy(
+    declaredEnv,
+    (env) => resolveEnvVars(logicalId, lambdaCdkPath, env, overrides).resolved
+  );
+  let templateEnv = declaredEnv && withoutKeys(declaredEnv, overriddenKeys);
   // Keyed by stack AND, in mixed mode, this function's routed services.
   const stateBundle = stateByStack.get(
     stateBundleKey(lambda.stack.stackName, {
@@ -226,6 +239,8 @@ export async function buildContainerSpec(args: {
     })
   );
   let stateAudit: ReturnType<typeof substituteEnvVarsFromState>['audit'] | undefined;
+  // Keys filled from the deployed function's env: already plaintext.
+  const deployedFilledKeys = new Set<string>();
   if (stateBundle) {
     const context: SubstitutionContext = { resources: stateBundle.state.resources };
     if (stateBundle.pseudoParameters) {
@@ -237,18 +252,41 @@ export async function buildContainerSpec(args: {
     }
     const { env, audit } = substituteEnvVarsFromState(templateEnv, context);
     templateEnv = env;
-    stateAudit = audit;
     for (const key of audit.resolvedKeys) {
       getLogger().debug(`Lambda ${logicalId}: --from-state substituted env var ${key}`);
     }
-    for (const { key, reason } of audit.unresolved) {
+    // Keys static substitution dropped (an `Fn::GetAtt` the `--from-cfn-stack`
+    // record does not carry) are filled from the deployed function's env, read
+    // at state load (go-to-k/cdkd#8377), as cdk-local's `local start-api` does.
+    const fill = applyDeployedEnvFill(
+      templateEnv ?? {},
+      audit.unresolved,
+      stateBundle.deployedEnvByLambda?.get(logicalId),
+      `Lambda ${logicalId}`
+    );
+    if (fill.filled.length > 0) templateEnv = fill.env;
+    // Under finch the readback was withheld: one warning names the keys, and
+    // they draw no per-key line below.
+    const withheld = new Set(
+      stateBundle.deployedEnvWithheld ? audit.unresolved.map((u) => u.key) : []
+    );
+    warnDeployedEnvWithheld(`Lambda ${logicalId}`, [...withheld]);
+    for (const key of fill.filled) deployedFilledKeys.add(key);
+    stateAudit = {
+      resolvedKeys: [...audit.resolvedKeys, ...fill.filled],
+      unresolved: fill.stillUnresolved,
+      // Every filled value stays off the `docker run` argv: nothing proves a
+      // deployed value is not a secret.
+      sensitiveKeys: [...audit.sensitiveKeys, ...fill.filled],
+    };
+    for (const { key, reason } of stateAudit.unresolved) {
+      if (withheld.has(key)) continue;
       getLogger().warn(
         `Lambda ${logicalId}: --from-state could not substitute env var ${key} (${reason}). ` +
           `Override it via --env-vars or it will be dropped.`
       );
     }
   }
-  const lambdaCdkPath = readCdkPathOrUndefined(lambda.resource);
   const envResult = resolveEnvVars(logicalId, lambdaCdkPath, templateEnv, overrides);
   for (const key of envResult.unresolved) {
     // The state-resolver already warned for keys it tried + failed on
@@ -276,7 +314,12 @@ export async function buildContainerSpec(args: {
   // (the audit's `sensitiveKeys`) and `--env-vars` overrides are left as they
   // are; a failed lookup throws, naming the reference, and the server does
   // not start with the token in place of the value.
-  const plaintextKeys = new Set<string>(stateAudit?.sensitiveKeys ?? []);
+  // A value read back from the deployed function is what CloudFormation
+  // resolved at deploy time, so it is plaintext too.
+  const plaintextKeys = new Set<string>([
+    ...(stateAudit?.sensitiveKeys ?? []),
+    ...deployedFilledKeys,
+  ]);
   for (const key of keysNotFromTemplate(templateEnv, envResult.resolved)) plaintextKeys.add(key);
   const dynamicRefs = createCallerDynamicReferenceResolver(profile);
   let dynamic: Awaited<ReturnType<typeof resolveDynamicReferencesInEnv>>;

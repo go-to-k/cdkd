@@ -250,11 +250,147 @@ describe('local run-task bare --assume-task-role reads the deployed role (go-to-
     try {
       await runTask(['--from-state', '--assume-task-role', '--env-vars', envFile]);
       expect(stateLoadMock).not.toHaveBeenCalled();
-      expect(assumedRoleArns()).toEqual(['arn:aws:iam::000000000000:role/TaskRole30FC0FBB']);
+      // Mixed mode assumes no role a record cannot prove real (go-to-k/cdkd#8382).
+      expect(assumedRoleArns()).toEqual([]);
       expect(warnings).toContain(
         taskRoleNameIsLogicalIdWarning('TaskRole30FC0FBB', 'mixed-mode-emulator-iam')
       );
     } finally {
+      setActiveWorkloadAwsWiring(undefined);
+      setAwsEmulatorServiceRouting(undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('mixed mode with IAM excepted but the role record not proven real: assumes no emulator role, and says why (go-to-k/cdkd#8382)', async () => {
+    stateSourceGiven.current = true;
+    const { setActiveWorkloadAwsWiring, setAwsEmulatorServiceRouting } = await import(
+      'cdk-local/internal'
+    );
+    const dir = mkdtempSync(nodePath.join(tmpdir(), 'cdkd-6189-'));
+    const envFile = nodePath.join(dir, 'env.json');
+    writeFileSync(envFile, JSON.stringify({ Parameters: { AWS_ENDPOINT_URL_STS: 'real-aws', AWS_ENDPOINT_URL_IAM: 'real-aws' } }));
+    setAwsEmulatorServiceRouting({
+      realServices: ['STS', 'IAM'],
+      override: { endpoint: 'https://127.0.0.1:9297' },
+    } as never);
+    setActiveWorkloadAwsWiring({
+      mode: 'forward',
+      env: { AWS_ENDPOINT_URL: 'https://127.0.0.1:47297' },
+      scrubEnvKeys: [],
+      mounts: [],
+      loopbackPorts: [9297, 47297],
+      probeHealth: true,
+      mixed: {
+        realServices: ['STS', 'IAM'],
+        emulatorEndpoint: { url: 'https://127.0.0.1:9297', hostname: '127.0.0.1', port: 9297, loopback: true },
+        resignPort: 47297,
+        resignEndpoint: 'https://127.0.0.1:47297',
+        emulatorCredentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+        region: 'us-east-1',
+        resignConfigHostPath: '/tmp/cdkd-unit-resign/resign.json',
+        emulatorClientOverride: {
+          endpoint: 'https://127.0.0.1:9297',
+          credentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+        },
+      },
+      dispose: () => {},
+    } as never);
+    // A record with no provenance: it may be the emulator copy's.
+    stateLoadMock.mockResolvedValue({
+      region: 'us-east-1',
+      resources: {
+        TaskRole30FC0FBB: {
+          physicalId: 'Cdkd6189Stack-TaskRole30FC0FBB-emu',
+          resourceType: 'AWS::IAM::Role',
+          properties: {},
+          attributes: { Arn: 'arn:aws:iam::000000000000:role/Cdkd6189Stack-TaskRole30FC0FBB-emu' },
+          dependencies: [],
+        },
+      },
+    });
+    try {
+      await runTask(['--from-state', '--assume-task-role', '--env-vars', envFile]);
+      expect(stateLoadMock).toHaveBeenCalled();
+      // Mixed mode assumes no role a record cannot prove real (go-to-k/cdkd#8382).
+      expect(assumedRoleArns()).toEqual([]);
+      expect(warnings).toContain(
+        taskRoleNameIsLogicalIdWarning('TaskRole30FC0FBB', 'mixed-mode-unverified')
+      );
+    } finally {
+      setActiveWorkloadAwsWiring(undefined);
+      setAwsEmulatorServiceRouting(undefined);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('mixed mode: a Fn::Join task role over an unproven record assumes nothing, and says why (go-to-k/cdkd#8382)', async () => {
+    stateSourceGiven.current = true;
+    const { setActiveWorkloadAwsWiring, setAwsEmulatorServiceRouting } = await import(
+      'cdk-local/internal'
+    );
+    const dir = mkdtempSync(nodePath.join(tmpdir(), 'cdkd-6189-'));
+    const envFile = nodePath.join(dir, 'env.json');
+    writeFileSync(envFile, JSON.stringify({ Parameters: { AWS_ENDPOINT_URL_STS: 'real-aws', AWS_ENDPOINT_URL_IAM: 'real-aws' } }));
+    setAwsEmulatorServiceRouting({
+      realServices: ['STS', 'IAM'],
+      override: { endpoint: 'https://127.0.0.1:9297' },
+    } as never);
+    setActiveWorkloadAwsWiring({
+      mode: 'forward',
+      env: { AWS_ENDPOINT_URL: 'https://127.0.0.1:47297' },
+      scrubEnvKeys: [],
+      mounts: [],
+      loopbackPorts: [9297, 47297],
+      probeHealth: true,
+      mixed: {
+        realServices: ['STS', 'IAM'],
+        emulatorEndpoint: { url: 'https://127.0.0.1:9297', hostname: '127.0.0.1', port: 9297, loopback: true },
+        resignPort: 47297,
+        resignEndpoint: 'https://127.0.0.1:47297',
+        emulatorCredentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+        region: 'us-east-1',
+        resignConfigHostPath: '/tmp/cdkd-unit-resign/resign.json',
+        emulatorClientOverride: {
+          endpoint: 'https://127.0.0.1:9297',
+          credentials: { accessKeyId: 'emulator-key', secretAccessKey: 'emulator-secret' },
+        },
+      },
+      dispose: () => {},
+    } as never);
+    // A record with no provenance: it may be the emulator copy's.
+    const resources = STACK.template.Resources as Record<string, unknown>;
+    const taskDef = resources['TaskDef'] as { Properties: Record<string, unknown> };
+    const savedRole = taskDef.Properties['TaskRoleArn'];
+    resources['Names'] = { Type: 'Custom::Names', Properties: {} };
+    taskDef.Properties['TaskRoleArn'] = {
+      'Fn::Join': ['', ['arn:aws:iam::111111111111:role/', { 'Fn::GetAtt': ['Names', 'RoleName'] }]],
+    };
+    // The custom resource's record is the emulator copy's.
+    stateLoadMock.mockResolvedValue({
+      region: 'us-east-1',
+      realSideLogicalIds: [],
+      resources: {
+        Names: {
+          physicalId: 'names',
+          resourceType: 'Custom::Names',
+          properties: {},
+          attributes: { RoleName: 'emulator-role' },
+          dependencies: [],
+        },
+      },
+    });
+    try {
+      await runTask(['--from-state', '--assume-task-role', '--env-vars', envFile]);
+      expect(stateLoadMock).toHaveBeenCalled();
+      // Mixed mode assumes no role a record cannot prove real (go-to-k/cdkd#8382).
+      expect(assumedRoleArns()).toEqual([]);
+      expect(warnings).toContain(
+        taskRoleNameIsLogicalIdWarning('TaskDef', 'mixed-mode-unverified-expression')
+      );
+    } finally {
+      taskDef.Properties['TaskRoleArn'] = savedRole;
+      delete resources['Names'];
       setActiveWorkloadAwsWiring(undefined);
       setAwsEmulatorServiceRouting(undefined);
       rmSync(dir, { recursive: true, force: true });
@@ -295,6 +431,7 @@ describe('taskRoleNameIsLogicalIdWarning', () => {
   it.each([
     ['state-not-read', 'read no state record'],
     ['mixed-mode-emulator-iam', 'AWS_ENDPOINT_URL_IAM'],
+    ['mixed-mode-unverified', 'came from real AWS'],
     ['path-not-literal', 'not a literal IAM path'],
   ] as const)('%s names its own cause', (reason, needle) => {
     const text = taskRoleNameIsLogicalIdWarning('TaskRole30FC0FBB', reason);

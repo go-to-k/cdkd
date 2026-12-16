@@ -196,7 +196,9 @@ export function createLocalInvokeAgentCoreCommand(): Command {
         "Assume the runtime's execution role and forward STS-issued temp credentials to the container " +
           'so the agent runs with the deployed role. Three forms: ' +
           '(1) `--assume-role <arn>` assumes the explicit ARN; ' +
-          "(2) `--assume-role` (bare) uses the runtime's RoleArn when it is a literal ARN; " +
+          "(2) `--assume-role` (bare) uses the runtime's RoleArn: a literal ARN in the template, " +
+          'else the deployed stack (--from-state or --from-cfn-stack; under --from-cfn-stack it is ' +
+          'read from the deployed runtime, never in AWS Emulator mixed mode); ' +
           '(3) `--no-assume-role` opts out. ' +
           "Off by default — the developer's shell credentials are forwarded unchanged."
       )

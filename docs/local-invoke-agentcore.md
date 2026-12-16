@@ -273,8 +273,10 @@ cdkd local invoke-agentcore MyStack/MyAgent --assume-role -e prompt.json
 - **`--assume-role` with no value** uses the runtime's own `RoleArn`. cdkd
   takes it from the template when it is a literal ARN there, and otherwise
   from the deployed stack's values, if a state flag loaded them (see
-  [Environment variables](#environment-variables)). If it finds neither, it
-  prints a warning and uses your credentials.
+  [Environment variables](#environment-variables)). Under `--from-cfn-stack`
+  the deployed runtime's role is read with your own credentials
+  (`bedrock-agentcore:GetAgentRuntime`). If it finds none, it prints a warning
+  and uses your credentials.
 - **`--assume-role <arn>`** assumes the role you name. The value must be a
   well-formed role ARN, `arn:<partition>:iam::<account>:role/<name>`, of at
   most 2048 characters.
