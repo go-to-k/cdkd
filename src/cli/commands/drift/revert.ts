@@ -133,6 +133,8 @@ export async function runRevert(
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
+  // go-to-k/cdkd#8427: the SDK-routed ones among them, filled on both sides.
+  const writeOnlyFilled = new Set<DriftedOutcome>();
   // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed and
   // whose type cdkd's committed registry snapshot does not carry (#7253). The
   // update cannot be built without the names: the send bag is the readback,
@@ -179,9 +181,16 @@ export async function runRevert(
             sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(o.resourceType),
               provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? []
-            )
+            ),
+            record.observedProperties ?? record.properties ?? {}
           );
-          if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
+          // Both sides take the same value, so the names are no write of their
+          // own: the sibling check reads the payload the update sends
+          // (`applyRevertUpdate`), not these names.
+          if (names.length > 0) {
+            writeOnlyResend.set(o, names);
+            writeOnlyFilled.add(o);
+          }
           return [];
         }
         let byType = writeOnlyLookups.get(report.region);
@@ -317,7 +326,8 @@ export async function runRevert(
     writeOnlyUnknown,
     createOnlyDrift,
     unsetKeys,
-    siblingRefusals
+    siblingRefusals,
+    writeOnlyFilled
   );
 
   if (options.dryRun) {

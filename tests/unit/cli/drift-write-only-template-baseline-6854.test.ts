@@ -267,5 +267,8 @@ describe('cdkd drift: declared write-only properties on a template-only Cloud Co
     const { paths } = await runDrift();
     expect(paths).toEqual(['Config.Secret', 'Password']);
     expect(stdout).not.toContain('"Token"');
+    // Both sides: a read holding a value there is not compared either.
+    live = { Name: 'thing', Config: { Mode: 'a' }, Items: [{ Id: '1', Token: 'other' }] };
+    expect((await runDrift()).paths).toEqual(['Config.Secret', 'Password']);
   });
 });

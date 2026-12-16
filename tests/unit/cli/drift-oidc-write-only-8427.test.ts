@@ -11,7 +11,14 @@ vi.mock('../../../src/utils/logger.js', () => {
   const log = (...args: unknown[]) => {
     logged.lines.push(args.map(String).join(' '));
   };
-  const logger = { setLevel: vi.fn(), debug: log, info: log, warn: log, error: log };
+  const logger = {
+    setLevel: vi.fn(),
+    getLevel: () => 'info',
+    debug: log,
+    info: log,
+    warn: log,
+    error: log,
+  };
   return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
 });
 vi.mock('../../../src/cli/config-loader.js', () => ({
@@ -90,7 +97,7 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (importOrigi
   };
 });
 
-const live = vi.hoisted(() => ({ port: 443 }));
+const live = vi.hoisted(() => ({ port: 443, actions: undefined as unknown[] | undefined }));
 const elbv2Send = vi.hoisted(() => vi.fn());
 vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-elastic-load-balancing-v2')>()),
@@ -202,6 +209,12 @@ const sentSecrets = (input: Record<string, unknown> | undefined) =>
     .map((a) => a.AuthenticateOidcConfig!['ClientSecret']);
 
 let exitSpy: ReturnType<typeof vi.spyOn>;
+/** The revert reached AWS, AWS took it, and the post-revert check found it applied. */
+const expectReverted = (): void => {
+  expect(exitCode()).toBe(0);
+  expect(logged.lines.join('\n')).toContain('1 reverted');
+  expect(live.port).toBe(443);
+};
 const exitCode = (): number | undefined => {
   const calls = exitSpy.mock.calls;
   return calls.length === 0 ? 0 : (calls[calls.length - 1]![0] as number | undefined);
@@ -209,10 +222,26 @@ const exitCode = (): number | undefined => {
 beforeEach(() => {
   logged.lines.length = 0;
   live.port = 443;
+  live.actions = readActions();
   clearWriteOnlyDriftPathsCache();
   registry.provider = new ELBv2Provider();
-  elbv2Send.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) => {
+  elbv2Send.mockReset().mockImplementation(
+    async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
     switch (cmd.constructor.name) {
+      case 'ModifyListenerCommand': {
+        // AWS applies the call and never reads the secret back.
+        const input = cmd.input;
+        if (input['Port'] !== undefined) live.port = input['Port'] as number;
+        if (Array.isArray(input['DefaultActions'])) {
+          live.actions = (input['DefaultActions'] as Array<Record<string, unknown>>).map((a) => {
+            const oidc = a['AuthenticateOidcConfig'] as Record<string, unknown> | undefined;
+            if (!oidc) return a;
+            const { ClientSecret: _secret, ...rest } = oidc;
+            return { ...a, AuthenticateOidcConfig: { ...rest, SessionTimeout: Number(rest['SessionTimeout']) } };
+          });
+        }
+        return {};
+      }
       case 'DescribeListenersCommand':
         return {
           Listeners: [
@@ -221,7 +250,7 @@ beforeEach(() => {
               LoadBalancerArn: LB,
               Port: live.port,
               Protocol: 'HTTP',
-              DefaultActions: readActions(),
+              DefaultActions: structuredClone(live.actions),
               Certificates: [],
               AlpnPolicy: [],
             },
@@ -276,7 +305,9 @@ describe('drift of an OIDC listener compared against its template (go-to-k/cdkd#
 describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => {
   for (const [label, record] of [
     ['an observed baseline', (s: string) => ({ properties: templateProps(s), observedProperties: observed() })],
-    ['a template baseline', (s: string) => ({ properties: templateProps(s) })],
+    // A template baseline declaring SessionTimeout as the read's number: CDK's
+    // string one is phantom drift of its own there (#8430).
+    ['a template baseline', (s: string) => ({ properties: templateProps(s, 604800) })],
   ] as const) {
     it(`${label}: a port-only revert sends the template's literal secret`, async () => {
       live.port = 8443;
@@ -285,7 +316,29 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
       const [input] = sent('ModifyListenerCommand');
       expect(input?.['Port']).toBe(443);
       expect(sentSecrets(input)).toEqual([LITERAL]);
-      expect(out).toContain("also sends the template's write-only fields of DefaultActions");
+      expect(out).toContain("fills in the template's write-only fields of DefaultActions");
+      expectReverted();
+    });
+
+    it(`${label}: a changed OIDC member reverts and verifies, the secret sent`, async () => {
+      live.actions = readActions();
+      (live.actions[0] as { AuthenticateOidcConfig: Record<string, unknown> }).AuthenticateOidcConfig[
+        'ClientId'
+      ] = 'oob';
+      mockGetState.mockResolvedValue(stack(record(LITERAL)));
+      await runDrift(['--revert', '--yes']);
+      const [input] = sent('ModifyListenerCommand');
+      expect(sentSecrets(input)).toEqual([LITERAL]);
+      expectReverted();
+    });
+
+    it(`${label}: an OIDC action deleted out of band comes back with its secret`, async () => {
+      live.actions = [readActions()[1]];
+      mockGetState.mockResolvedValue(stack(record(LITERAL)));
+      await runDrift(['--revert', '--yes']);
+      const [input] = sent('ModifyListenerCommand');
+      expect(sentSecrets(input)).toEqual([LITERAL]);
+      expectReverted();
     });
 
     it(`${label}: a {{resolve:}} secret is sent resolved and printed nowhere`, async () => {
@@ -295,6 +348,7 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
       const [input] = sent('ModifyListenerCommand');
       expect(sentSecrets(input)).toEqual(['resolved-oidc-secret']);
       expect(out + logged.lines.join('\n')).not.toContain('resolved-oidc-secret');
+      expectReverted();
     });
   }
 
@@ -356,11 +410,10 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
   it('a provider echoing what it sent as effectiveProperties records no secret in the baseline', async () => {
     live.port = 8443;
     const provider = registry.provider as ELBv2Provider;
-    vi.spyOn(provider, 'update').mockImplementation(async (_l, physicalId, _t, desired) => ({
-      physicalId,
-      wasReplaced: false,
-      effectiveProperties: structuredClone(desired),
-    }));
+    vi.spyOn(provider, 'update').mockImplementation(async (_l, physicalId, _t, desired) => {
+      live.port = 443;
+      return { physicalId, wasReplaced: false, effectiveProperties: structuredClone(desired) };
+    });
     saved.mockClear();
     mockGetState.mockResolvedValue(
       stack({ properties: templateProps(LITERAL), observedProperties: observed() })
@@ -382,7 +435,7 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     const [input] = sent('ModifyListenerCommand');
     expect(sentSecrets(input)).toEqual([undefined]);
     expect(JSON.stringify(input)).not.toContain('***');
-    expect(out).not.toContain("also sends the template's write-only fields");
+    expect(out).not.toContain("template's write-only fields");
   });
 
   it('on AWS Emulator nothing is filled: the #8399 refusal stands', async () => {

@@ -12,6 +12,7 @@
  * Read-only: the re-detection reads state and AWS and writes neither. It runs
  * on `drift --revert` alone, after the stack's lock is released.
  */
+import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -81,14 +82,22 @@ export function sentDiffPaths(
         aws: provider.canonicalizeDriftProperties(resourceType, protocols.aws),
       }
     : protocols;
-  return calculateResourceDrift(canonical.baseline, canonical.aws, {
-    ignorePaths: provider.getDriftUnknownPaths?.(resourceType, recordedProperties) ?? [],
-    unionWalkObjects: true,
-    unorderedPaths: provider.getDriftUnorderedPaths?.(resourceType) ?? [],
-    unionWalkPaths: verbatimEchoDriftKeys(resourceType),
-    resourceType,
-    declaredProperties: recordedProperties,
-  })
+  // go-to-k/cdkd#8428: an unknown path through a list leaves both sides, as
+  // in the comparison (`compare-changes.ts`).
+  const unknown = provider.getDriftUnknownPaths?.(resourceType, recordedProperties) ?? [];
+  const listPaths = unknownListPaths(unknown);
+  return calculateResourceDrift(
+    withoutUnreadWriteOnlyLeaves(canonical.baseline, {}, listPaths),
+    withoutUnreadWriteOnlyLeaves(canonical.aws, {}, listPaths),
+    {
+      ignorePaths: unknown,
+      unionWalkObjects: true,
+      unorderedPaths: provider.getDriftUnorderedPaths?.(resourceType) ?? [],
+      unionWalkPaths: verbatimEchoDriftKeys(resourceType),
+      resourceType,
+      declaredProperties: recordedProperties,
+    }
+  )
     .map((change) => change.path)
     .filter((path) => paths.some((target) => overlaps(path, target)));
 }

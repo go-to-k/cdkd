@@ -125,7 +125,22 @@ cleanup
 CLEANED_UP=0
 
 # go-to-k/cdkd#8427: the OIDC listener needs an HTTPS certificate; a
-# self-signed one, exported so every phase declares the same listener.
+# self-signed one, exported so every phase declares the same listener. One an
+# earlier failed run left behind (tagged at import) is deleted first; one
+# still in use by a leftover listener is left to the next run.
+sweep_tagged_certificates() {
+  (
+    set +eu
+    for arn in $(aws acm list-certificates --region "${REGION}" \
+      --query 'CertificateSummaryList[].CertificateArn' --output text); do
+      [ "$(aws acm list-tags-for-certificate --region "${REGION}" --certificate-arn "${arn}" \
+        --query "Tags[?Key=='cdkd-integ'].Value | [0]" --output text 2>/dev/null)" = alb-listener-rule-update ] || continue
+      aws acm delete-certificate --region "${REGION}" --certificate-arn "${arn}" >/dev/null 2>&1 \
+        || echo "WARN: could not delete the earlier run's certificate ${arn}" >&2
+    done
+  )
+}
+sweep_tagged_certificates
 OIDC_TMP=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_TMP}/key.pem" -out "${OIDC_TMP}/cert.pem" \
   -days 2 -subj /CN=cdkd-integ-oidc.example.com 2>/dev/null
@@ -276,7 +291,7 @@ REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket
   echo "FAIL: drift --revert of the OIDC listener's port failed (#8427): ${REVERT_LOG}" >&2
   exit 1
 }
-grep -qF "also sends the template's write-only fields of DefaultActions" <<<"${REVERT_LOG}" || {
+grep -qF "fills in the template's write-only fields of DefaultActions" <<<"${REVERT_LOG}" || {
   echo "FAIL: the revert plan did not name the OIDC listener's write-only DefaultActions (#8427): ${REVERT_LOG}" >&2
   exit 1
 }

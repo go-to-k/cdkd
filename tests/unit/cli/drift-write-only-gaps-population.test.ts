@@ -10,7 +10,7 @@
  *   names every top-level key holding one (`sdkRevertFillPaths`,
  *   `sdkRevertWriteOnlyNames`) and fills each on BOTH sides
  *   (`withWriteOnlyGapsFilled`).
- * And every SDK-registered type's write-only list path is DECIDED: its provider
+ * And every SDK-registered type's nested write-only path is DECIDED: its provider
  * declares it unreadable (`getDriftUnknownPaths`, so it leaves both comparison
  * sides and a revert fills it), or it is in the shrink-only list of paths an
  * SDK read compares, so a new type or path fails until someone decides it.
@@ -73,26 +73,73 @@ const population = [...WRITE_ONLY_PATHS_SNAPSHOT]
   });
 
 /**
- * SDK-registered types' write-only list paths their read is compared on, as
- * before go-to-k/cdkd#8428: the provider declares none of them unreadable.
+ * SDK-registered types' nested write-only paths their read is compared on, as
+ * before go-to-k/cdkd#8428, and a revert never fills: the provider declares
+ * none of them, nor a container of one, unreadable.
  * SHRINK-ONLY: a path leaves when its provider declares it (or its read is
  * shown to return it, then say so here); a new one is decided, not appended.
  */
-const SDK_LIST_WRITE_ONLY_COMPARED = new Set([
-  'AWS::CertificateManager::Certificate DomainValidationOptions.*.HostedZoneId',
+const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
+  'AWS::ApiGatewayV2::Api BodyS3Location.Bucket',
+  'AWS::ApiGatewayV2::Api BodyS3Location.Etag',
+  'AWS::ApiGatewayV2::Api BodyS3Location.Key',
+  'AWS::ApiGatewayV2::Api BodyS3Location.Version',
   'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
   'AWS::DynamoDB::GlobalTable Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
   'AWS::DynamoDB::GlobalTable Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+  'AWS::DynamoDB::GlobalTable WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
   'AWS::EC2::Instance BlockDeviceMappings.*.NoDevice',
   'AWS::EC2::Instance BlockDeviceMappings.*.VirtualName',
   'AWS::EC2::SecurityGroup SecurityGroupIngress.*.SourceSecurityGroupName',
+  'AWS::EC2::VPC VpcEncryptionControl.EgressOnlyInternetGatewayExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.ElasticFileSystemExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.InternetGatewayExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.LambdaExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.NatGatewayExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.VirtualPrivateGatewayExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.VpcLatticeExclusion',
+  'AWS::EC2::VPC VpcEncryptionControl.VpcPeeringExclusion',
+  'AWS::ECS::TaskDefinition TrustedExecutionConfiguration.AttestationPolicy',
   'AWS::EFS::FileSystem ReplicationConfiguration.Destinations.*.AvailabilityZoneName',
   'AWS::EFS::FileSystem ReplicationConfiguration.Destinations.*.KmsKeyId',
   'AWS::EMR::InstanceFleetConfig InstanceTypeConfigs.*.EbsConfiguration.EbsBlockDeviceConfigs.*.VolumesPerInstance',
   'AWS::EMR::InstanceGroupConfig EbsConfiguration.EbsBlockDeviceConfigs.*.VolumesPerInstance',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
+  'AWS::Glue::Connection ConnectionInput.ValidateCredentials',
+  'AWS::Glue::Connection ConnectionInput.ValidateForComputeEnvironments',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
+  'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
+  'AWS::KinesisFirehose::DeliveryStream DirectPutSourceConfiguration.ThroughputHintInMBs',
+  'AWS::KinesisFirehose::DeliveryStream ElasticsearchDestinationConfiguration.CloudWatchLoggingOptions.Enabled',
+  'AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.CustomTimeZone',
+  'AWS::KinesisFirehose::DeliveryStream ExtendedS3DestinationConfiguration.FileExtension',
+  'AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.ProcessingConfiguration',
+  'AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN',
+  'AWS::KinesisFirehose::DeliveryStream HttpEndpointDestinationConfiguration.SecretsManagerConfiguration',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.ProcessingConfiguration',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3BackupConfiguration.ErrorOutputPrefix',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.EncryptionConfiguration.KMSEncryptionConfig.AWSKMSKeyARN',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.S3Configuration.ErrorOutputPrefix',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.SecretsManagerConfiguration.Enabled',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.SecretsManagerConfiguration.RoleARN',
+  'AWS::KinesisFirehose::DeliveryStream RedshiftDestinationConfiguration.SecretsManagerConfiguration.SecretARN',
+  'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
+  'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.BufferingHints',
+  'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.CloudWatchLoggingOptions',
+  'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.ProcessingConfiguration',
+  'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig',
+  'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.SecretsManagerConfiguration',
+  'AWS::Lambda::Function Code.ImageUri',
+  'AWS::Lambda::Function SnapStart.ApplyOn',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
@@ -115,7 +162,7 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
     );
   });
 
-  it("decides every SDK-registered type's write-only list path: declared unreadable, or compared", () => {
+  it("decides every SDK-registered type's nested write-only path: declared unreadable, or compared", () => {
     const { realAws } = loadProviderRegistries();
     const sdkTypes = realAws.getRegisteredTypes().filter((t) => t.startsWith('AWS::'));
     expect(sdkTypes.length).toBeGreaterThan(100);
@@ -123,20 +170,22 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
     const undecided: string[] = [];
     const compared = new Set<string>();
     for (const type of sdkTypes) {
-      const listPaths = (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).filter((p) => p.includes('*'));
+      const listPaths = (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).filter((p) => p.length > 1);
       if (listPaths.length === 0) continue;
       const unknown = new Set(
         realAws.getProvider(type).getDriftUnknownPaths?.(type, build(listPaths, true)) ?? []
       );
       for (const path of listPaths) {
         const row = `${type} ${path.join('.')}`;
-        if (unknown.has(path.join('.'))) declared.push(row);
-        else if (SDK_LIST_WRITE_ONLY_COMPARED.has(row)) compared.add(row);
+        const dotted = path.join('.');
+        // Declared: the path itself, or a container of it (`KerberosAttributes`).
+        if ([...unknown].some((u) => dotted === u || dotted.startsWith(`${u}.`))) declared.push(row);
+        else if (SDK_NESTED_WRITE_ONLY_COMPARED.has(row)) compared.add(row);
         else undecided.push(row);
       }
     }
     expect(undecided).toEqual([]);
-    expect([...SDK_LIST_WRITE_ONLY_COMPARED].filter((row) => !compared.has(row))).toEqual([]);
+    expect([...SDK_NESTED_WRITE_ONLY_COMPARED].filter((row) => !compared.has(row))).toEqual([]);
     expect(declared).toContain(
       'AWS::ElasticLoadBalancingV2::Listener DefaultActions.*.AuthenticateOidcConfig.ClientSecret'
     );

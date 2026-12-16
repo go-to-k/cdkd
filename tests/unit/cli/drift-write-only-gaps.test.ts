@@ -132,6 +132,46 @@ describe('withWriteOnlyGapsFilled', () => {
     }
   });
 
+  it("never fills a credential into an object that is not the template's (an --accepted destination)", () => {
+    const path = ['HttpEndpointDestinationConfiguration', 'EndpointConfiguration', 'AccessKey'];
+    const t = {
+      HttpEndpointDestinationConfiguration: {
+        EndpointConfiguration: { Url: 'https://a.example.com', AccessKey: 'k' },
+      },
+    };
+    const at = (url: string) => ({
+      HttpEndpointDestinationConfiguration: { EndpointConfiguration: { Url: url, Name: 'n' } },
+    });
+    const accepted = withWriteOnlyGapsFilled(
+      at('https://b.example.com'),
+      at('https://b.example.com'),
+      t,
+      ['HttpEndpointDestinationConfiguration'],
+      [path]
+    );
+    expect(accepted.skipped).toEqual(['HttpEndpointDestinationConfiguration']);
+    expect(JSON.stringify(accepted)).not.toContain('"k"');
+    // The template's destination on the desired side, drifted on the previous:
+    // only the desired side takes it.
+    const restored = withWriteOnlyGapsFilled(
+      at('https://a.example.com'),
+      at('https://oob.example.com'),
+      t,
+      ['HttpEndpointDestinationConfiguration'],
+      [path]
+    );
+    expect(JSON.stringify(restored.desired)).toContain('"AccessKey":"k"');
+    expect(JSON.stringify(restored.previous)).not.toContain('AccessKey');
+  });
+
+  it('does not warn for a template item no desired item could stand for', () => {
+    // The OIDC action removed and `--accept`ed away: nothing is sent there.
+    const desired = { DefaultActions: [fixed] };
+    const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+    expect(out.skipped).toEqual([]);
+    expect(out.desired).toBe(desired);
+  });
+
   it("fills the previous side's item by its template partner, not by index", () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     const previous = { DefaultActions: [fixed, oidc()] };

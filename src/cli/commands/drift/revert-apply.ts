@@ -143,7 +143,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not ` +
           `send the template's write-only fields of ` +
           safeMsg`${maskSecretsInText(gaps.skipped.join(', '), secrets)} — the recorded value there ` +
-          `is masked or did not resolve, or its list elements could not be matched to the ` +
+          `did not resolve, or the action or object holding it could not be matched to the ` +
           `template's. AWS may refuse this update.`
       );
     }
@@ -374,7 +374,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
               args.writeOnlyGaps.paths
             )
           : updateResult.effectiveProperties;
-        const delta = collectNarrowedTopLevelKeys(newProperties, effective);
+        const delta = collectNarrowedTopLevelKeys(
+          args.writeOnlyGaps
+            ? withoutUnreadWriteOnlyLeaves(newProperties, {}, args.writeOnlyGaps.paths)
+            : newProperties,
+          effective
+        );
         narrowedKeys = Object.keys(delta);
         if (narrowedKeys.length > 0) {
           // Issue #1914: the delta is the provider's echo of a bag we

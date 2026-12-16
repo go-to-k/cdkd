@@ -109,15 +109,18 @@ function dropUnread(node: unknown, read: unknown, path: readonly string[]): unkn
  * The top-level keys an SDK-routed `drift --revert` fills write-only values
  * into ({@link withWriteOnlyGapsFilled}), in path order: a key holding a
  * write-only position the template (`properties`) declares a sendable value
- * at and the read (`aws`) holds none at, inside a container the read holds
- * (the bag the fill writes into is built from it). Sendable: no redaction mask
- * and no intrinsic object (a `{{resolve:...}}` reference is sent as the revert
+ * at and the read (`aws`) holds none at, inside a container the read or the
+ * revert's baseline holds (the bag the fill writes into is built from the
+ * read with the baseline's drifted subtrees laid over it: an action deleted
+ * out of band comes back from the baseline). Sendable: no redaction mask and
+ * no intrinsic object (a `{{resolve:...}}` reference is sent as the revert
  * resolved it). Printed by the plan, so the confirmation names the write.
  */
 export function sdkRevertWriteOnlyNames(
   properties: Record<string, unknown> | undefined,
   aws: Record<string, unknown>,
-  paths: Paths
+  paths: Paths,
+  baseline: Record<string, unknown> = {}
 ): string[] {
   if (!isPlainRecord(properties)) return [];
   const names: string[] = [];
@@ -127,7 +130,14 @@ export function sdkRevertWriteOnlyNames(
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
-    if (path.length > 1 && valuesAt(aws, path.slice(0, -1)).length === 0) continue;
+    const parent = path.slice(0, -1);
+    if (
+      path.length > 1 &&
+      valuesAt(aws, parent).length === 0 &&
+      valuesAt(baseline, parent).length === 0
+    ) {
+      continue;
+    }
     names.push(name);
   }
   return names;
@@ -159,7 +169,9 @@ export interface WriteOnlyGapsResult {
  * `paths` are the caller's choice ({@link sdkRevertFillPaths}); a path of
  * one segment fills a top-level key both sides lack. A container `desired`
  * lacks is never created below the top level; `previous` is filled only
- * where it holds the container too. A `*` pairs each `desired` item with a
+ * where it holds the container too. The leaf's container must hold the
+ * template's other members (`skipped` otherwise), and `previous`'s too or it
+ * is left unfilled. A `*` pairs each `desired` item with a
  * template item ({@link pairItems}), and `previous`'s by the same template
  * item; an item with no unique partner is left as it is, `skipped` when a
  * template item holding a value there partners no `desired` item.
@@ -209,7 +221,8 @@ function fill(
   p: unknown,
   t: unknown,
   path: readonly string[],
-  writeOnly: Paths
+  writeOnly: Paths,
+  nested = false
 ): Filled {
   if (path.length === 0) {
     if (!present(t) || present(d) || present(p)) return { d, p, skipped: false };
@@ -221,8 +234,12 @@ function fill(
   if (segment === '*') {
     if (!Array.isArray(t) || !Array.isArray(d)) return { d, p, skipped: false };
     const dPartners = pairItems(d, t, below);
-    // A template item holding a value to fill that no desired item partners.
-    let skipped = t.some((item, k) => valuesAt(item, rest).length > 0 && !dPartners.includes(k));
+    // A template item holding a value to fill that no desired item partners,
+    // while some desired item stays unpaired (one removed and `--accept`ed
+    // away sends nothing, so nothing can be refused).
+    let skipped =
+      dPartners.includes(undefined) &&
+      t.some((item, k) => valuesAt(item, rest).length > 0 && !dPartners.includes(k));
     const pList = Array.isArray(p) ? p : undefined;
     const pPartners = pList ? pairItems(pList, t, below) : [];
     const nextP = pList ? [...pList] : undefined;
@@ -237,7 +254,8 @@ function fill(
         pIndex === -1 ? undefined : pList![pIndex],
         partner,
         rest,
-        below
+        below,
+        true
       );
       if (result.skipped) skipped = true;
       if (nextP && pIndex !== -1 && result.p !== pList![pIndex]) {
@@ -252,13 +270,22 @@ function fill(
   if (!isPlainRecord(t) || !hasOwnKey(t, segment!) || !isPlainRecord(d)) {
     return { d, p, skipped: false };
   }
-  const pRecord = isPlainRecord(p) ? p : undefined;
+  let pRecord = isPlainRecord(p) ? p : undefined;
+  if (rest.length === 0 && nested) {
+    // The container of the leaf: filled only while it is the template's, every
+    // other template member equal there, so a credential never lands in a
+    // container an `--accept` pointed elsewhere (a Firehose destination's URL).
+    const shape = withoutPaths(t, writeOnly);
+    if (!covers(shape, d)) return { d, p, skipped: present(t[segment!]) };
+    if (pRecord && !covers(shape, pRecord)) pRecord = undefined;
+  }
   const result = fill(
     hasOwnKey(d, segment!) ? d[segment!] : undefined,
     pRecord && hasOwnKey(pRecord, segment!) ? pRecord[segment!] : undefined,
     t[segment!],
     rest,
-    below
+    below,
+    true
   );
   let nextD: unknown = d;
   if (result.d !== (hasOwnKey(d, segment!) ? d[segment!] : undefined) && result.d !== undefined) {

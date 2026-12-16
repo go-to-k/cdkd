@@ -379,7 +379,14 @@ export function printRevertPlan(
    * a `refused` key is refused by `runRevert`, so the plan announces no update.
    */
   unsetKeys?: ReadonlyMap<DriftedOutcome, UnsetKeyRevert>,
-  siblingRefusals?: ReadonlyMap<DriftedOutcome, string>
+  siblingRefusals?: ReadonlyMap<DriftedOutcome, string>,
+  /**
+   * The outcomes among `writeOnlyResend` an SDK provider updates, whose names
+   * are filled on both sides (go-to-k/cdkd#8427): the provider sends a field
+   * only as its update decides, so the line says what cdkd does, not what it
+   * sends.
+   */
+  writeOnlyFilled?: ReadonlySet<DriftedOutcome>
 ): void {
   for (const report of reports) {
     // Issue #2135: same exhaustive question `runRevert` asks, for the same
@@ -465,7 +472,9 @@ export function printRevertPlan(
       const resent = writeOnlyResend?.get(o) ?? [];
       if (resent.length > 0) {
         out.write(
-          `    + also sends the template's write-only fields of ` +
+          (writeOnlyFilled?.has(o) === true
+            ? `    + fills in the template's write-only fields of `
+            : `    + also sends the template's write-only fields of `) +
             `${maskSecretsInText(resent.join(', '), o.secrets)} (AWS never returns them on a read)\n`
         );
       }

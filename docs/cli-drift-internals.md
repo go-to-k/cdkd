@@ -716,9 +716,13 @@ whole went out without the member: `ModifyListener` with an
   diffs the two sides sees no change there. A top-level key is never filled.
 - **Values and items.** The resolved record value, masked. A mask or an
   intrinsic is never named, so the plan shows no line for it and the update
-  goes as before. List items pair one by one (scalars compared by text); an
-  item with no unique partner, or a reference the revert could not resolve, is
-  left as it was, with a warning.
+  goes as before. List items pair one by one (scalars compared by text), and
+  the object holding the field must hold the template's other members, so a
+  credential never lands in an `--accept`ed different destination; an item or
+  object with no match, or a reference the revert could not resolve, is left
+  as it was, with a warning. The plan line reads `+ fills in the template's
+  write-only fields of`, and the names are no write of their own for the
+  sibling check, which reads the payload.
 - **Echo.** A filled member is taken out of a provider's `effectiveProperties`
   before any narrowing reaches the baseline.
 - **AWS Emulator.** No fill: the emulator's OIDC refusal (#8399) stands.

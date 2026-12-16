@@ -629,8 +629,9 @@ export async function attachTags(
  * read-back never holds them (AWS never returns the secret, and cdkd strips
  * the one AWS Emulator returns), while a template baseline, or an
  * `observedProperties` captured on the emulator before the strip, may: both
- * sides drop them, so neither reads as drift. The comparator never walks into
- * a list, so no unknown path can name them. Identity when nothing applies.
+ * sides drop them, so neither reads as drift. The unknown path names only the
+ * secret; this fold also takes `UseExistingClientSecret`, which an emulator
+ * capture may hold. Identity when nothing applies.
  *
  * On AWS Emulator only. On AWS the `ClientSecret` leaves both sides through
  * {@link getDriftUnknownPaths} (go-to-k/cdkd#8428), and a revert fills it
