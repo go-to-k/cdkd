@@ -91,7 +91,8 @@ function comparableRepresentation(rep: Bag): Bag {
 
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-const dialectKey = (rep: Bag): string => `${text(rep['Dialect'])}\u0000${text(rep['DialectVersion'])}`;
+const dialectKey = (rep: Bag): string =>
+  `${text(rep['Dialect'])}\u0000${text(rep['DialectVersion'])}`;
 
 /**
  * The provider's `canonicalizeDriftProperties` for `AWS::Glue::Table`,

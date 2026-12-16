@@ -546,7 +546,9 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
 
 /** Installed on the provider's prototype (`installMethods`). */
 /** go-to-k/cdkd#8456: what the Connection read returns since a later release than its first. */
-const CONNECTION_LATE_READ_PATHS: readonly string[] = ['ConnectionInput.AuthenticationConfiguration'];
+const CONNECTION_LATE_READ_PATHS: readonly string[] = [
+  'ConnectionInput.AuthenticationConfiguration',
+];
 
 export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */

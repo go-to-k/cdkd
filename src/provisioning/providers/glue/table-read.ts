@@ -569,7 +569,9 @@ export const tableReadMethods = {
   getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
   /** go-to-k/cdkd#8457: a view's representations compared per dialect, in dialect order. */
   canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
-    resourceType === 'AWS::Glue::Table' ? canonicalizeViewDefinitionForDrift(properties) : properties,
+    resourceType === 'AWS::Glue::Table'
+      ? canonicalizeViewDefinitionForDrift(properties)
+      : properties,
   /** go-to-k/cdkd#8457: the view SQL and connections a revert sends from the template. */
   getDriftRevertFillPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? VIEW_REVERT_FILL_PATHS : [],
