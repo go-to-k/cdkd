@@ -57,7 +57,8 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
-import { BATCH_2 } from './cc-write-only-removals-batch-2.js';
+import { isIntrinsicShaped } from './create-only-properties.js';
+import { BATCH_2, RDS_INSTANCE_OMISSIONS } from './cc-write-only-removals-batch-2.js';
 import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
   ccReadbackOmittedRemovalText,
@@ -79,6 +80,8 @@ export type CcWriteOnlyRemovalMeasurement =
        * removal is refused like any unmeasured row.
        */
       readonly onlyWhileDeclared?: readonly string[];
+      /** An omission measured only when none of these inputs remains in the desired bag. */
+      readonly onlyWhileUndeclared?: readonly string[];
     }
   | {
       /** The handler reapplies the default only when ALL of these inputs are resent. */
@@ -176,132 +179,9 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
 > = new Map<string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>>([
   ...BATCH_2,
   [
-    'AWS::ECS::Cluster',
-    {
-      ServiceConnectDefaults: refuseOmission(
-        'the cluster keeps its default namespace, which new services can still use',
-        'keep ServiceConnectDefaults declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
-      ),
-    },
-  ],
-  [
-    'AWS::ECS::Service',
-    {
-      Monitoring: refuseOmission(
-        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
-        'set Monitoring.MetricConfigurations explicitly'
-      ),
-      ServiceConnectConfiguration: refuseOmission(
-        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
-        'set ServiceConnectConfiguration.Enabled to false to disable it'
-      ),
-      // Removal kept the primary deployment. A later failure rolled the
-      // service again when rollback restored the enabled trigger on both paths.
-      ForceNewDeployment: MEASURED_IN_8310,
-    },
-  ],
-  [
-    'AWS::Events::EventBusPolicy',
-    {
-      Action: refuseOmission(
-        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
-        'keep Action without Statement, or use a new StatementId to replace the policy with a Statement'
-      ),
-      Principal: refuseOmission(
-        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
-        'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement'
-      ),
-    },
-  ],
-  [
-    'AWS::ApiGatewayV2::Authorizer',
-    {
-      AuthorizerCredentialsArn: refuseOmission(
-        'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
-        'keep AuthorizerCredentialsArn declared with the intended role'
-      ),
-      AuthorizerPayloadFormatVersion: refuseOmission(
-        'the authorizer keeps its payload format, which determines how the function interprets requests',
-        'set AuthorizerPayloadFormatVersion explicitly'
-      ),
-      AuthorizerResultTtlInSeconds: refuseOmission(
-        'the authorizer keeps the cache lifetime and can still reuse a cached decision',
-        'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching'
-      ),
-      AuthorizerUri: refuseOmission(
-        'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
-        'keep AuthorizerUri declared with the intended target'
-      ),
-      EnableSimpleResponses: refuseOmission(
-        'the authorizer keeps the response format used to decide access',
-        'set EnableSimpleResponses explicitly'
-      ),
-    },
-  ],
-  [
-    'AWS::ApiGatewayV2::Route',
-    {
-      AuthorizerId: refuseOmission(
-        'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
-        'keep AuthorizerId declared while the route uses that authorizer'
-      ),
-      RequestParameters: refuseOmission(
-        'the route keeps the required request parameters and may still reject requests without them',
-        'declare the intended RequestParameters explicitly'
-      ),
-    },
-  ],
-  [
-    'AWS::Glue::Table',
-    {
-      OpenTableFormatInput: refuseOmission(
-        'both update paths removed the Iceberg metadata reference from the table',
-        'keep OpenTableFormatInput declared to preserve the Iceberg table'
-      ),
-      TableInput: refuseOmission(
-        'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
-        'keep TableInput declared with the intended table metadata'
-      ),
-    },
-  ],
-  [
-    'AWS::Glue::Trigger',
-    {
-      StartOnCreation: refuseOmission(
-        'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
-        'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs'
-      ),
-    },
-  ],
-  [
-    'AWS::Logs::DeliverySource',
-    {
-      ResourceArn: refuseOmission(
-        'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
-        'keep ResourceArn declared with the intended source'
-      ),
-    },
-  ],
-  [
-    'AWS::StepFunctions::StateMachine',
-    {
-      Definition: refuseOmission(
-        'the state machine keeps its definition and can still invoke resources referenced by its states',
-        'keep Definition declared or supply a new DefinitionString'
-      ),
-      DefinitionS3Location: refuseOmission(
-        'the state machine keeps its definition and can still invoke resources referenced by its states',
-        'keep DefinitionS3Location declared or supply a new DefinitionString'
-      ),
-      DefinitionSubstitutions: refuseOmission(
-        'removing substitutions can leave literal placeholders in the state machine definition',
-        'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match'
-      ),
-    },
-  ],
-  [
     'AWS::Lambda::Function',
     {
+      PublishToLatestPublished: MEASURED_IN_8310,
       SnapStart: refuseOmission(
         'removing SnapStart alone resets ApplyOn in CloudFormation, while Cloud Control can keep PublishedVersions unless another property changes',
         'set SnapStart.ApplyOn to None to disable it and keep that setting declared'
@@ -314,15 +194,6 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
       MaxDrainDurationSeconds: refuseOmission(
         'the gateway status does not confirm the drain interval used when an address is removed',
         'keep MaxDrainDurationSeconds declared with the intended interval'
-      ),
-    },
-  ],
-  [
-    'AWS::EFS::FileSystem',
-    {
-      BypassPolicyLockoutSafetyCheck: refuseOmission(
-        'the file system read does not confirm how omitting the lockout check option affects later policy updates',
-        'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check'
       ),
     },
   ],
@@ -434,6 +305,10 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::S3::Bucket',
     {
+      MetadataConfiguration: refuseOmission(
+        'CloudFormation removes the metadata configuration, while Cloud Control can leave the journal active',
+        'keep MetadataConfiguration declared until the journal is no longer needed, then remove the configuration through S3 and verify the remaining tables'
+      ),
       ReplicationConfiguration: refuseOmission(
         'CloudFormation removed the replication configuration, while Cloud Control kept the rule',
         'keep ReplicationConfiguration declared and set each unwanted rule to Disabled'
@@ -533,6 +408,7 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
     // Control route (`provisionedBy: 'cc-api'`, `--pin-cc-api`), as measured.
     'AWS::RDS::DBInstance',
     {
+      ...RDS_INSTANCE_OMISSIONS,
       // Both arms end with a managed master user secret (`describe-db-instances`).
       MasterUserPassword: { ...MEASURED, onlyWhileDeclared: ['ManageMasterUserPassword'] },
       // A request flag: the engine version stays, beside a tag change, on both arms.
@@ -697,9 +573,10 @@ function nothingRecorded(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
 }
 
-type SiblingKind = 'swap' | 'source';
+type SiblingKind = 'swap' | 'source' | 'present';
 
-// Prefer the desired bag, then the diff, then the unchanged record.
+// calculateDiff keeps the raw template in desiredProperties, but compares
+// resolved values. A resolved change can prove an intrinsic true or absent.
 function siblingDeclared(
   sibling: string,
   kind: SiblingKind,
@@ -707,9 +584,26 @@ function siblingDeclared(
   record: ResourceState
 ): boolean {
   const desired = change.desiredProperties;
-  if (desired !== undefined) return swapKeyDeclared(desired, sibling, kind);
   const top = sibling.split('.')[0]!;
   const pc = change.propertyChanges?.find((row) => row.path === top);
+  // A changing producer may still expose its old value. That proves
+  // neither a replacement input nor that a conflicting input is gone.
+  if (
+    pc?.newValueKnownAfterDeploy ||
+    pc?.inPlacePropagated ||
+    pc?.replacementPropagated ||
+    pc?.maskedExpressionChanged
+  )
+    return kind === 'present';
+  const raw = desired?.[top];
+  // A full comparison with no row kept the recorded value, including an
+  // absent restore option behind a condition that stayed false.
+  const compared = pc !== undefined || change.currentProperties !== undefined;
+  if (
+    desired !== undefined &&
+    !(compared && raw && typeof raw === 'object' && isIntrinsicShaped(raw))
+  )
+    return swapKeyDeclared(desired, sibling, kind);
   const value = pc !== undefined ? pc.newValue : record.properties?.[top];
   return swapKeyDeclared({ [top]: value }, sibling, kind);
 }
@@ -790,7 +684,7 @@ function isNoValue(value: unknown): boolean {
   );
 }
 
-/** Dot-separated path. A false password flag is no swap, but 'false' is a valid S3 key. */
+/** Dot-separated path. A password swap requires proof of management. */
 export function swapKeyDeclared(
   bag: Record<string, unknown> | undefined,
   path: string,
@@ -801,7 +695,14 @@ export function swapKeyDeclared(
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
     value = Object.hasOwn(value, segment) ? (value as Record<string, unknown>)[segment] : undefined;
   }
+  if (kind === 'present') return !isNoValue(value);
   if (kind === 'source') return !mayVanish(value);
+  if (
+    path === 'ManageMasterUserPassword' ||
+    path === 'ManageMasterPassword' ||
+    path === 'ManageAdminPassword'
+  )
+    return coerceCfnBoolean(value) === true;
   return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
 }
 
@@ -828,7 +729,8 @@ export function decideCcWriteOnlyRemoval(
   if (
     row?.verdict === 'no-op-cfn-parity' &&
     (row.onlyWhileDeclared === undefined ||
-      row.onlyWhileDeclared.some((key) => declared(key, 'swap')))
+      row.onlyWhileDeclared.some((key) => declared(key, 'swap'))) &&
+    !row.onlyWhileUndeclared?.some((key) => declared(key, 'present'))
   ) {
     return { refused: false, why: 'no-op-cfn-parity' };
   }

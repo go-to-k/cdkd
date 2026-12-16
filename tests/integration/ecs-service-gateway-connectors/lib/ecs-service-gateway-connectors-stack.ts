@@ -5,7 +5,7 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * AWS::ECS::Service `GatewayConnectors` on cdkd's SDK route (issue #5634).
+ * AWS::ECS::Service `GatewayConnectors` on the SDK and Cloud Control routes.
  *
  * covers: AWS::ECS::Service
  * covers: AWS::ECS::Gateway
@@ -13,7 +13,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
  *
  * Before #5634 the property sat in the coverage map's SDK-unwired set, so a
  * Service declaring it routed WHOLE through Cloud Control (sticky
- * `provisionedBy: cc-api`). verify.sh guards `provisionedBy != cc-api` and
+ * `provisionedBy: cc-api`). verify.sh checks the route at each step and
  * reads the value back from the service REVISION (DescribeServices has no
  * `gatewayConnectors` member):
  *
@@ -28,6 +28,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
  *   so cdkd must send nothing and the phase-2 connector must survive.
  * - phase 4 (`true,remove,clear`): a DECLARED empty list, the form that
  *   clears the connector under CloudFormation, must clear it here too.
+ * - phases 4b–4d repeat phases 2–4, this time recreating on Cloud Control,
+ *   pinning that route for removal (#8310), then returning to the SDK.
  *
  * A connector needs an `AWS::ECS::Gateway` (a host-shared ALB, so two AZs)
  * associated with the cluster, and a NAMED container port. The installed
@@ -83,10 +85,8 @@ export class EcsServiceGatewayConnectorsStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
 
-    // go-to-k/cdkd#5661: an AWS::ECS::Gateway created in the SAME deploy as
-    // its infrastructure role is rejected while the role propagates ("Could
-    // not assume the infrastructure role", then "AWS was not able to validate
-    // the provided access credentials"), and cdkd does not yet ride that out.
+    // ecs-gateway-role-propagation exercises the retry for a role that has
+    // not propagated yet (#5661). Keep this test focused on connectors.
     // Phase 0 (`CDKD_INTEG_PHASE=0`) therefore deploys only the role and
     // everything the gateway needs that does not depend on it (VPC, cluster,
     // task definition); verify.sh waits before phase 1 adds the gateway, the

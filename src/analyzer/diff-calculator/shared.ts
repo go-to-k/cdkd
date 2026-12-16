@@ -824,8 +824,9 @@ export function siblingsOf(change: {
  * Marks the row the diff computed ON ITS OWN for `path` as resolved against a
  * resource this deploy replaces or updates (go-to-k/cdkd#6078), and records
  * the template value the renderers print instead of its stale `newValue`.
- * Display-only: nothing on the deploy path reads either field. A row a
- * promotion pass created (propagated, `NoEcho`-promoted, read-provenance) or
+ * Deploy checks use the flag to reject stale evidence. Only renderers
+ * need the template value. A row created by a promotion pass
+ * (propagated, `NoEcho`-promoted, read-provenance) or
  * one shown as `***` on both sides already says the value is not final, so
  * it is left as it is.
  */

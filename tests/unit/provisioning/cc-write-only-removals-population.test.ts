@@ -172,7 +172,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ).toBe(baseline.ceiling);
     // #8310 shrinks the unmeasured set. Pin the decided population,
     // including delete parameters, instead of requiring undecided rows.
-    expect(decided).toBeGreaterThanOrEqual(198);
+    expect(decided).toBeGreaterThanOrEqual(237);
   });
 
   it('refuses exactly the refused rows through the finder, only on a Cloud Control route', () => {
@@ -195,7 +195,54 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     ['AWS::ApiGatewayV2::Authorizer', 'EnableSimpleResponses', true],
     ['AWS::ApiGatewayV2::Api', 'RouteKey', true],
     ['AWS::ApiGatewayV2::Api', 'Target', true],
+    ['AWS::OpenSearchService::Domain', 'AdvancedSecurityOptions', true],
+    ['AWS::OpenSearchService::Domain', 'AcceptedWarnings', false],
+    [
+      'AWS::KinesisFirehose::DeliveryStream',
+      'AmazonopensearchserviceDestinationConfiguration',
+      true,
+    ],
+    ['AWS::Elasticsearch::Domain', 'AdvancedSecurityOptions', true],
+    ['AWS::KinesisFirehose::DeliveryStream', 'ElasticsearchDestinationConfiguration', true],
+    ['AWS::RDS::DBInstance', 'SourceDBInstanceIdentifier', true],
+    ['AWS::RDS::DBInstance', 'SourceDBInstanceAutomatedBackupsArn', false],
+    ['AWS::RDS::DBInstance', 'RestoreTime', false],
+    ['AWS::RDS::DBInstance', 'UseDefaultProcessorFeatures', false],
+    ['AWS::RDS::DBInstance', 'SourceDbiResourceId', false],
+    ['AWS::RDS::DBInstance', 'UseLatestRestorableTime', false],
+    ['AWS::Lambda::Function', 'PublishToLatestPublished', false],
+    ['AWS::RDS::DBInstance', 'DBSnapshotIdentifier', false],
+    ['AWS::RDS::DBInstance', 'ApplyImmediately', false],
+    ['AWS::RDS::DBInstance', 'CertificateRotationRestart', false],
+    ['AWS::RDS::DBInstance', 'MasterUserAuthenticationType', false],
+    ['AWS::RDS::DBCluster', 'MasterUserAuthenticationType', false],
+    ['AWS::RDS::DBCluster', 'DBInstanceParameterGroupName', true],
+    ['AWS::CodePipeline::Webhook', 'TargetPipelineVersion', true],
+    ['AWS::XRay::ResourcePolicy', 'BypassPolicyLockoutCheck', true],
+    [
+      'AWS::KinesisFirehose::DeliveryStream',
+      'AmazonOpenSearchServerlessDestinationConfiguration',
+      true,
+    ],
+    ['AWS::S3::Bucket', 'MetadataConfiguration', true],
+    ['AWS::IAM::User', 'LoginProfile', true],
+    ['AWS::RDS::DBInstance', 'AutomaticBackupReplicationKmsKeyId', true],
+    ['AWS::DocDB::DBInstance', 'CertificateRotationRestart', false],
+    ['AWS::Events::EventBusPolicy', 'Condition', true],
+    ['AWS::RDS::DBCluster', 'MasterUserPassword', true],
     ['AWS::ECS::Cluster', 'ServiceConnectDefaults', true],
+    ['AWS::ECS::Service', 'GatewayConnectors', false],
+    ['AWS::ECS::Service', 'VolumeConfigurations', true],
+    ['AWS::EKS::Cluster', 'Force', false],
+    ['AWS::EKS::Cluster', 'RollbackConfig', false],
+    ['AWS::EKS::Cluster', 'ActiveCertificateAuthorityId', false],
+    ['AWS::EKS::Nodegroup', 'ForceUpdateEnabled', false],
+    ['AWS::EKS::Addon', 'ResolveConflicts', false],
+    ['AWS::EKS::Cluster', 'AccessConfig', true],
+    ['AWS::EKS::Addon', 'PodIdentityAssociations', true],
+    ['AWS::EFS::FileSystem', 'ReplicationConfiguration', true],
+    ['AWS::AutoScaling::AutoScalingGroup', 'SkipZonalShiftValidation', false],
+    ['AWS::BedrockAgentCore::Gateway', 'AuthorizerConfiguration', true],
     ['AWS::ECS::Service', 'Monitoring', true],
     ['AWS::ECS::Service', 'ServiceConnectConfiguration', true],
     ['AWS::Events::EventBusPolicy', 'Action', true],
@@ -259,6 +306,7 @@ describe('Cloud Control write-only removal population (#8081)', () => {
 
   it.each([
     ['AWS::ApiGatewayV2::Api', 'BasePath', 'Body'],
+    ['AWS::RDS::DBCluster', 'MasterUserPassword', 'ManageMasterUserPassword'],
     ['AWS::ApiGatewayV2::Api', 'FailOnWarnings', 'Body'],
   ])('only allows %s.%s with %s present (#8310)', (type, key, sibling) => {
     expect(decideCcWriteOnlyRemoval(type, key, undefined, (s) => s === sibling)).toEqual({
@@ -294,6 +342,34 @@ describe('Cloud Control write-only removal population (#8081)', () => {
       });
       expect(rows).toHaveLength(refused ? 1 : 0);
     }
+  });
+
+  it.each([
+    ['false', false, false],
+    [undefined, false, true],
+    ['false', true, true],
+  ] as const)('checks a resolved trust store source %j (pending: %s)', (value, pending, refused) => {
+    const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
+    const version = 'CaCertificatesBundleS3ObjectVersion';
+    const key = 'CaCertificatesBundleS3Key';
+    const previous = { CaCertificatesBundleS3Bucket: 'bucket', [key]: 'before.pem', [version]: 'old' };
+    const change: ResourceChange = {
+      logicalId: 'R', resourceType: type, changeType: 'UPDATE', currentProperties: previous,
+      desiredProperties: {
+        CaCertificatesBundleS3Bucket: 'bucket',
+        [key]: { 'Fn::If': ['Keep', 'false', { Ref: 'AWS::NoValue' }] },
+      },
+      propertyChanges: [
+        { path: version, oldValue: 'old', newValue: undefined, requiresReplacement: false },
+        { path: key, oldValue: 'before.pem', newValue: value, requiresReplacement: false, newValueKnownAfterDeploy: pending },
+      ],
+    };
+    const rows = findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: { resourceType: type, physicalId: 'p', properties: previous } as ResourceState },
+      routesToCloudControl: () => true,
+    });
+    expect(rows.some((row) => row.property === version)).toBe(refused);
   });
 
   it('reapplies the latest CA bundle only with both source fields on the desired side (#8310)', () => {
@@ -532,10 +608,123 @@ describe('swapKeyDeclared (#8081)', () => {
     expect(swapKeyDeclared(bag as Record<string, unknown> | undefined, path)).toBe(expected);
   });
 
+  it.each([
+    ['ApplyImmediately', 'MasterUserAuthenticationType', 'password'],
+    ['UseDefaultProcessorFeatures', 'ProcessorFeatures', [{ Name: 'coreCount', Value: '2' }]],
+    ['CertificateRotationRestart', 'MasterUserAuthenticationType', 'password'],
+    ['SourceDbiResourceId', 'UseLatestRestorableTime', true],
+    ['SourceDbiResourceId', 'UseLatestRestorableTime', false],
+    ['SourceDbiResourceId', 'RestoreTime', '2026-12-15T01:00:00Z'],
+    ['UseLatestRestorableTime', 'SourceDbiResourceId', 'db-test'],
+    ['SourceDBInstanceAutomatedBackupsArn', 'RestoreTime', '2026-12-15T01:00:00Z'],
+    [
+      'RestoreTime',
+      'SourceDBInstanceAutomatedBackupsArn',
+      'arn:aws:rds:us-east-1:example:auto-backup:ab-source',
+    ],
+    ['RestoreTime', 'SourceDbiResourceId', 'db-test'],
+    ['RestoreTime', 'SourceDBInstanceIdentifier', 'source'],
+  ] as const)('refuses DBInstance.%s while %s=%j stays declared', (key, sibling, value) => {
+    const type = 'AWS::RDS::DBInstance';
+    const previous = { [key]: 'old', [sibling]: value };
+    const state = { resourceType: type, physicalId: 'id', properties: previous };
+    const removed = (path: string) => ({
+      path,
+      oldValue: previous[path],
+      newValue: undefined,
+      requiresReplacement: false,
+    });
+    for (const retain of [true, false]) {
+      const bag = retain ? { [sibling]: value } : {};
+      for (const resolved of [true, false]) {
+        const change: ResourceChange = {
+          logicalId: 'R',
+          resourceType: type,
+          changeType: 'UPDATE',
+          propertyChanges: retain ? [removed(key)] : [removed(key), removed(sibling)],
+          ...(resolved ? { desiredProperties: bag } : {}),
+        };
+        const refusals = findCcWriteOnlyRemovalRefusals({
+          changes: new Map([['R', change]]),
+          stateResources: { R: state as ResourceState },
+          routesToCloudControl: () => true,
+        });
+        // A sibling such as SourceDBInstanceIdentifier can have its own refusal.
+        expect(refusals.some((item) => item.property === key)).toBe(retain);
+      }
+    }
+  });
+
+  it.each([
+    ['AWS::RDS::DBCluster', 'MasterUserPassword', 'ManageMasterUserPassword'],
+    ['AWS::RDS::DBInstance', 'MasterUserPassword', 'ManageMasterUserPassword'],
+    ['AWS::Redshift::Cluster', 'MasterUserPassword', 'ManageMasterPassword'],
+    ['AWS::RedshiftServerless::Namespace', 'AdminUserPassword', 'ManageAdminPassword'],
+  ])('requires a proven switch to managed credentials on %s', (type, key, flag) => {
+    const ref = { Ref: 'EnableManagement' };
+    const conditional = { 'Fn::If': ['Manage', true, { Ref: 'AWS::NoValue' }] };
+    for (const value of [false, 'false', '***', '', undefined, null, ref, conditional, true, 'True']) {
+      const enabled = value === true || value === 'True';
+      expect(swapKeyDeclared({ [flag]: value }, flag)).toBe(enabled);
+      for (const raw of [value, ref, conditional, { 'Fn::GetAtt': ['Parameter', 'Value'] }]) {
+        const pending = typeof raw === 'object' && raw !== null && 'Fn::GetAtt' in raw;
+        const change: ResourceChange = {
+          logicalId: 'R', resourceType: type, changeType: 'UPDATE',
+          desiredProperties: { [flag]: raw },
+          propertyChanges: [
+            { path: key, oldValue: '***', newValue: undefined, requiresReplacement: false },
+            { path: flag, oldValue: undefined, newValue: value, requiresReplacement: false, newValueKnownAfterDeploy: pending },
+          ],
+        };
+        const refused = findCcWriteOnlyRemovalRefusals({
+          changes: new Map([['R', change]]),
+          stateResources: { R: { resourceType: type, physicalId: 'id', properties: { [key]: '***' } } as ResourceState },
+          routesToCloudControl: () => true,
+        });
+        expect(refused.some((item) => item.property === key)).toBe(!enabled || pending);
+      }
+    }
+  });
+
+  it('uses resolved omissions even when the raw restore template contains conditions', () => {
+    const type = 'AWS::RDS::DBInstance';
+    const previous: Record<string, unknown> = { SourceDbiResourceId: 'db-original', UseLatestRestorableTime: true };
+    const desiredProperties = Object.fromEntries(Object.entries(previous).map(([k, v]) =>
+      [k, { 'Fn::If': ['Restore', v, { Ref: 'AWS::NoValue' }] }]));
+    const change: ResourceChange = {
+      logicalId: 'R', resourceType: type, changeType: 'UPDATE', desiredProperties,
+      propertyChanges: Object.entries(previous).map(([path, oldValue]) =>
+        ({ path, oldValue, newValue: undefined, requiresReplacement: false })),
+    };
+    const check = () => findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: { resourceType: type, physicalId: 'id', properties: previous } as ResourceState },
+      routesToCloudControl: () => true,
+    });
+    expect(check()).toEqual([]);
+    change.currentProperties = previous;
+    desiredProperties['RestoreTime'] = { 'Fn::If': ['AtTime', '2026-12-10', { Ref: 'AWS::NoValue' }] };
+    expect(check()).toEqual([]);
+    previous['RestoreTime'] = '2026-12-10';
+    expect(check().map((r) => r.property)).toContain('UseLatestRestorableTime');
+    delete previous['RestoreTime'];
+    const first = change.propertyChanges![0]!;
+    for (const pending of ['newValueKnownAfterDeploy', 'inPlacePropagated', 'replacementPropagated', 'maskedExpressionChanged'] as const) {
+      first[pending] = true;
+      expect(check().map((r) => r.property)).toContain('UseLatestRestorableTime');
+      delete first[pending];
+    }
+  });
+
   it('names a real top-level property in every measured row condition', () => {
     const conditioned = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
       Object.values(props).flatMap((m) =>
-        (m.verdict === 'reapply-cfn-parity' ? m.reapplyWith : m.verdict === 'no-op-cfn-parity' ? m.onlyWhileDeclared ?? [] : []).map((p) => [type, p] as const)
+        (m.verdict === 'reapply-cfn-parity'
+          ? m.reapplyWith
+          : m.verdict === 'no-op-cfn-parity'
+            ? [...(m.onlyWhileDeclared ?? []), ...(m.onlyWhileUndeclared ?? [])]
+            : []
+        ).map((p) => [type, p] as const)
       )
     );
     expect(conditioned.length).toBeGreaterThanOrEqual(3);

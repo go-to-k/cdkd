@@ -13,7 +13,182 @@ function refuse(cause: string, nextStep: string): CcWriteOnlyRemovalMeasurement 
   return { ...measurement, verdict: 'refuse', cause, nextStep };
 }
 
+// A point-in-time restore uses a source and a time. Only allow dropping
+// the entire selection, never a partial edit of the restore request.
+const DROP_RESTORE = {
+  ...NO_OP,
+  onlyWhileUndeclared: [
+    'SourceDBInstanceIdentifier',
+    'SourceDbiResourceId',
+    'SourceDBInstanceAutomatedBackupsArn',
+    'UseLatestRestorableTime',
+    'RestoreTime',
+  ],
+};
+// RDS asked for a password on both routes when the explicit auth mode remained.
+const WITHOUT_AUTH_MODE = { ...NO_OP, onlyWhileUndeclared: ['MasterUserAuthenticationType'] };
+
+export const RDS_INSTANCE_OMISSIONS = {
+  ApplyImmediately: WITHOUT_AUTH_MODE,
+  CertificateRotationRestart: WITHOUT_AUTH_MODE,
+  MasterUserAuthenticationType: NO_OP,
+  DBSnapshotIdentifier: NO_OP,
+  UseDefaultProcessorFeatures: { ...NO_OP, onlyWhileUndeclared: ['ProcessorFeatures'] },
+  SourceDBInstanceIdentifier: refuse(
+    'CloudFormation promotes a read replica when the source is removed, while Cloud Control can leave the replica attached to its source',
+    'keep SourceDBInstanceIdentifier declared while the instance remains a replica and plan the promotion through RDS'
+  ),
+  SourceDbiResourceId: DROP_RESTORE,
+  SourceDBInstanceAutomatedBackupsArn: DROP_RESTORE,
+  RestoreTime: DROP_RESTORE,
+  UseLatestRestorableTime: DROP_RESTORE,
+  AutomaticBackupReplicationKmsKeyId: refuse(
+    'CloudFormation rejects removal of the destination key while an encrypted instance still replicates its backups',
+    'keep AutomaticBackupReplicationKmsKeyId declared for the destination region'
+  ),
+} satisfies Record<string, CcWriteOnlyRemovalMeasurement>;
+
 export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasurement>>][] = [
+  [
+    'AWS::OpenSearchService::Domain',
+    {
+      AdvancedSecurityOptions: refuse(
+        'CloudFormation requires a replacement to remove advanced security, while Cloud Control can leave it enabled on the same domain',
+        'keep AdvancedSecurityOptions declared or plan a migration to a new domain with the intended settings'
+      ),
+      AcceptedWarnings: NO_OP,
+    },
+  ],
+  [
+    'AWS::Elasticsearch::Domain',
+    {
+      AdvancedSecurityOptions: refuse(
+        'CloudFormation requires a replacement to remove advanced security, while Cloud Control can leave it enabled on the same domain',
+        'keep AdvancedSecurityOptions declared or plan a migration to a new domain with the intended settings'
+      ),
+    },
+  ],
+  [
+    'AWS::RDS::DBCluster',
+    {
+      MasterUserAuthenticationType: NO_OP,
+      DBInstanceParameterGroupName: refuse(
+        'both paths kept the cluster, but a cluster read cannot confirm which parameter group applies to each instance during a major version upgrade',
+        'keep DBInstanceParameterGroupName declared with the intended instance parameter group for the upgrade'
+      ),
+      MasterUserPassword: { ...NO_OP, onlyWhileDeclared: ['ManageMasterUserPassword'] },
+    },
+  ],
+  [
+    'AWS::CodePipeline::Webhook',
+    {
+      TargetPipelineVersion: refuse(
+        'both paths kept the webhook, but the service does not report which pipeline version the webhook targets',
+        'keep TargetPipelineVersion declared with the intended pipeline version'
+      ),
+    },
+  ],
+  [
+    'AWS::XRay::ResourcePolicy',
+    {
+      BypassPolicyLockoutCheck: refuse(
+        'both paths kept the policy document, but the read does not show whether future updates will check for a lockout',
+        'keep BypassPolicyLockoutCheck declared and set it to false to check for lockout'
+      ),
+    },
+  ],
+  [
+    'AWS::IAM::User',
+    {
+      LoginProfile: refuse(
+        'CloudFormation deletes the login profile, while Cloud Control can leave the console password active',
+        'keep LoginProfile declared on Cloud Control. If the SDK supports the user, remove --pin-cc-api, omit LoginProfile and verify the user no longer has console access'
+      ),
+    },
+  ],
+  [
+    'AWS::DocDB::DBInstance',
+    {
+      CertificateRotationRestart: NO_OP,
+    },
+  ],
+  [
+    'AWS::ECS::Service',
+    {
+      Monitoring: refuse(
+        'CloudFormation clears the service metrics, while Cloud Control can keep the previous sampling interval',
+        'set Monitoring.MetricConfigurations explicitly'
+      ),
+      ServiceConnectConfiguration: refuse(
+        'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
+        'set ServiceConnectConfiguration.Enabled to false to disable it'
+      ),
+      // Removal kept the primary deployment. A later failure rolled the
+      // service again when rollback restored the enabled trigger on both paths.
+      ForceNewDeployment: NO_OP,
+      GatewayConnectors: NO_OP,
+      VolumeConfigurations: refuse(
+        'CloudFormation requires the volume configuration while the task definition still uses it, but Cloud Control can keep the previous volume settings',
+        'keep VolumeConfigurations until the task definition no longer requires a volume at launch'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Addon',
+    {
+      ResolveConflicts: NO_OP,
+      PodIdentityAssociations: refuse(
+        'CloudFormation removes the pod identity association, while Cloud Control can leave the service account associated with its IAM role',
+        'keep PodIdentityAssociations declared and specify the intended associations'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Cluster',
+    {
+      Force: NO_OP,
+      RollbackConfig: NO_OP,
+      ActiveCertificateAuthorityId: NO_OP,
+      AccessConfig: refuse(
+        'CloudFormation requires the existing access configuration, while Cloud Control can silently keep it',
+        'keep AccessConfig declared with the intended authentication mode'
+      ),
+    },
+  ],
+  [
+    'AWS::EKS::Nodegroup',
+    {
+      ForceUpdateEnabled: NO_OP,
+    },
+  ],
+  [
+    'AWS::EFS::FileSystem',
+    {
+      BypassPolicyLockoutSafetyCheck: refuse(
+        'the file system read does not confirm how omitting the lockout check option affects later policy updates',
+        'keep BypassPolicyLockoutSafetyCheck explicitly false to retain the safety check'
+      ),
+      ReplicationConfiguration: refuse(
+        'CloudFormation stops replication, while Cloud Control can leave replication enabled',
+        'keep ReplicationConfiguration declared and specify the intended destination'
+      ),
+    },
+  ],
+  [
+    'AWS::AutoScaling::AutoScalingGroup',
+    {
+      SkipZonalShiftValidation: NO_OP,
+    },
+  ],
+  [
+    'AWS::BedrockAgentCore::Gateway',
+    {
+      AuthorizerConfiguration: refuse(
+        'CloudFormation requires the JWT configuration for CUSTOM_JWT, while Cloud Control can keep the previous authorizer settings',
+        'keep AuthorizerConfiguration declared with the intended JWT settings'
+      ),
+    },
+  ],
   [
     'AWS::BedrockAgentCore::Memory',
     {
@@ -210,6 +385,18 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
   [
     'AWS::KinesisFirehose::DeliveryStream',
     {
+      AmazonopensearchserviceDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep AmazonopensearchserviceDestinationConfiguration declared with the intended settings'
+      ),
+      ElasticsearchDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep ElasticsearchDestinationConfiguration declared with the intended settings'
+      ),
+      AmazonOpenSearchServerlessDestinationConfiguration: refuse(
+        'CloudFormation rejected removal of the only destination, while Cloud Control kept the stream and its previous destination',
+        'keep AmazonOpenSearchServerlessDestinationConfiguration declared with the intended settings'
+      ),
       S3DestinationConfiguration: refuse(
         'CloudFormation rejected removal of the only destination, while Cloud Control left the stream delivering to S3',
         'keep S3DestinationConfiguration declared with the intended bucket and role'
@@ -307,6 +494,118 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       EnableCapacityReservationProvisionStabilize: refuse(
         'the load balancer stayed active on both paths, but the read does not show whether future capacity reservations will wait for stabilization',
         'keep EnableCapacityReservationProvisionStabilize explicit to control when the update completes'
+      ),
+    },
+  ],
+  [
+    'AWS::ECS::Cluster',
+    {
+      ServiceConnectDefaults: refuse(
+        'the cluster keeps its default namespace, which new services can still use',
+        'keep ServiceConnectDefaults declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+    },
+  ],
+  [
+    'AWS::Events::EventBusPolicy',
+    {
+      Condition: refuse(
+        'EventBridge requires a wildcard principal with Condition, so removing the condition can grant access outside the organization',
+        'keep Condition declared or use a new StatementId with a Statement that limits access to the intended principals'
+      ),
+      Action: refuse(
+        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Action without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+      Principal: refuse(
+        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Authorizer',
+    {
+      AuthorizerCredentialsArn: refuse(
+        'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
+        'keep AuthorizerCredentialsArn declared with the intended role'
+      ),
+      AuthorizerPayloadFormatVersion: refuse(
+        'the authorizer keeps its payload format, which determines how the function interprets requests',
+        'set AuthorizerPayloadFormatVersion explicitly'
+      ),
+      AuthorizerResultTtlInSeconds: refuse(
+        'the authorizer keeps the cache lifetime and can still reuse a cached decision',
+        'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching'
+      ),
+      AuthorizerUri: refuse(
+        'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
+        'keep AuthorizerUri declared with the intended target'
+      ),
+      EnableSimpleResponses: refuse(
+        'the authorizer keeps the response format used to decide access',
+        'set EnableSimpleResponses explicitly'
+      ),
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Route',
+    {
+      AuthorizerId: refuse(
+        'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
+        'keep AuthorizerId declared while the route uses that authorizer'
+      ),
+      RequestParameters: refuse(
+        'the route keeps the required request parameters and may still reject requests without them',
+        'declare the intended RequestParameters explicitly'
+      ),
+    },
+  ],
+  [
+    'AWS::Glue::Table',
+    {
+      OpenTableFormatInput: refuse(
+        'both update paths removed the Iceberg metadata reference from the table',
+        'keep OpenTableFormatInput declared to preserve the Iceberg table'
+      ),
+      TableInput: refuse(
+        'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
+        'keep TableInput declared with the intended table metadata'
+      ),
+    },
+  ],
+  [
+    'AWS::Glue::Trigger',
+    {
+      StartOnCreation: refuse(
+        'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
+        'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs'
+      ),
+    },
+  ],
+  [
+    'AWS::Logs::DeliverySource',
+    {
+      ResourceArn: refuse(
+        'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
+        'keep ResourceArn declared with the intended source'
+      ),
+    },
+  ],
+  [
+    'AWS::StepFunctions::StateMachine',
+    {
+      Definition: refuse(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep Definition declared or supply a new DefinitionString'
+      ),
+      DefinitionS3Location: refuse(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep DefinitionS3Location declared or supply a new DefinitionString'
+      ),
+      DefinitionSubstitutions: refuse(
+        'removing substitutions can leave literal placeholders in the state machine definition',
+        'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match'
       ),
     },
   ],

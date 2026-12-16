@@ -759,6 +759,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-rds-omissions",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-read-back-empty-lists",
       "annotated": false,
       "scenarios": []
@@ -1672,8 +1677,18 @@
       "scenarios": []
     },
     {
+      "name": "efs-replication",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "efs-standalone",
       "annotated": true,
+      "scenarios": []
+    },
+    {
+      "name": "eks-service-omissions",
+      "annotated": false,
       "scenarios": []
     },
     {
@@ -4917,6 +4932,7 @@
     "cc-notification-rule-removals",
     "cc-patch-absent-key",
     "cc-patch-read-back-paths",
+    "cc-rds-omissions",
     "cc-read-back-empty-lists",
     "cc-readback-omitted-removal",
     "cc-required-name-generation",
@@ -5037,6 +5053,8 @@
     "ecs-service-gateway-connectors",
     "ecs-taskdef-tags-launch-type",
     "efs-immutable-replacement",
+    "efs-replication",
+    "eks-service-omissions",
     "elastic-beanstalk-environment-stack-failure",
     "elasticache-snapshot-arns",
     "elb-classic-healthcheck-removal",

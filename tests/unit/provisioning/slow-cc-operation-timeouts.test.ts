@@ -1,8 +1,25 @@
 import { describe, it, expect } from 'vite-plus/test';
+import { resourceDeadlineBudget } from '../../../src/deployment/deploy-engine/resource-budget.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { slowCcOperationTimeoutMs } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
 
 describe('slowCcOperationTimeoutMs', () => {
   const HOUR_MS = 60 * 60 * 1000;
+
+  it('allows an EFS replication source to finish CREATE but respects a per-type deadline (#8385)', () => {
+    const type = 'AWS::EFS::FileSystem';
+    const providerRegistry = new ProviderRegistry();
+    const options = { resourceTimeoutMs: 900_000 };
+    expect(slowCcOperationTimeoutMs(type, 'CREATE')).toBe(1_800_000);
+    expect(slowCcOperationTimeoutMs(type, 'UPDATE')).toBe(0);
+    expect(slowCcOperationTimeoutMs(type, 'DELETE')).toBe(0);
+    expect(resourceDeadlineBudget({ providerRegistry, options }, type, 'CREATE').timeoutMs).toBe(2_700_000);
+    expect(resourceDeadlineBudget({ providerRegistry, options }, type, 'UPDATE').timeoutMs).toBe(2_700_000);
+    expect(resourceDeadlineBudget({ providerRegistry, options }, type, 'DELETE').timeoutMs).toBe(900_000);
+    const override = { ...options, resourceTimeoutByType: { [type]: 600_000 } };
+    expect(resourceDeadlineBudget({ providerRegistry, options: override }, type, 'CREATE').timeoutMs).toBe(600_000);
+    expect(resourceDeadlineBudget({ providerRegistry, options: override }, type, 'UPDATE').timeoutMs).toBe(600_000);
+  });
 
   it('returns 0 for a type with no special requirement (generic default applies)', () => {
     expect(slowCcOperationTimeoutMs('AWS::SNS::Topic', 'DELETE')).toBe(0);

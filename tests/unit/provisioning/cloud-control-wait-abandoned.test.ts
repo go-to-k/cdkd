@@ -287,6 +287,21 @@ describe('CloudControlProvider.waitForOperation transport fence (#3236)', () => 
       expect(sleeps).toEqual([1000]);
     });
 
+    it('keeps polling the original EFS replication CREATE past 900 seconds (#8385)', async () => {
+      const start = now;
+      wireCreate('tok-efs', [
+        ...Array.from({ length: 100 }, () => ({ OperationStatus: 'IN_PROGRESS' })),
+        { OperationStatus: 'SUCCESS', Identifier: 'fs-source' },
+      ]);
+      const result = await provider.create('Source', 'AWS::EFS::FileSystem', {
+        ReplicationConfiguration: { Destinations: [{ FileSystemId: 'fs-destination', Region: 'us-east-1' }] },
+      });
+      expect(now - start).toBeGreaterThan(900_000);
+      expect(result.physicalId).toBe('fs-source');
+      expect(new Set(statusTokens())).toEqual(new Set(['tok-efs']));
+      expect(commandNames().filter((n) => n === 'CreateResourceCommand')).toHaveLength(1);
+    });
+
     it('recovers a CREATE whose status poll failed with EADDRNOTAVAIL (#4331)', async () => {
       // The live repro's wording: an EKS cluster CREATE was abandoned and left
       // untracked when ONE poll failed this way on a host under parallel load.

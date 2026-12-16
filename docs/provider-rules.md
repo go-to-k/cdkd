@@ -1789,6 +1789,11 @@ revision on CloudFormation and left the current revision active on Cloud Control
 On an ECS service, omitting `ForceNewDeployment` leaves the running
 deployment in place. If another resource then fails and rollback restores
 the enabled trigger, ECS starts another rollout, as on CloudFormation.
+Omitting `GatewayConnectors` keeps the existing connector on the service
+revision. Set `GatewayConnectors: []` to detach it. Keep
+`VolumeConfigurations` while the task definition requires a volume at launch.
+CloudFormation rejected the omission, but Cloud Control kept the previous
+volume configuration and reported no drift.
 Removing `ServiceConnectConfiguration` alone can leave
 Service Connect enabled on Cloud Control. To disable it, set
 `ServiceConnectConfiguration.Enabled` to `false`. Removing `Monitoring` can
@@ -1797,6 +1802,43 @@ leave the previous sampling interval in effect. Declare the desired metrics in
 Removing only Lambda `SnapStart` leaves it enabled on Cloud Control, so set
 `SnapStart.ApplyOn` to `None` explicitly. As with imported routes, a bare
 Step Functions `Definition` or `DefinitionS3Location` removal can leave references in use.
+
+Keep `ReplicationConfiguration` on an EFS replication source. CloudFormation
+stops replication when you omit it. Cloud Control can leave replication
+enabled, which prevents deletion of the destination.
+
+For an RDS instance restored from a snapshot, you can omit
+`DBSnapshotIdentifier` after creation. For a point-in-time restore, remove
+the source and time together. The tests covered `SourceDbiResourceId` with
+`UseLatestRestorableTime` and `SourceDBInstanceAutomatedBackupsArn` with
+`RestoreTime`. Keep `SourceDBInstanceIdentifier` on a read replica.
+CloudFormation promotes the replica when you omit it. Cloud Control can
+leave replication active even when drift reports no changes.
+
+To switch an Aurora cluster to RDS-managed credentials, set
+`ManageMasterUserPassword` to `true` in the same update that drops
+`MasterUserPassword`. For RDS and Redshift, the management flag must
+resolve to true. An unresolved reference cannot establish a switch to
+managed credentials. On an RDS instance, keep `ApplyImmediately` and
+`CertificateRotationRestart` if you still declare `MasterUserAuthenticationType`.
+RDS asked for a password when the explicit authentication mode remained.
+
+Omitting an IAM user's `LoginProfile` through Cloud Control can leave the
+user's console password active. Omitting an S3 bucket's
+`MetadataConfiguration` can leave its journal recording changes. cdkd
+blocks both updates before sending them.
+
+On EKS, you can omit the cluster's `Force`, `RollbackConfig` and
+`ActiveCertificateAuthorityId`, the node group's `ForceUpdateEnabled` and
+the add-on's `ResolveConflicts`. The current certificate authority stays
+active. Keep `AccessConfig` on the cluster. If you omit an add-on's
+`PodIdentityAssociations`, Cloud Control can leave the IAM role associated
+with the service account even though CloudFormation removes the association.
+
+You can omit `SkipZonalShiftValidation` on an Auto Scaling group.
+On a Bedrock AgentCore gateway with `AuthorizerType` set to `CUSTOM_JWT`,
+keep `AuthorizerConfiguration`. CloudFormation requires it, while Cloud
+Control can retain the previous JWT settings.
 
 Cloud Control can keep an HTTP API's quick-create route, target or integration
 role, or an AppSync channel namespace's handler code. AppSync functions and

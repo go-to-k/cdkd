@@ -106,7 +106,7 @@ check_values() {
       if [ "${phase}" = updated ]; then value=2; fi
       aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "${id}" --region "${REGION}" --output json |
         jq -e --arg arn "${asg_arn}" --argjson size "${value}" \
-          '.AutoScalingGroups[0] | .AutoScalingGroupARN == $arn and .MaxSize == $size and .DesiredCapacity == 0 and .Instances == [] and .SuspendedProcesses == []' ||
+          '.AutoScalingGroups[0] | .AutoScalingGroupARN == $arn and .MaxSize == $size and .DesiredCapacity == 0 and .Instances == [] and .SuspendedProcesses == [] and .AvailabilityZoneImpairmentPolicy == null' ||
           fail "Asg ${phase} capacity or identity" ;;
     Distribution)
       value="probe A"
@@ -217,11 +217,19 @@ for subject in Delivery Asg Volume GlobalTable Distribution; do
       standby_omit=$(cc_id StandbyOmit) ;;
   esac
   check_values seed
+  if [ "${subject}" = Asg ]; then
+    state | jq -e '.resources.Asg.properties.SkipZonalShiftValidation == false' ||
+      fail 'Asg seed did not declare SkipZonalShiftValidation=false'
+  fi
   drift 0
   echo "==> ${subject}: preview and update in place"
   CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail-on destructive
   CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ${pin[@]+"${pin[@]}"}
   check_values updated
+  if [ "${subject}" = Asg ]; then
+    state | jq -e '.resources.Asg.properties | has("SkipZonalShiftValidation") | not' ||
+      fail 'Asg update did not omit SkipZonalShiftValidation'
+  fi
   drift 0
   echo "==> ${subject}: disturb and restore"
   inject_drift

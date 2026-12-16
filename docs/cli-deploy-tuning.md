@@ -121,6 +121,8 @@ the two.
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
+| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Cloud Control polls a create for up to 30 minutes. |
+| `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
 
 The minimums exist for these reasons:
@@ -133,6 +135,9 @@ The minimums exist for these reasons:
   and cdkd, like CloudFormation, retries the change every minute until AWS
   accepts it. A rollback or `cdkd drift --revert`, which run without a
   resource timeout, wait until AWS accepts.
+- EFS waits for initial replication to finish when you create a replication
+  source. Even an empty file system can take more than 15 minutes. EKS
+  control plane creation and deletion can also take that long.
 - Deleting one of the slow types routinely takes 15 to 30 minutes.
 - Changing an ElastiCache cache cluster's node type is an in-place update
   that cdkd waits out, and a large node can scale for longer than 30 minutes.
@@ -152,15 +157,13 @@ type does not hold the stack for an hour.
   cdkd deploy MyStack --resource-timeout AWS::CloudFormation::CustomResource=5m
   ```
 
-- **A minimum applies to the type, whatever the operation.** The DynamoDB
+- **Some minimums apply to every operation on a type.** The DynamoDB
   30-minute minimum exists for deletes, but `--resource-timeout 5m` does not
   shorten a table's create or update limit either. Use
   `--resource-timeout AWS::DynamoDB::Table=5m` for that.
-- **The 60-minute minimum also covers resources routed through Cloud
-  Control.** Cloud Control is the AWS API cdkd uses for resource types it has
-  no direct support for. cdkd normally stops polling it after 15 minutes. For
-  the slow types, the minimum raises that to 60 minutes, so a slow delete is
-  not cut off early.
+- **The Cloud Control polling limit depends on the operation.** For an EFS
+  file system, cdkd polls a create for up to 30 minutes, including during
+  replacement. An in-place update keeps the usual 15-minute polling limit.
 
 ### Waits with a limit of their own
 
