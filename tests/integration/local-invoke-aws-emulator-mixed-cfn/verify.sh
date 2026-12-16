@@ -23,7 +23,10 @@
 #      holding a different value on each side; a never-deployed consumer task
 #      imports it into two containers, and only `app`'s own --env-vars section
 #      excepts SECRETS_MANAGER. `app` must print the real value, `side` the
-#      emulator's.
+#      emulator's. go-to-k/cdkd#8417: the consumer (its secret only; the
+#      task is synthesized for the run) is deployed to both sides too, and
+#      `JOINED` joins a plain export with `Ref: ConsumerSecret`: `app` must get
+#      the REAL consumer secret's ARN in it, `side` the emulator's.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -111,6 +114,7 @@ CDKD="node ${LOCAL_DIST}"
 # record: sweep the state VERSIONS too (issue #2096).
 . ../s3-versions.sh
 P8409_PREFIX="$(s3_stack_prefix "${P8409}" "${REGION}")"
+C8409_PREFIX="$(s3_stack_prefix "${C8409}" "${REGION}")"
 INDEX_KEY_8409="cdkd/_index/${REGION}/exports.json"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-emu-mixed-cfn.XXXXXX")"
@@ -133,6 +137,8 @@ REAL_CFN=0
 REAL_CDKD=0
 REAL_SECRETS=()
 REAL_PRODUCER_8409=0
+REAL_CONSUMER_8417=0
+REAL_CONSUMER_SECRET_8417=""
 OWNS_8409_STATE=0
 CLEANED_UP=0
 
@@ -158,6 +164,12 @@ cleanup_body() { (
     node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
   fi
   cleanup_fixture_task
+  # The consumer imports the producer's exports: it goes first.
+  if [ "${REAL_CONSUMER_8417}" = 1 ]; then
+    echo "[verify] cleanup: cdkd destroy ${C8409} (real AWS)"
+    CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${C8409}" --force --region "${REGION}"
+    [ -n "${REAL_CONSUMER_SECRET_8417}" ] && purge_secret "${REAL_CONSUMER_SECRET_8417}"
+  fi
   if [ "${REAL_PRODUCER_8409}" = 1 ]; then
     echo "[verify] cleanup: cdkd destroy ${P8409} (real AWS)"
     CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
@@ -166,6 +178,7 @@ cleanup_body() { (
   # NONCURRENT only on every exit, and only once this run owns the prefix; the
   # success path sweeps everything and asserts.
   [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${P8409_PREFIX}" noncurrent
+  [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${C8409_PREFIX}" noncurrent
   [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_key_versions "cdkd-state-${ACCOUNT:-}" "${INDEX_KEY_8409}" noncurrent
   if [ "${REAL_CFN}" = 1 ]; then
     echo "[verify] cleanup: delete CloudFormation stack ${STACK} (real AWS)"
@@ -399,10 +412,30 @@ case "${PROBE}" in
   *"(404)"* | *"Not Found"*) ;;
   *) fail "could not prove cdkd state of ${P8409} absent: ${PROBE}" ;;
 esac
+if PROBE="$(aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${C8409_PREFIX}state.json" 2>&1 >/dev/null)"; then
+  fail "cdkd state of ${C8409} already exists; destroy it first"
+fi
+case "${PROBE}" in
+  *"(404)"* | *"Not Found"*) ;;
+  *) fail "could not prove cdkd state of ${C8409} absent: ${PROBE}" ;;
+esac
 OWNS_8409_STATE=1
 REAL_PRODUCER_8409=1
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${P8409}" --region "${REGION}"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${P8409}" --aws-emulator="${EMU}"
+# go-to-k/cdkd#8417: the consumer's own secret on both sides (no task: synthesized for the run).
+REAL_CONSUMER_8417=1
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${C8409}" --region "${REGION}"
+REAL_CONSUMER_SECRET_8417="$(aws s3 cp "s3://${STATE_BUCKET_REAL}/${C8409_PREFIX}state.json" - --region "${REGION}" \
+  | jq -r '.resources.ConsumerSecret.physicalId // empty')"
+require REAL_CONSUMER_SECRET_8417
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${C8409}" --aws-emulator="${EMU}"
+EMU_CONSUMER_SECRET_8417="$(emu aws s3 cp "s3://${EMU_STATE_BUCKET}/${C8409_PREFIX}state.json" - --region "${REGION}" \
+  | jq -r '.resources.ConsumerSecret.physicalId // empty')"
+require EMU_CONSUMER_SECRET_8417
+[ "${REAL_CONSUMER_SECRET_8417}" != "${EMU_CONSUMER_SECRET_8417}" ] \
+  || fail "the two consumer secrets share an ARN, so JOINED cannot tell the sides apart"
+PLAIN_8417="plain-8417-${CDKD_TEST_RUN_ID}"
 # Premise: the two copies answer differently, so the value names the side.
 REAL_8409="$(aws secretsmanager get-secret-value --secret-id "${SECRET_8409}" --region "${REGION}" \
   --query SecretString --output text | jq -r .password)"
@@ -434,7 +467,16 @@ grep -qxF "APP_IMPORTED=${REAL_8409}" <<<"${APP_OUT}" \
   || fail "app did not get the real secret: its own real-aws exception was ignored (go-to-k/cdkd#8409)"
 # The one that does not read it in the emulator.
 grep -qxF "SIDE_IMPORTED=${EMU_8409}" <<<"${SIDE_OUT}" || fail "side did not get the emulator's secret"
+# go-to-k/cdkd#8417: the same-stack half of a cross-stack value follows the
+# container's own record: app's names the real consumer secret.
+grep -qxF "APP_JOINED=${PLAIN_8417}|${REAL_CONSUMER_SECRET_8417}" <<<"${APP_OUT}" \
+  || fail "app's JOINED does not name the real consumer secret: the cross-stack post-pass read the shared record (go-to-k/cdkd#8417)"
+grep -qxF "SIDE_JOINED=${PLAIN_8417}|${EMU_CONSUMER_SECRET_8417}" <<<"${SIDE_OUT}" \
+  || fail "side's JOINED does not name the emulator's consumer secret"
 stop_fixture_task || fail "could not stop the step F task"
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${C8409}" --force --region "${REGION}"
+REAL_CONSUMER_8417=0
+purge_secret "${REAL_CONSUMER_SECRET_8417}"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
 REAL_PRODUCER_8409=0
 purge_secret "${SECRET_8409}"
@@ -442,7 +484,9 @@ purge_secret "${SECRET_8409}"
 # The shared exports index keeps its CURRENT object; its noncurrent versions go.
 s3_purge_prefix_versions "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" all || true
 s3_purge_key_versions "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent || true
+s3_purge_prefix_versions "${STATE_BUCKET_REAL}" "${C8409_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" "step F producer state teardown"
+s3_assert_versions_swept "${STATE_BUCKET_REAL}" "${C8409_PREFIX}" "step F consumer state teardown"
 s3_assert_key_versions_swept "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent "step F exports index teardown"
 
 echo "[verify] step 6: destroy the shared stack and confirm nothing is left in real AWS"
@@ -464,7 +508,9 @@ assert_gone "CloudFormation stack ${STACK} still exists" \
   aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
 assert_gone "state file of ${P8409} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "cdkd/${P8409}/${REGION}/state.json"
-for arn in "${REAL_SECRETS[@]}" "${SECRET_8409}"; do
+assert_gone "state file of ${C8409} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${C8409_PREFIX}state.json"
+for arn in "${REAL_SECRETS[@]}" "${SECRET_8409}" "${REAL_CONSUMER_SECRET_8417}"; do
   PURGED=0
   for _ in $(seq 1 30); do
     if gone_probe aws secretsmanager describe-secret --secret-id "${arn}" --region "${REGION}"; then
