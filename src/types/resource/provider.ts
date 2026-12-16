@@ -609,26 +609,20 @@ export interface ResourceProvider {
   getDriftSendOnlyPaths?(resourceType: string): readonly string[];
 
   /**
-   * go-to-k/cdkd#8457: nested schema write-only paths (`*` for every list
-   * element) the read returns for SOME elements only (a Glue view's SPARK SQL,
-   * not its ATHENA SQL, which AWS stores rewritten), which the provider's
-   * {@link canonicalizeDriftProperties} leaves out of both comparison sides
-   * where the read cannot return them. `drift --revert` fills each from the
-   * template where neither the desired nor the previous bag holds a value, as
-   * it fills {@link getDriftUnknownPaths}' write-only paths; unlike those, a
-   * position the read returns stays compared. Absent: none.
+   * go-to-k/cdkd#8457: nested schema write-only paths (`*`: every list element)
+   * the read returns for SOME elements only (a Glue view's SPARK SQL), which
+   * the provider's {@link canonicalizeDriftProperties} drops elsewhere.
+   * `drift --revert` fills each from the template where neither side holds a
+   * value, as for {@link getDriftUnknownPaths}; a read position stays compared.
    */
   getDriftRevertFillPaths?(resourceType: string): readonly string[];
 
   /**
-   * go-to-k/cdkd#8456: dotted paths (no `*`) of members this provider's
-   * `readCurrentState` started returning in a later cdkd release than its
-   * first: a readback shape change. Each full capture of an observed baseline
-   * records the ones its read returned (`ResourceState.lateReadPathsAtCapture`,
-   * `src/provisioning/late-read-paths.ts`); `cdkd drift` compares a record
-   * captured before (none recorded) with the live value at each such path its
-   * baseline lacks, so a block an older read never captured is not reported
-   * added. A path stays listed once added. Pure and synchronous.
+   * go-to-k/cdkd#8456: dotted paths (no `*`) this provider's read started
+   * returning in a later release. Each full capture stamps the ones it read
+   * (`ResourceState.lateReadPathsAtCapture`); `cdkd drift` compares an
+   * unstamped record with the live value at each such path its baseline lacks
+   * (`src/provisioning/late-read-paths.ts`). Never unlisted. Pure.
    */
   getDriftLateReadPaths?(resourceType: string): readonly string[];
 

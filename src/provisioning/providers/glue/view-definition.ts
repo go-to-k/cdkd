@@ -91,8 +91,10 @@ function comparableRepresentation(rep: Bag): Bag {
 
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
-const dialectKey = (rep: Bag): string =>
-  `${text(rep['Dialect'])}\u0000${text(rep['DialectVersion'])}`;
+/** Dialect order, then dialect version. */
+const byDialect = (a: Bag, b: Bag): number =>
+  text(a['Dialect']).localeCompare(text(b['Dialect'])) ||
+  text(a['DialectVersion']).localeCompare(text(b['DialectVersion']));
 
 /**
  * The provider's `canonicalizeDriftProperties` for `AWS::Glue::Table`,
@@ -111,9 +113,7 @@ export function canonicalizeViewDefinitionForDrift(properties: Bag): Bag {
   const reps = view['Representations'];
   if (Array.isArray(reps) && reps.every((rep) => asRecord(rep) !== undefined)) {
     const comparable = (reps as Bag[]).map(comparableRepresentation);
-    const sorted = [...comparable].sort((a, b) =>
-      dialectKey(a) < dialectKey(b) ? -1 : dialectKey(a) > dialectKey(b) ? 1 : 0
-    );
+    const sorted = [...comparable].sort(byDialect);
     if (sorted.some((rep, index) => rep !== reps[index])) {
       next['Representations'] = sorted;
       changed = true;
