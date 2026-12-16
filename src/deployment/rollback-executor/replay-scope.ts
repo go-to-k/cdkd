@@ -70,7 +70,11 @@ export interface ReplayOpScope {
    * go-to-k/cdkd#7736, the resource a rolled-back CREATE made). A re-adopt of
    * the old copy, or the CREATE's delete, leaves it to a re-run while any does.
    */
-  readonly readersOnNewCopy?: (() => NewCopyReaders) | undefined;
+  /**
+   * `peek` (go-to-k/cdkd#8469): a query only, recording nothing for the op
+   * (a guard asking before anything is sent).
+   */
+  readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
 }
 
 /** What {@link ReplayOpScope.readersOnNewCopy} reports (go-to-k/cdkd#7724 / #7736). */
@@ -216,7 +220,7 @@ export function refuseRemovingOrphanReadersCopy(
   current: ResourceState,
   deletedFirst: boolean
 ): void {
-  const readers = s.readersOnNewCopy?.();
+  const readers = s.orphanLogicalIds.size === 0 ? undefined : s.readersOnNewCopy?.(true);
   const orphaned = readers?.settledOrphaned ?? [];
   if (orphaned.length === 0) return;
   const keepable = readers?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
@@ -227,8 +231,8 @@ export function refuseRemovingOrphanReadersCopy(
       safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
         safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, ` +
         safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
-        `which this reversal cannot keep. State and the rollback journal keep the new resource: re-run without ` +
-        safeMsg`--orphan for ${one ? 'it' : 'them'}, or with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
+        `which this reversal cannot keep. State and the rollback journal keep the new resource: ` +
+        safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );

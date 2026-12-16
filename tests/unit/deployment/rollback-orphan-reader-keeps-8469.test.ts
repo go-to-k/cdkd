@@ -21,6 +21,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 import { orphanReaders } from '../../../src/deployment/rollback-executor/plan.js';
 import { settledReadersWhy } from '../../../src/deployment/rollback-executor/replay-scope.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { awsSdkError } from '../_aws-sdk-error.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -287,6 +288,8 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(result.failures).toBe(1);
     const warned = h.warns.join('\n');
     expect(warned).toMatch(/Managed was left in place by --orphan, which a re-run keeps doing/);
+    expect(warned).toMatch(/re-run with --orphan for Role too/);
+    expect(warned).not.toMatch(/without --orphan/);
     expect(warned).not.toMatch(/reverts it first/);
   });
 
@@ -321,6 +324,8 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
       expect(state['Role']?.physicalId).toBe(NEW_ROLE);
       expect(result.failures).toBe(1);
       expect(h.warns.join('\n')).toMatch(/Not reversing the replacement of Role: Managed, left at the failed deploy's configuration by --orphan/);
+      expect(h.warns.join('\n')).toMatch(/re-run with --orphan for Role too to keep its new resource/);
+      expect(h.warns.join('\n')).not.toMatch(/without --orphan/);
     });
   }
 
@@ -382,5 +387,62 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
       "left in place by --orphan or left as a later attempt's or naming a copy lost before this deploy"
     );
     expect(why(['B'], [], [])).toBe("left as a later attempt's");
+  });
+
+  // Review round 2 (#8472).
+  it('the name-collision route never deletes the new copy first under an orphaned reader', async () => {
+    const h = harness();
+    h.provider.create.mockRejectedValue(awsSdkError("Resource of type 'AWS::S3::Bucket' already exists."));
+    const bucket = (id: string, props: Record<string, unknown>, deps: string[] = []) =>
+      rec(id, 'AWS::S3::Bucket', { BucketName: 'b', ...props }, deps);
+    const ops = [
+      { logicalId: 'B', changeType: 'UPDATE', resourceType: 'AWS::S3::Bucket', physicalId: 'new-b', provisionedBy: 'sdk', previousState: bucket('old-b', { a: 1 }) },
+      { logicalId: 'Reader', changeType: 'UPDATE', resourceType: MANAGED, physicalId: MANAGED_ARN, provisionedBy: 'sdk', previousState: rec(MANAGED_ARN, MANAGED, { V: 1 }) },
+    ] as CompletedOperation[];
+    const state = {
+      B: bucket('new-b', {}),
+      Reader: rec(MANAGED_ARN, MANAGED, { V: 2 }, ['B']),
+    };
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      orphanLogicalIds: new Set(['Reader']),
+      ...h.recording,
+    });
+    expect(h.provider.create).toHaveBeenCalled();
+    expect(h.provider.delete).not.toHaveBeenCalled();
+    expect(state['B'].physicalId).toBe('new-b');
+    expect(result.failures).toBe(1);
+    expect(h.warns.join('\n')).toMatch(/Not reversing the replacement of B: Reader, left at the failed deploy's configuration by --orphan/);
+  });
+
+  it('a re-adopt held by a failed reader and an orphaned one names the re-run for the failed one only', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(true);
+    ops.push({
+      logicalId: 'Managed2',
+      changeType: 'UPDATE',
+      resourceType: MANAGED,
+      provisionedBy: 'sdk',
+      physicalId: `${MANAGED_ARN}2`,
+      previousState: rec(`${MANAGED_ARN}2`, MANAGED, { PolicyDocument: DOC, Roles: [OLD_ROLE] }, ['Role']),
+    } as CompletedOperation);
+    state['Managed2'] = rec(`${MANAGED_ARN}2`, MANAGED, { PolicyDocument: DOC, Roles: [NEW_ROLE] }, ['Role']);
+    h.provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
+      throw new ProvisioningError(`Failed to update ${logicalId}`, MANAGED, logicalId, physicalId, Object.assign(new Error('Rate exceeded'), { name: 'LimitExceededException' }));
+    });
+    await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Managed']) });
+    expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    expect(h.warns.join('\n')).toMatch(/reverts Managed2 first, but Managed was left in place by --orphan/);
+  });
+
+  it('the one-step keep is saved right after it is recorded as superseded', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    const afterOp = vi.fn(async (_logicalId: string) => undefined);
+    await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Managed']), afterOp, ...h.recording });
+    const recorded = h.recording.onSuperseded.mock.invocationCallOrder[0]!;
+    const savedAfter = afterOp.mock.calls
+      .map((c, i) => [c[0], afterOp.mock.invocationCallOrder[i]!] as const)
+      .filter(([id, order]) => id === 'Role' && order > recorded);
+    expect(savedAfter.length).toBeGreaterThanOrEqual(1);
   });
 });

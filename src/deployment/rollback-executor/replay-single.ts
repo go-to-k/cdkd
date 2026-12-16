@@ -66,7 +66,7 @@ export async function replaySingle(
   /** go-to-k/cdkd#6120: the replay's queue of ids a rollback `update()` moved off. */
   movedIdCleanups?: MovedIdCleanupQueue,
   /** go-to-k/cdkd#7724: see {@link ReplayOpScope.readersOnNewCopy}. */
-  readersOnNewCopy?: () => NewCopyReaders,
+  readersOnNewCopy?: (peek?: boolean) => NewCopyReaders,
   /** go-to-k/cdkd#7746: see `classifyRollbackOp`'s `moved`. */
   movedView?: ReplayMoves,
   /**

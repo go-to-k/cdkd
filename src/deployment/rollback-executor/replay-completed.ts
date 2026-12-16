@@ -339,9 +339,9 @@ export async function replayRollbackUnbound(
       .map(([id]) => id);
   }
   /** What a delete or re-adopt arm reads before removing `target`'s copy. */
-  function newCopyReaders(target: CompletedOperation): NewCopyReaders {
+  function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
     const blocking = failedReadersOf(target);
-    if (blocking.length > 0) keptForReaders.add(target);
+    if (blocking.length > 0 && !peek) keptForReaders.add(target);
     const settled = settledReadersOf(target);
     const orphaned = new Set(orphanedReadersOf(target));
     return {
@@ -460,7 +460,7 @@ export async function replayRollbackUnbound(
       options.onRolledBackCreate,
       deferral,
       movedIdCleanups,
-      () => newCopyReaders(op),
+      (peek) => newCopyReaders(op, peek),
       movedView,
       // go-to-k/cdkd#7747: a revert AWS refused for good because its old
       // configuration names a copy no record holds any more (one lost before
@@ -701,7 +701,7 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups,
         // go-to-k/cdkd#7736: kept while a reader whose revert failed uses it.
-        () => newCopyReaders(op)
+        (peek) => newCopyReaders(op, peek)
       );
       // A created resource left in place still names the new copy it reads,
       // which a later delete-new step then keeps (`usedByFailedRevert`).
@@ -737,7 +737,7 @@ export async function replayRollbackUnbound(
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
-        const orphaned = newCopyReaders(op).settledOrphaned ?? [];
+        const orphaned = newCopyReaders(op, true).settledOrphaned ?? [];
         pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`

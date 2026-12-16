@@ -188,8 +188,8 @@ it in AWS and in the state record, warns, and exits 2. The next
 `cdkd deploy` decides what it keeps. A replacement whose reversal cannot keep
 its new copy (it deletes the new copy before re-creating the old one, or the
 new copy cannot be recorded for a later delete) is not reversed: the rollback
-fails on it and names the two ways on, dropping `--orphan` for the resource
-you left alone or adding it for the replaced one.
+fails on it, and a re-run with `--orphan` for the replaced resource too keeps
+its new copy.
 
 ### `--remove-protection`
 

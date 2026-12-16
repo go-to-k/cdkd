@@ -276,7 +276,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
                 : '') +
               safeMsg`${leftByOrphan.map(shownLogicalId).join(', ')} ` +
               `${leftByOrphan.length === 1 ? 'was' : 'were'} left in place by --orphan, which a re-run keeps doing: ` +
-              safeMsg`re-run without --orphan for ${leftByOrphan.length === 1 ? 'it' : 'them'}, or with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
+              safeMsg`re-run with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
             : `State and the rollback journal keep the new resource; re-running ` +
               `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`),
         'ROLLBACK_NEW_COPY_IN_USE'
