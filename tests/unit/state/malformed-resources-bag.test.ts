@@ -8097,6 +8097,12 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
    */
   const NUL_JOINS_THAT_ARE_NOT_RECORD_KEYS: ReadonlyArray<readonly [string, number, string]> = [
     [
+      'src/provisioning/providers/s3-vectors/logging.ts',
+      1,
+      'the post-write logging note key `<region>\\0<vectorBucketName>` (go-to-k/cdkd#8389): a ' +
+        'process-local, in-memory map, never a state record key; a region holds no NUL, so it is injective',
+    ],
+    [
       'src/provisioning/cloud-control/handler-settle.ts',
       3,
       'the NotStabilized re-send budget key `<type>\\0<physicalId>\\0<region>` and its ' +
