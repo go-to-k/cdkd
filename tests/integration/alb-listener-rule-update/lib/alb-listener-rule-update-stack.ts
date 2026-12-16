@@ -129,6 +129,24 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'ForwardListenerArn', { value: forwardListener.listenerArn });
 
+    // go-to-k/cdkd#8442: a weighted forward over two target groups, whose
+    // `TargetGroups` AWS reads back in its own order on both routes.
+    const secondTargetGroup = new elbv2.ApplicationTargetGroup(this, 'TgB', {
+      vpc,
+      port: 80,
+      targetType: elbv2.TargetType.IP,
+    });
+    const weightedListener = lb.addListener('Weighted', {
+      port: 8081,
+      protocol: elbv2.ApplicationProtocol.HTTP,
+      open: true,
+      defaultAction: elbv2.ListenerAction.weightedForward([
+        { targetGroup, weight: 10 },
+        { targetGroup: secondTargetGroup, weight: 90 },
+      ]),
+    });
+    new cdk.CfnOutput(this, 'WeightedListenerArn', { value: weightedListener.listenerArn });
+
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'LoadBalancerArn', { value: lb.loadBalancerArn });
     new cdk.CfnOutput(this, 'ListenerArn', { value: listener.listenerArn });
