@@ -11,23 +11,33 @@ import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { RollbackExecutorContext } from './types.js';
-
-/** Per stack and region: the ops whose revert AWS refused as invalid. */
-const refused = new Map<string, Set<string>>();
-/** Per stack and region: the created resources kept only for those ops. */
-const keptForRefused = new Map<string, Set<string>>();
-
 // State is keyed by stack AND region: two same-named stacks deploy at once.
-const keyOf = (stackName: string, region: string): string => `${stackName}\0${region}`;
+import { producerRecordKey } from '../../state/record-keys.js';
 
-function entry(map: Map<string, Set<string>>, key: string): Set<string> {
-  let ids = map.get(key);
-  if (ids === undefined) {
-    ids = new Set();
-    map.set(key, ids);
-  }
-  return ids;
+interface StackRecord {
+  readonly stackName: string;
+  readonly region: string;
+  readonly ids: Set<string>;
 }
+/** Per stack and region: the ops whose revert AWS refused as invalid. */
+const refused = new Map<string, StackRecord>();
+/** Per stack and region: the created resources kept only for those ops. */
+const keptForRefused = new Map<string, StackRecord>();
+
+function entry(map: Map<string, StackRecord>, stackName: string, region: string): Set<string> {
+  const key = producerRecordKey(stackName, region);
+  let rec = map.get(key);
+  if (rec === undefined) {
+    rec = { stackName, region, ids: new Set() };
+    map.set(key, rec);
+  }
+  return rec.ids;
+}
+const idsOf = (
+  map: Map<string, StackRecord>,
+  stackName: string,
+  region: string
+): readonly string[] => [...(map.get(producerRecordKey(stackName, region))?.ids ?? [])];
 
 /**
  * Record how `logicalId`'s revert failed: `refusedAsInvalid` from
@@ -39,9 +49,8 @@ export function noteRevertFailure(
   logicalId: string,
   refusedAsInvalid: boolean
 ): void {
-  const key = keyOf(stackName, region);
-  if (refusedAsInvalid) entry(refused, key).add(logicalId);
-  else refused.get(key)?.delete(logicalId);
+  if (refusedAsInvalid) entry(refused, stackName, region).add(logicalId);
+  else refused.get(producerRecordKey(stackName, region))?.ids.delete(logicalId);
 }
 
 /** {@link noteRevertFailure} for the error a revert threw. */
@@ -56,7 +65,7 @@ export function noteRevertError(
 
 /** The ops of the stack whose revert AWS refused as invalid, in order. */
 export function revertsRefusedAsInvalid(stackName: string, region: string): readonly string[] {
-  return [...(refused.get(keyOf(stackName, region)) ?? [])];
+  return idsOf(refused, stackName, region);
 }
 
 /** Record that created `logicalId` was kept only for refused readers. */
@@ -65,12 +74,12 @@ export function noteKeptForRefusedReaders(
   region: string,
   logicalId: string
 ): void {
-  entry(keptForRefused, keyOf(stackName, region)).add(logicalId);
+  entry(keptForRefused, stackName, region).add(logicalId);
 }
 
 /** The created resources of the stack kept only for refused readers. */
 export function keptForRefusedReaders(stackName: string, region: string): readonly string[] {
-  return [...(keptForRefused.get(keyOf(stackName, region)) ?? [])];
+  return idsOf(keptForRefused, stackName, region);
 }
 
 /**
@@ -82,24 +91,21 @@ export function nestedRevertsRefusedAsInvalid(
   stackName: string,
   region: string
 ): ReadonlyArray<{ readonly childStackName: string; readonly logicalIds: readonly string[] }> {
-  const prefix = `${stackName}~`;
-  const suffix = `\0${region}`;
-  const found: Array<{ childStackName: string; logicalIds: string[] }> = [];
-  for (const [key, ids] of refused) {
-    if (!key.startsWith(prefix) || !key.endsWith(suffix) || ids.size === 0) continue;
-    found.push({ childStackName: key.slice(0, -suffix.length), logicalIds: [...ids] });
-  }
-  return found;
+  return [...refused.values()]
+    .filter((r) => isNestedUnder(r, stackName, region) && r.ids.size > 0)
+    .map((r) => ({ childStackName: r.stackName, logicalIds: [...r.ids] }));
 }
+
+const isNestedUnder = (r: StackRecord, stackName: string, region: string): boolean =>
+  r.region === region && r.stackName.startsWith(`${stackName}~`);
 
 /** Forget the stack's records, its nested children's too: each rollback run starts clean. */
 export function forgetRevertRefusals(stackName: string, region: string): void {
-  const suffix = `\0${region}`;
   for (const map of [refused, keptForRefused]) {
-    for (const key of [...map.keys()]) {
+    for (const [key, r] of [...map]) {
       if (
-        key === keyOf(stackName, region) ||
-        (key.startsWith(`${stackName}~`) && key.endsWith(suffix))
+        (r.stackName === stackName && r.region === region) ||
+        isNestedUnder(r, stackName, region)
       ) {
         map.delete(key);
       }
