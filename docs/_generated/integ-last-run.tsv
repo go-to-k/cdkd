@@ -569,7 +569,7 @@ s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph cl
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-03T13:10:28Z	PASS	300	verify.sh	rc ok, orph clean (#7640 b3)
-s3-vectors	2026-12-16T01:32:30Z	PASS	152	verify.sh	rc ok, orph clean (#8389 logging)
+s3-vectors	2026-12-16T02:03:18Z	PASS	201	verify.sh	rc ok, orph clean (#8389 logging + drift revert)
 sagemaker-domain-vpc	2026-12-13T16:12:50Z	PASS	596	verify.sh	rc ok, orph clean, #8232 r1 EFS+NFS groups named
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
