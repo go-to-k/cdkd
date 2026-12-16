@@ -32,6 +32,11 @@ export const EMULATOR_CC_NOOP_TYPES: ReadonlyMap<string, string> = new Map([
   ['AWS::Cognito::UserPoolGroup', 'cognito-idp list-groups lists none'],
   ['AWS::EC2::LaunchTemplate', 'ec2 describe-launch-templates lists none'],
   ['AWS::ElastiCache::ParameterGroup', 'elasticache describe-cache-parameter-groups lists none'],
+  ['AWS::ElasticLoadBalancingV2::TrustStore', 'elbv2 describe-trust-stores lists none'],
+  [
+    'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
+    'elbv2 describe-trust-store-revocations lists none',
+  ],
   ['AWS::Events::ApiDestination', 'events list-api-destinations lists none'],
   ['AWS::Events::Connection', 'events list-connections lists none'],
   ['AWS::Logs::MetricFilter', 'logs describe-metric-filters lists none'],

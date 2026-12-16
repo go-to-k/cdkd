@@ -74,6 +74,9 @@ export const DELETE_CASES: Readonly<Record<string, DeleteCase>> = {
       RecordSets: [{ Name: 'a.example.com.', Type: 'A', TTL: '60', ResourceRecords: ['192.0.2.1'] }],
     },
   },
+  'AWS::ElasticLoadBalancingV2::ListenerRule': {
+    physicalId: ARN('elasticloadbalancing', 'listener-rule/app/a/0123456789abcdef/fedcba9876543210/00112233aabbccdd'),
+  },
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': {
     properties: {
       ListenerArn: ARN('elasticloadbalancing', 'listener/app/a/b/c'),

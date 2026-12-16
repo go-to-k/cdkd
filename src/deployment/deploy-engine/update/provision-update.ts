@@ -13,7 +13,8 @@ import {
   unaddressableUpdateRefusalMessage,
 } from '../../../state/malformed-resources-bag.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { CHANGED_PROPERTIES_CONSUMER_TYPES } from '../../../provisioning/changed-properties-consumers.js';
+import { readsChangedProperties } from '../../../provisioning/changed-properties-consumers.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { recordedProtectionEvidence } from '../../../provisioning/recorded-protection.js';
@@ -513,7 +514,7 @@ export async function provisionUpdate(
     // won only for those opted-in types: every other type makes no new call
     // (performance first), and its unconfirmed key stays in the set, re-sent.
     const consumerReadsBack =
-      CHANGED_PROPERTIES_CONSUMER_TYPES.has(resourceType) &&
+      readsChangedProperties(resourceType, awsEndpointOverrideActive()) &&
       currentResource.provisionedBy !== 'cc-api' &&
       [...pendingParameterLeaves.keys()].some(
         (key) => !parameterCreateOnlyPaths.has(key) && otherFreshAt(key).length === 0

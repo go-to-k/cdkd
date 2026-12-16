@@ -617,6 +617,9 @@ while the secret has rotation turned on; both record the secret's ARN.
 An `AWS::Lambda::Alias` is found by its `FunctionName` and `Name` and records
 the alias ARN. An `AWS::Lambda::Version` is found only by its version ARN,
 passed with `--resource`.
+An `AWS::ElasticLoadBalancingV2::ListenerRule` is found by its `ListenerArn`
+and `Priority` and records the rule ARN; a listener's default rule is never
+found.
 
 ### Found without a flag
 

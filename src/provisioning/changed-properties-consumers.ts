@@ -30,3 +30,22 @@
 export const CHANGED_PROPERTIES_CONSUMER_TYPES: ReadonlySet<string> = new Set([
   'AWS::ServiceDiscovery::Service',
 ]);
+
+/**
+ * Consumers whose SDK provider serves the type only under `--aws-emulator`
+ * (go-to-k/cdkd#8391: the listener rule's provider sends each changed key
+ * alone, and its readback returns every key it reads). On real AWS the type
+ * stays on Cloud Control, where the read would be one more call for a
+ * provider that does not read the set.
+ */
+export const EMULATOR_CHANGED_PROPERTIES_CONSUMER_TYPES: ReadonlySet<string> = new Set([
+  'AWS::ElasticLoadBalancingV2::ListenerRule',
+]);
+
+/** Whether `resourceType`'s provider reads `changedProperties` in this run (`emulator`: `--aws-emulator` is active). */
+export function readsChangedProperties(resourceType: string, emulator: boolean): boolean {
+  return (
+    CHANGED_PROPERTIES_CONSUMER_TYPES.has(resourceType) ||
+    (emulator && EMULATOR_CHANGED_PROPERTIES_CONSUMER_TYPES.has(resourceType))
+  );
+}

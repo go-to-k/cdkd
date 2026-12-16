@@ -95,6 +95,7 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     ECSProvider,
     ELBv2Provider,
     ELBv2ListenerCertificateProvider,
+    EmulatorListenerRuleProvider,
     EC2VPNGatewayRoutePropagationProvider,
     RDSProvider,
     EmulatorRDSParameterGroupProvider,
@@ -297,6 +298,12 @@ export function registerAllProviders(registry: ProviderRegistry, classes: Provid
     'AWS::ElasticLoadBalancingV2::ListenerCertificate',
     new ELBv2ListenerCertificateProvider()
   );
+  // On AWS this remains a Cloud Control type. The emulator's Cloud Control
+  // returns an id but creates no rule on the listener (#8391).
+  if (EmulatorListenerRuleProvider.isActive()) {
+    const rules = new EmulatorListenerRuleProvider(elbv2Provider);
+    for (const type of rules.handledProperties.keys()) registry.register(type, rules);
+  }
 
   // RDS
   const rdsProvider = new RDSProvider();

@@ -78,6 +78,7 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/resource.js';
@@ -504,6 +505,28 @@ describe('UpdateContext.changedProperties (go-to-k/cdkd#5112)', () => {
       const result = await run(undefined);
       expect(result.thrown).toBeUndefined();
       expect(result.reads).toEqual(['R']);
+      expect(result.changed['R']).toEqual(['Description', 'HealthCheckConfig']);
+    });
+
+    // go-to-k/cdkd#8391: the listener rule reads the set only where its SDK
+    // provider serves it. On real AWS it stays on Cloud Control, so a record
+    // lacking `provisionedBy` (an older binary's) must cost no extra read.
+    it('on AWS::ElasticLoadBalancingV2::ListenerRule under --aws-emulator, reads it back and leaves out the value AWS holds', async () => {
+      setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
+      try {
+        const result = await run({ Description: VALUE }, 'AWS::ElasticLoadBalancingV2::ListenerRule');
+        expect(result.thrown).toBeUndefined();
+        expect(result.reads).toEqual(['R']);
+        expect(result.changed['R']).toEqual(['HealthCheckConfig']);
+      } finally {
+        setAwsEndpointOverrideSource(undefined);
+      }
+    });
+
+    it('on AWS::ElasticLoadBalancingV2::ListenerRule on real AWS, makes no readback for a record lacking provisionedBy', async () => {
+      const result = await run({ Description: VALUE }, 'AWS::ElasticLoadBalancingV2::ListenerRule');
+      expect(result.thrown).toBeUndefined();
+      expect(result.reads).toEqual([]);
       expect(result.changed['R']).toEqual(['Description', 'HealthCheckConfig']);
     });
 

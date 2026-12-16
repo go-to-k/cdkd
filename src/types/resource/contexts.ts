@@ -466,10 +466,12 @@ export interface UpdateContext extends SecretMaskingContext {
    * value reaches the provider.
    *
    * A fresh `NoEcho` parameter value is confirmed only by reading the resource
-   * back. That read is taken for it only on a type in
-   * `CHANGED_PROPERTIES_CONSUMER_TYPES`
-   * (`src/provisioning/changed-properties-consumers.ts`), the opt-in a provider
-   * that reads this set joins; on any other type an unconfirmed key stays in
+   * back. That read is taken for it only on a type
+   * `readsChangedProperties` answers for
+   * (`src/provisioning/changed-properties-consumers.ts`):
+   * `CHANGED_PROPERTIES_CONSUMER_TYPES`, the opt-in a provider that reads this
+   * set joins, or, under `--aws-emulator` only,
+   * `EMULATOR_CHANGED_PROPERTIES_CONSUMER_TYPES`; on any other type an unconfirmed key stays in
    * the set (wider than CloudFormation, never narrower) and no AWS call is
    * added. One deliberate exception to CloudFormation parity: a create-only
    * path a `NoEcho` parameter feeds that cdkd decided not to replace (warned on

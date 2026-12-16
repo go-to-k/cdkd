@@ -4,6 +4,8 @@ import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { SqsEventSource } from 'aws-cdk-lib/aws-lambda-event-sources';
@@ -106,7 +108,26 @@ exports.handler = async (event) => {
  * covers: AWS::StepFunctions::Activity
  * covers: AWS::Lambda::Version
  * covers: AWS::Lambda::Alias
+ * - An application load balancer whose listener has one rule: CDKD_TEST_UPDATE=true
+ *   changes its priority, condition, action, transforms and tag, a failing
+ *   deploy flips it for `cdkd rollback` to revert, CDKD_TEST_SECRET_ATTACHMENT
+ *   =renamed resets its transforms and =removed removes it. AWS Emulator's
+ *   Cloud Control stores a rule without creating it, so cdkd creates it with
+ *   the ELBv2 API (go-to-k/cdkd#8391).
+ *
  * covers: AWS::Events::EventBus
+ * covers: AWS::EC2::VPC
+ * covers: AWS::EC2::InternetGateway
+ * covers: AWS::EC2::VPCGatewayAttachment
+ * covers: AWS::EC2::Subnet
+ * covers: AWS::ElasticLoadBalancingV2::LoadBalancer
+ * covers: AWS::ElasticLoadBalancingV2::TargetGroup
+ * covers: AWS::ElasticLoadBalancingV2::Listener
+ * covers: AWS::ElasticLoadBalancingV2::ListenerRule
+ *
+ * With CDKD_TEST_OIDC_CERT_ARN (verify.sh imports a self-signed certificate
+ * into the emulator and exports it for every phase), an HTTPS listener and an
+ * `authenticate-oidc` rule (go-to-k/cdkd#8391).
  */
 export class LocalAwsEmulatorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -349,6 +370,160 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
       });
       new cdk.CfnOutput(this, 'VersionBArn', { value: versionB.ref });
       new cdk.CfnOutput(this, 'AliasArn', { value: alias.ref });
+    }
+    // go-to-k/cdkd#8391: a listener rule reaches the emulator's listener.
+    const ruleVpc = new ec2.CfnVPC(this, 'RuleVpc', { cidrBlock: '10.80.0.0/16' });
+    const ruleIgw = new ec2.CfnInternetGateway(this, 'RuleIgw');
+    const ruleIgwAttachment = new ec2.CfnVPCGatewayAttachment(this, 'RuleIgwAttachment', {
+      vpcId: ruleVpc.ref,
+      internetGatewayId: ruleIgw.ref,
+    });
+    const ruleSubnets = [0, 1].map(
+      (i) =>
+        new ec2.CfnSubnet(this, `RuleSubnet${i}`, {
+          vpcId: ruleVpc.ref,
+          cidrBlock: `10.80.${i}.0/24`,
+          availabilityZone: cdk.Fn.select(i, cdk.Fn.getAzs()),
+        })
+    );
+    const ruleLb = new elbv2.CfnLoadBalancer(this, 'RuleLb', {
+      type: 'application',
+      scheme: 'internet-facing',
+      subnets: ruleSubnets.map((subnet) => subnet.ref),
+    });
+    ruleLb.node.addDependency(ruleIgwAttachment);
+    const ruleTargets = new elbv2.CfnTargetGroup(this, 'RuleTargets', {
+      protocol: 'HTTP',
+      port: 80,
+      targetType: 'ip',
+      vpcId: ruleVpc.ref,
+    });
+    const ruleListener = new elbv2.CfnListener(this, 'RuleListener', {
+      loadBalancerArn: ruleLb.ref,
+      port: 80,
+      protocol: 'HTTP',
+      defaultActions: [{ type: 'fixed-response', fixedResponseConfig: { statusCode: '404' } }],
+    });
+    new cdk.CfnOutput(this, 'RuleListenerArn', { value: ruleListener.ref });
+    new cdk.CfnOutput(this, 'RuleTargetGroupArn', { value: ruleTargets.ref });
+    if (attachmentMode !== 'removed') {
+      // The base rule forwards /cdkd/* at priority 10, tagged v1. The update
+      // moves it to priority 20 with a host condition, a fixed response, a
+      // URL rewrite and tag v2; CDKD_TEST_GROUP_REPLAY=fail flips it to
+      // priority 30 and /flip/* in the deploy that then fails, which
+      // `cdkd rollback` reverts; CDKD_TEST_SECRET_ATTACHMENT=renamed drops the
+      // rewrite (a reset).
+      const flipped = update && replay === 'fail';
+      const rule = new elbv2.CfnListenerRule(this, 'ListenerRule', {
+        listenerArn: ruleListener.ref,
+        priority: flipped ? 30 : update ? 20 : 10,
+        actions: update
+          ? [
+              {
+                type: 'fixed-response',
+                fixedResponseConfig: { statusCode: '200', contentType: 'text/plain', messageBody: 'cdkd' },
+              },
+            ]
+          : [{ type: 'forward', targetGroupArn: ruleTargets.ref }],
+        conditions: flipped
+          ? [{ field: 'path-pattern', pathPatternConfig: { values: ['/flip/*'] } }]
+          : update
+            ? [{ field: 'host-header', hostHeaderConfig: { values: ['cdkd.example.com'] } }]
+            : [{ field: 'path-pattern', pathPatternConfig: { values: ['/cdkd/*'] } }],
+        transforms:
+          update && attachmentMode !== 'renamed'
+            ? [
+                {
+                  type: 'url-rewrite',
+                  urlRewriteConfig: { rewrites: [{ regex: '^/cdkd/(.*)$', replace: '/$1' }] },
+                },
+              ]
+            : undefined,
+        tags: [{ key: 'cdkd-rule', value: update ? 'v2' : 'v1' }],
+      });
+      // The failing instance waits for the flipped rule, so the rollback
+      // always has its update to revert.
+      if (replay === 'fail') {
+        (this.node.findChild('MissingGroupInstance') as cdk.CfnResource).addDependency(rule);
+      }
+      new cdk.CfnOutput(this, 'ListenerRuleArn', { value: rule.ref });
+    }
+    // go-to-k/cdkd#8391: an HTTPS listener (on the certificate verify.sh
+    // imports into the emulator) whose rule authenticates with OIDC. Its
+    // client secret is write-only, so `drift --revert` of an out-of-band
+    // change to the action is refused, writing nothing.
+    const oidcCertificate = process.env.CDKD_TEST_OIDC_CERT_ARN;
+    if (oidcCertificate) {
+      const oidcListener = new elbv2.CfnListener(this, 'OidcListener', {
+        loadBalancerArn: ruleLb.ref,
+        port: 443,
+        protocol: 'HTTPS',
+        certificates: [{ certificateArn: oidcCertificate }],
+        defaultActions: [{ type: 'fixed-response', fixedResponseConfig: { statusCode: '404' } }],
+      });
+      // A second HTTPS listener, where the failing deploy moves KeepSecretRule.
+      const oidcListenerB = new elbv2.CfnListener(this, 'OidcListenerB', {
+        loadBalancerArn: ruleLb.ref,
+        port: 8443,
+        protocol: 'HTTPS',
+        certificates: [{ certificateArn: oidcCertificate }],
+        defaultActions: [{ type: 'fixed-response', fixedResponseConfig: { statusCode: '404' } }],
+      });
+      // Priority 4 from the renamed step on: an update that sends no action,
+      // after which the read-back is captured with the secret the rule holds.
+      const lateSteps = attachmentMode === 'renamed' || attachmentMode === 'removed';
+      const oidcRule = new elbv2.CfnListenerRule(this, 'OidcRule', {
+        listenerArn: oidcListener.ref,
+        priority: lateSteps ? 4 : 5,
+        actions: [
+          {
+            type: 'authenticate-oidc',
+            order: 1,
+            authenticateOidcConfig: {
+              issuer: 'https://idp.example.com',
+              authorizationEndpoint: 'https://idp.example.com/authorize',
+              tokenEndpoint: 'https://idp.example.com/token',
+              userInfoEndpoint: 'https://idp.example.com/userinfo',
+              clientId: 'cdkd',
+              // A dummy the emulator holds; nothing authenticates against it.
+              clientSecret: 'cdkd-emulator-oidc-dummy',
+            },
+          },
+          { type: 'fixed-response', order: 2, fixedResponseConfig: { statusCode: '200' } },
+        ],
+        conditions: [{ field: 'path-pattern', pathPatternConfig: { values: ['/oidc/*'] } }],
+      });
+      new cdk.CfnOutput(this, 'OidcRuleArn', { value: oidcRule.ref });
+      new cdk.CfnOutput(this, 'OidcListenerBArn', { value: oidcListenerB.ref });
+      // A rule that keeps the listener's existing OIDC secret
+      // (`UseExistingClientSecret`, no secret declared). The failing deploy
+      // moves it to the second listener (a replacement); verify.sh deletes
+      // the old copy out of band, so `cdkd rollback` must re-create it from
+      // a record without a secret, which cdkd refuses before any write.
+      const keepRule = new elbv2.CfnListenerRule(this, 'KeepSecretRule', {
+        listenerArn: update && replay === 'fail' ? oidcListenerB.ref : oidcListener.ref,
+        priority: 7,
+        actions: [
+          {
+            type: 'authenticate-oidc',
+            order: 1,
+            authenticateOidcConfig: {
+              issuer: 'https://idp.example.com',
+              authorizationEndpoint: 'https://idp.example.com/authorize',
+              tokenEndpoint: 'https://idp.example.com/token',
+              userInfoEndpoint: 'https://idp.example.com/userinfo',
+              clientId: 'cdkd',
+              useExistingClientSecret: true,
+            },
+          },
+          { type: 'fixed-response', order: 2, fixedResponseConfig: { statusCode: '200' } },
+        ],
+        conditions: [{ field: 'path-pattern', pathPatternConfig: { values: ['/keep/*'] } }],
+      });
+      if (replay === 'fail') {
+        (this.node.findChild('MissingGroupInstance') as cdk.CfnResource).addDependency(keepRule);
+      }
+      new cdk.CfnOutput(this, 'KeepSecretRuleArn', { value: keepRule.ref });
     }
     clusterGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     instanceGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

@@ -26,9 +26,13 @@ const clients = { sts: new STSClient({}), credentialConfig: {} };
 vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => clients }));
 
 import { CASES_12, describeEcsExtras } from './sdk-wire-cases-12.js';
+import { LISTENER_RULE_CASES, describeListenerRuleWire } from './sdk-wire-cases-listener-rule.js';
 
 describe('SDK wire coverage (batch 12)', () => {
   describeWireCases(CASES_12);
 });
 
 describeEcsExtras();
+
+// The emulator-only listener rule provider (#8391) pins its serialized requests directly.
+describeListenerRuleWire(LISTENER_RULE_CASES);

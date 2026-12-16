@@ -36,7 +36,13 @@ function withoutEchoedValues(condition: unknown): unknown {
   return rest;
 }
 
-function conditionsToSend(value: unknown): unknown {
+/**
+ * The conditions as `ModifyRule` takes them: each read-back echo of a
+ * `*Config` member's `Values` dropped (`withoutEchoedValues`). Shared with the
+ * emulator's SDK provider (go-to-k/cdkd#8391), whose `drift --revert` desired
+ * bag is the same read-back.
+ */
+export function conditionsToSend(value: unknown): unknown {
   return Array.isArray(value) ? value.map(withoutEchoedValues) : value;
 }
 
