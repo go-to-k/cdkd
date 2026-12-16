@@ -86,6 +86,15 @@ const CODE_REQUIRED_ON_UPDATE =
 // go-to-k/cdkd#7538: CloudFormation keeps the live handler on a Handler
 // removal (measured), so update() sends nothing for it
 // (lambda-function/handler-restore.ts).
+// go-to-k/cdkd#8454: a Code left without its source (S3Bucket and S3Key,
+// ZipFile or ImageUri) would send UpdateFunctionCode without the code, which
+// Lambda refuses ("Please provide a source for function code", measured); it is
+// refused before any write (lambda-function/code-source.ts).
+const CODE_SOURCE_REFUSED = {
+  why: 'a Code without its source is refused before any write, as Lambda refuses UpdateFunctionCode without one (#8454)',
+  says: /holds no code source/,
+};
+
 const HANDLER_KEPT =
   'a removed Handler keeps the live handler, as CloudFormation does (go-to-k/cdkd#7538, lambda-function/handler-restore.ts)';
 // A DurableConfig presence toggle replaces the function before update() runs
@@ -222,6 +231,8 @@ const FUNCTION_CASE: TypeCase = {
         'create:Code': CODE_REQUIRED,
         'create:Role': ROLE_REQUIRED,
         ...TAG_THROWS(ALL_DIRECTIONS, 2),
+        'update-remove:Code.S3Bucket': CODE_SOURCE_REFUSED,
+        'update-remove:Code.S3Key': CODE_SOURCE_REFUSED,
       },
     },
     {
@@ -253,6 +264,8 @@ const FUNCTION_CASE: TypeCase = {
         'update-add:CapacityProviderConfig': SCALING_NEEDS_CAPACITY,
         'update-remove:CapacityProviderConfig': SCALING_NEEDS_CAPACITY,
         'update-remove:AcceleratorConfig': ACCELERATOR_NOT_REMOVABLE,
+        'update-remove:Code.S3Bucket': CODE_SOURCE_REFUSED,
+        'update-remove:Code.S3Key': CODE_SOURCE_REFUSED,
       },
     },
     {
@@ -268,7 +281,11 @@ const FUNCTION_CASE: TypeCase = {
         },
       },
       expectedSilent: { 'update-remove:Code': CODE_REQUIRED_ON_UPDATE },
-      expectedRemovalThrows: { 'create:Code': CODE_REQUIRED, 'create:Role': ROLE_REQUIRED },
+      expectedRemovalThrows: {
+        'create:Code': CODE_REQUIRED,
+        'create:Role': ROLE_REQUIRED,
+        'update-remove:Code.ImageUri': CODE_SOURCE_REFUSED,
+      },
     },
     {
       name: 'inline ZipFile code',
@@ -292,6 +309,7 @@ const FUNCTION_CASE: TypeCase = {
           why: 'an inline ZipFile function without Runtime is refused, as CloudFormation fails it (#7538)',
           says: /removes Runtime while Code is an inline ZipFile/,
         },
+        'update-remove:Code.ZipFile': CODE_SOURCE_REFUSED,
       },
     },
   ],

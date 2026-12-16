@@ -2,6 +2,7 @@ import { type Architecture } from '@aws-sdk/client-lambda';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { UpdateContext } from '../../../types/resource.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 /**
  * An absent `Architectures` means the Lambda default, so an explicit `x86_64`
@@ -102,7 +103,8 @@ export function refuseCodeUpdateWithoutSource(
       ? `: a read never returns a ZIP function's code, and the template's is used only ` +
         `where the function's read Code matches the template's (it does not when no key is ` +
         `live, or when --accept recorded another key than the template declares). Nothing ` +
-        `was changed. Run 'cdkd drift --accept' to record what the function holds${restore}.`
+        `was changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} to record ` +
+        `what the function holds${restore}.`
       : `. Nothing was changed; declare the function's code source in Code.`;
   throw markNonRetryable(
     new ProvisioningError(`${head}${next}`, resourceType, logicalId, physicalId)
