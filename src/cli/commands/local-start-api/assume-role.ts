@@ -8,7 +8,7 @@ import {
   mixedModeEmulatorRoleWarning,
 } from '../local-invoke/execution-role.js';
 import { mixedModeActive, stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
-import { displayIdent, ROLE_ARN_MAX_CODE_POINTS } from '../../../utils/display-safe.js';
+import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/display-safe.js';
 import { isPasteableIdent } from '../state-file-keys.js';
 import {
   plainOrDescribed,
@@ -116,12 +116,13 @@ export function resolveStartApiAssumeRoleArn(args: {
   // getting dev creds instead of the deployed function's narrow role.
   // The same shape `cdkd local invoke --assume-role` produces when state /
   // template ARN can't recover the role.
+  // cdkd-raw-beside-safe: the conditional picks between a cdkd constant and ''.
   getLogger().warn(
     `--assume-role: could not auto-resolve the execution role ARN for ${quotedOrDescribed(logicalId, 'logical id')}. ` +
       `Pair --assume-role-auto with --from-state or --from-cfn-stack ` +
       `so the deployed Role's ARN can be looked up, OR pin the ARN explicitly with ` +
       `${assumeRolePin(logicalId)}. ` +
-      (stateBundle && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : '') +
+      safeMsg`${stateBundle && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : ''}` +
       "Falling back to the developer's shell credentials for this Lambda."
   );
   return undefined;

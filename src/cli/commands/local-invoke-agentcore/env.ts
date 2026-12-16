@@ -558,7 +558,7 @@ function resolveAssumeRoleArnUncached(
         (loaded
           ? 'and could not be resolved from the deployed stack state. '
           : 'and no --from-state or --from-cfn-stack state is available to resolve it. ') +
-        (loaded && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : '') +
+        safeMsg`${loaded && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : ''}` +
         "Pass the ARN explicitly: --assume-role '<arn>'. " +
         "Falling back to the developer's shell credentials."
     );

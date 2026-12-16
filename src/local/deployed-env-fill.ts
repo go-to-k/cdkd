@@ -1,8 +1,8 @@
 import type { LocalStateProvider } from 'cdk-local';
 import { applyDeployedEnvFallback } from 'cdk-local/internal';
 import { getLogger } from '../utils/logger.js';
-import { ALLOW_SECRETS_ON_ARGV_ENV, finchSecretArgvRefusal } from '../utils/docker-cmd.js';
-import { displayIdent } from '../utils/display-safe.js';
+import { finchSecretArgvRefusal } from '../utils/docker-cmd.js';
+import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 
 /**
  * The `--from-cfn-stack` deployed-env fallback for cdkd's own `local invoke`
@@ -43,10 +43,10 @@ export function deployedEnvWithheldByFinch(): boolean {
 export function warnDeployedEnvWithheld(label: string, keys: readonly string[]): void {
   if (keys.length === 0) return;
   getLogger().warn(
-    `${label}: under CDK_DOCKER=finch on macOS / Windows, values read back from the deployed function ` +
-      `would land on finch's own command line, so cdkd does not read them and drops ` +
-      `${keys.map((k) => displayIdent(k)).join(', ')}. Pass them with --env-vars, or set ` +
-      `${ALLOW_SECRETS_ON_ARGV_ENV}=1 to read them back and accept that exposure.`
+    safeMsg`${displaySafe(label)}: under CDK_DOCKER=finch on macOS / Windows, values read back from the deployed function ` +
+      safeMsg`would land on finch's own command line, so cdkd does not read them and drops ` +
+      safeMsg`${keys.map((k) => displayIdent(k)).join(', ')}. Pass them with --env-vars, or set ` +
+      'CDKD_ALLOW_SECRETS_ON_ARGV=1 to read them back and accept that exposure.'
   );
 }
 
@@ -108,7 +108,7 @@ export function applyDeployedEnvFill(
 ): DeployedEnvFill {
   const fb = applyDeployedEnvFallback(env, unresolved, deployedEnv);
   for (const key of fb.filled) {
-    getLogger().debug(`${label}: filled env var ${key} from deployed function config`);
+    getLogger().debug(safeMsg`${label}: filled env var ${key} from deployed function config`);
   }
   return { env: fb.env, filled: fb.filled, stillUnresolved: fb.stillUnresolved };
 }
