@@ -544,6 +544,8 @@ Every task network uses the same endpoint subnet (see [Networking](#networking))
 so only one task can run at a time. While a recorded task's network still
 exists, `run-task` refuses before synthesis. The error names each such task's
 ID and target, and the `cdkd local stop-task <target>` command that removes it.
+For a target that cannot be pasted as it is, or that looks like a task ID, the
+command names the task ID instead.
 `run-task` never stops that task itself: it may be one you detached on purpose.
 
 Podman, nerdctl and finch retain the manual cleanup workflow. With these
@@ -596,8 +598,10 @@ and so does a target that matches no record, with an info line.
 If the task was started on a different Docker engine, `stop-task` refuses
 cleanup. If cleanup fails, cdkd retains the record so you can retry the same
 command after resolving the error. A target stops every matching task it can,
-then reports every failure together and exits `1`. It warns about a record it
-cannot read, because it cannot tell that record's target. If a temporary credentials file remains,
+then reports every failure together and exits `1`. A task of the target
+started on another Docker engine is such a failure, even when every task on
+this engine was stopped. It warns about a record it cannot read, because it
+cannot tell that record's target. If a temporary credentials file remains,
 use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output

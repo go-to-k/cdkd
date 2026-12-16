@@ -462,7 +462,8 @@ for needle in "holds the ECS endpoint subnet" "${FIRST_ID} (target ${TARGET})"; 
   }
 done
 # The command sits on a line of its own, so nothing sticks to a pasted target.
-grep -qxF "    cdkd local stop-task ${TARGET}" "${REFUSE_LOG}" || {
+# The logger colours the final line, so compare the text without ANSI codes.
+sed $'s/\x1b\\[[0-9;]*m//g' "${REFUSE_LOG}" | grep -qxF "    cdkd local stop-task ${TARGET}" || {
   echo "FAIL: the refusal does not print 'cdkd local stop-task ${TARGET}' on its own line. Log:"
   cat "${REFUSE_LOG}"
   exit 1

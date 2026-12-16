@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createEcsRunState } from '../../../src/local/ecs-task-runner/types.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import {
   newTaskIdentity,
   readTask,
@@ -133,13 +134,18 @@ describe('stopTargetTasks (go-to-k/cdkd#8402)', () => {
     expect(removed).not.toContain(b.network);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
-  it('is idempotent: no record or no match succeeds with no Docker call', async () => {
+  it('is idempotent: no record or no match succeeds with an info line and no Docker call', async () => {
+    const info = vi.spyOn(getLogger(), 'info');
+    const said = 'No recorded task for target Stack/A. A task ID is 32 lowercase hexadecimal characters.';
     await stopTargetTasks('Stack/A');
-    expect(run).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(said);
+    info.mockClear();
     task('Stack/B');
     await stopTargetTasks('Stack/A');
+    expect(info).toHaveBeenCalledWith(said);
     expect(run).not.toHaveBeenCalled();
     expect(taskIds()).toHaveLength(1);
+    info.mockRestore();
   });
   it('refuses a task of the target on another engine after stopping the rest', async () => {
     const here = task('Stack/A');
@@ -217,6 +223,14 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     const message = await assertEndpointSubnetFree().catch((e: Error) => e.message);
     expect(message).toMatch(new RegExp(`^    cdkd local stop-task ${r.taskId}$`, 'm'));
     expect(message).not.toMatch(/cdkd local stop-task '<target>'/);
+  });
+  it('prints the target command once for several holders of one target', async () => {
+    const a = task('Stack/A');
+    const b = task('Stack/A');
+    const message = await assertEndpointSubnetFree().catch((e: Error) => e.message);
+    expect(message).toContain(`${a.taskId} (target Stack/A)`);
+    expect(message).toContain(`${b.taskId} (target Stack/A)`);
+    expect(message.match(/cdkd local stop-task Stack\/A$/gm)).toHaveLength(1);
   });
   it('a stopped task whose containers exited still holds the subnet through its network', async () => {
     const r = task('Stack/A');

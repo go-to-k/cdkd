@@ -169,9 +169,8 @@ export async function assertEndpointSubnetFree(): Promise<TaskEngine | undefined
 }
 
 /**
- * The command that stops a holder, on its own line so no prose sticks to a
- * pasted target: `stop-task <target>` when the target prints as itself and
- * cannot read as a task ID, else `stop-task <task-id>`.
+ * The command that stops a holder: `stop-task <target>` when the target
+ * prints as itself and cannot read as a task ID, else `stop-task <task-id>`.
  */
 function stopCommand(record: TaskRecord): string {
   const byTarget = pasteableCommand('cdkd local stop-task', [
@@ -183,9 +182,12 @@ function stopCommand(record: TaskRecord): string {
 }
 
 function subnetHeldMessage(holders: readonly TaskRecord[]): string {
-  const lines = holders.map((r) => `  Task ${describe(r)}:\n    ${stopCommand(r)}`);
+  const tasks = holders.map((r) => `  Task ${describe(r)}`);
+  // Each command on its own line, so no prose sticks to a pasted target, and
+  // once per target however many of its tasks hold the subnet.
+  const commands = [...new Set(holders.map(stopCommand))].map((c) => `    ${c}`);
   return (
     'A recorded local task still holds the ECS endpoint subnet, so this run cannot create its ' +
-    `Docker network. Stop it first:\n${lines.join('\n')}`
+    `Docker network:\n${tasks.join('\n')}\nStop it first:\n${commands.join('\n')}`
   );
 }

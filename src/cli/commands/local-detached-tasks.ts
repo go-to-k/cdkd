@@ -40,7 +40,7 @@ export function registerTaskCommands(local: Command): void {
     .command('stop-task <task-id-or-target>')
     .description(
       'Stop a retained local ECS task and remove its containers, network, task volumes and temporary credentials. ' +
-        'A 32-character hex value is a task ID; anything else stops every recorded task of that run-task target.'
+        'A 32-character lowercase hexadecimal value is a task ID; anything else stops every recorded task of that run-task target.'
     )
     .action(
       withErrorHandling(async (arg: string) => {
