@@ -425,6 +425,20 @@ export interface ResourceProvider {
     properties: Record<string, unknown>
   ): Record<string, unknown>;
 
+  /**
+   * go-to-k/cdkd#8445: the provider's own verdict, for the same proof, on
+   * whether AWS holds `name` as the update sent it from `desired` (the whole
+   * bag), when drift's comparator cannot tell (a value AWS generates, such as
+   * an S3 lifecycle rule's `Id`). `undefined`: no verdict, so the comparator
+   * decides. It must never answer `true` for a sent value AWS does not hold.
+   */
+  unsettledValueSettled?(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    live: unknown
+  ): boolean | undefined;
+
   unsettledInTransition?(
     physicalId: string,
     logicalId: string,

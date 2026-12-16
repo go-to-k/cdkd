@@ -2,6 +2,7 @@
  * `cdkd drift`: `--accept`: write the AWS-current values into state.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
 import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -392,7 +393,10 @@ export async function runAccept(
             );
             continue;
           }
-          setAtPath(newBaseline, change.path, change.awsValue);
+          // go-to-k/cdkd#8444: a path whose read side the comparison projected
+          // records the raw read (the bag is redacted as a whole below).
+          const raw = acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties);
+          setAtPath(newBaseline, change.path, raw === undefined ? change.awsValue : raw.value);
           accepted.push(change);
         }
         // Issue #1914: `--accept` is a WRITE-TO-STATE surface fed by a live AWS
@@ -494,7 +498,11 @@ export async function runAccept(
           // non-plain value but an unmodified `Date` (issue #2427) — is a
           // value the baseline does not hold, and the warning below is the
           // only signal that the accept did not land.
-          if (deepEqualUnordered(getAtPath(redactedBaseline, change.path), change.awsValue)) {
+          // go-to-k/cdkd#8444: the value written, the raw read at a projected path.
+          const written =
+            acceptRawReadValue(outcome.resourceType, change.path, outcome.awsProperties) ??
+            ({ value: change.awsValue } as const);
+          if (deepEqualUnordered(getAtPath(redactedBaseline, change.path), written.value)) {
             recordedChanges++;
             continue;
           }
