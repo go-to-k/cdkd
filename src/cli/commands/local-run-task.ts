@@ -131,7 +131,7 @@ export function createLocalRunTaskCommand(): Command {
           'in container env vars / secrets / image URIs with the deployed physical IDs / exports. ' +
           'Use for CDK apps deployed via the upstream CDK CLI (`cdk deploy`). ' +
           'Bare form uses the cdkd stack name; pass an explicit value when the CFn stack name differs. ' +
-          'Mutually exclusive with --from-state. Fn::GetAtt is warn-and-dropped in v1 (CFn ListStackResources does not return per-attribute values).'
+          'Mutually exclusive with --from-state. An Fn::GetAtt that ListStackResources does not return is read back from the deployed resource through Cloud Control (cloudformation:DescribeType, cloudformation:GetResource); a failed read warns and drops the value.'
       )
     )
     .addOption(
