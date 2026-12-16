@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { agentCoreTargetContext } from './image-pseudo.js';
 import { parseContextOptions } from '../../options.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -403,7 +404,11 @@ export async function localInvokeAgentCoreCommand(
         ? await buildAgentCoreImageContext(candidate, stateProvider, options)
         : { context: undefined, loaded: undefined };
 
-    const resolved = resolveAgentCoreTarget(resolvedTarget, stacks, imageContext);
+    const resolved = resolveAgentCoreTarget(
+      resolvedTarget,
+      stacks,
+      agentCoreTargetContext(resolvedTarget, stacks, imageContext)
+    );
     logger.info(`Target: ${resolved.stack.stackName}/${resolved.logicalId} (${resolved.protocol})`);
     // Mixed mode: the line names THIS runtime's exceptions only (go-to-k/cdkd#6257).
     logMixedModeForWorkload(

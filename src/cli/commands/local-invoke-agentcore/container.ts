@@ -1,4 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
+import { agentCoreTargetContext } from './image-pseudo.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { Synthesizer, type SynthesisOptions } from '../../../synthesis/synthesizer.js';
@@ -298,7 +299,11 @@ export async function rebuildAgentCoreContainer(args: {
     stateProvider && newCandidate
       ? await buildAgentCoreImageContext(newCandidate, stateProvider, options)
       : { context: undefined, loaded: undefined };
-  const newResolved = resolveAgentCoreTarget(resolvedTarget, newStacks, newImageContext);
+  const newResolved = resolveAgentCoreTarget(
+    resolvedTarget,
+    newStacks,
+    agentCoreTargetContext(resolvedTarget, newStacks, newImageContext)
+  );
 
   const boot = await bootAgentCoreContainer({
     resolved: newResolved,

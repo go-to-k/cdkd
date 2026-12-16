@@ -48,6 +48,7 @@ import {
 import { platformToArchitecture } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
+import { agentCoreImagePseudoParameters, type AgentCoreImageContext } from './image-pseudo.js';
 
 /**
  * Acquire the agent image. A CODE artifact (managed runtime) is built from
@@ -495,7 +496,7 @@ export async function buildAgentCoreImageContext(
   candidate: StackInfo,
   stateProvider: LocalStateProvider,
   options: LocalInvokeAgentCoreOptions
-): Promise<{ context: ImageResolutionContext | undefined; loaded: LocalStateRecord | undefined }> {
+): Promise<{ context: AgentCoreImageContext | undefined; loaded: LocalStateRecord | undefined }> {
   const logger = getLogger();
   // Loaded first: an env-agnostic stack has no synth region, and the state
   // record's region is where it was deployed (go-to-k/cdkd#6325).
@@ -526,7 +527,7 @@ export async function buildAgentCoreImageContext(
     );
   }
 
-  const context: ImageResolutionContext = {};
+  const context: AgentCoreImageContext = {};
   context.pseudoParameters = withDeployedStackName(
     derivePseudoParametersFromRegion(region, accountId),
     options,
@@ -535,6 +536,14 @@ export async function buildAgentCoreImageContext(
 
   if (loaded) {
     context.stateResources = loaded.resources;
+    // A same-stack repository image builds from the record's own region and
+    // side, never the run's (go-to-k/cdkd#8440).
+    context.imagePseudoParameters = await agentCoreImagePseudoParameters(
+      candidate,
+      loaded,
+      options,
+      accountId
+    );
     if (stateProvider.resolveTemplateSsmParameters) {
       const ssm = await stateProvider.resolveTemplateSsmParameters(candidate.template);
       if (Object.keys(ssm.values).length > 0) context.stateParameters = ssm.values;

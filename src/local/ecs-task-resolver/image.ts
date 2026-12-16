@@ -12,6 +12,7 @@ import {
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
 } from '../intrinsic-image.js';
+import { imageRepositoryReference } from '../image-repo-pseudo.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -125,8 +126,9 @@ export function parseContainerImage(
   taskLogicalId: string,
   resources: Record<string, TemplateResource>,
   _stack: StackInfo,
-  context?: EcsImageResolutionContext
+  baseContext?: EcsImageResolutionContext
 ): ResolvedEcsImage {
+  const context = imageResolutionContext(raw, resources, baseContext);
   // Tier 2: handle `Fn::GetAtt: [<Repo>, 'RepositoryUri']` directly — it
   // produces a complete `<acct>.dkr.ecr.<region>.amazonaws.com/<name>` URI
   // we can match against the ECR regex below. The tag is whatever the
@@ -253,11 +255,25 @@ export function parseContainerImage(
 }
 
 /**
- * When the flat string still contains `${X}` after substitution, check
- * whether `X` (or `X.<attr>`) names a same-stack `AWS::ECR::Repository`.
- * Returns the logical ID of the offending repo for a precise error
- * message; `undefined` otherwise.
+ * The context an image resolves with: an image referencing a same-stack
+ * repository builds with that repository's own pseudo parameters (the
+ * record's region and side, go-to-k/cdkd#8440) once the CLI supplied them,
+ * never the run's.
  */
+function imageResolutionContext(
+  raw: unknown,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): EcsImageResolutionContext | undefined {
+  const byRepo = context?.imagePseudoParameters;
+  if (!byRepo) return context;
+  const ref = imageRepositoryReference(raw, resources);
+  if (!ref) return context;
+  const { pseudoParameters: _run, ...rest } = context;
+  const own = byRepo[ref.repoLogicalId];
+  return own ? { ...rest, pseudoParameters: own } : rest;
+}
+
 /**
  * A same-stack repository's attribute from the loaded state: the recorded
  * value, else one derived from the record's physical id (the repository name)
@@ -300,6 +316,12 @@ function substituteRecordedRepositoryAttributes(
   );
 }
 
+/**
+ * When the flat string still contains `${X}` after substitution, check
+ * whether `X` (or `X.<attr>`) names a same-stack `AWS::ECR::Repository`.
+ * Returns the logical ID of the offending repo for a precise error
+ * message; `undefined` otherwise.
+ */
 function findUnresolvedEcrRepositoryRef(
   substituted: string,
   resources: Record<string, TemplateResource>

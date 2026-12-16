@@ -1143,8 +1143,9 @@ describe('resolveEcsTaskTarget', () => {
         TD: makeTaskDef({ image: makeFromEcrRepositoryJoin('MyEcrRepo') }),
       });
       const needs = detectEcsImageResolutionNeeds(stack);
-      // URLSuffix triggers Tier 1; Repository Ref + GetAtt trigger Tier 2.
-      expect(needs.needsPseudoParameters).toBe(true);
+      // Repository Ref + GetAtt trigger Tier 2. Its URLSuffix is the
+      // repository record's own (go-to-k/cdkd#8440), so no run-wide Tier 1.
+      expect(needs.needsPseudoParameters).toBe(false);
       expect(needs.needsStateResources).toBe(true);
     });
   });
@@ -1203,7 +1204,8 @@ describe('detectEcsImageResolutionNeeds', () => {
     expect(needs.needsPseudoParameters).toBe(true);
     expect(needs.needsStateResources).toBe(false);
   });
-  it('flags Fn::Sub with same-stack ECR Repo as Tier 1 + Tier 2', () => {
+  // Its pseudo parameters are the repository record's own (go-to-k/cdkd#8440).
+  it('flags Fn::Sub with same-stack ECR Repo as Tier 2 only', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({
@@ -1211,18 +1213,18 @@ describe('detectEcsImageResolutionNeeds', () => {
       }),
     });
     const needs = detectEcsImageResolutionNeeds(stack);
-    expect(needs.needsPseudoParameters).toBe(true);
+    expect(needs.needsPseudoParameters).toBe(false);
     expect(needs.needsStateResources).toBe(true);
   });
-  // Tier 1 too: an attribute-less record (every --from-cfn-stack one) builds the
-  // URI from the repository name, account and region.
-  it('flags Fn::GetAtt against an ECR Repository as Tier 2 plus pseudo parameters', () => {
+  // An attribute-less record builds the URI from the record's own region and
+  // side, asked once it loads (go-to-k/cdkd#8440): no run-wide Tier 1.
+  it('flags Fn::GetAtt against an ECR Repository as Tier 2 only', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
     });
     const needs = detectEcsImageResolutionNeeds(stack);
-    expect(needs.needsPseudoParameters).toBe(true);
+    expect(needs.needsPseudoParameters).toBe(false);
     expect(needs.needsStateResources).toBe(true);
     expect(needs.needsEnvOrSecretSubstitution).toBe(false);
   });

@@ -25,6 +25,7 @@ import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { withDeployedStackName } from '../local-state-source.js';
 import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
 import { readEnvOverridesFile } from './env-overrides.js';
+import { imagePseudoParametersForTask } from './image-pseudo.js';
 
 /**
  * A stack's SSM-typed parameter values in the image context's keys
@@ -191,6 +192,15 @@ export async function buildEcsImageResolutionContext(
         ctx.stateRealSideLogicalIds = provenance.realSideLogicalIds;
       }
       stateRecordRegion = loaded.region;
+      // A same-stack repository image builds from the record's own region and
+      // side, never the run's (go-to-k/cdkd#8440).
+      ctx.imagePseudoParameters = await imagePseudoParametersForTask(
+        candidate,
+        ctx.stateResources,
+        loaded.region,
+        provenance.realSideLogicalIds,
+        options
+      );
       // A `Ref` to an SSM-typed template parameter (go-to-k/cdkd#6307), read
       // only when an env / secret / command value needs substituting, as cdk-local gates it.
       if (needs.needsEnvOrSecretSubstitution) {

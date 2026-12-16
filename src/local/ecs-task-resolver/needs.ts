@@ -218,16 +218,16 @@ function inspectImageForSubstitutions(
   if (!image || typeof image !== 'object') return { pseudo: false, state: false };
   const obj = image as Record<string, unknown>;
 
-  // Fn::GetAtt direct shape against an ECR::Repository — Tier 2 only.
+  // Fn::GetAtt direct shape against an ECR::Repository — Tier 2 only. Every
+  // shape over a same-stack repository below is too: its pseudo parameters
+  // are the repository record's own (`image-repo-pseudo.ts`, go-to-k/cdkd#8440).
   const getAtt = obj['Fn::GetAtt'];
   if (getAtt !== undefined) {
     let lid: string | undefined;
     if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
     else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
     if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') {
-      // Pseudo too: a record without the attribute (every --from-cfn-stack
-      // one) builds the URI from the repository name, account and region.
-      return { pseudo: true, state: true };
+      return { pseudo: false, state: true };
     }
   }
 
@@ -240,7 +240,8 @@ function inspectImageForSubstitutions(
   if (Array.isArray(join) && join.length === 2 && Array.isArray(join[1])) {
     const scan: { pseudo: boolean; state: boolean } = { pseudo: false, state: false };
     inspectIntrinsicNeeds(join[1], resources, scan);
-    if (scan.pseudo || scan.state) return scan;
+    if (scan.state) return { pseudo: false, state: true };
+    if (scan.pseudo) return scan;
   }
 
   // Fn::Sub body: scan every `${...}` placeholder.
@@ -262,12 +263,12 @@ function inspectImageForSubstitutions(
     }
     const dot = key.indexOf('.');
     const lid = dot === -1 ? key : key.slice(0, dot);
-    if (resources[lid]?.Type === 'AWS::ECR::Repository') {
-      state = true;
-      if (dot !== -1) pseudo = true; // an attribute: built like the GetAtt shape
-    }
+    if (resources[lid]?.Type === 'AWS::ECR::Repository') state = true;
   }
-  return { pseudo, state };
+  // An image over a same-stack repository builds with that repository's own
+  // pseudo parameters, asked once its record loaded (`image-repo-pseudo.ts`,
+  // go-to-k/cdkd#8440): never the run's, so it asks for none here.
+  return { pseudo: state ? false : pseudo, state };
 }
 
 /**

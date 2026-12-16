@@ -252,7 +252,9 @@ export async function resolveStackAccountId(
   region: string | undefined,
   profile: string | undefined,
   fromState: boolean,
-  fromCfnStack: string | boolean | undefined
+  fromCfnStack: string | boolean | undefined,
+  /** The STS side, when the caller knows it (a repository image's record, go-to-k/cdkd#8440). */
+  realAws: boolean = realAwsException('STS')
 ): Promise<string | undefined> {
   const { STSClient, GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
   let sts: InstanceType<typeof STSClient>;
@@ -262,7 +264,7 @@ export async function resolveStackAccountId(
     // caller's, never a `--role-arn` assumed for cdkd's own calls (go-to-k/cdkd#5001).
     sts = new STSClient({
       // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
-      ...awsClientDefaults({ profile, ignoreAssumedRole: true, realAws: realAwsException('STS') }),
+      ...awsClientDefaults({ profile, ignoreAssumedRole: true, realAws }),
       ...(region && { region }),
       ...(profile && { profile }),
     });
@@ -274,7 +276,7 @@ export async function resolveStackAccountId(
     // credential reaches the emulated agent.
     sts = new STSClient({
       // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
-      ...awsClientDefaults({ profile, realAws: realAwsException('STS') }),
+      ...awsClientDefaults({ profile, realAws }),
       ...(region && { region }),
       ...(profile && { profile }),
     });
