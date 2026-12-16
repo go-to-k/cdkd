@@ -32,8 +32,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { refuseSecretlessOidc } from './oidc-secret.js';
-
-const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 import {
   getPriorAttempts,
   markRefusedBeforeApplying,
@@ -55,6 +53,8 @@ import {
   CLEARED_BY_TLS_DOWNGRADE,
   listenerLeftInPlaceWarning,
 } from './shared.js';
+
+const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 
 // ─── AWS::ElasticLoadBalancingV2::Listener ─────────────────────────
 

@@ -1700,6 +1700,28 @@ describe('cdkd state show', () => {
     expect(parsed.lock).toEqual(lockRecord);
   });
 
+  it('leaves out an OIDC client secret an older cdkd captured into a listener\'s observedProperties (go-to-k/cdkd#8399)', async () => {
+    mockListStacks.mockResolvedValue(defaultListResponse('OidcStack'));
+    const oidc = { Type: 'authenticate-oidc', AuthenticateOidcConfig: { ClientId: 'cdkd', ClientSecret: 'old-plaintext' } };
+    mockGetState.mockResolvedValue(
+      makeState({
+        stackName: 'OidcStack',
+        resources: {
+          L: {
+            ...makeResource({ resourceType: 'AWS::ElasticLoadBalancingV2::Listener', physicalId: 'arn:l' }),
+            observedProperties: { Port: 443, DefaultActions: [oidc] },
+          },
+        },
+      })
+    );
+    mockGetLockInfo.mockResolvedValue(null);
+    const out = await runStateShow(['show', 'OidcStack', '--json']);
+    expect(out).not.toContain('old-plaintext');
+    expect(JSON.parse(out).state.resources.L.observedProperties.DefaultActions[0].AuthenticateOidcConfig).toEqual({
+      ClientId: 'cdkd',
+    });
+  });
+
   it('emits `lock: null` in JSON when the stack is unlocked', async () => {
     mockListStacks.mockResolvedValue(defaultListResponse('UnlockedStack'));
     mockGetState.mockResolvedValue(makeState({ stackName: 'UnlockedStack' }));

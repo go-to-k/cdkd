@@ -85,3 +85,36 @@ export function refuseSecretlessOidc(
     )
   );
 }
+
+/** Where each type's recorded actions live. */
+const RECORDED_ACTION_KEYS: Readonly<Record<string, string>> = {
+  'AWS::ElasticLoadBalancingV2::Listener': 'DefaultActions',
+  'AWS::ElasticLoadBalancingV2::ListenerRule': 'Actions',
+};
+
+/**
+ * go-to-k/cdkd#8399: a state record with the OIDC `ClientSecret` taken out of
+ * the `observedProperties` an older cdkd captured on AWS Emulator, whose read
+ * returned it. `properties` (the template intent) is left as it is. A reader
+ * that may write the record back (`drift --accept`, `drift --revert`) or show
+ * it applies this on load, so the old plaintext is neither carried forward
+ * nor resent as a revert's desired value. Identity when nothing applies.
+ */
+export function withoutRecordedOidcSecrets<
+  S extends { resources: Record<string, { resourceType: string; observedProperties?: Bag }> },
+>(state: S): S {
+  let resources: Record<string, S['resources'][string]> | undefined;
+  for (const [logicalId, record] of Object.entries(state.resources)) {
+    const key = RECORDED_ACTION_KEYS[record.resourceType];
+    const actions = key === undefined ? undefined : record.observedProperties?.[key];
+    if (!Array.isArray(actions)) continue;
+    const stripped = actions.map((a) => withoutOidcClientSecret(a));
+    if (stripped.every((a, i) => a === actions[i])) continue;
+    resources ??= { ...state.resources } as Record<string, S['resources'][string]>;
+    resources[logicalId] = {
+      ...record,
+      observedProperties: { ...record.observedProperties, [key!]: stripped },
+    } as S['resources'][string];
+  }
+  return resources === undefined ? state : { ...state, resources };
+}

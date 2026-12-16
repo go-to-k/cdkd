@@ -41,6 +41,7 @@ import {
   repairTreeForTextRender,
   warnUnreadableTreeNodes,
 } from './show-containers.js';
+import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
 
 /**
  * `cdkd state show <stack>` command implementation
@@ -186,7 +187,7 @@ export async function printStackShow(
   ];
   if (options.json) {
     process.stdout.write(
-      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(stateResult.state, segments)), lock: lockInfo })}\n`
+      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(withoutRecordedOidcSecrets(stateResult.state), segments)), lock: lockInfo })}\n`
     );
     return;
   }

@@ -13,7 +13,10 @@
    The same model covers an `AWS::ElasticLoadBalancingV2::Listener`'s OIDC
    default action (go-to-k/cdkd#8399) with `OneCall`: its update sends the
    port and the default actions in ONE `ModifyListener`, whose emulator
-   semantics are the same, and it refuses on AWS Emulator only.
+   semantics are the same, and it refuses on AWS Emulator only. Its
+   `Fix = FALSE` config is the read-back strip without the refusal, a design
+   witness: before #8399 the read-back carried the secret, so a revert
+   resent it.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/elbv2-listener-rule-emulator-provider.ts

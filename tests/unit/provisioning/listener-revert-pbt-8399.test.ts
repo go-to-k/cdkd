@@ -24,7 +24,10 @@ const send = vi.hoisted(() =>
       const oidc = (cmd.input['DefaultActions'] as Array<Record<string, any>> | undefined)?.find(
         (a) => a['AuthenticateOidcConfig'] !== undefined
       )?.['AuthenticateOidcConfig'];
-      if (oidc !== undefined) listener.secret = String(oidc['ClientSecret'] ?? '').trim();
+      // The actions replace the listener's: no OIDC action, no secret.
+      if (cmd.input['DefaultActions'] !== undefined) {
+        listener.secret = oidc === undefined ? '' : String(oidc['ClientSecret'] ?? '').trim();
+      }
       if (cmd.input['Port'] !== undefined) listener.port = cmd.input['Port'];
     };
     switch (cmd.constructor.name) {
@@ -130,7 +133,7 @@ describe('a state-borne listener write restoring an OIDC default action (specs/t
             expect(listener.oldDeleted).toBe(false);
           } else {
             expect(listener.port).toBe(443);
-            expect(listener.secret).not.toBe('');
+            expect(listener.secret).toBe('restored');
           }
           expect(failed).toBe(carried !== 'secret');
         }
