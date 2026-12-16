@@ -677,6 +677,23 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     expect(sent(DescribeImagesCommand)).toBe(0);
   });
 
+  it('one provider reads an AMI once across instances, and retries an AMI read that failed', async () => {
+    const m = MEASURED.find((x) => x.label === 'root declaring only its size')!;
+    const provider = new EC2Provider();
+    const properties = { ImageId: AMI, BlockDeviceMappings: [m.declared] };
+    const pair = async (): Promise<void> => {
+      const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
+      await provider.canonicalizeDriftPair(TYPE, properties, aws, properties);
+    };
+    liveInstance([m.live], { ami: Object.assign(new Error('throttled'), { name: 'RequestLimitExceeded' }) });
+    await pair();
+    liveInstance([m.live]);
+    await pair();
+    await pair();
+    // The failed read, then one successful read serving both later calls.
+    expect(sent(DescribeImagesCommand)).toBe(2);
+  });
+
   describe('class: every member the read emits has a completion rule', () => {
     /** Every member DescribeVolumes can hand the read, set. */
     const FULL_VOLUME = {

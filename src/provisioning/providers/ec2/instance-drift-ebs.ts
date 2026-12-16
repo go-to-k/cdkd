@@ -121,6 +121,25 @@ interface LaunchSources {
   snapshotSize(snapshotId: string): Promise<number | undefined>;
 }
 
+/** The AMI's EBS mappings by device; `undefined` when DescribeImages lists no such image. */
+async function readAmi(client: EC2Client, imageId: string): Promise<Map<string, Bag> | undefined> {
+  const out = await client.send(new DescribeImagesCommand({ ImageIds: [imageId] }));
+  const image = out.Images?.find((i) => i.ImageId === imageId);
+  if (image === undefined) return undefined;
+  const byDevice = new Map<string, Bag>();
+  for (const m of image.BlockDeviceMappings ?? []) {
+    if (m.DeviceName !== undefined && m.Ebs !== undefined) byDevice.set(m.DeviceName, m.Ebs as Bag);
+  }
+  return byDevice;
+}
+
+/**
+ * AMI mappings already read, per client (one region and account) and AMI
+ * id, so one drift run reads an AMI once however many instances (and the
+ * `--revert` / `--accept` passes) share it. A failed read is not kept.
+ */
+const AMI_CACHE = new WeakMap<object, Map<string, Promise<Map<string, Bag> | undefined>>>();
+
 function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
   let ami: Promise<Map<string, Bag> | undefined> | undefined;
   const snapshots = new Map<string, Promise<number | undefined>>();
@@ -135,17 +154,22 @@ function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
     amiMappings() {
       if (typeof imageId !== 'string' || imageId === '') return Promise.resolve(undefined);
       ami ??= Promise.resolve()
-        .then(async () => (await io.ec2()).send(new DescribeImagesCommand({ ImageIds: [imageId] })))
-        .then((out) => {
-          const image = out.Images?.find((i) => i.ImageId === imageId);
-          if (image === undefined) return undefined;
-          const byDevice = new Map<string, Bag>();
-          for (const m of image.BlockDeviceMappings ?? []) {
-            if (m.DeviceName !== undefined && m.Ebs !== undefined) {
-              byDevice.set(m.DeviceName, m.Ebs as Bag);
-            }
+        .then(() => io.ec2())
+        .then((client) => {
+          let byClient = AMI_CACHE.get(client);
+          if (byClient === undefined) {
+            byClient = new Map();
+            AMI_CACHE.set(client, byClient);
           }
-          return byDevice;
+          let cached = byClient.get(imageId);
+          if (cached === undefined) {
+            cached = readAmi(client, imageId).catch((err: unknown) => {
+              byClient.delete(imageId);
+              throw err;
+            });
+            byClient.set(imageId, cached);
+          }
+          return cached.catch(failed('its AMI'));
         }, failed('its AMI'));
       return ami;
     },
