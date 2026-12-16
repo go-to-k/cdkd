@@ -9,7 +9,7 @@
 # `Ceiling` properties and the ceiling only goes down: a measurement moves its property to that
 # table and lowers it. A row a snapshot refresh adds fails until it is measured, or named here
 # with the ceiling raised in the same reviewed change (cdkd refuses an unmeasured row's removal).
-# Ceiling: 461
+# Ceiling: 462
 AWS::ACMPCA::CertificateAuthority RevocationConfiguration
 AWS::ACMPCA::CertificateAuthorityActivation CertificateChain
 AWS::APIPortal::Portal LogoUri
@@ -220,6 +220,7 @@ AWS::SSM::Document Attachments UpdateMethod
 AWS::SSMContacts::Contact Plan
 AWS::SSMContacts::ContactChannel DeferActivation
 AWS::SSMContacts::Plan RotationIds
+AWS::SageMaker::Cluster InstanceGroups
 AWS::SageMaker::Endpoint ExcludeRetainedVariantProperties RetainAllVariantProperties RetainDeploymentConfig
 AWS::SageMaker::ImageVersion Alias Aliases
 AWS::SageMaker::InferenceComponent DeploymentConfig RuntimeConfig Specification Specifications
