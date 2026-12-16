@@ -270,9 +270,27 @@ export function tagsHeld(desired: unknown, live: unknown): boolean {
 }
 
 /**
+ * `bag` folded onto what the provider's writer sends
+ * (`canonicalizeDesiredProperties`, the diff's fold). A fold that throws
+ * leaves the bag as it is, as in the diff.
+ */
+function sentFold(
+  provider: ResourceProvider,
+  resourceType: string,
+  bag: Record<string, unknown>
+): Record<string, unknown> {
+  try {
+    return provider.canonicalizeDesiredProperties?.(resourceType, bag) ?? bag;
+  } catch {
+    return bag;
+  }
+}
+
+/**
  * The unsettled names that stay unsettled after a successful `update()`: one
- * AWS is still changing, or whose live value does not match the template under
- * drift's comparator (`Tags`: a desired tag missing from the resource). A name
+ * AWS is still changing, or whose live value does not match what the update
+ * sent (the template folded by `canonicalizeDesiredProperties`, go-to-k/cdkd#8445)
+ * under drift's comparator (`Tags`: a desired tag missing from the resource). A name
  * the read does not report (a write-only property) is proven by the call that
  * sent it. A failed read keeps every name.
  */
@@ -324,6 +342,12 @@ export async function unsettledAfterUpdate(
         {},
         listPaths
       );
+    // go-to-k/cdkd#8445: what the update SENT, in the read's spelling (an S3
+    // lifecycle rule's `false` marker is never sent; a Kinesis `ALL` metric
+    // is sent expanded), folded over the WHOLE bag, since a fold may read
+    // siblings. The read already holds that spelling, so it is left as read.
+    // A name the fold drops was never sent, so no update can settle it.
+    const sentDesired = sentFold(provider, args.resourceType, desired);
     const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
     for (const name of names) {
@@ -335,11 +359,11 @@ export async function unsettledAfterUpdate(
         if (!tagsHeld(desired[name], live[name])) kept.push(name);
         continue;
       }
-      if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
+      if (!Object.hasOwn(live, name) || sentDesired[name] === undefined) continue;
       const drift = calculateResourceDrift(
         canonical(
           withoutUnreadWriteOnlyLeaves(
-            { [name]: desired[name] },
+            { [name]: sentDesired[name] },
             { [name]: live[name] },
             writeOnlyPaths
           )
