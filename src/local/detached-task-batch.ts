@@ -84,6 +84,12 @@ export interface StopTasksOptions {
   skipOtherEngine?: boolean;
   /** Say nothing when no task matched: the replacing run has nothing to report. */
   quiet?: boolean;
+  /**
+   * The engine the caller already resolved and pinned, `undefined` when it has
+   * no identity. Given, `stopTasks` neither probes nor restores one of its own,
+   * so the stop happens on the engine the caller goes on to use.
+   */
+  engine?: { id: string } | undefined;
 }
 
 /** Whether a record could be in scope, read before any Docker call. */
@@ -104,9 +110,13 @@ export async function stopTasks(
   const logger = getLogger();
   const entries = readEntries();
   // Nothing in scope: no Docker call, as `stop-task <id>` with no record.
-  const engine = entries.some((e) => inScope(e, selector)) ? await dockerEngine() : undefined;
+  const own =
+    !('engine' in opts) && entries.some((e) => inScope(e, selector))
+      ? await dockerEngine()
+      : undefined;
+  const engineId = 'engine' in opts ? opts.engine?.id : own?.id;
   try {
-    const { stop, otherEngine, unreadable } = selectTasks(entries, selector, engine?.id);
+    const { stop, otherEngine, unreadable } = selectTasks(entries, selector, engineId);
     const failures: string[] = [];
     for (const record of stop) {
       try {
@@ -141,7 +151,7 @@ export async function stopTasks(
     }
     if (failures.length) throw new Error(failures.join('\n'));
   } finally {
-    engine?.restore();
+    own?.restore();
   }
 }
 
@@ -181,7 +191,7 @@ export async function assertEndpointSubnetFree(
     return undefined;
   }
   try {
-    if (replace) await stopTasks({ target }, { skipOtherEngine: true, quiet: true });
+    if (replace) await stopTasks({ target }, { skipOtherEngine: true, quiet: true, engine });
     if (!engine) return undefined;
     const holders: TaskRecord[] = [];
     let entries: ReadEntry[] = [];

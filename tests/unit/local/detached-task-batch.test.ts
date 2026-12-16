@@ -298,6 +298,33 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     expect(taskIds()).toHaveLength(1);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
+  it('with replace, probes the engine once: a failed probe is not retried by the stop', async () => {
+    task('Stack/A');
+    const original = run.getMockImplementation()!;
+    let probes = 0;
+    run.mockImplementation((args) => {
+      if (args[0] === 'info' && ++probes === 1) throw new Error('daemon busy');
+      return original(args);
+    });
+    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(/Docker info failed/);
+    expect(probes).toBe(1);
+    expect(removed).toEqual([]);
+    expect(taskIds()).toHaveLength(1);
+  });
+  it('with replace and no engine identity, stops nothing rather than probing again', async () => {
+    const r = task('Stack/A');
+    const original = run.getMockImplementation()!;
+    let probes = 0;
+    run.mockImplementation((args) => {
+      if (args[0] === 'info' && ++probes === 1) return '<no value>';
+      return original(args);
+    });
+    await expect(assertEndpointSubnetFree('Stack/A', true)).resolves.toBeUndefined();
+    expect(probes).toBe(1);
+    expect(removed).toEqual([]);
+    expect(taskIds()).toEqual([r.taskId]);
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+  });
   it('with replace, still refuses for a live task of ANOTHER target', async () => {
     task('Stack/A');
     const other = task('Stack/B');
