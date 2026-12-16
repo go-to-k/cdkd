@@ -518,7 +518,7 @@ export async function buildAgentCoreImageContext(
   // One STS call per (side, partition), shared with the repository images, and
   // only when something reads the run's account (go-to-k/cdkd#8440).
   const lookup = createAgentCoreAccountLookup(options, stateProvider.label);
-  const accountId = agentCoreRunNeedsAccount(candidate, runtimeLogicalId, loaded?.resources)
+  const accountId = agentCoreRunNeedsAccount(candidate, runtimeLogicalId)
     ? await lookup(realAwsException('STS'), region)
     : undefined;
 

@@ -14,6 +14,7 @@ import {
   repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
+import { walkImageIntrinsic } from '../../../local/image-intrinsic-walk.js';
 import { getEmbedConfig } from 'cdk-local';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -29,7 +30,6 @@ import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { resolveStackAccountId } from './env.js';
 
 type PseudoParameters = NonNullable<ImageResolutionContext['pseudoParameters']>;
-type ResourceRecord = NonNullable<ImageResolutionContext['stateResources']>[string];
 type AccountOptions = Pick<LocalInvokeAgentCoreOptions, 'profile' | 'fromState' | 'fromCfnStack'>;
 
 /** `invoke-agentcore`'s image context, with each repository image's own pseudo parameters. */
@@ -88,41 +88,50 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
 }
 
 /**
- * Whether `node` needs the account when substituted: `Ref AWS::AccountId`,
- * `${AWS::AccountId}` in an `Fn::Sub`, or an ARN the substitution must BUILD
- * from the account: a `Fn::GetAtt X.Arn` / `${X.Arn}` whose record lacks the
- * attribute (a recorded one is read as is; go-to-k/cdkd#8440). Whole tree:
- * the env substitution reads every arm.
+ * Whether the env substitution of `node` reads `${AWS::AccountId}`: a
+ * `Ref AWS::AccountId` or the placeholder in an `Fn::Sub` body. That is the
+ * only account it consumes: cdk-local 0.174.1's `resolveGetAtt`
+ * (`dist/local-studio-*.js`, `function resolveGetAtt`) reads a recorded
+ * attribute and never builds one, and the account enters only through
+ * `resolvePseudoParameter` (`Ref`, and the `Fn::Sub` placeholder in
+ * `resolveSub`). The walk mirrors that substitution: `resolveSelect` resolves
+ * its whole list (every element), and `resolveSub` reads only the variables
+ * its body references.
  */
-function readsAccount(node: unknown, records: Record<string, ResourceRecord> | undefined): boolean {
+function substitutionReadsAccount(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some((n) => readsAccount(n, records));
+  if (Array.isArray(node)) return node.some(substitutionReadsAccount);
   const o = node as Record<string, unknown>;
-  const builtArn = (lid: string, attr: string): boolean => {
-    if (attr !== 'Arn') return false;
-    const record = records?.[lid];
-    const recorded = record?.attributes?.['Arn'];
-    return record !== undefined && !(typeof recorded === 'string' && recorded.length > 0);
-  };
   if (o['Ref'] === 'AWS::AccountId') return true;
-  const sub = o['Fn::Sub'];
-  const body = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
-  if (typeof body === 'string') {
-    for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+  if ('Fn::Sub' in o) {
+    const arg = o['Fn::Sub'];
+    const body = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
+    const vars =
+      Array.isArray(arg) && arg[1] && typeof arg[1] === 'object' && !Array.isArray(arg[1])
+        ? (arg[1] as Record<string, unknown>)
+        : {};
+    if (typeof body !== 'string') return false;
+    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
       const key = m[1]!;
-      if (key === 'AWS::AccountId') return true;
-      const dot = key.indexOf('.');
-      if (dot > 0 && builtArn(key.slice(0, dot), key.slice(dot + 1))) return true;
+      if (
+        Object.hasOwn(vars, key) ? substitutionReadsAccount(vars[key]) : key === 'AWS::AccountId'
+      ) {
+        return true;
+      }
     }
+    return false;
   }
-  const getAtt = o['Fn::GetAtt'];
-  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string' && typeof getAtt[1] === 'string') {
-    if (builtArn(getAtt[0], getAtt[1])) return true;
-  } else if (typeof getAtt === 'string' && getAtt.indexOf('.') > 0) {
-    const dot = getAtt.indexOf('.');
-    if (builtArn(getAtt.slice(0, dot), getAtt.slice(dot + 1))) return true;
-  }
-  return Object.values(o).some((v) => readsAccount(v, records));
+  return Object.values(o).some(substitutionReadsAccount);
+}
+
+/** Whether a (non-repository) image intrinsic reads `${AWS::AccountId}`, in the arm the image resolver selects. */
+function imageReadsAccount(node: unknown): boolean {
+  let account = false;
+  const name = (key: string) => {
+    if (key === 'AWS::AccountId') account = true;
+  };
+  walkImageIntrinsic(node, { ref: name, placeholder: name });
+  return account;
 }
 
 /** The runtimes `--target` names, or every runtime when it names none. */
@@ -140,23 +149,22 @@ function targetRuntimes(
  * runtime the resolver substitutes: its env, its authorizer, its artifact
  * (an `Fn::Sub` asset image, a fromS3 bucket), apart from a same-stack
  * repository `ContainerUri`, which builds with its own (go-to-k/cdkd#8440).
- * A `RoleArn` is never substituted.
+ * A `RoleArn` is never substituted, and a recorded or unrecorded ARN asks for
+ * none (see {@link substitutionReadsAccount}).
  */
-export function agentCoreRunNeedsAccount(
-  stack: StackInfo,
-  runtimeLogicalId?: string,
-  /** The loaded state record: a recorded ARN needs no account. */
-  records?: Record<string, ResourceRecord>
-): boolean {
+export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: string): boolean {
   const resources = stack.template.Resources ?? {};
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
     const uri = containerConfig(props)?.['ContainerUri'];
-    const artifact = imageRepositoryReference(uri, resources)
-      ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
-      : props['AgentRuntimeArtifact'];
-    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some((v) =>
-      readsAccount(v, records)
+    // The image through the image walk (a repository one builds with its own
+    // account); every other value through the env substitution's.
+    if (uri !== undefined && !imageRepositoryReference(uri, resources) && imageReadsAccount(uri)) {
+      return true;
+    }
+    const artifact = withContainerUri(props, 'image')['AgentRuntimeArtifact'];
+    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some(
+      substitutionReadsAccount
     );
   });
 }
@@ -275,13 +283,26 @@ export function resolveAgentCoreTargetWithImageContext(
     const own = byRepo[ref.repoLogicalId];
     imageContext = own ? { ...withoutRun, pseudoParameters: own } : withoutRun;
   }
-  // A Join over a repository it cannot build names that cause, as `run-task`
-  // does, not the generic "cannot resolve" (go-to-k/cdkd#8440).
-  const gap =
-    uri && typeof uri === 'object' && 'Fn::Join' in uri
-      ? repositoryImageGap(uri, resources, imageContext)
-      : undefined;
-  if (gap) {
+  // The image alone: the authorizer is not read under the image's context.
+  // Attempted first; only a Join that did not reduce is named by its cause,
+  // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
+  let image: ResolvedAgentCoreRuntime;
+  try {
+    image = resolveAgentCoreTarget(
+      target,
+      editRuntimes(stacks, (stackName, lid, props) => {
+        if (stackName !== original.stackName || lid !== rest.logicalId) return props;
+        const { AuthorizerConfiguration: _auth, ...noAuth } = props;
+        return noAuth;
+      }),
+      imageContext
+    );
+  } catch (err) {
+    const gap =
+      err instanceof AgentCoreResolutionError && uri && typeof uri === 'object' && 'Fn::Join' in uri
+        ? repositoryImageGap(uri, resources, imageContext)
+        : undefined;
+    if (!gap) throw err;
     const cause =
       gap.cause === 'no-account'
         ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
@@ -291,16 +312,6 @@ export function resolveAgentCoreTargetWithImageContext(
         `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
     );
   }
-  // The image alone: the authorizer is not read under the image's context.
-  const image = resolveAgentCoreTarget(
-    target,
-    editRuntimes(stacks, (stackName, lid, props) => {
-      if (stackName !== original.stackName || lid !== rest.logicalId) return props;
-      const { AuthorizerConfiguration: _auth, ...noAuth } = props;
-      return noAuth;
-    }),
-    imageContext
-  );
   const { containerUri: _placeholder, ...withoutImage } = rest;
   return {
     ...withoutImage,

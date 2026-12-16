@@ -5,6 +5,7 @@ import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } 
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
 import { walkImageIntrinsic } from '../image-intrinsic-walk.js';
+import { imageRepositoryReference } from '../image-repo-pseudo.js';
 
 export function detectEcsImageResolutionNeeds(
   stack: StackInfo,
@@ -240,32 +241,28 @@ function inspectImageForSubstitutions(
         ? join[1]
         : undefined;
   if (root === undefined) return none;
-  // One walk, following the resolver's own selection (`image-intrinsic-walk.ts`).
+  // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
+  // builds its pseudo parameters from (go-to-k/cdkd#8440).
+  const selected = imageRepositoryReference(image, resources) !== undefined;
+  // The run's pseudo parameters the rest of the image reads, through the same
+  // selection-aware walk (`image-intrinsic-walk.ts`).
   let pseudo = false;
   let account = false;
-  let state = false;
-  const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
   const name = (key: string) => {
     if (key === 'AWS::AccountId') account = true;
     else if (key.startsWith('AWS::')) pseudo = true;
-    else if (isRepo(key.split('.')[0]!)) state = true;
   };
-  walkImageIntrinsic(root, {
-    ref: name,
-    placeholder: name,
-    getAtt: (lid) => {
-      if (isRepo(lid)) state = true;
-    },
-  });
-  // cdk-local's `Fn::Join` walk refuses without a state record when ANY arm
-  // holds a `Ref` / `Fn::GetAtt` object to a repository, selected or not
-  // (`findEcrRepositoryRefInTree`), so that read loads the state too.
-  if (!state && root !== obj && holdsRepositoryObjectRef(root, isRepo)) state = true;
-  // An image over a same-stack repository builds with that repository's own
-  // pseudo parameters, asked once its record loaded (`image-repo-pseudo.ts`,
-  // go-to-k/cdkd#8440): never the run's, so it asks for none here. Only
+  walkImageIntrinsic(root, { ref: name, placeholder: name });
+  const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
+  // The state need is its own question: cdk-local's `Fn::Join` walk refuses
+  // without a state record when ANY arm holds a `Ref` / `Fn::GetAtt` object to
+  // a repository, selected or not (`findEcrRepositoryRefInTree`), so such an
+  // image loads the state too. It never suppresses the pseudo need.
+  const state = selected || (root !== obj && holdsRepositoryObjectRef(root, isRepo));
+  // A SELECTED repository builds with its own pseudo parameters, asked once
+  // its record loaded (`image-repo-pseudo.ts`): never the run's. Only
   // `${AWS::AccountId}` asks for the account; a region-derived value does not.
-  return state
+  return selected
     ? { pseudo: false, account: false, state }
     : { pseudo: pseudo || account, account, state };
 }

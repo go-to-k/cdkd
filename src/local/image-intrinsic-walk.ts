@@ -12,8 +12,9 @@
  *   element is only known once it is built.
  * - `Fn::If` visits both arms: conditions are not evaluated here, and the
  *   image resolver does not reduce `Fn::If` at all, so neither arm resolves.
- * - `Fn::Sub` reports each `${...}` placeholder of its body and walks its
- *   variable map.
+ * - `Fn::Sub` reports each `${...}` placeholder of its body; a placeholder
+ *   bound in its variable map walks that variable, and an unreferenced
+ *   variable is not visited (`${!Literal}` is an escape).
  *
  * Cross-stack references are NOT probed here: cdk-local pre-resolves every
  * nested `Fn::ImportValue` / `Fn::GetStackOutput` of a value, selected or
@@ -73,10 +74,19 @@ export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor):
   if ('Fn::Sub' in obj) {
     const arg = obj['Fn::Sub'];
     const body = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
+    const vars =
+      Array.isArray(arg) && arg[1] && typeof arg[1] === 'object' && !Array.isArray(arg[1])
+        ? (arg[1] as Record<string, unknown>)
+        : {};
     if (typeof body === 'string') {
-      for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) visit.placeholder?.(m[1]!);
+      // `${!Literal}` is an escape, not a reference. A name bound in the
+      // variable map is that variable; an unreferenced variable is never read.
+      for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+        const key = m[1]!;
+        if (Object.hasOwn(vars, key)) walkImageIntrinsic(vars[key], visit);
+        else visit.placeholder?.(key);
+      }
     }
-    if (Array.isArray(arg)) walkImageIntrinsic(arg[1], visit);
     return;
   }
   for (const value of Object.values(obj)) walkImageIntrinsic(value, visit);

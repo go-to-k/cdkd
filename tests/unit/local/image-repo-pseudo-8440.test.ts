@@ -898,13 +898,24 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
     expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(agent);
   });
 
-  // The run's account is asked only when a substituted value must BUILD an
-  // ARN: a recorded attribute is read as is, in either spelling.
+  // cdk-local's env substitution reads a recorded attribute and never builds
+  // an ARN from the account, so an ARN asks for none, recorded or not, in
+  // either spelling; only `${AWS::AccountId}` does (selected or not: its
+  // `Fn::Select` resolves the whole list), and an unreferenced Sub variable
+  // is never read.
   it.each([
     ['Fn::GetAtt Q.Arn, recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, true, false],
     ['${Q.Arn}, recorded', { 'Fn::Sub': '${Q.Arn}' }, true, false],
-    ['Fn::GetAtt Q.Arn, not recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, false, true],
-    ['${Q.Arn}, not recorded', { 'Fn::Sub': '${Q.Arn}' }, false, true],
+    ['Fn::GetAtt Q.Arn, not recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, false, false],
+    ['${Q.Arn}, not recorded', { 'Fn::Sub': '${Q.Arn}' }, false, false],
+    ['${AWS::AccountId}', { 'Fn::Sub': 'acct-${AWS::AccountId}' }, false, true],
+    ['an unselected arm reading AWS::AccountId', { 'Fn::Select': [0, ['a', { Ref: 'AWS::AccountId' }]] }, false, true],
+    [
+      'an unreferenced Sub variable reading it',
+      { 'Fn::Sub': ['a-${AWS::Region}', { V: { Ref: 'AWS::AccountId' } }] },
+      false,
+      false,
+    ],
   ])('invoke-agentcore env %s', async (_, value, recorded, asks) => {
     const stack = agentStack('public.ecr.aws/x/y:1');
     (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
@@ -930,5 +941,91 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
       'Agent'
     );
     expect(sts.calls.length > 0).toBe(asks);
+  });
+});
+
+describe('round 5: shapes the pre-PR head resolved keep resolving (go-to-k/cdkd#8440)', () => {
+  const CFN = SOURCES[1]!;
+  const recordedRepo = () => provider(SOURCES[0]!, 'us-east-1');
+
+  it.each([
+    ['AWS::Region', { Ref: 'AWS::Region' }, '123456789012.dkr.ecr.', '.amazonaws.com/x:1', '123456789012.dkr.ecr.us-east-1.amazonaws.com/x:1', 0],
+    ['AWS::AccountId', { Ref: 'AWS::AccountId' }, '', '.dkr.ecr.us-east-1.amazonaws.com/x:1', `${DEPLOY}.dkr.ecr.us-east-1.amazonaws.com/x:1`, 1],
+  ])(
+    'a selected %s beside an unselected Ref Repo arm is still filled',
+    async (_, selectedArm, before, after, uri, stsCalls) => {
+      const image = {
+        'Fn::Join': ['', [before, { 'Fn::Select': [0, [selectedArm, { Ref: 'Repo' }]] }, after]],
+      };
+      const stack = taskStack(image);
+      const { context } = await buildEcsImageResolutionContext(stack, recordedRepo() as never, {
+        ...SOURCES[0]!.options,
+        region: 'us-east-1',
+      } as never);
+      expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+        kind: 'ecr',
+        uri,
+      });
+      // Narrower than the pre-PR head, which asked STS for any pseudo
+      // parameter: only `AWS::AccountId` asks now.
+      expect(sts.calls).toHaveLength(stsCalls);
+    }
+  );
+
+  it('an unused Sub variable naming the repository asks no state', async () => {
+    const image = {
+      'Fn::Sub': ['123456789012.dkr.ecr.${AWS::Region}.amazonaws.com/x:1', { Unused: { Ref: 'Repo' } }],
+    };
+    const stack = taskStack(image);
+    expect(detectEcsImageResolutionNeeds(stack)).toMatchObject({
+      needsStateResources: false,
+      needsPseudoParameters: true,
+    });
+    const { context } = await buildEcsImageResolutionContext(stack, undefined, {
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: '123456789012.dkr.ecr.us-east-1.amazonaws.com/x:1',
+    });
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('invoke-agentcore: ${AWS::AccountId} only in an unselected arm of an external image asks no STS', async () => {
+    const image = {
+      'Fn::Join': [
+        '',
+        [{ 'Fn::Select': [0, ['123456789012', { 'Fn::Sub': '${AWS::AccountId}' }]] }, '.dkr.ecr.us-east-1.amazonaws.com/x:1'],
+      ],
+    };
+    await buildAgentCoreImageContext(
+      agentStack(image),
+      provider(CFN, 'us-east-1') as never,
+      { ...CFN.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('a non-repository image naming ${AWS::AccountId} keeps its account: one STS call', async () => {
+    const stack = taskStack({ 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1' });
+    const { context } = await buildEcsImageResolutionContext(stack, undefined, {
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: `${DEPLOY}.dkr.ecr.us-east-1.amazonaws.com/x:1`,
+    });
+    expect(sts.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ['"1" selects the external arm', '1', false],
+    ['"0" selects the repository arm', '0', true],
+  ])('a string Fn::Select index: %s', (_, index, state) => {
+    const image = {
+      'Fn::Join': ['', [{ 'Fn::Select': [index, [{ 'Fn::Sub': '${Repo}' }, 'public.ecr.aws/x/y']] }, ':1']],
+    };
+    expect(detectEcsImageResolutionNeeds(taskStack(image)).needsStateResources).toBe(state);
   });
 });
