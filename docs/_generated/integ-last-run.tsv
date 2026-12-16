@@ -551,7 +551,7 @@ rollback-lost-copy-settle	2026-12-05T09:53:29Z	PASS	166	verify.sh	rc ok, settle 
 rollback-minted-id-survivor	2026-12-15T01:09:46Z	PASS	60	verify.sh	PR 8322, destroy 0 errors, 0 orphans
 rollback-nested-cross-region-secret	2026-11-29T14:44:54Z	PASS	469	verify.sh	rc ok, orph clean; #7208 full sweep
 rollback-observed-baseline-refresh	2026-11-29T17:44:20Z	PASS	111	verify.sh	rc ok, orph clean (#7298)
-rollback-orphan-reader-keep	2026-12-16T19:04:31Z	PASS	100	verify.sh	rc ok, orph clean
+rollback-orphan-reader-keep	2026-12-16T20:26:02Z	PASS	100	verify.sh	rc ok, orph clean
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replacement-retain	2026-12-02T02:44:27Z	PASS	110	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
