@@ -105,6 +105,9 @@ BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefi
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
+# wiring-lifetime/CdkdWiringLifetime.tla (#8401).
+CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
+BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 
 module_for() {
   case "$1" in
@@ -136,6 +139,7 @@ module_for() {
     secret-attachment) echo CdkdSecretAttachment.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
+    wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
