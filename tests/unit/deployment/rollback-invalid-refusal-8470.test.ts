@@ -209,9 +209,11 @@ describe('a created resource kept for a reader AWS refused as invalid (#8470)', 
     expect(text).toMatch(/Not deleting created Key yet: Tbl did not revert/);
     expect(text).not.toMatch(/reverts that resource first, then deletes it/);
     expect(text).toMatch(/AWS refused the revert of Tbl as an invalid request, which a re-run sends again/);
-    expect(text).toMatch(/fix forward with `cdkd deploy`.*`cdkd rollback` --orphan Tbl, which keeps this resource/);
-    // The CLI tail then names no re-run at all.
+    expect(text).toMatch(/fix forward with `cdkd deploy`.*`cdkd rollback` --orphan, which keeps this resource for it/);
+    // The CLI tail then names no re-run at all, and consumes this run's records.
     expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).not.toMatch(/re-run the rollback/);
+    expect(revertsRefusedAsInvalid('S')).toEqual([]);
+    expect(keptForRefusedReaders('S')).toEqual([]);
   });
 
   it('`--revert-failed`: a failed UPDATE whose revert AWS refuses as invalid is recorded too', async () => {

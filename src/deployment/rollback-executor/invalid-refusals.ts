@@ -3,9 +3,10 @@
  * process, per stack, so the messages that would advise re-running the
  * rollback name the ways out instead: a re-run sends the same request, and a
  * refusal such as Amazon Keyspaces' "Drop column is not supported" never
- * clears. Advice only: what the rollback does is unchanged. A leaf, as
- * `src/local/custom-resource-runtime-gate.ts`'s twin record (#6247) is.
+ * clears. Advice only: what the rollback does is unchanged. The twin of
+ * `src/local/custom-resource-runtime-gate.ts`'s record (#6247).
  */
+import { refusedAsInvalidRequest } from './replay-completed-settle.js';
 
 /** Per stack: the ops whose revert AWS refused as invalid. */
 const refused = new Map<string, Set<string>>();
@@ -32,6 +33,11 @@ export function noteRevertFailure(
 ): void {
   if (refusedAsInvalid) entry(refused, stackName).add(logicalId);
   else refused.get(stackName)?.delete(logicalId);
+}
+
+/** {@link noteRevertFailure} for the error a revert threw. */
+export function noteRevertError(stackName: string, logicalId: string, error: unknown): void {
+  noteRevertFailure(stackName, logicalId, refusedAsInvalidRequest(error));
 }
 
 /** The ops of `stackName` whose revert AWS refused as invalid, in order. */

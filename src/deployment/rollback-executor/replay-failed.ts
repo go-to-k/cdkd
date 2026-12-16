@@ -50,8 +50,6 @@ import {
   throwIfDeleteSkipped,
   refusalResourceType,
   shownLogicalId,
-  rollbackFailedLine,
-  maskedRollbackEventError,
   recordRollbackSkip,
   rollbackCannotAddress,
   skipUnaddressableReplay,
@@ -79,8 +77,7 @@ import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js'
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
-import { refusedAsInvalidRequest } from './replay-completed-settle.js';
-import { noteRevertFailure } from './invalid-refusals.js';
+import { recordFailedOpRevertFailure } from './replay-failed-failure.js';
 
 /**
  * Revert a segment's FAILED in-flight operations (issue #1198). Opt-in via
@@ -940,28 +937,14 @@ export async function replayFailedOperationsUnbound(
     } catch (revertError) {
       // go-to-k/cdkd#6106: a gone resource's force-revert is skipped, not failed.
       if (!(await skippedAsDeletedOutsideCdkd(action, op, logger, skipScope))) {
-        // Issue #2031: the `--revert-failed` twin of `replaySingle`'s catch —
-        // same plaintext bag, same DEFAULT-verbosity exposure. No registered
-        // refusal is thrown on this path, so `rollbackFailureText` always takes
-        // its flat arm here; it is called for the one spelling, not for a line.
-        // As `replaySingle`'s catch line (go-to-k/cdkd#4214).
-        logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask));
-        result.failures++;
-        // go-to-k/cdkd#8470: as `replaySingle`'s catch, for the final message.
-        if (action === 'revert-failed-update') {
-          noteRevertFailure(stackName, op.logicalId, refusedAsInvalidRequest(revertError));
-        }
+        recordFailedOpRevertFailure(
+          { ctx, stackName, result, mask },
+          op,
+          action,
+          revertError,
+          createRollbackRoute
+        );
         pending.add(op);
-        const failedRoute = createRollbackRoute ?? op.provisionedBy;
-        ctx.recordEvent?.({
-          eventType: 'ROLLBACK_RESOURCE_FAILED',
-          stackName,
-          operation: op.changeType,
-          logicalId: op.logicalId,
-          resourceType: op.resourceType,
-          ...(failedRoute && { provisionedBy: failedRoute }),
-          error: maskedRollbackEventError(revertError, mask),
-        });
       }
     }
     if (result.skipped > skippedBefore) result.skippedOps!.push(op);

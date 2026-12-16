@@ -39,7 +39,7 @@
      SaveState     execute.ts:248-268  per-resource save, async, best-effort
      Fail          execute.ts:504      a provider op fails
      FailSave      execute.ts:532-569  pre-rollback save of newResources
-     FailJournal   execute/rollback-after-failure.ts:176-186 (--no-rollback) appends a segment
+     FailJournal   execute/rollback-after-failure.ts:173-183 (--no-rollback) appends a segment
                    (s3-state-backend/rollback-journal.ts:54-72)
      FinalSave     deploy-flow.ts:816  success save; deploy-flow.ts:794 stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
@@ -49,7 +49,7 @@
      SettleDelFail rollback/settle.ts:291-311: DeleteObject failed -> markRollbackJournalSuperseded
                    (ids only read by prior-attempt-scope.ts:178 and plan/failed-ops.ts:490,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
-     RbStart       cli/commands/rollback/replay.ts:217 load journal; :372 set aside a
+     RbStart       cli/commands/rollback/replay.ts:216 load journal; :372 set aside a
                    superseded segment's completed ops; :670 newest-first loop
      RbAct         rollback-executor/plan/classify.ts:377-399 (CREATE: delete iff state record
                    has the op's physical id), :400-499 (in-place UPDATE: revert iff same id)

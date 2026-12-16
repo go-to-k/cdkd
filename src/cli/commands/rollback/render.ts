@@ -34,6 +34,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { customResourcesFailedWithoutApp } from '../../../local/custom-resource-runtime-gate.js';
 import {
+  forgetRevertRefusals,
   keptForRefusedReaders,
   revertsRefusedAsInvalid,
 } from '../../../deployment/rollback-executor/invalid-refusals.js';
@@ -84,10 +85,12 @@ export function failedRollbackTail(
   // go-to-k/cdkd#8470: a revert AWS refused as an invalid request fails the
   // same way on every re-run, so its ways out are named. The re-run stays
   // only while some other failure may still clear.
+  // Read once: the records are this run's, so the tail consumes them.
   const refused = revertsRefusedAsInvalid(stackName);
+  const permanent = refused.length + keptForRefusedReaders(stackName).length;
+  forgetRevertRefusals(stackName);
   if (emulatorFailures.length === 0 && refused.length > 0) {
     const wayOut = refusedRevertsWayOut(stackName, refused);
-    const permanent = refused.length + keptForRefusedReaders(stackName).length;
     return permanent >= totalFailures
       ? '.' + wayOut.prose + drop + wayOut.lines
       : ' — re-run the rollback to retry.' +
