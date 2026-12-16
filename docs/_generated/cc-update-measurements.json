@@ -2448,7 +2448,7 @@
     }
   ],
   "population": {
-    "types": 1860,
+    "types": 1861,
     "measured": 328,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
@@ -2740,7 +2740,6 @@
       "AWS::S3::MultiRegionAccessPoint",
       "AWS::S3Files::AccessPoint",
       "AWS::S3Tables::Namespace",
-      "AWS::S3Vectors::VectorBucket",
       "AWS::SES::EmailIdentityCertificate",
       "AWS::SES::MailManagerAddonInstance",
       "AWS::SES::MailManagerAddonSubscription",

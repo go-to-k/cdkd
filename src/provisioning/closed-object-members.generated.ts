@@ -382,7 +382,7 @@ export const CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::S3Vectors::VectorBucket',
-    '{"EncryptionConfiguration":["KmsKeyArn","SseType"],"Tags":["Key","Value"]}',
+    '{"EncryptionConfiguration":["KmsKeyArn","SseType"],"LoggingConfiguration":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"LoggingConfiguration.TargetObjectKeyFormat":["PartitionedPrefix"],"LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":["PartitionDateSource"],"Tags":["Key","Value"]}',
   ],
   [
     'AWS::Scheduler::Schedule',
@@ -1203,7 +1203,7 @@ export const CFN_REFUSED_CLOSED_OBJECT_MEMBERS: ReadonlyMap<string, string> = ne
   ],
   [
     'AWS::CleanRooms::IntermediateTable',
-    '{"AnalysisRules":{"$":["Policy","Type"],"Policy":{"$":["V1"],"V1":{"$":["Custom"],"Custom":{"$":["AdditionalAnalyses","AggregationThresholds","AllowedAnalyses","AllowedAnalysisProviders","AllowedResultReceivers","ComparisonControls","DifferentialPrivacy","DisallowedOutputColumns"],"AggregationThresholds":{"$":["AllowedAggregateExpressionType","IdentityColumns","MinimumIdentityCount","OutputColumnThresholds","Type"],"OutputColumnThresholds":{"$":["MinimumIdentityCount","OutputColumnName"]}},"ComparisonControls":{"$":["AllowedColumnComparisonColumns","AllowedLiteralComparisonColumns"]},"DifferentialPrivacy":{"$":["Columns"],"Columns":{"$":["Name"]}}}}}},"PopulationAnalysisConfiguration":{"$":["SqlParameters"],"SqlParameters":{"$":["AnalysisTemplateArn","QueryString"]}},"Tags":{"$":["Key","Value"]}}',
+    '{"AnalysisRules":{"$":["Policy","Type"],"Policy":{"$":["V1"],"V1":{"$":["Custom"],"Custom":{"$":["AdditionalAnalyses","AggregationThresholds","AllowedAnalyses","AllowedAnalysisProviders","AllowedResultReceivers","ComparisonControls","DifferentialPrivacy","DisallowedOutputColumns"],"AggregationThresholds":{"$":["AllowedAggregateExpressionType","IdentityColumns","MinimumIdentityCount","OutputColumnThresholds","Type"],"OutputColumnThresholds":{"$":["MinimumIdentityCount","OutputColumnName"]}},"ComparisonControls":{"$":["AllowedColumnComparisonColumns","AllowedLiteralComparisonColumns"]},"DifferentialPrivacy":{"$":["Columns"],"Columns":{"$":["Name"]}}}}}},"PopulationAnalysisConfiguration":{"$":["JobParameters","SqlParameters"],"SqlParameters":{"$":["AnalysisTemplateArn","QueryString"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   [
     'AWS::CleanRooms::Membership',

@@ -1495,7 +1495,12 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
   ],
   [
     'AWS::S3Vectors::VectorBucket',
-    new Map<string, readonly string[]>([['Tags', ['Key', 'Value']]]),
+    new Map<string, readonly string[]>([
+      ['LoggingConfiguration', ['TargetBucket', 'TargetObjectKeyFormat', 'TargetPrefix']],
+      ['LoggingConfiguration.TargetObjectKeyFormat', ['PartitionedPrefix']],
+      ['LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix', ['PartitionDateSource']],
+      ['Tags', ['Key', 'Value']],
+    ]),
   ],
   [
     'AWS::Scheduler::Schedule',

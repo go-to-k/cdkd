@@ -23,10 +23,10 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1860**
+- Population: **1861**
 - Measured: **328**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
-- No mutable property, read from the schema (no row): **342**
+- No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
 - Not yet measured (baseline): **1182**
 
@@ -323,7 +323,6 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 - AWS::S3::MultiRegionAccessPoint
 - AWS::S3Files::AccessPoint
 - AWS::S3Tables::Namespace
-- AWS::S3Vectors::VectorBucket
 - AWS::SES::EmailIdentityCertificate
 - AWS::SES::MailManagerAddonInstance
 - AWS::SES::MailManagerAddonSubscription

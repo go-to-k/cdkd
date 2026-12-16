@@ -1,7 +1,7 @@
 {
   "_comment": ["Every resource type in the public CloudFormation registry schema bundle (us-east-1, then","us-west-2, eu-west-1, eu-central-1, ap-northeast-1, us-east-2 for a type it lacks) with the nested `required` lists its schema","reaches only through a oneOf / anyOf arm or an allOf member (combinator) or under a definition","no property reaches (orphan, keyed <Definition>.<path>); {unmodelled: <schema digest>} where","the walk refuses a conditional schema. Every row needs a verdict or a line in","scripts/preflight-unmeasured-baseline.txt (preflight-verdict-population-8241.test.ts,","go-to-k/cdkd#8241). Refresh: `vp run gen:cfn-registry-create-only-paths` (network)."],
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"eu-central-1","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
+  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::Upload":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::CloudConnector":"eu-west-1","AWS::IoTManagedIntegrations::CredentialLocker":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::IoTManagedIntegrations::ProvisioningProfile":"eu-west-1","AWS::NimbleStudio::Studio":"eu-west-1","AWS::QuickSight::Account":"eu-central-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
   "types": {
     "AWS::ACMPCA::Certificate": {"combinator":{},"orphan":{}},
     "AWS::ACMPCA::CertificateAuthority": {"combinator":{},"orphan":{}},
@@ -263,6 +263,7 @@
     "AWS::Braket::SpendingLimit": {"combinator":{},"orphan":{}},
     "AWS::Budgets::Budget": {"combinator":{},"orphan":{}},
     "AWS::Budgets::BudgetsAction": {"combinator":{},"orphan":{}},
+    "AWS::CDK::Metadata": {"combinator":{},"orphan":{}},
     "AWS::CE::AnomalyMonitor": {"combinator":{},"orphan":{}},
     "AWS::CE::AnomalySubscription": {"combinator":{},"orphan":{}},
     "AWS::CE::CostCategory": {"combinator":{},"orphan":{}},
@@ -300,7 +301,7 @@
     "AWS::CleanRooms::ConfiguredTableAssociation": {"combinator":{},"orphan":{}},
     "AWS::CleanRooms::IdMappingTable": {"combinator":{},"orphan":{}},
     "AWS::CleanRooms::IdNamespaceAssociation": {"combinator":{},"orphan":{}},
-    "AWS::CleanRooms::IntermediateTable": {"combinator":{"AnalysisRules.Policy.V1.Custom":["AllowedAnalyses"],"AnalysisRules.Policy.V1.Custom.AggregationThresholds":["AllowedAggregateExpressionType","IdentityColumns","MinimumIdentityCount","Type"],"AnalysisRules.Policy.V1.Custom.AggregationThresholds.OutputColumnThresholds":["MinimumIdentityCount","OutputColumnName"],"AnalysisRules.Policy.V1.Custom.ComparisonControls":["AllowedColumnComparisonColumns","AllowedLiteralComparisonColumns"],"AnalysisRules.Policy.V1.Custom.DifferentialPrivacy":["Columns"],"AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns":["Name"]},"orphan":{}},
+    "AWS::CleanRooms::IntermediateTable": {"combinator":{"AnalysisRules.Policy.V1.Custom":["AllowedAnalyses"],"AnalysisRules.Policy.V1.Custom.AggregationThresholds":["AllowedAggregateExpressionType","IdentityColumns","MinimumIdentityCount","Type"],"AnalysisRules.Policy.V1.Custom.AggregationThresholds.OutputColumnThresholds":["MinimumIdentityCount","OutputColumnName"],"AnalysisRules.Policy.V1.Custom.ComparisonControls":["AllowedColumnComparisonColumns","AllowedLiteralComparisonColumns"],"AnalysisRules.Policy.V1.Custom.DifferentialPrivacy":["Columns"],"AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns":["Name"],"PopulationAnalysisConfiguration.JobParameters":["AnalysisTemplateArn"]},"orphan":{}},
     "AWS::CleanRooms::Membership": {"combinator":{},"orphan":{}},
     "AWS::CleanRooms::PrivacyBudgetTemplate": {"combinator":{},"orphan":{}},
     "AWS::CleanRoomsML::ConfiguredModelAlgorithm": {"combinator":{},"orphan":{}},

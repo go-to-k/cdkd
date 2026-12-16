@@ -1075,11 +1075,11 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
       readOnly: new Set<string>([
         'ClusterResourceId',
         'Endpoint',
-        'Id',
+        'PortAsString',
         'ReadEndpoint',
         'ServerlessV2PlatformVersion',
       ]),
-      primaryIdentifier: new Set<string>(['Id']),
+      primaryIdentifier: new Set<string>(['DBClusterIdentifier']),
       ccRouteUnavailable: true,
     },
   ],
@@ -3540,7 +3540,9 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     'AWS::S3Vectors::VectorBucket',
     {
       handled: new Set<string>(['EncryptionConfiguration', 'Tags', 'VectorBucketName']),
-      sdkUnwired: new Map<string, string>(),
+      sdkUnwired: new Map<string, string>([
+        ['LoggingConfiguration', 'not yet implemented by cdkd'],
+      ]),
       createOnlyDrops: new Set<string>(),
       readOnly: new Set<string>(['CreationTime', 'VectorBucketArn']),
       primaryIdentifier: new Set<string>(['VectorBucketArn']),
