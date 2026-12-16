@@ -81,7 +81,8 @@
     {
       "flag": "--aws-emulator",
       "integs": [
-        "local-aws-emulator"
+        "local-aws-emulator",
+        "local-invoke-aws-emulator-mixed-cfn"
       ]
     },
     {
@@ -470,6 +471,7 @@
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-invoke-agentcore-from-state",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-invoke-from-cfn-stack-multi-stack",
         "local-invoke-from-state",
@@ -1288,6 +1290,7 @@
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-invoke-agentcore-from-state",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-invoke-from-cfn-stack-multi-stack",
         "local-invoke-from-state",
@@ -2018,6 +2021,7 @@
         "listener-cert-vgw-propagation",
         "local-engine-role-identity",
         "local-invoke-agentcore-from-state",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-invoke-from-cfn-stack-multi-stack",
         "local-invoke-from-state",
@@ -2809,6 +2813,7 @@
         "listener-cert-vgw-propagation",
         "local-engine-role-identity",
         "local-invoke-agentcore-from-state",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
         "local-invoke-nested-stack-from-state",
         "local-run-task-from-state",

@@ -2498,6 +2498,11 @@
       ]
     },
     {
+      "name": "local-invoke-aws-emulator-mixed-cfn",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "local-invoke-buildkit",
       "annotated": true,
       "scenarios": [
@@ -5116,6 +5121,7 @@
     "listener-cert-vgw-propagation",
     "local-aws-emulator",
     "local-engine-role-identity",
+    "local-invoke-aws-emulator-mixed-cfn",
     "local-start-agentcore",
     "local-start-alb",
     "local-start-alb-cognito-from-state",

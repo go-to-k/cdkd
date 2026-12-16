@@ -17,7 +17,11 @@ import { localCommandSynthesizer } from '../local-host-synthesizer.js';
 import { refuseFailedLookups } from '../../../synthesis/failed-lookups.js';
 import { resolveApp } from '../../config-loader.js';
 import { readCdkPathOrUndefined } from '../../cdk-path.js';
-import { createLocalStateProvider, withDeployedStackName } from '../local-state-source.js';
+import {
+  createLocalStateProvider,
+  resolveCfnFallbackRegion,
+  withDeployedStackName,
+} from '../local-state-source.js';
 import {
   resolveLambdaTarget,
   type ResolvedImageLambda,
@@ -692,7 +696,9 @@ async function resolveInvokeTemplateEnvWith(
   const stateProvider = createLocalStateProvider(
     options,
     lambda.stack.stackName,
-    lambda.stack.region,
+    // A profile-only region still reaches the CloudFormation read (and, under
+    // `--aws-emulator`, the detection of the emulator copy), as on invoke-agentcore.
+    await resolveCfnFallbackRegion(options, lambda.stack.region),
     { workload }
   );
   if (stateProvider) {
