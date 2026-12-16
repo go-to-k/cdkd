@@ -31,7 +31,7 @@ Each `cdkd local` command runs one kind of code:
 | A Lambda Web Function | [`cdkd local start-web-function`](local-start-web-function.md) |
 | A Lambda MicroVM | [`cdkd local start-microvm`](local-start-microvm.md) |
 
-The examples below use `cdkd local invoke`. Every command in the table takes
+Most examples below use `cdkd local invoke`. Every command in the table takes
 the same `--from-state`, `--aws-emulator` and `--env-vars` flags. What the
 `--env-vars` file can set differs by command; each command's page has its
 shape.
@@ -40,7 +40,8 @@ shape.
 > A stack with a Docker image asset cannot be deployed into AWS Emulator.
 > Keep container-image functions and ECS tasks in a stack you do not deploy
 > there: `cdkd local` builds their images on your machine. See
-> [A Docker image asset is refused](aws-emulator.md#a-docker-image-asset-is-refused).
+> [A Docker image asset is refused](aws-emulator.md#a-docker-image-asset-is-refused),
+> or [test without deploying a test copy](#test-without-deploying-a-test-copy).
 
 ```bash
 # deploy a test copy of the stack into AWS Emulator
@@ -54,7 +55,9 @@ cdkd local invoke MyStack/Handler --from-state --aws-emulator --env-vars env.jso
 What you no longer maintain:
 
 - **No `.env` file.** Table names, queue URLs and ARNs come from the
-  deployed stacks.
+  deployed stacks. Only the values you deliberately replace with local ones
+  stay in `--env-vars`; see
+  [Values you replace on purpose](#values-you-replace-on-purpose).
 - **No secret values in your files or your CI settings.** Secrets stay in
   the shared stack. The handler reads one there through its ARN, or cdkd
   resolves a `{{resolve:secretsmanager:...}}` reference when the container
@@ -190,6 +193,126 @@ To test an API, start
 background and send requests to it; see
 [`cdkd local start-api`](local-start-api.md).
 
+## Which values need a state flag
+
+A value fixed at synth, such as a constant from your config or a string built
+from one, is already in the template cdkd synthesizes, so it reaches the code
+with no state flag. `--from-state` and `--from-cfn-stack` are needed only for
+values a deploy decides:
+
+| Value in the template | Without a state flag | With `--from-state` | With `--from-cfn-stack` |
+| --- | --- | --- | --- |
+| A literal, or a string built from literals | Passed as it is | Passed as it is | Passed as it is |
+| `Ref` of a resource | Dropped with a warning naming the variable | The deployed value | The deployed value |
+| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Read back from the deployed resource; if still unresolved, filled from a Lambda's deployed environment or dropped with a warning naming the cause |
+| An SSM-typed parameter, such as `valueForStringParameter` | Dropped with a warning naming the variable | The parameter's value | The parameter's value |
+
+Synthesize with the same CDK context (`-c`) as the shared stack's deploy, or
+the literals can differ from the deployed ones.
+[Value resolution in local execution](local-emulation-value-resolution.md)
+has every case.
+
+## Values you replace on purpose
+
+Some values should not come from the shared stack: the database and Redis
+hosts and their credentials when the test uses local containers, or a switch
+that puts the app in a local mode. Set those, and only those, in the
+`--env-vars` file:
+
+```json
+{
+  "Api": {
+    "DB_HOST": "host.docker.internal",
+    "DB_PASSWORD": "test",
+    "REDIS_HOST": "host.docker.internal"
+  }
+}
+```
+
+For an ECS task the file is keyed by container name (`Api` above). A key the
+file gives wins over the stack's value. For an ECS task, a key
+listed under the container's `secrets` is then not fetched from AWS at all;
+`--verbose` logs `Secret <container>.<KEY> not fetched: --env-vars gives this
+key.` For a Lambda function, the key skips the state lookup the same way.
+
+## Test without deploying a test copy
+
+A stack with a Docker image asset cannot be deployed into AWS Emulator, and an
+ECS service often has one. Such an app can still be tested: deploy nothing to
+the emulator, create the emulator resources the test needs in its setup, and
+take every other value from the shared stack.
+
+::: steps
+
+1. Mark the services that stay on real AWS
+
+   ```json
+   {
+     "Parameters": {
+       "AWS_ENDPOINT_URL_SECRETS_MANAGER": "real-aws",
+       "AWS_ENDPOINT_URL_SSM": "real-aws",
+       "AWS_ENDPOINT_URL_KMS": "real-aws"
+     }
+   }
+   ```
+
+   Every other service, such as Cognito, goes to the emulator.
+
+2. Create the emulator resources in the test setup
+
+   Start the emulator as in [Run the emulator](aws-emulator.md#run-the-emulator).
+   With an AWS SDK pointed at the emulator, create what the code calls, such
+   as a Cognito user pool and a test user. A value the app holds as a fixed
+   string, such as the user pool ID, goes in the `--env-vars` file with the
+   ID the setup created.
+
+3. Run the code with the shared stack's values
+
+   ```bash
+   cdkd local run-task MyStack/ApiTask --aws-emulator --from-cfn-stack \
+     --env-vars env.json --detach
+   ```
+
+:::
+
+With no copy of the stack in the emulator, a stack whose other resources the
+code references gets a warning that it `could not be read from AWS Emulator`,
+naming the resources that `stay unresolved`. That warning is
+expected here. The marked services' values still come from the shared stack;
+the other resources stay unresolved, so give any of them the code needs in
+`--env-vars`.
+
+## Test a long-running service
+
+An API server in an ECS task keeps running, so start it detached, run the
+tests against it, and stop it:
+
+```bash
+set -euo pipefail
+# clear what an earlier run left behind
+cdkd local stop-task MyStack/ApiTask
+# returns once the task is healthy, or fails naming the container
+cdkd local run-task MyStack/ApiTask --aws-emulator --from-cfn-stack \
+  --env-vars env.json --detach
+trap 'cdkd local stop-task MyStack/ApiTask' EXIT
+npm run test:integration   # sends HTTP requests to the task's published port
+```
+
+`--detach` waits until the task is healthy before it returns:
+
+| Health source | Used when |
+| --- | --- |
+| The containers' `HealthCheck` | An essential container defines one. |
+| The load balancer target group's health check | No essential container defines one, and an ECS service in the stack puts the task behind an ALB or NLB target group. |
+| None | Neither exists: `--detach` returns once the containers start. |
+
+If an essential container reports unhealthy or exits, or `--wait-timeout`
+passes, `run-task` exits non-zero, names the container and keeps the task for
+inspection. `--no-wait` returns as soon as the containers start.
+`stop-task <target>` stops every recorded task of that target started on the
+same Docker engine; see
+[List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
+
 ## What reaches real AWS
 
 | Call | Goes to |
@@ -220,6 +343,34 @@ The test's identity needs only reads:
 The handler's calls to a service you do not mark go to the emulator, so they
 need no permission in real AWS. The account lookup, `sts:GetCallerIdentity`,
 needs no permission either.
+
+## Credentials inside the container
+
+In mixed mode, a container that keeps a `"real-aws"` exception gets your real
+credentials. A container with no exception gets only the emulator's keys.
+
+For `cdkd local run-task`:
+
+| cdkd run with | The container gets |
+| --- | --- |
+| `--profile <name>`, on your machine | The access-key variables, plus a credentials file named by `AWS_SHARED_CREDENTIALS_FILE` that holds profile `<name>`; no `AWS_PROFILE` |
+| No `--profile`, such as an IAM role in CI | The access-key variables only: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials |
+
+A container that takes a real task role through `--assume-task-role` gets the
+role's keys and no credentials file.
+
+So read credentials with the SDK's default chain in the app, not a fixed
+profile such as `fromNodeProviderChain({ profile })`: the default chain uses
+the access-key variables in both rows. Code that names a profile explicitly
+works only in the first row. Pass `--profile` on your machine from the same
+setting the app uses locally, such as the environment variable holding your
+development profile name, and omit it in CI so the role's credentials are
+used. A Lambda function run with `--profile` gets that profile instead; see
+[`cdkd local invoke`](local-invoke.md).
+
+A CI step that unsets the `AWS_*` variables before running cdkd also removes
+an IAM role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`,
+and cdkd then finds no credentials. Leave them set.
 
 ## Run the tests in GitHub Actions
 

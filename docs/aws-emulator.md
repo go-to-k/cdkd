@@ -864,7 +864,30 @@ const kinesis = new KinesisClient({ requestHandler: new NodeHttpHandler() });
 A stack with a Docker image asset cannot be deployed into the emulator. Keep
 container-image functions and ECS tasks in a stack you do not deploy there:
 `cdkd local` builds their images on your machine, and runs them without a
-deploy.
+deploy. To test such an app, see
+[Test without deploying a test copy](local-integration-tests.md#test-without-deploying-a-test-copy).
+
+### A Cognito token from the emulator fails verification
+
+An ID token issued by the emulator's Cognito carries
+`iss: https://127.0.0.1:<port>/<userPoolId>`. `CognitoJwtVerifier` from
+`aws-jwt-verify` builds the issuer and the JWKS URL from
+`cognito-idp.<region>.amazonaws.com`, so it rejects the token.
+
+Let the app take the issuer and the JWKS URL from its configuration, and
+verify with `JwtVerifier` (`JwtRsaVerifier` before `aws-jwt-verify` 5) instead
+of `CognitoJwtVerifier`. In the test, point both at the emulator through
+`--env-vars`. A container can reach the emulator's JWKS at
+`https://127.0.0.1:<port>/<userPoolId>/.well-known/jwks.json`, in mixed mode
+too.
+
+To change neither the image nor the app's code, load a preload module in the
+test only, with `NODE_OPTIONS=--import=data:text/javascript;base64,<module>`
+in the `--env-vars` file. The module replaces
+`CognitoJwtVerifier.parseUserPoolId` so that it returns the emulator's issuer
+and JWKS URL. This relies on the library's internals: `aws-jwt-verify` 5.2 and
+later call it a second time with an issuer argument, and the replacement must
+pass that call to the original, or the verifier refuses the duplicate issuer.
 
 ## Related
 
