@@ -54,10 +54,13 @@ cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log deliv
 cc-abandoned-create-resume	2026-12-10T05:06:30Z	PASS	216	verify.sh	rc ok, orph clean, step D #7975
 cc-api-fallback	2026-12-16T02:22:19Z	PASS	277	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
 cc-api-fallback-transitions	2026-12-16T02:24:17Z	PASS	90	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
+cc-api-fallback	2026-12-16T01:41:28Z	PASS	311	verify.sh	16c34ddd7 plus #8332 source snapshot, us-east-1, isolated stack, HTTP and REST API names, IAM role and definition bucket, destroy 0 errors and 0 remaining orphans
+cc-api-fallback-transitions	2026-12-16T01:45:26Z	PASS	105	verify.sh	16c34ddd7 plus #8332 source snapshot, us-east-1, isolated stacks and HTTP API names, destroy 0 errors and 0 remaining orphans
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-15T09:52:58Z	PASS	561	verify.sh	rc ok, orph clean
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone
+cc-elbv2-attributes	2026-12-16T01:29:18Z	PASS	586	verify.sh	cdac46a15 plus #8332 source snapshot, us-east-1, SDK and CC both pass, unchanged IDs and all 48 attributes by route, destroy 0 errors and 0 orphans
 cc-final-snapshot-handlers	2026-12-13T16:12:54Z	PASS	1193	verify.sh	rc ok, orph clean, #8247 stateful candidates
 cc-getatt-readback	2026-11-29T12:50:34Z	PASS	102	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-glue-catalog-encryption	2026-11-29T11:24:17Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -445,6 +448,7 @@ monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5
 multi-asset	2026-11-29T12:48:37Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 multi-resource	2026-12-16T02:29:23Z	PASS	99	standard	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
+multi-resource	2026-12-16T01:51:54Z	PASS	70	standard	16c34ddd7 plus #8332 source snapshot, us-east-1, isolated stack and state prefix, preplaced ZIPs and asset marker unchanged, skip-assets and no-auto-asset-storage, destroy 0 errors and 0 remaining orphans
 multi-stack-deps	2026-12-15T16:59:29Z	PASS	78	standard	rc ok, orph clean, us-east-1
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -507,6 +511,7 @@ recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, or
 recreate-sns-topic-subscriptions	2026-12-15T16:50:45Z	PASS	161	verify.sh	rc ok, orph clean, us-east-1
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 recreate-via-cc-api	2026-12-16T02:27:15Z	PASS	151	verify.sh	#8336 c00b1476a plus four source files, us-east-1, isolated prefix and names, destroy clean, independent AWS/state postflight PASS
+recreate-via-cc-api	2026-12-16T01:49:39Z	PASS	170	verify.sh	16c34ddd7 plus #8332 source snapshot, us-east-1, isolated stack, Lambda and bucket, private temporary paths, destroy 0 errors and 0 remaining orphans
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-11-28T21:12:32Z	PASS	280	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)

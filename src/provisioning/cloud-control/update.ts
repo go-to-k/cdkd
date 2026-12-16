@@ -26,6 +26,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { withGuardDutyDetectorReadBackOps } from '../guardduty-detector-patch.js';
 import { withListenerRuleConditionOps } from '../elbv2-listener-rule-patch.js';
+import { withChangedElbv2Attributes } from '../elbv2-attributes-patch.js';
 import {
   describeNonModifiableOptionSettings,
   withRdsOptionGroupReadBackSettingsPruned,
@@ -404,17 +405,11 @@ export async function updateInIdLogScope(
       }
       patch = gen(previousWithoutWriteOnly);
       if (patch.length === 0) {
-        // The only "changes" were write-only properties REMOVED from the
-        // desired properties — Cloud Control cannot remove what its read
-        // handler never returns, so there is nothing to send.
+        // Cloud Control cannot remove write-only keys absent from its read model.
         this.logger.debug(
           `Only removed write-only properties detected for ${logicalId}, skipping update`
         );
-        return {
-          physicalId,
-          wasReplaced: false,
-          ...sentNothing,
-        };
+        return { physicalId, wasReplaced: false, ...sentNothing };
       }
     }
 
@@ -427,9 +422,14 @@ export async function updateInIdLogScope(
       context?.desiredFromAwsReadback === true ? { previous: cleanPreviousProperties } : undefined
     );
 
-    // go-to-k/cdkd#6663: a listener rule's read model spells each path /
-    // host condition twice, which `ModifyRule` refuses; see the helper.
+    // ModifyRule refuses the read model's duplicate host and path conditions (#6663).
     patch = withListenerRuleConditionOps(resourceType, patch, cleanProperties);
+
+    // ELBv2 merges by key. Replaying every default can exceed the request limit (#8332).
+    if (context?.desiredFromAwsReadback === true) {
+      patch = withChangedElbv2Attributes(resourceType, patch, cleanPreviousProperties);
+      if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
+    }
 
     // go-to-k/cdkd#6569: some read models spell "not set" as an empty
     // collection the update API refuses (an Image Builder infrastructure

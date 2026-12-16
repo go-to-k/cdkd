@@ -18,7 +18,7 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:276).
+                  pair (cloud-control/update.ts:277).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side

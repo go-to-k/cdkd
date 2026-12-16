@@ -33,6 +33,7 @@ const texts: HelperTexts = {
   'cc-read-back-respelled-strings':
     "export const CC_READ_BACK_RESPELLED_KEYS: Readonly<Record<string, readonly string[]>> = {\n  'AWS::Amplify::App': ['CustomHeaders'],\n};\n",
   'guardduty-detector-patch': "const DETECTOR_TYPE = 'AWS::GuardDuty::Detector';\n",
+  'elbv2-attributes-patch': "const LB_TYPE = 'AWS::ELBv2::LoadBalancer';\nconst LISTENER_TYPE = 'AWS::ELBv2::Listener';\n",
   'elbv2-listener-rule-patch': "const LISTENER_RULE_TYPE = 'AWS::ELBv2::ListenerRule';\n",
   'rds-option-group-patch': "const OPTION_GROUP_TYPE = 'AWS::RDS::OptionGroup';\n",
 };
@@ -46,6 +47,8 @@ const good: CcUpdateMeasurement[] = [
   }),
   row({ type: 'AWS::Amplify::App', result: 'refuses', fix: 'cc-read-back-respelled-strings' }),
   row({ type: 'AWS::GuardDuty::Detector', result: 'refuses', fix: 'guardduty-detector-patch' }),
+  row({ type: 'AWS::ELBv2::LoadBalancer', result: 'refuses', fix: 'elbv2-attributes-patch' }),
+  row({ type: 'AWS::ELBv2::Listener', sharesFixWith: 'AWS::ELBv2::LoadBalancer' }),
   row({ type: 'AWS::ELBv2::ListenerRule', result: 'refuses', fix: 'elbv2-listener-rule-patch' }),
   row({ type: 'AWS::RDS::OptionGroup', result: 'refuses', fix: 'rds-option-group-patch' }),
 ];
@@ -207,6 +210,22 @@ describe('gen-cc-update-measurements findProblems', () => {
     expect(findProblems(rows, texts).join('\n')).toContain('AWS::DataSync::Task: registered in');
     const clean = [row({ type: 'AWS::DataSync::Task' }), ...good.slice(1)];
     expect(findProblems(clean, texts).join('\n')).toContain('AWS::DataSync::Task: registered in');
+  });
+
+  it('only permits a measured clean control tied to a refusal in the same helper', () => {
+    const lb = 'AWS::ELBv2::LoadBalancer';
+    const listener = 'AWS::ELBv2::Listener';
+    expect(findProblems(good, texts)).toEqual([]);
+    for (const sharesFixWith of [listener, 'AWS::ELBv2::ListenerRule', 'AWS::Missing::Type']) {
+      const rows = good.map((r) => r.type === listener ? { ...r, sharesFixWith } : r);
+      expect(findProblems(rows, texts).join('\n')).toContain('a clean control');
+    }
+    const withoutRefusal = good.map((r) => r.type === lb ? row({type:lb}) : r);
+    expect(findProblems(withoutRefusal, texts).join('\n')).toContain('a clean control');
+    const unmeasured = good.map((r) => r.type === listener ? { ...r, measured: '' } : r);
+    expect(findProblems(unmeasured, texts).join('\n')).toContain('a clean control');
+    const unrelated = row({type: 'AWS::Other::Type', sharesFixWith: lb});
+    expect(findProblems([...good, unrelated], texts).join('\n')).toContain('a clean control');
   });
 
   it('(e) refuses a duplicate type', () => {
