@@ -123,10 +123,11 @@ function withoutRecordOidcSecret(record: unknown): unknown {
     : record['properties'];
   if (observed === record['observedProperties'] && properties === record['properties'])
     return record;
-  const out: Bag = { ...record };
-  if (observed !== record['observedProperties']) out['observedProperties'] = observed;
-  if (properties !== record['properties']) out['properties'] = properties;
-  return out;
+  return {
+    ...record,
+    ...(observed !== record['observedProperties'] && { observedProperties: observed }),
+    ...(properties !== record['properties'] && { properties }),
+  };
 }
 
 /** A list of `{ state: <record> }` entries (orphans, superseded records) with each record stripped. */
