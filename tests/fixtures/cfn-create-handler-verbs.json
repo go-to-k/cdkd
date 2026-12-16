@@ -579,7 +579,6 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:Confirm","directconnect:Create","sts:Assume"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:Create","ds:Disable","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
     "AWS::DirectoryService::SimpleAD": ["ds:Create","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
-    "AWS::DocDB::DBCluster": ["kms:Create","kms:Decrypt","kms:Generate","rds:Create","rds:Modify","rds:Restore","secretsmanager:Create"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:Create","rds:Modify"],
     "AWS::DocDB::DBInstance": ["rds:Create"],
     "AWS::DocDB::DBSubnetGroup": ["rds:Create"],
