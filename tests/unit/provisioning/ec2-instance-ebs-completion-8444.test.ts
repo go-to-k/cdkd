@@ -1,0 +1,483 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  DescribeImagesCommand,
+  DescribeInstancesCommand,
+  DescribeSnapshotsCommand,
+  DescribeVolumesCommand,
+} from '@aws-sdk/client-ec2';
+
+const mockSend = vi.fn();
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    ec2: { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } },
+  }),
+}));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const childLogger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({
+      child: () => childLogger,
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    }),
+  };
+});
+
+import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { INSTANCE_EBS_COMPLETION } from '../../../src/provisioning/providers/ec2/instance-drift-ebs.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const TYPE = 'AWS::EC2::Instance';
+const AMI = 'ami-0123456789abcdef0';
+const AMI_SNAPSHOT = 'snap-0aaaaaaaaaaaaaaaa';
+const KEY = 'arn:aws:kms:us-east-1:111111111111:key/00000000-0000-0000-0000-000000000000';
+
+/** The AL2023 AMI's mapping (DescribeImages, us-east-1). */
+const AMI_ROOT = {
+  DeleteOnTermination: true,
+  Iops: 3000,
+  SnapshotId: AMI_SNAPSHOT,
+  VolumeSize: 8,
+  VolumeType: 'gp3',
+  Throughput: 125,
+  Encrypted: false,
+};
+
+/** One live device: the DescribeInstances `DeleteOnTermination` and the DescribeVolumes volume. */
+interface LiveDevice {
+  device: string;
+  dot: boolean;
+  volume: Record<string, unknown>;
+}
+
+/**
+ * go-to-k/cdkd#8444: what each launch request returned, measured us-east-1
+ * (2026-12-16) with RunInstances on the AL2023 AMI. `declared` is the
+ * mapping the request sent; `live` the volume DescribeVolumes returned.
+ */
+const MEASURED: ReadonlyArray<{ label: string; declared: Record<string, unknown>; live: LiveDevice }> = [
+  {
+    label: 'gp2 root, 8 GiB',
+    declared: { DeviceName: '/dev/xvda', Ebs: { VolumeSize: 8, VolumeType: 'gp2' } },
+    live: {
+      device: '/dev/xvda',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: 8, Iops: 100, Encrypted: false, SnapshotId: AMI_SNAPSHOT },
+    },
+  },
+  {
+    label: 'root declaring only its size',
+    declared: { DeviceName: '/dev/xvda', Ebs: { VolumeSize: 10 } },
+    live: {
+      device: '/dev/xvda',
+      dot: true,
+      volume: {
+        VolumeType: 'gp3',
+        Size: 10,
+        Iops: 3000,
+        Throughput: 125,
+        Encrypted: false,
+        SnapshotId: AMI_SNAPSHOT,
+      },
+    },
+  },
+  {
+    label: 'root declaring only its type',
+    declared: { DeviceName: '/dev/xvda', Ebs: { VolumeType: 'gp2' } },
+    live: {
+      device: '/dev/xvda',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: 8, Iops: 100, Encrypted: false, SnapshotId: AMI_SNAPSHOT },
+    },
+  },
+  {
+    label: 'CDK root (gp3, size, DeleteOnTermination)',
+    declared: {
+      DeviceName: '/dev/xvda',
+      Ebs: { DeleteOnTermination: true, VolumeType: 'gp3', VolumeSize: 8 },
+    },
+    live: {
+      device: '/dev/xvda',
+      dot: true,
+      volume: {
+        VolumeType: 'gp3',
+        Size: 8,
+        Iops: 3000,
+        Throughput: 125,
+        Encrypted: false,
+        SnapshotId: AMI_SNAPSHOT,
+      },
+    },
+  },
+  {
+    label: 'new volume declaring only its size',
+    declared: { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1 } },
+    live: {
+      device: '/dev/sdb',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: 1, Iops: 100, Encrypted: false, SnapshotId: '' },
+    },
+  },
+  {
+    label: 'gp3, 1 GiB',
+    declared: { DeviceName: '/dev/sdc', Ebs: { VolumeSize: 1, VolumeType: 'gp3' } },
+    live: {
+      device: '/dev/sdc',
+      dot: true,
+      volume: {
+        VolumeType: 'gp3',
+        Size: 1,
+        Iops: 3000,
+        Throughput: 125,
+        Encrypted: false,
+        SnapshotId: '',
+      },
+    },
+  },
+  ...(['st1', 'sc1'] as const).map((type) => ({
+    label: `${type}, 125 GiB`,
+    declared: { DeviceName: '/dev/sdd', Ebs: { VolumeSize: 125, VolumeType: type } },
+    live: {
+      device: '/dev/sdd',
+      dot: true,
+      volume: { VolumeType: type, Size: 125, Encrypted: false, SnapshotId: '' },
+    },
+  })),
+  {
+    label: 'standard, 1 GiB',
+    declared: { DeviceName: '/dev/sdf', Ebs: { VolumeSize: 1, VolumeType: 'standard' } },
+    live: {
+      device: '/dev/sdf',
+      dot: true,
+      volume: { VolumeType: 'standard', Size: 1, Encrypted: false, SnapshotId: '' },
+    },
+  },
+  ...(['io1', 'io2'] as const).map((type) => ({
+    label: `${type}, 4 GiB at 100 IOPS`,
+    declared: { DeviceName: '/dev/sdg', Ebs: { VolumeSize: 4, VolumeType: type, Iops: 100 } },
+    live: {
+      device: '/dev/sdg',
+      dot: true,
+      volume: { VolumeType: type, Size: 4, Iops: 100, Encrypted: false, SnapshotId: '' },
+    },
+  })),
+  {
+    label: 'gp2, 50 GiB',
+    declared: { DeviceName: '/dev/sdi', Ebs: { VolumeSize: 50, VolumeType: 'gp2' } },
+    live: {
+      device: '/dev/sdi',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: 50, Iops: 150, Encrypted: false, SnapshotId: '' },
+    },
+  },
+  {
+    label: 'gp2, 6000 GiB (IOPS cap)',
+    declared: { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 6000, VolumeType: 'gp2' } },
+    live: {
+      device: '/dev/sdb',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: 6000, Iops: 16000, Encrypted: false, SnapshotId: '' },
+    },
+  },
+  {
+    label: 'gp3 encrypted on the default key',
+    declared: {
+      DeviceName: '/dev/sdj',
+      Ebs: { VolumeSize: 1, VolumeType: 'gp3', Encrypted: true },
+    },
+    live: {
+      device: '/dev/sdj',
+      dot: true,
+      volume: {
+        VolumeType: 'gp3',
+        Size: 1,
+        Iops: 3000,
+        Throughput: 125,
+        Encrypted: true,
+        KmsKeyId: KEY,
+        SnapshotId: '',
+      },
+    },
+  },
+];
+
+interface Mocks {
+  /** DescribeImages answer: the AMI's mapping, or an Error to throw. */
+  ami?: Record<string, unknown> | Error;
+  snapshots?: Record<string, number>;
+}
+
+function liveInstance(devices: readonly LiveDevice[], mocks: Mocks = {}): void {
+  mockSend.mockImplementation((command: unknown) => {
+    if (command instanceof DescribeInstancesCommand) {
+      return Promise.resolve({
+        Reservations: [
+          {
+            Instances: [
+              {
+                InstanceId: 'i-1',
+                ImageId: AMI,
+                State: { Name: 'running' },
+                BlockDeviceMappings: devices.map((d, i) => ({
+                  DeviceName: d.device,
+                  Ebs: { VolumeId: `vol-${i}`, DeleteOnTermination: d.dot },
+                })),
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (command instanceof DescribeVolumesCommand) {
+      return Promise.resolve({
+        Volumes: devices.map((d, i) => ({ VolumeId: `vol-${i}`, ...d.volume })),
+      });
+    }
+    if (command instanceof DescribeImagesCommand) {
+      if (mocks.ami instanceof Error) return Promise.reject(mocks.ami);
+      return Promise.resolve({
+        Images: [
+          {
+            ImageId: AMI,
+            RootDeviceName: '/dev/xvda',
+            BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: mocks.ami ?? AMI_ROOT }],
+          },
+        ],
+      });
+    }
+    if (command instanceof DescribeSnapshotsCommand) {
+      const id = (command.input.SnapshotIds ?? [])[0]!;
+      const size = mocks.snapshots?.[id];
+      return Promise.resolve({
+        Snapshots: size === undefined ? [] : [{ SnapshotId: id, VolumeSize: size }],
+      });
+    }
+    return Promise.resolve({});
+  });
+}
+
+/** Real EC2 read, real comparison, the template as the only baseline. */
+async function templateDrift(mappings: unknown[], observed?: Record<string, unknown>): Promise<string[]> {
+  const provider = new EC2Provider();
+  const properties = { ImageId: AMI, BlockDeviceMappings: mappings };
+  const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<
+    string,
+    unknown
+  >;
+  const baseline = observed ?? properties;
+  const changes = await computeDriftChanges({
+    resource: {
+      resourceType: TYPE,
+      physicalId: 'i-1',
+      properties,
+      ...(observed && { observedProperties: observed }),
+      attributes: {},
+    } as unknown as ResourceState,
+    logicalId: 'Inst',
+    provider,
+    comparisonBaseline: baseline,
+    aws,
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return changes.map((c) => c.path);
+}
+
+const sent = (ctor: unknown): number => mockSend.mock.calls.filter(([c]) => c instanceof (ctor as never)).length;
+
+function withVolume(live: LiveDevice, patch: Record<string, unknown>, dot = live.dot): LiveDevice {
+  return { ...live, dot, volume: { ...live.volume, ...patch } };
+}
+
+describe("EC2 Instance template baseline vs the volume's undeclared members (go-to-k/cdkd#8444)", () => {
+  beforeEach(() => {
+    mockSend.mockReset();
+  });
+
+  it.each(MEASURED.map((m) => [m.label, m] as const))(
+    'a template declaring %s compares clean against the measured read',
+    async (_label, m) => {
+      liveInstance([m.live]);
+      await expect(templateDrift([m.declared])).resolves.toEqual([]);
+    }
+  );
+
+  it('every measured shape compares clean together, with one AMI lookup at most', async () => {
+    // Distinct devices: the 8 GiB gp2 root, the size-only new volume, and the rest.
+    const picked = MEASURED.filter((m, i, all) => all.findIndex((o) => o.live.device === m.live.device) === i);
+    liveInstance(picked.map((m) => m.live));
+    await expect(templateDrift(picked.map((m) => m.declared))).resolves.toEqual([]);
+    expect(sent(DescribeImagesCommand)).toBeLessThanOrEqual(1);
+  });
+
+  describe('a real change to an undeclared member is still drift', () => {
+    const gp3 = MEASURED.find((m) => m.label === 'gp3, 1 GiB')!;
+    const gp2Root = MEASURED.find((m) => m.label === 'gp2 root, 8 GiB')!;
+    const sizeOnlyRoot = MEASURED.find((m) => m.label === 'root declaring only its size')!;
+    const sizeOnlyNew = MEASURED.find((m) => m.label === 'new volume declaring only its size')!;
+    it.each([
+      ['gp3 IOPS raised', gp3, withVolume(gp3.live, { Iops: 4000 })],
+      ['gp3 throughput raised', gp3, withVolume(gp3.live, { Throughput: 250 })],
+      ['gp2 root moved to gp3 (type declared)', gp2Root, withVolume(gp2Root.live, { VolumeType: 'gp3', Iops: 3000, Throughput: 125 })],
+      ['root type changed from the AMI default', sizeOnlyRoot, withVolume(sizeOnlyRoot.live, { VolumeType: 'io2', Iops: 3000, Throughput: undefined })],
+      ['root grown past the AMI size', MEASURED.find((m) => m.label === 'root declaring only its type')!, withVolume(gp2Root.live, { Size: 20, Iops: 100 })],
+      ['new volume moved off the gp2 default', sizeOnlyNew, withVolume(sizeOnlyNew.live, { VolumeType: 'gp3', Iops: 3000, Throughput: 125 })],
+      ['DeleteOnTermination turned off', sizeOnlyNew, withVolume(sizeOnlyNew.live, {}, false)],
+      ['root DeleteOnTermination turned off', sizeOnlyRoot, withVolume(sizeOnlyRoot.live, {}, false)],
+    ])('%s', async (_label, m, live) => {
+      liveInstance([live]);
+      await expect(templateDrift([m.declared])).resolves.toEqual(['BlockDeviceMappings']);
+    });
+
+    it('a declared member that differs is drift (Encrypted, SnapshotId)', async () => {
+      liveInstance([gp3.live]);
+      const declared = gp3.declared as { DeviceName: string; Ebs: Record<string, unknown> };
+      await expect(
+        templateDrift([{ ...declared, Ebs: { ...declared.Ebs, Encrypted: true } }])
+      ).resolves.toEqual(['BlockDeviceMappings']);
+      await expect(
+        templateDrift([{ ...declared, Ebs: { ...declared.Ebs, SnapshotId: 'snap-0bbbbbbbbbbbbbbbb' } }])
+      ).resolves.toEqual(['BlockDeviceMappings']);
+    });
+  });
+
+  it('an unreadable AMI completes nothing it would derive from it, so the difference stays', async () => {
+    const m = MEASURED.find((x) => x.label === 'root declaring only its size')!;
+    liveInstance([m.live], { ami: Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }) });
+    await expect(templateDrift([m.declared])).resolves.toEqual(['BlockDeviceMappings']);
+  });
+
+  it('a declared snapshot sizes the volume it launched when the size is undeclared', async () => {
+    const snap = 'snap-0ccccccccccccccccc';
+    const declared = { DeviceName: '/dev/sdb', Ebs: { SnapshotId: snap } };
+    const live = (size: number): LiveDevice => ({
+      device: '/dev/sdb',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: size, Iops: 100, Encrypted: false, SnapshotId: snap },
+    });
+    liveInstance([live(5)], { snapshots: { [snap]: 5 } });
+    await expect(templateDrift([declared])).resolves.toEqual([]);
+    liveInstance([live(10)], { snapshots: { [snap]: 5 } });
+    await expect(templateDrift([declared])).resolves.toEqual(['BlockDeviceMappings']);
+    liveInstance([live(5)], { snapshots: {} });
+    await expect(templateDrift([declared])).resolves.toEqual(['BlockDeviceMappings']);
+  });
+
+  it('an observed baseline is compared as captured, with no lookup', async () => {
+    const m = MEASURED.find((x) => x.label === 'root declaring only its size')!;
+    liveInstance([m.live]);
+    const provider = new EC2Provider();
+    const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, {
+      BlockDeviceMappings: [m.declared],
+    })) as Record<string, unknown>;
+    mockSend.mockClear();
+    await expect(templateDrift([m.declared], aws)).resolves.toEqual([]);
+    expect(sent(DescribeImagesCommand)).toBe(0);
+    // An observed baseline that captured a different IOPS keeps it.
+    const bdm = aws['BlockDeviceMappings'] as Array<{ DeviceName: string; Ebs: Record<string, unknown> }>;
+    const stale = { ...aws, BlockDeviceMappings: [{ ...bdm[0]!, Ebs: { ...bdm[0]!.Ebs, Iops: 4000 } }] };
+    liveInstance([m.live]);
+    await expect(templateDrift([m.declared], stale)).resolves.toEqual(['BlockDeviceMappings']);
+  });
+
+  it('reports an undeclared DeleteOnTermination flip against the launch value', async () => {
+    const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
+    liveInstance([withVolume(m.live, {}, false)]);
+    const provider = new EC2Provider();
+    const properties = { ImageId: AMI, BlockDeviceMappings: [m.declared] };
+    const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
+    const [change, ...rest] = await computeDriftChanges({
+      resource: { resourceType: TYPE, physicalId: 'i-1', properties, attributes: {} } as unknown as ResourceState,
+      logicalId: 'Inst',
+      provider,
+      comparisonBaseline: properties,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(rest).toEqual([]);
+    const dot = (side: unknown): unknown =>
+      (side as Array<{ Ebs: Record<string, unknown> }>)[0]!.Ebs['DeleteOnTermination'];
+    expect([change!.path, dot(change!.stateValue), dot(change!.awsValue)]).toEqual([
+      'BlockDeviceMappings',
+      true,
+      false,
+    ]);
+  });
+
+  it('completes the baseline with the launch value, so a revert sends only the DeleteOnTermination flip', async () => {
+    const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
+    liveInstance([withVolume(m.live, {}, false)]);
+    const provider = new EC2Provider();
+    const properties = { ImageId: AMI, BlockDeviceMappings: [m.declared] };
+    const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
+    const out = await provider.canonicalizeDriftPair(TYPE, properties, aws, properties);
+    expect(out.aws).toBe(aws);
+    const [base] = out.baseline['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
+    const [read] = aws['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
+    expect(base!.Ebs).toEqual({ ...read!.Ebs, DeleteOnTermination: true });
+  });
+
+  describe('class: every member the read emits has a completion rule', () => {
+    /** Every member DescribeVolumes can hand the read, set. */
+    const FULL_VOLUME = {
+      VolumeType: 'gp3',
+      Size: 8,
+      Iops: 3000,
+      Throughput: 125,
+      Encrypted: true,
+      KmsKeyId: KEY,
+      SnapshotId: AMI_SNAPSHOT,
+    };
+
+    it('the read emits no Ebs member outside INSTANCE_EBS_COMPLETION', async () => {
+      liveInstance([{ device: '/dev/xvda', dot: true, volume: FULL_VOLUME }]);
+      const read = (await new EC2Provider().readCurrentState('i-1', 'Inst', TYPE, {})) as Record<
+        string,
+        unknown
+      >;
+      const [mapping] = read['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
+      const emitted = Object.keys(mapping!.Ebs).sort();
+      expect(emitted).toEqual(Object.keys(INSTANCE_EBS_COMPLETION).sort());
+    });
+
+    // Generated: each measured shape, fully declared as read, minus any one
+    // member the request did not send, compares clean; the fully declared
+    // shape with that member set to another value is drift.
+    const cases = MEASURED.flatMap((m) => {
+      const ebs = (m.declared as { Ebs: Record<string, unknown> }).Ebs;
+      return Object.keys(INSTANCE_EBS_COMPLETION)
+        .filter((key) => !Object.hasOwn(ebs, key))
+        .map((key) => [m.label, key, m] as const);
+    });
+
+    it('covers every member at least once', () => {
+      const keys = new Set(cases.map(([, key]) => key));
+      for (const key of Object.keys(INSTANCE_EBS_COMPLETION)) expect(keys).toContain(key);
+    });
+
+    it.each(cases)('%s: undeclared %s compares clean', async (_label, key, m) => {
+      liveInstance([m.live]);
+      const provider = new EC2Provider();
+      const full = (await provider.readCurrentState('i-1', 'Inst', TYPE, {
+        BlockDeviceMappings: [m.declared],
+      })) as Record<string, unknown>;
+      const [read] = full['BlockDeviceMappings'] as Array<{ DeviceName: string; Ebs: Record<string, unknown> }>;
+      if (!Object.hasOwn(read!.Ebs, key)) return; // the volume has no such member
+      const { [key]: _dropped, ...rest } = read!.Ebs;
+      liveInstance([m.live]);
+      await expect(templateDrift([{ DeviceName: read!.DeviceName, Ebs: rest }])).resolves.toEqual([]);
+    });
+  });
+});

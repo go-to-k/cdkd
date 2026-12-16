@@ -34,6 +34,7 @@ import {
   isInstanceSubReadFailure,
   userDataUnreadable,
 } from './read-instance-state.js';
+import { completeInstanceEbsBaseline } from './instance-drift-ebs.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
@@ -137,9 +138,12 @@ export async function canonicalizeDriftPair(
       if (unreported.has(name) && !liveNames.has(name) && !hasEbs(m)) return false;
       return !narrowed || isDeclared(m);
     });
-    return kept.length === recorded.length
+    // go-to-k/cdkd#8444: a template baseline lacks the volume members the
+    // launch filled (`instance-drift-ebs.ts`).
+    const completed = await completeInstanceEbsBaseline.call(this, kept, live, aws['ImageId']);
+    return completed === kept && kept.length === recorded.length
       ? { baseline, aws }
-      : { baseline: { ...baseline, BlockDeviceMappings: kept }, aws };
+      : { baseline: { ...baseline, BlockDeviceMappings: completed }, aws };
   }
   if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
     // go-to-k/cdkd#7620: the readback leaves out a peer owner the template

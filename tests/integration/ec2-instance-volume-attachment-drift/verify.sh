@@ -23,7 +23,11 @@
 #      templates suppress /dev/sdb (NoDevice, never listed by
 #      DescribeInstances); drift never compares that device, and Suppressed,
 #      which declares nothing else, reports no BlockDeviceMappings drift
-#      (go-to-k/cdkd#8438).
+#      (go-to-k/cdkd#8438). Declared and SizeOnly (`ebs(8)` root, `ebs(1)`
+#      /dev/sdc) report none either: the volumes' undeclared members are
+#      completed with the launch's values (go-to-k/cdkd#8444).
+#   5c. Flip SizeOnly's undeclared /dev/sdc DeleteOnTermination out of band:
+#      drift reports it against the launch's `true`; restore it (#8444).
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
 #   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
@@ -118,7 +122,7 @@ cleanup
 REVERT_DIR="$(mktemp -d)"
 
 # --- Phase 1: deploy ---------------------------------------------------------
-echo "==> Phase 1: deploy two instances, each with a sibling VolumeAttachment"
+echo "==> Phase 1: deploy the instances; Plain and Declared each with a sibling VolumeAttachment"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
@@ -250,31 +254,41 @@ echo "    reverted; drift clean again"
 echo "==> Phase 5b: template baselines declaring NoDevice /dev/sdb (#8438)"
 # A record with no read-back baseline (an older cdkd's, or an import that
 # recorded none) is compared against its template. `Declared` also declares
-# its root volume, whose undeclared volume members (Iops, Throughput, ...)
-# may differ on their own; only /dev/sdb is this arm's. `Suppressed` declares
-# nothing else, so its mappings compare clean.
+# its root volume, `SizeOnly` only the sizes of its two volumes: their
+# undeclared volume members (Iops, Throughput, Encrypted, SnapshotId, and for
+# SizeOnly VolumeType and DeleteOnTermination) are no drift (#8444).
+# `Suppressed` declares nothing else, so its mappings compare clean.
+instance_lid() { # usage: instance_lid <instance id> — its single state record's logical id
+  jq -r --arg id "$1" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}"
+}
 SUPPRESSED_ID="$(output_of SuppressedInstanceId)"
-SUPPRESSED_LID="$(jq -r --arg id "${SUPPRESSED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
+SUPPRESSED_LID="$(instance_lid "${SUPPRESSED_ID}")"
 [ -n "${SUPPRESSED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${SUPPRESSED_ID}" >&2; exit 1; }
+SIZEONLY_ID="$(output_of SizeOnlyInstanceId)"
+SIZEONLY_LID="$(instance_lid "${SIZEONLY_ID}")"
+[ -n "${SIZEONLY_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${SIZEONLY_ID}" >&2; exit 1; }
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" \
-    'del(.resources[$d].observedProperties) | del(.resources[$s].observedProperties)' |
+  jq --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" --arg z "${SIZEONLY_LID}" \
+    'del(.resources[$d].observedProperties) | del(.resources[$s].observedProperties) | del(.resources[$z].observedProperties)' |
   aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq -e --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" '[.resources[$d], .resources[$s]]
+  jq -e --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" --arg z "${SIZEONLY_LID}" '([.resources[$d], .resources[$s]]
     | all((has("observedProperties") | not)
       and (.properties.BlockDeviceMappings | map(select(.DeviceName == "/dev/sdb" and has("NoDevice") and (has("Ebs") | not))) | length == 1))
-    and (.[1].properties.BlockDeviceMappings | length == 1)' >/dev/null \
-  || { echo "FAIL: premise (#8438): a record keeps a read-back baseline, or its template does not suppress /dev/sdb as expected" >&2; exit 1; }
+    and (.[1].properties.BlockDeviceMappings | length == 1))
+    and (.resources[$z] | (has("observedProperties") | not)
+      and ([.properties.BlockDeviceMappings[] | .Ebs | keys] == [["VolumeSize"], ["VolumeSize"]]))' >/dev/null \
+  || { echo "FAIL: premise (#8438/#8444): a record keeps a read-back baseline, or its template does not declare the mappings this arm expects" >&2; exit 1; }
 BDM_DRIFT_RC=0
 BDM_DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || BDM_DRIFT_RC=$?
 # Exit 1 is drift on another template-baseline property; 2+ is a failed run.
 [ "${BDM_DRIFT_RC}" -le 1 ] || { echo "FAIL: Phase 5b: cdkd drift --json exited ${BDM_DRIFT_RC}" >&2; exit 1; }
 # Sentinel: the report lists both instances as compared (clean or drifted).
 jq -e --arg stack "${STACK}" --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" \
-  '[.[] | select(.stack == $stack) | (.clean[]?, .drifted[]?) | select(.logicalId == $d or .logicalId == $s)] | length == 2' \
+  --arg z "${SIZEONLY_LID}" \
+  '[.[] | select(.stack == $stack) | (.clean[]?, .drifted[]?) | select(.logicalId == $d or .logicalId == $s or .logicalId == $z)] | length == 3' \
   <<<"${BDM_DRIFT_JSON}" >/dev/null \
-  || { echo "FAIL: Phase 5b: the drift report does not list both instances as compared" >&2; exit 1; }
+  || { echo "FAIL: Phase 5b: the drift report does not list the three instances as compared" >&2; exit 1; }
 bdm_changes() { # usage: bdm_changes <logical id> — that record's BlockDeviceMappings changes, as JSON
   jq -c --arg stack "${STACK}" --arg id "$1" \
     '[.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == $id) | .changes[] | select(.path | startswith("BlockDeviceMappings"))]' \
@@ -287,7 +301,34 @@ if jq -e 'any(.[]; [.stateValue, .awsValue] | tostring | contains("/dev/sdb"))' 
   echo "FAIL: #8438: drift compares the Declared instance's suppressed /dev/sdb: ${DECLARED_BDM}" >&2
   exit 1
 fi
-echo "    the template baselines' NoDevice /dev/sdb is no drift"
+[ "${DECLARED_BDM}" = "[]" ] || { echo "FAIL: #8444: drift reports the template-baseline Declared instance's root volume: ${DECLARED_BDM}" >&2; exit 1; }
+SIZEONLY_BDM="$(bdm_changes "${SIZEONLY_LID}")" || { echo "FAIL: Phase 5b: unreadable drift --json report" >&2; exit 1; }
+[ "${SIZEONLY_BDM}" = "[]" ] || { echo "FAIL: #8444: drift reports the template-baseline SizeOnly instance's undeclared volume members: ${SIZEONLY_BDM}" >&2; exit 1; }
+echo "    the template baselines' NoDevice /dev/sdb and undeclared volume members are no drift"
+
+# --- Phase 5c: an out-of-band change to an undeclared member (#8444) ---------
+echo "==> Phase 5c: flip SizeOnly's undeclared /dev/sdc DeleteOnTermination out of band"
+sdc_dot() {
+  aws ec2 describe-instances --region "${REGION}" --instance-ids "${SIZEONLY_ID}" \
+    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdc'].Ebs.DeleteOnTermination | [0]" \
+    --output text
+}
+[ "$(sdc_dot)" = "True" ] || { echo "FAIL: premise (#8444): /dev/sdc did not launch with DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":false}}]'
+[ "$(sdc_dot)" = "False" ] || { echo "FAIL: the out-of-band /dev/sdc flip did not land: $(sdc_dot)" >&2; exit 1; }
+BDM_DRIFT_RC=0
+BDM_DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || BDM_DRIFT_RC=$?
+[ "${BDM_DRIFT_RC}" -eq 1 ] || { echo "FAIL: Phase 5c: cdkd drift --json exited ${BDM_DRIFT_RC}, expected 1" >&2; exit 1; }
+SIZEONLY_BDM="$(bdm_changes "${SIZEONLY_LID}")" || { echo "FAIL: Phase 5c: unreadable drift --json report" >&2; exit 1; }
+# The baseline side holds the launch's `true`, the AWS side the flipped `false`.
+jq -e 'length == 1 and (.[0] | [.stateValue, .awsValue] | map([.[] | select(.DeviceName == "/dev/sdc") | .Ebs.DeleteOnTermination]) == [[true], [false]])' \
+  <<<"${SIZEONLY_BDM}" >/dev/null \
+  || { echo "FAIL: #8444: drift does not report SizeOnly's /dev/sdc DeleteOnTermination true -> false: ${SIZEONLY_BDM}" >&2; exit 1; }
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":true}}]'
+[ "$(sdc_dot)" = "True" ] || { echo "FAIL: could not restore /dev/sdc DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
+echo "    an out-of-band change to an undeclared member is still drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"

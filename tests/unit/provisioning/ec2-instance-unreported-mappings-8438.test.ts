@@ -191,15 +191,10 @@ describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#84
     expect(deviceNames(changes[0]!.stateValue)).toContain('/dev/sdb');
   });
 
-  it("with CDK's root mapping, any remaining difference is the root's, never the unreported device", async () => {
-    // The root's undeclared volume members (Iops, Throughput, Encrypted,
-    // SnapshotId) are a separate template-baseline difference.
+  it("with CDK's root mapping beside unreported devices, compares clean", async () => {
+    // The root's undeclared volume members are completed (go-to-k/cdkd#8444).
     liveInstance();
-    const changes = await templateChanges([CDK_ROOT, NO_DEVICE, EPHEMERAL]);
-    expect(changes.length).toBeLessThanOrEqual(1);
-    for (const change of changes) {
-      expect(deviceNames(change.stateValue)).toEqual(['/dev/xvda']);
-    }
+    await expect(templateDrift([CDK_ROOT, NO_DEVICE, EPHEMERAL])).resolves.toEqual([]);
   });
 
   it('keeps an EBS mapping whose device is gone from the read, so its removal is drift', async () => {
