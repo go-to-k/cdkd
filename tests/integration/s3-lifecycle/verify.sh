@@ -214,6 +214,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  # go-to-k/cdkd#8445 phase 2f's state copies and deploy log.
+  if [ -n "${P2F_DIR:-}" ]; then
+    rm -rf "${P2F_DIR}"
+  fi
   if [ -n "${REVERT_DIR:-}" ]; then
     rm -f "${REVERT_DIR}"/revert-ids-2r-before "${REVERT_DIR}"/revert-ids-2r-after "${REVERT_DIR}"/revert-2r.log
     rmdir "${REVERT_DIR}" 2>/dev/null
@@ -2382,12 +2386,23 @@ if grep -q "AWS does not yet show" "${P2F_DIR}/deploy.log"; then
   grep -n "does not yet show" "${P2F_DIR}/deploy.log" >&2
   exit 1
 fi
+# The record must still be the SDK-routed LegacyBucket: an empty list read off
+# a missing or re-routed record would pass vacuously.
+P2F_RECORD="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | jq -r --arg name "${LEGACY_BUCKET}" '[.resources | to_entries[]
+      | select(.value.resourceType == "AWS::S3::Bucket" and .value.physicalId == $name)
+      | "\(.key)/\(.value.provisionedBy // "sdk")"] | join(",")')"
+[ "${P2F_RECORD}" = "LegacyBucket/sdk" ] || {
+  echo "FAIL [phase 2f]: expected one SDK-routed LegacyBucket record for ${LEGACY_BUCKET}, found '${P2F_RECORD}'" >&2
+  exit 1
+}
 P2F_LEFT="$(legacy_unsettled)"
 [ -z "${P2F_LEFT}" ] || {
   echo "FAIL [phase 2f]: the LegacyBucket record still names '${P2F_LEFT}' unsettled after converging (go-to-k/cdkd#8445)" >&2
   exit 1
 }
 rm -rf "${P2F_DIR}"
+P2F_DIR=""
 echo "    [phase 2f] the unsettled LifecycleConfiguration converged and cleared (go-to-k/cdkd#8445)"
 
 # --- Phase 3: destroy --------------------------------------------------
