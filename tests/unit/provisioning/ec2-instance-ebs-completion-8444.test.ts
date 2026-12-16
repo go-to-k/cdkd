@@ -405,19 +405,19 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     await expect(templateDrift([m.declared], stale)).resolves.toEqual(['BlockDeviceMappings']);
   });
 
-  it('never completes a member the read lacks (a volume gone between the two reads)', async () => {
-    // The read keeps only DescribeInstances' DeleteOnTermination then.
+  it('writes nothing into the baseline; a read without the volume details stays different', async () => {
+    // A volume gone between the two reads leaves only DescribeInstances' DeleteOnTermination.
     liveInstance([]);
     const declared = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2' } };
+    const baseline = { BlockDeviceMappings: [declared] };
     const out = await new EC2Provider().canonicalizeDriftPair(
       TYPE,
-      { BlockDeviceMappings: [declared] },
+      baseline,
       { ImageId: AMI, BlockDeviceMappings: [{ DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } }] },
       { BlockDeviceMappings: [declared] }
     );
-    expect(out.baseline['BlockDeviceMappings']).toEqual([
-      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: true } },
-    ]);
+    expect(out.baseline).toBe(baseline);
+    expect(out.aws['BlockDeviceMappings']).toEqual([{ DeviceName: '/dev/sdb', Ebs: {} }]);
   });
 
   it('reports an undeclared DeleteOnTermination read false, leaving the baseline without it', async () => {
@@ -444,20 +444,23 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       undefined,
       false,
     ]);
+    // What `drift --json` prints, and what the integ's Phase 5c asserts on.
+    expect(change!.awsValue).toEqual([
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: false } },
+    ]);
   });
 
-  it('a DeleteOnTermination read false completes every other member, so a revert sends no flip', async () => {
+  it('a DeleteOnTermination read false stays on the read side, so a revert sends no flip', async () => {
     const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
     liveInstance([withVolume(m.live, {}, false)]);
     const provider = new EC2Provider();
     const properties = { ImageId: AMI, BlockDeviceMappings: [m.declared] };
     const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
     const out = await provider.canonicalizeDriftPair(TYPE, properties, aws, properties);
-    expect(out.aws).toBe(aws);
-    const [base] = out.baseline['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
-    const [read] = aws['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
-    const { DeleteOnTermination: _dot, ...rest } = read!.Ebs;
-    expect(base!.Ebs).toEqual(rest);
+    expect(out.baseline).toBe(properties);
+    expect(out.aws['BlockDeviceMappings']).toEqual([
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: false } },
+    ]);
     // planDeleteOnTerminationFlips sends nothing for a desired side without the member.
     const { planDeleteOnTerminationFlips } = await import(
       '../../../src/provisioning/providers/ec2/instance-delete-on-termination.js'
@@ -484,8 +487,9 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     };
     liveInstance([]);
     const out = await new EC2Provider().canonicalizeDriftPair(TYPE, declared, aws);
-    expect(out.baseline['BlockDeviceMappings']).toEqual([
-      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: true } },
+    expect(out.baseline).toBe(declared);
+    expect(out.aws['BlockDeviceMappings']).toEqual([
+      { DeviceName: '/dev/sdb', Ebs: { VolumeType: 'gp2', VolumeSize: 1, Iops: 100 } },
     ]);
     expect(sent(DescribeImagesCommand)).toBe(0);
   });
@@ -579,12 +583,22 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
         },
       ],
     };
-    const only = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, Encrypted: false, SnapshotId: '' } };
+    // Only `Encrypted` (fixed at creation) leaves the read.
+    const kept = [
+      {
+        DeviceName: '/dev/sdb',
+        Ebs: { DeleteOnTermination: false, VolumeType: 'gp2', VolumeSize: 1, Iops: 100, SnapshotId: '' },
+      },
+    ];
     liveInstance([]);
     const sdk = await new EC2Provider().canonicalizeDriftPair(TYPE, declared, aws, declared);
-    expect(sdk.baseline['BlockDeviceMappings']).toEqual([only]);
-    const cc = await new CloudControlProvider().canonicalizeDriftPair(TYPE, declared, aws);
-    expect(cc.baseline['BlockDeviceMappings']).toEqual([only]);
+    expect(sdk.aws['BlockDeviceMappings']).toEqual(kept);
+    // Cloud Control: a sparse observed baseline lacks the write-only
+    // LaunchTemplate; the template's properties still decide.
+    const observed = { BlockDeviceMappings: [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1 } }] };
+    const cc = await new CloudControlProvider().canonicalizeDriftPair(TYPE, observed, aws, declared);
+    expect(cc.aws['BlockDeviceMappings']).toEqual(kept);
+    expect(cc.baseline).toBe(observed);
     expect(sent(DescribeImagesCommand)).toBe(0);
   });
 
@@ -601,6 +615,61 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     const lines = debug.mock.calls.map((c) => String(c[0]));
     expect(lines.some((l) => l.includes('drift baseline'))).toBe(true);
     expect(lines.filter((l) => l.includes(snap) || l.includes(AMI))).toEqual([]);
+  });
+
+  it('a sparse observed capture keeps a DECLARED member compared (template 4000 IOPS, AWS and AMI 3000)', async () => {
+    // A volume vanishing during DescribeVolumes left the capture sparse.
+    liveInstance([]);
+    const declared = { DeviceName: '/dev/xvda', Ebs: { VolumeType: 'gp3', Iops: 4000 } };
+    const observed = { BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }] };
+    const aws = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true, VolumeType: 'gp3', VolumeSize: 8, Iops: 3000, Throughput: 125, Encrypted: false, SnapshotId: AMI_SNAPSHOT } },
+      ],
+    };
+    const properties = { ImageId: AMI, BlockDeviceMappings: [declared] };
+    for (const provider of [new EC2Provider(), new CloudControlProvider()]) {
+      const out = await provider.canonicalizeDriftPair(TYPE, observed, aws, properties);
+      const [read] = out.aws['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
+      expect(read!.Ebs['Iops']).toBe(3000);
+      expect(read!.Ebs['VolumeType']).toBe('gp3');
+    }
+  });
+
+  it('a size-only data device replaced by a same-size volume from another snapshot is drift', async () => {
+    const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
+    liveInstance([withVolume(m.live, { SnapshotId: 'snap-0ffffffffffffffff' })]);
+    await expect(templateDrift([m.declared])).resolves.toEqual(['BlockDeviceMappings']);
+  });
+
+  it('a deregistered AMI keeps a non-empty SnapshotId compared but drops a new volume\'s ""', async () => {
+    const fresh = MEASURED.find((x) => x.label === 'gp2, 50 GiB')!;
+    const root = MEASURED.find((x) => x.label === 'gp2 root, 8 GiB')!;
+    const gone = { ami: Object.assign(new Error('gone'), { name: 'InvalidAMIID.NotFound' }) };
+    liveInstance([fresh.live], gone);
+    await expect(templateDrift([fresh.declared])).resolves.toEqual([]);
+    liveInstance([root.live], gone);
+    await expect(templateDrift([root.declared])).resolves.toEqual(['BlockDeviceMappings']);
+  });
+
+  it('declared gp2 type and size with only IOPS open make no AMI lookup', async () => {
+    liveInstance([]);
+    const declared = { DeviceName: '/dev/sdb', Ebs: { VolumeType: 'gp2', VolumeSize: 50 } };
+    const observed = {
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/sdb', Ebs: { VolumeType: 'gp2', VolumeSize: 50, DeleteOnTermination: true, Encrypted: false, SnapshotId: '' } },
+      ],
+    };
+    const aws = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/sdb', Ebs: { VolumeType: 'gp2', VolumeSize: 50, DeleteOnTermination: true, Encrypted: false, SnapshotId: '', Iops: 150 } },
+      ],
+    };
+    const out = await new EC2Provider().canonicalizeDriftPair(TYPE, observed, aws, { BlockDeviceMappings: [declared] });
+    expect(out.aws['BlockDeviceMappings']).toEqual(observed.BlockDeviceMappings);
+    expect(sent(DescribeImagesCommand)).toBe(0);
   });
 
   describe('class: every member the read emits has a completion rule', () => {
@@ -692,22 +761,42 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       ],
     };
 
-    it('a template baseline is completed to the read', async () => {
+    it('a template baseline compares equal to the projected read, and is never rewritten', async () => {
       liveInstance([]);
-      const aws = ccRead(true);
-      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, aws);
-      expect(out.aws).toBe(aws);
-      expect(out.baseline).toEqual(aws);
+      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, ccRead(true), template);
+      expect(out.baseline).toBe(template);
+      expect(out.aws['BlockDeviceMappings']).toEqual(template.BlockDeviceMappings);
     });
 
     it('an undeclared DeleteOnTermination read false stays a difference', async () => {
       liveInstance([]);
-      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, ccRead(false));
-      const bdm = (ccRead(true)['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>).map(
-        (m, i) => (i === 1 ? { ...m, Ebs: { ...m.Ebs, DeleteOnTermination: undefined } } : m)
+      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, ccRead(false), template);
+      expect(out.aws['BlockDeviceMappings']).toEqual([
+        template.BlockDeviceMappings[0],
+        { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: false } },
+      ]);
+    });
+
+    it('the Cloud Control revert patch carries no inferred member', async () => {
+      // A declared root flag reverted while /dev/sdb's undeclared flag reads true:
+      // the whole-array patch is the baseline's, never an inferred `true` for /dev/sdb.
+      const { JsonPatchGenerator } = await import('../../../src/provisioning/json-patch-generator.js');
+      liveInstance([]);
+      const live = ccRead(true);
+      const rootFlipped = {
+        ...live,
+        BlockDeviceMappings: (live['BlockDeviceMappings'] as Array<{ DeviceName: string; Ebs: Record<string, unknown> }>).map(
+          (m) => (m.DeviceName === '/dev/xvda' ? { ...m, Ebs: { ...m.Ebs, DeleteOnTermination: false } } : m)
+        ),
+      };
+      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, rootFlipped, template);
+      const patch = new JsonPatchGenerator().generatePatch(rootFlipped, out.baseline);
+      const bdm = patch.find((op) => op.path === '/BlockDeviceMappings');
+      expect(bdm?.value).toEqual(template.BlockDeviceMappings);
+      const sdb = (bdm!.value as Array<{ DeviceName: string; Ebs: Record<string, unknown> }>).find(
+        (m) => m.DeviceName === '/dev/sdb'
       );
-      const { DeleteOnTermination: _d, ...sdb } = bdm[1]!.Ebs;
-      expect(out.baseline['BlockDeviceMappings']).toEqual([bdm[0], { ...bdm[1], Ebs: sdb }]);
+      expect(sdb!.Ebs).not.toHaveProperty('DeleteOnTermination');
     });
 
     it('another type is untouched', async () => {

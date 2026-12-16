@@ -27,8 +27,9 @@
 #      /dev/sdc) report none either: the volumes' undeclared members are
 #      completed with the launch's values (go-to-k/cdkd#8444).
 #   5c. Flip SizeOnly's undeclared /dev/sdc DeleteOnTermination out of band:
-#      drift still reports the mapping (a `false` read is never completed,
-#      so no revert would arm deletion from an inference); restore it (#8444).
+#      drift still reports the mapping (the read's `false` is not the launch
+#      value, and nothing inferred reaches the baseline a revert sends);
+#      restore it (#8444).
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
 #   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
@@ -336,9 +337,9 @@ aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY
 SDC_RESTORE_ID=""
 [ "${BDM_DRIFT_RC}" -eq 1 ] || { echo "FAIL: Phase 5c: cdkd drift --json exited ${BDM_DRIFT_RC}, expected 1" >&2; exit 1; }
 SIZEONLY_BDM="$(bdm_changes "${SIZEONLY_LID}")" || { echo "FAIL: Phase 5c: unreadable drift --json report" >&2; exit 1; }
-# The baseline side leaves the undeclared member out (never completed against
-# a `false` read), the AWS side holds the flipped `false`; every other member
-# of /dev/sdc was completed, so the two differ in DeleteOnTermination only.
+# The baseline side is the template (`VolumeSize` only); the AWS side drops
+# every member the template leaves to AWS at its launch value, and keeps the
+# flipped `false`, so the two differ in DeleteOnTermination only.
 jq -e 'length == 1 and (.[0] | [.stateValue, .awsValue] | map([.[] | select(.DeviceName == "/dev/sdc") | .Ebs]))
     as [[$b], [$a]] | ($b | has("DeleteOnTermination") | not) and $a.DeleteOnTermination == false
     and ($a | del(.DeleteOnTermination)) == $b' \

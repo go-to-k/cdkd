@@ -100,7 +100,7 @@ import {
 } from './cloud-control/read.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
-import { completeInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
+import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
   buildCodeDeployAliasClients,
@@ -783,13 +783,15 @@ export class CloudControlProvider implements ResourceProvider {
    *
    * go-to-k/cdkd#8444: a Cloud Control read of an `AWS::EC2::Instance` fills
    * each EBS mapping with the volume's members, as the SDK read does; a
-   * baseline lacking one is completed by the same rule
-   * (`providers/ec2/instance-drift-ebs.ts`).
+   * baseline lacking one compares by the same read-side rule
+   * (`providers/ec2/instance-drift-ebs.ts`), against the template's
+   * `properties` (its `LaunchTemplate` is write-only, never in the read).
    */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
-    aws: Record<string, unknown>
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (resourceType !== 'AWS::EC2::Instance') return { baseline, aws: aligned };
@@ -797,7 +799,7 @@ export class CloudControlProvider implements ResourceProvider {
       ec2: () => this.ec2ClientInCcRegion(resourceType, 'drift baseline', 'lookup'),
       debug: (m: string) => this.logger.debug(m),
     };
-    return { baseline: await completeInstanceEbsBag(io, baseline, aws), aws: aligned };
+    return { baseline, aws: await projectInstanceEbsBag(io, baseline, aligned, properties) };
   }
 
   readCcResourceModel(

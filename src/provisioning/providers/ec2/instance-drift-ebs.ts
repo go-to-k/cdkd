@@ -1,31 +1,31 @@
 /**
- * go-to-k/cdkd#8444: complete a declared `AWS::EC2::Instance` EBS mapping's
- * undeclared volume members, in a drift baseline that lacks them, with the
- * value AWS gave the volume when it was launched.
+ * go-to-k/cdkd#8444: compare a declared `AWS::EC2::Instance` EBS mapping
+ * without the volume members the template leaves to AWS, while each holds the
+ * value the launch gave it.
  *
  * The instance read fills each EBS mapping from DescribeVolumes
  * (`read-instance-state.ts`), so it holds every member below whenever the
  * volume has it. A baseline that is the template (a record with no
  * `observedProperties`) holds only the declared members, and the comparator
  * compares a list element whole: each undeclared member made the declared
- * mapping drift on every run. The completion is keyed on the BASELINE's
- * shape, as `canonicalizeDriftPair` requires: a member the baseline holds is
- * compared as it is, and a member the read lacks is never completed.
+ * mapping drift on every run.
  *
- * Each member the read emits has one rule ({@link INSTANCE_EBS_COMPLETION}),
- * measured us-east-1 by launching volumes that omitted it:
+ * The rule is COMPARISON-ONLY: it drops such a member from the READ side and
+ * never writes an inferred value into the baseline, which `drift --revert`
+ * sends (an inferred `DeleteOnTermination: true` in a whole-array Cloud
+ * Control patch could re-arm a volume for deletion). A member is dropped only
+ * when the baseline lacks it, the TEMPLATE does not declare it (a sparse
+ * observed capture keeps a declared member compared), and the read's value is
+ * the launch value ({@link INSTANCE_EBS_COMPLETION}, measured us-east-1):
  *
- * - `creation`: `Encrypted`, `KmsKeyId`, `SnapshotId`. AWS fixes them when it
- *   creates the volume (the AMI's snapshot, the account's default encryption
- *   and key, `""` for a volume from no snapshot) and no call changes them on
- *   it, so the read's value is what the launch set.
- * - `derived`: the value the launch derives from the effective
- *   configuration, written into the baseline whether or not the read agrees,
- *   so an out-of-band change to it is still reported (and `drift --revert`
- *   sends the launch value):
+ * - `creation`: `Encrypted`, `KmsKeyId`. AWS fixes them when it creates the
+ *   volume (the AMI's snapshot, the account's default encryption and key) and
+ *   no call changes them on it; any value is the launch's.
+ * - `derived`: the value the launch derives; any other value stays compared:
  *   - `DeleteOnTermination`: `true`, for any mapping that sends `Ebs`, even
- *     over an AMI mapping declaring `false` (and cdkd's create sends `true`),
- *     completed only where the read agrees (see `completeEbs`).
+ *     over an AMI mapping declaring `false` (and cdkd's create sends `true`).
+ *   - `SnapshotId`: the AMI's at its device, else `""` (a new volume); with
+ *     the AMI unreadable (deregistered), only `""`.
  *   - `VolumeType`, `VolumeSize`: the AMI's mapping at the device
  *     (DescribeImages), else `gp2` and none; a declared `SnapshotId` other
  *     than the AMI's sizes the volume (DescribeSnapshots).
@@ -34,14 +34,18 @@
  *     to 16000 (always, by size), none for io1 / io2 (RunInstances refuses
  *     them without it), st1, sc1 or standard.
  *
- *   An unreadable or missing AMI (gp2 IOPS aside), or a declared
- *   `LaunchTemplate` (whose own mappings feed the launch), leaves the other
- *   derived members uncompleted, so the difference stays visible.
+ * An unreadable or missing AMI (gp2 IOPS aside), or a declared
+ * `LaunchTemplate` (whose own mappings feed the launch; it is write-only, so
+ * the template's properties decide), drops no derived member but
+ * `DeleteOnTermination`, so the difference stays visible. Residual: a volume
+ * replaced out of band by one with the same derived members and only another
+ * `Encrypted` / `KmsKeyId` is not reported against a template baseline.
  */
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
 
 /**
  * Where the read-only lookups go: the EC2 client of the region the instance
@@ -53,11 +57,11 @@ export interface EbsLaunchLookupIo {
   debug(message: string): void;
 }
 
-/** How an undeclared member of one EBS mapping is completed. */
+/** How an undeclared member of one EBS mapping is matched to the launch. */
 type Completion = 'creation' | 'derived';
 
 /**
- * Every `Ebs` member the instance read emits, with its completion rule.
+ * Every `Ebs` member the instance read emits, with its rule.
  * `tests/unit/provisioning/ec2-instance-ebs-completion-8444.test.ts` fails on
  * a member the read emits that this table does not name.
  */
@@ -67,9 +71,9 @@ export const INSTANCE_EBS_COMPLETION: Readonly<Record<string, Completion>> = {
   VolumeSize: 'derived',
   Iops: 'derived',
   Throughput: 'derived',
+  SnapshotId: 'derived',
   Encrypted: 'creation',
   KmsKeyId: 'creation',
-  SnapshotId: 'creation',
 };
 
 /** The RunInstances default type of a new volume no AMI mapping describes (measured). */
@@ -81,8 +85,10 @@ function isPlainObject(value: unknown): value is Bag {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function has(bag: Bag, key: string): boolean {
-  return Object.hasOwn(bag, key) && bag[key] !== undefined && bag[key] !== null;
+function has(bag: Bag | undefined, key: string): boolean {
+  return (
+    bag !== undefined && Object.hasOwn(bag, key) && bag[key] !== undefined && bag[key] !== null
+  );
 }
 
 /** A size a template may spell as a string; `undefined` unless a positive integer. */
@@ -158,133 +164,169 @@ function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
   };
 }
 
-/**
- * The size the launch gave the volume at `device` whose baseline `Ebs` is
- * `declared` and declares none: a declared snapshot's other than the AMI's,
- * else the AMI's at the device; `undefined` when unknown (a snapshot
- * unreadable, a device the AMI does not map).
- */
-async function launchSize(
-  device: string,
-  declared: Bag,
-  ami: ReadonlyMap<string, Bag>,
-  sources: LaunchSources
-): Promise<unknown> {
-  const fromAmi = ami.get(device);
-  const snapshot = declared['SnapshotId'];
-  const ownSnapshot =
-    typeof snapshot === 'string' && snapshot !== '' && snapshot !== fromAmi?.['SnapshotId'];
-  return ownSnapshot ? sources.snapshotSize(snapshot) : fromAmi?.['VolumeSize'];
+/** One value by JSON form, or one scalar spelled in two types (`"8"` and `8`). */
+function sameValue(a: unknown, b: unknown): boolean {
+  return sameScalarText(a, b) || JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** `declared` (a baseline mapping's `Ebs`) completed against the read's `live` one. */
-async function completeEbs(
+/**
+ * `live` (the read's `Ebs` of `device`) without each member the baseline
+ * `recorded` and the template `declared` both leave out, where the read holds
+ * the launch value; `live` itself when nothing is dropped.
+ */
+async function projectEbs(
   device: string,
-  declared: Bag,
+  recorded: Bag,
+  declared: Bag | undefined,
   live: Bag,
   sources: LaunchSources,
   derive: boolean
 ): Promise<Bag> {
-  const out: Bag = { ...declared };
-  let changed = false;
-  const missing = (key: string): boolean => !has(declared, key) && has(live, key);
-  const set = (key: string, value: unknown): void => {
-    if (!missing(key) || value === undefined || value === null) return;
-    out[key] = value;
-    changed = true;
+  const open = (key: string): boolean =>
+    !has(recorded, key) && !has(declared, key) && has(live, key);
+  const drop = new Set<string>();
+  const dropIf = (key: string, expected: unknown): void => {
+    if (open(key) && expected !== undefined && sameValue(live[key], expected)) drop.add(key);
   };
   for (const key of Object.keys(INSTANCE_EBS_COMPLETION)) {
-    if (INSTANCE_EBS_COMPLETION[key] === 'creation') set(key, live[key]);
+    if (INSTANCE_EBS_COMPLETION[key] === 'creation' && open(key)) drop.add(key);
   }
-  // Only where the read agrees: a `false` read stays a difference, and
-  // `drift --revert` never arms a volume for deletion from an inference (an
-  // imported instance may have launched with `false`).
-  if (live['DeleteOnTermination'] === true) set('DeleteOnTermination', true);
-  if (!derive) return changed ? out : declared;
-  const lookups = ['VolumeType', 'VolumeSize', 'Iops', 'Throughput'];
-  const ami = lookups.some(missing) ? await sources.amiMappings() : undefined;
-  if (ami !== undefined) {
-    const fromAmi = ami.get(device);
-    set('VolumeType', fromAmi !== undefined ? fromAmi['VolumeType'] : NEW_VOLUME_TYPE);
-    if (missing('VolumeSize')) set('VolumeSize', await launchSize(device, declared, ami, sources));
-    // From the effective type and size, so after those are completed.
-    const type = out['VolumeType'];
-    const keepsAmiType = fromAmi !== undefined && type === fromAmi['VolumeType'] && type !== 'gp2';
-    set(
-      'Iops',
-      keepsAmiType && has(fromAmi, 'Iops') ? fromAmi['Iops'] : defaultIops(type, out['VolumeSize'])
-    );
-    set(
-      'Throughput',
-      keepsAmiType && has(fromAmi, 'Throughput') ? fromAmi['Throughput'] : defaultThroughput(type)
-    );
-  } else if (out['VolumeType'] === 'gp2') {
-    // A gp2 volume's IOPS follow its size whatever the AMI holds.
-    set('Iops', defaultIops('gp2', out['VolumeSize']));
+  dropIf('DeleteOnTermination', true);
+  // What the launch was given: the baseline's value, else the template's.
+  const given = (key: string): unknown => (has(recorded, key) ? recorded[key] : declared?.[key]);
+  const givenType = given('VolumeType');
+  const givenSize = given('VolumeSize');
+  if (derive) {
+    // A gp2 volume's IOPS follow its size and it has no throughput: no AMI needed.
+    const needsAmi =
+      ['VolumeType', 'VolumeSize', 'SnapshotId'].some(open) ||
+      (['Iops', 'Throughput'].some(open) && givenType !== 'gp2');
+    const ami = needsAmi ? await sources.amiMappings() : undefined;
+    if (ami !== undefined) {
+      const fromAmi = ami.get(device);
+      const snapshot = given('SnapshotId');
+      const ownSnapshot =
+        typeof snapshot === 'string' && snapshot !== '' && snapshot !== fromAmi?.['SnapshotId'];
+      const type = givenType ?? (fromAmi !== undefined ? fromAmi['VolumeType'] : NEW_VOLUME_TYPE);
+      dropIf('VolumeType', type);
+      dropIf('SnapshotId', fromAmi !== undefined ? fromAmi['SnapshotId'] : '');
+      let size = givenSize;
+      if (size === undefined || size === null) {
+        size = ownSnapshot
+          ? open('VolumeSize')
+            ? await sources.snapshotSize(snapshot)
+            : undefined
+          : fromAmi?.['VolumeSize'];
+        dropIf('VolumeSize', size);
+      }
+      const keepsAmiType =
+        fromAmi !== undefined && type === fromAmi['VolumeType'] && type !== 'gp2';
+      dropIf(
+        'Iops',
+        keepsAmiType && has(fromAmi, 'Iops') ? fromAmi['Iops'] : defaultIops(type, size)
+      );
+      dropIf(
+        'Throughput',
+        keepsAmiType && has(fromAmi, 'Throughput') ? fromAmi['Throughput'] : defaultThroughput(type)
+      );
+    } else {
+      // A new empty volume's `""` needs no AMI only when the AMI is unknown:
+      // a known AMI mapping the device makes `""` a replacement.
+      dropIf('SnapshotId', '');
+      if (givenType === 'gp2') dropIf('Iops', defaultIops('gp2', givenSize));
+    }
   }
-  return changed ? out : declared;
+  if (drop.size === 0) return live;
+  return Object.fromEntries(Object.entries(live).filter(([key]) => !drop.has(key)));
 }
 
 /**
- * `baseline`'s `BlockDeviceMappings` with each mapping the read also holds
- * (paired by `DeviceName`) completed by {@link completeEbs}. Returns
- * `mappings` itself when nothing is completed.
+ * The read's `BlockDeviceMappings` (`live`) with each mapping the baseline
+ * (`mappings`) also holds, paired by `DeviceName`, projected by
+ * {@link projectEbs}. `template` is the template's own list (the record's
+ * `properties`), deciding what is declared. Returns `live` itself when nothing
+ * is dropped.
  */
-export async function completeInstanceEbsBaseline(
+export async function projectInstanceEbsRead(
   io: EbsLaunchLookupIo,
   mappings: readonly unknown[],
   live: readonly unknown[],
+  template: unknown,
   imageId: unknown,
   launchTemplate: boolean
 ): Promise<readonly unknown[]> {
-  const liveByDevice = new Map<string, Bag>();
-  for (const m of live) {
-    if (isPlainObject(m) && typeof m['DeviceName'] === 'string' && isPlainObject(m['Ebs'])) {
-      liveByDevice.set(m['DeviceName'], m['Ebs']);
+  const byDevice = (list: unknown): Map<string, Bag> => {
+    const out = new Map<string, Bag>();
+    for (const m of Array.isArray(list) ? list : []) {
+      if (isPlainObject(m) && typeof m['DeviceName'] === 'string' && isPlainObject(m['Ebs'])) {
+        if (!out.has(m['DeviceName'])) out.set(m['DeviceName'], m['Ebs']);
+      }
     }
-  }
+    return out;
+  };
+  const recordedByDevice = byDevice(mappings);
+  const declaredByDevice = byDevice(template);
   const sources = launchSources(io, imageId);
   let changed = false;
   const out: unknown[] = [];
-  for (const m of mappings) {
+  for (const m of live) {
     const device = isPlainObject(m) ? m['DeviceName'] : undefined;
-    const liveEbs = typeof device === 'string' ? liveByDevice.get(device) : undefined;
-    if (!isPlainObject(m) || !isPlainObject(m['Ebs']) || liveEbs === undefined) {
+    const recorded = typeof device === 'string' ? recordedByDevice.get(device) : undefined;
+    if (!isPlainObject(m) || !isPlainObject(m['Ebs']) || recorded === undefined) {
       out.push(m);
       continue;
     }
-    const ebs = await completeEbs(device as string, m['Ebs'], liveEbs, sources, !launchTemplate);
+    const ebs = await projectEbs(
+      device as string,
+      recorded,
+      declaredByDevice.get(device as string),
+      m['Ebs'],
+      sources,
+      !launchTemplate
+    );
     if (ebs !== m['Ebs']) changed = true;
     out.push(ebs === m['Ebs'] ? m : { ...m, Ebs: ebs });
   }
-  return changed ? out : mappings;
+  return changed ? out : live;
 }
 
 /**
- * `baseline` with its `BlockDeviceMappings` completed against `aws`'s
- * ({@link completeInstanceEbsBaseline}); `baseline` itself when nothing is.
- * For a route with no declared-device narrowing of its own (Cloud Control).
+ * `aws` with its `BlockDeviceMappings` projected against `baseline`'s
+ * ({@link projectInstanceEbsRead}); `aws` itself when nothing is dropped.
+ * `properties` is the template's (the record's `properties`), else the
+ * baseline stands in for it.
  */
-export async function completeInstanceEbsBag(
+export async function projectInstanceEbsBag(
   io: EbsLaunchLookupIo,
   baseline: Record<string, unknown>,
-  aws: Record<string, unknown>
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined
 ): Promise<Record<string, unknown>> {
   const recorded = baseline['BlockDeviceMappings'];
   const live = aws['BlockDeviceMappings'];
-  if (!Array.isArray(recorded) || !Array.isArray(live)) return baseline;
-  const completed = await completeInstanceEbsBaseline(
+  if (!Array.isArray(recorded) || !Array.isArray(live)) return aws;
+  const template = templateOf(properties, baseline);
+  const projected = await projectInstanceEbsRead(
     io,
     recorded,
     live,
+    template['BlockDeviceMappings'],
     aws['ImageId'],
-    declaresLaunchTemplate(baseline)
+    declaresLaunchTemplate(template)
   );
-  return completed === recorded ? baseline : { ...baseline, BlockDeviceMappings: completed };
+  return projected === live ? aws : { ...aws, BlockDeviceMappings: projected };
 }
 
 /** Whether `bag` declares a `LaunchTemplate`, whose mappings also feed the launch. */
 export function declaresLaunchTemplate(bag: Record<string, unknown> | undefined): boolean {
   const lt = bag?.['LaunchTemplate'];
   return lt !== undefined && lt !== null;
+}
+
+/** The template's properties: `properties`, else (absent or `{}`) the baseline. */
+export function templateOf(
+  properties: Record<string, unknown> | undefined,
+  baseline: Record<string, unknown>
+): Record<string, unknown> {
+  return properties !== undefined && Object.keys(properties).length > 0 ? properties : baseline;
 }

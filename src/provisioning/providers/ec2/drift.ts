@@ -34,7 +34,11 @@ import {
   isInstanceSubReadFailure,
   userDataUnreadable,
 } from './read-instance-state.js';
-import { completeInstanceEbsBaseline, declaresLaunchTemplate } from './instance-drift-ebs.js';
+import {
+  declaresLaunchTemplate,
+  projectInstanceEbsRead,
+  templateOf,
+} from './instance-drift-ebs.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
@@ -138,18 +142,22 @@ export async function canonicalizeDriftPair(
       if (unreported.has(name) && !liveNames.has(name) && !hasEbs(m)) return false;
       return !narrowed || isDeclared(m);
     });
-    // go-to-k/cdkd#8444: a template baseline lacks the volume members the
-    // launch filled (`instance-drift-ebs.ts`).
-    const completed = await completeInstanceEbsBaseline(
+    // go-to-k/cdkd#8444: the read's volume members the template leaves to
+    // AWS, at the launch's value, leave the READ side only: no inferred value
+    // reaches the baseline `drift --revert` sends (`instance-drift-ebs.ts`).
+    const template = templateOf(properties, baseline);
+    const projected = await projectInstanceEbsRead(
       { ec2: () => this.ec2Client, debug: (m) => this.logger.debug(m) },
       kept,
       live,
+      template['BlockDeviceMappings'],
       aws['ImageId'],
-      declaresLaunchTemplate(properties ?? baseline)
+      declaresLaunchTemplate(template)
     );
-    return completed === kept && kept.length === recorded.length
-      ? { baseline, aws }
-      : { baseline: { ...baseline, BlockDeviceMappings: completed }, aws };
+    const nextAws = projected === live ? aws : { ...aws, BlockDeviceMappings: projected };
+    return kept.length === recorded.length
+      ? { baseline, aws: nextAws }
+      : { baseline: { ...baseline, BlockDeviceMappings: kept }, aws: nextAws };
   }
   if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
     // go-to-k/cdkd#7620: the readback leaves out a peer owner the template
