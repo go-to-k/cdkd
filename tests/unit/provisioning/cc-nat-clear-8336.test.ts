@@ -190,7 +190,7 @@ describe('CloudControlProvider.update NAT clear (#8336)', () => {
     const { provider, afterSuccess } = serve(STALE);
     await expect(
       provider.update('Nat', ID, TYPE, desired, oldProperties, { desiredFromAwsReadback: true })
-    ).rejects.toThrow(/\[cc-silent-noop\]|could not confirm/i);
+    ).rejects.toThrow(/could not confirm removal.*Check the gateway in EC2/);
 
     expect(writes()).toHaveLength(1);
     expect(afterSuccess).toEqual(['5000', 'GetResource', '5000', 'GetResource', '5000', 'GetResource']);
