@@ -1378,3 +1378,35 @@ describe('account need over-approximates: shapes the pre-PR head resolved (go-to
     }
   );
 });
+
+describe('invoke-agentcore: a one-key Fn::Sub naming a repository it cannot build is refused by cause (go-to-k/cdkd#8440)', () => {
+  it.each([SOURCES[0]!, SOURCES[1]!])('an unrecorded ${Repo2} ($name)', async (source) => {
+    const stack = agentStack({ 'Fn::Sub': 'public.ecr.aws/org/${Repo2}:1' });
+    (stack.template.Resources as Record<string, unknown>)['Repo2'] = {
+      Type: 'AWS::ECR::Repository',
+      Properties: {},
+    };
+    const { context } = await buildAgentCoreImageContext(
+      stack,
+      provider(source, 'us-east-1') as never,
+      { ...source.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(
+      /references same-stack ECR repository Repo2 via Fn::Sub\. The loaded stack state has no record of the repository/
+    );
+  });
+
+  it('control: a recorded ${Repo} resolves', async () => {
+    const stack = agentStack({ 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' });
+    const { context } = await buildAgentCoreImageContext(
+      stack,
+      provider(SOURCES[1]!, 'us-east-1') as never,
+      { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+      `public.ecr.aws/org/${REPO}:1`
+    );
+  });
+});

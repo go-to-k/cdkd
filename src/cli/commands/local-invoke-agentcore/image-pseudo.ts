@@ -246,6 +246,18 @@ export function resolveAgentCoreTargetWithImageContext(
   // The image alone: the authorizer is not read under the image's context.
   // Attempted first; only a Join that did not reduce is named by its cause,
   // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
+  const refuse = (via: string, gap: NonNullable<ReturnType<typeof repositoryImageGap>>) => {
+    const cause =
+      gap.cause === 'no-account'
+        ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
+        : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
+    return new AgentCoreResolutionError(
+      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via ${via}. ` +
+        `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
+    );
+  };
+  const isOneKey = (key: string) =>
+    !!uri && typeof uri === 'object' && !isMultiKeyImage(uri) && key in uri;
   let image: ResolvedAgentCoreRuntime;
   try {
     image = resolveAgentCoreTarget(
@@ -258,19 +270,21 @@ export function resolveAgentCoreTargetWithImageContext(
       imageContext
     );
   } catch (err) {
+    // A Join that did not reduce is named by its cause, as `run-task` names
+    // it (`repositoryImageGap`, go-to-k/cdkd#8440).
     const gap =
-      err instanceof AgentCoreResolutionError && uri && typeof uri === 'object' && 'Fn::Join' in uri
+      err instanceof AgentCoreResolutionError && isOneKey('Fn::Join')
         ? repositoryImageGap(uri, resources, imageContext, 'invoke-agentcore')
         : undefined;
     if (!gap) throw err;
-    const cause =
-      gap.cause === 'no-account'
-        ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
-        : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
-    throw new AgentCoreResolutionError(
-      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via Fn::Join. ` +
-        `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
-    );
+    throw refuse('Fn::Join', gap);
+  }
+  // cdk-local leaves an `Fn::Sub` placeholder it cannot fill in the URI; one
+  // naming a same-stack repository it cannot build is refused with that cause,
+  // as the `Fn::Join` and `run-task` paths refuse it.
+  if (isOneKey('Fn::Sub') && image.containerUri?.includes('${')) {
+    const gap = repositoryImageGap(uri, resources, imageContext, 'invoke-agentcore');
+    if (gap) throw refuse('Fn::Sub', gap);
   }
   const { containerUri: _placeholder, ...withoutImage } = rest;
   return {

@@ -23,6 +23,36 @@ export function detectEcsImageResolutionNeeds(
     onlyTask !== undefined && resources[onlyTask]?.Type === 'AWS::ECS::TaskDefinition'
       ? onlyTask
       : undefined;
+  // A multi-key image object (invalid CloudFormation) anywhere in the scanned
+  // set makes the WHOLE result origin/main's: every task, legacy image needs
+  // (`legacy-image-needs.ts`), and any pseudo parameter asking STS, so such an
+  // image resolves exactly as before go-to-k/cdkd#8440.
+  const legacy = taskImages(resources, only).some(isMultiKeyImage);
+  return scanNeeds(resources, legacy ? undefined : only, legacy);
+}
+
+/** Every container `Image` of the task definitions scanned (`only`, or all). */
+function taskImages(
+  resources: Record<string, TemplateResource>,
+  only: string | undefined
+): unknown[] {
+  const images: unknown[] = [];
+  for (const [lid, res] of Object.entries(resources)) {
+    if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
+    const defs = res.Properties?.['ContainerDefinitions'];
+    if (!Array.isArray(defs)) continue;
+    for (const c of defs) {
+      if (c && typeof c === 'object') images.push((c as Record<string, unknown>)['Image']);
+    }
+  }
+  return images;
+}
+
+function scanNeeds(
+  resources: Record<string, TemplateResource>,
+  only: string | undefined,
+  legacy: boolean
+): EcsImageResolutionNeeds {
   let needsPseudoParameters = false;
   let needsAccountId = false;
   let needsStateResources = false;
@@ -30,9 +60,6 @@ export function detectEcsImageResolutionNeeds(
   let needsCrossStackResolver = false;
   let needsAssetRepoMarker = false;
   let needsTaskRoleState = false;
-  // A multi-key image resolves as before go-to-k/cdkd#8440, when ANY pseudo
-  // need of the task asked STS (it may read the account from that set).
-  let holdsMultiKeyImage = false;
 
   for (const [lid, res] of Object.entries(resources)) {
     if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
@@ -44,10 +71,11 @@ export function detectEcsImageResolutionNeeds(
       if (!c || typeof c !== 'object') continue;
       const co = c as Record<string, unknown>;
       const image = co['Image'];
-      const need = inspectImageForSubstitutions(image, resources);
+      const need = legacy
+        ? { ...legacyImageNeeds(image, resources), account: false }
+        : inspectImageForSubstitutions(image, resources);
       if (need.pseudo) needsPseudoParameters = true;
       if (need.account) needsAccountId = true;
-      if (isMultiKeyImage(image)) holdsMultiKeyImage = true;
       if (need.state) needsStateResources = true;
       // Issue #1025: an ECR-hosted image whose repo component is not one
       // of the conventional container-assets shapes may still be a cdkd
@@ -108,7 +136,8 @@ export function detectEcsImageResolutionNeeds(
       needsEnvOrSecretSubstitution = true;
     }
   }
-  if (holdsMultiKeyImage && needsPseudoParameters) needsAccountId = true;
+  // Before go-to-k/cdkd#8440 every pseudo need asked STS.
+  if (legacy && needsPseudoParameters) needsAccountId = true;
   return {
     needsPseudoParameters,
     needsAccountId,
@@ -240,12 +269,6 @@ function inspectImageForSubstitutions(
   resources: Record<string, TemplateResource>
 ): { pseudo: boolean; account: boolean; state: boolean } {
   const none = { pseudo: false, account: false, state: false };
-  // A multi-key image object is passed to cdk-local unchanged: its needs are
-  // the pre-PR ones, every pseudo parameter asking STS (`legacy-image-needs.ts`).
-  if (isMultiKeyImage(image)) {
-    const legacy = legacyImageNeeds(image, resources);
-    return { pseudo: legacy.pseudo, account: legacy.pseudo, state: legacy.state };
-  }
   // The one-key intrinsic the resolver reads the image as (`imageIntrinsicRoot`).
   const root = imageIntrinsicRoot(image, 'run-task');
   if (root === undefined) return none;
