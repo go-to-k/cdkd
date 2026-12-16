@@ -629,8 +629,13 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       ],
     };
     const properties = { ImageId: AMI, BlockDeviceMappings: [declared] };
-    for (const provider of [new EC2Provider(), new CloudControlProvider()]) {
-      const out = await provider.canonicalizeDriftPair(TYPE, observed, aws, properties);
+    const sdk = new EC2Provider();
+    const cc = new CloudControlProvider();
+    for (const pair of [
+      () => sdk.canonicalizeDriftPair(TYPE, observed, aws, properties),
+      () => cc.canonicalizeDriftPair(TYPE, observed, aws, properties),
+    ]) {
+      const out = await pair();
       const [read] = out.aws['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
       expect(read!.Ebs['Iops']).toBe(3000);
       expect(read!.Ebs['VolumeType']).toBe('gp3');
