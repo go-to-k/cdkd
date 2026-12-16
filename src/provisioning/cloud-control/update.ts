@@ -285,10 +285,10 @@ export async function updateInIdLogScope(
         ...sentNothing,
       };
     }
-    // go-to-k/cdkd#8048: a declared read-only value leaves both sides, as
-    // CloudFormation ignores it; see the helper. One cached DescribeType per type.
-    const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
-    if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
+    // go-to-k/cdkd#8048: a declared read-only value leaves both sides, as CloudFormation ignores it, except one it applies (#8460), which is refused; see the helper. One cached DescribeType per type.
+    const readOnly = await getReadOnlyPropertyPaths(resourceType);
+    const bags = [cleanPreviousProperties, cleanProperties];
+    if (dropDeclaredReadOnlyPaths(bags, readOnly, { resourceType, logicalId, physicalId })) {
       patch = gen(cleanPreviousProperties);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }

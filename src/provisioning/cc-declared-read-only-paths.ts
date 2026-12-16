@@ -24,7 +24,77 @@
  * declare it in is a different case: the whole-object carry in
  * `cc-nested-create-only-patch.ts` (go-to-k/cdkd#6553) completes such an op
  * from the live model.
+ *
+ * The premise fails for a path in {@link CFN_APPLIED_READ_ONLY_PATHS}: one the
+ * schema marks read-only that CloudFormation was MEASURED to apply. Dropping a
+ * change there would report "no changes" while AWS keeps the old value, and
+ * Cloud Control refuses every patch that names it, so neither route delivers
+ * it. {@link changedCfnAppliedReadOnlyPaths} names such a change so the update
+ * refuses it with its cause instead.
  */
+import { isDeepStrictEqual } from 'node:util';
+import { displayIdent } from '../utils/display-safe.js';
+import { ProvisioningError } from '../utils/error-handler.js';
+
+/**
+ * Read-only paths (dotted, by type) that CloudFormation APPLIES when a
+ * template changes them.
+ *
+ * `AWS::DLM::LifecyclePolicy` `PolicyDetails.CrossRegionCopyConfiguration`
+ * (go-to-k/cdkd#8460, us-east-1): on a custom policy, a CloudFormation stack
+ * update that removed `CopyInterval`, emptied a destination or dropped
+ * `Destinations` read back exactly what it declared, as `UpdateLifecyclePolicy`
+ * with the whole `PolicyDetails` does (what the SDK provider sends). Cloud
+ * Control's `UpdateResource` refused every patch naming the path, a whole
+ * `PolicyDetails` replace included (`Invalid patch update: readOnlyProperties
+ * [...] cannot be updated`).
+ */
+export const CFN_APPLIED_READ_ONLY_PATHS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['AWS::DLM::LifecyclePolicy', ['PolicyDetails.CrossRegionCopyConfiguration']],
+]);
+
+/**
+ * The {@link CFN_APPLIED_READ_ONLY_PATHS} of `resourceType` whose value differs
+ * between `previous` and `desired`: a change the Cloud Control route cannot
+ * deliver and must not drop.
+ */
+export function changedCfnAppliedReadOnlyPaths(
+  resourceType: string,
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>
+): string[] {
+  return (CFN_APPLIED_READ_ONLY_PATHS.get(resourceType) ?? []).filter((path) => {
+    const at = path.split('.');
+    return !isDeepStrictEqual(valueAt(previous, at), valueAt(desired, at));
+  });
+}
+
+/**
+ * Throw, naming the cause and the next step, when the update changes one of
+ * {@link CFN_APPLIED_READ_ONLY_PATHS}: the Cloud Control route can neither send
+ * it (refused) nor drop it (AWS would keep the old value while cdkd reported
+ * the update done). The next step is `--replace-resource`: Cloud Control's
+ * CreateResource accepts the member, and the route of an existing record may
+ * be pinned (`provisionedBy: 'cc-api'`), so moving it back is not offered.
+ */
+export function refuseUndeliverableReadOnlyChange(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  [previous, desired]: readonly [Record<string, unknown>, Record<string, unknown>]
+): void {
+  const undeliverable = changedCfnAppliedReadOnlyPaths(resourceType, previous, desired);
+  if (undeliverable.length === 0) return;
+  throw new ProvisioningError(
+    `Failed to update resource ${logicalId}: ${undeliverable.join(', ')} changed, ` +
+      'and Cloud Control refuses to update it (the schema marks it read-only) although ' +
+      'CloudFormation applies it, so it cannot be changed in place on this route. ' +
+      `To apply the value, recreate the resource with it (--replace-resource ${displayIdent(logicalId)})`,
+    resourceType,
+    logicalId,
+    physicalId
+  );
+}
 
 /**
  * Drop every dotted read-only path in `readOnlyPaths` from each bag, in place
@@ -34,8 +104,14 @@
  */
 export function dropDeclaredReadOnlyPaths(
   bags: ReadonlyArray<Record<string, unknown>>,
-  readOnlyPaths: readonly string[] | undefined
+  readOnlyPaths: readonly string[] | undefined,
+  /** The update's resource: with `[previous, desired]` bags, refuse first (#8460). */
+  refuseFor?: { resourceType: string; logicalId: string; physicalId: string }
 ): boolean {
+  if (refuseFor && bags.length === 2) {
+    const { resourceType, logicalId, physicalId } = refuseFor;
+    refuseUndeliverableReadOnlyChange(resourceType, logicalId, physicalId, [bags[0]!, bags[1]!]);
+  }
   if (readOnlyPaths === undefined || readOnlyPaths.length === 0) return false;
   // Nested values are never mutated, so a shallow copy keeps each bag as given.
   const originals = bags.map((bag) => ({ ...bag }));

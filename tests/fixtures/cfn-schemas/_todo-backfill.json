@@ -23,8 +23,13 @@
     "regenerations of the `types` block."
   ],
   "types": {
-    "AWS::S3Vectors::VectorBucket": [
-      "LoggingConfiguration"
+    "AWS::DLM::LifecyclePolicy": [
+      "CrossRegionCopyConfiguration",
+      "PolicyClass"
+    ],
+    "AWS::RDS::DBCluster": [
+      "EnableInternetAccessGateway",
+      "EnableVPCNetworking"
     ]
   },
   "bogusTolerated": {

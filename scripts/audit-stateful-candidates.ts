@@ -663,6 +663,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) Identifier and Scopes declare the resource server. The user pool owns the users.',
   ],
   [
+    'AWS::DLM::LifecyclePolicy',
+    '(a) PolicyDetails, schedules, retention and PolicyClass declare the policy. The snapshots and AMIs it creates outlive its deletion.',
+  ],
+  [
     'AWS::DocDB::DBClusterParameterGroup',
     '(a) Family and Parameters configure separate DocumentDB clusters.',
   ],
