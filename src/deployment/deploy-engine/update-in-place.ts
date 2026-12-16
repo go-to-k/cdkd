@@ -31,7 +31,7 @@ import {
   addedByFailedUpdateWarning,
   settleUnsettledPrevious,
   splitUnhandledRemovals,
-  unsettledAfterUpdate,
+  unsettledAfterUpdateWithItems,
 } from '../unsettled-convergence.js';
 import { withUnchangedSecretPrincipalLists } from '../../provisioning/iam-policy-targets.js';
 import { withRecreatedAttachmentsDropped } from '../child-of-recreated-parent.js';
@@ -684,9 +684,9 @@ export async function updateInPlace(
 
   // go-to-k/cdkd#5487: an unsettled name is settled only on proof (AWS no longer
   // changing it, holding the template's value); else the next deploy converges it.
-  const stillUnsettled = result.wasReplaced
-    ? []
-    : await unsettledAfterUpdate({
+  const { kept: stillUnsettled, heldItems } = result.wasReplaced
+    ? { kept: [], heldItems: new Map<string, ReadonlySet<string>>() }
+    : await unsettledAfterUpdateWithItems({
         ...unsettledIdentity,
         names: unsettled,
         desired: updateProps,
@@ -902,8 +902,8 @@ export async function updateInPlace(
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
       // go-to-k/cdkd#5498: a key that stays unsettled keeps its attempted names
-      // (the old record's, under the keys the proof kept unsettled).
-      ...unsettledItemsField(currentResource, recordedUnsettled),
+      // (the old record's), plus the items a kept removal still reads (#8453).
+      ...unsettledItemsField(currentResource, recordedUnsettled, heldItems),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

@@ -97,7 +97,7 @@ bucket policy) is tested in that provider's own suites under
 | Write-only members skipped | `getDriftUnknownPaths` | S3 never returns them (#6664). | Nothing to compare with. | Correct (not comparable) |
 | Absent `AbacStatus` / `MetadataConfiguration` compared as the default | `getDriftAbsentMeansDefaultKeys` | Compares MORE: a live move away from the default is reported. | - | Correct |
 | Never-versioned / never-accelerated reads as `Suspended` | `s3-bucket/read-state*.ts` | Both states keep no new versions / no acceleration. | `Enabled` is compared. | Correct |
-| Lifecycle rule `Id` S3 generated for an unnamed rule | `s3-bucket/lifecycle-baseline.ts` | S3 assigns an `Id` to a rule that declares none (measured). | Matched by position; a declared `Id` is compared. | Correct |
+| Lifecycle rule or notification target `Id` S3 generated for an item that declares none | `s3-bucket/generated-ids.ts` | S3 assigns an `Id` to a rule that declares none (measured); a CFn notification target has no `Id` member. | Matched by position; a declared `Id` is compared (#8451, #8453). | Correct |
 
 ## AWS::S3Express::DirectoryBucket
 

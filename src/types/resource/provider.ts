@@ -431,13 +431,28 @@ export interface ResourceProvider {
    * bag), when drift's comparator cannot tell (a value AWS generates, such as
    * an S3 lifecycle rule's `Id`). `undefined`: no verdict, so the comparator
    * decides. It must never answer `true` for a sent value AWS does not hold.
+   * go-to-k/cdkd#8453: also asked for a name `desired` OMITS: `false` while
+   * `live` holds what the removal clears; `undefined` when the removal sends
+   * nothing (proven by the call). `liveProperties` is the whole read.
    */
   unsettledValueSettled?(
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    live: unknown
+    live: unknown,
+    liveProperties?: Record<string, unknown>
   ): boolean | undefined;
+
+  /**
+   * go-to-k/cdkd#8453: the item names a kept REMOVED `name` still reads back
+   * with, recorded as its `unsettledItems` for {@link readUnsettled}. Only
+   * names the record, template or earlier attempts name: the next one is deleted.
+   */
+  unsettledHeldItems?(
+    resourceType: string,
+    name: string,
+    live: unknown
+  ): readonly string[] | undefined;
 
   unsettledInTransition?(
     physicalId: string,
