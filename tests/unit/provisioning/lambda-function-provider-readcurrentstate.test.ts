@@ -309,7 +309,7 @@ describe('LambdaFunctionProvider.readCurrentState', () => {
       // has no member to read it back -- a state value would drift forever.
       'Code.S3ObjectStorageMode',
       'Code.ZipFile',
-      'Code.SourceKMSKeyArn',
+      // go-to-k/cdkd#8439: `Code.SourceKMSKeyArn` is read back, so not listed.
       'PublishToLatestPublished',
     ]);
   });

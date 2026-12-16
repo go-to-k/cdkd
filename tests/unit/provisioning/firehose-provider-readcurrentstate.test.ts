@@ -902,6 +902,9 @@ describe('FirehoseProvider.getDriftUnknownPaths', () => {
     expect(provider.getDriftUnknownPaths()).toEqual([
       'RedshiftDestinationConfiguration.Password',
       'HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey',
+      // go-to-k/cdkd#8439: Snowflake key material, absent from the description.
+      'SnowflakeDestinationConfiguration.PrivateKey',
+      'SnowflakeDestinationConfiguration.KeyPassphrase',
     ]);
   });
 });
