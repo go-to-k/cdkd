@@ -633,7 +633,9 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
           dockerVolumeNames: [],
         } as never);
       }
-      await runTask([flag, '--ca-bundle', ca]);
+      await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
       if (flag === '--keep-running') {
         const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
         expect(options.retainTask()).toBe(true);
@@ -665,7 +667,9 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       const info = vi.spyOn(getLogger(), 'info');
       let output: string;
       try {
-        await runTask([flag, '--ca-bundle', ca]);
+        await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
         if (flag === '--keep-running') {
           // The retain hook the run's cleanup consults before keeping the containers.
           const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };

@@ -1,4 +1,5 @@
 import { getActiveWorkloadAwsWiring, removeKeptWorkloadTempDir } from 'cdk-local/internal';
+import { safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 import { recordTask, type TaskIdentity } from './detached-record.js';
 import type { EcsRunState } from './types.js';
@@ -31,7 +32,7 @@ export function recordTaskKeepingWiring(
       try {
         removeKeptWorkloadTempDir(dir);
       } catch (removeErr) {
-        getLogger().debug(`Failed to remove ${dir}: ${(removeErr as Error).message}`);
+        getLogger().debug(safeMsg`Failed to remove ${dir}: ${(removeErr as Error).message}`);
       }
     }
     throw err;
