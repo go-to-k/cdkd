@@ -97,9 +97,10 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
       derived: isSingleTargetForwardExpansion,
       holds: (action) => action['Type'] === 'forward',
     },
-    // go-to-k/cdkd#8442: a weighted forward over two target groups declared
-    // without stickiness reads back with it disabled (a listener and a rule,
-    // DescribeListeners / DescribeRules and Cloud Control alike).
+    // go-to-k/cdkd#8442: a `ForwardConfig` declared without stickiness reads
+    // back with it disabled (measured on a weighted forward over two target
+    // groups, a listener and a rule, DescribeListeners / DescribeRules and
+    // Cloud Control alike).
     {
       path: [list, '*', 'ForwardConfig', 'TargetGroupStickinessConfig'],
       values: [{ Enabled: false }],

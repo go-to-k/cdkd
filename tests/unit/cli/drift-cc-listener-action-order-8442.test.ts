@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { ResourceState } from '../../../src/types/state.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { withDeclaredWriteOnlyValues } from '../../../src/cli/commands/drift/revert-write-only.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { registryDriftUnorderedPaths } from '../../../src/provisioning/registry-unordered-paths.js';
@@ -222,5 +223,57 @@ describe('one classification answers every route (go-to-k/cdkd#8442)', () => {
 
   it('leaves the SDK provider no listener list of its own', () => {
     expect(new ELBv2Provider().getDriftUnorderedPaths(LISTENER)).toEqual([]);
+  });
+});
+
+describe('a revert pairs an action whose nested target groups AWS reordered (go-to-k/cdkd#8442)', () => {
+  const SECRET_PATH = [['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret']];
+  const declared = [
+    { ...oidcDeclared, AuthenticateOidcConfig: { ...ENDPOINTS, ClientSecret: 'literal-oidc-secret' } },
+    weighted([
+      [TG_Z, 10],
+      [TG_A, 90],
+    ]),
+  ];
+
+  it('grafts the secret and keeps an accepted stickiness rather than sending the template whole', () => {
+    const accepted = [
+      oidcRead,
+      weighted(
+        [
+          [TG_A, 90],
+          [TG_Z, 10],
+        ],
+        2,
+        { Enabled: true, DurationSeconds: 3600 }
+      ),
+    ];
+    const out = withDeclaredWriteOnlyValues(
+      { DefaultActions: accepted },
+      { DefaultActions: declared },
+      ['DefaultActions'],
+      SECRET_PATH
+    );
+    expect(out.wholesale).toEqual([]);
+    const [oidc, forward] = out.properties['DefaultActions'] as Array<Record<string, any>>;
+    expect(oidc!['AuthenticateOidcConfig']['ClientSecret']).toBe('literal-oidc-secret');
+    expect(forward!['ForwardConfig']['TargetGroupStickinessConfig']).toEqual({ Enabled: true, DurationSeconds: 3600 });
+  });
+
+  it('still sends the template whole when a target group differs', () => {
+    const other = [
+      oidcRead,
+      weighted([
+        [TG_A, 50],
+        [TG_Z, 50],
+      ]),
+    ];
+    const out = withDeclaredWriteOnlyValues(
+      { DefaultActions: other },
+      { DefaultActions: declared },
+      ['DefaultActions'],
+      SECRET_PATH
+    );
+    expect(out.wholesale).toEqual(['DefaultActions']);
   });
 });

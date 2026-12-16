@@ -307,11 +307,21 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
     );
   }
   if (Array.isArray(template)) {
-    return (
-      Array.isArray(actual) &&
-      template.length === actual.length &&
-      template.every((child, index) => covers(child, actual[index], scalarChildNode(node, '[]')))
-    );
+    if (!Array.isArray(actual) || template.length !== actual.length) return false;
+    const items = scalarChildNode(node, '[]');
+    if (template.every((child, index) => covers(child, actual[index], items))) return true;
+    // go-to-k/cdkd#8442: a nested list AWS reads in its own order (a weighted
+    // forward's `TargetGroups`) still identifies its item when each template
+    // element covers its own distinct read element.
+    const used = new Set<number>();
+    return template.every((child) => {
+      const at = actual.findIndex(
+        (element, index) => !used.has(index) && covers(child, element, items)
+      );
+      if (at === -1) return false;
+      used.add(at);
+      return true;
+    });
   }
   // go-to-k/cdkd#8430: a template's `"604800"` partners the read's `604800`.
   return deepEqualUnordered(template, actual) || sameScalarTextAt(template, actual, node);

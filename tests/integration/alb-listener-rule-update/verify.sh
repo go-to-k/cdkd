@@ -356,10 +356,13 @@ echo "==> Cloud Control-routed template-baseline listeners whose lists AWS reads
 WGT_ARN=$(state_json | jq -r '.outputs.WeightedListenerArn') || exit 1
 WGT_ID=$(state_json | jq -r --arg arn "${WGT_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
 [ -n "${WGT_ID}" ] || { echo "FAIL: no weighted listener record in state" >&2; exit 1; }
-LIVE_TYPES=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${OIDC_ARN}" \
-  --query 'Listeners[0].DefaultActions[].Type' --output json) || exit 1
-LIVE_TGS=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${WGT_ARN}" \
-  --query 'Listeners[0].DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn' --output json) || exit 1
+# The order Cloud Control's read returns, which is what this drift compares.
+cc_read() {
+  aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ElasticLoadBalancingV2::Listener \
+    --identifier "$1" --query 'ResourceDescription.Properties' --output text
+}
+LIVE_TYPES=$(cc_read "${OIDC_ARN}" | jq -c '[.DefaultActions[].Type]') || exit 1
+LIVE_TGS=$(cc_read "${WGT_ARN}" | jq -c '[.DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn]') || exit 1
 state_json | jq --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
   del(.resources[$id].observedProperties) | del(.resources[$wgt].observedProperties)
   | .resources[$id].provisionedBy = "cc-api" | .resources[$wgt].provisionedBy = "cc-api"
