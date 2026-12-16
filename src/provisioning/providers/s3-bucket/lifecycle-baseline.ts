@@ -23,6 +23,7 @@ import { memberReadFailure, reReadUntilSettled } from '../../settle-after-own-wr
 import {
   deepSameValue,
   effectiveLifecycleConfiguration,
+  type LifecycleFoldMode,
   lifecycleRuleRefused,
 } from './lifecycle-fold.js';
 import { coerceCfnNumber, isPlainObject } from './shared.js';
@@ -113,7 +114,10 @@ export type DeclaredLifecycle =
   | { kind: 'absent'; onUnsettled?: () => void }
   | { kind: 'present'; expected: Record<string, unknown>; onUnsettled?: () => void };
 
-export function declaredLifecycle(properties: unknown): DeclaredLifecycle | undefined {
+export function declaredLifecycle(
+  properties: unknown,
+  mode: LifecycleFoldMode = 'visible'
+): DeclaredLifecycle | undefined {
   if (!isPlainObject(properties)) return undefined;
   const config = properties['LifecycleConfiguration'];
   if (config == null) return { kind: 'absent' };
@@ -122,7 +126,7 @@ export function declaredLifecycle(properties: unknown): DeclaredLifecycle | unde
   if (rules == null || (Array.isArray(rules) && rules.length === 0)) return { kind: 'absent' };
   if (!Array.isArray(rules) || !rules.every(isPlainObject)) return undefined;
   if (rules.some(lifecycleRuleRefused)) return undefined;
-  const folded = effectiveLifecycleConfiguration(config) as Record<string, unknown>;
+  const folded = effectiveLifecycleConfiguration(config, mode) as Record<string, unknown>;
   const expected = readbackShape(folded);
   return expected === undefined ? undefined : { kind: 'present', expected };
 }
@@ -144,7 +148,8 @@ export function lifecycleSettleTarget(
   if (write !== 'put' || properties === undefined || Object.keys(properties).length === 0) {
     return undefined;
   }
-  const declared = declaredLifecycle(properties);
+  // go-to-k/cdkd#8445: what the Put SENT, a dropped member folded away.
+  const declared = declaredLifecycle(properties, 'sent');
   return declared?.kind === 'present' ? { ...declared, onUnsettled } : undefined;
 }
 
@@ -211,9 +216,8 @@ function readbackRule(rule: Record<string, unknown>): Record<string, unknown> {
     if (!RULE_KEYS.has(key)) throw new NotReadable();
     switch (key) {
       case 'ExpirationInDays':
-        // A string here is sent as a DATE by the applier, not a day count, and
-        // a 0 is not sent at all (its `||` skips it).
-        if (typeof value !== 'number' || value === 0) throw new NotReadable();
+        // A string here is sent as a DATE by the applier, not a day count.
+        if (typeof value !== 'number') throw new NotReadable();
         out[key] = value;
         break;
       case 'ExpirationDate':
@@ -257,10 +261,6 @@ function readbackRule(rule: Record<string, unknown>): Record<string, unknown> {
       default:
         out[key] = value;
     }
-  }
-  // The applier sends only one of a day count and a date.
-  if (out['ExpirationInDays'] !== undefined && out['ExpirationDate'] !== undefined) {
-    throw new NotReadable();
   }
   // S3 forbids the marker beside a day count or date; the applier sends the
   // expiration and drops the marker with a warning.

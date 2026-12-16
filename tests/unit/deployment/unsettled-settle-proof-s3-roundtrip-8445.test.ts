@@ -9,7 +9,10 @@
 import { describe, it, expect, beforeEach } from 'vite-plus/test';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
-import { declaredLifecycle } from '../../../src/provisioning/providers/s3-bucket/lifecycle-baseline.js';
+import {
+  lifecycleMatchesDeclared,
+  lifecycleSettleTarget,
+} from '../../../src/provisioning/providers/s3-bucket/lifecycle-baseline.js';
 import { AwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -197,6 +200,23 @@ const LOSSY: ReadonlyArray<[string, Bag]> = [
     lifecycle(rule({ NoncurrentVersionExpirationInDays: 7, NoncurrentVersionExpiration: { NoncurrentDays: 30 } })),
   ],
   [
+    'an inventory Schedule naming another frequency',
+    {
+      InventoryConfigurations: [
+        {
+          Id: 'inv',
+          Destination: { BucketArn: 'arn:aws:s3:::dest', Format: 'CSV' },
+          ScheduleFrequency: 'Daily',
+          Schedule: { Frequency: 'Weekly' },
+        },
+      ],
+    },
+  ],
+  [
+    'a legacy noncurrent scalar the wire cannot read beside the object',
+    lifecycle(rule({ NoncurrentVersionExpirationInDays: 'x', NoncurrentVersionExpiration: { NoncurrentDays: 30 } })),
+  ],
+  [
     'two transition spellings naming other days',
     lifecycle(rule({ Transitions: [{ TransitionInDays: 30, Days: 60, StorageClass: 'GLACIER' }] })),
   ],
@@ -247,16 +267,41 @@ describe('settle proof over the real S3 writer and reader (go-to-k/cdkd#8445)', 
 });
 
 describe('the post-write capture target for a lossy rule (go-to-k/cdkd#8445)', () => {
-  // The fold now leaves these rules as declared. The capture must not wait
-  // for, nor record, a shape the writer never sent: no settle target at all.
+  // The fold leaves these rules as declared for the comparisons that judge the
+  // template. The capture after the Put waits for what the Put SENT, so it is
+  // never satisfied by a stale first read.
+  const abort = { AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } };
   it.each([
-    ['ExpirationInDays: 0', rule({ ExpirationInDays: 0, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } })],
-    ['a day count and a date', rule({ ExpirationInDays: 30, ExpirationDate: '2030-01-01T00:00:00.000Z' })],
-  ])('%s has no settle target', (_label, r) => {
-    expect(declaredLifecycle({ LifecycleConfiguration: { Rules: [r] } })).toBeUndefined();
-  });
-
-  it('a rule the writer sends as declared keeps one', () => {
-    expect(declaredLifecycle(lifecycle(rule({ ExpirationInDays: 30 })))?.kind).toBe('present');
+    ['ExpirationInDays: 0', rule({ ExpirationInDays: 0, ...abort }), rule({ ...abort })],
+    [
+      'a day count and a date',
+      rule({ ExpirationInDays: 30, ExpirationDate: '2030-01-01T00:00:00.000Z' }),
+      rule({ ExpirationInDays: 30 }),
+    ],
+    [
+      'a legacy noncurrent scalar naming other days',
+      rule({ NoncurrentVersionExpirationInDays: 7, NoncurrentVersionExpiration: { NoncurrentDays: 30 } }),
+      rule({ NoncurrentVersionExpiration: { NoncurrentDays: 30 } }),
+    ],
+  ])('%s: the capture waits for what was sent', async (_label, declared, sent) => {
+    const provider = newProvider();
+    await roundTrip(provider, lifecycle(declared));
+    const target = lifecycleSettleTarget('put', lifecycle(declared), () => {});
+    expect(target?.kind).toBe('present');
+    const live = await provider.readLifecycle('b');
+    expect(target?.kind === 'present' && lifecycleMatchesDeclared(live, target.expected)).toBe(true);
+    // A stale read of another configuration never satisfies it.
+    const stale = { Rules: [{ ID: 'r', Status: 'Enabled', Prefix: 'logs/', Expiration: { Days: 7 } }] };
+    held.set('lc', stale);
+    const staleLive = await provider.readLifecycle('b');
+    expect(target?.kind === 'present' && lifecycleMatchesDeclared(staleLive, target.expected)).toBe(false);
+    // And the settle proof still keeps the template's dropped member visible.
+    held = new Map();
+    await roundTrip(provider, lifecycle(declared));
+    // The target is exactly the one a template declaring only the sent shape gets.
+    expect(target).toEqual({ ...lifecycleSettleTarget('put', lifecycle(sent), () => {}), onUnsettled: target?.onUnsettled });
+    await expect(
+      proof(provider, lifecycle(declared), { LifecycleConfiguration: live }, ['LifecycleConfiguration'])
+    ).resolves.toEqual(['LifecycleConfiguration']);
   });
 });
