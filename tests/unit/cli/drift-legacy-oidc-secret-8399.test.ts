@@ -188,5 +188,21 @@ describe('withoutRecordedOidcSecrets', () => {
       { resources: { L: { resourceType: 'AWS::ElasticLoadBalancingV2::Listener', observedProperties: null } } },
     ] as unknown as Array<Parameters<typeof withoutRecordedOidcSecrets>[0]>;
     for (const m of malformed) expect(withoutRecordedOidcSecrets(m)).toBe(m);
+    // A non-string type is left alone rather than read as a key.
+    const oddType = { resources: { X: { resourceType: { toString: null }, observedProperties: {} } } };
+    expect(withoutRecordedOidcSecrets(oddType)).toBe(oddType);
+  });
+
+  it('strips the records orphans and superseded records keep', () => {
+    const input = {
+      resources: {},
+      orphans: [{ logicalId: 'L', orphanedAt: 1, state: listenerRecord() }],
+      supersededResources: [{ logicalId: 'L', supersededAt: 1, state: listenerRecord() }, 'junk'],
+    };
+    const out = withoutRecordedOidcSecrets(input);
+    expect(JSON.stringify(out)).not.toContain('old-plaintext');
+    expect(out.supersededResources[1]).toBe('junk');
+    expect(out.resources).toBe(input.resources);
+    expect(JSON.stringify(input)).toContain('old-plaintext');
   });
 });

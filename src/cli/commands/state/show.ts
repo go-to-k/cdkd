@@ -591,7 +591,9 @@ function treeToShowJson(
 ): StateShowJson {
   return {
     // go-to-k/cdkd#5064: never the id the stack's names derive from.
-    state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(node.state, segments)),
+    state: withStackInstanceIdWithheld(
+      withSecretPhysicalIdsMaskedInState(withoutRecordedOidcSecrets(node.state), segments)
+    ),
     lock: node.lock,
     children: node.children.map((child) => treeToShowJson(child, segments)),
   };

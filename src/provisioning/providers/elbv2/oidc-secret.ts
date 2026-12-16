@@ -92,33 +92,58 @@ const RECORDED_ACTION_KEYS: Readonly<Record<string, string>> = {
   'AWS::ElasticLoadBalancingV2::ListenerRule': 'Actions',
 };
 
+/** The record with its recorded actions' OIDC secret taken out; identity when none. */
+function withoutRecordOidcSecret(record: unknown): unknown {
+  if (!isBag(record) || typeof record['resourceType'] !== 'string') return record;
+  const observed = record['observedProperties'];
+  const key = RECORDED_ACTION_KEYS[record['resourceType']];
+  if (key === undefined || !isBag(observed)) return record;
+  const actions = observed[key];
+  if (!Array.isArray(actions)) return record;
+  const stripped = actions.map((a) => withoutOidcClientSecret(a));
+  if (stripped.every((a, i) => a === actions[i])) return record;
+  return { ...record, observedProperties: { ...observed, [key]: stripped } };
+}
+
+/** A list of `{ state: <record> }` entries (orphans, superseded records) with each record stripped. */
+function withoutListedOidcSecrets(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  const out = list.map((entry) => {
+    if (!isBag(entry)) return entry;
+    const record = withoutRecordOidcSecret(entry['state']);
+    return record === entry['state'] ? entry : { ...entry, state: record };
+  });
+  return out.every((e, i) => e === list[i]) ? list : out;
+}
+
 /**
- * go-to-k/cdkd#8399: a state record with the OIDC `ClientSecret` taken out of
+ * go-to-k/cdkd#8399: a stack state with the OIDC `ClientSecret` taken out of
  * the `observedProperties` an older cdkd captured on AWS Emulator, whose read
- * returned it. `properties` (the template intent) is left as it is. A reader
- * that may write the record back (`drift --accept`, `drift --revert`) or show
- * it applies this on load, so the old plaintext is neither carried forward
- * nor resent as a revert's desired value. Identity when nothing applies.
+ * returned it: in `resources`, and in the records `orphans` and
+ * `supersededResources` keep. `properties` (the template intent) is left as
+ * it is. A reader that may write the state back (`drift --accept`, `drift
+ * --revert`) or show it applies this on load, so the old plaintext is
+ * neither carried forward nor resent as a revert's desired value. Identity
+ * when nothing applies; a malformed record is left for the caller's own
+ * repair or refusal.
  */
-export function withoutRecordedOidcSecrets<
-  S extends { resources: Record<string, { resourceType: string; observedProperties?: Bag }> },
->(state: S): S {
-  // A malformed record (no resources map, a null entry or bag) is left for
-  // the caller's own repair or refusal.
-  if (!isBag(state.resources)) return state;
-  let resources: Record<string, S['resources'][string]> | undefined;
-  for (const [logicalId, record] of Object.entries(state.resources)) {
-    if (!isBag(record) || !isBag(record.observedProperties)) continue;
-    const key = RECORDED_ACTION_KEYS[record.resourceType];
-    const actions = key === undefined ? undefined : record.observedProperties[key];
-    if (!Array.isArray(actions)) continue;
-    const stripped = actions.map((a) => withoutOidcClientSecret(a));
-    if (stripped.every((a, i) => a === actions[i])) continue;
-    resources ??= { ...state.resources } as Record<string, S['resources'][string]>;
-    resources[logicalId] = {
-      ...record,
-      observedProperties: { ...record.observedProperties, [key!]: stripped },
-    } as S['resources'][string];
+export function withoutRecordedOidcSecrets<S extends object>(state: S): S {
+  const bag = state as Bag;
+  let out: Bag | undefined;
+  const resources = bag['resources'];
+  if (isBag(resources)) {
+    let stripped: Bag | undefined;
+    for (const [logicalId, record] of Object.entries(resources)) {
+      const next = withoutRecordOidcSecret(record);
+      if (next === record) continue;
+      stripped ??= { ...resources };
+      stripped[logicalId] = next;
+    }
+    if (stripped !== undefined) out = { ...bag, resources: stripped };
   }
-  return resources === undefined ? state : { ...state, resources };
+  for (const listKey of ['orphans', 'supersededResources']) {
+    const next = withoutListedOidcSecrets(bag[listKey]);
+    if (next !== bag[listKey]) out = { ...(out ?? bag), [listKey]: next };
+  }
+  return (out ?? state) as S;
 }

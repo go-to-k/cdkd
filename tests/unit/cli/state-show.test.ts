@@ -1715,11 +1715,13 @@ describe('cdkd state show', () => {
       })
     );
     mockGetLockInfo.mockResolvedValue(null);
-    const out = await runStateShow(['show', 'OidcStack', '--json']);
-    expect(out).not.toContain('old-plaintext');
-    expect(JSON.parse(out).state.resources.L.observedProperties.DefaultActions[0].AuthenticateOidcConfig).toEqual({
-      ClientId: 'cdkd',
-    });
+    for (const flags of [['--json'], ['--show-nested', '--json']]) {
+      const out = await runStateShow(['show', 'OidcStack', ...flags]);
+      expect(out).not.toContain('old-plaintext');
+      expect(JSON.parse(out).state.resources.L.observedProperties.DefaultActions[0].AuthenticateOidcConfig).toEqual({
+        ClientId: 'cdkd',
+      });
+    }
   });
 
   it('emits `lock: null` in JSON when the stack is unlocked', async () => {
