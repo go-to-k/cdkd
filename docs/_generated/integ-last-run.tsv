@@ -76,7 +76,7 @@ cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7
 cc-patch-read-back-paths	2026-12-12T02:01:06Z	PASS	230	verify.sh	rc ok, 8 deleted 0 errors, orph clean (#8073 PR #8084)
 cc-protection-flip	2026-12-11T03:03:40Z	PASS	556	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
 cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49e us-east-1 rc ok, orph clean
-cc-rds-omissions	2026-12-15T22:05:07Z	PASS	295	verify.sh	us-east-1; same Aurora cluster switched to RDS-managed credentials; drift clean, 7 deleted, 0 errors, 0 orphans
+cc-rds-omissions	2026-12-16T02:27:03Z	PASS	346	verify.sh	us-east-1, final 0ffaf0af4 snapshot, same Aurora cluster switched to RDS-managed credentials, drift clean, 7 deleted, 0 errors, 0 orphans
 cc-read-back-empty-lists	2026-12-12T20:33:08Z	PASS	802	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -247,7 +247,7 @@ ecs-service-update-props	2026-12-12T05:20:51Z	PASS	1323	verify.sh	#8092 PR #8112
 ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
 efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok, orph clean
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
-efs-replication	2026-12-15T22:59:55Z	PASS	1518	verify.sh	us-east-1; rc ok, two EFS IDs and replication gone; all own S3 versions purged
+efs-replication	2026-12-16T03:05:53Z	PASS	1540	verify.sh	us-east-1, a66934b56 with three SHA-verified source and fixture files, isolated EFS and state prefix, SDK maxIO replaced by CC generalPurpose under global 15m, replication ENABLED, destroy 0 errors, all three EFS IDs and state versions absent
 efs-standalone	2026-12-09T03:23:13Z	PASS	837	verify.sh	rc ok, orph clean
 eks-service-omissions	2026-12-15T21:03:50Z	PASS	1111	verify.sh	us-east-1: preserved EKS cluster, active CA, nodegroup, and addon after write-only omissions; destroy 8 deleted, 0 errors, 0 orphans
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean

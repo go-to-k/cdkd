@@ -161,9 +161,9 @@ type does not hold the stack for an hour.
   30-minute minimum exists for deletes, but `--resource-timeout 5m` does not
   shorten a table's create or update limit either. Use
   `--resource-timeout AWS::DynamoDB::Table=5m` for that.
-- **The minimum for a slow operation also raises the Cloud Control polling
-  limit.** cdkd normally stops polling Cloud Control after 15 minutes. For
-  example, it polls an EFS file system create for up to 30 minutes.
+- **The Cloud Control polling limit depends on the operation.** For an EFS
+  file system, cdkd polls a create for up to 30 minutes, including during
+  replacement. An in-place update keeps the usual 15-minute polling limit.
 
 ### Waits with a limit of their own
 
