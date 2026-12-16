@@ -117,7 +117,8 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
  * (`UpdateContext.revertTemplateProperties`; the baseline stands in when it
  * is absent); `undefined` elsewhere. Stricter than the comparison where a write
  * needs proof: with the AMI unknown, an empty `SnapshotId` is not taken as
- * the launch's.
+ * the launch's, and a read missing a volume's details is `false`, which the
+ * gate refuses.
  */
 export async function revertComparedMappings(
   provider: { ec2Client: EC2Client; logger: { debug(message: string): void } },
@@ -130,6 +131,14 @@ export async function revertComparedMappings(
   const recorded = desired['BlockDeviceMappings'];
   const live = read['BlockDeviceMappings'];
   if (!Array.isArray(recorded) || !Array.isArray(live)) return live;
+  // A volume DescribeVolumes did not describe (`InvalidVolume.NotFound` drops
+  // every device's details, `read-instance-state.ts`) proves nothing about
+  // what is at its device: `false` makes the gate refuse.
+  const described = (m: unknown): boolean => {
+    const ebs = ebsOf(m);
+    return ebs === undefined || (ebs['VolumeSize'] != null && ebs['VolumeType'] != null);
+  };
+  if (!live.every(described)) return false;
   // As detection's `templateOf`: the record's template whenever it is handed
   // over (no list there declares no member, and its `LaunchTemplate` still
   // counts); the baseline stands in only when it is not.

@@ -50,7 +50,8 @@ import type { ResourceState } from '../../../src/types/state.js';
  * `Ebs.DeleteOnTermination` pairs the read and the baseline by device, and
  * compares them in every member but the flag, the read as the drift
  * comparison projects it against the template. Only a declared flag is sent,
- * and nothing for a volume that is not the launched one.
+ * and nothing for a volume the read shows is not the launched one (an
+ * encryption-only swap is a documented residual).
  */
 
 const TYPE = 'AWS::EC2::Instance';
@@ -265,6 +266,23 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     const read = [readMapping('/dev/xvda', false)];
     const template = { BlockDeviceMappings: undefined, LaunchTemplate: { LaunchTemplateId: 'lt-1', Version: '1' } };
     expect(await plan(provider, sparse, read, REVERT, template)).toBeUndefined();
+  });
+
+  it('a read without a volume\'s details (DescribeVolumes NotFound) sends nothing', async () => {
+    const sparse = [
+      { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
+      { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } },
+    ];
+    const template = [
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 16, DeleteOnTermination: true } },
+      { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } },
+    ];
+    // The partial shape `readCurrentState` falls back to: the flag only.
+    const partial = [
+      { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } },
+      { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: false } },
+    ];
+    expect(await plan(provider, sparse, partial, REVERT, template)).toBeUndefined();
   });
 
   it('an unknown AMI cannot prove an empty SnapshotId is the launch value, so nothing is sent', async () => {
