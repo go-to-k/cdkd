@@ -23,7 +23,6 @@ import { isPinnedToCcApi, preparePropertiesForCcApi } from './routing.js';
 import { extractTemplateAttributes, propertiesToRecord } from './record-shape.js';
 import {
   unsettledItemsField,
-  withUnsettledItems,
   unsettledItemsOf,
   unsettledPropertiesOf,
   withLeftUnsettled,
@@ -903,15 +902,8 @@ export async function updateInPlace(
     ...(recordedUnsettled.length > 0 && {
       unsettledProperties: recordedUnsettled,
       // go-to-k/cdkd#5498: a key that stays unsettled keeps its attempted names
-      // (the old record's, under the keys the proof kept unsettled), plus the
-      // items a kept removal still reads back with (go-to-k/cdkd#8453).
-      ...unsettledItemsField(
-        withUnsettledItems(
-          { ...currentResource, unsettledProperties: recordedUnsettled },
-          heldItems
-        ),
-        recordedUnsettled
-      ),
+      // (the old record's), plus the items a kept removal still reads (#8453).
+      ...unsettledItemsField(currentResource, recordedUnsettled, heldItems),
     }),
     ...(keepsParameterRefusal && {
       observedBaselineRefused: true as const,

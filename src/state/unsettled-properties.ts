@@ -144,18 +144,23 @@ export function withUnsettledItems<R extends ResourceState>(
 
 /**
  * `record`'s attempted names restricted to the paths under `keys` — what a
- * rebuilt record carries when only those keys stay unsettled.
+ * rebuilt record carries when only those keys stay unsettled — plus `added`
+ * (go-to-k/cdkd#8453: the items a kept removal still reads back with), under
+ * the same keys and caps as {@link withUnsettledItems}.
  */
 export function unsettledItemsField(
   source: unknown,
-  keys: Iterable<string>
+  keys: Iterable<string>,
+  added: ReadonlyMap<string, Iterable<string>> = new Map()
 ): { unsettledItems?: Record<string, string[]> } {
   const allowed = new Set(keys);
   const field: Record<string, string[]> = {};
   for (const [path, names] of unsettledItemsOf(source)) {
     if (allowed.has(unsettledItemsTopKey(path))) field[path] = [...names].sort();
   }
-  return Object.keys(field).length > 0 ? { unsettledItems: field } : {};
+  const record = { unsettledProperties: [...allowed], unsettledItems: field } as ResourceState;
+  const merged = withUnsettledItems(record, added).unsettledItems ?? {};
+  return Object.keys(merged).length > 0 ? { unsettledItems: merged } : {};
 }
 
 /**
