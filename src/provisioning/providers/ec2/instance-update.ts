@@ -47,7 +47,13 @@ import {
   ssmAssociationsAwsRefusal,
 } from './instance-support.js';
 import * as settle from './instance-settle-wait.js';
-import { planDeleteOnTerminationFlips } from './instance-delete-on-termination.js';
+import {
+  planDeleteOnTerminationFlips,
+  revertComparedMappings,
+  revertMappingsDifferOnlyInDeleteOnTermination,
+  unreadVolumeReason,
+  withholdUnprovenArming,
+} from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 export async function updateInstance(
@@ -87,7 +93,8 @@ export async function updateInstance(
     resourceType,
     properties,
     previousProperties,
-    context
+    context,
+    await revertComparedMappings(this, logicalId, properties, previousProperties, context)
   );
 
   const mask = maskerOrIdentity(context?.maskSecrets);
@@ -141,6 +148,9 @@ export async function updateInstance(
       physicalId,
       wasReplaced: false,
       attributes: describedInstanceAttributes(physicalId, instance),
+      ...(memberPlan.deleteOnTerminationWithheld !== undefined && {
+        withheld: [{ path: 'BlockDeviceMappings', reason: memberPlan.deleteOnTerminationWithheld }],
+      }),
     };
   } catch (error) {
     // Issue #5446: the stop/start waits throw their own non-retryable
@@ -345,7 +355,8 @@ export function planInstanceMemberUpdates(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined
+  context: UpdateContext | undefined,
+  revertRead?: unknown
 ): InstanceMemberPlan {
   const plan: InstanceMemberPlan = {};
   const removed = (key: string): boolean =>
@@ -689,21 +700,33 @@ export function planInstanceMemberUpdates(
   // BlockDeviceMappings: only a DeleteOnTermination-only change reaches an
   // in-place update; anything else the replacement rule routes away, and
   // what is left here (a readback bag, a direct call) has no API. An omitted
-  // member is never sent as a default (go-to-k/cdkd#7905).
+  // member is never sent as a default (go-to-k/cdkd#7905). A drift revert
+  // pairs by device the read as its comparison sees it (`revertRead`) and
+  // the baseline, and sets a flag true only on the old proof
+  // (go-to-k/cdkd#8452, `withholdUnprovenArming`).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
+  if (revertRead === false) plan.deleteOnTerminationWithheld = unreadVolumeReason();
   if (
     afterBdm !== undefined &&
     (context?.changedProperties === undefined ||
       context.changedProperties.has('BlockDeviceMappings')) &&
-    blockDeviceMappingsDifferOnlyInDeleteOnTermination(beforeBdm, afterBdm)
+    (context?.desiredFromAwsReadback === true
+      ? revertMappingsDifferOnlyInDeleteOnTermination(revertRead ?? beforeBdm, afterBdm)
+      : blockDeviceMappingsDifferOnlyInDeleteOnTermination(beforeBdm, afterBdm))
   ) {
-    const flips = planDeleteOnTerminationFlips(
+    const site = { logicalId, physicalId, resourceType, warn: (m: string) => this.logger.warn(m) };
+    let flips = planDeleteOnTerminationFlips(
       afterBdm as unknown[],
       beforeBdm as unknown[],
       context,
-      { logicalId, physicalId, resourceType, warn: (m) => this.logger.warn(m) }
+      site
     );
+    if (context?.desiredFromAwsReadback === true) {
+      const kept = withholdUnprovenArming(flips, beforeBdm, afterBdm, site);
+      flips = kept.flips;
+      if (kept.withheld !== undefined) plan.deleteOnTerminationWithheld = kept.withheld;
+    }
     if (flips.length > 0) plan.deleteOnTermination = flips;
   }
 

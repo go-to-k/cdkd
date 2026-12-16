@@ -109,7 +109,10 @@ export function instanceBlockDeviceMappingsChangeReplaces(
 /**
  * True when both are lists of the same devices, in the same order, equal in
  * everything but `Ebs.DeleteOnTermination`. Scalars compare as strings, so
- * CloudFormation's stringly-typed `"8"` equals `8`.
+ * CloudFormation's stringly-typed `"8"` equals `8`. Template against template
+ * (deploy, rollback replay); `cdkd drift --revert`, whose sides are a read and
+ * a baseline, uses `revertMappingsDifferOnlyInDeleteOnTermination`
+ * (go-to-k/cdkd#8452).
  */
 export function blockDeviceMappingsDifferOnlyInDeleteOnTermination(
   oldValue: unknown,
@@ -133,7 +136,8 @@ export function blockDeviceMappingsDifferOnlyInDeleteOnTermination(
   );
 }
 
-function scalarsAsStrings(value: unknown): unknown {
+/** Numbers and booleans as strings, recursively, `undefined` members dropped. */
+export function scalarsAsStrings(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(scalarsAsStrings);
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
