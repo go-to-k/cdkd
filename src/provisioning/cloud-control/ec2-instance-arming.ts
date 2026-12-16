@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { coerceCfnBoolean } from '../config-shape.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -28,15 +27,20 @@ import { applyUpdateInIdLogScope } from './update.js';
  * `ModifyInstanceAttribute` by minutes, and lists each attached volume under
  * `Volumes` as `{ Device, VolumeId }`.
  *
- * So on a `cdkd drift --revert` (`desiredFromAwsReadback`) whose sent list
- * differs from the read's, every listed EBS device the sent list sets `true`
- * is armed, changed or not, and each needs the identity proof the SDK
- * route takes (`armingUnprovenBecause`: the drift read's volume at the
- * device, on the recorded image), re-checked against EC2 immediately before
- * each update attempt (`revalidateArming`). Cloud Control cannot be asked to
- * skip one device, so an unproven one withholds the whole list: the read's
- * list is sent in its place (no `BlockDeviceMappings` op), and the result
- * reports the path withheld.
+ * And the update re-sends the list WHOLE on every non-empty patch:
+ * `BlockDeviceMappings` holds write-only members (`NoDevice`, `VirtualName`),
+ * so the #809 write-only replay re-adds it whether or not it changed.
+ *
+ * So on a `cdkd drift --revert` (`desiredFromAwsReadback`), every listed EBS
+ * device the sent list sets `true` (or to a value that is neither boolean) is
+ * armed, changed or not, whatever else the revert changes, and each needs the
+ * identity proof the SDK route takes (`armingUnprovenBecause`: the drift
+ * read's volume at the device, on the recorded image), re-checked against
+ * EC2 immediately before each update attempt (`revalidateArming`). When any
+ * is unproven, the list goes out with the flag left out of each armed device
+ * (the handler writes none for it), so no `true` is written; the `false`
+ * flags still go out, as on the SDK route, and the result reports the path
+ * withheld.
  */
 
 type Bag = Record<string, unknown>;
@@ -83,20 +87,17 @@ async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
   }
   const sent = properties['BlockDeviceMappings'];
   const before = previousProperties['BlockDeviceMappings'];
-  // Strict: any difference the patch generator could see runs the gate. (A
-  // revert hands no `unsettledProperties`, so no resend re-adds an equal list.)
-  if (isDeepStrictEqual(sent, before)) return { properties };
-  const devices = Array.isArray(sent) ? armedDevices(sent) : [];
-  if (Array.isArray(sent) && devices.length === 0) return { properties };
+  // No equality short-circuit: the update re-sends the list whole (see above).
+  if (!Array.isArray(sent)) return { properties };
+  const devices = armedDevices(sent);
+  if (devices.length === 0) return { properties };
   // An unnamed armed device fails `armingUnprovenBecause`'s name check.
   const named = devices.filter((d): d is string => typeof d === 'string');
-  const why = !Array.isArray(sent)
-    ? 'the reverted list is not a list'
-    : armingUnprovenBecause(named, sent, {
-        detected: detectedVolumesFor(physicalId, before),
-        recordedImageId: context.revertRecordedImageId,
-        readImageId: previousProperties['ImageId'],
-      });
+  const why = armingUnprovenBecause(named, sent, {
+    detected: detectedVolumesFor(physicalId, before),
+    recordedImageId: context.revertRecordedImageId,
+    readImageId: previousProperties['ImageId'],
+  });
   if (why !== undefined) return withhold(site, named, why);
   const detected = detectedVolumesFor(physicalId, before)!;
   const volumes = named.map((DeviceName) => ({
@@ -130,15 +131,17 @@ async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
 function withhold(site: CcArmingSite, devices: readonly string[], why: string): CcArmingGate {
   const withheld =
     armingWithheldReason(devices.length > 0 ? devices : ['an unnamed device'], why) +
-    " Cloud Control sets every listed device's flag from the whole list, so cdkd sent no BlockDeviceMappings change: no device's DeleteOnTermination was reverted.";
+    " Cloud Control re-sends the whole list, so cdkd sent it with no DeleteOnTermination on those devices (the handler then writes none there); the other devices' flags went out.";
   site.warn(safeMsg`${site.logicalId} (${site.resourceType}): ${withheld}`);
-  const properties = { ...site.properties };
-  if (site.previousProperties['BlockDeviceMappings'] === undefined) {
-    delete properties['BlockDeviceMappings'];
-  } else {
-    properties['BlockDeviceMappings'] = site.previousProperties['BlockDeviceMappings'];
-  }
-  return { properties, withheld };
+  const list = site.properties['BlockDeviceMappings'] as unknown[];
+  const armed = new Set(armedDevices(list));
+  const stripped = list.map((m) => {
+    const bag = m as Bag;
+    if (!isBag(m) || !isBag(bag['Ebs']) || !armed.has(bag['DeviceName'])) return m;
+    const { DeleteOnTermination: _dropped, ...ebs } = bag['Ebs'];
+    return { ...bag, Ebs: ebs };
+  });
+  return { properties: { ...site.properties, BlockDeviceMappings: stripped }, withheld };
 }
 
 /** The update's result with the gate's withheld path added. */

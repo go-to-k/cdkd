@@ -3,7 +3,7 @@
  * Control provider: the drift read (`GetResource`) records the volume at each
  * device, that record reaches the update gate through every transform the
  * revert applies to the read, and a root swapped while the prompt waits is
- * not armed (the whole list is withheld and reported as such). The inner
+ * not armed (its flag is left out of the list, reported as withheld). The inner
  * Cloud Control update is stubbed: the bag it is handed is what reaches AWS.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
@@ -253,11 +253,13 @@ describe('cdkd drift --revert of a Cloud Control instance arms only the volume t
     expect(logLines.join('\n')).not.toContain('was not set to true');
   });
 
-  it('withholds the list when the root now holds another volume, and reports it withheld', async () => {
+  it('sends no true flag when the root now holds another volume, and reports it withheld', async () => {
     liveRoot = 'vol-new';
     await runRevert();
     expect(innerUpdate).toHaveBeenCalledTimes(1);
-    expect(sentRootFlag()).toBe(false);
+    // The list goes out with no flag on the unproven root, and /dev/sdb's
+    // declared false: the handler writes no true.
+    expect(sentRootFlag()).toBeUndefined();
     const log = logLines.join('\n');
     expect(log).toContain('/dev/xvda now holds vol-new, not vol-root');
     expect(log).toContain('not reverted — cdkd withheld it');

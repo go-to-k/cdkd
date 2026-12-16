@@ -153,14 +153,14 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     expect(describeCalls()).toBe(1);
   });
 
-  it('withholds the whole list when the root was swapped while the prompt waited', async () => {
+  it('sends no true flag when the root was swapped while the prompt waited', async () => {
     const read = model({ sdb: true, xvda: false });
     await driftRead(read);
     live = [{ xvda: 'vol-new', sdb: 'vol-data' }];
     const result = await revert(model({ sdb: true, xvda: true }), read);
-    expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    expect(handedBdm()).toEqual(model({ sdb: undefined, xvda: undefined })['BlockDeviceMappings']);
     expect(result.withheld).toEqual([{ path: 'BlockDeviceMappings', reason: expect.stringContaining('/dev/xvda now holds vol-new, not vol-root') }]);
-    expect(result.withheld![0]!.reason).toContain('cdkd sent no BlockDeviceMappings change');
+    expect(result.withheld![0]!.reason).toContain('sent it with no DeleteOnTermination on those devices');
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Server (AWS::EC2::Instance): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true'));
   });
 
@@ -169,7 +169,8 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     await driftRead(read);
     live = [{ xvda: 'vol-new', sdb: 'vol-data' }];
     const result = await revert(model({ sdb: false, xvda: true }), read);
-    expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    // The clear still goes out; the root's re-sent true does not.
+    expect(handedBdm()).toEqual(model({ sdb: false, xvda: undefined })['BlockDeviceMappings']);
     expect(result.withheld?.[0]?.reason).toContain('/dev/xvda');
   });
 
@@ -202,23 +203,33 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
   it('counts a flag that reads as neither boolean as armed', async () => {
     const read = model({ sdb: false, xvda: false });
     const result = await revert(model({ sdb: false, xvda: 'maybe' }), read);
-    expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    expect(handedBdm()).toEqual(model({ sdb: false, xvda: undefined })['BlockDeviceMappings']);
     expect(result.withheld?.[0]?.reason).toContain('cdkd holds no record');
   });
 
-  it('leaves an unchanged list alone, with no EC2 call (the handler writes no flag)', async () => {
+  it('re-checks an unchanged list too: the update re-sends it whole (write-only members)', async () => {
     const read = model({ sdb: true, xvda: true });
     await driftRead(read);
-    const result = await revert({ ...read, Tags: [{ Key: 'k', Value: 'v' }] }, read);
+    const desired = { ...read, Tags: [{ Key: 'k', Value: 'v' }] };
+    const result = await revert(desired, read);
     expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
     expect(result.withheld).toBeUndefined();
-    expect(describeCalls()).toBe(0);
+    expect(describeCalls()).toBe(1);
+  });
+
+  it('sends no true flag in an unchanged list whose device was swapped while the prompt waited', async () => {
+    const read = model({ sdb: true, xvda: true });
+    await driftRead(read);
+    live = [{ xvda: 'vol-root', sdb: 'vol-new' }];
+    const result = await revert({ ...read, Tags: [{ Key: 'k', Value: 'v' }] }, read);
+    expect(handedBdm()).toEqual(model({ sdb: undefined, xvda: undefined })['BlockDeviceMappings']);
+    expect(result.withheld?.[0]?.reason).toContain('/dev/sdb now holds vol-new');
   });
 
   it('withholds with no record of the drift read', async () => {
     const read = model({ sdb: true, xvda: false });
     const result = await revert(model({ sdb: true, xvda: true }), read);
-    expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    expect(handedBdm()).toEqual(model({ sdb: undefined, xvda: undefined })['BlockDeviceMappings']);
     expect(result.withheld?.[0]?.reason).toContain('cdkd holds no record of which volume the drift read found');
     expect(describeCalls()).toBe(0);
   });
@@ -242,7 +253,7 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     await driftRead(read);
     live = [{ xvda: 'vol-root', sdb: 'vol-data', image: OTHER_AMI }];
     const result = await revert(model({ sdb: true, xvda: true }), read);
-    expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    expect(handedBdm()).toEqual(model({ sdb: undefined, xvda: undefined })['BlockDeviceMappings']);
     expect(result.withheld?.[0]?.reason).toContain(`now reports image ${OTHER_AMI}`);
   });
 
@@ -280,7 +291,7 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     const desired = model({ sdb: true, xvda: true });
     expect((await revert(desired, read)).withheld).toBeUndefined();
     const second = await revert(desired, read);
-    expect(handedBdm(1)).toEqual(read['BlockDeviceMappings']);
+    expect(handedBdm(1)).toEqual(model({ sdb: undefined, xvda: undefined })['BlockDeviceMappings']);
     expect(second.withheld?.[0]?.reason).toContain('vol-new');
     expect(describeCalls()).toBe(2);
   });

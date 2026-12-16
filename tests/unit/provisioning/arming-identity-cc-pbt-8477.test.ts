@@ -73,16 +73,21 @@ const ec2Send = vi.hoisted(() =>
   })
 );
 
-/** The handler: a changed list writes every listed device's flag. */
+/**
+ * The update pipeline and the handler: any change re-sends the list whole
+ * (its write-only members), and the handler writes every listed device's
+ * boolean flag when that list differs from its own read of the instance.
+ */
 const innerUpdate = vi.hoisted(() =>
   vi.fn(async (_l: string, physicalId: string, _t: string, properties: Bag, previous: Bag) => {
     const { isDeepStrictEqual } = await import('node:util');
+    if (isDeepStrictEqual(properties, previous)) return { physicalId, wasReplaced: false };
+    if (aws.failUpdate > 0) {
+      aws.failUpdate--;
+      throw Object.assign(new Error('Throttling'), { name: 'ThrottlingException' });
+    }
     const list = properties['BlockDeviceMappings'] as Bag[];
-    if (!isDeepStrictEqual(list, previous['BlockDeviceMappings'])) {
-      if (aws.failUpdate > 0) {
-        aws.failUpdate--;
-        throw Object.assign(new Error('Throttling'), { name: 'ThrottlingException' });
-      }
+    if (!isDeepStrictEqual(list, ccModel()['BlockDeviceMappings'])) {
       for (const m of list) {
         const flag = (m['Ebs'] as Bag | undefined)?.['DeleteOnTermination'];
         const volume = aws.at.get(m['DeviceName'] as string);
@@ -152,7 +157,8 @@ describe('Cloud Control drift --revert arms only the volume the drift read found
         fc.tuple(fc.boolean(), fc.boolean()),
         fc.tuple(fc.boolean(), fc.boolean()),
         fc.boolean(),
-        async (events, liveFlags, sentFlags, retry) => {
+        fc.boolean(),
+        async (events, liveFlags, sentFlags, retry, otherKey) => {
           forgetDetectedInstanceVolumes();
           aws.image = AMI;
           aws.next = 2;
@@ -175,6 +181,8 @@ describe('Cloud Control drift --revert arms only the volume the drift read found
           at('duringPrompt');
           const desired = {
             ...read,
+            // Another reverted key: the list then goes out even when unchanged.
+            ...(otherKey && { InstanceType: 't3.small' }),
             BlockDeviceMappings: (read['BlockDeviceMappings'] as Bag[]).map((m) => ({
               ...m,
               Ebs: {
@@ -192,7 +200,7 @@ describe('Cloud Control drift --revert arms only the volume the drift read found
           const result = await attempt();
 
           for (const a of aws.armed) {
-            expect(a.volume, JSON.stringify({ events, liveFlags, sentFlags, retry })).toBe(detected.get(a.device));
+            expect(a.volume, JSON.stringify({ events, liveFlags, sentFlags, retry, otherKey })).toBe(detected.get(a.device));
             expect(a.image).toBe(AMI);
           }
           if (aws.armed.length > 0) armedRuns++;

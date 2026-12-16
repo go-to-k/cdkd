@@ -44,8 +44,9 @@
 #   7a. `Armed`, a Cloud Control instance declaring its root true and /dev/sdb
 #      false: flip both out of band; `cdkd drift --revert -y` sets them back
 #      on the volumes the drift read found; with the record's ImageId removed,
-#      the whole list is withheld (Cloud Control writes every listed flag), so
-#      neither flag changes and the revert exits 2 (go-to-k/cdkd#8477).
+#      the root's flag is left out of the list (Cloud Control writes every
+#      listed flag), so the root stays false while /dev/sdb is cleared, and
+#      the revert exits 2 (go-to-k/cdkd#8477).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -730,9 +731,9 @@ if [ "${REGION}" = us-east-1 ]; then
   drift_clean "Phase 7a proven"
 
   # Unproven: the record names no image the instance was launched from, so
-  # the root's true is withheld, and with it the whole list: Cloud Control
-  # writes every listed device's flag, so /dev/sdb's false is not sent either
-  # (the SDK route still clears it, Phase 5a).
+  # the list goes out with no flag on the root (Cloud Control writes every
+  # listed device's flag, none where the list declares none) while /dev/sdb's
+  # false still goes out, as on the SDK route (Phase 5a).
   ARMED_IMAGE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
     jq -c '{p: .resources.Armed.properties.ImageId, o: .resources.Armed.observedProperties.ImageId}')"
   jq -e '(.p | type) == "string" and (.o | type) == "string"' <<<"${ARMED_IMAGE}" >/dev/null \
@@ -743,12 +744,12 @@ if [ "${REGION}" = us-east-1 ]; then
     echo "FAIL: #8477: drift --revert set Armed's root DeleteOnTermination true with no recorded image to prove the volume" >&2
     exit 1
   fi
-  if [ "$(armed_dot /dev/sdb)" != "True" ]; then
-    echo "FAIL: #8477: drift --revert sent Armed's BlockDeviceMappings although it withheld the root (Cloud Control writes every listed flag)" >&2
+  if [ "$(armed_dot /dev/sdb)" != "False" ]; then
+    echo "FAIL: #8477: drift --revert did not clear Armed's /dev/sdb beside the withheld root" >&2
     exit 1
   fi
   if [ "${REVERT_RC}" -ne 2 ] || ! strip_ansi <"${REVERT_DIR}/revert.log" \
-    | grep -qE "${ARMED_LID} \(AWS::EC2::Instance\): not reverted — cdkd withheld it: .*not set to true on /dev/xvda: the record names no image the instance was launched from.*Cloud Control sets every listed device's flag.*still differs from cdkd state at .*BlockDeviceMappings"; then
+    | grep -qE "${ARMED_LID} \(AWS::EC2::Instance\): not reverted — cdkd withheld it: .*not set to true on /dev/xvda: the record names no image the instance was launched from.*Cloud Control re-sends the whole list.*still differs from cdkd state at .*BlockDeviceMappings"; then
     echo "FAIL: #8477: drift --revert exited ${REVERT_RC}, expected 2 with Armed's BlockDeviceMappings reported as withheld by cdkd" >&2
     exit 1
   fi
@@ -758,7 +759,7 @@ if [ "${REGION}" = us-east-1 ]; then
     --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":true}},{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":false}}]'
   wait_cc_flags true false
   drift_clean "Phase 7a"
-  echo "    set the proven root back through Cloud Control; withheld the unproven list whole; drift clean again"
+  echo "    set the proven root back through Cloud Control; left the unproven root's flag out and cleared /dev/sdb; drift clean again"
 
   # /dev/sdb is declared false: arm it, the volume launched there only, so it goes with the instance.
   arm_if_same "${ARMED}" /dev/sdb "${ARMED_SDB_VOL}" \

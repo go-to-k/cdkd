@@ -14,8 +14,9 @@
    The Cloud Control route (`Route = "cc"`, go-to-k/cdkd#8477) writes through
    the registry handler, which (MEASURED us-east-1 2026-12-17) calls
    `ModifyInstanceAttribute` with EVERY listed device's flag whenever the list
-   changes: this device is written `true` even when the revert flips only
-   another one (`Flipped = FALSE`). `Gate` says which devices the plan proves:
+   changes, and the update re-sends the list whole on ANY change (its
+   write-only members): this device is written `true` even when the revert
+   flips only another device or another key (`Flipped = FALSE`). `Gate` says which devices the plan proves:
    "everyTrue" (main) every device the sent list sets true; "flipped" only the
    flipped ones; "none" no gate (the route before #8477).
 
@@ -56,7 +57,8 @@
                volume at that moment. On the Cloud Control route,
                ec2-instance-arming.ts `ccInstanceArmingGate` plans and
                re-reads (per update attempt, from the provider's
-               `updateInIdLogScope`) and withholds the whole list otherwise
+               `updateInIdLogScope`) and otherwise leaves the flag out of
+               each armed device (the handler writes none there)
      A failed write is retried from Plan (`withRetry` re-runs `update()`).
 
    `Window` lets a swap land between the re-read and the write (the
