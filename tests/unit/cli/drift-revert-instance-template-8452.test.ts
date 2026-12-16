@@ -132,9 +132,9 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
   });
 
   it.each([
-    [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }],
-    ['AWS::EC2::Volume', undefined],
-  ])('%s', async (resourceType, expected) => {
+    [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }, 'ami-1'],
+    ['AWS::EC2::Volume', undefined, undefined],
+  ])('%s', async (resourceType, expected, expectedImage) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce({
@@ -160,7 +160,12 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
     await runRevert();
 
     expect(update).toHaveBeenCalledTimes(1);
-    const context = update.mock.calls[0]![5] as { revertTemplateProperties?: unknown };
+    const context = update.mock.calls[0]![5] as {
+      revertTemplateProperties?: unknown;
+      revertRecordedImageId?: unknown;
+    };
     expect(context.revertTemplateProperties).toEqual(expected);
+    // go-to-k/cdkd#8463: the recorded image, for the arming identity check.
+    expect(context.revertRecordedImageId).toBe(expectedImage);
   });
 });

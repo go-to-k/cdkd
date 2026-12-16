@@ -45,6 +45,10 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { revertComparedMappings } from '../../../src/provisioning/providers/ec2/instance-delete-on-termination.js';
+import {
+  forgetDetectedInstanceVolumes,
+  recordDetectedInstanceVolumes,
+} from '../../../src/provisioning/providers/ec2/instance-volume-identity.js';
 
 /**
  * go-to-k/cdkd#8452, the class: a `cdkd drift --revert` of an instance's
@@ -54,9 +58,11 @@ import { revertComparedMappings } from '../../../src/provisioning/providers/ec2/
  * devices × every declared/live flag combination × rotating member subsets:
  * while each mapping declares every member the launch did not derive
  * (`REQUIRED`), the plan clears exactly the declared `false` flags that
- * differ from the read, and sets a declared `true` only when every member is
- * declared in the read's order; it never sends an undeclared flag; otherwise,
- * and whenever a declared member changed out of band, it sends nothing.
+ * differ from the read, and sets a declared `true` that differs only on
+ * identity proof (go-to-k/cdkd#8463: the drift read's volume at each device
+ * and the recorded image), in any order and with any declared subset, and
+ * never without it; it never sends an undeclared flag; otherwise, and
+ * whenever a declared member changed out of band, it sends nothing.
  */
 
 type Bag = Record<string, unknown>;
@@ -96,10 +102,22 @@ function product<T>(choices: readonly T[], n: number): T[][] {
 
 const provider = new EC2Provider();
 
-async function revertPlan(desired: unknown[], read: unknown[]) {
+/** Record the drift read of `read` (one volume per device) when `proven`, else none. */
+function detect(read: unknown[], proven: boolean): void {
+  forgetDetectedInstanceVolumes();
+  if (!proven) return;
+  const instance = {
+    ImageId: AMI,
+    BlockDeviceMappings: DEVICES.map((d) => ({ DeviceName: d, Ebs: { VolumeId: `vol${d.replace(/\//g, '-')}` } })),
+  };
+  recordDetectedInstanceVolumes('i-1', instance, read);
+}
+
+async function revertPlan(desired: unknown[], read: unknown[], proven = true) {
+  detect(read, proven);
   const after = { ImageId: AMI, BlockDeviceMappings: desired };
   const before = { ImageId: AMI, BlockDeviceMappings: read };
-  const context = { desiredFromAwsReadback: true } as never;
+  const context = { desiredFromAwsReadback: true, revertRecordedImageId: AMI } as never;
   return (
     provider.planInstanceMemberUpdates(
       'Inst',
@@ -120,7 +138,8 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
     let reordered = 0;
     let incomplete = 0;
     let armed = 0;
-    let withheld = 0;
+    let armedReordered = 0;
+    let armedSparse = 0;
     for (const order of permutations(DEVICES)) {
       for (const declared of product(DECLARED, 3)) {
         for (const [live, shape] of product(LIVE, 3).flatMap((l) => [
@@ -148,33 +167,39 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
           const complete = desired.every((m) =>
             REQUIRED[m.DeviceName]!.every((member) => member in m.Ebs)
           );
-          // Setting the flag true (arming the volume for deletion) needs the
-          // old proof: every member declared, in the read's order.
-          const armable = shape === 'full' && order.join() === DEVICES.join();
           const expected = complete
             ? order
                 .filter((d) => declared[at(d)] !== undefined && declared[at(d)] !== live[at(d)])
-                .filter((d) => armable || declared[at(d)] === false)
                 .map((d) => ({ DeviceName: d, DeleteOnTermination: declared[at(d)] }))
             : [];
           const flips = await revertPlan(desired, read);
           expect(flips, JSON.stringify({ order, declared, live })).toEqual(expected);
           for (const f of flips) expect(declared[at(f.DeviceName)]).toBe(f.DeleteOnTermination);
+          // Without the drift read's volume record, setting a flag true
+          // (arming the volume for deletion) is never sent; clearing still is.
+          expect(await revertPlan(desired, read, false), JSON.stringify({ order, declared, live, proven: false })).toEqual(
+            expected.filter((f) => f.DeleteOnTermination === false)
+          );
           cases++;
           if (!complete) incomplete++;
           if (expected.length > 0) flipCases++;
           if (order.join() !== DEVICES.join() && expected.length > 0) reordered++;
-          if (expected.some((f) => f.DeleteOnTermination)) armed++;
-          if (complete && !armable && order.some((d) => declared[at(d)] === true && !live[at(d)])) withheld++;
+          if (expected.some((f) => f.DeleteOnTermination)) {
+            armed++;
+            if (order.join() !== DEVICES.join()) armedReordered++;
+            if (shape !== 'full') armedSparse++;
+          }
         }
       }
     }
     expect(cases).toBe(6 * 27 * 8 * 3);
     expect(incomplete).toBe(1080);
-    expect(flipCases).toBe(1244);
-    expect(reordered).toBe(983);
-    expect(armed).toBe(91);
-    expect(withheld).toBe(1092);
+    expect(flipCases).toBe(1976);
+    expect(reordered).toBe(1641);
+    // Every case #8452 withheld (1092) plus the 91 it armed on the old proof.
+    expect(armed).toBe(1183);
+    expect(armedReordered).toBe(983);
+    expect(armedSparse).toBe(637);
 });
 
   it('a declared member changed out of band sends nothing, in any order', async () => {

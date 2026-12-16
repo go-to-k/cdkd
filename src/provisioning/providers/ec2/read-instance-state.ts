@@ -18,6 +18,7 @@ import {
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { isNamedError } from './common.js';
+import { recordDetectedInstanceVolumes } from './instance-volume-identity.js';
 import { inDeclaredOrder } from '../../declared-order.js';
 import {
   recordedSecrecyOf,
@@ -468,6 +469,10 @@ async function readInstanceDetails(
     if (!isNamedError(err, CREDIT_SPECIFICATION_NOT_APPLICABLE)) throw err;
   }
 
+  // go-to-k/cdkd#8463: which volume this read described at each device, for a
+  // later `drift --revert` that sets a DeleteOnTermination to true. Recorded
+  // once the read is complete: a read that throws records nothing.
+  recordDetectedInstanceVolumes(physicalId, instance, result['BlockDeviceMappings']);
   return result;
 }
 

@@ -1,15 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../config-shape.js';
-import {
-  blockDeviceMappingsDifferOnlyInDeleteOnTermination,
-  scalarsAsStrings,
-} from '../../../analyzer/replacement-rules/predicates.js';
+import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { refusedBeforeApplying } from './instance-support.js';
 import { declaresLaunchTemplate, projectInstanceEbsRead } from './instance-drift-ebs.js';
+import type { ArmedVolume, DetectedInstanceVolumes } from './instance-volume-identity.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 
 /** One `ModifyInstanceAttribute` BlockDeviceMappings entry. */
@@ -171,46 +169,95 @@ export async function revertComparedMappings(
   );
 }
 
+/** go-to-k/cdkd#8452 / #8463: the reason a `true` flip was not sent, with its next step. */
+export function armingWithheldReason(devices: readonly string[], why: string): string {
+  return safeMsg`BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${devices.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`;
+}
+
+/** What a revert proved for the `true` flips it plans to send (go-to-k/cdkd#8463). */
+export interface ArmingProof {
+  imageId: string;
+  volumes: ArmedVolume[];
+}
+
+/** The identity evidence a revert holds for {@link withholdUnprovenArming}. */
+export interface ArmingEvidence {
+  /** The drift read's record of the volume at each device, when it is the read `update()` got. */
+  detected: DetectedInstanceVolumes | undefined;
+  /** The image the record says the instance was launched from. */
+  recordedImageId: string | undefined;
+  /** The `ImageId` of the read `update()` got. */
+  readImageId: unknown;
+}
+
 /**
- * go-to-k/cdkd#8452: on a drift revert, the flips that may be sent. Pairing
- * by device and comparing the projected read show the mapping is the
- * template's, not that the volume at the device is the one the record
- * describes (a volume or root replaced out of band, or swapped while the
- * revert waits, can match). So only clearing the flag (`false`, which keeps
- * the volume) goes out on that evidence; setting it `true`, which deletes
- * the volume when the instance terminates, still needs what it needed before:
- * the RAW read equal to the baseline member for member, in order
- * (`blockDeviceMappingsDifferOnlyInDeleteOnTermination`), each device named
- * once. A withheld flip is
- * warned with its next step, and the revert's verification reports the
- * resource as still differing.
+ * go-to-k/cdkd#8452 / #8463: on a drift revert, the flips that may be sent.
+ * Pairing by device and comparing the projected read show the mapping is the
+ * template's, not that the volume at the device is the one the read
+ * described. So clearing the flag (`false`, which keeps the volume) goes out
+ * on that evidence, and setting it `true`, which deletes the volume when the
+ * instance terminates, also needs identity: each device named once in the
+ * record, the drift read's `VolumeId` at each armed device
+ * (`DetectedInstanceVolumes`, the record of the very read `update()` got),
+ * and the instance's image equal to the recorded one (the launch values the
+ * comparison derives come from it). The volume ids returned are re-checked
+ * against AWS immediately before the write (`revalidateArming`). A withheld
+ * flip is warned with its next step, and the revert's verification reports
+ * the resource as still differing.
  */
 export function withholdUnprovenArming(
   flips: DeleteOnTerminationFlip[],
-  read: unknown,
   desired: unknown,
+  evidence: ArmingEvidence,
   site: DeleteOnTerminationSite
-): { flips: DeleteOnTerminationFlip[]; withheld?: string } {
-  if (!flips.some((f) => f.DeleteOnTermination)) return { flips };
+): { flips: DeleteOnTerminationFlip[]; withheld?: string; proof?: ArmingProof } {
+  const devices = flips.filter((f) => f.DeleteOnTermination).map((f) => f.DeviceName);
+  if (devices.length === 0) return { flips };
+  const why = armingUnprovenBecause(devices, desired, evidence);
+  if (why === undefined) {
+    const volumes = devices.map((DeviceName) => ({
+      DeviceName,
+      VolumeId: evidence.detected!.volumes.get(DeviceName)![0]!,
+    }));
+    return { flips, proof: { imageId: evidence.recordedImageId!, volumes } };
+  }
+  const withheld = armingWithheldReason(devices, why);
+  site.warn(safeMsg`${site.logicalId} (${site.resourceType}): ${withheld}`);
+  return { flips: flips.filter((f) => !f.DeleteOnTermination), withheld };
+}
+
+/** Why arming `devices` is unproven, or `undefined` when it is proven. */
+function armingUnprovenBecause(
+  devices: readonly string[],
+  desired: unknown,
+  { detected, recordedImageId, readImageId }: ArmingEvidence
+): string | undefined {
   // Every recorded mapping named, each name once: otherwise which mapping is
   // the device's is ambiguous.
   const names = Array.isArray(desired)
     ? desired.map((m) => (isBag(m) ? m['DeviceName'] : undefined))
     : [];
-  const unambiguous =
-    Array.isArray(desired) &&
-    names.every((n) => typeof n === 'string') &&
-    new Set(names).size === names.length;
-  if (unambiguous && blockDeviceMappingsDifferOnlyInDeleteOnTermination(read, desired)) {
-    return { flips };
+  if (
+    !Array.isArray(desired) ||
+    !names.every((n) => typeof n === 'string') ||
+    new Set(names).size !== names.length
+  ) {
+    return 'the recorded mappings name a device twice or not at all';
   }
-  const devices = flips.filter((f) => f.DeleteOnTermination).map((f) => f.DeviceName);
-  const why = unambiguous
-    ? "the instance's mappings do not match the recorded ones member for member and in order"
-    : 'the recorded mappings name a device twice or not at all';
-  const withheld = safeMsg`BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${devices.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`;
-  site.warn(safeMsg`${site.logicalId} (${site.resourceType}): ${withheld}`);
-  return { flips: flips.filter((f) => !f.DeleteOnTermination), withheld };
+  if (recordedImageId === undefined) {
+    return 'the record names no image the instance was launched from';
+  }
+  if (readImageId !== recordedImageId) {
+    return safeMsg`the instance reports image ${typeof readImageId === 'string' ? readImageId : 'none'}, not the recorded ${recordedImageId}`;
+  }
+  if (detected === undefined || detected.imageId !== recordedImageId) {
+    return 'cdkd holds no record of which volume the drift read found at each device';
+  }
+  const unidentified = devices.filter((d) => detected.volumes.get(d)?.length !== 1);
+  if (unidentified.length > 0) {
+    return safeMsg`the drift read found no single volume at ${unidentified.join(', ')}`;
+  }
+  return undefined;
 }
 
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)

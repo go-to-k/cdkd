@@ -23,9 +23,10 @@
 #      root (true), each declaring only a size, a type and the flag; its
 #      baseline takes that template list. Flip both out of band: `cdkd drift
 #      --revert -y` clears /dev/sdb back to false, pairing the read by device
-#      and comparing it as drift does, and withholds the root's true with a
-#      warning, since the read does not match the record member for member
-#      and in order (go-to-k/cdkd#8452).
+#      and comparing it as drift does (go-to-k/cdkd#8452), and sets the root
+#      back to true: the volume the drift read found is still there and the
+#      instance reports the recorded image (go-to-k/cdkd#8463). Again with the
+#      record's ImageId removed: the root's true is withheld with a warning.
 #   5b. Drop the Declared and Suppressed records' read-back baselines: their
 #      templates suppress /dev/sdb (NoDevice, never listed by
 #      DescribeInstances); drift never compares that device, and Suppressed,
@@ -330,7 +331,7 @@ drift_clean "Phase 5"
 echo "    reverted; drift clean again"
 
 # --- Phase 5a: DeleteOnTermination revert, devices out of order (#8452) -----
-echo "==> Phase 5a: drift --revert clears Reordered's /dev/sdb DeleteOnTermination, withholds the root's"
+echo "==> Phase 5a: drift --revert clears Reordered's /dev/sdb DeleteOnTermination and sets the root's back on a proven volume"
 REORDERED_LID="$(jq -r --arg id "${REORDERED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
 [ -n "${REORDERED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${REORDERED_ID}" >&2; exit 1; }
 # A deploy declaring /dev/sdb's DeleteOnTermination false (it launched
@@ -350,6 +351,7 @@ reordered_dot() { # usage: reordered_dot <device>
     --output text
 }
 register_arm "${REORDERED_ID}" /dev/xvda
+REORDERED_ROOT_VOL="$(volume_at "${REORDERED_ID}" /dev/xvda)"
 # The baseline's mappings become the template's (sparse, /dev/sdb first);
 # every other property keeps its read-back baseline, so this record's
 # BlockDeviceMappings is the only drift the revert below acts on.
@@ -368,35 +370,66 @@ fi
 drift_clean "Phase 5a premise"
 [ "$(reordered_dot /dev/sdb)" = "False" ] && [ "$(reordered_dot /dev/xvda)" = "True" ] \
   || { echo "FAIL: premise (#8452): Reordered does not hold /dev/sdb false and the root true after the deploy" >&2; exit 1; }
-aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
-  --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
-aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
-  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}}]'
-[ "$(reordered_dot /dev/sdb)" = "True" ] && [ "$(reordered_dot /dev/xvda)" = "False" ] \
-  || { echo "FAIL: the out-of-band Reordered flips did not land" >&2; exit 1; }
-DRIFT_RC=0
-DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
-DRIFT_OUT="$(printf '%s\n' "${DRIFT_OUT}" | strip_ansi)"
-if [ "${DRIFT_RC}" -ne 1 ] || ! grep -qE "drift detected on 1 resource$" <<<"${DRIFT_OUT}" \
-  || ! grep -qE "~ ${REORDERED_LID} \(AWS::EC2::Instance\)" <<<"${DRIFT_OUT}"; then
-  printf '%s\n' "${DRIFT_OUT}" >&2
-  echo "FAIL: Phase 5a: drift (rc ${DRIFT_RC}) does not report exactly the Reordered instance" >&2
+# Flip /dev/sdb to true and the root to false out of band, then revert.
+# `$1` names the arm; with "proven" the record names the launched image, so
+# the root (the volume the drift read found, still there at the write) is set
+# back to true (go-to-k/cdkd#8463); with "unproven" the record names no image
+# and the root's true is withheld.
+reordered_revert() { # usage: reordered_revert proven|unproven
+  aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+    --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
+  aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}}]'
+  [ "$(reordered_dot /dev/sdb)" = "True" ] && [ "$(reordered_dot /dev/xvda)" = "False" ] \
+    || { echo "FAIL: the out-of-band Reordered flips did not land ($1)" >&2; exit 1; }
+  local drift_rc=0 drift_out
+  drift_out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || drift_rc=$?
+  drift_out="$(printf '%s\n' "${drift_out}" | strip_ansi)"
+  if [ "${drift_rc}" -ne 1 ] || ! grep -qE "drift detected on 1 resource$" <<<"${drift_out}" \
+    || ! grep -qE "~ ${REORDERED_LID} \(AWS::EC2::Instance\)" <<<"${drift_out}"; then
+    printf '%s\n' "${drift_out}" >&2
+    echo "FAIL: Phase 5a ($1): drift (rc ${drift_rc}) does not report exactly the Reordered instance" >&2
+    exit 1
+  fi
+  revert_identity_snapshot "${REVERT_DIR}/revert-ids-5a-$1-before" "${STACK}" "${REORDERED_LID}" || exit 1
+  REVERT_RC=0
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${REVERT_DIR}/revert.log" || REVERT_RC=$?
+  revert_identity_verify "${REVERT_DIR}/revert-ids-5a-$1-before" "${REVERT_DIR}/revert-ids-5a-$1-after" 1 "${REVERT_DIR}/revert.log" || exit 1
+  if [ "$(reordered_dot /dev/sdb)" != "False" ]; then
+    echo "FAIL: #8452: drift --revert did not clear Reordered's /dev/sdb DeleteOnTermination back to false (rc ${REVERT_RC}, $1): $(reordered_dot /dev/sdb)" >&2
+    exit 1
+  fi
+}
+
+# Proven: the root the drift read found is armed again; nothing is withheld.
+reordered_revert proven
+if [ "$(reordered_dot /dev/xvda)" != "True" ]; then
+  echo "FAIL: #8463: drift --revert did not set Reordered's root DeleteOnTermination back to true on the volume the drift read found (rc ${REVERT_RC}): $(reordered_dot /dev/xvda)" >&2
   exit 1
 fi
-revert_identity_snapshot "${REVERT_DIR}/revert-ids-5a-before" "${STACK}" "${REORDERED_LID}" || exit 1
-REVERT_RC=0
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${REVERT_DIR}/revert.log" || REVERT_RC=$?
-revert_identity_verify "${REVERT_DIR}/revert-ids-5a-before" "${REVERT_DIR}/revert-ids-5a-after" 1 "${REVERT_DIR}/revert.log" || exit 1
-if [ "$(reordered_dot /dev/sdb)" != "False" ]; then
-  echo "FAIL: #8452: drift --revert did not clear Reordered's /dev/sdb DeleteOnTermination back to false (rc ${REVERT_RC}): $(reordered_dot /dev/sdb)" >&2
+[ "$(volume_at "${REORDERED_ID}" /dev/xvda)" = "${REORDERED_ROOT_VOL}" ] \
+  || { echo "FAIL: #8463: Reordered's root is no longer the volume registered before the revert" >&2; exit 1; }
+if [ "${REVERT_RC}" -ne 0 ] || strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on"; then
+  echo "FAIL: #8463: drift --revert exited ${REVERT_RC} or withheld a DeleteOnTermination it could prove (expected 0, nothing withheld)" >&2
   exit 1
 fi
+drift_clean "Phase 5a proven"
+
+# Unproven: the record names no image the instance was launched from (a
+# template declaring only a LaunchTemplate, with no deploy-time read), so the
+# root's true is withheld while /dev/sdb's false still goes out.
+IMAGE_SAVED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -c --arg r "${REORDERED_LID}" '{p: .resources[$r].properties.ImageId, o: .resources[$r].observedProperties.ImageId}')"
+jq -e '(.p | type) == "string" and (.o | type) == "string"' <<<"${IMAGE_SAVED}" >/dev/null \
+  || { echo "FAIL: premise (#8463): Reordered's record holds no template and read ImageId to remove: ${IMAGE_SAVED}" >&2; exit 1; }
+rewrite_state --arg r "${REORDERED_LID}" 'del(.resources[$r].properties.ImageId, .resources[$r].observedProperties.ImageId)'
+reordered_revert unproven
 if [ "$(reordered_dot /dev/xvda)" != "False" ]; then
-  echo "FAIL: #8452: drift --revert set the root's DeleteOnTermination true on a read that does not match the record member for member and in order" >&2
+  echo "FAIL: #8463: drift --revert set the root's DeleteOnTermination true with no recorded image to prove the volume" >&2
   exit 1
 fi
-if ! strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on /dev/xvda"; then
-  echo "FAIL: #8452: drift --revert withheld the root's DeleteOnTermination without its warning" >&2
+if ! strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on /dev/xvda: the record names no image the instance was launched from"; then
+  echo "FAIL: #8463: drift --revert withheld the root's DeleteOnTermination without its warning" >&2
   exit 1
 fi
 # The withheld root keeps the resource differing: a partial revert (exit 2),
@@ -404,18 +437,20 @@ fi
 # AWS failed to apply.
 if [ "${REVERT_RC}" -ne 2 ] || ! strip_ansi <"${REVERT_DIR}/revert.log" \
   | grep -qE "${REORDERED_LID} \(AWS::EC2::Instance\): not reverted — cdkd withheld it: .*not set to true on /dev/xvda.*still differs from cdkd state at .*BlockDeviceMappings"; then
-  echo "FAIL: #8452: drift --revert exited ${REVERT_RC}, expected 2 with Reordered's BlockDeviceMappings reported as withheld by cdkd" >&2
+  echo "FAIL: #8463: drift --revert exited ${REVERT_RC}, expected 2 with Reordered's BlockDeviceMappings reported as withheld by cdkd" >&2
   exit 1
 fi
 if strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "${REORDERED_LID} (AWS::EC2::Instance): not applied by AWS"; then
   echo "FAIL: #8452: drift --revert blamed AWS for the root's DeleteOnTermination cdkd withheld" >&2
   exit 1
 fi
+rewrite_state --arg r "${REORDERED_LID}" --argjson s "${IMAGE_SAVED}" \
+  '.resources[$r].properties.ImageId = $s.p | .resources[$r].observedProperties.ImageId = $s.o'
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":true}}]'
 [ "$(reordered_dot /dev/xvda)" = "True" ] || { echo "FAIL: could not restore Reordered's root DeleteOnTermination=true" >&2; exit 1; }
 drift_clean "Phase 5a"
-echo "    cleared the declared false of a device listed out of order; withheld the unproven true; drift clean again"
+echo "    cleared the declared false of a device listed out of order; set the proven true back, withheld the unproven one; drift clean again"
 
 # --- Phase 5b: template baselines with a suppressed /dev/sdb (#8438) --------
 echo "==> Phase 5b: template baselines declaring NoDevice /dev/sdb (#8438)"
