@@ -273,6 +273,23 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
+  it('a still-differing path beside a withheld one reads as not applied by AWS', async () => {
+    const both = { ...RECORDED, BatchSize: 99, MaximumRetryAttempts: 5 };
+    const provider = providerReading(both);
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'BatchSize', reason: 'BatchSize withheld.' }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain('not applied by AWS');
+    expect(text(errorSpy)).not.toContain('cdkd withheld it');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('a lagging re-read that converges on the second attempt passes', async () => {
     const provider = providerReading(DRIFTED, DRIFTED, RECORDED);
     mockRegistryGetProvider.mockReturnValue(provider);
