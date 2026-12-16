@@ -47,7 +47,10 @@ import {
   ssmAssociationsAwsRefusal,
 } from './instance-support.js';
 import * as settle from './instance-settle-wait.js';
-import { planDeleteOnTerminationFlips } from './instance-delete-on-termination.js';
+import {
+  planDeleteOnTerminationFlips,
+  revertMappingsDifferOnlyInDeleteOnTermination,
+} from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 export async function updateInstance(
@@ -689,14 +692,20 @@ export function planInstanceMemberUpdates(
   // BlockDeviceMappings: only a DeleteOnTermination-only change reaches an
   // in-place update; anything else the replacement rule routes away, and
   // what is left here (a readback bag, a direct call) has no API. An omitted
-  // member is never sent as a default (go-to-k/cdkd#7905).
+  // member is never sent as a default (go-to-k/cdkd#7905). A drift revert
+  // pairs its read and baseline by device and compares the baseline's
+  // declared members only (go-to-k/cdkd#8452).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
+  const onlyDeleteOnTermination =
+    context?.desiredFromAwsReadback === true
+      ? revertMappingsDifferOnlyInDeleteOnTermination
+      : blockDeviceMappingsDifferOnlyInDeleteOnTermination;
   if (
     afterBdm !== undefined &&
     (context?.changedProperties === undefined ||
       context.changedProperties.has('BlockDeviceMappings')) &&
-    blockDeviceMappingsDifferOnlyInDeleteOnTermination(beforeBdm, afterBdm)
+    onlyDeleteOnTermination(beforeBdm, afterBdm)
   ) {
     const flips = planDeleteOnTerminationFlips(
       afterBdm as unknown[],

@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../config-shape.js';
+import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -30,13 +32,88 @@ const ebsOf = (mapping: unknown): Bag | undefined => {
 const declares = (ebs: Bag | undefined): boolean =>
   ebs !== undefined && ebs['DeleteOnTermination'] != null;
 
+const sameValue = (a: unknown, b: unknown): boolean =>
+  isDeepStrictEqual(scalarsAsStrings(a), scalarsAsStrings(b));
+
+/**
+ * go-to-k/cdkd#8452: each `after` mapping's partner in `before`, by
+ * `DeviceName`, `undefined` where `before` has none. A device names one
+ * mapping, and a template may list its devices in any order (DescribeInstances
+ * returns its own). Only when a name is missing (an unresolved intrinsic) or
+ * repeated on either side does it fall back to position.
+ */
+export function pairBlockDeviceMappings(
+  after: readonly unknown[],
+  before: readonly unknown[]
+): unknown[] {
+  const names = (list: readonly unknown[]): Array<string | undefined> =>
+    list.map((m) =>
+      isBag(m) && typeof m['DeviceName'] === 'string' ? m['DeviceName'] : undefined
+    );
+  const usable = (list: Array<string | undefined>): list is string[] =>
+    list.every((n) => n !== undefined) && new Set(list).size === list.length;
+  const afterNames = names(after);
+  const beforeNames = names(before);
+  if (!usable(afterNames) || !usable(beforeNames)) return after.map((_, i) => before[i]);
+  const byName = new Map(beforeNames.map((n, i) => [n, before[i]]));
+  return afterNames.map((n) => byName.get(n));
+}
+
+/**
+ * go-to-k/cdkd#8452: `cdkd drift --revert`'s counterpart of
+ * `blockDeviceMappingsDifferOnlyInDeleteOnTermination`, which compares two
+ * templates by position. Here `read` is the instance read (DescribeInstances'
+ * order, every member DescribeVolumes fills) and `desired` the drift baseline
+ * (a template's order and declared members, or an observed capture). True
+ * when every mapping pairs by device ({@link pairBlockDeviceMappings}) and
+ * every member the DESIRED side declares, `Ebs.DeleteOnTermination` aside,
+ * equals the read's. A member only the read holds is not compared: the
+ * baseline leaves it to AWS (go-to-k/cdkd#8444), and this is a gate only:
+ * {@link planDeleteOnTerminationFlips} still sends only a flag the desired
+ * side declares. A desired mapping with no `Ebs` that the read cannot hold
+ * (`NoDevice`, `VirtualName`; go-to-k/cdkd#8438) needs no partner; any other
+ * unpaired mapping, on either side, is a difference.
+ */
+export function revertMappingsDifferOnlyInDeleteOnTermination(
+  read: unknown,
+  desired: unknown
+): boolean {
+  if (!Array.isArray(read) || !Array.isArray(desired)) return false;
+  const partners = pairBlockDeviceMappings(desired, read);
+  const paired = new Set<unknown>();
+  const unreported = (m: Bag): boolean =>
+    m['Ebs'] == null && (m['NoDevice'] != null || m['VirtualName'] != null);
+  const matches = desired.every((want, i) => {
+    const have = partners[i];
+    if (!isBag(want)) return false;
+    if (have === undefined) return unreported(want);
+    if (!isBag(have) || paired.has(have)) return false;
+    paired.add(have);
+    if ((want['Ebs'] == null) !== (have['Ebs'] == null)) return false;
+    return Object.entries(want).every(([key, value]) => {
+      if (value === undefined) return true;
+      if (key !== 'Ebs') return sameValue(value, have[key]);
+      const haveEbs = ebsOf(have);
+      if (!isBag(value) || haveEbs === undefined) return false;
+      return Object.entries(value).every(
+        ([member, v]) =>
+          member === 'DeleteOnTermination' || v === undefined || sameValue(v, haveEbs[member])
+      );
+    });
+  });
+  return matches && read.every((m) => paired.has(m));
+}
+
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7905: the `ModifyInstanceAttribute` flips a
  * `BlockDeviceMappings[].Ebs.DeleteOnTermination`-only change of an
  * `AWS::EC2::Instance` sends. Only called once
- * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` holds, so both lists
- * name the same devices in the same order; any other change replaces the
+ * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` holds (on a drift
+ * revert, {@link revertMappingsDifferOnlyInDeleteOnTermination}), so both
+ * lists name the same devices; each mapping is paired with its recorded one
+ * by {@link pairBlockDeviceMappings}, never by position alone (a template's
+ * order is not the read's, go-to-k/cdkd#8452). Any other change replaces the
  * instance (go-to-k/cdkd#5446), and the new one is launched with the
  * create path's `DeleteOnTermination: true` default for an omitted member.
  *
@@ -80,10 +157,11 @@ export function planDeleteOnTerminationFlips(
   const removed: string[] = [];
   const unreadable: string[] = [];
   const unrestored: string[] = [];
+  const recorded = pairBlockDeviceMappings(after, before);
   after.forEach((mapping, i) => {
     const deviceName = isBag(mapping) ? mapping['DeviceName'] : undefined;
     const ebs = ebsOf(mapping);
-    const recordedEbs = ebsOf(before[i]);
+    const recordedEbs = ebsOf(recorded[i]);
     if (typeof deviceName !== 'string' || ebs === undefined) return;
     const had = declares(recordedEbs)
       ? coerceCfnBoolean(recordedEbs!['DeleteOnTermination'])
