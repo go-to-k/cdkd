@@ -1,0 +1,190 @@
+import { groupWorkloadsRoutedApart } from 'cdk-local/internal';
+import { getActiveWorkloadAwsWiring } from '../../../local/local-aws-wiring.js';
+import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
+import {
+  applyCrossStackResolverToTask,
+  resolveEcsTaskTarget,
+  type ResolvedEcsContainer,
+} from '../../../local/ecs-task-resolver.js';
+import type { LocalStateProvider } from '../../../local/local-state-provider.js';
+import type { SubstitutionContext } from '../../../local/state-resolver.js';
+import { createLocalStateProvider, resolveCfnFallbackRegion } from '../local-state-source.js';
+import {
+  buildEcsImageResolutionContext,
+  resolveEcsConsumerRegion,
+  stateSsmParametersForImageContext,
+} from './image-context.js';
+import type { LocalRunTaskOptions } from './types.js';
+
+type EcsTask = ReturnType<typeof resolveEcsTaskTarget>;
+type ImageContext = Parameters<typeof resolveEcsTaskTarget>[2];
+
+/** What the cross-stack post-pass needs, when the task references another stack. */
+export interface CrossStackPass {
+  /** The region of the state record the base context loaded, if any. */
+  stateRecordRegion: string | undefined;
+}
+
+/**
+ * The cross-stack post-pass (issue #454): re-attempt the `Fn::ImportValue` /
+ * `Fn::GetStackOutput` entries the sync pass dropped, against `provider`'s
+ * exports and `context`'s state. `scope` limits it to some containers: in AWS
+ * Emulator mixed mode each routing group runs it against its OWN record and
+ * producer resolver (go-to-k/cdkd#8417), and the base pass skips those.
+ */
+export async function runCrossStackPostPass(
+  task: EcsTask,
+  provider: LocalStateProvider,
+  context: ImageContext,
+  pass: CrossStackPass,
+  options: LocalRunTaskOptions,
+  scope?: { only?: ReadonlySet<string>; except?: ReadonlySet<string> }
+): Promise<void> {
+  const consumerRegion = resolveEcsConsumerRegion(
+    pass.stateRecordRegion,
+    options,
+    task.stack.region
+  );
+  const resolver = await provider.buildCrossStackResolver(consumerRegion);
+  if (!resolver) return;
+  const dynamicRefs = createCallerDynamicReferenceResolver(options.profile);
+  const subContext: SubstitutionContext = {
+    // The sync passes already consumed `stateResources` / `pseudoParameters`
+    // (when set); the post-pass reuses them so a cross-stack-only env var
+    // doesn't re-build the state map.
+    resources: context?.stateResources ?? {},
+    ...(context?.pseudoParameters && { pseudoParameters: context.pseudoParameters }),
+    consumerRegion,
+    crossStackResolver: resolver,
+    // Issue #2056: a producer output persisted as its `{{resolve:...}}` token
+    // resolves against the producer's region at this boundary. The post-pass
+    // passes the container the value is for (mixed mode: routed by that
+    // container's own exceptions, go-to-k/cdkd#6150, #8409).
+    resolveDynamicReferences: (value, producerRegion, workload) =>
+      dynamicRefs.resolveString(value, {
+        region: producerRegion,
+        consumer: `Task ${task.taskDefinitionLogicalId} cross-stack env value`,
+        workload,
+        // Overrides apply later, at docker-run time, so none can skip this.
+        overridable: false,
+      }),
+  };
+  try {
+    await applyCrossStackResolverToTask(task, subContext, scope);
+  } finally {
+    dynamicRefs.dispose();
+  }
+}
+
+/**
+ * AWS Emulator mixed mode (go-to-k/cdkd#6150): give each container the names
+ * ITS `"real-aws"` exceptions resolve to. The task was resolved against the
+ * record of the exceptions every container shares (`Parameters`); a container
+ * whose own section excepts a different set (a DynamoDB exception for one
+ * container only, or a `null` clearing one) gets its `environment` and
+ * `secrets` from a resolution against a record of its own set. Otherwise a
+ * container excepting DynamoDB would get the EMULATOR's table name and address
+ * it on real AWS, or the reverse. The image stays the base resolution's.
+ *
+ * Its drop WARNINGS follow too (go-to-k/cdkd#8406): the base pass's lines for
+ * that container described values it no longer gets from that pass. With
+ * `crossStack`, the group's cross-stack post-pass runs here, against the same
+ * record and that record's producer resolver (go-to-k/cdkd#8417).
+ *
+ * The base context is reused: only the state record differs, loaded ONCE
+ * per distinct excepted set, so the context's own lookups (STS for the pseudo
+ * parameters) and their warnings are not repeated. Returns the names of the
+ * containers re-resolved, which the base cross-stack post-pass skips.
+ */
+export async function applyPerContainerNames(
+  task: EcsTask,
+  target: string,
+  stacks: Parameters<typeof resolveEcsTaskTarget>[1],
+  candidate: Parameters<typeof buildEcsImageResolutionContext>[0],
+  options: LocalRunTaskOptions,
+  baseContext: ImageContext,
+  crossStack?: CrossStackPass
+): Promise<Set<string>> {
+  const done = new Set<string>();
+  // No base context: the template needs no state, so no name differs by routing.
+  if (!getActiveWorkloadAwsWiring()?.mixed || !candidate || !baseContext) return done;
+  // cdk-local's grouping (go-to-k/cdk-local#905): the containers whose own
+  // section routes a different set than `UNNAMED_WORKLOAD`, by that set.
+  const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name }));
+  for (const group of groups) {
+    const names = group.items.map((c) => c.name);
+    const provider = createLocalStateProvider(
+      options,
+      candidate.stackName,
+      await resolveCfnFallbackRegion(options, candidate.region),
+      { workload: group.workload }
+    );
+    if (!provider) continue;
+    try {
+      const loaded = await provider.load(candidate.stackName, candidate.region);
+      if (!loaded) continue;
+      const ownContext = { ...baseContext, stateResources: loaded.resources };
+      // The SSM parameters too: this group's exceptions route that read (#6307).
+      delete ownContext.stateParameters;
+      delete ownContext.stateSensitiveParameters;
+      Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
+      const own = resolveEcsTaskTarget(target, stacks, ownContext);
+      for (const name of names) {
+        const mine = own.containers.find((c) => c.name === name);
+        const into = task.containers.find((c) => c.name === name);
+        if (!mine || !into) continue;
+        adoptOwnResolution(task, into, mine);
+        done.add(name);
+      }
+      if (crossStack) {
+        await runCrossStackPostPass(task, provider, ownContext, crossStack, options, {
+          only: new Set(names.filter((n) => done.has(n))),
+        });
+      }
+    } finally {
+      provider.dispose();
+    }
+  }
+  return done;
+}
+
+/** Replace `into`'s state-derived fields with `mine`'s, the same container resolved for its own routing. */
+function adoptOwnResolution(
+  task: EcsTask,
+  into: ResolvedEcsContainer,
+  mine: ResolvedEcsContainer
+): void {
+  into.environment = mine.environment;
+  into.secrets = mine.secrets;
+  // Its plaintext keys follow its own environment (go-to-k/cdkd#6307).
+  if (mine.resolvedDynamicReferenceKeys) {
+    into.resolvedDynamicReferenceKeys = mine.resolvedDynamicReferenceKeys;
+  } else {
+    delete into.resolvedDynamicReferenceKeys;
+  }
+  // An argv element names a deployed resource too (go-to-k/cdkd#6271).
+  // Same template, so each field is present on both or on neither.
+  if (mine.command) into.command = mine.command;
+  if (mine.entryPoint) into.entryPoint = mine.entryPoint;
+  if (mine.healthCheck) into.healthCheck = mine.healthCheck;
+  if (mine.unresolvedCommandElements) {
+    into.unresolvedCommandElements = mine.unresolvedCommandElements;
+  } else {
+    delete into.unresolvedCommandElements;
+  }
+  // Its drop warnings and dropped secrets are its own pass's (go-to-k/cdkd#8406):
+  // the base pass's said a value was dropped that this pass resolved, or named
+  // a remedy for a record this container does not read. The task-level copy
+  // (`Container '<name>': ...`, printed by the runner) is swapped the same way.
+  const mineWarnings = mine.warnings ?? [];
+  into.warnings = [...mineWarnings];
+  if (mine.droppedSecretNames) into.droppedSecretNames = mine.droppedSecretNames;
+  else delete into.droppedSecretNames;
+  if (Array.isArray(task.warnings)) {
+    const prefix = `Container '${into.name}': `;
+    task.warnings = [
+      ...task.warnings.filter((w) => !w.startsWith(prefix)),
+      ...mineWarnings.map((w) => `${prefix}${w}`),
+    ];
+  }
+}

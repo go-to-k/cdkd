@@ -1,6 +1,5 @@
 import { displayIdent, safeMsg, stringifyJsonLine } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
-import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { parseContextOptions } from '../../options.js';
 import {
   newTaskIdentity,
@@ -19,7 +18,7 @@ import {
 } from '../../../local/detached-health.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal';
+import { UNNAMED_WORKLOAD } from 'cdk-local/internal';
 import {
   activateLocalAwsAndRoleArn,
   getActiveWorkloadAwsWiring,
@@ -42,7 +41,6 @@ import {
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { foldRegionOption } from '../../region-options.js';
 import {
-  applyCrossStackResolverToTask,
   assertEcsTaskCommandsResolved,
   assertEcsTaskImagesResolvable,
   detectEcsImageResolutionNeeds,
@@ -59,7 +57,6 @@ import {
 } from '../../../local/ecs-task-runner.js';
 import { createLocalStateProvider, resolveCfnFallbackRegion } from '../local-state-source.js';
 import type { LocalStateProvider } from '../../../local/local-state-provider.js';
-import type { SubstitutionContext } from '../../../local/state-resolver.js';
 import type { LocalRunTaskOptions } from './types.js';
 import {
   assumeTaskRole,
@@ -70,9 +67,10 @@ import {
   buildEcsImageResolutionContext,
   taskRoleRecordIsEmulatorSide,
   pickCandidateStack,
-  resolveEcsConsumerRegion,
-  stateSsmParametersForImageContext,
 } from './image-context.js';
+import { applyPerContainerNames, runCrossStackPostPass } from './per-container.js';
+
+export { applyPerContainerNames };
 import { readEnvOverridesFile } from './env-overrides.js';
 import {
   buildRunEcsTaskOptions,
@@ -379,7 +377,26 @@ async function runTask(
       options
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
-    await applyPerContainerNames(task, target, stacks, candidate, options, imageContext);
+    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
+    // resolution in env vars / secrets. The sync `parseContainerDefinition`
+    // pass dropped these with a warn-and-drop entry; the async post-pass
+    // re-attempts them via the active state provider when the template
+    // actually references a cross-stack output.
+    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
+    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
+    const crossStack =
+      stateProvider && taskNeeds.needsCrossStackResolver ? { stateRecordRegion } : undefined;
+    // Mixed mode: a container routed apart runs its own post-pass there
+    // (go-to-k/cdkd#8417); the base pass below skips it.
+    const routedApart = await applyPerContainerNames(
+      task,
+      target,
+      stacks,
+      candidate,
+      options,
+      imageContext,
+      crossStack
+    );
     // An uncovered same-stack ECR image that nothing can cover any more (no
     // `--image-override`, and no boot prompt: not a terminal, or
     // `--no-interactive-overrides`) refuses HERE, before an `--assume-task-role`
@@ -393,52 +410,10 @@ async function runTask(
       `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
     );
 
-    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
-    // resolution in env vars / secrets. The sync `parseContainerDefinition`
-    // pass dropped these with a warn-and-drop entry; the async post-pass
-    // re-attempts them via the active state provider when the template
-    // actually references a cross-stack output.
-    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
-    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
-    if (stateProvider && taskNeeds.needsCrossStackResolver) {
-      const consumerRegion = resolveEcsConsumerRegion(
-        stateRecordRegion,
-        options,
-        task.stack.region
-      );
-      const resolver = await stateProvider.buildCrossStackResolver(consumerRegion);
-      if (resolver) {
-        const dynamicRefs = createCallerDynamicReferenceResolver(options.profile);
-        const subContext: SubstitutionContext = {
-          // The image / env / secret sync passes already consumed
-          // `imageContext.stateResources` / `imageContext.pseudoParameters`
-          // (when set); the post-pass reuses them so a cross-stack-only
-          // env var doesn't re-build the state map.
-          resources: imageContext?.stateResources ?? {},
-          ...(imageContext?.pseudoParameters && {
-            pseudoParameters: imageContext.pseudoParameters,
-          }),
-          consumerRegion,
-          crossStackResolver: resolver,
-          // Issue #2056: a producer output persisted as its `{{resolve:...}}`
-          // token resolves against the producer's region at this boundary.
-          // cdk-local passes the container the value is for (mixed mode:
-          // routed by that container's own exceptions, go-to-k/cdkd#6150).
-          resolveDynamicReferences: (value, producerRegion, workload) =>
-            dynamicRefs.resolveString(value, {
-              region: producerRegion,
-              consumer: `Task ${task.taskDefinitionLogicalId} cross-stack env value`,
-              workload,
-              // Overrides apply later, at docker-run time, so none can skip this.
-              overridable: false,
-            }),
-        };
-        try {
-          await applyCrossStackResolverToTask(task, subContext);
-        } finally {
-          dynamicRefs.dispose();
-        }
-      }
+    if (stateProvider && crossStack) {
+      await runCrossStackPostPass(task, stateProvider, imageContext, crossStack, options, {
+        except: routedApart,
+      });
     } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
       logger.warn(
         'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +
@@ -736,80 +711,6 @@ async function runTask(
       if (removeSignalHandlers) removeSignalHandlers();
     } finally {
       engine?.restore();
-    }
-  }
-}
-
-/**
- * AWS Emulator mixed mode (go-to-k/cdkd#6150): give each container the names
- * ITS `"real-aws"` exceptions resolve to. The task was resolved against the
- * record of the exceptions every container shares (`Parameters`); a container
- * whose own section excepts a different set (a DynamoDB exception for one
- * container only, or a `null` clearing one) gets its `environment` and
- * `secrets` from a resolution against a record of its own set. Otherwise a
- * container excepting DynamoDB would get the EMULATOR's table name and address
- * it on real AWS, or the reverse. The image stays the base resolution's.
- *
- * The base context is reused: only the state record differs, loaded ONCE
- * per distinct excepted set, so the context's own lookups (STS for the pseudo
- * parameters) and their warnings are not repeated.
- */
-export async function applyPerContainerNames(
-  task: ReturnType<typeof resolveEcsTaskTarget>,
-  target: string,
-  stacks: Parameters<typeof resolveEcsTaskTarget>[1],
-  candidate: Parameters<typeof buildEcsImageResolutionContext>[0],
-  options: LocalRunTaskOptions,
-  baseContext: Parameters<typeof resolveEcsTaskTarget>[2]
-): Promise<void> {
-  // No base context: the template needs no state, so no name differs by routing.
-  if (!getActiveWorkloadAwsWiring()?.mixed || !candidate || !baseContext) return;
-  // cdk-local's grouping (go-to-k/cdk-local#905): the containers whose own
-  // section routes a different set than `UNNAMED_WORKLOAD`, by that set.
-  const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name }));
-  for (const group of groups) {
-    const names = group.items.map((c) => c.name);
-    const provider = createLocalStateProvider(
-      options,
-      candidate.stackName,
-      await resolveCfnFallbackRegion(options, candidate.region),
-      { workload: group.workload }
-    );
-    if (!provider) continue;
-    try {
-      const loaded = await provider.load(candidate.stackName, candidate.region);
-      if (!loaded) continue;
-      const ownContext = { ...baseContext, stateResources: loaded.resources };
-      // The SSM parameters too: this group's exceptions route that read (#6307).
-      delete ownContext.stateParameters;
-      delete ownContext.stateSensitiveParameters;
-      Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
-      const own = resolveEcsTaskTarget(target, stacks, ownContext);
-      for (const name of names) {
-        const mine = own.containers.find((c) => c.name === name);
-        const into = task.containers.find((c) => c.name === name);
-        if (!mine || !into) continue;
-        into.environment = mine.environment;
-        into.secrets = mine.secrets;
-        // Its plaintext keys follow its own environment (go-to-k/cdkd#6307).
-        if (mine.resolvedDynamicReferenceKeys) {
-          into.resolvedDynamicReferenceKeys = mine.resolvedDynamicReferenceKeys;
-        } else {
-          delete into.resolvedDynamicReferenceKeys;
-        }
-        // An argv element names a deployed resource too (go-to-k/cdkd#6271).
-        // Same template, so each field is present on both or on neither.
-        if (mine.command) into.command = mine.command;
-        if (mine.entryPoint) into.entryPoint = mine.entryPoint;
-        if (mine.healthCheck) into.healthCheck = mine.healthCheck;
-        if (mine.unresolvedCommandElements) {
-          into.unresolvedCommandElements = mine.unresolvedCommandElements;
-        } else {
-          delete into.unresolvedCommandElements;
-        }
-      }
-    } finally {
-      provider.dispose();
     }
   }
 }
