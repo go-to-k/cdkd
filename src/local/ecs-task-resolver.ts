@@ -10,7 +10,11 @@ export type {
   EcsImageResolutionNeeds,
 } from './ecs-task-resolver/types.js';
 export { detectEcsImageResolutionNeeds } from './ecs-task-resolver/needs.js';
-export { parseEcsTarget, resolveEcsTaskTarget } from './ecs-task-resolver/target.js';
+export {
+  ecsTaskLogicalIdInStack,
+  parseEcsTarget,
+  resolveEcsTaskTarget,
+} from './ecs-task-resolver/target.js';
 export { assertEcsTaskImagesResolvable } from './ecs-task-resolver/image.js';
 export {
   TASK_ROLE_ACCOUNT_PLACEHOLDER,
