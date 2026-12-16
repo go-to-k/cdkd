@@ -81,7 +81,7 @@ import {
   planTaskRoleCredentials,
   resolveTaskCredentialChannels,
 } from './credentials.js';
-import { resolveRunTaskImageOverride } from './image-override.js';
+import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
 
 /**
  * `cdkd local run-task <target>` — Phase 1 of the ECS local-execution
@@ -381,6 +381,18 @@ async function runTask(
       options
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
+    // `--image-override` SELECTION (the boot prompt, the orphan check, the image
+    // assertion, `--strict-overrides`) runs before any state read, cross-stack
+    // lookup, `--assume-task-role` STS call or credentials file: an image that
+    // cannot be resolved and that no override replaces, on any container,
+    // refuses here with its own message (go-to-k/cdkd#5768, #8418, #8422).
+    // The `docker build` stays below, after the credential checks.
+    const imageOverrideSelection = await selectRunTaskImageOverride({
+      task,
+      target,
+      options,
+      cwd: process.cwd(),
+    });
     // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
     // resolution in env vars / secrets. The sync `parseContainerDefinition`
     // pass dropped these with a warn-and-drop entry; the async post-pass
@@ -403,15 +415,6 @@ async function runTask(
       imageContext,
       crossStack
     );
-    // An uncovered same-stack ECR image that nothing can cover any more (no
-    // `--image-override`, and no boot prompt: not a terminal, or
-    // `--no-interactive-overrides`) refuses HERE, before an `--assume-task-role`
-    // STS call or a credentials file. Otherwise the check after the override
-    // pass below decides (go-to-k/cdkd#5768).
-    const canPrompt =
-      options.interactiveOverrides !== false &&
-      Boolean(process.stdin.isTTY && process.stdout.isTTY);
-    if (!options.imageOverride?.length && !canPrompt) assertEcsTaskImagesResolvable(task);
     logger.info(
       `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
     );
@@ -610,21 +613,17 @@ async function runTask(
     if (hostGatewayExtraHosts.length > 0) runOpts.hostGatewayExtraHosts = hostGatewayExtraHosts;
     if (stateProvider) runOpts.stateSourceGiven = true;
 
-    // go-to-k/cdkd#5768 — `--image-override`: rebuild a pinned
-    // (deployed-registry) task-def image from a local Dockerfile and thread
-    // the built tag into the run.
-    const imageOverrideResult = await resolveRunTaskImageOverride({
-      task,
-      target,
-      options,
-      cwd: process.cwd(),
-    });
+    // go-to-k/cdkd#5768 — `--image-override`: rebuild the pinned
+    // (deployed-registry) task-def image selected above from a local
+    // Dockerfile and thread the built tag into the run.
+    const imageOverrideResult = await buildRunTaskImageOverride(imageOverrideSelection);
     if (imageOverrideResult.imageOverrideByContainer) {
       runOpts.imageOverrideByContainer = imageOverrideResult.imageOverrideByContainer;
     }
-    // A same-stack ECR image no override covered has no URI to pull: refuse it
-    // before the task network or any container exists (and before the
-    // "local edits will not take effect" warning, which would mislead).
+    // The selection above already refused an image no override covers; this
+    // re-check pins that against the override actually built, before the task
+    // network or any container exists (and before the "local edits will not
+    // take effect" warning, which would mislead).
     assertEcsTaskImagesResolvable(task, runOpts.imageOverrideByContainer);
     if (!imageOverrideResult.imageOverrideByContainer && imageOverrideResult.pinnedUncovered) {
       logger.warn(

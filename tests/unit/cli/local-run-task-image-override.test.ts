@@ -226,7 +226,7 @@ describe('localRunTaskCommand — same-stack ECR images (go-to-k/cdkd#5768)', ()
     expect(h.runEcsTask).not.toHaveBeenCalled();
   });
 
-  it('in a terminal, defers the refusal to after the override pass (the boot prompt may cover it)', async () => {
+  it('in a terminal, asks the boot prompt first and refuses a declined one before STS (go-to-k/cdkd#8422)', async () => {
     h.task = makeTask({ kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: SAME_STACK_REASON });
     h.stsSend.mockResolvedValue({
       Credentials: { AccessKeyId: 'a', SecretAccessKey: 'b', SessionToken: 'c' },
@@ -255,7 +255,10 @@ describe('localRunTaskCommand — same-stack ECR images (go-to-k/cdkd#5768)', ()
       if (stdoutTty) Object.defineProperty(process.stdout, 'isTTY', stdoutTty);
       else delete (process.stdout as { isTTY?: boolean }).isTTY;
     }
-    expect(h.stsSend).toHaveBeenCalledTimes(1);
+    // The prompt (the override selection) runs before the role is assumed, so
+    // a declined prompt refuses without the STS call.
+    expect(vi.mocked(resolveImageOverrides)).toHaveBeenCalled();
+    expect(h.stsSend).not.toHaveBeenCalled();
     expect(h.runEcsTask).not.toHaveBeenCalled();
   });
 
