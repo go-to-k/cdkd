@@ -11,6 +11,13 @@ const attributePaths = new Map([
   [LISTENER_TYPE, '/ListenerAttributes'],
 ]);
 
+// ELBv2 merges these collections by key. On a template-only baseline the
+// caller must leave live-only keys out, even if a later read changes them.
+export function elbv2AttributeKeys(resourceType: string): readonly string[] {
+  const path = attributePaths.get(resourceType);
+  return path ? [path.slice(1)] : [];
+}
+
 function attributes(list: unknown): Map<string, string> | undefined {
   if (!Array.isArray(list)) return undefined;
   const values = new Map<string, string>();

@@ -38,6 +38,7 @@ import {
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
+import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
@@ -530,7 +531,12 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         stateResource.observedProperties === undefined
           ? {
               preserveUntemplated: true,
-              verbatimKeys: verbatimEchoDriftKeys(outcome.resourceType),
+              // ELBv2 merges these lists by key. Copying in unowned
+              // entries could undo a change made after detection (#8332).
+              verbatimKeys: [
+                ...verbatimEchoDriftKeys(outcome.resourceType),
+                ...(provisionedBy === 'cc-api' ? elbv2AttributeKeys(outcome.resourceType) : []),
+              ],
               absentMeansDefault: noBoundary.absent,
             }
           : {

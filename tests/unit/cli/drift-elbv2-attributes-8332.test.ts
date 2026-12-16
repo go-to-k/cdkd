@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
+import type { DriftOutcome } from '../../../src/cli/commands/drift/outcome.js';
+import type {
+  RevertDriftedOutcomeArgs,
+  RevertTally,
+} from '../../../src/cli/commands/drift/revert.js';
+import { revertDriftedOutcome } from '../../../src/cli/commands/drift/revert-outcome.js';
+import { DriftSecretResolvers } from '../../../src/cli/commands/drift/secret-resolution.js';
+import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { ConsoleLogger } from '../../../src/utils/logger.js';
+
+import { withChangedElbv2Attributes } from '../../../src/provisioning/elbv2-attributes-patch.js';
+
+const region = 'us-east-1';
+const producerRegions = { regions: [region], complete: true };
+const logger = new ConsoleLogger('error', false);
+type Bag = Record<string, unknown>;
+
+async function compare(resource: ResourceState, aws: Bag, provider = {} as ResourceProvider) {
+  const outcomes: DriftOutcome[] = [];
+  await compareDriftReadback({
+    region,
+    resource,
+    aws,
+    provider,
+    logicalId: 'Resource',
+    outcomes,
+    logger,
+    producerRegions,
+    secretResolvers: new DriftSecretResolvers(region),
+    stackSecretNames: new Map(),
+    printing: new Map(),
+    secrets: new Map(),
+    resolvePrincipalUniqueId: async () => undefined,
+    readOnlyPathsLookup: Promise.resolve([]),
+  });
+  expect(outcomes).toHaveLength(1);
+  return outcomes[0]!;
+}
+
+// Drive the real comparison, overlay and provider call through to the JSON patch.
+async function revert(resource: ResourceState, aws: Bag) {
+  const update = vi.fn(
+    async (_id: string, physicalId: string, _type: string, _desired: Bag, _previous: Bag) => ({
+      physicalId,
+      wasReplaced: false,
+    })
+  );
+  const provider = { update } as unknown as ResourceProvider;
+  const outcome = await compare(resource, aws, provider);
+  if (outcome.kind !== 'drifted') throw new Error(outcome.kind);
+  const stackName = 'TestStack';
+  const tally: RevertTally = {
+    totalFailed: 0,
+    totalSucceeded: 0,
+    totalUnsupported: 0,
+    totalUnresolvable: 0,
+    totalSiblingRefused: 0,
+    reverted: [],
+  };
+  await revertDriftedOutcome({
+    logger,
+    tally,
+    outcome,
+    stackTypes: new Set([resource.resourceType]),
+    report: {
+      stackName,
+      region,
+      outcomes: [outcome],
+      producerRegions,
+      etag: 'etag',
+      migrationPending: false,
+      warnings: [],
+      state: {
+        version: 7,
+        stackName,
+        region,
+        resources: { Resource: resource },
+        outputs: {},
+        lastModified: 0,
+      },
+    },
+    scope: {
+      registry: { getProviderFor: () => ({ provider, provisionedBy: resource.provisionedBy }) },
+    } as unknown as RevertDriftedOutcomeArgs['scope'],
+    revertSecretResolvers: new DriftSecretResolvers(region),
+    revertProducerRegions: producerRegions,
+    narrowedByLogicalId: new Map(),
+    reRecordedByLogicalId: new Map(),
+    settledByRevert: new Map(),
+    writeOnlyResend: [],
+    writeOnlyLookupFailed: false,
+    createOnlyDrift: [],
+    unsetKeys: undefined,
+  });
+  expect(tally.totalSucceeded).toBe(1);
+  expect(update).toHaveBeenCalledTimes(1);
+  const [, , , desired, previous] = update.mock.calls[0]!;
+  return { desired, previous };
+}
+
+describe.each([
+  ['LoadBalancer', 'LoadBalancerAttributes', 'idle_timeout.timeout_seconds'],
+  ['Listener', 'ListenerAttributes', 'routing.http.response.server.enabled'],
+  ['TargetGroup', 'TargetGroupAttributes', 'deregistration_delay.timeout_seconds'],
+] as const)('preserves unowned %s attributes (#8332)', (kind, name, key) => {
+  const type = 'AWS::ElasticLoadBalancingV2::' + kind;
+  const wanted = { Key: key, Value: '90' };
+  const extra = { Key: 'deletion_protection.enabled', Value: 'false' };
+  const properties = { [name]: [wanted] };
+  const aws = { [name]: [{ ...wanted, Value: '80' }, extra] };
+  const late = { [name]: [aws[name]![0], { ...extra, Value: 'true' }] };
+
+  it.each([true, false])('retains only baseline keys even after a second read (observed: %s)', async (observed) => {
+    const baseline = observed ? { [name]: [wanted, extra] } : properties;
+    const { desired, previous } = await revert({
+      resourceType: type, physicalId: 'arn', provisionedBy: 'cc-api', properties,
+      ...(observed && { observedProperties: baseline }),
+    }, aws);
+    expect(previous).toEqual(aws);
+    expect(desired[name]).toEqual(baseline[name]);
+    const patch = new JsonPatchGenerator().generatePatch(previous, desired);
+    for (const model of [late, undefined]) {
+      const wire = await withChangedElbv2Attributes(type, patch, { readRequired: async () => model });
+      expect(wire).toEqual([{ path: '/' + name, op: 'add', value: baseline[name] }]);
+    }
+  });
+
+  it('leaves the SDK overlay unchanged', async () => {
+    const { desired } = await revert({ resourceType: type, physicalId: 'arn', provisionedBy: 'sdk', properties }, aws);
+    expect(desired[name]).toEqual(expect.arrayContaining([wanted, extra]));
+  });
+});

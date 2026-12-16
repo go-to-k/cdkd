@@ -130,12 +130,20 @@ WORK="$(mktemp -d)"
 STACK_PHASE=active
 deploy
 
-for route in sdk cc-api; do
-  echo "==> Update and revert three ELBv2 attribute changes on ${route}"
+for mode in sdk cc-api template; do
+  echo "==> Update and revert three ELBv2 attribute changes on ${mode}"
+  route="${mode}"
   PIN=()
-  if [ "${route}" = cc-api ]; then
-    deploy --recreate-via-cc-api Alb --recreate-via-cc-api Targets --recreate-via-cc-api Listener
+  if [ "${mode}" != sdk ]; then
+    route=cc-api
     PIN=(--pin-cc-api Alb --pin-cc-api Targets --pin-cc-api Listener)
+    if [ "${mode}" = cc-api ]; then
+      deploy --recreate-via-cc-api Alb --recreate-via-cc-api Targets --recreate-via-cc-api Listener
+    else
+      # Repeat on the same resources without an observed baseline.
+      PIN+=(--no-capture-observed-state)
+      deploy "${PIN[@]}"
+    fi
   fi
   BEFORE="$(ids "${route}")"
   ALB="$(jq -er '.[0]' <<<"${BEFORE}")"
@@ -144,6 +152,14 @@ for route in sdk cc-api; do
   attributes | assert_values 80 45 true
   CDKD_TEST_UPDATE=true deploy ${PIN[@]+"${PIN[@]}"}
   test "$(ids "${route}")" = "${BEFORE}"
+  if [ "${mode}" = template ]; then
+    aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --only-show-errors |
+      jq -e '.resources | [.Alb, .Targets, .Listener] | all(.[]; .observedProperties == null)'
+    # This switch is outside the template. It must survive the timeout revert.
+    aws elbv2 modify-load-balancer-attributes --region "${REGION}" --load-balancer-arn "${ALB}" \
+      --attributes Key=routing.http2.enabled,Value=false >/dev/null
+    attributes | jq -e '.[0]["routing.http2.enabled"] == "false"'
+  fi
   BASELINE="$(attributes)"
   assert_values 90 60 false <<<"${BASELINE}"
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
