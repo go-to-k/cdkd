@@ -48,8 +48,9 @@ import type { ResourceState } from '../../../src/types/state.js';
 /**
  * go-to-k/cdkd#8452: `cdkd drift --revert` of an `AWS::EC2::Instance`
  * `Ebs.DeleteOnTermination` pairs the read and the baseline by device, and
- * compares only the members the baseline declares. Nothing it does not
- * declare is ever sent.
+ * compares them in every member but the flag, the read as the drift
+ * comparison projects it against the template. Only a declared flag is sent,
+ * and nothing for a volume that is not the launched one.
  */
 
 const TYPE = 'AWS::EC2::Instance';
@@ -97,7 +98,16 @@ function amiOnly(): void {
 }
 
 /** `update()`'s plan: the revert gate reads the read as the drift comparison projects it. */
-async function plan(provider: EC2Provider, desired: unknown[], read: unknown[], context: unknown = REVERT) {
+async function plan(
+  provider: EC2Provider,
+  desired: unknown[],
+  read: unknown[],
+  context: unknown = REVERT,
+  template?: unknown[]
+) {
+  if (template !== undefined) {
+    context = { ...(context as object), revertTemplateProperties: { BlockDeviceMappings: template } };
+  }
   const after = { ImageId: AMI, BlockDeviceMappings: desired };
   const before = { ImageId: AMI, BlockDeviceMappings: read };
   return provider.planInstanceMemberUpdates(
@@ -234,6 +244,26 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     expect(await plan(provider, declared, [readMapping('/dev/sdb', false)])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: true },
     ]);
+  });
+
+  it('projects the read against the record template, not a sparse baseline standing in for it', async () => {
+    // An observed capture holding only the flag; the template declares a
+    // 16 GiB root; an 8 GiB volume (the AMI's size) is there now.
+    const sparse = [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }];
+    const template = [{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 16, DeleteOnTermination: true } }];
+    const read = [readMapping('/dev/xvda', false)];
+    expect(await plan(provider, sparse, read, REVERT, template)).toBeUndefined();
+    // The baseline alone would have let the AMI's size through.
+    expect(await plan(provider, sparse, read)).toEqual([{ DeviceName: '/dev/xvda', DeleteOnTermination: true }]);
+  });
+
+  it('an unknown AMI cannot prove an empty SnapshotId is the launch value, so nothing is sent', async () => {
+    const declared = [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: true } }];
+    mockSend.mockImplementation(() => Promise.reject(Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' })));
+    expect(await plan(provider, declared, [readMapping('/dev/sdb', false)])).toBeUndefined();
+    // Disarming needs no proof of origin either way: still gated, still nothing.
+    const disarm = [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: false } }];
+    expect(await plan(provider, disarm, [readMapping('/dev/sdb', true)])).toBeUndefined();
   });
 
   it('falls back to position when a device name repeats', async () => {

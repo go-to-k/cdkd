@@ -263,6 +263,14 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ).keys()
               ),
             }),
+            // go-to-k/cdkd#8452: the template the comparison projected the
+            // read against, for the DeleteOnTermination gate.
+            ...(outcome.resourceType === 'AWS::EC2::Instance' && {
+              revertTemplateProperties: {
+                BlockDeviceMappings: stateResource.properties?.['BlockDeviceMappings'],
+                LaunchTemplate: stateResource.properties?.['LaunchTemplate'],
+              },
+            }),
             maskSecrets: createSecretMasker(secrets),
             expectedRegion: report.region,
             recordedAttributes: stateResource.attributes,

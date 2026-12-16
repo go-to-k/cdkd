@@ -5,7 +5,7 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refusedBeforeApplying } from './instance-support.js';
-import { projectInstanceEbsBag } from './instance-drift-ebs.js';
+import { declaresLaunchTemplate, projectInstanceEbsRead } from './instance-drift-ebs.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
 
 /** One `ModifyInstanceAttribute` BlockDeviceMappings entry. */
@@ -111,11 +111,13 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
 }
 
 /**
- * go-to-k/cdkd#8452: on a drift revert of a `BlockDeviceMappings`
- * difference, the read's mappings as the drift comparison sees them
- * ({@link revertMappingsDifferOnlyInDeleteOnTermination}); `undefined`
- * elsewhere. The baseline stands in for the template (`update()` is not
- * handed it), so a member drops only while it holds the launch's value.
+ * go-to-k/cdkd#8452: on a drift revert, the read's mappings as the drift
+ * comparison saw them ({@link revertMappingsDifferOnlyInDeleteOnTermination}),
+ * projected against the record's template
+ * (`UpdateContext.revertTemplateProperties`; the baseline stands in when it
+ * holds no list); `undefined` elsewhere. Stricter than the comparison where a write
+ * needs proof: with the AMI unknown, an empty `SnapshotId` is not taken as
+ * the launch's.
  */
 export async function revertComparedMappings(
   provider: { ec2Client: EC2Client; logger: { debug(message: string): void } },
@@ -125,8 +127,21 @@ export async function revertComparedMappings(
 ): Promise<unknown> {
   if (context?.desiredFromAwsReadback !== true) return undefined;
   if (context.changedProperties?.has('BlockDeviceMappings') === false) return undefined;
-  const io = { ec2: () => provider.ec2Client, debug: (m: string) => provider.logger.debug(m) };
-  return (await projectInstanceEbsBag(io, desired, read, undefined))['BlockDeviceMappings'];
+  const recorded = desired['BlockDeviceMappings'];
+  const live = read['BlockDeviceMappings'];
+  if (!Array.isArray(recorded) || !Array.isArray(live)) return live;
+  // A template without a readable list leaves the baseline to stand in.
+  const given = context.revertTemplateProperties;
+  const template: Bag = Array.isArray(given?.['BlockDeviceMappings']) ? { ...given } : desired;
+  return projectInstanceEbsRead(
+    { ec2: () => provider.ec2Client, debug: (m) => provider.logger.debug(m) },
+    recorded,
+    live,
+    template['BlockDeviceMappings'],
+    read['ImageId'],
+    declaresLaunchTemplate(template),
+    true
+  );
 }
 
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)

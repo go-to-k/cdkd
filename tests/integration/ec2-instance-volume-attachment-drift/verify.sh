@@ -22,8 +22,8 @@
 #   5a. `Reordered` lists /dev/sdb before the root, each declaring only a
 #      size, a type and DeleteOnTermination; its baseline takes that template
 #      list. Flip /dev/sdb's DeleteOnTermination out of band: `cdkd drift
-#      --revert -y` restores it, pairing the read by device and comparing the
-#      declared members only (go-to-k/cdkd#8452).
+#      --revert -y` restores it, pairing the read by device and comparing it
+#      as drift does (go-to-k/cdkd#8452).
 #   5b. Drop the Declared and Suppressed records' read-back baselines: their
 #      templates suppress /dev/sdb (NoDevice, never listed by
 #      DescribeInstances); drift never compares that device, and Suppressed,
@@ -112,7 +112,11 @@ cleanup() {
   fi
   # A flip the restore above could not undo leaves its volume behind the
   # terminated instance: delete it once it detaches.
+  # Only a volume already detached: an instance the destroy left running
+  # keeps its volumes, and waiting on them would stall the exit.
   for vol in "${UNARMED_VOLS[@]}"; do
+    [ "$(aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}" \
+      --query 'Volumes[0].State' --output text 2>/dev/null)" = "in-use" ] && continue
     aws ec2 wait volume-available --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 &&
       aws ec2 delete-volume --region "${REGION}" --volume-id "${vol}" >/dev/null 2>&1
   done
@@ -215,6 +219,8 @@ echo "    no drift: the attached /dev/sdf is not read as either instance's Block
 
 # --- Phase 3: out-of-band change on the DECLARED device ----------------------
 echo "==> Phase 3: flip DeleteOnTermination on the Declared root device out of band"
+UNARMED_VOLS+=("$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${DECLARED_ID}" \
+  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/xvda'].Ebs.VolumeId | [0]" --output text)")
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${DECLARED_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}}]'
 root_dot() {
