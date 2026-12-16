@@ -1,4 +1,4 @@
-import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, safeMsg, stringifyJsonLine } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { parseContextOptions } from '../../options.js';
@@ -112,7 +112,7 @@ export async function localRunTaskCommand(
   try {
     process.stdout.write = process.stderr.write.bind(process.stderr);
     await runTask(target, { ...options, interactiveOverrides: false }, (taskId, health) => {
-      write(JSON.stringify({ taskId, ...(health && { health }) }) + '\n');
+      write(stringifyJsonLine({ taskId, ...(health && { health }) }) + '\n');
     });
   } finally {
     if (original) Object.defineProperty(process.stdout, 'write', original);

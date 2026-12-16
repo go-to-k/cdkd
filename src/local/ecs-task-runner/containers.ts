@@ -172,7 +172,10 @@ export interface ContainerState {
  * dependency wait above and `run-task --detach`'s health wait
  * (go-to-k/cdkd#8403). Throws a `DockerRunnerError` when the inspect fails.
  */
-export async function readContainerState(containerId: string): Promise<ContainerState> {
+export async function readContainerState(
+  containerId: string,
+  timeoutMs?: number
+): Promise<ContainerState> {
   const inspectArgs = [
     'inspect',
     '--format',
@@ -181,7 +184,11 @@ export async function readContainerState(containerId: string): Promise<Container
   ];
   let stdout: string;
   try {
-    ({ stdout } = await execFileAsync(getDockerCmd(), inspectArgs));
+    ({ stdout } = await execFileAsync(
+      getDockerCmd(),
+      inspectArgs,
+      timeoutMs === undefined ? {} : { timeout: timeoutMs }
+    ));
   } catch (err) {
     throw new DockerRunnerError(
       `docker inspect failed: ${describeDockerFailure(err, inspectArgs)}`

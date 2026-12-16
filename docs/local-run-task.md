@@ -568,20 +568,28 @@ can test against it right away. It takes the health from:
    `TaskDefinition` is the target, its `LoadBalancers[].TargetGroupArn`, and
    that target group's `HealthCheckPath`, `HealthCheckPort`,
    `HealthCheckProtocol` and `Matcher.HttpCode`. A property the template leaves
-   out takes the Elastic Load Balancing default: path `/`, the traffic port,
-   the target group's protocol, code `200`. `traffic-port` is the service's
-   `ContainerPort`. cdkd requests that path on the port published on
-   `--container-host` until the code matches. HTTPS skips certificate checks,
-   as a target group does, and a TCP check waits for a connection. When several
-   target groups match, a warning names the one cdkd waits on.
+   out takes the Elastic Load Balancing default: path `/` and the traffic
+   port. An Application Load Balancer target group (`HTTP`, `HTTPS`) checks its
+   own protocol for code `200`. A Network Load Balancer one (`TCP`, `TLS`,
+   `UDP`, `TCP_UDP`) checks `TCP`, and codes `200-399` when its check is set to
+   HTTP(S). `traffic-port` is the service's `ContainerPort`. cdkd requests that
+   path on the port published on `--container-host`, the port Docker assigned
+   when the host port is `0`, until the code matches. HTTPS skips certificate
+   checks, as a target group does. A TCP check needs a connection that stays
+   open, because Docker's port publisher accepts a connection even while
+   nothing listens in the container. When more than one registration could be
+   waited on, or one cannot be, a warning names the one cdkd waits on.
 
 A container `HealthCheck` wins over the target group. With neither, or when
 the target group's settings are not literal values in the template, cdkd prints
 one info line saying there was nothing to wait on and why, and returns as soon
-as the containers start. A service in another stack is not followed.
+as the containers start. A service in another stack is not followed. The
+probe runs on this machine, so with `DOCKER_HOST` pointing at another
+machine there is no target group to wait on.
 
 The wait fails, and `run-task` exits `1`, when a container reports
-`unhealthy`, an essential container exits, or `--wait-timeout` passes. The
+`unhealthy`, an essential container exits, or `--wait-timeout` passes. Every
+container `HealthCheck` must report `healthy` in the same poll. The
 error names the container and is followed by its last 20 log lines. The task
 stays running for inspection, and the message gives the `local stop-task`
 command that removes it. A signal during the wait exits at once and also
@@ -698,8 +706,11 @@ trap 'exit 143' TERM
 
 # clear what an earlier run of this script left behind
 cdkd local stop-task MyStack/Worker || exit 1
-task=$(cdkd local run-task MyStack/Worker --detach --json) || exit 1
+# a failed health wait exits 1 but keeps the task: read its ID first
+task=$(cdkd local run-task MyStack/Worker --detach --json)
+started=$?
 task_id=$(printf '%s\n' "$task" | jq -er '.taskId') || exit 1
+[ "$started" -eq 0 ] || exit "$started"
 cdkd local list-tasks --json
 ```
 

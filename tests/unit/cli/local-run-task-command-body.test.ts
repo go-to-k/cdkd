@@ -487,6 +487,35 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     await runTask(['--detach', '--no-wait']);
     await runTask([]);
     expect(waitSpy.fn).toHaveBeenCalledTimes(2);
+    await runTask(['--detach', '--container-host', '0.0.0.0']);
+    expect(waitSpy.fn.mock.calls[2]![2]).toMatchObject({ containerHost: '0.0.0.0' });
+  });
+
+  it('a signal during the wait no longer runs the teardown: the task is handed off (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const before = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+    let during: number | undefined;
+    const actual = waitSpy.fn.getMockImplementation()!;
+    waitSpy.fn.mockImplementationOnce(async (...args: unknown[]) => {
+      during = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+      return actual(...args);
+    });
+    cleanupEcsRunMock.mockClear();
+    await runTask(['--detach']);
+    expect(during).toBe(before);
+    expect(cleanupEcsRunMock).not.toHaveBeenCalled();
+  });
+
+  it('--json --no-wait prints only the task ID (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const out = vi.spyOn(process.stdout, 'write');
+    try {
+      await runTask(['--detach', '--json', '--no-wait']);
+      const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
+      expect(Object.keys(parsed)).toEqual(['taskId']);
+    } finally {
+      out.mockRestore();
+    }
   });
 
   it('refuses the wait flags outside --detach before starting containers (go-to-k/cdkd#8403)', async () => {
@@ -506,6 +535,14 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     const c4 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
     await expect(
       c4.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '0'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c5 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c5.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '1e2'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c6 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c6.parseAsync(['Stack/Task', '--detach', '--wait-timeout', 'abc'], { from: 'user' })
     ).rejects.toThrow(/whole number of seconds/);
     expect(runEcsTaskMock).not.toHaveBeenCalled();
   });

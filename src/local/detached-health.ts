@@ -100,11 +100,82 @@ interface Candidate {
   targetGroup: string;
 }
 
+/** Target group protocols of a Network Load Balancer, whose health check defaults differ. */
+const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP']);
+
+/**
+ * One candidate's health check, with the ELB defaults for what the template
+ * leaves out: an ALB target group (`HTTP` / `HTTPS`) checks its own protocol
+ * on `/` for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP`) checks
+ * `TCP`, and `200-399` when it is set to HTTP(S). `traffic-port` is the
+ * service's `ContainerPort`.
+ */
+function probeFor(
+  resources: Resources,
+  c: Candidate,
+  containers: readonly ResolvedEcsContainer[]
+): { probe: TargetGroupProbe } | { reason: string } {
+  const tg = c.targetGroup;
+  const props = resources[tg]!.Properties ?? {};
+  if (props['HealthCheckEnabled'] === false || props['HealthCheckEnabled'] === 'false') {
+    return { reason: `target group ${tg} has its health check disabled` };
+  }
+  if (props['ProtocolVersion'] === 'GRPC') {
+    return { reason: `target group ${tg} health-checks over gRPC, which cdkd does not probe` };
+  }
+  const tgProtocol = props['Protocol'] ?? 'HTTP';
+  if (typeof tgProtocol !== 'string') {
+    return { reason: `target group ${tg}'s Protocol is not a literal value` };
+  }
+  const nlb = NLB_PROTOCOLS.has(tgProtocol);
+  const protocol = props['HealthCheckProtocol'] ?? (nlb ? 'TCP' : tgProtocol);
+  if (protocol !== 'HTTP' && protocol !== 'HTTPS' && protocol !== 'TCP') {
+    return {
+      reason: `target group ${tg} health-checks over ${typeof protocol === 'string' ? protocol : 'a non-literal protocol'}, which cdkd does not probe`,
+    };
+  }
+  const portValue = props['HealthCheckPort'] ?? 'traffic-port';
+  const containerPort = portValue === 'traffic-port' ? c.containerPort : literalPort(portValue);
+  if (!containerPort)
+    return { reason: `target group ${tg}'s HealthCheckPort is not a literal port` };
+  const pathValue = props['HealthCheckPath'] ?? '/';
+  const matcher =
+    (props['Matcher'] as Record<string, unknown> | undefined)?.['HttpCode'] ??
+    (nlb ? '200-399' : '200');
+  if (typeof pathValue !== 'string' || typeof matcher !== 'string') {
+    return { reason: `target group ${tg}'s HealthCheckPath or Matcher is not a literal value` };
+  }
+  const path = pathValue.startsWith('/') ? pathValue : `/${pathValue}`;
+  // Node refuses a request path with a space or a non-ASCII character.
+  if (!/^[\x21-\x7e]*$/.test(path)) {
+    return { reason: `target group ${tg}'s HealthCheckPath is not a plain URL path` };
+  }
+  const codes = parseHttpCodes(matcher);
+  if (!codes) return { reason: `target group ${tg}'s Matcher ${matcher} is not an HTTP code list` };
+  const container = containers.find((x) => x.name === c.containerName);
+  if (!container || publishedPort(container, containerPort) === undefined) {
+    return {
+      reason: `container ${c.containerName} does not publish port ${containerPort}, which target group ${tg} health-checks`,
+    };
+  }
+  return {
+    probe: {
+      containerName: c.containerName,
+      targetGroup: tg,
+      protocol,
+      containerPort,
+      path,
+      codes,
+      matcher,
+    },
+  };
+}
+
 /**
  * Read the target group health check of the `AWS::ECS::Service` that runs
- * `taskDefinitionLogicalId` in the same template, with the ELB defaults for
- * what the template leaves out. Never guesses silently: several candidates
- * log which one was taken, and no usable one returns the reason.
+ * `taskDefinitionLogicalId` in the same template. Never guesses silently:
+ * when more than one registration could be waited on, or some cannot, a
+ * warning names the one taken; with no usable one, the reason comes back.
  */
 export function targetGroupProbe(
   resources: Resources,
@@ -123,11 +194,12 @@ export function targetGroupProbe(
       const containerName = entry['ContainerName'];
       const containerPort = literalPort(entry['ContainerPort']);
       const targetGroup = refTo(entry['TargetGroupArn']);
-      if (typeof containerName !== 'string' || !containerPort || !targetGroup) {
-        unreadable.push(service);
-        continue;
-      }
-      if (resources[targetGroup]?.Type !== 'AWS::ElasticLoadBalancingV2::TargetGroup') {
+      if (
+        typeof containerName !== 'string' ||
+        !containerPort ||
+        !targetGroup ||
+        resources[targetGroup]?.Type !== 'AWS::ElasticLoadBalancingV2::TargetGroup'
+      ) {
         unreadable.push(service);
         continue;
       }
@@ -137,84 +209,53 @@ export function targetGroupProbe(
   if (!candidates.length) {
     return {
       reason: unreadable.length
-        ? `the load balancer settings of service ${unreadable.join(', ')} are not literal values in this template`
+        ? `the load balancer settings of service ${[...new Set(unreadable)].join(', ')} are not literal values in this template`
         : 'no ECS service in this template registers the task definition with a load balancer target group',
     };
   }
-  const chosen = candidates.find((c) => essential.has(c.containerName)) ?? candidates[0]!;
-  const tgs = [...new Set(candidates.map((c) => c.targetGroup))];
-  if (tgs.length > 1) {
+  // Essential containers first, then template order.
+  const ordered = [
+    ...candidates.filter((c) => essential.has(c.containerName)),
+    ...candidates.filter((c) => !essential.has(c.containerName)),
+  ];
+  const results = ordered.map((c) => ({ c, found: probeFor(resources, c, containers) }));
+  const usable = results.find((r) => 'probe' in r.found);
+  if (!usable) return { reason: (results[0]!.found as { reason: string }).reason };
+  const name = (c: Candidate): string =>
+    `${c.targetGroup} (service ${c.service}, container ${c.containerName} port ${c.containerPort})`;
+  if (results.length > 1 || unreadable.length) {
+    const others = results.filter((r) => r !== usable).map((r) => name(r.c));
     getLogger().warn(
-      safeMsg`Several target groups health-check this task (${tgs.join(', ')}). Waiting on ${chosen.targetGroup} of service ${chosen.service}, container ${chosen.containerName}.`
+      safeMsg`Several load balancer registrations could health-check this task. Waiting on target group ${name(usable.c)}; not on ${[...others, ...[...new Set(unreadable)].map((s) => `service ${s} (settings not literal)`)].join(', ')}.`
     );
   }
-  const props = resources[chosen.targetGroup]!.Properties ?? {};
-  if (props['HealthCheckEnabled'] === false || props['HealthCheckEnabled'] === 'false') {
-    return { reason: `target group ${chosen.targetGroup} has its health check disabled` };
-  }
-  const protocolValue = props['HealthCheckProtocol'] ?? props['Protocol'] ?? 'HTTP';
-  if (protocolValue !== 'HTTP' && protocolValue !== 'HTTPS' && protocolValue !== 'TCP') {
-    return {
-      reason: `target group ${chosen.targetGroup} health-checks over ${String(protocolValue)}, which cdkd does not probe`,
-    };
-  }
-  if (props['ProtocolVersion'] === 'GRPC') {
-    return {
-      reason: `target group ${chosen.targetGroup} health-checks over gRPC, which cdkd does not probe`,
-    };
-  }
-  const portValue = props['HealthCheckPort'] ?? 'traffic-port';
-  const containerPort =
-    portValue === 'traffic-port' ? chosen.containerPort : literalPort(portValue);
-  if (!containerPort) {
-    return { reason: `target group ${chosen.targetGroup}'s HealthCheckPort is not a literal port` };
-  }
-  const pathValue = props['HealthCheckPath'] ?? '/';
-  const matcher = (props['Matcher'] as Record<string, unknown> | undefined)?.['HttpCode'] ?? '200';
-  if (typeof pathValue !== 'string' || typeof matcher !== 'string') {
-    return {
-      reason: `target group ${chosen.targetGroup}'s HealthCheckPath or Matcher is not a literal value`,
-    };
-  }
-  const codes = parseHttpCodes(matcher);
-  if (!codes)
-    return {
-      reason: `target group ${chosen.targetGroup}'s Matcher ${matcher} is not an HTTP code list`,
-    };
-  return {
-    probe: {
-      containerName: chosen.containerName,
-      targetGroup: chosen.targetGroup,
-      protocol: protocolValue,
-      containerPort,
-      path: pathValue.startsWith('/') ? pathValue : `/${pathValue}`,
-      codes,
-      matcher,
-    },
-  };
+  return usable.found as { probe: TargetGroupProbe };
 }
 
-/** Decide what the wait watches: a container `HealthCheck` wins. */
+/**
+ * Decide what the wait watches: a container `HealthCheck` wins. The target
+ * group is probed from this machine, so a remote Docker engine
+ * (`DOCKER_HOST` over TCP or SSH) has nothing it can wait on that way.
+ */
 export function planHealthWait(task: ResolvedEcsTask): HealthPlan {
   const checked = task.containers.filter((c) => c.essential && c.healthCheck).map((c) => c.name);
   if (checked.length) return { kind: 'container', containers: checked };
   const resources = (task.stack.template?.Resources ?? {}) as Resources;
   const found = targetGroupProbe(resources, task.taskDefinitionLogicalId, task.containers);
-  if ('probe' in found) {
-    const { probe } = found;
-    const target = task.containers.find((c) => c.name === probe.containerName);
-    if (target && publishedPort(target, probe.containerPort) !== undefined) {
-      return { kind: 'target-group', probe };
-    }
+  if ('reason' in found) {
     return {
       kind: 'none',
-      reason: `no essential container defines a HealthCheck, and container ${probe.containerName} does not publish port ${probe.containerPort}, which target group ${probe.targetGroup} health-checks`,
+      reason: `no essential container defines a HealthCheck, and ${found.reason}`,
     };
   }
-  return {
-    kind: 'none',
-    reason: `no essential container defines a HealthCheck, and ${found.reason}`,
-  };
+  const dockerHost = process.env['DOCKER_HOST'] ?? '';
+  if (/^(tcp|ssh|https?):\/\//i.test(dockerHost)) {
+    return {
+      kind: 'none',
+      reason: `no essential container defines a HealthCheck, and target group ${found.probe.targetGroup} cannot be probed on a remote Docker engine (DOCKER_HOST)`,
+    };
+  }
+  return { kind: 'target-group', probe: found.probe };
 }
 
 /** The host address a container port published on `--container-host` answers at. */
@@ -235,8 +276,16 @@ export function publishedPort(
   return pm ? (pm.hostPort ?? pm.containerPort) : undefined;
 }
 
-/** One probe attempt: the status code, `0` for a TCP connect, undefined on failure. */
-async function probeOnce(
+/**
+ * How long a TCP connection must stay open to count. Docker's port publisher
+ * (docker-proxy, Docker Desktop's forwarder) accepts on the host port and then
+ * closes when nothing listens in the container, so a bare connect proves
+ * nothing.
+ */
+const TCP_HOLD_MS = 300;
+
+/** One probe attempt: the status code, `0` for a TCP connection, undefined on failure. */
+export async function probeOnce(
   protocol: TargetGroupProbe['protocol'],
   host: string,
   port: number,
@@ -246,32 +295,59 @@ async function probeOnce(
   return new Promise((resolve) => {
     if (protocol === 'TCP') {
       const socket = connect({ host, port, timeout: timeoutMs });
+      let timer: NodeJS.Timeout | undefined;
       const done = (ok: boolean): void => {
+        if (timer) clearTimeout(timer);
         socket.destroy();
         resolve(ok ? 0 : undefined);
       };
-      socket.once('connect', () => done(true));
+      socket.once('connect', () => {
+        timer = setTimeout(() => done(true), Math.min(TCP_HOLD_MS, timeoutMs));
+      });
+      socket.once('end', () => done(false));
+      socket.once('close', () => done(false));
       socket.once('error', () => done(false));
       socket.once('timeout', () => done(false));
       return;
     }
     const request = protocol === 'HTTPS' ? httpsRequest : httpRequest;
-    // A target group health check does not verify the target's certificate.
-    const req = request(
-      { host, port, path, method: 'GET', timeout: timeoutMs, rejectUnauthorized: false },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      }
-    );
-    req.once('timeout', () => req.destroy());
-    req.once('error', () => resolve(undefined));
-    req.end();
+    try {
+      // A target group health check does not verify the target's certificate.
+      const req = request(
+        { host, port, path, method: 'GET', timeout: timeoutMs, rejectUnauthorized: false },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        }
+      );
+      req.once('timeout', () => req.destroy());
+      req.once('error', () => resolve(undefined));
+      req.end();
+    } catch {
+      resolve(undefined);
+    }
   });
 }
 
 function bracketHost(host: string): string {
   return host.includes(':') ? `[${host}]` : host;
+}
+
+/** The host port Docker assigned to a container port published as host port 0. */
+async function assignedPort(
+  containerId: string,
+  containerPort: number,
+  timeoutMs: number
+): Promise<number | undefined> {
+  const args = ['port', containerId, `${containerPort}/tcp`];
+  try {
+    const { stdout } = await execFileAsync(getDockerCmd(), args, { timeout: timeoutMs });
+    const m = /:(\d+)\s*$/m.exec(stdout.split('\n')[0] ?? '');
+    return m ? Number(m[1]) : undefined;
+  } catch (err) {
+    getLogger().debug(safeMsg`docker port failed: ${describeDockerFailure(err, args)}`);
+    return undefined;
+  }
 }
 
 export interface WaitOptions {
@@ -281,11 +357,16 @@ export interface WaitOptions {
   intervalMs?: number;
 }
 
+/** Cap on one docker call or probe, so the wait ends near its deadline. */
+const STEP_MS = 5000;
+
 /**
- * Wait for the plan: every container `HealthCheck` reports `healthy`, or the
- * target group probe answers a matching code. Fails at once when a watched
- * container reports `unhealthy` or any essential container exits; at the
- * deadline, names what was still not healthy.
+ * Wait for the plan: every watched container `HealthCheck` reports `healthy`
+ * in the same poll, or the target group probe answers a matching code, while
+ * every essential container's state was read and is running. Fails at once
+ * when a watched container reports `unhealthy` or an essential container
+ * exits; at the deadline, names what was still not healthy. Every docker call
+ * and probe is bounded by the time left.
  */
 export async function waitForTaskHealth(
   task: ResolvedEcsTask,
@@ -296,9 +377,11 @@ export async function waitForTaskHealth(
   const logger = getLogger();
   const interval = opts.intervalMs ?? 1000;
   const deadline = Date.now() + opts.timeoutMs;
+  const left = (cap: number): number => Math.max(1, Math.min(cap, deadline - Date.now()));
   const idOf = new Map(started.map((c) => [c.name, c.id]));
   const essentials = task.containers.filter((c) => c.essential && idOf.has(c.name));
   const source = plan.kind === 'container' ? 'container-health-check' : 'target-group';
+  const watched = plan.kind === 'container' ? plan.containers : [plan.probe.containerName];
   let url: string | undefined;
   let port: number | undefined;
   const host = probeHost(opts.containerHost);
@@ -311,71 +394,64 @@ export async function waitForTaskHealth(
         safeMsg`Cannot wait on target group ${probe.targetGroup}: container ${probe.containerName} does not publish port ${probe.containerPort}.`
       );
     }
-    url =
-      probe.protocol === 'TCP'
-        ? `tcp://${bracketHost(host)}:${port}`
-        : `${probe.protocol.toLowerCase()}://${bracketHost(host)}:${port}${probe.path}`;
     logger.info(
-      safeMsg`Waiting for ${url} to answer ${probe.protocol === 'TCP' ? 'a connection' : probe.matcher} (target group ${probe.targetGroup}).`
+      safeMsg`Waiting for target group ${probe.targetGroup}'s health check: ${probe.protocol === 'TCP' ? 'a TCP connection' : `${probe.protocol} ${probe.path} answering ${probe.matcher}`} on container ${probe.containerName} port ${probe.containerPort}.`
     );
   } else {
     logger.info(safeMsg`Waiting for container(s) ${plan.containers.join(', ')} to report healthy.`);
   }
-  const pending = new Set(plan.kind === 'container' ? plan.containers : [plan.probe.containerName]);
+  let lastBad = watched[0]!;
   for (;;) {
     const states = new Map<string, ContainerState>();
     for (const c of essentials) {
       try {
-        states.set(c.name, await readContainerState(idOf.get(c.name)!));
+        states.set(c.name, await readContainerState(idOf.get(c.name)!, left(STEP_MS)));
       } catch (err) {
         // Transient right after start, as for a `HEALTHY` dependency.
-        logger.debug(`docker inspect on '${c.name}' failed: ${(err as Error).message}`);
+        logger.debug(safeMsg`docker inspect on ${c.name} failed: ${(err as Error).message}`);
       }
     }
-    for (const [name, s] of states) {
-      if (s.status === 'exited' || s.status === 'dead') {
+    for (const [name, st] of states) {
+      if (st.status === 'exited' || st.status === 'dead') {
         return {
           status: 'exited',
           source,
           container: name,
-          exitCode: s.exitCode,
+          exitCode: st.exitCode,
           ...(url && { url }),
         };
       }
     }
+    // Healthy only on a poll that read every essential container.
+    const allRead = states.size === essentials.length;
+    let healthy = false;
     if (plan.kind === 'container') {
-      for (const name of [...pending]) {
-        const health = states.get(name)?.health;
-        if (health === 'healthy') pending.delete(name);
-        if (health === 'unhealthy') return { status: 'unhealthy', source, container: name };
-      }
+      const bad = plan.containers.filter((name) => states.get(name)?.health !== 'healthy');
+      const unhealthy = plan.containers.find((name) => states.get(name)?.health === 'unhealthy');
+      if (unhealthy) return { status: 'unhealthy', source, container: unhealthy };
+      healthy = allRead && !bad.length;
+      if (bad.length) lastBad = bad[0]!;
     } else {
-      const code = await probeOnce(
-        plan.probe.protocol,
-        host,
-        port!,
-        plan.probe.path,
-        Math.max(1, Math.min(2000, deadline - Date.now()))
-      );
-      if (
-        code !== undefined &&
-        (plan.probe.protocol === 'TCP' ||
-          plan.probe.codes.some(([lo, hi]) => code >= lo && code <= hi))
-      ) {
-        pending.clear();
+      if (port === 0) {
+        const id = idOf.get(plan.probe.containerName);
+        port = (id && (await assignedPort(id, plan.probe.containerPort, left(STEP_MS)))) || 0;
+      }
+      if (port) {
+        url ??=
+          plan.probe.protocol === 'TCP'
+            ? `tcp://${bracketHost(host)}:${port}`
+            : `${plan.probe.protocol.toLowerCase()}://${bracketHost(host)}:${port}${plan.probe.path}`;
+        const code = await probeOnce(plan.probe.protocol, host, port, plan.probe.path, left(2000));
+        healthy =
+          allRead &&
+          code !== undefined &&
+          (plan.probe.protocol === 'TCP' ||
+            plan.probe.codes.some(([lo, hi]) => code >= lo && code <= hi));
       }
     }
-    if (!pending.size) {
-      return {
-        status: 'healthy',
-        source,
-        containers: plan.kind === 'container' ? plan.containers : [plan.probe.containerName],
-        ...(url && { url }),
-      };
-    }
+    if (healthy) return { status: 'healthy', source, containers: watched, ...(url && { url }) };
     if (Date.now() >= deadline) {
-      const name = [...pending][0]!;
-      return { status: 'timeout', source, container: name, ...(url && { url }) };
+      return { status: 'timeout', source, container: lastBad, ...(url && { url }) };
     }
     await new Promise((r) => setTimeout(r, Math.min(interval, Math.max(0, deadline - Date.now()))));
   }
@@ -387,6 +463,7 @@ export async function lastLogLines(containerId: string, lines = 20): Promise<str
   try {
     const { stdout, stderr } = await execFileAsync(getDockerCmd(), args, {
       maxBuffer: 1024 * 1024,
+      timeout: 10_000,
     });
     return `${stdout}${stderr}`.trimEnd();
   } catch (err) {
@@ -462,7 +539,7 @@ export async function waitForDetachedTask(
   }
   logger.error(
     opts.stopCommand
-      ? `The task is kept for inspection. To clean up, run: ${opts.stopCommand}`
+      ? safeMsg`The task is kept for inspection. To clean up, run: ${opts.stopCommand}`
       : 'The task is kept for inspection. Remove its containers, network and volumes manually.'
   );
   process.exitCode = 1;

@@ -1,15 +1,17 @@
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResolvedEcsContainer, ResolvedEcsTask } from '../../../src/local/ecs-task-resolver.js';
 import {
   parseHttpCodes,
   planHealthWait,
+  probeOnce,
   probeHost,
   targetGroupProbe,
   waitForDetachedTask,
   waitForTaskHealth,
 } from '../../../src/local/detached-health.js';
+import { stringifyJsonLine } from '../../../src/utils/display-safe.js';
 import { getLogger } from '../../../src/utils/logger.js';
 
 // go-to-k/cdkd#8403: `run-task --detach` waits until the task is healthy.
@@ -132,6 +134,12 @@ describe('target group lookup', () => {
     });
   });
   it('reads HealthCheckPath / Port / Protocol / Matcher', () => {
+    const app = container({
+      portMappings: [
+        { containerPort: 8080, protocol: 'tcp' },
+        { containerPort: 9090, protocol: 'tcp' },
+      ],
+    });
     const found = targetGroupProbe(
       albResources({
         HealthCheckPath: '/health',
@@ -175,7 +183,9 @@ describe('target group lookup', () => {
     };
     const found = targetGroupProbe(resources, 'TD', [app, container({ name: 'side', essential: false })]);
     expect(found).toMatchObject({ probe: { targetGroup: 'TG', containerName: 'app' } });
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Several target groups .*Waiting on TG/));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/Several load balancer registrations .*Waiting on target group TG \(service Svc, container app port 8080\); not on TG2/)
+    );
     warn.mockRestore();
   });
   it('a container HealthCheck wins over the target group', () => {
@@ -373,5 +383,212 @@ describe('waitForDetachedTask', () => {
     expect(printed).not.toContain('\u001b[2J');
     error.mockRestore();
     stderr.mockRestore();
+  });
+});
+
+describe('review round 1 (go-to-k/cdkd#8403)', () => {
+  const app = container({ portMappings: [{ containerPort: 8080, protocol: 'tcp' }] });
+  it.each([
+    ['an NLB TCP target group checks TCP', { Protocol: 'TCP' }, { protocol: 'TCP' }],
+    ['an NLB TLS target group checks TCP', { Protocol: 'TLS' }, { protocol: 'TCP' }],
+    [
+      'an NLB with an HTTP check defaults to 200-399',
+      { Protocol: 'TCP', HealthCheckProtocol: 'HTTP' },
+      { protocol: 'HTTP', matcher: '200-399', codes: [[200, 399]] },
+    ],
+    ['an HTTPS ALB target group checks HTTPS', { Protocol: 'HTTPS' }, { protocol: 'HTTPS', matcher: '200' }],
+    ['a path without its slash', { HealthCheckPath: 'health' }, { path: '/health' }],
+  ])('%s', (_label, tg, expected) => {
+    expect(targetGroupProbe(albResources(tg), 'TD', [app])).toMatchObject({ probe: expected });
+  });
+  it.each([
+    ['the check is disabled as a string', { HealthCheckEnabled: 'false' }, /disabled/],
+    ['the check protocol is not probed', { HealthCheckProtocol: 'GENEVE' }, /over GENEVE/],
+    ['the matcher is not a code list', { Matcher: { HttpCode: 'ok' } }, /Matcher ok is not an HTTP code list/],
+    ['the path has a space', { HealthCheckPath: '/a b' }, /not a plain URL path/],
+    ['the check port is an intrinsic', { HealthCheckPort: { Ref: 'P' } }, /HealthCheckPort is not a literal/],
+  ])('gives the reason when %s', (_label, tg, reason) => {
+    const found = targetGroupProbe(albResources(tg), 'TD', [app]);
+    expect('reason' in found && found.reason).toMatch(reason);
+  });
+  it('refuses a target group that is not a target group resource', () => {
+    const resources = { ...albResources(), TG: { Type: 'AWS::S3::Bucket' } };
+    expect(targetGroupProbe(resources, 'TD', [app])).toMatchObject({ reason: expect.stringMatching(/not literal/) });
+  });
+  it('a udp-only port mapping is not a published TCP port', () => {
+    const udp = container({ portMappings: [{ containerPort: 8080, protocol: 'udp' }] });
+    expect(targetGroupProbe(albResources(), 'TD', [udp])).toMatchObject({
+      reason: expect.stringMatching(/does not publish port 8080/),
+    });
+  });
+  it('takes the next usable registration and warns, when the first cannot be waited on', () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => {});
+    const resources = {
+      ...albResources({ HealthCheckEnabled: false }),
+      Svc2: {
+        Type: 'AWS::ECS::Service',
+        Properties: {
+          TaskDefinition: { Ref: 'TD' },
+          LoadBalancers: [{ ContainerName: 'app', ContainerPort: 8080, TargetGroupArn: { Ref: 'TG2' } }],
+        },
+      },
+      TG2: { Type: 'AWS::ElasticLoadBalancingV2::TargetGroup', Properties: { HealthCheckPath: '/ok' } },
+    };
+    expect(targetGroupProbe(resources, 'TD', [app])).toMatchObject({ probe: { targetGroup: 'TG2', path: '/ok' } });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Waiting on target group TG2 .*not on TG \(service Svc/));
+    warn.mockRestore();
+  });
+  it('warns when two services share one target group', () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => {});
+    const resources = {
+      ...albResources(),
+      Svc2: {
+        Type: 'AWS::ECS::Service',
+        Properties: {
+          TaskDefinition: { Ref: 'TD' },
+          LoadBalancers: [{ ContainerName: 'app', ContainerPort: 8080, TargetGroupArn: { Ref: 'TG' } }],
+        },
+      },
+    };
+    expect(targetGroupProbe(resources, 'TD', [app])).toMatchObject({ probe: { targetGroup: 'TG' } });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/not on TG \(service Svc2/));
+    warn.mockRestore();
+  });
+  it('has nothing to wait on for a target group behind a remote Docker engine', () => {
+    vi.stubEnv('DOCKER_HOST', 'tcp://10.0.0.5:2376');
+    expect(planHealthWait(task([app], albResources()))).toMatchObject({
+      kind: 'none',
+      reason: expect.stringMatching(/remote Docker engine/),
+    });
+    vi.stubEnv('DOCKER_HOST', 'unix:///var/run/docker.sock');
+    expect(planHealthWait(task([app], albResources())).kind).toBe('target-group');
+    vi.unstubAllEnvs();
+  });
+
+  const opts = { timeoutMs: 80, containerHost: '127.0.0.1', intervalMs: 5 };
+  it('reads state with the status, exit code and optional health in one inspect', async () => {
+    states['c-app'] = ['running 0 healthy'];
+    const t = task([container({ healthCheck })]);
+    await waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], { kind: 'container', containers: ['app'] }, opts);
+    expect(run).toHaveBeenCalledWith([
+      'inspect',
+      '--format',
+      '{{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}',
+      'c-app',
+    ]);
+  });
+  it('needs every watched container healthy in the same poll', async () => {
+    states['c-a'] = ['running 0 healthy', 'running 0 starting'];
+    states['c-b'] = ['running 0 starting', 'running 0 healthy'];
+    const t = task([container({ name: 'a', healthCheck }), container({ name: 'b', healthCheck })]);
+    const started = [
+      { name: 'a', id: 'c-a' },
+      { name: 'b', id: 'c-b' },
+    ];
+    await expect(
+      waitForTaskHealth(t, started, { kind: 'container', containers: ['a', 'b'] }, opts)
+    ).resolves.toMatchObject({ status: 'timeout', container: 'a' });
+  });
+  it.each([
+    ['dead', 'dead 137', 137],
+    ['an unreadable exit code', 'exited x', 1],
+  ])('treats %s as an essential exit', async (_label, answer, code) => {
+    states['c-app'] = [answer];
+    const t = task([container({ healthCheck })]);
+    await expect(
+      waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], { kind: 'container', containers: ['app'] }, opts)
+    ).resolves.toMatchObject({ status: 'exited', exitCode: code });
+  });
+
+  describe('probes', () => {
+    let server: Server | undefined;
+    let tcp: TcpServer | undefined;
+    afterEach(async () => {
+      if (server) await new Promise((r) => server!.close(r));
+      if (tcp) await new Promise((r) => tcp!.close(r));
+      server = tcp = undefined;
+    });
+    const listen = async (s: Server | TcpServer): Promise<number> => {
+      await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+      return (s.address() as AddressInfo).port;
+    };
+    it('counts a TCP connection only when it stays open', async () => {
+      const sockets: Socket[] = [];
+      tcp = createTcpServer((sock) => sockets.push(sock));
+      const port = await listen(tcp);
+      await expect(probeOnce('TCP', '127.0.0.1', port, '/', 2000)).resolves.toBe(0);
+      sockets.forEach((x) => x.destroy());
+    });
+    it('does not count a connection the publisher accepts and closes', async () => {
+      tcp = createTcpServer((sock) => sock.destroy());
+      const port = await listen(tcp);
+      await expect(probeOnce('TCP', '127.0.0.1', port, '/', 2000)).resolves.toBeUndefined();
+    });
+    it('answers undefined instead of throwing on a path Node refuses', async () => {
+      server = createServer((_req, res) => res.end());
+      const port = await listen(server);
+      await expect(probeOnce('HTTP', '127.0.0.1', port, '/a b', 2000)).resolves.toBeUndefined();
+    });
+    it('waits for the TCP target group over the published port', async () => {
+      const sockets: Socket[] = [];
+      tcp = createTcpServer((sock) => sockets.push(sock));
+      const port = await listen(tcp);
+      const t = task([container({ portMappings: [{ containerPort: 8080, hostPort: port, protocol: 'tcp' }] })]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: { containerName: 'app', targetGroup: 'TG', protocol: 'TCP' as const, containerPort: 8080, path: '/', codes: [[200, 200]] as [number, number][], matcher: '200' },
+      };
+      await expect(
+        waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, { ...opts, timeoutMs: 3000 })
+      ).resolves.toMatchObject({ status: 'healthy', url: `tcp://127.0.0.1:${port}` });
+      sockets.forEach((x) => x.destroy());
+    });
+    it('asks Docker for the port it assigned to host port 0', async () => {
+      server = createServer((_req, res) => res.end());
+      const port = await listen(server);
+      const original = run.getMockImplementation()!;
+      run.mockImplementation((args) => (args[0] === 'port' ? `0.0.0.0:${port}\n[::]:${port}\n` : original(args)));
+      const t = task([container({ portMappings: [{ containerPort: 8080, hostPort: 0, protocol: 'tcp' }] })]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: { containerName: 'app', targetGroup: 'TG', protocol: 'HTTP' as const, containerPort: 8080, path: '/', codes: [[200, 200]] as [number, number][], matcher: '200' },
+      };
+      await expect(
+        waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, { ...opts, timeoutMs: 3000 })
+      ).resolves.toMatchObject({ status: 'healthy', url: `http://127.0.0.1:${port}/` });
+      expect(run).toHaveBeenCalledWith(['port', 'c-app', '8080/tcp']);
+    });
+    it('is not healthy while an essential container cannot be inspected', async () => {
+      server = createServer((_req, res) => res.end());
+      const port = await listen(server);
+      run.mockImplementation(() => {
+        throw new Error('daemon busy');
+      });
+      const t = task([container({ portMappings: [{ containerPort: 8080, hostPort: port, protocol: 'tcp' }] })]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: { containerName: 'app', targetGroup: 'TG', protocol: 'HTTP' as const, containerPort: 8080, path: '/', codes: [[200, 200]] as [number, number][], matcher: '200' },
+      };
+      await expect(
+        waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, opts)
+      ).resolves.toMatchObject({ status: 'timeout' });
+    });
+  });
+
+  it('a healthy wait leaves the exit code alone and reports no error', async () => {
+    const exit = process.exitCode;
+    states['c-app'] = ['running 0 healthy'];
+    const error = vi.spyOn(getLogger(), 'error').mockImplementation(() => {});
+    const result = await waitForDetachedTask(task([container({ healthCheck })]), [{ name: 'app', id: 'c-app' }], {
+      timeoutSeconds: 1,
+      containerHost: '127.0.0.1',
+    });
+    expect(result).toMatchObject({ status: 'healthy' });
+    expect(process.exitCode).toBe(exit);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+  it('the JSON line escapes what a terminal would act on', () => {
+    expect(stringifyJsonLine({ reason: 'a\u001b[2Jb\u009bc' })).toBe('{"reason":"a\\u001b[2Jb\\u009bc"}');
   });
 });

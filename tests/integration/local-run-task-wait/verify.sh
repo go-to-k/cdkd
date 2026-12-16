@@ -7,9 +7,11 @@
 #      ApplicationLoadBalancedFargateService: the target group's health check
 #      path answers 200 only after a delay, and run-task returns after that;
 #   2. the same shape checked on a path that never answers 200: run-task exits
-#      non-zero, names the container and keeps the task;
-#   3. a container HealthCheck that passes after a delay;
-#   4. --no-wait returns before the server is up.
+#      1, names the container, prints its log lines and keeps the task;
+#   3. the same shape whose essential container exits 3 before serving;
+#   4. a container HealthCheck (CMD-SHELL, go-to-k/cdkd#8419) that passes after
+#      a delay;
+#   5. --no-wait returns before the server is up.
 #
 # Run via `/run-integ local-run-task-wait` or directly:
 #
@@ -39,7 +41,7 @@ CDKD=cdkd
 
 cleanup() {
   echo "==> Cleanup: stopping any leftover task"
-  for target in AlbReadyTask AlbNeverTask HealthCheckTask; do
+  for target in AlbReadyTask AlbNeverTask AlbCrashTask HealthCheckTask; do
     ${CDKD} local stop-task "${STACK}/${target}" >/dev/null 2>&1 || true
   done
   cleanup_fixture_task
@@ -94,7 +96,7 @@ fail() {
   exit 1
 }
 
-echo "==> [1/4] target group fallback: returns only after the health check path answers 200"
+echo "==> [1/5] target group fallback: returns only after the health check path answers 200"
 run_detached "${LOG_DIR}/ready.log" AlbReadyTask --wait-timeout 90
 [[ "${RC}" == 0 ]] || fail "run-task --detach exited ${RC}" "${LOG_DIR}/ready.log"
 [[ "$(json_field "${LOG_DIR}/ready.log.json" 'o.health.status + " " + o.health.source')" == "healthy target-group" ]] ||
@@ -108,10 +110,11 @@ HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18481/health
 ${CDKD} local stop-task "${STACK}/AlbReadyTask"
 echo "    OK (returned after ${WAITED}s, healthy)"
 
-echo "==> [2/4] a target group check that never passes exits non-zero and keeps the task"
+echo "==> [2/5] a target group check that never passes exits non-zero and keeps the task"
 run_detached "${LOG_DIR}/never.log" AlbNeverTask --wait-timeout 20
-[[ "${RC}" != 0 ]] || fail "run-task exited 0 although /missing never answers 200" "${LOG_DIR}/never.log"
+[[ "${RC}" == 1 ]] || fail "run-task exited ${RC}, expected 1, although /missing never answers 200" "${LOG_DIR}/never.log"
 for needle in "Container web was not healthy within 20 seconds (http://127.0.0.1:18482/missing)" \
+  "[web] cdkd-fixture-server-starting" \
   "The task is kept for inspection. To clean up, run: cdkd local stop-task"; do
   grep -qF "${needle}" "${LOG_DIR}/never.log" || fail "the failure does not say '${needle}'" "${LOG_DIR}/never.log"
 done
@@ -125,7 +128,19 @@ ${CDKD} local list-tasks --json | node -e '
 ${CDKD} local stop-task "${STACK}/AlbNeverTask"
 echo "    OK (exit ${RC}, task kept until stop-task)"
 
-echo "==> [3/4] a container HealthCheck that passes after a delay"
+echo "==> [3/5] an essential container that exits before it is healthy fails the wait at once"
+run_detached "${LOG_DIR}/crash.log" AlbCrashTask --wait-timeout 90
+[[ "${RC}" == 1 ]] || fail "run-task exited ${RC}, expected 1, after the container exited 3" "${LOG_DIR}/crash.log"
+grep -qF "Essential container web exited with code 3 before the task was healthy." "${LOG_DIR}/crash.log" ||
+  fail "the failure does not name the exit" "${LOG_DIR}/crash.log"
+[[ "$(json_field "${LOG_DIR}/crash.log.json" 'o.health.status + " " + o.health.exitCode')" == "exited 3" ]] ||
+  fail "expected an exited result with code 3" "${LOG_DIR}/crash.log"
+# Failed at the exit, not at the 90 s timeout.
+[[ "${WAITED}" -lt 60 ]] || fail "the wait took ${WAITED}s after the container exited" "${LOG_DIR}/crash.log"
+${CDKD} local stop-task "${STACK}/AlbCrashTask"
+echo "    OK (exit 1 after ${WAITED}s, exit code 3 named)"
+
+echo "==> [4/5] a container HealthCheck that passes after a delay"
 run_detached "${LOG_DIR}/hc.log" HealthCheckTask --wait-timeout 90
 [[ "${RC}" == 0 ]] || fail "run-task --detach exited ${RC}" "${LOG_DIR}/hc.log"
 [[ "$(json_field "${LOG_DIR}/hc.log.json" 'o.health.status + " " + o.health.source')" == "healthy container-health-check" ]] ||
@@ -136,13 +151,15 @@ run_detached "${LOG_DIR}/hc.log" HealthCheckTask --wait-timeout 90
 ${CDKD} local stop-task "${STACK}/HealthCheckTask"
 echo "    OK (returned after ${WAITED}s, healthy)"
 
-echo "==> [4/4] --no-wait returns at start, with no health result"
+echo "==> [5/5] --no-wait returns at start, with no health result"
 run_detached "${LOG_DIR}/nowait.log" HealthCheckTask --no-wait
 [[ "${RC}" == 0 ]] || fail "run-task --detach --no-wait exited ${RC}" "${LOG_DIR}/nowait.log"
 [[ "$(json_field "${LOG_DIR}/nowait.log.json" 'Object.keys(o).join(",")')" == taskId ]] ||
   fail "expected only taskId with --no-wait" "${LOG_DIR}/nowait.log"
-[[ "${WAITED}" -lt 8 ]] || fail "--no-wait took ${WAITED}s, as long as the server's delay" "${LOG_DIR}/nowait.log"
+# The server answers 8 s after the container starts: --no-wait returned first.
+HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18483/health || true)
+[[ "${HTTP_CODE}" != 200 ]] || fail "the server already answered when --no-wait returned" "${LOG_DIR}/nowait.log"
 ${CDKD} local stop-task "${STACK}/HealthCheckTask"
-echo "    OK (returned after ${WAITED}s)"
+echo "    OK (returned after ${WAITED}s, before the server answered)"
 
 echo "==> All local-run-task-wait tests passed"
