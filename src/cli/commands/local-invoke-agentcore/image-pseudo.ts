@@ -15,7 +15,7 @@ import {
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
 import { getEmbedConfig } from 'cdk-local';
-import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
   AGENTCORE_RUNTIME_TYPE,
   AgentCoreResolutionError,
@@ -287,8 +287,8 @@ export function resolveAgentCoreTargetWithImageContext(
         ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
         : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
     throw new AgentCoreResolutionError(
-      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${original.stackName} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via Fn::Join. ` +
-        `${cause}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
+      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via Fn::Join. ` +
+        `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
     );
   }
   // The image alone: the authorizer is not read under the image's context.
