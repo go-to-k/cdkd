@@ -61,6 +61,8 @@ CI_CONFIGS="$CI_CONFIGS table-tags/T"
 BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8310-prefix:SafeCleanup"
 BUG_CONFIGS="$BUG_CONFIGS remnant-settle/R-8375-prefix:NoBlindRetry"
+CI_CONFIGS="$CI_CONFIGS nat-clear/N"
+BUG_CONFIGS="$BUG_CONFIGS nat-clear/N-prefix:ConfirmVisible"
 CI_CONFIGS="$CI_CONFIGS cc-delete-settle/D"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
@@ -112,6 +114,7 @@ module_for() {
     global-table-capacity) echo CdkdGlobalTableCapacity.tla ;;
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
+    nat-clear) echo CdkdNatClear.tla ;;
     cc-delete-settle) echo CdkdCcDeleteSettle.tla ;;
     parent-slot) echo CdkdParentSlot.tla ;;
     sibling-recapture) echo CdkdSiblingRecapture.tla ;;

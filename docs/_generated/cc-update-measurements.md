@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **341**
+- Types: **342**
 - clean: **260**
-- refuses: **30**
+- refuses: **31**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **8**
@@ -24,11 +24,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1860**
-- Measured: **333**
+- Measured: **334**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1178**
+- Not yet measured (baseline): **1177**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -526,6 +526,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::EC2::Instance | clean | SourceDestCheck (ModifyInstanceAttribute) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::KeyPair | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::LaunchTemplate | clean | LaunchTemplateData.InstanceType (CreateLaunchTemplateVersion) |  | #6676 | 2026-11-20 | update only: LaunchTemplateData is write-only, so drift cannot see it |
+| AWS::EC2::NatGateway | refuses | SecondaryPrivateIpAddressCount (AssignPrivateNatGatewayAddress) | Cloud Control accepted the request but the revert failed verification. The drift planner now sends the declared count without the addresses AWS allocated for it. | #8336 | 2026-12-16 | A private gateway updated from one to two secondary addresses. After one was released, sending both the count and the list produced three. Reverting just the count restored two on the same gateway with the same primary address. |
 | AWS::EC2::PlacementGroup | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::PrefixList | clean | Entries[0].Description (ModifyManagedPrefixList) |  | #6676 | 2026-11-20 |  |
 | AWS::EC2::Route | clean | NetworkInterfaceId (ReplaceRoute) |  | #8310 | 2026-12-15 |  |

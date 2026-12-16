@@ -1130,6 +1130,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'update only: LaunchTemplateData is write-only, so drift cannot see it',
   },
   {
+    type: 'AWS::EC2::NatGateway',
+    probe: 'SecondaryPrivateIpAddressCount (AssignPrivateNatGatewayAddress)',
+    result: 'refuses',
+    exemption: 'Cloud Control accepted the request but the revert failed verification. The drift planner now sends the declared count without the addresses AWS allocated for it.',
+    issue: 8336,
+    measured: '2026-12-16',
+    note: 'A private gateway updated from one to two secondary addresses. After one was released, sending both the count and the list produced three. Reverting just the count restored two on the same gateway with the same primary address.',
+  },
+  {
     type: 'AWS::EC2::PlacementGroup',
     probe: 'none: every property is createOnly',
     result: 'no-mutable-property',

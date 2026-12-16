@@ -724,6 +724,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-nat-secondary-count",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nested-create-only-update",
       "annotated": false,
       "scenarios": []
@@ -4907,6 +4912,7 @@
     "cc-kept-removal-omission",
     "cc-late-apply-rollback",
     "cc-model-dependent-deletes",
+    "cc-nat-secondary-count",
     "cc-nested-create-only-update",
     "cc-notification-rule-removals",
     "cc-patch-absent-key",

@@ -2,6 +2,7 @@
  * `cdkd drift`: per-type uncompared keys and the declared-property helpers.
  * Split out of `../drift.ts`, which re-exports the public names.
  */
+import { natSecondaryReadback } from './nat-secondary-readback.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -824,7 +825,9 @@ export function stripDerivedEchoMembers(
   options?: { undeclaredOnlyRules?: boolean }
 ): Record<string, unknown> {
   const rules = DERIVED_ECHO_MEMBERS[resourceType];
-  if (!rules) return bag;
+  // A NAT gateway has two interchangeable inputs. Its echo can be the only
+  // field AWS returns and is also omitted on the previous side of the patch.
+  if (!rules) return natSecondaryReadback(resourceType, bag, declared);
   let out = bag;
   for (const { parent, source, echo, undeclaredOnly } of rules) {
     if (options?.undeclaredOnlyRules && !undeclaredOnly) continue;

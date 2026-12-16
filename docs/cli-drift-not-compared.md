@@ -236,6 +236,8 @@ of the report.
 | --- | --- |
 | A key your template did not declare, recorded empty | AWS or another resource fills it in later. |
 | A key a read left out because it was unset, now empty, at the schema default, or written by another resource | It is still unset, or another resource owns it. |
+| A NAT gateway's secondary private IP addresses when you specify only `SecondaryPrivateIpAddressCount` | AWS chooses the addresses. Drift compares the count and Cloud Control restores it on `--revert`. |
+| A NAT gateway's secondary address count when you specify only `SecondaryPrivateIpAddresses` | Drift compares the addresses you specified and Cloud Control restores them on `--revert`. |
 | A tag whose key starts with `aws:` | CDK and AWS add these. |
 | An ELBv2 attribute AWS stopped returning | AWS changes that set on its own. |
 | A name with the stack-name prefix | It is the same name. |
