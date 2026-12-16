@@ -206,10 +206,12 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     expect(result.withheld?.[0]?.reason).toContain('cdkd holds no record');
   });
 
-  it('leaves an unchanged list alone, with no EC2 call', async () => {
+  it('leaves an unchanged list alone, with no EC2 call (the handler writes no flag)', async () => {
     const read = model({ sdb: true, xvda: true });
-    await revert({ ...read, Tags: [{ Key: 'k', Value: 'v' }] }, read);
+    await driftRead(read);
+    const result = await revert({ ...read, Tags: [{ Key: 'k', Value: 'v' }] }, read);
     expect(handedBdm()).toEqual(read['BlockDeviceMappings']);
+    expect(result.withheld).toBeUndefined();
     expect(describeCalls()).toBe(0);
   });
 
