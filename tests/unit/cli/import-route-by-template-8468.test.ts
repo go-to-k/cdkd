@@ -273,6 +273,19 @@ describe('an Fn::If on a condition import cannot decide (#8468)', () => {
     expect(row.provisionedBy).toBe('cc-api');
   });
 
+  it.each([
+    [['x'], ['y'], ['x']],
+    [{ A: 1 }, { B: 2 }, { A: 1 }],
+  ])('compares no union of %j and %j against the record %j (#3713 baseline)', (a, b, recorded) => {
+    const decision = importRouteFor(
+      registry,
+      'AWS::SQS::Queue',
+      { Bogus8468: { 'Fn::If': ['IsProd', a, b] } },
+      { previous: { properties: { Bogus8468: recorded }, provisionedBy: 'sdk' }, quiet: true }
+    );
+    expect(decision.provisionedBy).toBe('sdk');
+  });
+
   it('compares neither of two different leaves against the record (#3713 baseline)', () => {
     const decision = importRouteFor(
       registry,

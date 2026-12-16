@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { findUnrecognizedProperties } from '../property-coverage.js';
 import type {
   ProviderRegistry,
   ProviderRoutingDecision,
@@ -50,12 +51,26 @@ export function importRouteFor(
   } = {}
 ): ProviderRoutingDecision {
   const resolved = resolveDecided(properties, options.conditions);
+  const routed = resolved === NO_VALUE ? {} : (resolved as Record<string, unknown>);
+  // An unrecognized key is routed against the record's value (#3713), which a
+  // union of two branches is not: such a key behind an undecided `Fn::If`
+  // keeps its raw value, an unresolved intrinsic the baseline leaves alone.
+  for (const key of findUnrecognizedProperties(resourceType, routed)) {
+    if (Object.hasOwn(properties, key) && holdsUndecidedIf(properties[key], options.conditions)) {
+      Object.defineProperty(routed, key, {
+        value: properties[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
   const quiet = options.quiet === true;
   const previous = options.previous;
   try {
     return registry.getProviderFor({
       resourceType,
-      properties: resolved === NO_VALUE ? {} : (resolved as Record<string, unknown>),
+      properties: routed,
       ...(previous?.properties !== undefined && { previousProperties: previous.properties }),
       ...(previous?.provisionedBy !== undefined && { provisionedBy: previous.provisionedBy }),
       quiet,
@@ -67,6 +82,25 @@ export function importRouteFor(
 }
 
 const NO_VALUE: unique symbol = Symbol('AWS::NoValue');
+
+/** True when `value` holds, at any depth, an `Fn::If` whose condition `conditions` does not decide. */
+function holdsUndecidedIf(
+  value: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some((item) => holdsUndecidedIf(item, conditions));
+  const obj = value as Record<string, unknown>;
+  const args = obj['Fn::If'];
+  if (Object.keys(obj).length === 1 && Array.isArray(args) && typeof args[0] === 'string') {
+    const decided =
+      conditions !== undefined &&
+      typeof conditions[args[0]] === 'boolean' &&
+      Object.hasOwn(conditions, args[0]);
+    if (!decided) return true;
+  }
+  return Object.values(obj).some((inner) => holdsUndecidedIf(inner, conditions));
+}
 
 function isPlainBag(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
