@@ -96,17 +96,25 @@ const FOLDING_TYPES = registry
   .sort();
 
 /** The registered provider, its read answering `live` and nothing in transition. */
-function reading(type: string, live: Bag): ResourceProvider {
+function reading(type: string, live: Bag, verdict = true): ResourceProvider {
   return Object.assign(Object.create(registry.getProvider(type)) as ResourceProvider, {
     readUnsettled: undefined,
     unsettledInTransition: undefined,
     readCurrentState: async () => live,
+    // Withdrawn, the shared sent fold alone decides (S3 lifecycle included).
+    ...(verdict ? {} : { unsettledValueSettled: undefined }),
   });
 }
 
-function proof(type: string, desired: Bag, live: Bag, names: Iterable<string>): Promise<string[]> {
+function proof(
+  type: string,
+  desired: Bag,
+  live: Bag,
+  names: Iterable<string>,
+  verdict = true
+): Promise<string[]> {
   return unsettledAfterUpdate({
-    provider: reading(type, live),
+    provider: reading(type, live, verdict),
     logicalId: 'R',
     physicalId: 'phys-1',
     resourceType: type,
@@ -146,6 +154,7 @@ describe('settle proof over the sent-value fold (go-to-k/cdkd#8445)', () => {
     // A sample that folds nothing proves nothing.
     expect(names.length).toBeGreaterThan(0);
     await expect(proof(type, bag, sent, names)).resolves.toEqual([]);
+    await expect(proof(type, bag, sent, names, false)).resolves.toEqual([]);
   });
 
   const droppingCases = cases.filter(({ type, bag }) => folded(type, bag).dropped.length > 0);

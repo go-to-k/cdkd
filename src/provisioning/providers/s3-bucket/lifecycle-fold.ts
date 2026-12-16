@@ -345,6 +345,8 @@ export function dropEmptyTransitionLists(rule: Record<string, unknown>): Record<
  *
  * @returns `rule` BY IDENTITY when nothing expiration-shaped is declared.
  */
+const EXPIRATION_SPELLINGS = ['ExpirationInDays', 'ExpirationDate', 'Expiration'] as const;
+
 export function foldLifecycleExpiration(rule: Record<string, unknown>): Record<string, unknown> {
   const declaredMarker = rule['ExpiredObjectDeleteMarker'];
   const ruleLevelMarker = coerceCfnBoolean(declaredMarker);
@@ -357,6 +359,13 @@ export function foldLifecycleExpiration(rule: Record<string, unknown>): Record<s
   ) {
     return rule;
   }
+
+  // go-to-k/cdkd#8445: the wire's `||` keeps only the first TRUTHY spelling,
+  // so a falsy one (`ExpirationInDays: 0`) or a second one is DROPPED, not
+  // respelled. Left alone, so the difference stays visible. A `null` declares
+  // nothing and is dropped as before.
+  const spellings = EXPIRATION_SPELLINGS.filter((key) => rule[key] != null);
+  if (spellings.length > 1 || spellings.some((key) => !rule[key])) return rule;
 
   // `||`, not `??`: this MIRRORS the applier's own precedence read verbatim.
   const expiration = rule['ExpirationInDays'] || rule['ExpirationDate'] || rule['Expiration'];
@@ -441,7 +450,13 @@ export function foldNoncurrentVersionExpiration(
   if (declaredObject !== undefined && !isPlainObject(declaredObject)) return rule;
   const out = { ...rule };
   delete out['NoncurrentVersionExpirationInDays'];
-  if (isPlainObject(declaredObject)) return out;
+  // go-to-k/cdkd#8445: the object wins on the wire, so a scalar naming OTHER
+  // days is dropped, not respelled: left alone, so it stays visible.
+  if (isPlainObject(declaredObject)) {
+    return coerceCfnNumber(legacy) === coerceCfnNumber(declaredObject['NoncurrentDays'])
+      ? out
+      : rule;
+  }
   const days = coerceCfnNumber(legacy);
   // Unreadable scalar: the wire sends NO NoncurrentVersionExpiration at all and
   // nothing warns, so the difference is the user's only signal.
@@ -609,7 +624,13 @@ export function effectiveLifecycleRule(
 ): Record<string, unknown> {
   let out = foldLegacySingularTransitions(rule);
   out = canonicalizeItemList(out, 'Transitions', (t) =>
-    foldTransitionDate(foldToleratedAliases(t, TRANSITION_ALIASES))
+    // go-to-k/cdkd#8445: two spellings naming different values send only one.
+    TRANSITION_ALIASES.some(
+      ([emitted, tolerated]) =>
+        t[emitted] != null && t[tolerated] != null && !deepSameValue(t[emitted], t[tolerated])
+    )
+      ? t
+      : foldTransitionDate(foldToleratedAliases(t, TRANSITION_ALIASES))
   );
   out = dropEmptyTransitionLists(out);
   out = foldLifecycleExpiration(out);

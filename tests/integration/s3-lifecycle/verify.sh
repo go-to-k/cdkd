@@ -2379,9 +2379,14 @@ aws s3 cp "${P2F_DIR}/state.new.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --regi
   echo "FAIL [phase 2f]: could not mark LifecycleConfiguration unsettled on the LegacyBucket record ('$(legacy_unsettled)')" >&2
   exit 1
 }
+# Captured with `set +e`: under `pipefail` a `| tee` would exit before the FAIL line.
+set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P2F_DIR}/deploy.log"
-[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL [phase 2f]: the converging deploy failed" >&2; exit 1; }
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${P2F_DIR}/deploy.log" 2>&1
+P2F_RC=$?
+set -e
+cat "${P2F_DIR}/deploy.log"
+[ "${P2F_RC}" -eq 0 ] || { echo "FAIL [phase 2f]: the converging deploy failed (rc=${P2F_RC})" >&2; exit 1; }
 if grep -q "AWS does not yet show" "${P2F_DIR}/deploy.log"; then
   echo "FAIL [phase 2f]: the converging deploy kept LegacyBucket's LifecycleConfiguration unsettled (go-to-k/cdkd#8445):" >&2
   grep -n "does not yet show" "${P2F_DIR}/deploy.log" >&2

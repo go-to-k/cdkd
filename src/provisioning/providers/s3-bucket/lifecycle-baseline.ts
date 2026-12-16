@@ -211,8 +211,9 @@ function readbackRule(rule: Record<string, unknown>): Record<string, unknown> {
     if (!RULE_KEYS.has(key)) throw new NotReadable();
     switch (key) {
       case 'ExpirationInDays':
-        // A string here is sent as a DATE by the applier, not a day count.
-        if (typeof value !== 'number') throw new NotReadable();
+        // A string here is sent as a DATE by the applier, not a day count, and
+        // a 0 is not sent at all (its `||` skips it).
+        if (typeof value !== 'number' || value === 0) throw new NotReadable();
         out[key] = value;
         break;
       case 'ExpirationDate':
@@ -256,6 +257,10 @@ function readbackRule(rule: Record<string, unknown>): Record<string, unknown> {
       default:
         out[key] = value;
     }
+  }
+  // The applier sends only one of a day count and a date.
+  if (out['ExpirationInDays'] !== undefined && out['ExpirationDate'] !== undefined) {
+    throw new NotReadable();
   }
   // S3 forbids the marker beside a day count or date; the applier sends the
   // expiration and drops the marker with a warning.
