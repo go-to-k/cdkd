@@ -426,14 +426,13 @@ assert_task_removed "${TASK_ID}" keep-running
 FIXTURE_TASK_ID=""
 
 # Test 7 — go-to-k/cdkd#8402: a retained task's network holds the endpoint
-# subnet. The next run-task refuses before synthesis and names it, and
-# `stop-task --target` / `run-task --replace` remove the target's tasks. Only
-# this fixture's target is ever stopped, never `--all`: that would stop other
-# retained tasks on this Docker engine. The task records live under a HOME of
+# subnet. The next run-task refuses before synthesis, names it and stops
+# nothing, and `stop-task <target>` removes every task of the target. The task
+# records live under a HOME of
 # this stage's own, so a record another run left for the same target (or one
 # from another Docker engine) is neither stopped nor in the way; DOCKER_CONFIG
 # keeps the Docker context the rest of the fixture uses.
-echo "==> [7/7] a live detached task refuses the next run; stop-task --target and --replace clear it"
+echo "==> [7/7] a live detached task refuses the next run; stop-task <target> clears it"
 REFUSE_LOG="${SHIM_DIR}/refuse.log"
 T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
 CDKD_OUTER="${CDKD}"
@@ -455,14 +454,19 @@ if ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --no-
   cat "${REFUSE_LOG}"
   exit 1
 fi
-for needle in "holds the ECS endpoint subnet" "${FIRST_ID} (target ${TARGET})" \
-  "cdkd local stop-task ${FIRST_ID}" "cdkd local stop-task --target ${TARGET}"; do
+for needle in "holds the ECS endpoint subnet" "${FIRST_ID} (target ${TARGET})"; do
   grep -qF "${needle}" "${REFUSE_LOG}" || {
     echo "FAIL: the refusal does not name '${needle}'. Log:"
     cat "${REFUSE_LOG}"
     exit 1
   }
 done
+# The command sits on a line of its own, so nothing sticks to a pasted target.
+grep -qxF "    cdkd local stop-task ${TARGET}" "${REFUSE_LOG}" || {
+  echo "FAIL: the refusal does not print 'cdkd local stop-task ${TARGET}' on its own line. Log:"
+  cat "${REFUSE_LOG}"
+  exit 1
+}
 # Refused up front: no synthesis, and no second network or task record.
 if grep -q 'Synthesizing CDK app' "${REFUSE_LOG}"; then
   echo "FAIL: the refusal came after synthesis. Log:"
@@ -476,21 +480,18 @@ NETWORKS_AFTER=$(docker network ls --filter "name=^${TASK_CLUSTER}-task-" --form
 }
 listed_task_id "${FIRST_ID}" detach RUNNING >/dev/null
 
-${CDKD} local stop-task --target "${TARGET}"
+# The refusal stopped nothing: the first task is still the one running.
+${CDKD} local stop-task "${TARGET}"
 assert_task_removed "${FIRST_ID}" detach
-SECOND_ID=$(start_detached) || { echo "FAIL: run-task failed after stop-task --target"; exit 1; }
+SECOND_ID=$(start_detached) || { echo "FAIL: run-task failed after stop-task <target>"; exit 1; }
 listed_task_id "${SECOND_ID}" detach RUNNING >/dev/null
-
-THIRD_ID=$(start_detached --replace) || { echo "FAIL: run-task --replace failed"; exit 1; }
+FIXTURE_TASK_ID="${SECOND_ID}"
+${CDKD} local stop-task "${TARGET}"
 assert_task_removed "${SECOND_ID}" detach
-listed_task_id "${THIRD_ID}" detach RUNNING >/dev/null
-FIXTURE_TASK_ID="${THIRD_ID}"
-${CDKD} local stop-task --target "${TARGET}"
-assert_task_removed "${THIRD_ID}" detach
 FIXTURE_TASK_ID=""
 # Idempotent: nothing of the target is left to stop.
-${CDKD} local stop-task --target "${TARGET}"
+${CDKD} local stop-task "${TARGET}"
 CDKD="${CDKD_OUTER}"
-echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task --target and --replace cleared it)"
+echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task <target> cleared it)"
 
 echo "==> All local-run-task tests passed"

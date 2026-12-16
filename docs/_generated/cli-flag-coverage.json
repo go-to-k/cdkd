@@ -2327,7 +2327,6 @@
         "lambda-durable-replacement",
         "lambda-esm-self-managed-kafka",
         "lambda-layer-version-update",
-        "local-run-task",
         "loggroup-class-guard",
         "nested-cleanup-at-root",
         "nested-stack-replace-guard",

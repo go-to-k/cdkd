@@ -105,10 +105,6 @@ export function createLocalRunTaskCommand(): Command {
       ).default(false)
     )
     .option('--json', 'With Docker and --detach, print the task ID as JSON on stdout.')
-    .option(
-      '--replace',
-      'With Docker, stop the recorded tasks of this target on the current engine before starting.'
-    )
     .addOption(
       new Option(
         '--from-state',

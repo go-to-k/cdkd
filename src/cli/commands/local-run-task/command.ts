@@ -293,7 +293,7 @@ async function runTask(
     }
     // A recorded task's network holds the endpoint subnet (go-to-k/cdkd#8402).
     // Its Docker context pin, if it took one, lasts until the task starts.
-    const checked = await assertEndpointSubnetFree(target, options.replace === true);
+    const checked = await assertEndpointSubnetFree();
     engine ??= checked;
 
     const appCmd = resolveApp(options.app);

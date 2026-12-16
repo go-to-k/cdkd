@@ -44,8 +44,6 @@ export interface LocalRunTaskOptions {
   keepRunning: boolean;
   detach: boolean;
   json?: boolean;
-  /** Stop this target's recorded tasks before starting (go-to-k/cdkd#8402). */
-  replace?: boolean;
   /**
    * Issue #264: read cdkd's S3 state for the target stack so the resolver
    * can substitute `Fn::Sub` placeholders that reference a same-stack

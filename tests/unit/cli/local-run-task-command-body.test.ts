@@ -137,7 +137,7 @@ vi.mock('../../../src/local/detached-tasks.js', () => ({
 }));
 
 // go-to-k/cdkd#8402: the subnet preflight, read by its calls.
-const subnetPreflightMock = vi.hoisted(() => vi.fn(async (_target: string, _replace?: boolean) => {}));
+const subnetPreflightMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
 vi.mock('../../../src/local/detached-task-batch.js', () => ({
   assertEndpointSubnetFree: subnetPreflightMock,
 }));
@@ -445,7 +445,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     await expect(cmd.parseAsync(['Stack/Task', '--detach'], { from: 'user' })).rejects.toThrow(
       /endpoint subnet/
     );
-    expect(subnetPreflightMock).toHaveBeenCalledWith('Stack/Task', false);
+    expect(subnetPreflightMock).toHaveBeenCalledExactlyOnceWith();
     expect(Synthesizer).not.toHaveBeenCalled();
     expect(runEcsTaskMock).not.toHaveBeenCalled();
   });
@@ -462,20 +462,6 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     await runTask([]);
     expect(restoredBeforeStart).toBe(false);
     expect(restore).toHaveBeenCalledOnce();
-  });
-
-  it('passes --replace to the preflight (go-to-k/cdkd#8402)', async () => {
-    subnetPreflightMock.mockClear();
-    // The --detach run records its task under HOME.
-    setEnv('HOME', credsDir);
-    await runTask([]);
-    expect(subnetPreflightMock).toHaveBeenLastCalledWith('CdkdUnitStack/TaskDef', false);
-    await runTask(['--replace']);
-    expect(subnetPreflightMock).toHaveBeenLastCalledWith('CdkdUnitStack/TaskDef', true);
-    await runTask(['--detach', '--replace']);
-    expect(subnetPreflightMock).toHaveBeenLastCalledWith('CdkdUnitStack/TaskDef', true);
-    expect(subnetPreflightMock).toHaveBeenCalledTimes(3);
-    expect(runEcsTaskMock).toHaveBeenCalledTimes(3);
   });
 
   it('rejects --json without --detach before starting containers', async () => {

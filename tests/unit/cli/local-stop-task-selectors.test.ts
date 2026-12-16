@@ -1,13 +1,13 @@
 import { Command } from 'commander';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-// go-to-k/cdkd#8402: `stop-task` takes exactly one of a task ID, --target or --all.
-const { stopTask, stopTasks } = vi.hoisted(() => ({
+// go-to-k/cdkd#8402: `stop-task` takes a task ID or a run-task target.
+const { stopTask, stopTargetTasks } = vi.hoisted(() => ({
   stopTask: vi.fn(async (_id: string) => {}),
-  stopTasks: vi.fn(async (_selector: unknown) => {}),
+  stopTargetTasks: vi.fn(async (_target: string) => {}),
 }));
 vi.mock('../../../src/local/detached-tasks.js', () => ({ stopTask, listTasks: vi.fn() }));
-vi.mock('../../../src/local/detached-task-batch.js', () => ({ stopTasks }));
+vi.mock('../../../src/local/detached-task-batch.js', () => ({ stopTargetTasks }));
 // Surface the action's error instead of exiting the process.
 vi.mock('../../../src/utils/error-handler.js', () => ({
   withErrorHandling: (fn: unknown) => fn,
@@ -26,31 +26,27 @@ const id = '0123456789abcdef0123456789abcdef';
 
 beforeEach(() => {
   stopTask.mockClear();
-  stopTasks.mockClear();
+  stopTargetTasks.mockClear();
 });
 
-describe('cdkd local stop-task selectors', () => {
-  it('stops one task by ID', async () => {
+describe('cdkd local stop-task <task-id-or-target>', () => {
+  it('stops one task by its 32-hex ID', async () => {
     await stop([id]);
     expect(stopTask).toHaveBeenCalledExactlyOnceWith(id);
-    expect(stopTasks).not.toHaveBeenCalled();
+    expect(stopTargetTasks).not.toHaveBeenCalled();
   });
-  it('stops every task of a target', async () => {
-    await stop(['--target', 'MyStack/Worker']);
-    expect(stopTasks).toHaveBeenCalledExactlyOnceWith({ target: 'MyStack/Worker' });
+  it('stops every recorded task of anything else, as a target', async () => {
+    await stop(['MyStack/Worker']);
+    expect(stopTargetTasks).toHaveBeenCalledExactlyOnceWith('MyStack/Worker');
+    // Not hex, or not 32 characters: a target, never an ID.
+    await stop([id.toUpperCase()]);
+    await stop([id.slice(1)]);
+    expect(stopTargetTasks).toHaveBeenCalledTimes(3);
     expect(stopTask).not.toHaveBeenCalled();
   });
-  it('stops every task on the engine', async () => {
-    await stop(['--all']);
-    expect(stopTasks).toHaveBeenCalledExactlyOnceWith({ all: true });
-  });
-  it('refuses anything but exactly one selector before touching any task', async () => {
-    const message = 'Pass exactly one of a task ID, --target <target> or --all.';
-    await expect(stop([])).rejects.toThrow(message);
-    await expect(stop([id, '--all'])).rejects.toThrow(message);
-    await expect(stop([id, '--target', 'A'])).rejects.toThrow(message);
-    await expect(stop(['--all', '--target', 'A'])).rejects.toThrow(message);
+  it('requires the argument', async () => {
+    await expect(stop([])).rejects.toThrow(/missing required argument/);
     expect(stopTask).not.toHaveBeenCalled();
-    expect(stopTasks).not.toHaveBeenCalled();
+    expect(stopTargetTasks).not.toHaveBeenCalled();
   });
 });

@@ -77,7 +77,6 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
 | `--detach` | off | Start the containers, report the task ID and exit. |
 | `--json` | off | Write the task ID as JSON. Requires `--detach`. |
-| `--replace` | off | Stop the recorded tasks of this target on the current Docker engine before starting. |
 | `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
@@ -544,11 +543,8 @@ automatically cleans up the resources it created.
 Every task network uses the same endpoint subnet (see [Networking](#networking)),
 so only one task can run at a time. While a recorded task's network still
 exists, `run-task` refuses before synthesis. The error names each such task's
-ID, its target and the `local stop-task` command that removes it. Stop it, or
-pass `--replace` to stop the recorded tasks of the same target first. A task of
-another target still refuses the run. `--replace` skips a task of the target
-recorded on another Docker engine, which does not hold this engine's subnet. With `--replace`, the old tasks are
-stopped before synthesis, so they are gone even if the new run then fails.
+ID and target, and the `cdkd local stop-task <target>` command that removes it.
+`run-task` never stops that task itself: it may be one you detached on purpose.
 
 Podman, nerdctl and finch retain the manual cleanup workflow. With these
 clients, or if the Docker engine ID cannot be read at launch, cdkd warns
@@ -562,8 +558,7 @@ Run these commands as the same local user and with the same Docker engine
 used to start the task. Listing and stopping use local task records under
 `~/.cdkd/local/tasks` and Docker. Both work from any directory and require
 neither synthesis nor AWS access. Task records contain no secret values.
-`local list-tasks` takes `--json`, and `local stop-task` takes a task ID,
-`--target <target>` or `--all`.
+The only task-management flag is `--json` on `local list-tasks`.
 
 For retained tasks, `run-task`, `list-tasks` and `stop-task` each select the
 active Docker context at startup and keep using it for that invocation, even
@@ -582,15 +577,13 @@ cdkd local list-tasks
 cdkd local stop-task 0123456789abcdef0123456789abcdef
 
 # remove every recorded task of a target
-cdkd local stop-task --target MyStack/Worker
-
-# remove every recorded task on the current Docker engine
-cdkd local stop-task --all
+cdkd local stop-task MyStack/Worker
 ```
 
-`--target` matches the target exactly as `run-task` received it, which is the
-`TARGET` column of `list-tasks`. Pass exactly one of a task ID, `--target` or
-`--all`.
+`stop-task` reads a 32-character lowercase hexadecimal argument as a task ID.
+It reads anything else as a target and stops every recorded task of it. The
+target must match exactly what `run-task` received, which is the `TARGET`
+column of `list-tasks`.
 
 Each local task ID is 32 lowercase hexadecimal characters. `stop-task`
 removes the task's remaining containers, forwarding containers, metadata
@@ -599,14 +592,12 @@ sidecar, Docker network, task-owned volumes and any remaining temporary
 images.
 
 Stopping a task is idempotent. A valid task ID that has no record succeeds,
-and so does a `--target` or `--all` that matches no record.
+and so does a target that matches no record, with an info line.
 If the task was started on a different Docker engine, `stop-task` refuses
-cleanup. `--target` refuses such a task of the target, and `--all` skips the
-tasks of other engines. If cleanup fails, cdkd retains the record so you can
-retry the same command after resolving the error. `--target` and `--all`
-attempt every matching task, then report every failure together and exit
-`1`. `--all` also fails on a record it cannot read; `--target` warns about
-one, because it cannot tell that record's target. If a temporary credentials file remains,
+cleanup. If cleanup fails, cdkd retains the record so you can retry the same
+command after resolving the error. A target stops every matching task it can,
+then reports every failure together and exits `1`. It warns about a record it
+cannot read, because it cannot tell that record's target. If a temporary credentials file remains,
 use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output
@@ -655,8 +646,9 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# --replace stops what an earlier run of this script left behind
-task=$(cdkd local run-task MyStack/Worker --detach --json --replace) || exit 1
+# clear what an earlier run of this script left behind
+cdkd local stop-task MyStack/Worker || exit 1
+task=$(cdkd local run-task MyStack/Worker --detach --json) || exit 1
 task_id=$(printf '%s\n' "$task" | jq -er '.taskId') || exit 1
 cdkd local list-tasks --json
 ```

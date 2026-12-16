@@ -13,7 +13,7 @@ import {
 import {
   assertEndpointSubnetFree,
   selectTasks,
-  stopTasks,
+  stopTargetTasks,
 } from '../../../src/local/detached-task-batch.js';
 
 const { run } = vi.hoisted(() => ({ run: vi.fn<(args: string[]) => string>() }));
@@ -104,76 +104,59 @@ describe('selectTasks (go-to-k/cdkd#8402)', () => {
     { id: '4', error: 'Invalid local task record' },
   ];
   it.each([
-    [{ target: 'A' }, 'here', ['1'], ['2']],
-    [{ target: 'B' }, 'here', ['3'], []],
-    [{ target: 'C' }, 'here', [], []],
-    [{ all: true as const }, 'here', ['1', '3'], ['2']],
+    ['A', 'here', ['1'], ['2']],
+    ['B', 'here', ['3'], []],
+    ['C', 'here', [], []],
     // No engine ID (a non-Docker client): nothing is on this engine.
-    [{ all: true as const }, undefined, [], ['1', '2', '3']],
-    [{ target: 'A' }, undefined, [], ['1', '2']],
-  ])('%j on engine %s', (selector, engineId, stop, other) => {
-    const s = selectTasks(entries, selector, engineId);
+    ['A', undefined, [], ['1', '2']],
+  ])('target %s on engine %s', (target, engineId, stop, other) => {
+    const s = selectTasks(entries, target, engineId);
     expect(s.stop.map((r) => r.taskId)).toEqual(stop);
     expect(s.otherEngine.map((r) => r.taskId)).toEqual(other);
     expect(s.unreadable.map((u) => u.id)).toEqual(['4']);
   });
   it('matches the recorded target exactly', () => {
-    expect(selectTasks(entries, { target: 'a' }, 'here').stop).toEqual([]);
-    expect(selectTasks(entries, { target: 'A ' }, 'here').stop).toEqual([]);
+    expect(selectTasks(entries, 'a', 'here').stop).toEqual([]);
+    expect(selectTasks(entries, 'A ', 'here').stop).toEqual([]);
   });
 });
 
-describe('stopTasks (go-to-k/cdkd#8402)', () => {
-  it('--target stops every task of the target on this engine and leaves the rest', async () => {
+describe('stopTargetTasks (go-to-k/cdkd#8402)', () => {
+  it('stops every task of the target on this engine and leaves the rest', async () => {
     const a1 = task('Stack/A');
     const a2 = task('Stack/A');
     const b = task('Stack/B');
-    await stopTasks({ target: 'Stack/A' });
+    await stopTargetTasks('Stack/A');
     expect(taskIds().sort()).toEqual([b.taskId]);
-    for (const r of [a1, a2]) expect(removed).toEqual(expect.arrayContaining([r.network, r.sidecar, ...r.containers]));
+    for (const r of [a1, a2])
+      expect(removed).toEqual(expect.arrayContaining([r.network, r.sidecar, ...r.containers]));
     expect(removed).not.toContain(b.network);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
-  it('is idempotent: no records means no Docker call, no match succeeds', async () => {
-    await stopTasks({ target: 'Stack/A' });
-    await stopTasks({ all: true });
+  it('is idempotent: no record or no match succeeds with no Docker call', async () => {
+    await stopTargetTasks('Stack/A');
     expect(run).not.toHaveBeenCalled();
     task('Stack/B');
-    await stopTasks({ target: 'Stack/A' });
-    expect(removed).toEqual([]);
+    await stopTargetTasks('Stack/A');
+    expect(run).not.toHaveBeenCalled();
     expect(taskIds()).toHaveLength(1);
   });
-  it('--target makes no Docker call when only other targets are recorded', async () => {
-    task('Stack/B');
-    await stopTasks({ target: 'Stack/A' });
-    expect(run).not.toHaveBeenCalled();
-  });
-  it('--target refuses a task of the target on another engine after stopping the rest', async () => {
+  it('refuses a task of the target on another engine after stopping the rest', async () => {
     const here = task('Stack/A');
     const there = task('Stack/A', 'other');
-    await expect(stopTasks({ target: 'Stack/A' })).rejects.toThrow(
+    await expect(stopTargetTasks('Stack/A')).rejects.toThrow(
       new RegExp(`${there.taskId} \\(target Stack/A\\) belongs to another Docker engine`)
     );
     expect(taskIds()).toEqual([there.taskId]);
     expect(removed).toContain(here.network);
     expect(removed).not.toContain(there.network);
   });
-  it('--all stops every task on this engine and skips other engines without failing', async () => {
-    task('Stack/A');
-    task('Stack/B');
-    const there = task('Stack/C', 'other');
-    await stopTasks({ all: true });
-    expect(taskIds()).toEqual([there.taskId]);
-  });
-  it('--all fails on an unreadable record and keeps it; --target only warns', async () => {
+  it('warns about an unreadable record and keeps it', async () => {
     const a = task('Stack/A');
     const bad = 'f'.repeat(32);
     const file = join(home, '.cdkd', 'local', 'tasks', `${bad}.json`);
     writeFileSync(file, '{');
-    await expect(stopTasks({ target: 'Stack/A' })).resolves.toBeUndefined();
-    expect(taskIds()).toEqual([bad]);
-    task('Stack/A');
-    await expect(stopTasks({ all: true })).rejects.toThrow(new RegExp(`Task ${bad}: Cannot parse`));
+    await expect(stopTargetTasks('Stack/A')).resolves.toBeUndefined();
     expect(existsSync(file)).toBe(true);
     expect(taskIds()).toEqual([bad]);
     expect(removed).toContain(a.network);
@@ -182,77 +165,63 @@ describe('stopTasks (go-to-k/cdkd#8402)', () => {
     const stuck = task('Stack/A');
     const ok = task('Stack/A');
     failRm = stuck.network;
-    await expect(stopTasks({ target: 'Stack/A' })).rejects.toThrow(
+    await expect(stopTargetTasks('Stack/A')).rejects.toThrow(
       new RegExp(`Task ${stuck.taskId} \\(target Stack/A\\): [^]*Task record retained`)
     );
     expect(taskIds()).toEqual([stuck.taskId]);
     expect(removed).toContain(ok.network);
     failRm = undefined;
-    await stopTasks({ target: 'Stack/A' });
+    await stopTargetTasks('Stack/A');
     expect(taskIds()).toEqual([]);
   });
 });
 
 describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
   it('makes no Docker call when no task is recorded', async () => {
-    await assertEndpointSubnetFree('Stack/A');
+    await assertEndpointSubnetFree();
     expect(run).not.toHaveBeenCalled();
   });
   it('lets the run proceed when the task directory cannot be read', async () => {
     mkdirSync(join(home, '.cdkd', 'local'), { recursive: true });
     writeFileSync(join(home, '.cdkd', 'local', 'tasks'), 'not a directory');
-    await expect(assertEndpointSubnetFree('Stack/A', true)).resolves.toBeUndefined();
+    await expect(assertEndpointSubnetFree()).resolves.toBeUndefined();
     expect(run).not.toHaveBeenCalled();
   });
   it('keeps the Docker context pinned for the run it lets through, and restores it on a refusal', async () => {
     const r = task('Stack/A');
     objects.delete(r.network);
-    const engineHeld = await assertEndpointSubnetFree('Stack/A');
+    const engineHeld = await assertEndpointSubnetFree();
     expect(process.env['DOCKER_CONTEXT']).toBe('original');
     engineHeld!.restore();
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
     task('Stack/B');
-    await expect(assertEndpointSubnetFree('Stack/A')).rejects.toThrow(/endpoint subnet/);
+    await expect(assertEndpointSubnetFree()).rejects.toThrow(/endpoint subnet/);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
-  it('refuses while a recorded task network exists, naming the task, its target and stop-task', async () => {
+  it('refuses while a recorded task network exists, naming the task ID and stop-task <target>, stopping nothing', async () => {
     const live = task('Stack/Other');
-    const err = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e);
-    expect(err).toBeInstanceOf(Error);
-    const message = (err as Error).message;
+    const message = await assertEndpointSubnetFree().catch((e: Error) => e.message);
     expect(message).toContain('holds the ECS endpoint subnet');
     expect(message).toContain(`${live.taskId} (target Stack/Other)`);
-    expect(message).toContain(`cdkd local stop-task ${live.taskId}`);
-    // The hint names the HOLDING target: stopping Stack/A would free nothing.
-    expect(message).toContain('\n    cdkd local stop-task --target Stack/Other');
-    expect(message).toMatch(/--target Stack\/Other$/m);
-    expect(message).not.toContain('--target Stack/A');
-    expect(message).not.toContain('--replace');
+    // Its own line: no punctuation sticks to a pasted target.
+    expect(message).toMatch(/^    cdkd local stop-task Stack\/Other$/m);
     expect(taskIds()).toEqual([live.taskId]);
     expect(removed).toEqual([]);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
-  it('withholds a target that is not paste-safe from the --target command', async () => {
-    task('My Stack/$(x)');
-    const message = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e.message);
-    // Left to the per-ID command: a placeholder pasted as is matches nothing.
-    expect(message).not.toContain('--target');
-    expect(message).toMatch(/^    cdkd local stop-task [0-9a-f]{32}$/m);
+  it.each([
+    ['is not paste-safe', 'My Stack/$(x)'],
+    ['reads as a task ID', 'a'.repeat(32)],
+  ])('names the task ID command when the target %s', async (_label, target) => {
+    const r = task(target);
+    const message = await assertEndpointSubnetFree().catch((e: Error) => e.message);
+    expect(message).toMatch(new RegExp(`^    cdkd local stop-task ${r.taskId}$`, 'm'));
+    expect(message).not.toMatch(/cdkd local stop-task '<target>'/);
   });
   it('a stopped task whose containers exited still holds the subnet through its network', async () => {
     const r = task('Stack/A');
     for (const c of r.containers) objects.delete(c);
-    await expect(assertEndpointSubnetFree('Stack/A')).rejects.toThrow(r.taskId);
-  });
-  it('offers --replace and the target command when the holder is this target', async () => {
-    const a = task('Stack/A');
-    const b = task('Stack/B');
-    const message = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e.message);
-    expect(message).toContain(`cdkd local stop-task ${a.taskId}`);
-    expect(message).toContain(`cdkd local stop-task ${b.taskId}`);
-    expect(message).toContain('cdkd local stop-task --target Stack/A');
-    expect(message).toContain('cdkd local stop-task --target Stack/B');
-    expect(message).toContain('Or pass --replace to run-task');
+    await expect(assertEndpointSubnetFree()).rejects.toThrow(r.taskId);
   });
   it.each([
     ['its network is gone', (r: TaskRecord) => objects.delete(r.network)],
@@ -260,11 +229,12 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     ['the network ownership cannot be proven', (r: TaskRecord) => objects.set(r.network, 'x')],
     [
       'the record is unreadable',
-      (r: TaskRecord) => writeFileSync(join(home, '.cdkd', 'local', 'tasks', `${r.taskId}.json`), '{'),
+      (r: TaskRecord) =>
+        writeFileSync(join(home, '.cdkd', 'local', 'tasks', `${r.taskId}.json`), '{'),
     ],
   ])('lets the run proceed when %s', async (_label, mutate) => {
     mutate(task('Stack/A'));
-    (await assertEndpointSubnetFree('Stack/A'))?.restore();
+    (await assertEndpointSubnetFree())?.restore();
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
   it('lets the run proceed when Docker cannot report an engine', async () => {
@@ -273,68 +243,7 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
       if (args[0] === 'context') return 'original';
       throw new Error('daemon offline');
     });
-    await expect(assertEndpointSubnetFree('Stack/A')).resolves.toBeUndefined();
-  });
-  it('with replace, stops the target first and then proceeds', async () => {
-    const old = task('Stack/A');
-    await assertEndpointSubnetFree('Stack/A', true);
-    expect(taskIds()).toEqual([]);
-    expect(removed).toContain(old.network);
-  });
-  it('with replace, skips a task of the target recorded on another engine', async () => {
-    const there = task('Stack/A', 'other');
-    const here = task('Stack/A');
-    (await assertEndpointSubnetFree('Stack/A', true))?.restore();
-    expect(taskIds()).toEqual([there.taskId]);
-    expect(removed).toContain(here.network);
-  });
-  it('with replace, fails when Docker cannot report the engine to stop on', async () => {
-    task('Stack/A');
-    run.mockImplementation((args) => {
-      if (args[0] === 'context') return 'original';
-      throw new Error('daemon offline');
-    });
-    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(/Docker info failed/);
-    expect(taskIds()).toHaveLength(1);
+    await expect(assertEndpointSubnetFree()).resolves.toBeUndefined();
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
-  });
-  it('with replace, probes the engine once: a failed probe is not retried by the stop', async () => {
-    task('Stack/A');
-    const original = run.getMockImplementation()!;
-    let probes = 0;
-    run.mockImplementation((args) => {
-      if (args[0] === 'info' && ++probes === 1) throw new Error('daemon busy');
-      return original(args);
-    });
-    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(/Docker info failed/);
-    expect(probes).toBe(1);
-    expect(removed).toEqual([]);
-    expect(taskIds()).toHaveLength(1);
-  });
-  it('with replace and no engine identity, stops nothing rather than probing again', async () => {
-    const r = task('Stack/A');
-    const original = run.getMockImplementation()!;
-    let probes = 0;
-    run.mockImplementation((args) => {
-      if (args[0] === 'info' && ++probes === 1) return '<no value>';
-      return original(args);
-    });
-    await expect(assertEndpointSubnetFree('Stack/A', true)).resolves.toBeUndefined();
-    expect(probes).toBe(1);
-    expect(removed).toEqual([]);
-    expect(taskIds()).toEqual([r.taskId]);
-    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
-  });
-  it('with replace, still refuses for a live task of ANOTHER target', async () => {
-    task('Stack/A');
-    const other = task('Stack/B');
-    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(other.taskId);
-    expect(taskIds()).toEqual([other.taskId]);
-  });
-  it('with replace, fails when stopping the target fails and keeps its record', async () => {
-    const stuck = task('Stack/A');
-    failRm = stuck.network;
-    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(/Task record retained/);
-    expect(taskIds()).toEqual([stuck.taskId]);
   });
 });
