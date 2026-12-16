@@ -669,6 +669,37 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
         waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, opts)
       ).resolves.toMatchObject({ status: 'timeout' });
     });
+    it('names the probed container once a paused sidecar resumes and the probe still fails', async () => {
+      server = createServer((_req, res) => {
+        res.statusCode = 503;
+        res.end();
+      });
+      const port = await listen(server);
+      states['c-side'] = ['paused 0', 'running 0'];
+      const t = task([
+        container({ portMappings: [{ containerPort: 8080, hostPort: port, protocol: 'tcp' }] }),
+        container({ name: 'side' }),
+      ]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: {
+          containerName: 'app',
+          targetGroup: 'TG',
+          protocol: 'HTTP' as const,
+          containerPort: 8080,
+          path: '/',
+          codes: [[200, 200]] as [number, number][],
+          matcher: '200',
+        },
+      };
+      const started = [
+        { name: 'app', id: 'c-app' },
+        { name: 'side', id: 'c-side' },
+      ];
+      await expect(
+        waitForTaskHealth(t, started, plan, { ...opts, timeoutMs: 300 })
+      ).resolves.toMatchObject({ status: 'timeout', container: 'app' });
+    });
     it('asks the loopback forwarder that owns the ports when the container has none', async () => {
       server = createServer((_req, res) => res.end());
       const port = await listen(server);

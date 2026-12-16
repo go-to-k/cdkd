@@ -489,6 +489,8 @@ export async function waitForTaskHealth(
           (plan.probe.protocol === 'TCP' ||
             plan.probe.codes.some(([lo, hi]) => code >= lo && code <= hi));
       }
+      // Every essential container runs: the probe's container is what waits.
+      if (allRead) blocker = plan.probe.containerName;
     }
     // Past the deadline nothing counts, not even a success that just landed.
     if (Date.now() > deadline) {
