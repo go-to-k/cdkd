@@ -65,7 +65,7 @@ cc-handler-default-name	2026-12-12T02:01:01Z	PASS	230	verify.sh	rc ok, orph clea
 cc-kept-removal-omission	2026-12-15T16:37:04Z	PASS	450	verify.sh	rc ok, orph clean, us-east-1
 cc-late-apply-rollback	2026-12-11T20:43:03Z	PASS	715	verify.sh	all 5 arms pass at 10fe4ce4e, destroy 0 errors, orph clean
 cc-model-dependent-deletes	2026-12-12T15:20:23Z	PASS	230	verify.sh	final sha 015bd939f rc 0 orph clean
-cc-nat-secondary-count	2026-12-15T21:10:57Z	PASS	286	verify.sh	rc=0, us-east-1, 1 to 2 to 1 to 2, same primary and ID, destroy 0 errors, 0 orphans
+cc-nat-secondary-count	2026-12-16T01:33:06Z	PASS	315	verify.sh	us-east-1, 2 to 1 to 2; CC omits both fields at zero; accept 0, clean, next assignment drifts 0 to 1; 3 deleted, 0 errors, 0 orphans
 cc-nested-create-only-update	2026-12-15T13:42:43Z	PASS	74	verify.sh	862a2ecf9 rc ok, orph clean
 cc-notification-rule-removals	2026-12-15T15:22:37Z	PASS	65	verify.sh	rc ok, orph clean, us-east-1
 cc-patch-absent-key	2026-12-07T00:24:49Z	PASS	65	verify.sh	rc ok, orph clean, #7799 empty-key retry

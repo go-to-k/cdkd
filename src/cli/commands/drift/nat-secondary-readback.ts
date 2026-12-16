@@ -21,9 +21,10 @@ export function natSecondaryReadback(
   if (byCount === hasOwnKey(declared, addresses)) return bag;
   const echo = byCount ? addresses : count;
   if (!hasOwnKey(bag, echo)) {
-    // A zero can read back with neither field. Never invent zero from an
-    // unreadable list or a missing count the template expected to be positive.
-    if (byCount && declared[count] === 0 && !hasOwnKey(bag, count)) return { ...bag, [count]: 0 };
+    // Cloud Control omits both fields after the last secondary address
+    // is released. Persist a numeric zero on --accept so an older list
+    // cannot bring the previous count back on the next comparison.
+    if (byCount && !hasOwnKey(bag, count)) return { ...bag, [count]: 0 };
     return bag;
   }
   const { [echo]: value, ...rest } = bag;

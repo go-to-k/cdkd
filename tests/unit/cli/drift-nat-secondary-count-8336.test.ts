@@ -124,6 +124,9 @@ async function revert(resource: ResourceState, aws: Bag) {
   expect(update).toHaveBeenCalledTimes(1);
   const [, , , desired, previous] = update.mock.calls[0]!;
   expect(desired['PrivateIpAddress']).toBe(PRIMARY);
+  const echo = Object.hasOwn(resource.properties, COUNT) ? IPS : COUNT;
+  expect(desired).not.toHaveProperty(echo);
+  expect(previous).not.toHaveProperty(echo);
   return {
     paths: tally.reverted[0]!.paths,
     patch: new JsonPatchGenerator().generatePatch(previous, desired),
@@ -202,6 +205,30 @@ describe('NAT secondary private addresses (go-to-k/cdkd#8336)', () => {
         })
       ).kind
     ).toBe('clean');
+  });
+
+  it('records zero when the last secondary address is released and AWS omits both fields', async () => {
+    const resource = record({ [COUNT]: 2 }, read(2));
+    const empty = { PrivateIpAddress: PRIMARY };
+    const outcome = await compare(resource, empty);
+    if (outcome.kind !== 'drifted') throw new Error(outcome.kind);
+    expect(outcome.changes).toEqual([{ path: COUNT, stateValue: 2, awsValue: 0 }]);
+    expect(await revert(resource, empty)).toEqual({
+      paths: [COUNT],
+      patch: [{ op: 'add', path: '/' + COUNT, value: 2 }],
+    });
+    const accepted = record(resource.properties, { ...read(2), [COUNT]: outcome.changes[0]!.awsValue });
+    expect((await compare(accepted, empty)).kind).toBe('clean');
+    const later = await compare(accepted, read(1));
+    if (later.kind !== 'drifted') throw new Error(later.kind);
+    expect(later.changes).toEqual([{ path: COUNT, stateValue: 0, awsValue: 1 }]);
+    const imported = await reconcileImportedProperties({
+      logicalId: 'Nat',
+      resource,
+      provider: {} as ResourceProvider,
+      observed: empty,
+    });
+    expect(imported.properties).toEqual({ [COUNT]: 0 });
   });
 
   it('does not infer a count from a malformed list or choose between ambiguous declarations', () => {

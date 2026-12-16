@@ -4390,6 +4390,7 @@
     "--principal",
     "--principal-arn",
     "--priority",
+    "--private-ip-address-count",
     "--private-ip-addresses",
     "--private-key",
     "--product-id",

@@ -36,7 +36,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
-STACK=CdkdCcNatSecondaryCountExample
+export CDKD_INTEG_RUN_ID="$(openssl rand -hex 8)"
+STACK="CdkdCcNatSecondaryCountExample-${CDKD_INTEG_RUN_ID}"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
@@ -135,6 +136,35 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 }
 jq -e '[.[].clean[] | select(.logicalId == "Nat")] | length == 1' "${WORK}/after.json" >/dev/null || {
   echo "FAIL: the NAT gateway did not compare clean" >&2; cat "${WORK}/after.json" >&2; exit 1;
+}
+
+# The last address can have a different read shape. Accept zero, reload
+# state, then check that the next out-of-band allocation is still visible.
+FIRST=$(jq -er '[.NatGatewayAddresses[] | select(.IsPrimary == false)][0].PrivateIp' <<<"${GW}")
+SECOND=$(jq -er '[.NatGatewayAddresses[] | select(.IsPrimary == false)][1].PrivateIp' <<<"${GW}")
+aws ec2 unassign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAT}" \
+  --private-ip-addresses "${FIRST}" "${SECOND}" --max-drain-duration-seconds 5 >/dev/null
+wait_addresses 0
+aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::NatGateway --identifier "${NAT}" \
+  --output json | jq -ce '.ResourceDescription.Properties | fromjson |
+    {count: .SecondaryPrivateIpAddressCount, addresses: .SecondaryPrivateIpAddresses,
+     countPresent: has("SecondaryPrivateIpAddressCount"), addressesPresent: has("SecondaryPrivateIpAddresses")}'
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+nat_record | jq -e --arg id "${NAT}" '
+  .physicalId == $id and .observedProperties.SecondaryPrivateIpAddressCount == 0
+' >/dev/null || { echo "FAIL: the accepted zero was not recorded" >&2; exit 1; }
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+aws ec2 assign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAT}" \
+  --private-ip-address-count 1 >/dev/null
+wait_addresses 1
+RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${WORK}/again.json" || RC=$?
+[ "${RC}" -eq 1 ] && jq -e '
+  [.[].drifted[] | {logicalId, changes}] == [{logicalId: "Nat", changes: [
+    {path: "SecondaryPrivateIpAddressCount", stateValue: 0, awsValue: 1}
+  ]}]
+' "${WORK}/again.json" >/dev/null || {
+  echo "FAIL: new assignment did not drift from the accepted zero" >&2; exit 1;
 }
 
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
