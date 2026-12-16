@@ -1182,3 +1182,91 @@ describe('round 6: each walk reads an Fn::Sub map as its consumer does (go-to-k/
     expect(message).not.toContain('no record of the repository');
   });
 });
+
+describe('round 7: a property map is walked value by value (go-to-k/cdkd#8440)', () => {
+  // cdk-local substitutes the env map key by key (`substituteEnvVarsFromState`
+  // ~4799-4805): an env variable NAMED `Ref` / `Fn::Sub` / `Fn::Select` is a
+  // name, and its sibling's account read still counts.
+  const VALUES: Array<[string, unknown]> = [
+    ['Ref', { Ref: 'AWS::AccountId' }],
+    ['Fn::Sub', { 'Fn::Sub': 'acct-${AWS::AccountId}' }],
+    ['a bound Sub variable', { 'Fn::Sub': ['acct-${A}', { A: { Ref: 'AWS::AccountId' } }] }],
+    ['Fn::Select', { 'Fn::Select': [0, [{ Ref: 'AWS::AccountId' }]] }],
+  ];
+  const KEYS = ['Ref', 'Fn::Sub', 'Fn::Select'];
+  const CASES = KEYS.flatMap((key) =>
+    VALUES.flatMap(([path, value]) =>
+      [SOURCES[0]!, SOURCES[1]!].map((source) => ({ key, path, value, source }))
+    )
+  );
+
+  it.each(CASES.map((c) => [`env key '${c.key}' beside a ${c.path} value | ${c.source.name}`, c] as const))(
+    'invoke-agentcore: %s asks the account once',
+    async (_, { key, value, source }) => {
+      const stack = agentStack('public.ecr.aws/x/y:1');
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+        [key]: 'literal',
+        ACCOUNT: value,
+      };
+      await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'us-east-1') as never,
+        { ...source.options, region: 'us-east-1' } as never,
+        'Agent'
+      );
+      expect(sts.calls).toHaveLength(1);
+    }
+  );
+
+  it.each([SOURCES[0]!, SOURCES[1]!])(
+    'invoke-agentcore: an authorizer list entry reading the account asks it ($name)',
+    async (source) => {
+      const stack = agentStack('public.ecr.aws/x/y:1');
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)[
+        'AuthorizerConfiguration'
+      ] = {
+        CustomJWTAuthorizer: {
+          DiscoveryUrl: 'https://idp.example.com/.well-known/openid-configuration',
+          AllowedAudience: ['a', { 'Fn::Sub': '${AWS::AccountId}-aud' }],
+        },
+      };
+      await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'us-east-1') as never,
+        { ...source.options, region: 'us-east-1' } as never,
+        'Agent'
+      );
+      expect(sts.calls).toHaveLength(1);
+    }
+  );
+
+  it('invoke-agentcore: an env map alone never reads as an expression', async () => {
+    const stack = agentStack('public.ecr.aws/x/y:1');
+    (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+      Ref: 'AWS::AccountId',
+    };
+    await buildAgentCoreImageContext(
+      stack,
+      provider(SOURCES[1]!, 'us-east-1') as never,
+      { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    // `Ref` is the variable's name, `AWS::AccountId` its literal value.
+    expect(sts.calls).toHaveLength(0);
+  });
+
+  it('invoke-agentcore: an env VALUE with two keys is no intrinsic and asks nothing', async () => {
+    const stack = agentStack('public.ecr.aws/x/y:1');
+    (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+      ACCOUNT: { Ref: 'AWS::AccountId', Other: 'x' },
+    };
+    await buildAgentCoreImageContext(
+      stack,
+      provider(SOURCES[1]!, 'us-east-1') as never,
+      { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    // cdk-local refuses a multi-key object without reading it (`substituteAgainstState`).
+    expect(sts.calls).toHaveLength(0);
+  });
+});

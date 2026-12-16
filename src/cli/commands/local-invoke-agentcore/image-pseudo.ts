@@ -16,6 +16,7 @@ import {
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
 import {
   ENV_SUBSTITUTION_RULES,
+  forEachIntrinsicValue,
   IMAGE_RESOLVER_RULES,
   walkImageIntrinsic,
 } from '../../../local/image-intrinsic-walk.js';
@@ -150,9 +151,20 @@ export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: st
       return true;
     }
     const artifact = withContainerUri(props, 'image')['AgentRuntimeArtifact'];
-    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some(
-      substitutionReadsAccount
-    );
+    // Value by value, never a structure as one expression: an env key named
+    // `Ref` or `Fn::Sub` is a variable name (go-to-k/cdkd#8440).
+    const env = props['EnvironmentVariables'];
+    const envValues =
+      env && typeof env === 'object' && !Array.isArray(env)
+        ? Object.values(env as Record<string, unknown>)
+        : [];
+    let reads = envValues.some(substitutionReadsAccount);
+    for (const structure of [props['AuthorizerConfiguration'], artifact]) {
+      forEachIntrinsicValue(structure, (value) => {
+        reads ||= substitutionReadsAccount(value);
+      });
+    }
+    return reads;
   });
 }
 

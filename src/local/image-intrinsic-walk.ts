@@ -82,6 +82,11 @@ export function walkImageIntrinsic(
     return;
   }
   const obj = node as Record<string, unknown>;
+  // An intrinsic has exactly one key: both resolvers refuse any other object
+  // without reading it (`resolveImageIntrinsicAny` ~3375, `substituteAgainstState`
+  // ~4159), so a name -> value map is never an expression. A caller holding
+  // such a map walks its values ({@link forEachIntrinsicValue}).
+  if (Object.keys(obj).length !== 1) return;
   if (typeof obj['Ref'] === 'string') {
     visit.ref?.(obj['Ref']);
     return;
@@ -135,4 +140,27 @@ export function walkImageIntrinsic(
     return;
   }
   for (const value of Object.values(obj)) walkImageIntrinsic(value, visit, rules);
+}
+
+/**
+ * Every intrinsic VALUE inside a property structure (a name -> value map, a
+ * list, a nested property object), handed to `visit` one at a time, as
+ * cdk-local substitutes them: the env map key by key (~4799-4805), an
+ * authorizer's or an artifact's leaves one by one. A structure is never read
+ * as an expression, whatever its keys are named (an env key `Ref` is a name).
+ */
+export function forEachIntrinsicValue(node: unknown, visit: (value: unknown) => void): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) forEachIntrinsicValue(item, visit);
+    return;
+  }
+  const keys = Object.keys(node);
+  if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) {
+    visit(node);
+    return;
+  }
+  for (const value of Object.values(node as Record<string, unknown>)) {
+    forEachIntrinsicValue(value, visit);
+  }
 }
