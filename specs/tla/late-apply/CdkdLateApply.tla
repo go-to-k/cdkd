@@ -30,9 +30,9 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:121; update-in-place.ts:324,
+         unsettled-convergence.ts:128; update-in-place.ts:324,
          replay-retry.ts:90): an unsettled P's previous side becomes what a
-         read of AWS returns (unsettled-convergence.ts:183).
+         read of AWS returns (unsettled-convergence.ts:190).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
@@ -45,7 +45,7 @@
          names P (`leftUnsettled`, update.ts:892), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:272;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:279;
          update-in-place.ts:687; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the

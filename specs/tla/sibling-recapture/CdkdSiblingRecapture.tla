@@ -27,7 +27,7 @@
    Code map:
      Create      the create's capture: K unset (empty, or absent on a key
                  another resource type writes), skipped by drift
-                 (drift-calculator.ts:258)
+                 (drift-calculator.ts:283)
      AddWriter   the writer's create sets K on the parent
      Recapture   an in-place update of a declared property (the drain,
                  observed-capture.ts:317) or a rollback revert
@@ -35,7 +35,7 @@
                  the read (`read` is what it read); with Name, a key the
                  earlier capture held unset, or already named, that now reads
                  set is named (undeclared-unset-recapture.ts:91, :93) and drift
-                 skips it (compare-changes.ts:148).  The update may also make
+                 skips it (compare-changes.ts:146).  The update may also make
                  AWS fill K with a default of its own when K is unset.
                  Rewrite = TRUE is this PR's first design: the baseline was
                  rewritten to the earlier unset form instead of naming K, so it

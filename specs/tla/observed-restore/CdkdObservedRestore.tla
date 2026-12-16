@@ -75,7 +75,7 @@
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
-            (settleUnsettledPrevious, unsettled-convergence.ts:121,
+            (settleUnsettledPrevious, unsettled-convergence.ts:128,
             update-in-place.ts:324), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:590, kinesis/update.ts:226, retention-restore.ts:39,
@@ -116,8 +116,8 @@
           (update-in-place.ts:855-912) and kicks off a capture
           (update-in-place.ts:954) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:272;
-          an undeclared name is proven, unsettled-convergence.ts:314).
+          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:279;
+          an undeclared name is proven, unsettled-convergence.ts:338).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:700; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.)
@@ -319,8 +319,8 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:300-307), and refuses the update
-         while it moves (unsettled-convergence.ts:121); neither writes P. *)
+         read fails (unsettled-convergence.ts:304-306, :330-331), and refuses the update
+         while it moves (unsettled-convergence.ts:128); neither writes P. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, Default, MaxDeploys, MaxOob, DeclareDefault, Lag,
