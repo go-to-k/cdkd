@@ -307,13 +307,18 @@ function sameStackEcrImage(
 ): ResolvedEcsImage {
   // A state that loaded without the repository's record is a different cause
   // from no state at all (go-to-k/cdk-local#1067): name it, in cdk-local's words.
+  // A record that holds no `RepositoryUri` is a third cause: a state was
+  // passed and has the repository, so asking for a state flag would mislead.
   const noStateCause =
     'cdkd local run-task cannot resolve the repository URI without state — ' +
     'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ';
-  const cause =
-    context?.stateResources && !Object.hasOwn(context.stateResources, repoLogicalId)
+  const records = context?.stateResources;
+  const cause = !records
+    ? noStateCause
+    : !Object.hasOwn(records, repoLogicalId)
       ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
-      : noStateCause;
+      : 'The loaded stack state records the repository but not its RepositoryUri — ' +
+        'redeploy the stack so the record carries it. Otherwise ';
   return {
     kind: 'same-stack-ecr',
     repoLogicalId,
@@ -412,17 +417,6 @@ function tryResolveImageGetAtt(
 
   const cached = context?.stateResources?.[logicalId]?.attributes?.[attr];
   if (typeof cached === 'string' && cached.length > 0) return { kind: 'resolved', uri: cached };
-  // A record without the attribute still names the deployed repository: build
-  // the URI from its physical id, as cdk-local's `Fn::Join` walk does, rather
-  // than asking for a state flag that was already passed.
-  const physicalId = context?.stateResources?.[logicalId]?.physicalId;
-  const p = context?.pseudoParameters;
-  if (attr === 'RepositoryUri' && physicalId && p?.accountId && p.region && p.urlSuffix) {
-    return {
-      kind: 'resolved',
-      uri: `${p.accountId}.dkr.ecr.${p.region}.${p.urlSuffix}/${physicalId}`,
-    };
-  }
   // A `RepositoryUri` GetAtt with no state-recorded value is the same
   // unresolvable same-stack pin as the `Fn::Join` shape. (`Arn` is not an
   // image URI, so it keeps falling through to the unparseable-Image error.)

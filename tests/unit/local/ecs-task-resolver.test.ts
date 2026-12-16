@@ -735,7 +735,7 @@ describe('resolveEcsTaskTarget', () => {
     }
   });
 
-  it('builds the RepositoryUri from the physical id when the record carries no attribute', () => {
+  it('names a recorded repository whose record carries no RepositoryUri, never asking for a state flag', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
@@ -749,18 +749,12 @@ describe('resolveEcsTaskTarget', () => {
         dependencies: [],
       },
     };
-    const pseudoParameters = {
-      accountId: '123456789012',
-      region: 'us-east-1',
-      partition: 'aws',
-      urlSuffix: 'amazonaws.com',
-    };
-    const r = resolveEcsTaskTarget('TD', [stack], { stateResources, pseudoParameters });
+    const r = resolveEcsTaskTarget('TD', [stack], { stateResources });
     const img = r.containers[0]!.image;
-    expect(img.kind).toBe('ecr');
-    if (img.kind === 'ecr') {
-      expect(img.uri).toBe('123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name');
-    }
+    expect(img.kind).toBe('same-stack-ecr');
+    const reason = img.kind === 'same-stack-ecr' ? img.unresolvedReason : '';
+    expect(reason).toContain('records the repository but not its RepositoryUri');
+    expect(reason).not.toContain('without state');
   });
 
   it('classifies a us-iso RepositoryUri from state as ECR (issue #1758, second site)', () => {
