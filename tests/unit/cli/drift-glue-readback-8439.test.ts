@@ -50,13 +50,14 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const saved = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
     listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
     verifyBucketExists: vi.fn(async () => undefined),
-    saveState: vi.fn(async () => '"etag-2"'),
+    saveState: (...args: unknown[]) => saved(...args),
   })),
 }));
 vi.mock('../../../src/state/lock-manager.js', () => ({
@@ -239,6 +240,12 @@ const driftedPaths = (out: string): string[] => {
   return report!.drifted.flatMap((d) => d.changes.map((c) => c.path));
 };
 
+/** The state the last `--accept` / `--revert` saved, as the next run loads it. */
+const lastSaved = (): { state: StackState; etag: string } => {
+  const calls = saved.mock.calls;
+  return { state: structuredClone(calls[calls.length - 1]![2] as StackState), etag: '"etag-2"' };
+};
+
 const record = (type: string, physicalId: string, extra: Partial<ResourceState>) => ({
   state: {
     version: 3,
@@ -265,6 +272,7 @@ beforeEach(() => {
     ConnectionSchemaVersion: 2,
   };
   clearWriteOnlyDriftPathsCache();
+  saved.mockReset().mockResolvedValue('"etag-2"');
   glueSend.mockReset().mockImplementation(
     async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       switch (cmd.constructor.name) {
@@ -380,6 +388,68 @@ describe('AWS::Glue::Table multi-dialect view (go-to-k/cdkd#8439)', () => {
   }
 });
 
+describe('AWS::Glue::Table: a baseline captured before the read mapped the view, further cases', () => {
+  const props = (sql: string) => ({
+    DatabaseName: 'db',
+    TableInput: {
+      Name: 'v',
+      Description: 'view',
+      TableType: 'VIRTUAL_VIEW',
+      StorageDescriptor: { Columns: structuredClone(COLUMNS) },
+      ViewDefinition: {
+        Definer: DEFINER,
+        Representations: [{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: sql, ViewExpandedText: SQL }],
+      },
+    },
+  });
+  const legacyObserved = () => ({
+    DatabaseName: 'db',
+    Name: 'v',
+    TableInput: {
+      Name: 'v',
+      Description: 'view',
+      Retention: 0,
+      TableType: 'VIRTUAL_VIEW',
+      PartitionKeys: [],
+      Parameters: {},
+      StorageDescriptor: (getTable()['Table'] as Record<string, unknown>)['StorageDescriptor'],
+    },
+  });
+
+  beforeEach(() => {
+    registry.provider = new GlueProvider();
+  });
+
+  it('--accept of a changed SQL records the whole view, so the next drift is clean', async () => {
+    live.reps = [{ ...live.reps[0], ViewOriginalText: 'SELECT 2 AS c', ViewExpandedText: 'SELECT 2 AS c' }];
+    mockGetState.mockResolvedValue(
+      record('AWS::Glue::Table', 'db|v', { properties: props(SQL), observedProperties: legacyObserved() })
+    );
+    await runDrift(['--accept', '--yes']);
+    const after = lastSaved();
+    const vd = (after.state.resources['R']!.observedProperties!['TableInput'] as Record<string, unknown>)[
+      'ViewDefinition'
+    ] as Record<string, unknown>;
+    expect(vd).toEqual(expect.objectContaining({ Definer: DEFINER, IsProtected: true, SubObjects: [] }));
+    mockGetState.mockResolvedValue(after);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a declared member holding a dynamic reference is taken as live: no phantom drift, and no reference sent', async () => {
+    const ref = '{{resolve:ssm:/view/sql}}';
+    live.description = 'changed';
+    mockGetState.mockResolvedValue(
+      record('AWS::Glue::Table', 'db|v', { properties: props(ref), observedProperties: legacyObserved() })
+    );
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['TableInput.Description']);
+    await runDrift(['--revert', '--yes']);
+    // The reference is unresolvable here (no SSM), so the revert may stop
+    // before any write; whatever it sends carries no reference.
+    expect(JSON.stringify(sent('UpdateTableCommand'))).not.toContain('{{resolve:');
+    expect(live.reps[0]!['ViewOriginalText']).toBe(SQL);
+  });
+});
+
 describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)', () => {
   const base = { Name: 'conn', ConnectionType: 'MYSQL', Description: 'conn', ConnectionProperties: { ...MYSQL } };
   const secretProps = () => ({
@@ -429,6 +499,14 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
       expect(driftedPaths(await runDrift(['--json']))).toEqual([
         'ConnectionInput.AuthenticationConfiguration.SecretArn',
       ]);
+    });
+
+    it(`${label}: a revert of a swapped secret sends the recorded one back`, async () => {
+      (live.conn['AuthenticationConfiguration'] as Record<string, unknown>)['SecretArn'] = GLUE_SECRET;
+      mockGetState.mockResolvedValue(conn(secretProps(), extra));
+      await runDrift(['--revert', '--yes']);
+      expect(live.conn['AuthenticationConfiguration']).toEqual({ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET });
+      expect(exitCode()).toBe(0);
     });
 
     it(`${label}: a Description-only revert keeps the authentication configuration`, async () => {

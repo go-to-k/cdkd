@@ -24,10 +24,12 @@
  * value back in (`write-only-gaps.ts`).
  */
 import { asRecord } from './shared.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 
 type Bag = Record<string, unknown>;
 
-/** Only the named members of `value` that are set, `undefined` when none is. */
+/** Only the named members of `value` that are set; `undefined` when `value` is no object or none is. */
 function pick(value: unknown, keys: readonly string[]): Bag | undefined {
   const record = asRecord(value);
   if (record === undefined) return undefined;
@@ -35,7 +37,7 @@ function pick(value: unknown, keys: readonly string[]): Bag | undefined {
   for (const key of keys) {
     if (record[key] !== undefined && record[key] !== null) out[key] = record[key];
   }
-  return out;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 const VIEW_REPRESENTATION_KEYS = [
@@ -54,16 +56,17 @@ const VIEW_REPRESENTATION_KEYS = [
  * `ValidationConnection` was echoed in the table's requested change.
  * Read-only members (`IsManaged`, `ViewVersionId`, a representation's
  * `IsStale`, ...) are left out: `UpdateTable` takes the input shape.
- * `undefined` when the table holds no view.
+ * `undefined` when the table holds no view, or an empty block.
  */
 export function viewDefinitionAsCfn(value: unknown): Bag | undefined {
-  const view = pick(value, ['Definer', 'IsProtected', 'SubObjects']);
-  if (view === undefined) return undefined;
+  if (asRecord(value) === undefined) return undefined;
+  const view: Bag = pick(value, ['Definer', 'IsProtected', 'SubObjects']) ?? {};
   const reps = asRecord(value)?.['Representations'];
   if (Array.isArray(reps)) {
-    view['Representations'] = reps.map((rep) => pick(rep, VIEW_REPRESENTATION_KEYS) ?? rep);
+    view['Representations'] = reps.map((rep) => pick(rep, VIEW_REPRESENTATION_KEYS) ?? {});
   }
-  return view;
+  // An empty block is no view: sent back, it would be an empty `ViewDefinition`.
+  return Object.keys(view).length > 0 ? view : undefined;
 }
 
 /**
@@ -73,11 +76,14 @@ export function viewDefinitionAsCfn(value: unknown): Bag | undefined {
  * template declaring `BasicAuthenticationCredentials` reads back the
  * `SecretArn` of the secret Glue made for them (measured on a MYSQL
  * connection, us-east-1, 2026-12-16). `CredentialBrokerProperties` is no
- * CloudFormation member. `undefined` when the connection holds none.
+ * CloudFormation member. `undefined` when the connection holds none, or one
+ * without an `AuthenticationType`.
  */
 export function authenticationConfigurationAsCfn(value: unknown): Bag | undefined {
   const auth = pick(value, ['AuthenticationType', 'SecretArn', 'KmsKeyArn']);
-  if (auth === undefined) return undefined;
+  // `AuthenticationType` is the block's one required member: a block without
+  // it, sent back whole, is one `UpdateConnection` refuses.
+  if (auth === undefined || auth['AuthenticationType'] === undefined) return undefined;
   const oauth = pick(asRecord(value)?.['OAuth2Properties'], [
     'OAuth2GrantType',
     'TokenUrl',
@@ -105,19 +111,26 @@ export const CONNECTION_UNREADABLE_AUTH_PATHS = [
   'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
 ] as const;
 
-/** `declared` laid over `live`: plain objects member by member, a list item by item. */
+/**
+ * `declared` laid over `live`: plain objects member by member, a list item by
+ * item. A declared leaf holding a dynamic reference or a redaction mask yields
+ * the live value: the record's `properties` hold the reference unresolved, and
+ * laid into the baseline it would compare as drift and a revert would send
+ * the literal reference.
+ */
 function declaredOverLive(live: unknown, declared: unknown): unknown {
+  const unsendable = carriesDynamicReference(declared) || holdsMaskLeaf(declared);
   if (Array.isArray(live) && Array.isArray(declared) && live.length === declared.length) {
     return declared.map((item, i) => declaredOverLive(live[i], item));
   }
   const liveRecord = asRecord(live);
   const declaredRecord = asRecord(declared);
-  if (liveRecord === undefined || declaredRecord === undefined || Array.isArray(declared)) {
-    return declared;
-  }
+  if (liveRecord === undefined || declaredRecord === undefined) return unsendable ? live : declared;
   const out: Bag = { ...liveRecord };
   for (const [key, value] of Object.entries(declaredRecord)) {
-    out[key] = declaredOverLive(liveRecord[key], value);
+    const merged = declaredOverLive(liveRecord[key], value);
+    if (merged === undefined) delete out[key];
+    else out[key] = merged;
   }
   return out;
 }

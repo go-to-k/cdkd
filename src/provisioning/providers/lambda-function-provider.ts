@@ -599,11 +599,10 @@ export class LambdaFunctionProvider implements ResourceProvider {
    *
    * `Code.ImageUri` IS recoverable — `GetFunction.Code.ImageUri` returns
    * the templated image URI for container Lambdas — so it is surfaced by
-   * `readCurrentState` and NOT declared drift-unknown, as is
-   * `Code.SourceKMSKeyArn` (`FunctionCodeLocation.SourceKMSKeyArn`,
-   * go-to-k/cdkd#8439): a `drift --revert` of it fills the source location
-   * declared unreadable here back in from the template (`write-only-gaps.ts`),
-   * so the code upload it changes with is sent with the template's source.
+   * `readCurrentState` and NOT declared drift-unknown. `Code.SourceKMSKeyArn`
+   * does come back (`FunctionCodeLocation.SourceKMSKeyArn`) but is not read:
+   * it changes only with a code upload, whose source no read returns, so
+   * `drift --revert` could not send it back (go-to-k/cdkd#7885).
    * `Code.S3ObjectStorageMode` has no member on that read shape at all.
    * `lambda-function-readback-parity-7885.test.ts` pins this list as exactly
    * the template members `readCurrentState` does not read.
@@ -619,6 +618,7 @@ export class LambdaFunctionProvider implements ResourceProvider {
       'Code.S3ObjectVersion',
       'Code.S3ObjectStorageMode',
       'Code.ZipFile',
+      'Code.SourceKMSKeyArn',
       // A write-only directive: no read returns it.
       'PublishToLatestPublished',
     ];

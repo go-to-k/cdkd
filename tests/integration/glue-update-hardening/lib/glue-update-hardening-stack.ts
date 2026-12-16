@@ -483,13 +483,14 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     //     Secrets Manager generates the value, so no credential is in the
     //     template (the connection is never validated against a database).
     const authSecret = new secretsmanager.Secret(this, 'AuthConnectionSecret', {
-      secretName: `${this.stackName}-auth-conn`.toLowerCase(),
+      // Run-scoped names (verify.sh's cleanup deletes them by name).
+      secretName: `${this.stackName.toLowerCase()}-auth-${run}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     new glue.CfnConnection(this, 'AuthConnection', {
       catalogId: this.account,
       connectionInput: {
-        name: `${this.stackName}-auth-connection`.toLowerCase(),
+        name: `${this.stackName.toLowerCase()}-auth-${run}`,
         connectionType: 'MYSQL',
         description: 'auth connection',
         connectionProperties: { HOST: 'cdkd-integ.invalid', PORT: '3306', DATABASE: 'cdkd' },

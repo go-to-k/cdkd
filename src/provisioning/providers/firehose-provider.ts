@@ -103,6 +103,9 @@ const DELIVERY_STREAM_READBACK_KEYS = [
   'ExtendedS3DestinationConfiguration',
   'HttpEndpointDestinationConfiguration',
   'RedshiftDestinationConfiguration',
+  // go-to-k/cdkd#8439: read when set; a stream declaring it routes through
+  // Cloud Control, so on this route it is a destination switched out of band.
+  'SnowflakeDestinationConfiguration',
   'SplunkDestinationConfiguration',
   'Tags',
 ] as const;

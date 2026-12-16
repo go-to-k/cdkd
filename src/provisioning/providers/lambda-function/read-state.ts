@@ -153,8 +153,8 @@ export async function unsettledInTransition(
  * deployed code, not the asset hash cdkd state holds, so they could
  * never match. Those keys are declared via `getDriftUnknownPaths` so
  * the drift comparator skips them, along with `Code.S3ObjectStorageMode`
- * (no read-back member). `Code.SourceKMSKeyArn` is surfaced when set
- * (go-to-k/cdkd#8439). `Code.ImageUri` IS surfaced for
+ * (no read-back member) and `Code.SourceKMSKeyArn` (see
+ * `getDriftUnknownPaths`). `Code.ImageUri` IS surfaced for
  * container Lambdas (`PackageType: 'Image'`) — AWS returns it on the
  * `GetFunction.Code.ImageUri` field, so a console-side image swap is
  * detectable as drift.
@@ -200,15 +200,11 @@ export async function readCurrentState(
     // functions; ZIP-package functions return a pre-signed S3 URL on
     // `Code.Location` which is NOT the asset key cdkd state carries
     // (the ZIP-side sub-paths stay declared via getDriftUnknownPaths).
-    // `Code.SourceKMSKeyArn` comes back as declared, and is absent when none
-    // was (measured us-east-1, 2026-12-16; go-to-k/cdkd#8439).
-    // The Code subtree is only emitted when AWS reports one of them so
+    // The Code subtree is only emitted when AWS reports an ImageUri so
     // ZIP-package functions don't get a misleading `Code: {}` placeholder.
-    const code: Record<string, unknown> = {};
-    if (resp.Code?.ImageUri !== undefined) code['ImageUri'] = resp.Code.ImageUri;
-    if (resp.Code?.SourceKMSKeyArn !== undefined)
-      code['SourceKMSKeyArn'] = resp.Code.SourceKMSKeyArn;
-    if (Object.keys(code).length > 0) result['Code'] = code;
+    if (resp.Code?.ImageUri !== undefined) {
+      result['Code'] = { ImageUri: resp.Code.ImageUri };
+    }
     result['TracingConfig'] = { Mode: cfg.TracingConfig?.Mode ?? 'PassThrough' };
     if (cfg.EphemeralStorage?.Size !== undefined) {
       result['EphemeralStorage'] = { Size: cfg.EphemeralStorage.Size };

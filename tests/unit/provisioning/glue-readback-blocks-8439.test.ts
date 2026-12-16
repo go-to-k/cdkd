@@ -36,8 +36,10 @@ describe('viewDefinitionAsCfn', () => {
     });
   });
 
-  it('answers undefined for a table holding no view', () => {
+  it('answers undefined for a table holding no view, or an empty block', () => {
     expect(viewDefinitionAsCfn(undefined)).toBeUndefined();
+    expect(viewDefinitionAsCfn({})).toBeUndefined();
+    expect(viewDefinitionAsCfn({ IsManaged: false, ViewVersionId: 0 })).toBeUndefined();
   });
 });
 
@@ -70,6 +72,14 @@ describe('authenticationConfigurationAsCfn', () => {
         OAuth2ClientApplication: { UserManagedClientApplicationClientId: 'client' },
       },
     });
+  });
+});
+
+describe('authenticationConfigurationAsCfn on an incomplete block', () => {
+  it('answers undefined for an empty block or one without AuthenticationType', () => {
+    expect(authenticationConfigurationAsCfn({})).toBeUndefined();
+    expect(authenticationConfigurationAsCfn({ SecretArn: 'arn:s' })).toBeUndefined();
+    expect(authenticationConfigurationAsCfn(undefined)).toBeUndefined();
   });
 });
 
@@ -116,6 +126,35 @@ describe('completeLegacyGlueBaseline', () => {
       expect(out.aws).toBe(aws);
     });
   }
+
+  for (const [label, value] of [
+    ['a dynamic reference', '{{resolve:ssm:/conn/secret-arn}}'],
+    ['a redaction mask', '***'],
+  ] as const) {
+    it(`takes the live value where the template holds ${label}`, async () => {
+      const declared = {
+        ConnectionInput: { Name: 'c', AuthenticationConfiguration: { AuthenticationType: 'BASIC', SecretArn: value } },
+      };
+      const out = await completeLegacyGlueBaseline(
+        'AWS::Glue::Connection',
+        { ConnectionInput: { Name: 'c' } },
+        aws,
+        declared
+      );
+      expect(out.baseline).toEqual({ ConnectionInput: { Name: 'c', AuthenticationConfiguration: live } });
+    });
+  }
+
+  it('drops a member where the template holds a reference and the live block none', async () => {
+    const declared = {
+      ConnectionInput: {
+        Name: 'c',
+        AuthenticationConfiguration: { AuthenticationType: 'BASIC', KmsKeyArn: '{{resolve:ssm:/k}}' },
+      },
+    };
+    const out = await completeLegacyGlueBaseline('AWS::Glue::Connection', { ConnectionInput: { Name: 'c' } }, aws, declared);
+    expect(out.baseline).toEqual({ ConnectionInput: { Name: 'c', AuthenticationConfiguration: live } });
+  });
 
   it('returns both inputs by identity for another type', async () => {
     const baseline = { DatabaseInput: {} };

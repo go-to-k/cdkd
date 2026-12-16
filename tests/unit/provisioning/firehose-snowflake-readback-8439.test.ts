@@ -126,6 +126,12 @@ describe('Firehose Snowflake destination read (go-to-k/cdkd#8439)', () => {
     expect(JSON.stringify(read)).not.toContain('never-returned');
   });
 
+  it('reports the block whenever set (drift readback key)', () => {
+    expect(new FirehoseProvider().getDriftReadbackKeys('AWS::KinesisFirehose::DeliveryStream')).toContain(
+      'SnowflakeDestinationConfiguration'
+    );
+  });
+
   it('declares the key material drift-unknown', () => {
     expect(new FirehoseProvider().getDriftUnknownPaths()).toEqual(
       expect.arrayContaining([

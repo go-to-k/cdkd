@@ -120,12 +120,10 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
-  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
   'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
   'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
-  'AWS::Lambda::Function Code.SourceKMSKeyArn',
   // A legacy spelling the read reports in its current one (a peer group's id, the plural / object lifecycle forms): declared unreadable it would be filled beside that one.
   'AWS::EC2::SecurityGroup SecurityGroupIngress.*.SourceSecurityGroupName',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',

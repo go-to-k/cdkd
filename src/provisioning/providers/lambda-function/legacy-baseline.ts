@@ -37,9 +37,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
  *   `LocalMountPath`) holds it whenever the live element does. A baseline
  *   element lacking it beside such a live element is completed with the
  *   declared `DirectS3Read`, else the live one.
- * - `Code.SourceKMSKeyArn` (go-to-k/cdkd#8439): read when set, as declared. A
- *   baseline lacking it beside a live one is completed with the declared key,
- *   so a key swapped live stays drift.
  *
  * Nothing is dropped from the readback, and both inputs come back by identity
  * when nothing applies.
@@ -66,9 +63,6 @@ export async function completeLegacyReadbackBaseline(
     properties['FileSystemConfigs']
   );
   if (mounts !== undefined) completed = { ...completed, FileSystemConfigs: mounts };
-
-  const code = completedSourceKey(baseline['Code'], aws['Code'], properties['Code']);
-  if (code !== undefined) completed = { ...completed, Code: code };
 
   return { baseline: completed, aws };
 }
@@ -166,18 +160,4 @@ function completedFileSystemConfigs(
     };
   });
   return changed ? out : undefined;
-}
-
-function completedSourceKey(
-  baseline: unknown,
-  aws: unknown,
-  declared: unknown
-): Record<string, unknown> | undefined {
-  if (baseline !== undefined && !isRecord(baseline)) return undefined;
-  if (!isRecord(aws) || aws['SourceKMSKeyArn'] === undefined || !isRecord(declared))
-    return undefined;
-  if (baseline?.['SourceKMSKeyArn'] !== undefined) return undefined;
-  const key = declared['SourceKMSKeyArn'];
-  if (typeof key !== 'string' || key === '') return undefined;
-  return { ...baseline, SourceKMSKeyArn: key };
 }

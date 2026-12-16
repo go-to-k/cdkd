@@ -144,9 +144,10 @@ CRAWLER_NAME_FALLBACK="${LOWER}-crawler"
 TRIGGER_NAME_FALLBACK="${LOWER}-trigger"
 EVENT_TRIGGER_NAME_FALLBACK="${LOWER}-event-trigger"
 CONNECTION_NAME="${LOWER}-connection"
-# Assertion 19 (issue #8439): the connection authenticating through a secret.
-AUTH_CONNECTION_NAME="${LOWER}-auth-connection"
-AUTH_SECRET_NAME="${LOWER}-auth-conn"
+# Assertion 19 (issue #8439): the connection authenticating through a secret,
+# and that secret, both named for this run so cleanup never deletes another's.
+AUTH_CONNECTION_NAME="${LOWER}-auth-${CDKD_TEST_RULESET_ID}"
+AUTH_SECRET_NAME="${LOWER}-auth-${CDKD_TEST_RULESET_ID}"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -784,7 +785,7 @@ fi
 view_blocks() { # the view's definition, read-only members dropped, key-sorted
   aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
     --region "${REGION}" --output json \
-    | jq -cS '.Table.ViewDefinition | {IsProtected, Definer,
+    | jq -cS '.Table.ViewDefinition | {IsProtected, Definer, SubObjects,
               Representations: [.Representations[] | del(.IsStale)]}'
 }
 auth_block() {
