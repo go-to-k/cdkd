@@ -133,6 +133,9 @@ cdkd deploy --require-approval=destructive --allow-change 'MyStack/Cache/**'
 
 # deploy: a replacement caused only by renaming the queue does not ask
 cdkd deploy --require-approval=destructive --allow-change 'MyStack/MyQueue#QueueName'
+
+# deploy: ask about every change except a Lambda code update
+cdkd deploy --require-approval=any-change --allow-change 'AWS::Lambda::Function#Code'
 ```
 
 | Selector | Destructive changes it allows |
