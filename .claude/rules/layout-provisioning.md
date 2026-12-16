@@ -10,17 +10,17 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 ## Important Files
 
-- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts** (#8351), **lambda-{version,alias}-provider.ts** (#8357), **elbv2-listener-rule-emulator-provider.ts** (#8391): emulator-only.
+- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts** (#8351), **lambda-{version,alias}-provider.ts** (#8357), **elbv2-listener-rule-emulator-provider.ts** (#8391; OIDC helpers: **elbv2/oidc-secret.ts**, #8399): emulator-only.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 
-- **name-lookup.ts** - `lookupNames` helpers (#4705). `withApiLimit` is PROCESS-wide per API key; new lookups use it.
+- **name-lookup.ts** - `lookupNames` helpers (#4705); `withApiLimit` is PROCESS-wide per API key.
 
-- **import-helpers.ts** - `resolveExplicitPhysicalId` + `normalizeAwsTagsToCfn` (strips `aws:` tags).
+- **import-helpers.ts** - `resolveExplicitPhysicalId`, `normalizeAwsTagsToCfn` (strips `aws:` tags).
 
-- **data-delete-intent.ts** - CDK auto-delete tag keys. S3 empties, ECR sends `force: true`, ONLY with the tag, `EmptyOnDelete: true` or `DeleteContext.forceDataDelete`.
+- **data-delete-intent.ts** - CDK auto-delete tag keys. S3 empties, ECR sends `force`, ONLY with the tag, `EmptyOnDelete: true` or `DeleteContext.forceDataDelete`.
 
-- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset/empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
+- **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: unset/empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
 
 - **config-shape.ts** - Shape guards for CFn config blocks, else a malformed container defaults (#1471). **A TRUTHINESS gate skips a FALSY malformed container: gate on `!= null`.** `onUnusable` (warn + default) is for UPDATE-path sites ONLY, as a rollback replays `update()` with a STATE record as desired.
 
@@ -31,14 +31,14 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 - **auxiliary-failure.ts** - `markAuxiliaryFailure`: a failing AUXILIARY write in a provider's `create()` is anchored to an id no template spells, so the name-collision classifier never credits it ([name-collision-classification.md](name-collision-classification.md), #3826); `isAuxiliaryFailure` is what `withRetry` latches to carry the mark (#3972); `isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)` tells its mark from a provider's (#3984). LEAF.
 
 - **created-resource-sink.ts** - `reportCreatedResource` / `retractCreatedResource`: the `markCreatedBeforeFailure` proof in an engine-owned AsyncLocalStorage sink, surviving the deadline that drops a late marked error (#5511). `execute.ts` scopes one sink per CREATE / UPDATE and reads it on the failure save for that operation's own unmarked `ResourceTimeoutError` (`settleReportedCreates`, `deployment/deploy-engine/execute/helpers.ts`); one after that save is lost. A retraction falls back to the earlier report; cleared on state write (`clearCreatedReport`); keyed by id + type.
-- **cloud-control/managed-stack-settle.ts** - after CC CREATE SUCCESS, reads the service's own stack (EB, #8173): failed = FAILED create, removed; unreadable = kept, warned.
+- **cloud-control/managed-stack-settle.ts** - after CC CREATE SUCCESS, reads the service's stack (EB, #8173): failed = FAILED create; unreadable = kept, warned.
 - **cloud-control/failed-create-recovery.ts** - CC CREATE FAILED, no id, AWS acted (#8179): adopts only its own.
 
 - **licensed-name-holder.ts** / **surviving-holders.ts** - Holder a create takes back (#6655) / a delete leaves (#7371).
 
-- **delete-started.ts** - `markDeleteStarted`: a `delete()` that changed the resource (detach, disable) before a refused terminal call marks its error, so a replacement's `replacedDeleteFailureVerdict` reads `'unconfirmed'` and a rollback never re-adopts the stripped survivor (#4946). Mark after a strip whose failure propagates. LEAF.
+- **delete-started.ts** - `markDeleteStarted`: a `delete()` that changed the resource (detach, disable) before a refused terminal call marks the error, so a replacement's `replacedDeleteFailureVerdict` reads `'unconfirmed'` and a rollback never re-adopts the stripped survivor (#4946). Mark after a strip whose failure propagates. LEAF.
 
-- **restore-source-guard.ts** - Refuses restoring from the cluster/DB instance or its auto snapshot/backups pre-delete (#5628); unrecorded ids: `deployment/restore-source-identity.ts`; a LEAF.
+- **restore-source-guard.ts** - Refuses restoring from the cluster/DB instance or its auto snapshot/backups pre-delete (#5628); unrecorded ids: `deployment/restore-source-identity.ts`; LEAF.
 
 - **nested-output-credentials.ts** - Which nested `Outputs.<Key>` carry a child credential (#7409): the `secretNamedAttributes` judge (16-char embedded floor) and the read-side heal of an output a row's list omits (no list, or a non-empty one: #3869 lists are indistinguishable from judged ones). `credentialValueJudgeOf` is the same judge over export values, for the exports index's `credential` marker (#7831: `export-index-store.ts`, `import-value.ts`, scrub). Provider-graph free. A LEAF but `secret-physical-id.ts`
 

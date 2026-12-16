@@ -28,7 +28,6 @@ import { awsEndpointOverrideActive } from '../../utils/aws-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { getLogger } from '../../utils/logger.js';
 import { coerceCfnBoolean, coerceCfnInteger, requireConfigString } from '../config-shape.js';
@@ -40,6 +39,11 @@ import { markNotGone } from '../not-gone.js';
 import { errorNamed, readAbsenceInRegion } from '../resource-absence.js';
 import { readTagList, refuseMalformedDesiredTags } from '../tag-list.js';
 import type { ELBv2Provider } from './elbv2-provider.js';
+import {
+  refuseSecretlessOidc,
+  withoutOidcClientSecret,
+  withoutOidcSecretMembers,
+} from './elbv2/oidc-secret.js';
 import { recordedWithSkipped } from './lambda-emulator-qualified.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
@@ -109,32 +113,6 @@ function sentTransforms(value: unknown): Bag[] | undefined {
 
 const isBag = (v: unknown): v is Bag => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/**
- * The action without its OIDC `ClientSecret`. The schema declares
- * each action's `AuthenticateOidcConfig.ClientSecret` write-only and AWS never
- * returns it, but AWS Emulator's `DescribeRules` does (1.0.1237): the
- * read-back keeps it out of state and of a revert's desired bag, as on AWS.
- */
-function withoutOidcClientSecret(action: Bag): Bag {
-  const oidc = action['AuthenticateOidcConfig'];
-  if (!isBag(oidc) || !('ClientSecret' in oidc)) return action;
-  const { ClientSecret: _secret, ...rest } = oidc;
-  return { ...action, AuthenticateOidcConfig: rest };
-}
-
-/**
- * Whether the action is `authenticate-oidc` without a `ClientSecret` to send:
- * absent, not a string, or empty / whitespace only (which leaves the rule's
- * secret as empty as no secret at all).
- */
-function oidcWithoutSecret(action: unknown): boolean {
-  if (!isBag(action)) return false;
-  const oidc = action['AuthenticateOidcConfig'];
-  if (!isBag(oidc)) return false;
-  const secret = oidc['ClientSecret'];
-  return typeof secret !== 'string' || secret.trim() === '';
-}
-
 /** CloudFormation's legacy top-level `Values` per field, and the `*Config` member AWS reads it back as. */
 const LEGACY_CONDITION_CONFIG: Readonly<Record<string, string>> = {
   'path-pattern': 'PathPatternConfig',
@@ -169,12 +147,7 @@ function configSpelledCondition(condition: unknown): unknown {
  */
 function driftAction(action: unknown): unknown {
   if (!isBag(action)) return action;
-  let out = action;
-  const oidc = out['AuthenticateOidcConfig'];
-  if (isBag(oidc) && ('UseExistingClientSecret' in oidc || 'ClientSecret' in oidc)) {
-    const { UseExistingClientSecret: _existing, ClientSecret: _secret, ...kept } = oidc;
-    out = { ...out, AuthenticateOidcConfig: kept };
-  }
+  let out = withoutOidcSecretMembers(action);
   const forward = out['ForwardConfig'];
   const arn = out['TargetGroupArn'];
   if (typeof arn === 'string' && isBag(forward)) {
@@ -553,25 +526,9 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Refuses (non-retryable), before any write, a state-borne create or update
-   * (a rollback replay, `drift --revert`) that would send an
-   * `authenticate-oidc` action without a `ClientSecret`. No read returns the
-   * secret, and AWS Emulator accepts such an action (`UseExistingClientSecret`
-   * or not) while leaving the rule's secret empty (measured, 1.0.1237), so
-   * cdkd cannot prove the update keeps the secret (`specs/tla/rule-revert`).
-   * The template path sends what it declares.
-   */
+  /** `refuseSecretlessOidc` for this type (`elbv2/oidc-secret.ts`). */
   private refuseSecretlessOidc(logicalId: string, physicalId: string, actions: Bag[]): void {
-    if (!actions.some(oidcWithoutSecret)) return;
-    throw markNonRetryable(
-      new ProvisioningError(
-        safeMsg`${logicalId}: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it (no read returns it, and the emulator accepts the update and leaves the secret empty), so nothing was changed. Deploy the stack from a template whose action declares the ClientSecret and differs from the recorded one, so the deploy sends it; or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the rule as it is.`,
-        TYPE,
-        logicalId,
-        physicalId
-      )
-    );
+    refuseSecretlessOidc(TYPE, 'rule', logicalId, physicalId, actions);
   }
 
   /**

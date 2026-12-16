@@ -28,6 +28,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
     'an imported record was never written by cdkd: no key list, so an omission only warns',
   'src/cli/commands/drift/accept.ts':
     'rewrites the baseline from an out-of-band read: keeps the own-write key list',
+  'src/provisioning/providers/elbv2/oidc-secret.ts':
+    'removes one member (an older capture of an OIDC client secret) from the same bag: keeps the key list',
   'src/cli/commands/drift/revert.ts':
     'a revert re-reads AWS, not an own create/update capture: keeps the key list',
   'src/cli/commands/scrub/noecho.ts': 'masks values of the same bag; keys unchanged',
