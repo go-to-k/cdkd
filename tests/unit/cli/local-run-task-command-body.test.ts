@@ -142,6 +142,14 @@ vi.mock('../../../src/local/detached-task-batch.js', () => ({
   assertEndpointSubnetFree: subnetPreflightMock,
 }));
 
+// go-to-k/cdkd#8403: the detached health wait, real but observed.
+const waitSpy = vi.hoisted(() => ({ fn: undefined as unknown as ReturnType<typeof vi.fn> }));
+vi.mock('../../../src/local/detached-health.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/local/detached-health.js')>();
+  waitSpy.fn = vi.fn(actual.waitForDetachedTask);
+  return { ...actual, waitForDetachedTask: waitSpy.fn };
+});
+
 vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createEcsRunState: vi.fn(() => ({ containers: [], entries: new Map() })),
@@ -464,6 +472,81 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(restore).toHaveBeenCalledOnce();
   });
 
+  it('waits for health under --detach with the default or given timeout, and not with --no-wait (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    waitSpy.fn.mockClear();
+    await runTask(['--detach']);
+    expect(waitSpy.fn).toHaveBeenCalledOnce();
+    expect(waitSpy.fn.mock.calls[0]![2]).toMatchObject({
+      timeoutSeconds: 300,
+      containerHost: '127.0.0.1',
+      stopCommand: expect.stringMatching(/^cdkd local stop-task [a-f0-9]{32}$/),
+    });
+    await runTask(['--detach', '--wait-timeout', '7']);
+    expect(waitSpy.fn.mock.calls[1]![2]).toMatchObject({ timeoutSeconds: 7 });
+    await runTask(['--detach', '--no-wait']);
+    await runTask([]);
+    expect(waitSpy.fn).toHaveBeenCalledTimes(2);
+    await runTask(['--detach', '--container-host', '0.0.0.0']);
+    expect(waitSpy.fn.mock.calls[2]![2]).toMatchObject({ containerHost: '0.0.0.0' });
+  });
+
+  it('a signal during the wait no longer runs the teardown: the task is handed off (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const before = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+    let during: number | undefined;
+    const actual = waitSpy.fn.getMockImplementation() as (...args: unknown[]) => unknown;
+    waitSpy.fn.mockImplementationOnce(async (...args: unknown[]) => {
+      during = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+      return actual(...args);
+    });
+    cleanupEcsRunMock.mockClear();
+    await runTask(['--detach']);
+    expect(during).toBe(before);
+    expect(cleanupEcsRunMock).not.toHaveBeenCalled();
+  });
+
+  it('--json --no-wait prints only the task ID (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const out = vi.spyOn(process.stdout, 'write');
+    try {
+      await runTask(['--detach', '--json', '--no-wait']);
+      const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
+      expect(Object.keys(parsed)).toEqual(['taskId']);
+    } finally {
+      out.mockRestore();
+    }
+  });
+
+  it('refuses the wait flags outside --detach before starting containers (go-to-k/cdkd#8403)', async () => {
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    const c1 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(c1.parseAsync(['Stack/Task', '--no-wait'], { from: 'user' })).rejects.toThrow(
+      '--no-wait applies only with --detach.'
+    );
+    const c2 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(c2.parseAsync(['Stack/Task', '--wait-timeout', '5'], { from: 'user' })).rejects.toThrow(
+      '--wait-timeout applies only with --detach'
+    );
+    const c3 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c3.parseAsync(['Stack/Task', '--detach', '--no-wait', '--wait-timeout', '5'], { from: 'user' })
+    ).rejects.toThrow('--wait-timeout applies only with --detach');
+    const c4 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c4.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '0'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c5 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c5.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '1e2'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c6 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c6.parseAsync(['Stack/Task', '--detach', '--wait-timeout', 'abc'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
   it('rejects --json without --detach before starting containers', async () => {
     const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
     const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
@@ -485,7 +568,11 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       await runTask(['--detach', '--json']);
       expect(process.stdout.write).toBe(out);
       const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
-      expect(parsed).toEqual({ taskId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+      // One line: the task ID and the health result (go-to-k/cdkd#8403).
+      expect(parsed).toEqual({
+        taskId: expect.stringMatching(/^[a-f0-9]{32}$/),
+        health: { status: 'none', reason: expect.stringMatching(/no essential container/) },
+      });
       expect(err.mock.calls.some(([chunk]) => String(chunk).includes('test build progress'))).toBe(true);
       expect(restoreContext).toHaveBeenCalledOnce();
     } finally {

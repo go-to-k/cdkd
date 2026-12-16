@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 //   4. realizeDockerVolumes → execFileAsync('docker', ['volume', 'create', ...])
 //   5. Per-container start loop:
 //        - awaitDependencies → execFileAsync('docker', ['wait', id])
-//          OR execFileAsync('docker', ['inspect', '--format', '{{.State.Health.Status}}', id])
+//          OR execFileAsync('docker', ['inspect', '--format', '<status exit health>', id])
 //        - execFileAsync('docker', args) → returns container id
 //        - streamContainerLogs → spawn('docker', ['logs', '-f', id])
 //   6. waitForContainerExit on the essential container
@@ -1063,7 +1063,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
       if (args[0] === 'wait') return { stdout: '0\n' };
       if (args[0] === 'inspect') {
         healthCalls += 1;
-        return { stdout: healthCalls < 3 ? 'starting\n' : 'healthy\n' };
+        return { stdout: healthCalls < 3 ? 'running 0 starting\n' : 'running 0 healthy\n' };
       }
       return { stdout: '' };
     };
@@ -1082,7 +1082,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
     captured.responder = (_cmd: string, args: string[]) => {
       if (args[0] === 'run') return { stdout: `c${++seq}\n` };
       if (args[0] === 'wait') return { stdout: '0\n' };
-      if (args[0] === 'inspect') return { stdout: 'unhealthy\n' };
+      if (args[0] === 'inspect') return { stdout: 'running 0 unhealthy\n' };
       return { stdout: '' };
     };
     const a = makeContainer({ name: 'a', essential: false });
@@ -1105,7 +1105,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
       if (args[0] === 'inspect') {
         inspectCalls += 1;
         if (inspectCalls === 1) return { err: new Error('transient'), stderr: 'no such container' };
-        return { stdout: 'healthy\n' };
+        return { stdout: 'running 0 healthy\n' };
       }
       return { stdout: '' };
     };

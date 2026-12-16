@@ -2657,6 +2657,13 @@
       ]
     },
     {
+      "name": "local-run-task-wait",
+      "annotated": true,
+      "scenarios": [
+        "local-ecs-task"
+      ]
+    },
+    {
       "name": "local-start-agentcore",
       "annotated": false,
       "scenarios": []
@@ -4519,7 +4526,8 @@
       "fixtures": [
         "local-run-task",
         "local-run-task-from-state",
-        "local-run-task-multi-container"
+        "local-run-task-multi-container",
+        "local-run-task-wait"
       ]
     },
     {
