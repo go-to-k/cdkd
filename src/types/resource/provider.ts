@@ -623,13 +623,7 @@ export interface ResourceProvider {
    */
   getDriftSendOnlyPaths?(resourceType: string): readonly string[];
 
-  /**
-   * go-to-k/cdkd#8456: dotted paths (no `*`) this provider's read started
-   * returning in a later release. Each full capture lists the ones its read
-   * left unset (`ResourceState.lateReadPathsUnsetAtCapture`); `cdkd drift`
-   * compares a baseline lacking an unlisted one with the live value there
-   * (`src/provisioning/late-read-paths.ts`). Never unlisted. Pure.
-   */
+  /** #8456: dotted paths a later release started reading; see `late-read-paths.ts`. Pure. */
   getDriftLateReadPaths?(resourceType: string): readonly string[];
 
   /**
