@@ -230,7 +230,7 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     const message = await assertEndpointSubnetFree().catch((e: Error) => e.message);
     expect(message).toContain(`${a.taskId} (target Stack/A)`);
     expect(message).toContain(`${b.taskId} (target Stack/A)`);
-    expect(message.match(/cdkd local stop-task Stack\/A$/gm)).toHaveLength(1);
+    expect(String(message).match(/cdkd local stop-task Stack\/A$/gm)).toHaveLength(1);
   });
   it('a stopped task whose containers exited still holds the subnet through its network', async () => {
     const r = task('Stack/A');
