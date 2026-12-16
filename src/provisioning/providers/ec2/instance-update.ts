@@ -93,7 +93,7 @@ export async function updateInstance(
     properties,
     previousProperties,
     context,
-    await revertComparedMappings(this, properties, previousProperties, context)
+    await revertComparedMappings(this, logicalId, properties, previousProperties, context)
   );
 
   const mask = maskerOrIdentity(context?.maskSecrets);

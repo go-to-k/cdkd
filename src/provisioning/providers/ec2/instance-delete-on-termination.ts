@@ -124,7 +124,11 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
  * gate refuses.
  */
 export async function revertComparedMappings(
-  provider: { ec2Client: EC2Client; logger: { debug(message: string): void } },
+  provider: {
+    ec2Client: EC2Client;
+    logger: { debug(message: string): void; warn(message: string): void };
+  },
+  logicalId: string,
   desired: Record<string, unknown>,
   read: Record<string, unknown>,
   context: UpdateContext | undefined
@@ -141,7 +145,12 @@ export async function revertComparedMappings(
     const ebs = ebsOf(m);
     return ebs === undefined || (ebs['VolumeSize'] != null && ebs['VolumeType'] != null);
   };
-  if (!live.every(described)) return false;
+  if (!live.every(described)) {
+    provider.logger.warn(
+      safeMsg`${logicalId} (AWS::EC2::Instance): drift --revert could not read the volume details of every BlockDeviceMappings device (a volume was gone when it was described), so no Ebs.DeleteOnTermination is changed. Run cdkd drift --revert again.`
+    );
+    return false;
+  }
   // As detection's `templateOf`: the record's template whenever it is handed
   // over (no list there declares no member, and its `LaunchTemplate` still
   // counts); the baseline stands in only when it is not.
@@ -179,21 +188,24 @@ export function withholdUnprovenArming(
   site: DeleteOnTerminationSite
 ): DeleteOnTerminationFlip[] {
   if (!flips.some((f) => f.DeleteOnTermination)) return flips;
-  // A device named twice is ambiguous: which of its mappings is the record's?
-  const named = new Set(flips.map((f) => f.DeviceName));
-  const unique =
+  // Every recorded mapping named, each name once: otherwise which mapping is
+  // the device's is ambiguous.
+  const names = Array.isArray(desired)
+    ? desired.map((m) => (isBag(m) ? m['DeviceName'] : undefined))
+    : [];
+  const unambiguous =
     Array.isArray(desired) &&
-    new Set(desired.map((m) => (isBag(m) ? m['DeviceName'] : undefined))).size === desired.length;
-  if (
-    named.size === flips.length &&
-    unique &&
-    blockDeviceMappingsDifferOnlyInDeleteOnTermination(read, desired)
-  ) {
+    names.every((n) => typeof n === 'string') &&
+    new Set(names).size === names.length;
+  if (unambiguous && blockDeviceMappingsDifferOnlyInDeleteOnTermination(read, desired)) {
     return flips;
   }
   const withheld = flips.filter((f) => f.DeleteOnTermination).map((f) => f.DeviceName);
+  const why = unambiguous
+    ? "the instance's mappings do not match the recorded ones member for member and in order"
+    : 'the recorded mappings name a device twice or not at all';
   site.warn(
-    safeMsg`${site.logicalId} (${site.resourceType}): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${withheld.join(', ')}: the instance's mappings do not match the recorded ones member for member and in order, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run cdkd drift --accept.`
+    safeMsg`${site.logicalId} (${site.resourceType}): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${withheld.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run cdkd drift --accept.`
   );
   return flips.filter((f) => !f.DeleteOnTermination);
 }

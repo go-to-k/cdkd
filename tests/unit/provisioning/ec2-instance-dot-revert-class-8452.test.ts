@@ -108,7 +108,7 @@ async function revertPlan(desired: unknown[], read: unknown[]) {
       after,
       before,
       context,
-      await revertComparedMappings(provider, after, before, context)
+      await revertComparedMappings(provider, 'Inst', after, before, context)
     ).deleteOnTermination ?? []
   );
 }

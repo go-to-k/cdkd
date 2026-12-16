@@ -120,7 +120,7 @@ async function plan(
     after,
     before,
     context as never,
-    await revertComparedMappings(provider, after, before, context as never)
+    await revertComparedMappings(provider, 'Inst', after, before, context as never)
   ).deleteOnTermination;
 }
 
@@ -180,6 +180,10 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     expect(await plan(provider, [full(true), full(false)], [readMapping('/dev/sdb', false), readMapping('/dev/sdb', true)])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: false },
     ]);
+    // Named twice with one arming flip: ambiguous, withheld, and the warning says why.
+    warnSpy.mockClear();
+    expect(await plan(provider, [full(true), full(false)], [readMapping('/dev/sdb', false), readMapping('/dev/sdb', false)])).toBeUndefined();
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('name a device twice or not at all');
     // Named once in the baseline, twice in the read: nothing pairs, nothing is sent.
     const fullAt = (device: string, dot: boolean) => ({ DeviceName: device, Ebs: { ...READ_MEMBERS[device], DeleteOnTermination: dot } });
     expect(
@@ -326,7 +330,16 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
       { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: false } },
       { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
     ];
+    warnSpy.mockClear();
     expect(await plan(provider, sparse, partial, REVERT, template)).toBeUndefined();
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('could not read the volume details');
+  });
+
+  it('a mapping with no name makes arming ambiguous', async () => {
+    const unnamed = { Ebs: { ...READ_MEMBERS['/dev/sdc'], DeleteOnTermination: true } };
+    const readUnnamed = { Ebs: { ...READ_MEMBERS['/dev/sdc'], DeleteOnTermination: true } };
+    const sdb = { DeviceName: '/dev/sdb', Ebs: { ...READ_MEMBERS['/dev/sdb'], DeleteOnTermination: true } };
+    expect(await plan(provider, [sdb, unnamed], [readMapping('/dev/sdb', false), readUnnamed])).toBeUndefined();
   });
 
   it('an unknown AMI cannot prove an empty SnapshotId is the launch value, so nothing is sent', async () => {
