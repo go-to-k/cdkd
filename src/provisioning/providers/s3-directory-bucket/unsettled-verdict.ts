@@ -8,8 +8,8 @@ import { holdsNothing } from '../s3-bucket/unsettled-verdict.js';
 import { isPlainObject } from '../s3-bucket/shared.js';
 
 /**
- * `DeleteBucketEncryption` leaves SSE-S3 (`AES256`) with no KMS key. Bucket
- * keys are not judged: S3 Express reports them on its own terms.
+ * `DeleteBucketEncryption` leaves SSE-S3 (`AES256`). Bucket keys are not
+ * judged: S3 Express reports them on its own terms.
  */
 function sseS3Default(live: unknown): boolean {
   if (!isPlainObject(live)) return false;
@@ -21,9 +21,7 @@ function sseS3Default(live: unknown): boolean {
     const sse = rule['ServerSideEncryptionByDefault'];
     if (sse === undefined) return true;
     return (
-      isPlainObject(sse) &&
-      (sse['SSEAlgorithm'] === undefined || sse['SSEAlgorithm'] === 'AES256') &&
-      sse['KMSMasterKeyID'] === undefined
+      isPlainObject(sse) && (sse['SSEAlgorithm'] === undefined || sse['SSEAlgorithm'] === 'AES256')
     );
   });
 }

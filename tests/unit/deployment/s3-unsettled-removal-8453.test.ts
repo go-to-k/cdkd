@@ -254,3 +254,61 @@ describe('every S3 key the reader reports has a removal verdict (class check)', 
     expect(judged).toBeGreaterThanOrEqual(15);
   });
 });
+
+// ------------------------------------------------- class check over the writer
+
+/** The S3 calls that change each property; a removal that sends one is not `sends-nothing`. */
+const WRITES: Readonly<Record<string, string>> = {
+  PutBucketVersioningCommand: 'VersioningConfiguration',
+  DeleteBucketEncryptionCommand: 'BucketEncryption',
+  DeleteBucketOwnershipControlsCommand: 'OwnershipControls',
+  DeletePublicAccessBlockCommand: 'PublicAccessBlockConfiguration',
+  PutPublicAccessBlockCommand: 'PublicAccessBlockConfiguration',
+  DeleteBucketTaggingCommand: 'Tags',
+  PutBucketTaggingCommand: 'Tags',
+  DeleteBucketLifecycleCommand: 'LifecycleConfiguration',
+  DeleteBucketCorsCommand: 'CorsConfiguration',
+  DeleteBucketWebsiteCommand: 'WebsiteConfiguration',
+  PutBucketLoggingCommand: 'LoggingConfiguration',
+  PutBucketNotificationConfigurationCommand: 'NotificationConfiguration',
+  DeleteBucketReplicationCommand: 'ReplicationConfiguration',
+  PutObjectLockConfigurationCommand: 'ObjectLockConfiguration',
+  PutBucketAccelerateConfigurationCommand: 'AccelerateConfiguration',
+  DeleteBucketMetricsConfigurationCommand: 'MetricsConfigurations',
+  DeleteBucketAnalyticsConfigurationCommand: 'AnalyticsConfigurations',
+  DeleteBucketIntelligentTieringConfigurationCommand: 'IntelligentTieringConfigurations',
+  DeleteBucketInventoryConfigurationCommand: 'InventoryConfigurations',
+  PutBucketAbacCommand: 'AbacStatus',
+  PutBucketDefaultStorageClassCommand: 'DefaultStorageClass',
+  DeleteBucketMetadataConfigurationCommand: 'MetadataConfiguration',
+  DeleteBucketMetadataTableConfigurationCommand: 'MetadataConfiguration',
+};
+
+describe('a removal the writer sends is judged; one it does not send is not (class check)', () => {
+  it('drives the real update from the populated read to a template declaring nothing', async () => {
+    const previous = await readBucket(true);
+    const sent = new Set<string>();
+    const provider = bucket(true);
+    const read = provider.s3Client.send.bind(provider.s3Client);
+    provider.s3Client = {
+      ...provider.s3Client,
+      send: async (command: { constructor: { name: string } }) => {
+        const key = WRITES[command.constructor.name];
+        if (key !== undefined) sent.add(key);
+        return /^(Put|Delete)/.test(command.constructor.name) ? {} : read(command as never);
+      },
+    } as unknown as S3BucketProvider['s3Client'];
+    await provider.update('B', 'b', S3, { BucketName: 'b' }, previous).catch(() => undefined);
+    // Floor: the writer sent removals for most of the population.
+    expect(sent.size).toBeGreaterThanOrEqual(12);
+    for (const [key, verdict] of S3_REMOVAL_VERDICTS) {
+      if (key === 'Tags' || key === 'BucketName') continue; // the tag comparison / a replacement
+      if (verdict === 'sends-nothing') expect(sent.has(key), `${key} is sent`).toBe(false);
+      else if (key !== 'VersioningConfiguration' && key !== 'ObjectLockConfiguration') {
+        // Versioning is never suspended and the lock rule never cleared on a
+        // bucket the read shows locked (the populated read is).
+        expect(sent.has(key), `${key} is not sent`).toBe(true);
+      }
+    }
+  });
+});

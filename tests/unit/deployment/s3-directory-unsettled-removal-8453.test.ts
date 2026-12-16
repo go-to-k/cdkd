@@ -116,4 +116,10 @@ describe('AWS::S3Express::DirectoryBucket removal verdicts', () => {
     ]);
     await expect(proof({ LifecycleConfiguration: { Rules: [] } })).resolves.toEqual([]);
   });
+
+  it('an unclassified removed name stays unsettled', () => {
+    expect(new S3DirectoryBucketProvider().unsettledValueSettled(TYPE, 'SomeNewKey', {}, { X: 1 })).toBe(
+      false
+    );
+  });
 });
