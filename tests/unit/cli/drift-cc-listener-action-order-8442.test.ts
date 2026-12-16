@@ -276,4 +276,28 @@ describe('a revert pairs an action whose nested target groups AWS reordered (go-
     );
     expect(out.wholesale).toEqual(['DefaultActions']);
   });
+
+  it('sends the template whole when a read item fits two template items in another order', () => {
+    // Each template item covers both read items: `{}` takes the element the
+    // others leave. A greedy match would miss one fit and pair them crossed.
+    const [x, y, z] = [{ K: 'x' }, { K: 'y' }, { K: 'z' }];
+    const out = withDeclaredWriteOnlyValues(
+      {
+        L: [
+          { N: [x, z, y] },
+          { N: [y, z, x] },
+        ],
+      },
+      {
+        L: [
+          { N: [{}, x, z], S: 's1' },
+          { N: [{}, y, z], S: 's2' },
+        ],
+      },
+      ['L'],
+      [['L', '*', 'S']]
+    );
+    expect(out.wholesale).toEqual(['L']);
+  });
 });
+
