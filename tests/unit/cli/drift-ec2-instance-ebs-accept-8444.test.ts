@@ -172,12 +172,8 @@ async function acceptAndRead(resource: ResourceState): Promise<ResourceState> {
   });
   const cmd = createDriftCommand();
   cmd.exitOverride();
-  let error: unknown;
-  await cmd.parseAsync(['TestStack', '--accept', '--yes'], { from: 'user' }).catch((e: unknown) => {
-    error = e;
-  });
-  // Drift exits through commander with the drift status; anything else is a failure.
-  if (error !== undefined) expect(String((error as { code?: unknown }).code ?? error)).toMatch(/exit|^commander\./);
+  // A successful --accept resolves; any exit is a failure.
+  await cmd.parseAsync(['TestStack', '--accept', '--yes'], { from: 'user' });
   const lines = [...warnSpy.mock.calls, ...infoSpy.mock.calls].map((c) => String(c[0]));
   expect(lines.filter((l) => l.includes('was NOT recorded'))).toEqual([]);
   expect(lines.some((l) => l.includes('accepted drift on 1 resource(s)'))).toBe(true);
