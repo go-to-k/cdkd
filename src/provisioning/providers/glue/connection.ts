@@ -56,6 +56,11 @@ import {
   notFoundInCatalog,
 } from './ids-catalog.js';
 import { CONNECTION_KEYS } from './readback-keys.js';
+import {
+  authenticationConfigurationAsCfn,
+  completeLegacyGlueBaseline,
+  CONNECTION_UNREADABLE_AUTH_PATHS,
+} from './readback-blocks.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function connectionWrapMaskedError(
@@ -377,12 +382,18 @@ export async function connectionGetAttribute(
 
 /**
  * go-to-k/cdkd#8427 / #8428: the two create-time validation flags, which
- * `GetConnection` never returns (they are `ConnectionInput` members only). Left
- * out of both comparison sides; a revert fills them back into the
- * `ConnectionInput` that `UpdateConnection` replaces whole.
+ * `GetConnection` never returns (they are `ConnectionInput` members only), and
+ * (go-to-k/cdkd#8439) the authentication configuration's credential members,
+ * which its response model lacks. Left out of both comparison sides; a revert
+ * fills them back into the `ConnectionInput` that `UpdateConnection` replaces
+ * whole.
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
-  return ['ConnectionInput.ValidateCredentials', 'ConnectionInput.ValidateForComputeEnvironments'];
+  return [
+    'ConnectionInput.ValidateCredentials',
+    'ConnectionInput.ValidateForComputeEnvironments',
+    ...CONNECTION_UNREADABLE_AUTH_PATHS,
+  ];
 }
 
 export async function connectionReadCurrentState(
@@ -423,6 +434,9 @@ export async function connectionReadCurrentState(
       ? pickDefined(conn.PhysicalConnectionRequirements as Record<string, unknown>)
       : {},
   };
+  // go-to-k/cdkd#8439: `UpdateConnection` refuses a connection holding one without it.
+  const auth = authenticationConfigurationAsCfn(conn.AuthenticationConfiguration);
+  if (auth !== undefined) ci['AuthenticationConfiguration'] = auth;
   const name = conn.Name ?? physicalId;
   return withRecordedCatalogId(
     {
@@ -514,5 +528,7 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
+  /** go-to-k/cdkd#8439: a baseline captured before the read mapped the authentication block. */
+  canonicalizeDriftPair: completeLegacyGlueBaseline,
   refuseCreate: connectionCreatePreflight,
 };

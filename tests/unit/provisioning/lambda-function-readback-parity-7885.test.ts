@@ -61,8 +61,6 @@ const NOT_READ: Record<string, string> = {
     'GetFunction returns a pre-signed URL (Code.Location), not the source location',
   'Code.S3ObjectStorageMode': 'no member on the read shape (FunctionCodeLocation)',
   'Code.ZipFile': 'inline source, never echoed',
-  'Code.SourceKMSKeyArn':
-    'changes only with a code upload, whose source no read returns, so drift --revert could not send it back',
   PublishToLatestPublished: 'a write-only directive: no read returns it',
 };
 
@@ -161,7 +159,11 @@ function armFull(packageType: 'Zip' | 'Image'): void {
     if (command instanceof GetFunctionCommand) {
       return Promise.resolve({
         Configuration: fullConfiguration(packageType),
-        Code: packageType === 'Image' ? { ImageUri: `${ACCOUNT}.dkr.ecr/repo:tag` } : {},
+        // go-to-k/cdkd#8439: `SourceKMSKeyArn` comes back when declared.
+        Code:
+          packageType === 'Image'
+            ? { ImageUri: `${ACCOUNT}.dkr.ecr/repo:tag` }
+            : { SourceKMSKeyArn: `arn:aws:kms:us-east-1:${ACCOUNT}:key/source` },
         Tags: { k: 'v' },
       });
     }

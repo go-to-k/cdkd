@@ -20,6 +20,7 @@ import {
   mapMskSourceDescriptionToCfn,
   mapIcebergDescriptionToCfn,
   mapHttpEndpointDescriptionToCfn,
+  mapSnowflakeDescriptionToCfn,
 } from './describe-to-cfn.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
@@ -92,8 +93,8 @@ export async function unsettledInTransition(
  * console-side ADDs to a previously-default sub-shape.
  *
  * Non-S3 destination types
- * (`Redshift`/`Elasticsearch`/`Amazonopensearchservice`/`Splunk`/`HttpEndpoint`/`AmazonOpenSearchServerless`)
- * are reverse-mapped via `mapRedshiftDescriptionToCfn` /
+ * (`Redshift`/`Elasticsearch`/`Amazonopensearchservice`/`Splunk`/`HttpEndpoint`/`AmazonOpenSearchServerless`/`Snowflake`)
+ * are reverse-mapped via `mapRedshiftDescriptionToCfn` / `mapSnowflakeDescriptionToCfn` /
  * `mapHttpEndpointDescriptionToCfn` / `mapNonS3DestinationToCfn`. The
  * SDK reuses field names between Description and Configuration for
  * these destinations, so a `pickDefinedDeep` pass-through produces a
@@ -223,6 +224,10 @@ export async function readCurrentState(
     result['HttpEndpointDestinationConfiguration'] = mapHttpEndpointDescriptionToCfn(
       dest.HttpEndpointDestinationDescription as unknown as Record<string, unknown>
     );
+  } else if (dest?.SnowflakeDestinationDescription) {
+    result['SnowflakeDestinationConfiguration'] = mapSnowflakeDescriptionToCfn(
+      dest.SnowflakeDestinationDescription as unknown as Record<string, unknown>
+    );
   }
 
   // DeliveryStreamEncryptionConfigurationInput: AWS returns the read-side
@@ -262,7 +267,8 @@ export async function readCurrentState(
  * docstring for the full rationale per category.
  *
  * Only write-only fields AWS strips from descriptions remain:
- * Redshift `Password`, HttpEndpoint `EndpointConfiguration.AccessKey`.
+ * Redshift `Password`, HttpEndpoint `EndpointConfiguration.AccessKey`,
+ * Snowflake `PrivateKey` / `KeyPassphrase`.
  * State that carries these would otherwise fire drift on every run —
  * declaring them as drift-unknown is the cleanest fix because there
  * is no AWS read API to recover their values.
@@ -278,6 +284,9 @@ export function getDriftUnknownPaths(this: FirehoseProvider): string[] {
     // Write-only fields AWS does not return on read — no API workaround.
     'RedshiftDestinationConfiguration.Password',
     'HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey',
+    // go-to-k/cdkd#8439: Snowflake key material, absent from the description.
+    'SnowflakeDestinationConfiguration.PrivateKey',
+    'SnowflakeDestinationConfiguration.KeyPassphrase',
   ];
 }
 
