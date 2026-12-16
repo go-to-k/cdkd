@@ -826,10 +826,11 @@ export class S3BucketProvider implements ResourceProvider {
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    live: unknown
+    live: unknown,
+    liveProperties?: Record<string, unknown>
   ): boolean | undefined {
     return resourceType === 'AWS::S3::Bucket'
-      ? s3UnsettledValueSettled(name, desired, live)
+      ? s3UnsettledValueSettled(name, desired, live, liveProperties)
       : undefined;
   }
   canonicalizeDriftPair(

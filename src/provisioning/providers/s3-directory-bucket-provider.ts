@@ -1,3 +1,4 @@
+import { directoryBucketUnsettledValueSettled } from './s3-directory-bucket/unsettled-verdict.js';
 import {
   S3Client,
   DeleteBucketMetricsConfigurationCommand,
@@ -200,6 +201,18 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
    * `ListBucketInventoryConfigurations`, and an inventory's `OptionalFields`
    * is a set of field names. `LifecycleConfiguration.Rules` stays ordered.
    */
+  /** go-to-k/cdkd#8453: a removed configuration settles only once the read shows it gone. */
+  unsettledValueSettled(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    live: unknown
+  ): boolean | undefined {
+    return resourceType === 'AWS::S3Express::DirectoryBucket'
+      ? directoryBucketUnsettledValueSettled(name, desired, live)
+      : undefined;
+  }
+
   getDriftUnorderedPaths(resourceType: string): string[] {
     if (resourceType !== 'AWS::S3Express::DirectoryBucket') return [];
     return ['MetricsConfigurations', 'InventoryConfigurations'];

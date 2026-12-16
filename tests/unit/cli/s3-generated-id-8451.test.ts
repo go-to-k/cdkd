@@ -198,4 +198,16 @@ describe('the baseline takes a generated Id only from the item S3 holds as decla
     const held = { LifecycleConfiguration: { Rules: [{ Id: 'gen', ...a }, b] } };
     expect(adoptGeneratedIds(baseline, held)).toEqual(held);
   });
+
+  it('an Id another declared item names is never adopted (a reorder out of band)', async () => {
+    const { adoptGeneratedIds } = await import(
+      '../../../src/provisioning/providers/s3-bucket/generated-ids.js'
+    );
+    const a = { Status: 'Enabled', Prefix: 'a/', ExpirationInDays: 1 };
+    const b = { Id: 'x', Status: 'Enabled', Prefix: 'a/', ExpirationInDays: 1 };
+    const baseline = { LifecycleConfiguration: { Rules: [a, b] } };
+    // AWS holds B first: position 0 is A's content under B's Id.
+    const aws = { LifecycleConfiguration: { Rules: [b, { Id: 'gen', ...a }] } };
+    expect(adoptGeneratedIds(baseline, aws)).toBe(baseline);
+  });
 });

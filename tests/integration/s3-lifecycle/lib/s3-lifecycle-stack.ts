@@ -378,6 +378,8 @@ export class S3LifecycleStack extends cdk.Stack {
           Prefix: 'alias/',
           Transitions: [{ TransitionInDays: update ? 60 : 90, StorageClass: 'GLACIER' }],
         },
+        // go-to-k/cdkd#8451 phase 2h: no `Id`, so S3 generates one.
+        { Status: 'Enabled', Prefix: 'idless/', ExpirationInDays: 400 },
       ]);
     }
   }

@@ -104,6 +104,10 @@ describe('S3: a removed lifecycle or notification configuration', () => {
     await expect(
       proof(provider, { ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } }, live, names)
     ).resolves.toEqual([]);
+    // Locked on the bucket though neither side declares it any more.
+    await expect(
+      proof(provider, {}, { ...live, ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } }, names)
+    ).resolves.toEqual([]);
   });
 
   it('an unclassified name stays unsettled', async () => {

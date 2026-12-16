@@ -2480,42 +2480,58 @@ fi
 echo "    [phase 2g] the unsettled NotificationConfiguration converged on the S3-generated Id"
 
 # Phase 2h (#8451): with no observed baseline, `cdkd drift` compares the
-# template, whose topic has no `Id`, against the read; it must not report the
-# Id S3 generated.
+# template, whose topic and second lifecycle rule have no `Id`, against the
+# read; it must not report the Ids S3 generated.
 echo "==> Phase 2h: drift against the template baseline accepts the S3-generated topic Id (#8451)"
 alias_rewrite "phase 2h" 'del(.observedProperties)'
 P2H_BASELINE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
   | jq -r --arg name "${ALIAS_BUCKET}" '[.resources[]
       | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)
-      | (has("observedProperties") | tostring) + ":" + ((.properties.NotificationConfiguration.TopicConfigurations // [])[0] | has("Id") | tostring)]
+      | (has("observedProperties") | tostring) + ":" + ((.properties.NotificationConfiguration.TopicConfigurations // [])[0] | has("Id") | tostring)
+        + ":" + ((.properties.LifecycleConfiguration.Rules // [])[1] | has("Id") | tostring)]
       | join(",")')"
-[ "${P2H_BASELINE}" = "false:false" ] || {
-  echo "FAIL [phase 2h]: premise: expected a template-baseline record whose topic declares no Id, got '${P2H_BASELINE}'" >&2
+[ "${P2H_BASELINE}" = "false:false:false" ] || {
+  echo "FAIL [phase 2h]: premise: expected a template-baseline record whose topic and second lifecycle rule declare no Id, got '${P2H_BASELINE}'" >&2
+  exit 1
+}
+P2H_GEN="$(aws s3api get-bucket-lifecycle-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
+  --query "length(Rules[?Prefix=='idless/' && ID != null])" --output text)"
+[ "${P2H_GEN}" = "1" ] || {
+  echo "FAIL [phase 2h]: premise: expected S3 to hold the Id-less rule under a generated Id, got '${P2H_GEN}'" >&2
   exit 1
 }
 set +e
 P2H_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
 P2H_RC=$?
 set -e
+P2H_SEEN="$(jq -r --arg stack "${STACK}" '
+  [.[] | select(.stack == $stack) | (.clean[], .drifted[]) | select(.logicalId == "AliasSpellingBucket")] | length
+' <<<"${P2H_REPORT}")" || { echo "FAIL [phase 2h]: unreadable drift report (rc=${P2H_RC}): ${P2H_REPORT}" >&2; exit 1; }
+# Neither clean nor drifted (not compared, read failed) proves nothing.
+[ "${P2H_SEEN}" = "1" ] || {
+  echo "FAIL [phase 2h]: drift did not compare AliasSpellingBucket (rc=${P2H_RC}): ${P2H_REPORT}" >&2
+  exit 1
+}
 P2H_PATHS="$(jq -r --arg stack "${STACK}" '
   [.[] | select(.stack == $stack)] as $r |
   if ($r | length) != 1 then error("no single report for the stack") else
   [$r[0].drifted[] | select(.logicalId == "AliasSpellingBucket") | (.changes // [])[].path] | join(",") end
 ' <<<"${P2H_REPORT}")" || { echo "FAIL [phase 2h]: unreadable drift report (rc=${P2H_RC}): ${P2H_REPORT}" >&2; exit 1; }
-if [[ "${P2H_PATHS}" == *NotificationConfiguration* ]]; then
-  echo "FAIL [phase 2h]: drift reports AliasSpellingBucket's notification against its template (go-to-k/cdkd#8451): '${P2H_PATHS}'" >&2
+if [[ "${P2H_PATHS}" == *NotificationConfiguration* || "${P2H_PATHS}" == *LifecycleConfiguration* ]]; then
+  echo "FAIL [phase 2h]: drift reports AliasSpellingBucket's notification or lifecycle against its template (go-to-k/cdkd#8451): '${P2H_PATHS}'" >&2
   exit 1
 fi
 # Other template-baseline differences are not this arm's; they are named, not failed.
 [ -z "${P2H_PATHS}" ] || echo "    NOTE [phase 2h]: drift reports other AliasSpellingBucket paths against its template: ${P2H_PATHS}"
-echo "    [phase 2h] the template-baseline AliasSpellingBucket notification compares clean"
+echo "    [phase 2h] the template-baseline AliasSpellingBucket notification and lifecycle compare clean"
 
 # Phase 2i (#8453): the update REMOVES both configurations while both are
 # unsettled. The proof used to skip a removed name, settling it whatever AWS
 # read back. Now it settles only once the read shows no topic, no rule and
 # EventBridge off; a read still lagging keeps the name and the next deploy
 # clears it. Which way the first read goes is AWS's timing, so the arm checks
-# what the record and AWS end at; the unit tests pin the verdict.
+# what the record and AWS end at, which the pre-fix binary reaches too: the
+# unit tests alone tell the two apart.
 echo "==> Phase 2i: remove AliasSpellingBucket's unsettled notification and lifecycle configurations (#8453)"
 alias_rewrite "phase 2i" '.unsettledProperties = ["LifecycleConfiguration", "NotificationConfiguration"]'
 [ "$(alias_unsettled)" = "LifecycleConfiguration,NotificationConfiguration" ] || {
@@ -2535,10 +2551,15 @@ fi
 P2I_TOPICS="$(aws s3api get-bucket-notification-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
   --query 'length(TopicConfigurations || `[]`)' --output text)"
 [ "${P2I_TOPICS}" = "0" ] || { echo "FAIL [phase 2i]: ${ALIAS_BUCKET} still holds ${P2I_TOPICS} topic target(s)" >&2; exit 1; }
-if aws s3api get-bucket-lifecycle-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" >/dev/null 2>&1; then
+# Only S3's not-configured answer counts: a denied or failed read proves nothing.
+if P2I_LC="$(aws s3api get-bucket-lifecycle-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" 2>&1)"; then
   echo "FAIL [phase 2i]: ${ALIAS_BUCKET} still holds a lifecycle configuration" >&2
   exit 1
 fi
+[[ "${P2I_LC}" == *NoSuchLifecycleConfiguration* ]] || {
+  echo "FAIL [phase 2i]: reading ${ALIAS_BUCKET}'s lifecycle failed: ${P2I_LC}" >&2
+  exit 1
+}
 rm -rf "${P2F_DIR}"
 P2F_DIR=""
 echo "    [phase 2i] both removals reached AWS and the record names nothing unsettled"

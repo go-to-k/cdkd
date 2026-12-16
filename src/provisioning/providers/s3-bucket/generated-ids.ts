@@ -55,6 +55,10 @@ function withoutId(item: Record<string, unknown>): Record<string, unknown> {
  */
 function adoptIds(baseline: unknown, aws: unknown): unknown[] | undefined {
   if (!Array.isArray(baseline) || !Array.isArray(aws)) return undefined;
+  // S3 refuses two items with one `Id`, and `drift --revert` sends this bag.
+  const taken = new Set<unknown>(
+    baseline.map((item: unknown) => (isPlainObject(item) ? item[ID] : undefined))
+  );
   let out: unknown[] | undefined;
   baseline.forEach((item: unknown, index) => {
     const read: unknown = aws[index];
@@ -63,7 +67,8 @@ function adoptIds(baseline: unknown, aws: unknown): unknown[] | undefined {
     // deleted out of band shifts the next one here) keeps no `Id`, or
     // `drift --revert` would send another rule's, which S3 refuses as a
     // duplicate.
-    if (!itemMatchesWithGeneratedId(item, read)) return;
+    if (!itemMatchesWithGeneratedId(item, read) || taken.has(read[ID])) return;
+    taken.add(read[ID]);
     out ??= [...baseline];
     out[index] = { ...item, [ID]: read[ID] };
   });

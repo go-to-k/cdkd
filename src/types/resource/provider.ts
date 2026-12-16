@@ -436,13 +436,16 @@ export interface ResourceProvider {
    * the provider's removal): `false` while `live` still holds what the
    * removal clears or resets, so the name stays unsettled. `undefined` there
    * means the removal sends nothing (CloudFormation keeps the value), and
-   * the name is proven by the call.
+   * the name is proven by the call. `liveProperties` is the whole read, for
+   * a removal another live setting decides (S3 versioning is never suspended
+   * on an Object Lock bucket).
    */
   unsettledValueSettled?(
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    live: unknown
+    live: unknown,
+    liveProperties?: Record<string, unknown>
   ): boolean | undefined;
 
   unsettledInTransition?(

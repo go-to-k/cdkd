@@ -400,7 +400,8 @@ export async function unsettledAfterUpdate(
           args.resourceType,
           name,
           desired,
-          live[name]
+          live[name],
+          live
         );
         if (removed === false) kept.push(name);
         continue;
@@ -417,7 +418,8 @@ export async function unsettledAfterUpdate(
         args.resourceType,
         name,
         desired,
-        live[name]
+        live[name],
+        live
       );
       if (verdict !== undefined) {
         if (!verdict) kept.push(name);

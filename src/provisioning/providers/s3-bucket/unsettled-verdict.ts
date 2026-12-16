@@ -10,6 +10,7 @@ import {
 } from './effective-items.js';
 import { listMatchesWithGeneratedIds } from './generated-ids.js';
 import { lifecycleReadIsAbsent, lifecycleSettled } from './lifecycle-baseline.js';
+import { DEFAULT_STORAGE_CLASS_UNSET } from './apply-default-storage-class.js';
 import { ABAC_DISABLED } from './metadata.js';
 import { declaresBucketObjectLock, isPlainObject } from './shared.js';
 
@@ -56,7 +57,7 @@ function notificationSettled(desired: Record<string, unknown>, live: unknown): b
 }
 
 /** Whether `value` holds nothing: absent, `null`, `''`, or containers of only those. */
-function holdsNothing(value: unknown): boolean {
+export function holdsNothing(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return true;
   if (Array.isArray(value)) return value.length === 0;
   if (isPlainObject(value)) return Object.values(value).every(holdsNothing);
@@ -119,7 +120,8 @@ export const S3_REMOVAL_VERDICTS: ReadonlyMap<string, RemovalVerdict> = new Map<
   // A name change replaces the bucket; no in-place update removes it.
   ['BucketName', 'sends-nothing'],
   ['CorsConfiguration', holdsNothing],
-  ['DefaultStorageClass', 'sends-nothing'],
+  // The removal Puts `STANDARD` (`applyDefaultStorageClassDiff`).
+  ['DefaultStorageClass', (live) => live === undefined || live === DEFAULT_STORAGE_CLASS_UNSET],
   ['IntelligentTieringConfigurations', holdsNothing],
   ['InventoryConfigurations', holdsNothing],
   ['LifecycleConfiguration', (live) => isPlainObject(live) && lifecycleReadIsAbsent(live)],
@@ -138,24 +140,36 @@ export const S3_REMOVAL_VERDICTS: ReadonlyMap<string, RemovalVerdict> = new Map<
   ['WebsiteConfiguration', holdsNothing],
 ]);
 
-/** The top-level flag or the nested `ObjectLockConfiguration.ObjectLockEnabled: Enabled`. */
-function declaresObjectLock(desired: Record<string, unknown>): boolean {
-  const nested = desired['ObjectLockConfiguration'];
+/**
+ * Object Lock declared (the top-level flag or the nested
+ * `ObjectLockConfiguration.ObjectLockEnabled: Enabled`) or read on the
+ * bucket: the writer then never suspends versioning.
+ */
+function objectLocked(
+  desired: Record<string, unknown>,
+  liveProperties: Record<string, unknown> | undefined
+): boolean {
+  const enabled = (config: unknown): boolean =>
+    isPlainObject(config) && config['ObjectLockEnabled'] === 'Enabled';
   return (
     declaresBucketObjectLock(desired) ||
-    (isPlainObject(nested) && nested['ObjectLockEnabled'] === 'Enabled')
+    enabled(desired['ObjectLockConfiguration']) ||
+    enabled(liveProperties?.['ObjectLockConfiguration'])
   );
 }
 
 export function s3UnsettledValueSettled(
   name: string,
   desired: Record<string, unknown>,
-  live: unknown
+  live: unknown,
+  liveProperties?: Record<string, unknown>
 ): boolean | undefined {
   if (desired[name] === undefined) {
     // The provider never suspends versioning on an Object Lock bucket: it
     // warns and keeps the previous status, so the removal sent nothing.
-    if (name === 'VersioningConfiguration' && declaresObjectLock(desired)) return undefined;
+    if (name === 'VersioningConfiguration' && objectLocked(desired, liveProperties)) {
+      return undefined;
+    }
     const removed = S3_REMOVAL_VERDICTS.get(name);
     if (removed === undefined) return false;
     return removed === 'sends-nothing' ? undefined : removed(live);
