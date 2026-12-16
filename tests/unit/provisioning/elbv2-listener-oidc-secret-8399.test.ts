@@ -94,6 +94,13 @@ describe('the shared OIDC secret helpers', () => {
   it('reads any other action as having nothing to send', () => {
     expect(oidcWithoutSecret(actions({})[1])).toBe(false);
     expect(oidcWithoutSecret('x')).toBe(false);
+    expect(oidcWithoutSecret({ Type: 'forward' })).toBe(false);
+  });
+
+  it('reads an authenticate-oidc action with no readable config as secret-less', () => {
+    expect(oidcWithoutSecret({ Type: 'authenticate-oidc' })).toBe(true);
+    expect(oidcWithoutSecret({ Type: 'authenticate-oidc', AuthenticateOidcConfig: null })).toBe(true);
+    expect(oidcWithoutSecret({ Type: 'authenticate-oidc', AuthenticateOidcConfig: 'x' })).toBe(true);
   });
 
   it('strips the secret for a read-back, and both members for a comparison', () => {
@@ -151,11 +158,18 @@ describe('the listener drift comparison (go-to-k/cdkd#8399)', () => {
     ['a template secret', { ClientSecret: 'tmpl' }],
     ['a secret captured on the emulator before the strip', { ClientSecret: 'old-plaintext' }],
     ['UseExistingClientSecret', { UseExistingClientSecret: true }],
-  ])('reads a baseline holding %s as clean against the stripped read-back', async (_label, extra) => {
+  ])('reads a baseline holding %s as clean against the stripped read-back on AWS Emulator', async (_label, extra) => {
+    emulator(true);
     await expect(drift({ ...listener(extra), Tags: [] }, live)).resolves.toEqual([]);
   });
 
+  it('compares as before on AWS, where a template secret keeps the default actions in a revert payload', async () => {
+    const changes = await drift({ ...listener({ ClientSecret: 'tmpl' }), Tags: [] }, live);
+    expect(changes.map((c) => c.path)).toEqual(['DefaultActions']);
+  });
+
   it('still reports a changed default action', async () => {
+    emulator(true);
     const changes = await drift(
       { ...listener({ ClientSecret: 'tmpl' }), Tags: [] },
       { ...live, DefaultActions: actions({ ClientId: 'other' }) }
@@ -164,6 +178,7 @@ describe('the listener drift comparison (go-to-k/cdkd#8399)', () => {
   });
 
   it('returns a bag of another type, or without a list, as it is', () => {
+    emulator(true);
     const bag = { DefaultActions: actions({ ClientSecret: 's' }) };
     expect(provider.canonicalizeDriftProperties('AWS::ElasticLoadBalancingV2::TargetGroup', bag)).toBe(bag);
     const plain = { Port: 443 };

@@ -64,6 +64,14 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   loadProviderClasses: vi.fn(async () => ({})),
   registerAllProviders: vi.fn(),
 }));
+// The real listener update, for what it SENDS: the ELBv2 client it builds.
+const elbv2Send = vi.hoisted(() => vi.fn(async (_cmd: unknown) => ({})));
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-elastic-load-balancing-v2')>()),
+  ElasticLoadBalancingV2Client: function ElasticLoadBalancingV2Client() {
+    return { send: elbv2Send, config: { region: async () => 'us-east-1' } };
+  },
+}));
 vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: vi.fn(() => ({ readCurrentState: vi.fn(async () => undefined) })),
 }));
@@ -71,6 +79,10 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { withoutRecordedOidcSecrets } from '../../../src/provisioning/providers/elbv2/oidc-secret.js';
+import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+
+const emulator = (on: boolean) =>
+  setAwsEndpointOverrideSource(on ? () => ({ endpoint: 'https://127.0.0.1:9297' }) : undefined);
 
 const LISTENER = 'AWS::ElasticLoadBalancingV2::Listener';
 const OIDC = { Issuer: 'https://idp.example.com', ClientId: 'cdkd' };
@@ -135,7 +147,70 @@ beforeEach(() => {
     throw new Error('__exit__');
   }) as never);
 });
-afterEach(() => exitSpy.mockRestore());
+afterEach(() => {
+  exitSpy.mockRestore();
+  emulator(false);
+});
+
+/** A record with no captured read-back: drift compares against the template. */
+const templateOnly = (): { state: StackState; etag: string } => {
+  const s = state();
+  const { observedProperties: _observed, ...record } = s.state.resources['L']!;
+  s.state.resources['L'] = record as ResourceState;
+  return s;
+};
+const modifyListenerInputs = () =>
+  elbv2Send.mock.calls
+    .map(([cmd]) => cmd as unknown as { constructor: { name: string }; input: Record<string, unknown> })
+    .filter((cmd) => cmd.constructor.name === 'ModifyListenerCommand')
+    .map((cmd) => cmd.input);
+
+describe('a port-only drift --revert of an OIDC listener with a template baseline (go-to-k/cdkd#8399)', () => {
+  beforeEach(() => {
+    const real = new ELBv2Provider();
+    provider.update.mockImplementation(real.update.bind(real));
+    elbv2Send.mockReset().mockResolvedValue({});
+    mockGetState.mockResolvedValue(templateOnly());
+  });
+
+  it('on AWS still sends the default actions with the template secret ModifyListener requires', async () => {
+    await runDrift(['--revert', '--yes']);
+    const [input] = modifyListenerInputs();
+    expect(input?.['Port']).toBe(9443);
+    expect(JSON.stringify(input?.['DefaultActions'])).toContain('"ClientSecret":"tmpl"');
+  });
+
+  it('on AWS Emulator is refused before any write: the payload would carry the secret-less read-back', async () => {
+    emulator(true);
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalled();
+    expect(modifyListenerInputs()).toEqual([]);
+  });
+});
+
+describe('a listener whose properties an older cdkd import took from the emulator read-back (go-to-k/cdkd#8399)', () => {
+  const imported = (): { state: StackState; etag: string } => {
+    const s = state();
+    const record = s.state.resources['L']!;
+    record.properties = { ...record.properties, DefaultActions: actions({ ...OIDC, ClientSecret: 'live-plaintext' }) };
+    return s;
+  };
+
+  it('on AWS Emulator, drift --accept writes both bags back without it', async () => {
+    emulator(true);
+    mockGetState.mockResolvedValue(imported());
+    await runDrift(['--accept', '--yes']);
+    const saved = mockSaveState.mock.calls.at(-1)![2].resources['L']!;
+    expect(saved.observedProperties?.['Port']).toBe(9444);
+    expect(JSON.stringify(saved)).not.toContain('live-plaintext');
+    expect(JSON.stringify(saved)).not.toContain('old-plaintext');
+  });
+
+  it('on AWS, keeps properties as the declared secret a revert must send', () => {
+    const input = imported().state;
+    expect(withoutRecordedOidcSecrets(input).resources['L']!.properties).toBe(input.resources['L']!.properties);
+  });
+});
 
 describe('a listener record holding an older capture of the OIDC client secret (go-to-k/cdkd#8399)', () => {
   it('drift --accept of a port-only drift writes the record back without it', async () => {

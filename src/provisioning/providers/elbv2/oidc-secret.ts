@@ -12,6 +12,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors/marks.js'
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 type Bag = Record<string, unknown>;
 
@@ -49,12 +50,16 @@ export function withoutOidcSecretMembers<T>(action: T): T {
 /**
  * Whether the action is `authenticate-oidc` without a `ClientSecret` to send:
  * absent, not a string, or empty / whitespace only (which leaves the secret
- * as empty as no secret at all).
+ * as empty as no secret at all), or an `authenticate-oidc` action with no
+ * readable `AuthenticateOidcConfig` at all.
  */
 export function oidcWithoutSecret(action: unknown): boolean {
   if (!isBag(action)) return false;
   const oidc = action['AuthenticateOidcConfig'];
-  if (!isBag(oidc)) return false;
+  if (!isBag(oidc)) {
+    const type = action['Type'];
+    return typeof type === 'string' && type.toLowerCase() === 'authenticate-oidc';
+  }
   const secret = oidc['ClientSecret'];
   return typeof secret !== 'string' || secret.trim() === '';
 }
@@ -78,7 +83,7 @@ export function refuseSecretlessOidc(
   if (!Array.isArray(actions) || !actions.some(oidcWithoutSecret)) return;
   throw markNonRetryable(
     new ProvisioningError(
-      safeMsg`${logicalId}: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it (no read returns it, and the emulator accepts the update and leaves the secret empty), so nothing was changed. Deploy the stack from a template whose action declares the ClientSecret and differs from the recorded one, so the deploy sends it; or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the ${noun} as it is.`,
+      safeMsg`${logicalId}: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it (no read returns it, and the emulator accepts such a write and leaves the secret empty), so nothing was changed. Deploy the stack from a template whose action declares the ClientSecret and differs from the recorded one, so the deploy sends it; or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the ${noun} as it is.`,
       resourceType,
       logicalId,
       physicalId
@@ -92,17 +97,36 @@ const RECORDED_ACTION_KEYS: Readonly<Record<string, string>> = {
   'AWS::ElasticLoadBalancingV2::ListenerRule': 'Actions',
 };
 
-/** The record with its recorded actions' OIDC secret taken out; identity when none. */
+/** The bag with its actions' OIDC secret taken out under `key`; identity when none. */
+function withoutBagOidcSecret(bag: unknown, key: string): unknown {
+  if (!isBag(bag)) return bag;
+  const actions = bag[key];
+  if (!Array.isArray(actions)) return bag;
+  const stripped = actions.map((a) => withoutOidcClientSecret(a));
+  return stripped.every((a, i) => a === actions[i]) ? bag : { ...bag, [key]: stripped };
+}
+
+/**
+ * The record with its recorded actions' OIDC secret taken out; identity when
+ * none. `observedProperties` always: no AWS read holds it. `properties` on
+ * AWS Emulator only, where an older `cdkd import` may have recorded the
+ * emulator's read-back there; on AWS it is the template's declared secret,
+ * which a revert or rollback must still send.
+ */
 function withoutRecordOidcSecret(record: unknown): unknown {
   if (!isBag(record) || typeof record['resourceType'] !== 'string') return record;
-  const observed = record['observedProperties'];
   const key = RECORDED_ACTION_KEYS[record['resourceType']];
-  if (key === undefined || !isBag(observed)) return record;
-  const actions = observed[key];
-  if (!Array.isArray(actions)) return record;
-  const stripped = actions.map((a) => withoutOidcClientSecret(a));
-  if (stripped.every((a, i) => a === actions[i])) return record;
-  return { ...record, observedProperties: { ...observed, [key]: stripped } };
+  if (key === undefined) return record;
+  const observed = withoutBagOidcSecret(record['observedProperties'], key);
+  const properties = awsEndpointOverrideActive()
+    ? withoutBagOidcSecret(record['properties'], key)
+    : record['properties'];
+  if (observed === record['observedProperties'] && properties === record['properties'])
+    return record;
+  const out: Bag = { ...record };
+  if (observed !== record['observedProperties']) out['observedProperties'] = observed;
+  if (properties !== record['properties']) out['properties'] = properties;
+  return out;
 }
 
 /** A list of `{ state: <record> }` entries (orphans, superseded records) with each record stripped. */
