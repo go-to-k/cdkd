@@ -14,7 +14,11 @@ import {
   repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
-import { walkImageIntrinsic } from '../../../local/image-intrinsic-walk.js';
+import {
+  ENV_SUBSTITUTION_RULES,
+  IMAGE_RESOLVER_RULES,
+  walkImageIntrinsic,
+} from '../../../local/image-intrinsic-walk.js';
 import { getEmbedConfig } from 'cdk-local';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -99,29 +103,12 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
  * its body references.
  */
 function substitutionReadsAccount(node: unknown): boolean {
-  if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(substitutionReadsAccount);
-  const o = node as Record<string, unknown>;
-  if (o['Ref'] === 'AWS::AccountId') return true;
-  if ('Fn::Sub' in o) {
-    const arg = o['Fn::Sub'];
-    const body = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
-    const vars =
-      Array.isArray(arg) && arg[1] && typeof arg[1] === 'object' && !Array.isArray(arg[1])
-        ? (arg[1] as Record<string, unknown>)
-        : {};
-    if (typeof body !== 'string') return false;
-    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
-      const key = m[1]!;
-      if (
-        Object.hasOwn(vars, key) ? substitutionReadsAccount(vars[key]) : key === 'AWS::AccountId'
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-  return Object.values(o).some(substitutionReadsAccount);
+  let account = false;
+  const name = (key: string) => {
+    if (key === 'AWS::AccountId') account = true;
+  };
+  walkImageIntrinsic(node, { ref: name, placeholder: name }, ENV_SUBSTITUTION_RULES);
+  return account;
 }
 
 /** Whether a (non-repository) image intrinsic reads `${AWS::AccountId}`, in the arm the image resolver selects. */
@@ -130,7 +117,7 @@ function imageReadsAccount(node: unknown): boolean {
   const name = (key: string) => {
     if (key === 'AWS::AccountId') account = true;
   };
-  walkImageIntrinsic(node, { ref: name, placeholder: name });
+  walkImageIntrinsic(node, { ref: name, placeholder: name }, IMAGE_RESOLVER_RULES);
   return account;
 }
 

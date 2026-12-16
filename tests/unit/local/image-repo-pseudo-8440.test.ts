@@ -81,6 +81,23 @@ vi.mock('../../../src/cli/commands/local-state-source.js', async (importOriginal
 
 // The bootstrap-marker read (`--from-state` with a custom-named ECR image) asks
 // STS for the state bucket; not what this file measures.
+// Lets a case make the resolver's Nth call throw (the image call is the 2nd).
+const resolverHook = vi.hoisted(() => ({
+  throwOn: undefined as undefined | { call: number; error: unknown },
+  calls: 0,
+}));
+vi.mock('../../../src/local/agentcore-resolver.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/local/agentcore-resolver.js')>();
+  return {
+    ...actual,
+    resolveAgentCoreTarget: (...args: Parameters<typeof actual.resolveAgentCoreTarget>) => {
+      resolverHook.calls += 1;
+      if (resolverHook.throwOn?.call === resolverHook.calls) throw resolverHook.throwOn.error;
+      return actual.resolveAgentCoreTarget(...args);
+    },
+  };
+});
+
 vi.mock('../../../src/cli/commands/local-state-loader.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   loadBootstrapContainerRepo: async () => undefined,
@@ -1027,5 +1044,141 @@ describe('round 5: shapes the pre-PR head resolved keep resolving (go-to-k/cdkd#
       'Fn::Join': ['', [{ 'Fn::Select': [index, [{ 'Fn::Sub': '${Repo}' }, 'public.ecr.aws/x/y']] }, ':1']],
     };
     expect(detectEcsImageResolutionNeeds(taskStack(image)).needsStateResources).toBe(state);
+  });
+});
+
+describe('round 6: each walk reads an Fn::Sub map as its consumer does (go-to-k/cdkd#8440)', () => {
+  const FROM_STATE = SOURCES[0]!;
+  const CFN = SOURCES[1]!;
+  afterEach(() => {
+    resolverHook.throwOn = undefined;
+    resolverHook.calls = 0;
+  });
+
+  // cdk-local's image resolver reads only the TEMPLATE: `${Repo}` is the
+  // repository even beside a same-named variable (the pre-PR outcome).
+  const SHADOWED_REPO = { 'Fn::Sub': ['public.ecr.aws/org/${Repo}:1', { Repo: 'demo' }] };
+  const SHADOWED_ACCOUNT = {
+    'Fn::Sub': ['${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1', { 'AWS::AccountId': 'shadowed' }],
+  };
+
+  it('run-task: ${Repo} beside a same-named variable reads the repository record', async () => {
+    const stack = taskStack(SHADOWED_REPO);
+    expect(detectEcsImageResolutionNeeds(stack).needsStateResources).toBe(true);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(FROM_STATE, 'us-east-1') as never, {
+      ...FROM_STATE.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'public',
+      uri: `public.ecr.aws/org/${REPO}:1`,
+    });
+  });
+
+  it('run-task: ${AWS::AccountId} beside a same-named variable is the account: one STS call', async () => {
+    const stack = taskStack(SHADOWED_ACCOUNT);
+    const { context } = await buildEcsImageResolutionContext(stack, undefined, {
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: `${DEPLOY}.dkr.ecr.us-east-1.amazonaws.com/x:1`,
+    });
+    expect(sts.calls).toHaveLength(1);
+  });
+
+  it('invoke-agentcore: ${Repo} beside a same-named variable reads the repository record', async () => {
+    const stack = agentStack(SHADOWED_REPO);
+    const { context } = await buildAgentCoreImageContext(stack, provider(FROM_STATE, 'us-east-1') as never, {
+      ...FROM_STATE.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+      `public.ecr.aws/org/${REPO}:1`
+    );
+  });
+
+  it.each([
+    ['${AWS::AccountId} beside a same-named variable', SHADOWED_ACCOUNT],
+    ['a non-repository ${AWS::AccountId} image', { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1' }],
+  ])('invoke-agentcore: %s is the run account: one STS call', async (_, image) => {
+    const stack = agentStack(image);
+    const { context } = await buildAgentCoreImageContext(
+      stack,
+      provider(CFN, 'us-east-1') as never,
+      { ...CFN.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+      `${CALLER}.dkr.ecr.us-east-1.amazonaws.com/x:1`
+    );
+    expect(sts.calls).toHaveLength(1);
+  });
+
+  // The two rules differ on these shapes: an image ignores the map, the env
+  // substitution reads the bound variable.
+  it.each([
+    ['env: ${A} bound to Ref AWS::AccountId asks', 'env', { 'Fn::Sub': ['x-${A}', { A: { Ref: 'AWS::AccountId' } }] }, 1],
+    ['env: ${AWS::AccountId} bound to a literal asks nothing', 'env', { 'Fn::Sub': ['${AWS::AccountId}', { 'AWS::AccountId': 'lit' }] }, 0],
+    ['image: ${A} bound to Ref AWS::AccountId asks nothing', 'image', { 'Fn::Sub': ['public.ecr.aws/x/${A}:1', { A: { Ref: 'AWS::AccountId' } }] }, 0],
+    ['image: ${AWS::AccountId} bound to a literal asks', 'image', { 'Fn::Sub': ['${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1', { 'AWS::AccountId': 'lit' }] }, 1],
+  ])('invoke-agentcore %s', async (_, where, value, calls) => {
+    const stack = agentStack(where === 'image' ? value : 'public.ecr.aws/x/y:1');
+    if (where === 'env') {
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+        V: value,
+      };
+    }
+    await buildAgentCoreImageContext(
+      stack,
+      provider(CFN, 'us-east-1') as never,
+      { ...CFN.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(sts.calls).toHaveLength(calls);
+  });
+
+  it('run-task: an image ignores the map — ${A} bound to Ref Repo needs no state', () => {
+    const image = { 'Fn::Sub': ['123456789012.dkr.ecr.${AWS::Region}.amazonaws.com/${A}:1', { A: { Ref: 'Repo' } }] };
+    expect(detectEcsImageResolutionNeeds(taskStack(image)).needsStateResources).toBe(false);
+  });
+
+  const JOIN = SHAPES.find((s) => s.name === 'fromEcrRepository Fn::Join')!;
+
+  it('invoke-agentcore: a failure that is not an AgentCoreResolutionError is rethrown unchanged', async () => {
+    // The record lacks the repository, so a resolution error WOULD be renamed.
+    const stack = agentStack(JOIN.image);
+    const empty = {
+      ...provider(CFN, 'us-east-1'),
+      load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: {} })),
+    };
+    const { context } = await buildAgentCoreImageContext(stack, empty as never, {
+      ...CFN.options,
+      region: 'us-east-1',
+    } as never);
+    const boom = new TypeError('not a resolution error');
+    resolverHook.calls = 0;
+    resolverHook.throwOn = { call: 2, error: boom };
+    expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(boom);
+  });
+
+  it('invoke-agentcore: a non-Join image failure keeps its own message', async () => {
+    const stack = agentStack({ 'Fn::GetAtt': ['Repo', 'RepositoryUri'] });
+    const empty = {
+      ...provider(CFN, 'us-east-1'),
+      load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: {} })),
+    };
+    const { context } = await buildAgentCoreImageContext(stack, empty as never, {
+      ...CFN.options,
+      region: 'us-east-1',
+    } as never);
+    let message = '';
+    try {
+      resolveAgentCoreTargetWithImageContext('Agent', [stack], context);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain('ContainerConfiguration.ContainerUri');
+    expect(message).not.toContain('no record of the repository');
   });
 });

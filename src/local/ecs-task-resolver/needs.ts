@@ -4,7 +4,7 @@ import type { TemplateResource } from '../../types/resource.js';
 import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } from './image.js';
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
-import { walkImageIntrinsic } from '../image-intrinsic-walk.js';
+import { IMAGE_RESOLVER_RULES, walkImageIntrinsic } from '../image-intrinsic-walk.js';
 import { imageRepositoryReference } from '../image-repo-pseudo.js';
 
 export function detectEcsImageResolutionNeeds(
@@ -252,7 +252,7 @@ function inspectImageForSubstitutions(
     if (key === 'AWS::AccountId') account = true;
     else if (key.startsWith('AWS::')) pseudo = true;
   };
-  walkImageIntrinsic(root, { ref: name, placeholder: name });
+  walkImageIntrinsic(root, { ref: name, placeholder: name }, IMAGE_RESOLVER_RULES);
   const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
   // The state need is its own question: cdk-local's `Fn::Join` walk refuses
   // without a state record when ANY arm holds a `Ref` / `Fn::GetAtt` object to

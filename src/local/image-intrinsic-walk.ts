@@ -12,9 +12,10 @@
  *   element is only known once it is built.
  * - `Fn::If` visits both arms: conditions are not evaluated here, and the
  *   image resolver does not reduce `Fn::If` at all, so neither arm resolves.
- * - `Fn::Sub` reports each `${...}` placeholder of its body; a placeholder
- *   bound in its variable map walks that variable, and an unreferenced
- *   variable is not visited (`${!Literal}` is an escape).
+ * - `Fn::Sub` reports each `${...}` placeholder of its body (`${!Literal}` is
+ *   an escape). How its variable map binds is the CONSUMER's rule, passed as
+ *   {@link IntrinsicWalkRules}: the image resolver ignores the map, the env
+ *   substitution reads the bound variables.
  *
  * Cross-stack references are NOT probed here: cdk-local pre-resolves every
  * nested `Fn::ImportValue` / `Fn::GetStackOutput` of a value, selected or
@@ -37,10 +38,47 @@ function staticIndex(raw: unknown): number | undefined {
   return undefined;
 }
 
-export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor): void {
+/** How a walk reads `Fn::Select` and an `Fn::Sub` variable map: its consumer's rules. */
+export interface IntrinsicWalkRules {
+  /** `static`: a static index over a literal list visits only that element; `all`: every element. */
+  select: 'static' | 'all';
+  /** `ignored`: every body placeholder is a template reference, the map is never read; `referenced`: a bound placeholder reads its variable. */
+  subVariables: 'ignored' | 'referenced';
+}
+
+/**
+ * cdk-local 0.174.1's IMAGE resolver (`dist/local-studio-C6_8lHG-.js`):
+ * `resolveImageIntrinsicAny` picks the static `Fn::Select` element (~3436) and
+ * reads only an `Fn::Sub` TEMPLATE (~3469-3476, and `resolveImageUri` ~5156-5158
+ * for `invoke-agentcore`), handing it to `substituteImagePlaceholders` (~3479),
+ * which never reads the variable map. cdkd's own top-level `Fn::Sub` image
+ * (`extractImageString`) takes the template the same way.
+ */
+export const IMAGE_RESOLVER_RULES: IntrinsicWalkRules = {
+  select: 'static',
+  subVariables: 'ignored',
+};
+
+/**
+ * cdk-local 0.174.1's ENV substitution (`substituteAgainstState`):
+ * `resolveSelect` resolves its whole list (~4405) and `resolveSub` resolves a
+ * placeholder bound in the map from that variable (~4304), a bare one as a
+ * template reference.
+ */
+export const ENV_SUBSTITUTION_RULES: IntrinsicWalkRules = {
+  select: 'all',
+  subVariables: 'referenced',
+};
+
+export function walkImageIntrinsic(
+  node: unknown,
+  visit: ImageIntrinsicVisitor,
+  /** The consumer's rules, pinned at each call site. */
+  rules: IntrinsicWalkRules
+): void {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const item of node) walkImageIntrinsic(item, visit);
+    for (const item of node) walkImageIntrinsic(item, visit, rules);
     return;
   }
   const obj = node as Record<string, unknown>;
@@ -60,15 +98,20 @@ export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor):
   }
   if ('Fn::Select' in obj) {
     const arg = obj['Fn::Select'];
-    if (Array.isArray(arg) && arg.length === 2 && Array.isArray(arg[1])) {
+    if (
+      rules.select === 'static' &&
+      Array.isArray(arg) &&
+      arg.length === 2 &&
+      Array.isArray(arg[1])
+    ) {
       const index = staticIndex(arg[0]);
       if (index !== undefined) {
         // Out of range selects nothing, as the resolver reads it.
-        if (index >= 0 && index < arg[1].length) walkImageIntrinsic(arg[1][index], visit);
+        if (index >= 0 && index < arg[1].length) walkImageIntrinsic(arg[1][index], visit, rules);
         return;
       }
     }
-    walkImageIntrinsic(arg, visit);
+    walkImageIntrinsic(arg, visit, rules);
     return;
   }
   if ('Fn::Sub' in obj) {
@@ -79,15 +122,17 @@ export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor):
         ? (arg[1] as Record<string, unknown>)
         : {};
     if (typeof body === 'string') {
-      // `${!Literal}` is an escape, not a reference. A name bound in the
-      // variable map is that variable; an unreferenced variable is never read.
+      // `${!Literal}` is an escape, not a reference.
       for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) {
         const key = m[1]!;
-        if (Object.hasOwn(vars, key)) walkImageIntrinsic(vars[key], visit);
-        else visit.placeholder?.(key);
+        if (rules.subVariables === 'referenced' && Object.hasOwn(vars, key)) {
+          walkImageIntrinsic(vars[key], visit, rules);
+        } else {
+          visit.placeholder?.(key);
+        }
       }
     }
     return;
   }
-  for (const value of Object.values(obj)) walkImageIntrinsic(value, visit);
+  for (const value of Object.values(obj)) walkImageIntrinsic(value, visit, rules);
 }

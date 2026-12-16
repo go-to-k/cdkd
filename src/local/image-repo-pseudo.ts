@@ -25,7 +25,7 @@
 import type { TemplateResource } from '../types/resource.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { injectiveKey } from '../state/record-keys.js';
-import { walkImageIntrinsic } from './image-intrinsic-walk.js';
+import { IMAGE_RESOLVER_RULES, walkImageIntrinsic } from './image-intrinsic-walk.js';
 import {
   derivePseudoParametersFromRegion,
   type ImageResolutionContext,
@@ -77,15 +77,19 @@ export function imageRepositoryReference(
     repo ??= lid;
     if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) needsAccount = true;
   };
-  walkImageIntrinsic(root, {
-    ref: name,
-    placeholder: name,
-    getAtt: (lid, attr) => {
-      if (!isRepo(lid)) return;
-      repo ??= lid;
-      if (attrNeedsAccount(lid, attr)) needsAccount = true;
+  walkImageIntrinsic(
+    root,
+    {
+      ref: name,
+      placeholder: name,
+      getAtt: (lid, attr) => {
+        if (!isRepo(lid)) return;
+        repo ??= lid;
+        if (attrNeedsAccount(lid, attr)) needsAccount = true;
+      },
     },
-  });
+    IMAGE_RESOLVER_RULES
+  );
   return repo === undefined ? undefined : { repoLogicalId: repo, needsAccount };
 }
 
