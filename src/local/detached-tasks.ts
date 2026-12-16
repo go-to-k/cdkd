@@ -10,6 +10,7 @@ import {
   forgetTask,
   readTask,
   removeProfile,
+  removeWiringDirs,
   TASK_LABEL,
   taskIds,
   type TaskRecord,
@@ -183,6 +184,7 @@ export async function removeTaskResources(record: TaskRecord): Promise<void> {
   // Leave the mounts and network intact if an app could still be using them.
   if (!failures.length) {
     await attempt(() => removeProfile(record));
+    await attempt(() => removeWiringDirs(record));
     for (const f of record.forwarders) await attempt(() => remove('container', f, record));
     await attempt(() => remove('container', record.sidecar, record));
     await attempt(() => remove('network', record.network, record));

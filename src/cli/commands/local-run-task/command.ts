@@ -4,9 +4,12 @@ import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-ref
 import { parseContextOptions } from '../../options.js';
 import {
   newTaskIdentity,
-  recordTask,
   type TaskIdentity,
 } from '../../../local/ecs-task-runner/detached-record.js';
+import {
+  keepWiringTempDirs,
+  recordTaskKeepingWiring,
+} from '../../../local/ecs-task-runner/detached-wiring.js';
 import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
 import { assertEndpointSubnetFree } from '../../../local/detached-task-batch.js';
 import {
@@ -239,7 +242,7 @@ async function runTask(
               if (!identity) return true; // Manual cleanup on non-Docker clients.
               if (!state.startedContainers.length) return false;
               try {
-                recordTask(identity, state, credsHostPath);
+                recordTaskKeepingWiring(identity, state, credsHostPath);
               } catch (err) {
                 getLogger().error(
                   safeMsg`Cannot retain the task for debugging. Removing it now. ${describeAwsFailure(err).detail}`
@@ -649,7 +652,10 @@ async function runTask(
     }
 
     if (options.detach) {
-      if (identity) recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
+      // go-to-k/cdkd#8401: the containers keep mounting the wiring's temp files.
+      const strandedWiringDirs = identity ? [] : keepWiringTempDirs();
+      if (identity)
+        recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
       if (identity) announce(identity);
       // go-to-k/cdkd#8403: return once healthy unless --no-wait. A signal from
@@ -679,6 +685,12 @@ async function runTask(
           identity
             ? safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
             : strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!
+        );
+      }
+      // No task record to remove them with: name them.
+      if (strandedWiringDirs.length > 0) {
+        logger.info(
+          safeMsg`The task containers mount files from ${strandedWiringDirs.map((d) => displayIdent(d)).join(', ')}; remove them after removing the containers.`
         );
       }
       signalCount = 99;

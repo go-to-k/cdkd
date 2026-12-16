@@ -282,6 +282,15 @@ private temporary directory and normally removes it at the end of the run.
 With Docker and `--detach`, the file stays mounted until `local stop-task`
 removes the containers and the file.
 
+**The AWS wiring files.** Under `--aws-emulator` or `--ca-bundle` the
+containers also mount a CA bundle, and in some setups a Java trust store and a
+sidecar config, each from its own temporary directory. A run removes them at
+exit. A task that outlives the run (`--detach`, or a `--keep-running` task
+retained for debugging) keeps them for its containers, so a container that
+restarts still finds them, and `local stop-task` removes them with the task.
+Without a task record (a Docker client other than `docker`), the run prints
+their directories so you can remove them after the containers.
+
 ## Images
 
 cdkd gets each container's image in one of three ways, depending on where
@@ -633,8 +642,8 @@ column of `list-tasks`.
 
 Each local task ID is 32 lowercase hexadecimal characters. `stop-task`
 removes the task's remaining containers, forwarding containers, metadata
-sidecar, Docker network, task-owned volumes and any remaining temporary
-`--profile` credentials file. It preserves host bind mounts and Docker
+sidecar, Docker network, task-owned volumes, any remaining temporary
+`--profile` credentials file and the AWS wiring files the containers mount. It preserves host bind mounts and Docker
 images.
 
 Stopping a task is idempotent. A valid task ID that has no record succeeds,
@@ -645,8 +654,8 @@ command after resolving the error. A target stops every matching task it can,
 then reports every failure together and exits `1`. A task of the target
 started on another Docker engine is such a failure, even when every task on
 this engine was stopped. It warns about a record it cannot read, because it
-cannot tell that record's target. If a temporary credentials file remains,
-use the original temporary directory (`TMPDIR`) when stopping the task.
+cannot tell that record's target. If a temporary credentials file or an AWS wiring
+file remains, use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output
 
