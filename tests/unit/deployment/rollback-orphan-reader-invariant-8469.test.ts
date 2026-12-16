@@ -16,6 +16,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { orphanReaders } from '../../../src/deployment/rollback-executor/plan.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -41,7 +42,7 @@ const rec = (
   dependencies: string[] = []
 ): ResourceState => ({ physicalId, resourceType, properties, attributes: {}, dependencies, provisionedBy: 'sdk' });
 
-type TargetKind = 'created' | 'reversal' | 'readopt';
+type TargetKind = 'created' | 'reversal' | 'readopt' | 'unrecordable' | 'delete-first';
 type ReaderKind = 'update' | 'create';
 
 /** Readers: `R0..` each naming `Target`; the copy removed is `NEW`. */
@@ -59,9 +60,12 @@ function shape(target: TargetKind, readers: readonly ReaderKind[]) {
       physicalId: NEW,
       previousState: rec(OLD, ROLE, { AssumeRolePolicyDocument: DOC }),
       oldResourceRetained: target === 'readopt',
+      ...(target === 'delete-first' && { oldDeletedBeforeCreate: true }),
     } as CompletedOperation);
   }
   state['Target'] = rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC });
+  // A NoEcho mask: no superseded record can hold the new copy.
+  if (target === 'unrecordable') state['Target'] = { ...state['Target'], noEchoLeaves: [['Secret']] } as ResourceState;
   readers.forEach((kind, i) => {
     const id = `R${i}`;
     const arn = `arn:aws:iam::111122223333:policy/R${i}`;
@@ -114,26 +118,39 @@ const READER_SETS: Record<TargetKind, ReaderKind[][]> = {
   created: [['update'], ['create'], ['update', 'update'], ['update', 'create']],
   reversal: [['update'], ['update', 'update'], ['update', 'create']],
   readopt: [['update'], ['update', 'update']],
+  unrecordable: [['update'], ['update', 'update']],
+  'delete-first': [['update'], ['update', 'update']],
 };
 
-const cases: Array<{ name: string; target: TargetKind; readers: ReaderKind[]; orphaned: string[] }> = [];
+const cases: Array<{
+  name: string;
+  target: TargetKind;
+  readers: ReaderKind[];
+  orphaned: string[];
+  segments: boolean;
+}> = [];
 for (const target of Object.keys(READER_SETS) as TargetKind[]) {
   for (const readers of READER_SETS[target]) {
     for (let mask = 0; mask < 1 << readers.length; mask++) {
       const orphaned = readers.map((_k, i) => `R${i}`).filter((_id, i) => (mask & (1 << i)) !== 0);
-      cases.push({
-        name: `${target} read by [${readers.join(', ')}], --orphan [${orphaned.join(', ')}]`,
-        target,
-        readers,
-        orphaned,
-      });
+      // The readers in a newer journal segment than the copy, too (one
+      // `cdkd rollback` replays both, newest first).
+      for (const segments of target === 'created' ? [false, true] : [false]) {
+        cases.push({
+          name: `${target} read by [${readers.join(', ')}]${segments ? ' in a newer segment' : ''}, --orphan [${orphaned.join(', ')}]`,
+          target,
+          readers,
+          orphaned,
+          segments,
+        });
+      }
     }
   }
 }
 
 describe('no copy an --orphan-ed reader names is deleted (#8469 class check)', () => {
   it('enumerates every arm with and without an orphaned reader', () => {
-    expect(cases.filter((c) => c.orphaned.length > 0).length).toBeGreaterThanOrEqual(15);
+    expect(cases.filter((c) => c.orphaned.length > 0).length).toBeGreaterThanOrEqual(35);
     for (const target of Object.keys(READER_SETS)) {
       expect(cases.some((c) => c.target === target && c.orphaned.length === 0)).toBe(true);
       expect(cases.some((c) => c.target === target && c.orphaned.length > 0)).toBe(true);
@@ -146,10 +163,21 @@ describe('no copy an --orphan-ed reader names is deleted (#8469 class check)', (
       const { ops, state } = shape(c.target, c.readers);
       // A CREATE reader the rollback deletes (not orphaned) moves off the copy
       // by going away; an UPDATE reader not orphaned reverts onto `OLD`.
-      await replayRollback(ops, state, 'S', h.ctx, {
-        orphanLogicalIds: new Set(c.orphaned),
-        ...h.recording,
-      });
+      const orphanLogicalIds = new Set(c.orphaned);
+      if (c.segments) {
+        const [targetOp, ...readerOps] = ops;
+        const segments = [{ operations: [targetOp!] }, { operations: readerOps }];
+        const orphanedReaders = orphanReaders(segments, state, orphanLogicalIds);
+        for (const seg of [...segments].reverse()) {
+          await replayRollback(seg.operations, state, 'S', h.ctx, {
+            orphanLogicalIds,
+            orphanedReaders,
+            ...h.recording,
+          });
+        }
+      } else {
+        await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds, ...h.recording });
+      }
       if (c.orphaned.length > 0) {
         expect(h.deleted).not.toContain(NEW);
       } else {

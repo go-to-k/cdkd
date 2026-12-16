@@ -37,7 +37,7 @@
        "cfGone"   create-first replacement whose old copy was deleted inline;
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts:144), which the replay
-                  may split into two steps (replay-completed.ts:700)
+                  may split into two steps (replay-completed.ts:711)
        "df"       delete-first replacement, same physical id
                   (`oldDeletedBeforeCreate`); reversed by deleting the new
                   resource, then re-creating the old one
@@ -388,7 +388,7 @@ RunActs(r) ==
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
                               ELSE <<Act("recreateOld", r), Act("delNew", r)>>
 
-\* recreateAhead (replay-completed.ts:700-698): a renamed reversal re-created
+\* recreateAhead (replay-completed.ts:711-698): a renamed reversal re-created
 \* before the first op naming it, unless its own old record names (or, since
 \* #7377, reaches) an op still to revert ahead of its slot that is not renamed.
 Eligible(t, st, so) ==
@@ -404,7 +404,7 @@ RA(refs, st, as, so) ==
        THEN LET inner == RA(SeqAsc(RevRefs(t)), st \cup {t}, as, so) IN
             RA(Tail(refs), inner[1], Append(inner[2], Act("recreateOld", t)), so)
        ELSE RA(Tail(refs), st, as, so)
-\* replay-completed.ts:661-711: each slot; a hoisted op's slot deletes its new copy.
+\* replay-completed.ts:672-711: each slot; a hoisted op's slot deletes its new copy.
 RECURSIVE Exec(_, _, _, _)
 Exec(k, st, as, so) ==
   IF k > Len(so) THEN as
@@ -431,7 +431,7 @@ PlanBefore7556 ==
 \* ------------------------------------------- the one replay order (#7556)
 \* replay-order.ts:85 orderReplaySteps over plan.ts:97 replaySteps's base order;
 \* edges replay-order.ts:242 (1), :270 (3), :292 (4); RKahn replay-order.ts:352;
-\* executed by replay-completed.ts:661.
+\* executed by replay-completed.ts:672.
 UParts(r) ==
   CASE kind[r] = "inplace" -> <<"revert">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>

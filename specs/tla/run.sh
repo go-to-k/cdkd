@@ -104,7 +104,7 @@ CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
 # orphan-reader/CdkdOrphanReader.tla (#8469).
 CI_CONFIGS="$CI_CONFIGS orphan-reader/O"
-BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy"
+BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy"
 # run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"

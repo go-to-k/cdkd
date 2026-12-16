@@ -208,7 +208,7 @@ expect_eq "after the rollback: Dlq is still live" \
   "$(aws sqs get-queue-attributes --queue-url "${D}" --attribute-names QueueArn --query 'Attributes.QueueArn' --output text)" \
   "${D_ARN}"
 expect_eq "after the rollback: Reader still redrives to Dlq" "$(redrive_target "${R}")" "${D_ARN}"
-assert_gone "the journal is still there after the rollback" \
+assert_gone "the rollback left its journal behind" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "[verify] phase 3 ok"
 

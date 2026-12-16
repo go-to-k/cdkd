@@ -185,7 +185,11 @@ that means depends on what the deploy did to the resource:
 A resource you leave alone may use one the same deploy created, or the new
 copy of one it replaced. The rollback does not delete that resource: it keeps
 it in AWS and in the state record, warns, and exits 2. The next
-`cdkd deploy` decides what it keeps.
+`cdkd deploy` decides what it keeps. A replacement whose reversal cannot keep
+its new copy (it deletes the new copy before re-creating the old one, or the
+new copy cannot be recorded for a later delete) is not reversed: the rollback
+fails on it and names the two ways on, dropping `--orphan` for the resource
+you left alone or adding it for the replaced one.
 
 ### `--remove-protection`
 

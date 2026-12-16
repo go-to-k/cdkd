@@ -8,6 +8,12 @@ import type { Logger } from '../../types/config.js';
 import type { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { markNonRetryable } from '../retryable-errors.js';
+import { shownLogicalId } from './messages.js';
+import { canRecordSuperseded } from '../superseded-resources.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
@@ -196,4 +202,34 @@ export function noteRolledBackCreate(
   };
   scope.result.rolledBackCreates.push(create);
   scope.onRolledBackCreate?.(create);
+}
+
+/**
+ * go-to-k/cdkd#8469: a reversal that would delete its new copy while a reader
+ * `--orphan` left in place still uses it, on a route where the copy cannot be
+ * kept (deleted before the old one is re-created, or not recordable as
+ * superseded), refuses before anything is sent: the new copy stays recorded,
+ * the op fails and the journal stays, and the remedy names the flags.
+ */
+export function refuseRemovingOrphanReadersCopy(
+  s: ReplayOpScope,
+  current: ResourceState,
+  deletedFirst: boolean
+): void {
+  const readers = s.readersOnNewCopy?.();
+  const orphaned = readers?.settledOrphaned ?? [];
+  if (orphaned.length === 0) return;
+  const keepable = readers?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  if (!deletedFirst && keepable) return;
+  const one = orphaned.length === 1;
+  throw markNonRetryable(
+    new CdkdError(
+      safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
+        safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, ` +
+        safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
+        `which this reversal cannot keep. State and the rollback journal keep the new resource: re-run without ` +
+        safeMsg`--orphan for ${one ? 'it' : 'them'}, or with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
+      'ROLLBACK_NEW_COPY_IN_USE'
+    )
+  );
 }

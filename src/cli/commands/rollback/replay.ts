@@ -62,7 +62,7 @@ import {
 } from '../../../deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../deployment/inline-policy-claims.js';
 import { makeForeignHolderScan } from '../../../deployment/rollback-executor/journaled-orphans.js';
-import { heldFromSweep } from '../../../deployment/rollback-executor/plan.js';
+import { heldFromSweep, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
 import {
@@ -647,17 +647,14 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
     let totalWarnings = 0;
-    // go-to-k/cdkd#4633: proven orphans whose delete failed, for the
-    // `--drop-failed` pointer on the exit below.
+    // go-to-k/cdkd#4633: proven orphans whose delete failed, for `--drop-failed` below.
     const failedOrphanIds: string[] = [];
-    // go-to-k/cdkd#4225: ONE record of completed writes across every replay
-    // below, all over `stateResources`, so a revert keeps an inline policy
-    // name an earlier replay (a failed op, an earlier segment) put back.
+    // go-to-k/cdkd#4225: ONE record of completed writes across every replay below, so a
+    // revert keeps an inline policy name an earlier replay (a failed op, a segment) put back.
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
-    // go-to-k/cdkd#3869: ONE printing bag over every segment's failed ops,
-    // as `cdkd destroy`'s batch is, judged before any replay changes
-    // `stateResources`: an orphan in one segment can name a resource an
-    // entry of another segment holds. A failed op left as-is only over-masks.
+    // go-to-k/cdkd#3869: ONE printing bag over every segment's failed ops, as `cdkd destroy`'s
+    // batch is, judged before any replay changes `stateResources`: an orphan in one segment can
+    // name a resource an entry of another segment holds. A failed op left as-is only over-masks.
     const failedOpsPrinting = journaledOrphanPrintingBag(
       journal.segments.flatMap((s) => s.failedOperations ?? []),
       stateResources
@@ -666,6 +663,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
       failedOpsPrinting, // go-to-k/cdkd#6772: the records judged before any replay
     ]);
     await snapshotSegmentSurvivors(ctx, journal.segments);
+    // go-to-k/cdkd#8469: every segment's `--orphan`ed readers, before any replay.
+    const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
     try {
       while (journal.segments.length > 0) {
         if (interrupted) break;
@@ -846,6 +845,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
                       // Its orphans pushed from INSIDE the replay, as above.
                       ...failedOpOptions,
                       orphanLogicalIds,
+                      orphanedReaders: orphaned,
                       failedOperations: failedForGuard,
                       // go-to-k/cdkd#7725: a failed-op re-create's readers move with this
                       // sweep; a deferred op's record, or one naming a deleted copy, stays.

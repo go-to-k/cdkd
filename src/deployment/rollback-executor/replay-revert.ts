@@ -270,7 +270,11 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} its new resource ` +
           safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
           (leftByOrphan.length > 0
-            ? safeMsg`State and the rollback journal keep the new resource; ${leftByOrphan.map(shownLogicalId).join(', ')} ` +
+            ? `State and the rollback journal keep the new resource; ` +
+              ((readers?.blocking.length ?? 0) > 0
+                ? safeMsg`re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${readers!.blocking.map(shownLogicalId).join(', ')} first, but `
+                : '') +
+              safeMsg`${leftByOrphan.map(shownLogicalId).join(', ')} ` +
               `${leftByOrphan.length === 1 ? 'was' : 'were'} left in place by --orphan, which a re-run keeps doing: ` +
               safeMsg`re-run without --orphan for ${leftByOrphan.length === 1 ? 'it' : 'them'}, or with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
             : `State and the rollback journal keep the new resource; re-running ` +

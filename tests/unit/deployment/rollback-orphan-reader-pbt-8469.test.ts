@@ -1,6 +1,6 @@
 /**
  * Property twin of `specs/tla/orphan-reader` (`NoReaderOnDeletedCopy`,
- * `NoNeedlessKeep`, go-to-k/cdkd#8469): a completed-op replay removes a copy
+ * `NoReaderOnDeletedKeepable`, `NoNeedlessKeep`, go-to-k/cdkd#8469): a completed-op replay removes a copy
  * the failed deploy made (a created resource, a renamed replacement's new
  * copy, a re-adopt's new copy) that up to three readers were moved onto.
  * Each reader is reverted, fails its revert, or is named with `--orphan`.
@@ -37,7 +37,7 @@ const OLD = 'App-Target-7b29ef5fc296';
 const NEW = 'App-Target-gen2-0a1b2c3d4e5f';
 const DOC = { Version: '2012-10-17', Statement: [] };
 
-type Target = 'created' | 'reversal' | 'readopt';
+type Target = 'created' | 'reversal' | 'readopt' | 'unrecordable' | 'delete-first';
 type Fate = 'reverts' | 'fails' | 'orphan';
 interface Reader {
   readonly kind: 'update' | 'create';
@@ -63,9 +63,12 @@ function scenario(target: Target, readers: readonly Reader[]) {
           physicalId: NEW,
           previousState: rec(OLD, ROLE, { AssumeRolePolicyDocument: DOC }),
           oldResourceRetained: target === 'readopt',
+          ...(target === 'delete-first' && { oldDeletedBeforeCreate: true }),
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
+  // `keepable = FALSE`: a NoEcho mask no superseded record can hold.
+  if (target === 'unrecordable') state['Target'] = { ...state['Target']!, noEchoLeaves: [['Secret']] } as ResourceState;
   readers.forEach((r, i) => {
     const arn = `arn:aws:iam::111122223333:policy/R${i}`;
     ops.push(
@@ -138,11 +141,24 @@ const readerArb = fc.record({
   fate: fc.constantFrom<Fate>('reverts', 'fails', 'orphan'),
 });
 const caseArb = fc
-  .record({ target: fc.constantFrom<Target>('created', 'reversal', 'readopt'), readers: fc.array(readerArb, { minLength: 1, maxLength: 3 }) })
+  .record({
+    target: fc.constantFrom<Target>('created', 'reversal', 'readopt', 'unrecordable', 'delete-first'),
+    readers: fc.array(readerArb, { minLength: 1, maxLength: 3 }),
+  })
   // A CREATE reads what the same deploy made; a replacement's new copy is
   // read by updated resources (the shape a deploy produces).
   .map(({ target, readers }) =>
-    target === 'created' ? { target, readers } : { target, readers: readers.map((r) => ({ ...r, kind: 'update' as const })) }
+    target === 'created'
+      ? { target, readers }
+      : {
+          target,
+          readers: readers.map((r) => ({
+            kind: 'update' as const,
+            // An unkeepable copy under a FAILED reader is outside the model's
+            // NoReaderOnDeletedCopy (NoReaderOnDeletedKeepable covers keepable ones).
+            fate: (target === 'unrecordable' || target === 'delete-first') && r.fate === 'fails' ? 'reverts' : r.fate,
+          })),
+        }
   );
 
 describe('orphan-reader twin (#8469): the copy goes exactly when no reader is left on it', () => {

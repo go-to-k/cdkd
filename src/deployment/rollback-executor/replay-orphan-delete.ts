@@ -257,7 +257,12 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
           safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} it ` +
           safeMsg`(${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}). ` +
           `State and the rollback journal keep it; re-running ` +
-          `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'that resource' : 'them'} first, then deletes it.`,
+          `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'that resource' : 'them'} first, ` +
+          // go-to-k/cdkd#8469: a settled reader (`--orphan`ed, a later
+          // attempt's) keeps it on that re-run too.
+          ((readers?.settled.length ?? 0) > 0
+            ? safeMsg`but ${readers!.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers!)}, still ${readers!.settled.length === 1 ? 'uses' : 'use'} it: the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
+            : 'then deletes it.'),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
@@ -270,8 +275,6 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     // Worded by why each reader was settled: a later attempt's record, a
     // revert refused for good over a copy lost before the deploy (#7747), or
     // `--orphan` (#8469).
-    const lost = new Set(readers.settledLost ?? []);
-    const orphaned = new Set(readers.settledOrphaned ?? []);
     const why = settledReadersWhy(readers);
     logger.warn(
       safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
@@ -286,11 +289,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       logicalId: op.logicalId,
       resourceType: op.resourceType,
       ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
-      reason: settled.every((id) => orphaned.has(id))
-        ? "Kept: a resource --orphan left at the failed deploy's configuration still uses it, so the rollback did not delete it."
-        : settled.some((id) => lost.has(id))
-          ? 'Kept: a resource whose revert names a copy lost before this deploy still uses it, so the rollback did not delete it.'
-          : 'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
+      reason: `Kept: ${settled.length === 1 ? 'a resource' : 'resources'} ${why} still ${settled.length === 1 ? 'uses' : 'use'} it, so the rollback did not delete it.`,
     });
     return;
   }

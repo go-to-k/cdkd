@@ -684,6 +684,8 @@ export async function finishReverseReplacement(
     canRecordSuperseded(current, {})
   ) {
     leftByOrphan.recordSuperseded(superseded);
+    // Saved before anything else runs: a kill here leaves it recorded.
+    await afterOp?.(op.logicalId);
     keep(
       safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`
     );

@@ -18,6 +18,9 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { orphanReaders } from '../../../src/deployment/rollback-executor/plan.js';
+import { settledReadersWhy } from '../../../src/deployment/rollback-executor/replay-scope.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -133,7 +136,7 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
       expect.objectContaining({
         logicalId: 'Key',
         eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
-        reason: expect.stringMatching(/--orphan left at the failed deploy's configuration still uses it/),
+        reason: expect.stringMatching(/left at the failed deploy's configuration by --orphan still uses it/),
       })
     );
   });
@@ -256,7 +259,7 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     );
     expect(h.recording.onSupersededSettled).not.toHaveBeenCalled();
     expect(result.failures).toBe(0);
-    expect(h.warns.join('\n')).toMatch(/was not deleted: a resource that references it did not revert/);
+    expect(h.warns.join('\n')).toMatch(/was not deleted: Managed, left at the failed deploy's configuration by --orphan, still uses it/);
   });
 
   it('re-adopt of a retained old copy keeps the new copy an orphaned reader uses, as superseded', async () => {
@@ -294,5 +297,90 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(h.calls).toContain(`delete Role ${NEW_ROLE}`);
     expect(h.calls).toContain('update Managed');
     expect(result.failures).toBe(0);
+  });
+
+  // Review round 1 (#8472): the arms that cannot keep the copy refuse, and a
+  // reader orphaned in another journal segment still holds it.
+  for (const [name, mutate] of [
+    ['a new copy no superseded record can hold (a NoEcho mask)', (st: Record<string, ResourceState>) => {
+      st['Role'] = { ...st['Role']!, noEchoLeaves: [['Secret']] } as ResourceState;
+    }],
+    ['a delete-first reversal', (_st: Record<string, ResourceState>, ops: CompletedOperation[]) => {
+      ops[0] = { ...ops[0]!, oldDeletedBeforeCreate: true } as CompletedOperation;
+    }],
+  ] as const) {
+    it(`${name}: the reversal refuses instead of deleting the copy an orphaned reader uses`, async () => {
+      const h = harness();
+      const { ops, state } = roleShape(false);
+      (mutate as (st: Record<string, ResourceState>, ops: CompletedOperation[]) => void)(state, ops);
+      const result = await replayRollback(ops, state, 'S', h.ctx, {
+        orphanLogicalIds: new Set(['Managed']),
+        ...h.recording,
+      });
+      expect(h.calls.filter((c) => c.startsWith('delete') || c.startsWith('create'))).toEqual([]);
+      expect(state['Role']?.physicalId).toBe(NEW_ROLE);
+      expect(result.failures).toBe(1);
+      expect(h.warns.join('\n')).toMatch(/Not reversing the replacement of Role: Managed, left at the failed deploy's configuration by --orphan/);
+    });
+  }
+
+  it('control: a delete-first reversal without --orphan deletes the new copy first', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    ops[0] = { ...ops[0]!, oldDeletedBeforeCreate: true } as CompletedOperation;
+    await replayRollback(ops, state, 'S', h.ctx, h.recording);
+    expect(h.calls[0]).toBe(`delete Role ${NEW_ROLE}`);
+  });
+
+  it('a reader orphaned in a newer journal segment keeps the copy an older segment created', async () => {
+    const h = harness();
+    const { ops, state } = createdKeyShape();
+    const [keyCreate, tblUpdate] = ops as [CompletedOperation, CompletedOperation];
+    // Read before the newer segment's replay, as `cdkd rollback` does.
+    const orphanedReaders = orphanReaders(
+      [{ operations: [keyCreate] }, { operations: [tblUpdate] }],
+      state,
+      new Set(['Tbl'])
+    );
+    const orphanLogicalIds = new Set(['Tbl']);
+    await replayRollback([tblUpdate], state, 'S', h.ctx, { orphanLogicalIds, orphanedReaders });
+    const older = await replayRollback([keyCreate], state, 'S', h.ctx, { orphanLogicalIds, orphanedReaders });
+    expect(h.calls).toEqual([]);
+    expect(state['Key']?.physicalId).toBe(KEY_ID);
+    expect(older.warnings).toBe(1);
+  });
+
+  it('a reader whose revert failed beside an orphaned one: the refusal names the next deploy, not a re-run that deletes', async () => {
+    const h = harness();
+    const { ops, state } = createdKeyShape();
+    ops.push({
+      logicalId: 'Tbl3',
+      changeType: 'UPDATE',
+      resourceType: TABLE,
+      physicalId: 'ks|tbl3',
+      provisionedBy: 'sdk',
+      previousState: rec('ks|tbl3', TABLE, { V: 1 }),
+    } as CompletedOperation);
+    state['Tbl3'] = rec('ks|tbl3', TABLE, { V: 2, KmsKeyIdentifier: KEY_ID }, ['Key']);
+    h.provider.update.mockImplementation(async (logicalId: string, physicalId: string) => {
+      throw new ProvisioningError(`Failed to update ${logicalId}`, TABLE, logicalId, physicalId, Object.assign(new Error('Rate exceeded'), { name: 'LimitExceededException' }));
+    });
+    const result = await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Tbl']) });
+    expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    expect(result.failures).toBe(2);
+    const warned = h.warns.join('\n');
+    expect(warned).toMatch(/Not deleting created Key yet: Tbl3 did not revert.*reverts that resource first, but Tbl, left at the failed deploy's configuration by --orphan, still uses it: the next .cdkd deploy. decides/);
+    expect(warned).not.toMatch(/then deletes it/);
+  });
+
+  it('the settled clause names every kind of settled reader, and never a re-run', () => {
+    const why = (settled: string[], orphaned: string[], lost: string[]) =>
+      settledReadersWhy({ blocking: [], settled, settledOrphaned: orphaned, settledLost: lost });
+    expect(why(['A'], ['A'], [])).toBe("left at the failed deploy's configuration by --orphan");
+    expect(why(['A', 'B'], ['A'], [])).toBe("left in place by --orphan or left as a later attempt's");
+    expect(why(['A', 'B', 'C'], ['A'], ['C'])).toBe(
+      "left in place by --orphan or left as a later attempt's or naming a copy lost before this deploy"
+    );
+    expect(why(['B'], [], [])).toBe("left as a later attempt's");
   });
 });
