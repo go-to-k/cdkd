@@ -11,14 +11,11 @@
 # tiny image to it, and running the task whose `Image` is a `Fn::Sub`
 # reference to that repository's deployed physical id.
 #
-# Critical design decision (see lib/local-run-task-from-state-stack.ts):
-# the synthesized `Image` is shaped as the 1-arg `Fn::Sub` form, NOT
-# `Fn::Join`. CDK 2.x's `ContainerImage.fromEcrRepository(repo)`
-# synthesizes a `Fn::Join` with nested `Fn::Select` / `Fn::Split` /
-# `Fn::GetAtt`, which the Tier 2 resolver does NOT yet handle (issue
-# #271). The fixture uses `CfnTaskDefinition` directly with an explicit
-# `cdk.Fn.sub(...)` so the round-trip exercises the actually-supported
-# `Fn::Sub` path.
+# The main task's `Image` is the 1-arg `Fn::Sub` form (see
+# lib/local-run-task-from-state-stack.ts: `CfnTaskDefinition` with an explicit
+# `cdk.Fn.sub(...)`). The `Fn::Join` shape CDK 2.x's
+# `ContainerImage.fromEcrRepository(repo)` synthesizes is exercised by step 4b
+# and, for a repository the state lacks, by steps 10c/10d.
 #
 # Steps:
 #   1. install + build cdkd (root) + install fixture deps + docker pull
@@ -967,8 +964,9 @@ echo "[verify]   the task ran the local build, its context set by --image-contex
 # task to the synth only; the deploy never saw them).
 #   10c: uncovered, the run refuses before boot with the resolver's message.
 #   10d: covered by --image-override, the task RUNS the local build.
-# Before the fix 10d refused with 10c's "unsupported Fn::Join Image shape"
-# before the override applied.
+# Before the fix 10d refused with the resolver's Fn::Join message before the
+# override applied. Since cdk-local 0.173.2 the refusal names the missing
+# record rather than an unsupported Fn::Join shape (go-to-k/cdk-local#1067).
 # ---------------------------------------------------------------------------
 TASK_PATH_UNDEPLOYED="${STACK}/UndeployedRepoTaskDef"
 HOST_PORT_UNDEPLOYED=18086
@@ -988,8 +986,12 @@ if [ "${UNDEPLOYED_RC}" -eq 0 ]; then
   echo "[verify] FAIL: run-task with an uncovered, undeployed same-stack repository exited 0"
   exit 1
 fi
-if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' has an unsupported Fn::Join Image shape" <<<"${UNDEPLOYED_OUT}"; then
-  echo "[verify] FAIL: the refusal did not carry the resolver's Fn::Join message"
+if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' references same-stack ECR repository 'UndeployedRepo" <<<"${UNDEPLOYED_OUT}"; then
+  echo "[verify] FAIL: the refusal did not name the same-stack repository"
+  exit 1
+fi
+if ! grep -qF -- "The loaded stack state has no record of the repository" <<<"${UNDEPLOYED_OUT}"; then
+  echo "[verify] FAIL: the refusal did not name the missing state record"
   exit 1
 fi
 UNDEPLOYED_LEFTOVER=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')

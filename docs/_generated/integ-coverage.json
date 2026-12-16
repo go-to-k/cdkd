@@ -6786,6 +6786,7 @@
         "destroy-data-guard",
         "ecr",
         "ecr-scanning",
+        "local-invoke-from-cfn-stack",
         "local-run-task",
         "local-run-task-from-state",
         "local-start-service",
@@ -6817,6 +6818,9 @@
           "literal"
         ],
         "ecr-scanning": [
+          "l2"
+        ],
+        "local-invoke-from-cfn-stack": [
           "l2"
         ],
         "local-run-task": [
@@ -14022,6 +14026,7 @@
         "final-snapshot-delete-parameters",
         "full-stack-demo",
         "global-cluster-and-force-options",
+        "glue-update-hardening",
         "iam-access-key",
         "import-secret-observed",
         "lambda-esm-documentdb",
@@ -14109,6 +14114,9 @@
         "global-cluster-and-force-options": [
           "l1",
           "literal"
+        ],
+        "glue-update-hardening": [
+          "l2"
         ],
         "iam-access-key": [
           "l2"

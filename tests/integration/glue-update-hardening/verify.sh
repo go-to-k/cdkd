@@ -144,6 +144,10 @@ CRAWLER_NAME_FALLBACK="${LOWER}-crawler"
 TRIGGER_NAME_FALLBACK="${LOWER}-trigger"
 EVENT_TRIGGER_NAME_FALLBACK="${LOWER}-event-trigger"
 CONNECTION_NAME="${LOWER}-connection"
+# Assertion 19 (issue #8439): the connection authenticating through a secret,
+# and that secret, both named for this run so cleanup never deletes another's.
+AUTH_CONNECTION_NAME="${LOWER}-auth-${CDKD_TEST_RULESET_ID}"
+AUTH_SECRET_NAME="${LOWER}-auth-${CDKD_TEST_RULESET_ID}"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -215,6 +219,10 @@ cleanup() {
   aws glue delete-database --name "${PIPE_DB_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws glue delete-connection --connection-name "${CONNECTION_NAME}" \
     --region "${REGION}" >/dev/null 2>&1
+  aws glue delete-connection --connection-name "${AUTH_CONNECTION_NAME}" \
+    --region "${REGION}" >/dev/null 2>&1
+  aws secretsmanager delete-secret --secret-id "${AUTH_SECRET_NAME}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   # Assertion 18's registry (DeleteRegistry also deletes its schemas).
   aws glue delete-registry --registry-id "RegistryName=${REGISTRY_NAME}" \
     --region "${REGION}" >/dev/null 2>&1
@@ -451,13 +459,14 @@ assert_all_tag_sets() { # usage: assert_all_tag_sets <want tag map JSON> <phase 
 assert_all_tag_sets "${BASE_TAGS}" 'create'
 # go-to-k/cdkd#2762 routing guard: a Connection declaring Tags used to
 # auto-route to Cloud Control, which would satisfy the tag read too.
-CONNECTION_ROUTE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r \
+# Each connection on its own (Assertion 19 adds the second, #8439).
+CONNECTION_ROUTES=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r \
   '[.resources[] | select(.resourceType == "AWS::Glue::Connection") | .provisionedBy // "sdk"] | join(" ")')
-if [ "${CONNECTION_ROUTE}" != "sdk" ]; then
-  echo "FAIL: the Glue Connection's routing layer is '${CONNECTION_ROUTE}', expected 'sdk'" >&2
+if [ "${CONNECTION_ROUTES}" != "sdk sdk" ]; then
+  echo "FAIL: the Glue Connections' routing layers are '${CONNECTION_ROUTES}', expected 'sdk' for each of the two" >&2
   exit 1
 fi
-echo "    OK: the Glue Connection is provisioned by the SDK provider"
+echo "    OK: both Glue Connections are provisioned by the SDK provider"
 
 # --- Assertion 3: Crawler DynamoDB scan tuning reached AWS (#1391) -----
 # The SDK `DynamoDBTarget` spells the scan tuning `scanAll` / `scanRate`
@@ -758,6 +767,63 @@ else
   echo "FAIL: connection ${CONNECTION_NAME} missing" >&2
   exit 1
 fi
+
+# --- Assertion 19: drift --revert keeps a connection's authentication (#8439)
+# The SDK read left out the connection's `AuthenticationConfiguration`, so a
+# revert of any other drift sent `UpdateConnection` without it, and AWS
+# refused it ("ConnectionInput.AuthenticationConfiguration is required.").
+# Change its Description out of band; the revert must put it back, the
+# authentication block intact.
+echo "==> Assertion 19: drift --revert of an out-of-band Description change on the auth connection (issue #8439)"
+# The revert runs over the whole stack, so drift elsewhere would fail it for
+# another reason.
+if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+  echo "FAIL: the stack is not drift-clean before the out-of-band change (output above); the issue #8439 arm needs a clean baseline" >&2
+  exit 1
+fi
+auth_block() {
+  aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" --output json \
+    | jq -cS '.Connection.AuthenticationConfiguration'
+}
+AUTH_BEFORE=$(auth_block) || exit 1
+if [ "$(jq -r '.SecretArn // empty' <<<"${AUTH_BEFORE}")" = "" ]; then
+  echo "FAIL: connection ${AUTH_CONNECTION_NAME} holds no SecretArn (${AUTH_BEFORE}); the issue #8439 arm would be vacuous" >&2
+  exit 1
+fi
+OOB_CONNECTION_INPUT=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
+  --output json \
+  | jq -c '.Connection | {Name, ConnectionType, ConnectionProperties,
+           Description: "changed out of band",
+           AuthenticationConfiguration: {AuthenticationType: .AuthenticationConfiguration.AuthenticationType,
+             SecretArn: .AuthenticationConfiguration.SecretArn}}') || exit 1
+aws glue update-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
+  --connection-input "${OOB_CONNECTION_INPUT}" >/dev/null
+OOB_AUTH_DESC=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
+  --query 'Connection.Description' --output text)
+if [ "${OOB_AUTH_DESC}" != "changed out of band" ]; then
+  echo "FAIL: the out-of-band Description change did not take (read '${OOB_AUTH_DESC}'); the issue #8439 arm would be vacuous" >&2
+  exit 1
+fi
+REVERT_RC=0
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" || REVERT_RC=$?
+AUTH_DESC=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
+  --query 'Connection.Description' --output text)
+if [ "${AUTH_DESC}" != "auth connection" ]; then
+  echo "FAIL: drift --revert left connection Description '${AUTH_DESC}' (want 'auth connection'), rc=${REVERT_RC} (issue #8439)" >&2
+  exit 1
+fi
+AUTH_AFTER=$(auth_block) || exit 1
+if [ "${AUTH_AFTER}" != "${AUTH_BEFORE}" ]; then
+  echo "FAIL: drift --revert changed the authentication block: ${AUTH_BEFORE} -> ${AUTH_AFTER} (issue #8439)" >&2
+  exit 1
+fi
+if [ "${REVERT_RC}" != "0" ]; then
+  echo "FAIL: drift --revert restored the Description but exited ${REVERT_RC} (output above)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert restored the Description, authentication unchanged, exit 0 (issue #8439)"
 
 # --- Phase 2: UPDATE --------------------------------------------------
 # Always exercise the update path (the whole point of "update hardening") by
@@ -1438,6 +1504,7 @@ for chk in \
   "get-workflow --name ${WORKFLOW_NAME}" \
   "get-workflow --name ${UNNAMED_WORKFLOW_NAME}" \
   "get-connection --name ${CONNECTION_NAME}" \
+  "get-connection --name ${AUTH_CONNECTION_NAME}" \
   "get-table --database-name ${SKEWED_DB_NAME} --name ${SKEWED_TABLE_NAME}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${RENAME_TO}" \
   "get-table --database-name ${TABLE_DB_NAME} --name ${SEP_TABLE_NAME}" \
@@ -1460,6 +1527,8 @@ for chk in \
   fi
 done
 echo "    OK: all Glue resources are gone"
+assert_gone "secret ${AUTH_SECRET_NAME} is still present after the teardown (issue #8439)" \
+  aws secretsmanager describe-secret --secret-id "${AUTH_SECRET_NAME}" --region "${REGION}"
 
 assert_gone "log group ${TAGGED_LG_NAME} still exists after destroy" \
   aws logs list-tags-for-resource --resource-arn "${TAGGED_LG_ARN}" --region "${REGION}"

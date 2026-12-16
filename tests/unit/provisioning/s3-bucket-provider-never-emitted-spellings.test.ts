@@ -1030,7 +1030,13 @@ describe('issue #1755: the RULE-level lifecycle divergences', () => {
     expect(at(readback, 'Rules', 0)).toEqual(at(recorded, 'Rules', 0));
   });
 
-  it('DROPS the legacy scalar when the modern object also wins on the wire', () => {
+  // go-to-k/cdkd#8445: the modern object wins on the wire, so the scalar is a
+  // respelling only when it names the same days; one naming OTHER days is
+  // dropped by the wire and stays visible here.
+  it.each([
+    ['the same days', 30, false],
+    ['other days', 7, true],
+  ])('folds the legacy scalar beside the modern object naming %s', (_label, legacy, kept) => {
     const canonical = provider.canonicalizeDesiredProperties(RESOURCE_TYPE, {
       LifecycleConfiguration: {
         Rules: [
@@ -1038,7 +1044,7 @@ describe('issue #1755: the RULE-level lifecycle divergences', () => {
             Id: 'both',
             Status: 'Enabled',
             Prefix: 'x/',
-            NoncurrentVersionExpirationInDays: 7,
+            NoncurrentVersionExpirationInDays: legacy,
             NoncurrentVersionExpiration: { NoncurrentDays: 30 },
           },
         ],
@@ -1046,7 +1052,7 @@ describe('issue #1755: the RULE-level lifecycle divergences', () => {
     });
 
     const rule = at(canonical, 'LifecycleConfiguration', 'Rules', 0) as Record<string, unknown>;
-    expect('NoncurrentVersionExpirationInDays' in rule).toBe(false);
+    expect('NoncurrentVersionExpirationInDays' in rule).toBe(kept);
     expect(rule['NoncurrentVersionExpiration']).toEqual({ NoncurrentDays: 30 });
   });
 

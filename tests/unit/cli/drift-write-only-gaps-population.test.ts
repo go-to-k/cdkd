@@ -121,9 +121,10 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.Transition',
-  // The AWS read API returns the member, but cdkd's read does not map it yet
-  // (go-to-k/cdkd#8439): declaring it unreadable would hide the gap, and a revert
-  // built from the read still lacks it.
+  // go-to-k/cdkd#8439: the read returns the block (type, secret ARN, KMS key);
+  // its credential members are in no read and the provider's
+  // canonicalizeDriftProperties leaves them out of both sides, never filled:
+  // a revert keeps the credential AWS stores rather than replaying one.
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
@@ -131,6 +132,9 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
+  // The AWS read API returns the member, but cdkd's read does not map it yet:
+  // a Glue view (go-to-k/cdkd#8457, not round-trippable for ATHENA) and a
+  // Firehose Snowflake destination (go-to-k/cdkd#8458).
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',

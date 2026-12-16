@@ -37,6 +37,10 @@
 #      from the deployed table through Cloud Control.
 #   9d. issue #8431: local run-task --from-cfn-stack — the container's
 #      TABLE_ARN, the same Fn::GetAtt, is read back the same way.
+#   9e. PR #8440: local run-task --from-cfn-stack on a task whose image is
+#      Fn::GetAtt [EcrRepo, RepositoryUri] — the URI is built from the
+#      attribute-less CFn record, not refused as needing state. Nothing is
+#      pushed, so the run itself fails at the image; the arm reads the URI.
 #  10. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn), then
 #      assert every resource the run created is gone.
 #
@@ -217,14 +221,22 @@ HANDLER_ROLE_ARN=$(stack_output HandlerRoleArn)
 AGENT_ROLE_ARN=$(stack_output AgentRoleArn)
 TASK_ROLE_ARN=$(stack_output EchoTaskRoleArn)
 TASK_DEF_ARN=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
-  --query 'StackResources[?ResourceType==`AWS::ECS::TaskDefinition`].PhysicalResourceId | [0]' --output text)
+  --query 'StackResources[?ResourceType==`AWS::ECS::TaskDefinition` && starts_with(LogicalResourceId, `EchoTask`)].PhysicalResourceId | [0]' --output text)
+ECR_TASK_DEF_ARN=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::ECS::TaskDefinition` && starts_with(LogicalResourceId, `EcrTask`)].PhysicalResourceId | [0]' --output text)
+ECR_REPO=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::ECR::Repository`].PhysicalResourceId | [0]' --output text)
+ECR_TASK_ROLE_ARN=$(stack_output EcrTaskRoleArn)
+ECR_EXECUTION_ROLE_ARN=$(stack_output EcrTaskExecutionRoleArn)
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 DEPLOYED_FUNCTION=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::Lambda::Function`].PhysicalResourceId | [0]' --output text)
 RUNTIME_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::BedrockAgentCore::Runtime`].PhysicalResourceId | [0]' --output text)
 REST_API_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::ApiGateway::RestApi`].PhysicalResourceId | [0]' --output text)
-for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN TASK_ROLE_ARN TASK_DEF_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID; do
+for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN TASK_ROLE_ARN TASK_DEF_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID \
+  ECR_TASK_DEF_ARN ECR_REPO ECR_TASK_ROLE_ARN ECR_EXECUTION_ROLE_ARN ACCOUNT; do
   case "${!v}" in ''|None) echo "[verify] FAIL: could not read ${v} from the deployed stack"; exit 1 ;; esac
 done
 echo "[verify]   handler role: ${HANDLER_ROLE_ARN}; agent role: ${AGENT_ROLE_ARN}; runtime: ${RUNTIME_ID}"
@@ -537,6 +549,40 @@ if ! grep -qF "ECHO_TASK TABLE_ARN=${DEPLOYED_TABLE_ARN}" <<<"${RUN_OUT}"; then
 fi
 echo "[verify] step 9d ok"
 
+echo "[verify] step 9e: local run-task --from-cfn-stack — an image Fn::GetAtt [EcrRepo, RepositoryUri] is built from the attribute-less record (PR #8440)"
+EXPECTED_URI="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPO}"
+ECR_ERR="$(mktemp)"
+# Nothing is pushed to the repository, so the run fails at the image: the
+# exit code is not the verdict; cdkd's output is.
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local run-task "${STACK}/EcrTask" --from-cfn-stack --no-pull \
+  --container-host 127.0.0.1 >"${ECR_ERR}" 2>&1 || true
+if grep -qF "cannot resolve the repository URI without state" "${ECR_ERR}"; then
+  echo "[verify] FAIL (#8440): local run-task --from-cfn-stack refused the repository URI as needing state:"
+  tail -20 "${ECR_ERR}"
+  rm -f "${ECR_ERR}"
+  exit 1
+fi
+# --no-pull checks the local cache for the built URI (and fails there: it was
+# never pushed). Sentinel: the cache-check line, whatever URI it names. If it
+# is there but the URI is not, the URI or the wording changed: fail loudly.
+if ! grep -qF "Skipping ECR pull (--no-pull). Verifying " "${ECR_ERR}"; then
+  echo "[verify] FAIL (#8440): local run-task never reached the ECR image (wording drift or an earlier refusal):"
+  tail -20 "${ECR_ERR}"
+  rm -f "${ECR_ERR}"
+  exit 1
+fi
+# A GetAtt RepositoryUri carries no tag: the puller names it `:latest`, the tag
+# Docker and ECS default an untagged reference to.
+if ! grep -qF "Skipping ECR pull (--no-pull). Verifying ${EXPECTED_URI}:latest is in local cache" "${ECR_ERR}"; then
+  echo "[verify] FAIL (#8440): expected the image ${EXPECTED_URI}; got:"
+  grep -F "Skipping ECR pull (--no-pull). Verifying " "${ECR_ERR}" || true
+  rm -f "${ECR_ERR}"
+  exit 1
+fi
+rm -f "${ECR_ERR}"
+echo "[verify] step 9e ok: ${EXPECTED_URI}"
+
 echo "[verify] step 10: cdk destroy --force"
 cdk destroy "${STACK}" --force --region "${REGION}" \
   --no-version-reporting --no-asset-metadata --no-path-metadata
@@ -575,7 +621,16 @@ if [ "${TASK_DEF_STATUS}" = "ACTIVE" ]; then
   echo "[verify] FAIL: task definition ${TASK_DEF_ARN##*/} is still ACTIVE after destroy"
   exit 1
 fi
-for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${TASK_ROLE_ARN}" "${ROLE_ARN}"; do
+ECR_TASK_DEF_STATUS=$(aws ecs describe-task-definition --task-definition "${ECR_TASK_DEF_ARN}" --region "${REGION}" \
+  --query 'taskDefinition.status' --output text)
+if [ "${ECR_TASK_DEF_STATUS}" = "ACTIVE" ]; then
+  echo "[verify] FAIL: task definition ${ECR_TASK_DEF_ARN##*/} is still ACTIVE after destroy"
+  exit 1
+fi
+assert_gone "ECR repository ${ECR_REPO} still exists after destroy" \
+  aws ecr describe-repositories --repository-names "${ECR_REPO}" --region "${REGION}"
+for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${TASK_ROLE_ARN}" "${ECR_TASK_ROLE_ARN}" \
+  "${ECR_EXECUTION_ROLE_ARN}" "${ROLE_ARN}"; do
   assert_gone "IAM role ${ROLE##*/} still exists after destroy" aws iam get-role --role-name "${ROLE##*/}"
 done
 # A list that comes back empty is gone; a failed list fails the run (set -e).

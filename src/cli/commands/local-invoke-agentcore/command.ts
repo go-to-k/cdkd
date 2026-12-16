@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import {
+  agentCoreTargetRuntimeId,
+  resolveAgentCoreTargetWithImageContext,
+} from './image-pseudo.js';
 import { parseContextOptions } from '../../options.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -29,7 +33,6 @@ import {
   AGENTCORE_AGUI_PROTOCOL,
   AGENTCORE_MCP_PROTOCOL,
   pickAgentCoreCandidateStack,
-  resolveAgentCoreTarget,
 } from '../../../local/agentcore-resolver.js';
 import { invokeAgentCore, waitForAgentCorePing } from '../../../local/agentcore-client.js';
 import { mcpInvokeOnce, MCP_PATH } from '../../../local/agentcore-mcp-client.js';
@@ -400,10 +403,15 @@ export async function localInvokeAgentCoreCommand(
     );
     const { context: imageContext, loaded: loadedState } =
       stateProvider && candidate
-        ? await buildAgentCoreImageContext(candidate, stateProvider, options)
+        ? await buildAgentCoreImageContext(
+            candidate,
+            stateProvider,
+            options,
+            agentCoreTargetRuntimeId(resolvedTarget, stacks)
+          )
         : { context: undefined, loaded: undefined };
 
-    const resolved = resolveAgentCoreTarget(resolvedTarget, stacks, imageContext);
+    const resolved = resolveAgentCoreTargetWithImageContext(resolvedTarget, stacks, imageContext);
     logger.info(`Target: ${resolved.stack.stackName}/${resolved.logicalId} (${resolved.protocol})`);
     // Mixed mode: the line names THIS runtime's exceptions only (go-to-k/cdkd#6257).
     logMixedModeForWorkload(

@@ -125,6 +125,21 @@ function emptyStack(): StackInfo {
   return { ...ecsStack(), template: { Resources: {} } } as unknown as StackInfo;
 }
 
+/** A runtime whose env value reads the account: it is asked only then (go-to-k/cdkd#8440). */
+function agentStack(): StackInfo {
+  return {
+    ...ecsStack(),
+    template: {
+      Resources: {
+        Agent: {
+          Type: 'AWS::BedrockAgentCore::Runtime',
+          Properties: { EnvironmentVariables: { ACCOUNT: { Ref: 'AWS::AccountId' } } },
+        },
+      },
+    },
+  } as unknown as StackInfo;
+}
+
 function stubProvider(): never {
   return { label: '--from-state', load: vi.fn(async () => undefined), dispose: vi.fn() } as never;
 }
@@ -156,7 +171,7 @@ const sites: Array<{ name: string; operation: string; run: () => Promise<unknown
   {
     name: 'local invoke-agentcore: buildAgentCoreImageContext',
     operation: 'STS GetCallerIdentity failed',
-    run: () => buildAgentCoreImageContext(emptyStack(), stubProvider(), stateOptions as never),
+    run: () => buildAgentCoreImageContext(agentStack(), stubProvider(), stateOptions as never),
   },
   {
     name: 'local invoke-agentcore: applyAgentCoreCredentialEnv',

@@ -126,12 +126,15 @@ const fromEcrRepositoryJoin = (repo: string): unknown => ({
 });
 
 const SAME_STACK = /references same-stack ECR repository 'Repo'.*--image-override/s;
+// A loaded state without the repository's record names that cause (go-to-k/cdk-local#1067).
+const NO_RECORD =
+  /references same-stack ECR repository 'Repo'.*The loaded stack state has no record of the repository.*--image-override/s;
 
 /**
  * Each image shape the resolver can fail on, plus a resolvable control. `error`
  * is the refusal WITHOUT an override, by whether a state record was loaded
  * (it never carries the repository): the message each shape threw before the
- * fix, unchanged.
+ * fix, unchanged except where a loaded state lacks the repository's record.
  */
 const SHAPES: Array<{
   name: string;
@@ -141,9 +144,7 @@ const SHAPES: Array<{
   {
     name: 'fromEcrRepository Fn::Join',
     image: fromEcrRepositoryJoin('Repo'),
-    // cdk-local 0.174.0: a state record without the repository is the
-    // same-stack refusal (naming `--image-override`), no longer "unsupported".
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Join with a non-string delimiter',
@@ -153,12 +154,12 @@ const SHAPES: Array<{
   {
     name: 'Fn::GetAtt RepositoryUri',
     image: { 'Fn::GetAtt': ['Repo', 'RepositoryUri'] },
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Sub over the repository',
     image: { 'Fn::Sub': '${Repo.RepositoryUri}:latest' },
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Sub over an unresolved pseudo parameter',
@@ -575,4 +576,29 @@ describe('run-task: the image is decided before any other work (go-to-k/cdkd#842
       expect(h.runEcsTask).not.toHaveBeenCalled();
     }
   );
+});
+
+// The cross-stack need is computed over every task, as origin/main computed it
+// (go-to-k/cdkd#8440 scopes only the image needs to the task being run).
+describe('run-task: the cross-stack resolver need covers every task, as on main (go-to-k/cdkd#8440)', () => {
+  const source = SOURCES.find((s) => s.name === '--from-cfn-stack')!;
+  const IMPORT = { Environment: [{ Name: 'X', Value: { 'Fn::ImportValue': 'Shared' } }] };
+
+  it.each([
+    ['an import only in another task builds it', false],
+    ['an import in the run task builds it', true],
+  ])('%s', async (_, inRunTask: boolean) => {
+    h.template = templateFor([
+      { name: 'app', image: 'public.ecr.aws/x/y:1', ...(inRunTask && { extra: IMPORT }) },
+    ]);
+    (h.template.Resources as Record<string, unknown>)['Other'] = {
+      Type: 'AWS::ECS::TaskDefinition',
+      Properties: {
+        ContainerDefinitions: [{ Name: 'o', Image: 'public.ecr.aws/x/y:1', ...IMPORT }],
+      },
+    };
+    await run(source, false);
+    const p = h.provider as { buildCrossStackResolver: { mock: { calls: unknown[] } } };
+    expect(p.buildCrossStackResolver.mock.calls.length).toBeGreaterThan(0);
+  });
 });

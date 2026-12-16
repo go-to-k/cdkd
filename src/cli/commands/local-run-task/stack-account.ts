@@ -30,6 +30,11 @@ interface StackAccountSource {
   profile?: string | undefined;
   fromState?: boolean | undefined;
   fromCfnStack?: string | boolean | undefined;
+  /**
+   * Which STS answers, when the caller knows the side (a repository image's
+   * record, go-to-k/cdkd#8440); else the STS route `Parameters` sets.
+   */
+  realAws?: boolean | undefined;
 }
 
 /** True when the stack was read through `--from-cfn-stack` (and not `--from-state`). */
@@ -313,7 +318,11 @@ export async function resolveStackAccountId(
     // caller's, never a `--role-arn` assumed for cdkd's own calls (go-to-k/cdkd#5001).
     sts = new STSClient({
       // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
-      ...awsClientDefaults({ profile, ignoreAssumedRole: true, realAws: realAwsException('STS') }),
+      ...awsClientDefaults({
+        profile,
+        ignoreAssumedRole: true,
+        realAws: source.realAws ?? realAwsException('STS'),
+      }),
       ...(region && { region }),
       ...(profile && { profile }),
     });
@@ -324,7 +333,7 @@ export async function resolveStackAccountId(
     // `awsClientDefaults` as that role (go-to-k/cdkd#5001). Only the account ID is taken; no credential reaches the emulated task.
     sts = new STSClient({
       // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
-      ...awsClientDefaults({ profile, realAws: realAwsException('STS') }),
+      ...awsClientDefaults({ profile, realAws: source.realAws ?? realAwsException('STS') }),
       ...(region && { region }),
       // `--profile` is the identity both state sources read through when no role
       // is published, so the account must be asked as it too.
