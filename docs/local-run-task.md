@@ -77,7 +77,7 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
 | `--detach` | off | Start the containers, report the task ID and exit. |
 | `--json` | off | Write the task ID as JSON. Requires `--detach`. |
-| `--replace` | off | Stop the recorded tasks of this target, as `local stop-task --target` does, before starting. |
+| `--replace` | off | Stop the recorded tasks of this target on the current Docker engine before starting. |
 | `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |

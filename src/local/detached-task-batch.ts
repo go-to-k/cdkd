@@ -171,7 +171,15 @@ export async function assertEndpointSubnetFree(
   replace = false
 ): Promise<TaskEngine | undefined> {
   if (!recordedIds().length) return undefined;
-  const engine = await dockerEngine().catch(() => undefined);
+  let engine: TaskEngine | undefined;
+  try {
+    engine = await dockerEngine();
+  } catch (err) {
+    // `--replace` must stop on the engine the task then starts on; a stop
+    // with a pin of its own could land on another one. A plain run proceeds.
+    if (replace) throw err;
+    return undefined;
+  }
   try {
     if (replace) await stopTasks({ target }, { skipOtherEngine: true, quiet: true });
     if (!engine) return undefined;

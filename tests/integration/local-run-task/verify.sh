@@ -437,7 +437,9 @@ echo "==> [7/7] a live detached task refuses the next run; stop-task --target an
 REFUSE_LOG="${SHIM_DIR}/refuse.log"
 T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
 CDKD_OUTER="${CDKD}"
-CDKD="env HOME=${T7_HOME} DOCKER_CONFIG=${DOCKER_CONFIG:-${HOME}/.docker} node ../../../dist/cli.js"
+T7_DOCKER_CONFIG="${DOCKER_CONFIG:-${HOME}/.docker}"
+t7_cdkd() { HOME="${T7_HOME}" DOCKER_CONFIG="${T7_DOCKER_CONFIG}" AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null node ../../../dist/cli.js "$@"; }
+CDKD=t7_cdkd
 start_detached() {
   local out
   out=$(${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --json \

@@ -288,6 +288,16 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     expect(taskIds()).toEqual([there.taskId]);
     expect(removed).toContain(here.network);
   });
+  it('with replace, fails when Docker cannot report the engine to stop on', async () => {
+    task('Stack/A');
+    run.mockImplementation((args) => {
+      if (args[0] === 'context') return 'original';
+      throw new Error('daemon offline');
+    });
+    await expect(assertEndpointSubnetFree('Stack/A', true)).rejects.toThrow(/Docker info failed/);
+    expect(taskIds()).toHaveLength(1);
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+  });
   it('with replace, still refuses for a live task of ANOTHER target', async () => {
     task('Stack/A');
     const other = task('Stack/B');
