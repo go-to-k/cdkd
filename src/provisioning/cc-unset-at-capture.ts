@@ -48,6 +48,7 @@ import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
+import { stampLateReadPaths } from './late-read-paths.js';
 
 /**
  * The top-level properties of `resourceType`'s registry snapshot (the Cloud
@@ -98,14 +99,20 @@ export function readbackKeysOf(
  * Control route can overrule), from `provider`'s declared readback keys
  * otherwise (go-to-k/cdkd#8234), removed when neither applies (a type
  * the snapshot lacks, a provider declaring none), so a list never outlives
- * the read it describes. Mutates `record`.
+ * the read it describes. Also stamps `lateReadPathsAtCapture`
+ * (`late-read-paths.ts`). Mutates `record`.
  */
 export function stampCcUnsetKeysAtCapture(
   record: Pick<
     ResourceState,
-    'resourceType' | 'provisionedBy' | 'observedProperties' | 'properties' | 'ccUnsetKeysAtCapture'
+    | 'resourceType'
+    | 'provisionedBy'
+    | 'observedProperties'
+    | 'properties'
+    | 'ccUnsetKeysAtCapture'
+    | 'lateReadPathsAtCapture'
   >,
-  provider?: Pick<ResourceProvider, 'getDriftReadbackKeys'>,
+  provider?: Pick<ResourceProvider, 'getDriftReadbackKeys' | 'getDriftLateReadPaths'>,
   routedTo: ResourceState['provisionedBy'] = record.provisionedBy
 ): void {
   const keys =
@@ -120,6 +127,8 @@ export function stampCcUnsetKeysAtCapture(
           );
   if (keys === undefined) delete record.ccUnsetKeysAtCapture;
   else record.ccUnsetKeysAtCapture = keys;
+  // go-to-k/cdkd#8456: the same full read proves which late-read paths it returned.
+  stampLateReadPaths(record, provider, routedTo);
 }
 
 /**

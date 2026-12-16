@@ -545,6 +545,9 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
 }
 
 /** Installed on the provider's prototype (`installMethods`). */
+/** go-to-k/cdkd#8456: what the Connection read returns since a later release than its first. */
+const CONNECTION_LATE_READ_PATHS: readonly string[] = ['ConnectionInput.AuthenticationConfiguration'];
+
 export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
@@ -552,5 +555,7 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8439: the authentication block's credential members, in no read. */
   canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
     withoutConnectionCredentials(properties),
+  /** go-to-k/cdkd#8456: the authentication block, read since #8439. */
+  getDriftLateReadPaths: (): readonly string[] => CONNECTION_LATE_READ_PATHS,
   refuseCreate: connectionCreatePreflight,
 };

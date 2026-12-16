@@ -8,7 +8,7 @@ paths:
 
 # State Schema
 
-The S3 state record is the user contract: **migration must be transparent** — readers tolerate every older shape; users do nothing on upgrade.
+The S3 state record is the user contract: **migration must be transparent** — readers tolerate every older shape.
 
 ```typescript
 interface StackState {
@@ -48,11 +48,12 @@ interface StateOutputReadEntry { sourceStack: string /* REDACTED */; sourceRegio
 interface ResourceState {
   physicalId: string;
   resourceType: string;
-  properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or silently dropped property is absent)
+  properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or dropped property is absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
+  lateReadPathsAtCapture?: string[]; // no bump: late-read paths the capture read (#8456)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order
@@ -80,17 +81,17 @@ interface ResourceState {
 }
 ```
 
-`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an imported or pre-v7 record holds create-only keys AWS holds). A create, replacement or rollback re-create rebuilds it, an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`), CC clears it, other spreading writers keep it.
+`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an imported or pre-v7 record holds create-only keys AWS holds). Create, replacement and rollback re-create rebuild it; an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`); CC clears it; other spreaders keep it.
 
 Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent keeps the pre-#4451 comparison.
 
-`secretNamedAttributes` (#3869) is PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten by each create / update; absent = not known.
+`secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per create / update; absent = unknown.
 
 ## `exportNames` (v9+)
 
 `outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name in the same bag (`src/deployment/outputs-export-alias.ts`).
 
-Every reader uses ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` intersected with the bag when present, every key when not. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
+Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` intersected with the bag when present, every key when not. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 
@@ -104,7 +105,7 @@ A deploy's verdict for each condition `cdkd diff` cannot evaluate (its closure r
 
 ## `outputs`
 
-Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--strict-getatt` an unresolvable output is dropped (absent = not resolved); a no-change save keeps the old value.
+Values are `unknown`: a LIST `Fn::GetAtt` persists a JSON **array**. Without `--strict-getatt` an unresolvable output is dropped (absent = unresolved); a no-change save keeps it.
 
 ## `deletionPolicy` / `updateReplacePolicy` (v5+)
 
@@ -151,14 +152,14 @@ Top-level property NAMES only, read via `unsettledPropertiesOf` (malformed = non
 
 ## `unsettledItems` (v15+, #5498)
 
-Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredShardLevelMetrics`, `Replicas`, `Replicas[<region>].Tags` with the Region checked against AWS's shape), the item names (index name, tag key, metric) a failed update's calls were ACCEPTED for adding: `UpdateContext.markAttempted(path, items)` once the send resolves, never before or for a call that throws. Read via `unsettledItemsOf` only, keeping a path only under a name in `unsettledProperties` (items ⊆ unsettled) and drops an entry over 255 chars, a path over 100 entries, and any malformed field. Written only by `recordUnsettledMarks` (`execute.ts`, unioned via `withUnsettledItems`); a rebuilt record keeps only still-unsettled names' items (`unsettledItemsField`); `withoutUnsettledProperties` strips both. The next deploy passes them as `UpdateContext.unsettledItems` and to `readUnsettled`'s 7th parameter: a live item named here EXACTLY joins the previous side, so the template's omission removes it (live ∩ attempted ∖ template). Secret-derived names: `docs/state-schema-internals.md` (v15); `isUsableAttemptedName` never matches one.
+Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredShardLevelMetrics`, `Replicas`, `Replicas[<region>].Tags` with the Region checked against AWS's shape), the item names (index name, tag key, metric) a failed update's calls were ACCEPTED to add: `UpdateContext.markAttempted(path, items)` once the send resolves, never before or for a call that throws. Read via `unsettledItemsOf` only, keeping a path only under a name in `unsettledProperties` (items ⊆ unsettled); drops an entry over 255 chars, a path over 100 entries, and any malformed field. Written only by `recordUnsettledMarks` (`execute.ts`, unioned via `withUnsettledItems`); a rebuilt record keeps only still-unsettled names' items (`unsettledItemsField`); `withoutUnsettledProperties` strips both. The next deploy passes them as `UpdateContext.unsettledItems` and to `readUnsettled`'s 7th parameter: a live item named here EXACTLY joins the previous side, so the template's omission removes it (live ∩ attempted ∖ template). Secret-derived names: `docs/state-schema-internals.md` (v15); `isUsableAttemptedName` never matches one.
 
 ## `observedProperties` (v3+)
 
-Set per create / update by a fire-and-forget `readCurrentState`, drained at the final save; import too. Drift reads it (else `properties`).
+Set per create / update by a fire-and-forget `readCurrentState`, drained at the final save; import too. Drift reads it, else `properties`.
 
 ## Rollback journal (NOT part of the state schema)
 
-`rollback-journal.json` is a **sibling** of `state.json` (same key prefix, own `journalVersion`). One `segment` per failed attempt of a deploy whose rollback did not complete: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; an older classifier skips the op). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replayed segment, deleted on the next successful deploy (kept reduced while an orphan delete fails, #4600), clean rollback or destroy. A NESTED child's success APPENDS a `nested-pending-parent` segment (ADDITIVE reason and `previousOutputs`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes all descendant journals (#3754). Unknown `journalVersion` errors.
+`rollback-journal.json` is a **sibling** of `state.json` (same prefix, own `journalVersion`). One `segment` per failed deploy attempt whose rollback did not complete: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; an older classifier skips the op). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replayed segment, deleted on the next successful deploy (kept reduced while an orphan delete fails, #4600), clean rollback or destroy. A NESTED child's success APPENDS a `nested-pending-parent` segment (ADDITIVE reason and `previousOutputs`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes all descendant journals (#3754). Unknown `journalVersion` errors.
 
 **Secret redaction.** Its `properties` / `attemptedProperties` / `previousState` take `state.json`'s redaction (a public `String` / `StringList` ssm value stays resolved). The replay RE-RESOLVES them before `create()` / `update()` and re-redacts the rebuilt record.

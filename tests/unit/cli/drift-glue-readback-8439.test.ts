@@ -402,12 +402,25 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
     expect(exitCode()).not.toBe(0);
   });
 
-  it('a baseline recorded before the read mapped the block: reported added; a revert is refused before any write, --accept clears it', async () => {
+  // go-to-k/cdkd#8456: a capture stamps the late-read paths its read returned.
+  const STAMP = { lateReadPathsAtCapture: ['ConnectionInput.AuthenticationConfiguration'] };
+
+  it('a baseline captured before the read mapped the block: clean, and a Description-only revert keeps it', async () => {
     mockGetState.mockResolvedValue(conn(secretProps(), { observedProperties: observedOf(undefined) }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    live.conn['Description'] = 'changed';
+    await runDrift(['--revert', '--yes']);
+    expect(sentAuth()).toEqual([{ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET }]);
+    expect(live.conn['Description']).toBe('conn');
+    expect(exitCode()).toBe(0);
+  });
+
+  it('a block added after a capture that read none: reported added; a revert is refused before any write, --accept clears it', async () => {
+    mockGetState.mockResolvedValue(conn(secretProps(), { observedProperties: observedOf(undefined), ...STAMP }));
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.AuthenticationConfiguration']);
     await runDrift(['--revert', '--yes']);
     expect(sent('UpdateConnectionCommand')).toEqual([]);
-    expect(logged.lines.join('\n')).toContain('predates cdkd reading that block');
+    expect(logged.lines.join('\n')).toContain('which AWS refuses to update without');
     expect(exitCode()).not.toBe(0);
     await runDrift(['--accept', '--yes']);
     mockGetState.mockResolvedValue(lastSaved());
