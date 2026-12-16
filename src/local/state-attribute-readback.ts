@@ -8,6 +8,7 @@ import {
 } from 'cdk-local/internal';
 import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
 import { overriddenEnvKeys } from './ecs-task-runner/docker-run-args.js';
+import { markReadBackAttributes } from './read-back-marker.js';
 
 /**
  * The `--from-cfn-stack` attribute read-back for cdkd's own `local` commands
@@ -80,12 +81,14 @@ export async function readBackStateAttributes<R extends object>(
 ): Promise<R> {
   const readBack = readBackOf(provider);
   if (!readBack || values.length === 0) return resources;
-  return (await prefetchStateAttributes(
+  const out = await prefetchStateAttributes(
     readBack,
     resources as unknown as StateResources,
     values,
     isSecretAttributeRead
-  )) as unknown as R;
+  );
+  markReadBackAttributes(resources, out);
+  return out as unknown as R;
 }
 
 /** `run-task`'s `--env-vars` file: `Parameters` plus one section per container. */
@@ -171,12 +174,15 @@ export async function readBackEcsTaskAttributes<R extends object>(
           container: (name: string) => scope.containers!.includes(name),
         }),
       };
-  return (await prefetchEcsStateAttributes(
+  const out = await prefetchEcsStateAttributes(
     readBack as LocalStateProvider,
     resources as unknown as StateResources,
     cdkLocalStack,
     prefetchScope
-  )) as unknown as R;
+  );
+  // The ECS resolver judges a read-back value by cdk-local's rule.
+  markReadBackAttributes(resources, out);
+  return out as unknown as R;
 }
 
 /** {@link readBackStateAttributes} over the values of an env map (none when absent). */

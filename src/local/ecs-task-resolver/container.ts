@@ -10,6 +10,7 @@ import {
   isSensitiveAttributeName,
 } from '../../utils/stringify.js';
 import { substituteAgainstState, type SubstitutionContext } from '../state-resolver.js';
+import { isReadBackAttribute } from '../read-back-marker.js';
 import { parseContainerImage } from './image.js';
 import { isCrossStackIntrinsic } from './needs.js';
 import { pickString, pickStringArray } from './pick.js';
@@ -373,9 +374,11 @@ export const SECRET_POINTER_ARN =
   /^arn:aws(?:-[a-z]+)*:(?:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@!-]+(?::[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*)?|ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9/_.-]+)$/;
 
 /**
- * The first `Fn::GetAtt` `value` reads that is or may be a secret by
- * cdk-local's rule ({@link isSecretCapableGetAtt}), named `LogicalId.Attribute`
- * (never the value), or `undefined` (go-to-k/cdkd#8431).
+ * The first `Fn::GetAtt` `value` reads whose value came from the
+ * `--from-cfn-stack` read-back and is or may be a secret by cdk-local's rule
+ * ({@link isSecretCapableGetAtt}), named `LogicalId.Attribute` (never the
+ * value), or `undefined` (go-to-k/cdkd#8431). A value cdkd recorded keeps its
+ * own provenance checks ({@link secretValueRead}).
  */
 export function secretCapableRead(
   value: unknown,
@@ -383,7 +386,12 @@ export function secretCapableRead(
 ): string | undefined {
   for (const [logicalId, attribute] of getAttReads(value)) {
     const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
-    if (isSecretCapableGetAtt(record?.resourceType, attribute)) return `${logicalId}.${attribute}`;
+    if (
+      isReadBackAttribute(record, attribute) &&
+      isSecretCapableGetAtt(record?.resourceType, attribute)
+    ) {
+      return `${logicalId}.${attribute}`;
+    }
   }
   return undefined;
 }
@@ -479,11 +487,14 @@ function secretRead(
     if (
       ((options.byName || record?.resourceType !== 'AWS::CloudFormation::Stack') &&
         isSensitiveAttributeName(attribute)) ||
-      // cdk-local's rule for a value nothing recorded vouches for: a custom
+      // A `--from-cfn-stack` read-back value carries no cdkd provenance (mask,
+      // `secretNamedAttributes`), so cdk-local's rule judges it: a custom
       // resource attribute or a nested stack output may be a secret too
       // (go-to-k/cdkd#8431). A NAME or PATH (`ValueFrom`, `Host.SourcePath`)
       // applies it through its own check, which accepts a secret's ARN.
-      (options.byName && isSecretCapableGetAtt(record?.resourceType, attribute)) ||
+      (options.byName &&
+        isReadBackAttribute(record, attribute) &&
+        isSecretCapableGetAtt(record?.resourceType, attribute)) ||
       isSecretValuedAttribute(record?.resourceType, attribute) ||
       stored === SECRET_MASK ||
       (record?.resourceType === 'AWS::CloudFormation::Stack' &&

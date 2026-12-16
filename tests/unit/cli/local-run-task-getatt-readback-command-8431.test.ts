@@ -294,8 +294,10 @@ describe('local run-task --from-cfn-stack read-back, through the command (#8431)
   });
 
   it('a nested stack output in a volume Host.SourcePath refuses the run without the value', async () => {
+    // The volume is not read back itself; an Environment entry reading the
+    // same output brings the value in, and the path must still be refused.
     h.provider = provider({ 'Nested.Outputs.Dir': SECRET });
-    h.template = template({ TaskA: [{}] }, [
+    h.template = template({ TaskA: [{ Environment: env({ DIR: { 'Fn::GetAtt': ['Nested', 'Outputs.Dir'] } }) }] }, [
       { Name: 'v', Host: { SourcePath: { 'Fn::GetAtt': ['Nested', 'Outputs.Dir'] } } },
     ]);
     const refusal = await run('S/TaskA');

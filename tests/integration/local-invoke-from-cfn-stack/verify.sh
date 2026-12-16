@@ -21,6 +21,8 @@
 #   6. issue #606: cdkd local invoke --from-cfn-stack — assert TABLE_NAME is
 #      the deployed table name, STATIC_VALUE passes through, and (#8377)
 #      TABLE_ARN, an Fn::GetAtt, is read back from the deployed function.
+#   6b. issue #8431: under --verbose, TABLE_ARN is read from the deployed
+#      table through Cloud Control, and not filled from the deployed function.
 #   7. issue #3240: the same invoke under a NO-permission --role-arn, with the
 #      caller's credentials as a static env triple — assert TABLE_NAME and
 #      TABLE_ARN still resolve (the stack and the function are read as the
@@ -294,6 +296,28 @@ grep -q '"staticValue":"always-the-same"' <<<"${RESULT_FROM_CFN}" || {
   exit 1
 }
 
+echo "[verify] step 6b: TABLE_ARN came from the Cloud Control read-back, not the deployed-env fallback (issue #8431)"
+READBACK_ERR="$(mktemp)"
+# The values were asserted in step 6; this run only reads the log, which the
+# read-back writes before any container starts, so a cold-RIE invoke failure
+# (step 6 retries for it) does not decide this step.
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local invoke "${STACK}/EchoTableHandler" --from-cfn-stack --no-pull --verbose \
+  >/dev/null 2>"${READBACK_ERR}" || true
+if ! grep -qE "read .*AWS::DynamoDB::Table.* through Cloud Control" "${READBACK_ERR}"; then
+  echo "[verify] FAIL (#8431): no Cloud Control read of the table in the --verbose log; stderr tail:"
+  tail -20 "${READBACK_ERR}"
+  rm -f "${READBACK_ERR}"
+  exit 1
+fi
+if grep -qF "filled env var TABLE_ARN from deployed function config" "${READBACK_ERR}"; then
+  echo "[verify] FAIL (#8431): TABLE_ARN was filled from the deployed function, not read back"
+  rm -f "${READBACK_ERR}"
+  exit 1
+fi
+rm -f "${READBACK_ERR}"
+echo "[verify] step 6b ok"
+
 echo "[verify] step 7: --from-cfn-stack under a no-permission --role-arn reads the stack as the CALLER (issue #3240)"
 # The role has no permissions. Before #3240 the --from-cfn-stack reader ran as
 # it, ListStackResources failed with AccessDenied and TABLE_NAME was dropped;
@@ -480,8 +504,14 @@ echo "[verify] step 9b ok"
 echo "[verify] step 9c: local invoke-agentcore --from-cfn-stack — expect TABLE_ARN read back from the deployed table (issue #8431)"
 AGENT_ERR="$(mktemp)"
 # shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
-RESULT_AGENT=$(${CLI} local invoke-agentcore "${STACK}/EchoAgent" --from-cfn-stack --no-pull \
-  2>"${AGENT_ERR}" | grep '"env":' | tail -1) || true
+AGENT_OUT=$(${CLI} local invoke-agentcore "${STACK}/EchoAgent" --from-cfn-stack --no-pull \
+  2>"${AGENT_ERR}") || {
+  echo "[verify] FAIL (#8431): local invoke-agentcore exited non-zero; stderr tail:"
+  tail -20 "${AGENT_ERR}"
+  rm -f "${AGENT_ERR}"
+  exit 1
+}
+RESULT_AGENT=$(grep '"env":' <<<"${AGENT_OUT}" | tail -1 || true)
 echo "[verify]   response: ${RESULT_AGENT}"
 if ! grep -q "\"TABLE_ARN\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_AGENT}"; then
   echo "[verify] FAIL (#8431): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} from local invoke-agentcore, got: ${RESULT_AGENT}; stderr tail:"
