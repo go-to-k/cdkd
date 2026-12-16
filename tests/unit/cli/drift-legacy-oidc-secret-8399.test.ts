@@ -181,5 +181,12 @@ describe('withoutRecordedOidcSecrets', () => {
     expect(JSON.stringify(input.resources['L']!.observedProperties)).toContain('old-plaintext');
     const clean = { resources: { Q: other } };
     expect(withoutRecordedOidcSecrets(clean)).toBe(clean);
+    // A malformed record is left for the caller's own repair or refusal.
+    const malformed = [
+      { resources: null },
+      { resources: { N: null } },
+      { resources: { L: { resourceType: 'AWS::ElasticLoadBalancingV2::Listener', observedProperties: null } } },
+    ] as unknown as Array<Parameters<typeof withoutRecordedOidcSecrets>[0]>;
+    for (const m of malformed) expect(withoutRecordedOidcSecrets(m)).toBe(m);
   });
 });

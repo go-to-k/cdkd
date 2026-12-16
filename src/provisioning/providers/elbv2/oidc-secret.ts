@@ -103,10 +103,14 @@ const RECORDED_ACTION_KEYS: Readonly<Record<string, string>> = {
 export function withoutRecordedOidcSecrets<
   S extends { resources: Record<string, { resourceType: string; observedProperties?: Bag }> },
 >(state: S): S {
+  // A malformed record (no resources map, a null entry or bag) is left for
+  // the caller's own repair or refusal.
+  if (!isBag(state.resources)) return state;
   let resources: Record<string, S['resources'][string]> | undefined;
   for (const [logicalId, record] of Object.entries(state.resources)) {
+    if (!isBag(record) || !isBag(record.observedProperties)) continue;
     const key = RECORDED_ACTION_KEYS[record.resourceType];
-    const actions = key === undefined ? undefined : record.observedProperties?.[key];
+    const actions = key === undefined ? undefined : record.observedProperties[key];
     if (!Array.isArray(actions)) continue;
     const stripped = actions.map((a) => withoutOidcClientSecret(a));
     if (stripped.every((a, i) => a === actions[i])) continue;
