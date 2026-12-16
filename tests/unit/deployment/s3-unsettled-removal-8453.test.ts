@@ -217,8 +217,8 @@ describe('every S3 key the reader reports has a removal verdict (class check)', 
     const keys = Object.keys(held).sort();
     // Floor: the population never shrinks out from under the check.
     expect(keys.length).toBeGreaterThanOrEqual(21);
-    for (const key of keys) expect(Object.hasOwn(S3_REMOVAL_VERDICTS, key), key).toBe(true);
-    expect(Object.keys(S3_REMOVAL_VERDICTS).sort()).toEqual(keys);
+    for (const key of keys) expect(S3_REMOVAL_VERDICTS.has(key), key).toBe(true);
+    expect([...S3_REMOVAL_VERDICTS.keys()].sort()).toEqual(keys);
   });
 
   it('a removal settles on the reader\'s unset answer and not on a held one', async () => {
@@ -226,7 +226,7 @@ describe('every S3 key the reader reports has a removal verdict (class check)', 
     const held = await readBucket(true);
     const unset = await readBucket(false);
     let judged = 0;
-    for (const [key, verdict] of Object.entries(S3_REMOVAL_VERDICTS)) {
+    for (const [key, verdict] of S3_REMOVAL_VERDICTS) {
       if (verdict === 'sends-nothing') {
         expect(provider.unsettledValueSettled(S3, key, {}, held[key]), key).toBeUndefined();
         continue;

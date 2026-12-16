@@ -105,34 +105,38 @@ function encryptionAtDefault(live: unknown): boolean {
  * itself proves it. Every key `readCurrentState` can report is classified:
  * `s3-unsettled-removal-8453.test.ts` fails on one that is not.
  */
-export const S3_REMOVAL_VERDICTS: Readonly<
-  Record<string, 'sends-nothing' | ((live: unknown) => boolean)>
-> = {
-  AbacStatus: (live) => live === undefined || live === ABAC_DISABLED,
-  AccelerateConfiguration: 'sends-nothing',
-  AnalyticsConfigurations: holdsNothing,
-  BucketEncryption: encryptionAtDefault,
+type RemovalVerdict = 'sends-nothing' | ((live: unknown) => boolean);
+
+/** Tuples, not an object literal: `gen-nested-key-coverage` reads a spelled CFn key here as a write. */
+export const S3_REMOVAL_VERDICTS: ReadonlyMap<string, RemovalVerdict> = new Map<
+  string,
+  RemovalVerdict
+>([
+  ['AbacStatus', (live) => live === undefined || live === ABAC_DISABLED],
+  ['AccelerateConfiguration', 'sends-nothing'],
+  ['AnalyticsConfigurations', holdsNothing],
+  ['BucketEncryption', encryptionAtDefault],
   // A name change replaces the bucket; no in-place update removes it.
-  BucketName: 'sends-nothing',
-  CorsConfiguration: holdsNothing,
-  DefaultStorageClass: 'sends-nothing',
-  IntelligentTieringConfigurations: holdsNothing,
-  InventoryConfigurations: holdsNothing,
-  LifecycleConfiguration: (live) => isPlainObject(live) && lifecycleReadIsAbsent(live),
-  LoggingConfiguration: holdsNothing,
-  MetadataConfiguration: holdsNothing,
-  MetricsConfigurations: holdsNothing,
-  NotificationConfiguration: notificationCleared,
+  ['BucketName', 'sends-nothing'],
+  ['CorsConfiguration', holdsNothing],
+  ['DefaultStorageClass', 'sends-nothing'],
+  ['IntelligentTieringConfigurations', holdsNothing],
+  ['InventoryConfigurations', holdsNothing],
+  ['LifecycleConfiguration', (live) => isPlainObject(live) && lifecycleReadIsAbsent(live)],
+  ['LoggingConfiguration', holdsNothing],
+  ['MetadataConfiguration', holdsNothing],
+  ['MetricsConfigurations', holdsNothing],
+  ['NotificationConfiguration', notificationCleared],
   // The removal Puts the bucket's enablement alone: no default retention.
-  ObjectLockConfiguration: (live) => isPlainObject(live) && holdsNothing(live['Rule']),
-  OwnershipControls: holdsNothing,
-  PublicAccessBlockConfiguration: 'sends-nothing',
-  ReplicationConfiguration: holdsNothing,
+  ['ObjectLockConfiguration', (live) => isPlainObject(live) && holdsNothing(live['Rule'])],
+  ['OwnershipControls', holdsNothing],
+  ['PublicAccessBlockConfiguration', 'sends-nothing'],
+  ['ReplicationConfiguration', holdsNothing],
   // Proven by the tag comparison before any verdict is asked.
-  Tags: 'sends-nothing',
-  VersioningConfiguration: (live) => isPlainObject(live) && live['Status'] === 'Suspended',
-  WebsiteConfiguration: holdsNothing,
-};
+  ['Tags', 'sends-nothing'],
+  ['VersioningConfiguration', (live) => isPlainObject(live) && live['Status'] === 'Suspended'],
+  ['WebsiteConfiguration', holdsNothing],
+]);
 
 export function s3UnsettledValueSettled(
   name: string,
@@ -140,8 +144,8 @@ export function s3UnsettledValueSettled(
   live: unknown
 ): boolean | undefined {
   if (desired[name] === undefined) {
-    if (!Object.hasOwn(S3_REMOVAL_VERDICTS, name)) return false;
-    const removed = S3_REMOVAL_VERDICTS[name]!;
+    const removed = S3_REMOVAL_VERDICTS.get(name);
+    if (removed === undefined) return false;
     return removed === 'sends-nothing' ? undefined : removed(live);
   }
   if (name === 'LifecycleConfiguration') return lifecycleSettled(name, desired, live);
