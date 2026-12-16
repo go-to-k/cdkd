@@ -201,21 +201,34 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     expect(message).toContain('holds the ECS endpoint subnet');
     expect(message).toContain(`${live.taskId} (target Stack/Other)`);
     expect(message).toContain(`cdkd local stop-task ${live.taskId}`);
-    expect(message).toContain('cdkd local stop-task --target Stack/A');
+    // The hint names the HOLDING target: stopping Stack/A would free nothing.
+    expect(message).toContain('run cdkd local stop-task --target Stack/Other.');
+    expect(message).not.toContain('--target Stack/A');
+    expect(message).not.toContain('--replace');
     expect(taskIds()).toEqual([live.taskId]);
     expect(removed).toEqual([]);
     expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
   it('withholds a target that is not paste-safe from the --target command', async () => {
-    task('Stack/Other');
-    const message = await assertEndpointSubnetFree('My Stack/$(x)').catch((e: Error) => e.message);
+    task('My Stack/$(x)');
+    const message = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e.message);
     expect(message).toContain("cdkd local stop-task --target '<target>'");
-    expect(message).not.toContain('$(x)');
+    expect(message).not.toMatch(/--target [^<\n]*\$\(x\)/);
   });
   it('a stopped task whose containers exited still holds the subnet through its network', async () => {
     const r = task('Stack/A');
     for (const c of r.containers) objects.delete(c);
     await expect(assertEndpointSubnetFree('Stack/A')).rejects.toThrow(r.taskId);
+  });
+  it('offers --replace and the target command when the holder is this target', async () => {
+    const a = task('Stack/A');
+    const b = task('Stack/B');
+    const message = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e.message);
+    expect(message).toContain(`cdkd local stop-task ${a.taskId}`);
+    expect(message).toContain(`cdkd local stop-task ${b.taskId}`);
+    expect(message).toContain('cdkd local stop-task --target Stack/A');
+    expect(message).toContain('cdkd local stop-task --target Stack/B');
+    expect(message).toContain('or pass --replace to run-task');
   });
   it.each([
     ['its network is gone', (r: TaskRecord) => objects.delete(r.network)],

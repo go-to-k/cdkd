@@ -159,12 +159,19 @@ export async function assertEndpointSubnetFree(target: string, replace = false):
   const lines = holders.map(
     (r) => `  Task ${describe(r)}: ${cdkdRemedy('cdkd local stop-task', r.taskId)}`
   );
-  const byTarget = pasteableCommand('cdkd local stop-task', [
-    { flag: '--target', value: target, hole: 'target' },
-  ]).command;
+  // A hint per holding target: stopping the NEW run's target frees nothing
+  // when another target's task holds the subnet.
+  const hints = [...new Set(holders.map((r) => r.target))].map(
+    (t) =>
+      pasteableCommand('cdkd local stop-task', [{ flag: '--target', value: t, hole: 'target' }])
+        .command
+  );
+  const replaceHint = holders.some((r) => r.target === target)
+    ? ', or pass --replace to run-task to stop this target first'
+    : '';
   throw new Error(
     'A recorded local task still holds the ECS endpoint subnet, so this run cannot create its ' +
       `Docker network. Stop it first:\n${lines.join('\n')}\n` +
-      `To stop every recorded task of this target, run ${byTarget}, or pass --replace to run-task.`
+      `To stop every recorded task of a target, run ${hints.join(' / ')}${replaceHint}.`
   );
 }
