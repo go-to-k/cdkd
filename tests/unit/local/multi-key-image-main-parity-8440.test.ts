@@ -66,6 +66,13 @@ const SHAPES: Record<string, unknown> = {
   'unrecorded ${Repo} Join beside an external Sub': { 'Fn::Join': ['', ['public.ecr.aws/org/', { Ref: 'Repo2' }, ':1']], 'Fn::Sub': 'public.ecr.aws/x/y:1' },
   'unrecorded GetAtt Repo.Arn beside a not-applicable Join': { 'Fn::GetAtt': ['Repo2', 'Arn'], ...IF_JOIN },
   'non-string delimiter Join beside an account Sub': { 'Fn::Join': [1, ['a']], 'Fn::Sub': ACCOUNT_SUB },
+  // True `${Repo}` placeholders inside an Fn::Sub string.
+  'nested ${Repo} Sub Join beside a key': { 'Fn::Join': ['', [{ 'Fn::Sub': 'public.ecr.aws/org/${Repo}' }, ':1']], Note: 'x' },
+  'nested unrecorded ${Repo2} Sub Join beside an external Sub': {
+    'Fn::Join': ['', [{ 'Fn::Sub': 'public.ecr.aws/org/${Repo2}' }, ':1']],
+    'Fn::Sub': 'public.ecr.aws/x/y:1',
+  },
+  'unrecorded ${Repo2} Sub beside a key': { 'Fn::Sub': 'public.ecr.aws/org/${Repo2}:1', Note: 'x' },
   // Shapes where the PR's record-built attribute WOULD change the outcome.
   'record-built Sub attribute beside a key': { 'Fn::Sub': '${Repo.RepositoryUri}:${AWS::AccountId}', Note: 'x' },
   'record-built nested Sub attribute in a Join beside a key': {
@@ -95,13 +102,36 @@ const provider = () => ({
 });
 const SOURCES = { 'from-state': { fromState: true }, 'from-cfn-stack': { fromCfnStack: true } };
 
-async function runTask(image: unknown, opts: object): Promise<string> {
+async function runTask(image: unknown, opts: object, siblings: unknown[] = []): Promise<string> {
   sts.calls = 0;
-  const s = stack({ Task: { Type: 'AWS::ECS::TaskDefinition', Properties: { ContainerDefinitions: [{ Name: 'app', Image: image }] } } });
+  const defs = [image, ...siblings].map((Image, i) => ({ Name: `c${i}`, Image }));
+  const s = stack({ Task: { Type: 'AWS::ECS::TaskDefinition', Properties: { ContainerDefinitions: defs } } });
   const { context } = await buildEcsImageResolutionContext(s, provider() as never, { ...opts, region: 'us-east-1' } as never);
-  const img = resolveEcsTaskTarget('Task', [s], context).containers[0]!.image as { kind: string; uri?: string };
-  return `${img.kind} ${img.uri ?? ''} sts=${sts.calls}`;
+  const images = resolveEcsTaskTarget('Task', [s], context).containers.map(
+    (c) => c.image as { kind: string; uri?: string }
+  );
+  return `${images.map((img) => `${img.kind} ${img.uri ?? ''}`).join(' | ')} sts=${sts.calls}`;
 }
+
+const REGION_ONLY = { 'Fn::Sub': '123456789012.dkr.ecr.${AWS::Region}.amazonaws.com/b:1' };
+/** Multi-container run-task shapes: a multi-key image beside other containers. */
+const TASKS: Record<string, unknown[]> = {
+  'unrecorded GetAtt Repo2.Arn + account Join, beside a Region-only Sub': [
+    { 'Fn::GetAtt': ['Repo2', 'Arn'], 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']] },
+    REGION_ONLY,
+  ],
+  'account Sub beside a key, beside a Region-only Sub': [{ 'Fn::Sub': ACCOUNT_SUB, Note: 'x' }, REGION_ONLY],
+  'two multi-key images': [
+    { 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1', Note: 'x' },
+    { 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Sub': ACCOUNT_SUB },
+  ],
+  // A one-key sibling here is a literal: a one-key repository image resolves
+  // by the PR's own rules, which this file does not pin.
+  'multi-key image beside a literal image': [
+    { 'Fn::GetAtt': ['Repo2', 'Arn'], 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']] },
+    'public.ecr.aws/x/y:1',
+  ],
+};
 
 async function agent(image: unknown, opts: object): Promise<string> {
   sts.calls = 0;
@@ -124,12 +154,20 @@ afterEach(() => {
 });
 
 describe('a multi-key image object resolves as on origin/main (go-to-k/cdkd#8440)', () => {
-  const CASES = Object.entries(SHAPES).flatMap(([shape, image]) =>
-    Object.entries(SOURCES).flatMap(([source, opts]) => [
-      [`run-task | ${shape} | ${source}`, () => runTask(image, opts)] as const,
-      [`invoke-agentcore | ${shape} | ${source}`, () => agent(image, opts)] as const,
-    ])
-  );
+  const CASES = [
+    ...Object.entries(SHAPES).flatMap(([shape, image]) =>
+      Object.entries(SOURCES).flatMap(([source, opts]) => [
+        [`run-task | ${shape} | ${source}`, () => runTask(image, opts)] as const,
+        [`invoke-agentcore | ${shape} | ${source}`, () => agent(image, opts)] as const,
+      ])
+    ),
+    ...Object.entries(TASKS).flatMap(([shape, [image, ...siblings]]) =>
+      Object.entries(SOURCES).map(
+        ([source, opts]) =>
+          [`run-task task | ${shape} | ${source}`, () => runTask(image, opts, siblings)] as const
+      )
+    ),
+  ];
   it.each(CASES)('%s', async (name, run) => {
     expect(await run()).toBe(MAIN[name]);
   });
@@ -221,6 +259,18 @@ const MAIN: Record<string, string> = {
   "invoke-agentcore | non-string delimiter Join beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
   "run-task | non-string delimiter Join beside an account Sub | from-cfn-stack": "unresolved  sts=1",
   "invoke-agentcore | non-string delimiter Join beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | nested ${Repo} Sub Join beside a key | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | nested ${Repo} Sub Join beside a key | from-state": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | nested ${Repo} Sub Join beside a key | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | nested ${Repo} Sub Join beside a key | from-cfn-stack": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | nested unrecorded ${Repo2} Sub Join beside an external Sub | from-state": "public public.ecr.aws/x/y:1 sts=0",
+  "invoke-agentcore | nested unrecorded ${Repo2} Sub Join beside an external Sub | from-state": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | nested unrecorded ${Repo2} Sub Join beside an external Sub | from-cfn-stack": "public public.ecr.aws/x/y:1 sts=0",
+  "invoke-agentcore | nested unrecorded ${Repo2} Sub Join beside an external Sub | from-cfn-stack": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | unrecorded ${Repo2} Sub beside a key | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | unrecorded ${Repo2} Sub beside a key | from-state": "public.ecr.aws/org/${Repo2}:1 sts=1",
+  "run-task | unrecorded ${Repo2} Sub beside a key | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | unrecorded ${Repo2} Sub beside a key | from-cfn-stack": "public.ecr.aws/org/${Repo2}:1 sts=1",
   "run-task | record-built Sub attribute beside a key | from-state": "same-stack-ecr  sts=1",
   "invoke-agentcore | record-built Sub attribute beside a key | from-state": "${Repo.RepositoryUri}:111111111111 sts=1",
   "run-task | record-built Sub attribute beside a key | from-cfn-stack": "same-stack-ecr  sts=1",
@@ -233,4 +283,12 @@ const MAIN: Record<string, string> = {
   "invoke-agentcore | repository GetAtt beside an account Join | from-state": "111111111111 sts=1",
   "run-task | repository GetAtt beside an account Join | from-cfn-stack": "same-stack-ecr  sts=0",
   "invoke-agentcore | repository GetAtt beside an account Join | from-cfn-stack": "111111111111 sts=1",
+  "run-task task | unrecorded GetAtt Repo2.Arn + account Join, beside a Region-only Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
+  "run-task task | unrecorded GetAtt Repo2.Arn + account Join, beside a Region-only Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
+  "run-task task | account Sub beside a key, beside a Region-only Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
+  "run-task task | account Sub beside a key, beside a Region-only Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
+  "run-task task | two multi-key images | from-state": "public public.ecr.aws/org/deployed-repo:1 | ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task task | two multi-key images | from-cfn-stack": "public public.ecr.aws/org/deployed-repo:1 | ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task task | multi-key image beside a literal image | from-state": "unresolved  | public public.ecr.aws/x/y:1 sts=0",
+  "run-task task | multi-key image beside a literal image | from-cfn-stack": "unresolved  | public public.ecr.aws/x/y:1 sts=0",
 };

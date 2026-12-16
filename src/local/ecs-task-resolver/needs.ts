@@ -30,6 +30,9 @@ export function detectEcsImageResolutionNeeds(
   let needsCrossStackResolver = false;
   let needsAssetRepoMarker = false;
   let needsTaskRoleState = false;
+  // A multi-key image resolves as before go-to-k/cdkd#8440, when ANY pseudo
+  // need of the task asked STS (it may read the account from that set).
+  let holdsMultiKeyImage = false;
 
   for (const [lid, res] of Object.entries(resources)) {
     if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
@@ -44,6 +47,7 @@ export function detectEcsImageResolutionNeeds(
       const need = inspectImageForSubstitutions(image, resources);
       if (need.pseudo) needsPseudoParameters = true;
       if (need.account) needsAccountId = true;
+      if (isMultiKeyImage(image)) holdsMultiKeyImage = true;
       if (need.state) needsStateResources = true;
       // Issue #1025: an ECR-hosted image whose repo component is not one
       // of the conventional container-assets shapes may still be a cdkd
@@ -104,6 +108,7 @@ export function detectEcsImageResolutionNeeds(
       needsEnvOrSecretSubstitution = true;
     }
   }
+  if (holdsMultiKeyImage && needsPseudoParameters) needsAccountId = true;
   return {
     needsPseudoParameters,
     needsAccountId,
