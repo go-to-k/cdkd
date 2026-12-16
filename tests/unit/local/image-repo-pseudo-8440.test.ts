@@ -48,12 +48,13 @@ const inRegion = (account: string, region: string | undefined) =>
 const sts = vi.hoisted(() => ({
   calls: [] as Array<{ region?: string; realAws: boolean }>,
   fail: false,
+  failRegions: [] as string[],
 }));
 vi.mock('@aws-sdk/client-sts', () => ({
   STSClient: vi.fn((cfg: { __realAws: boolean; __caller: boolean; region?: string }) => ({
     send: async () => {
       sts.calls.push({ region: cfg.region, realAws: cfg.__realAws });
-      if (sts.fail) throw new Error('ExpiredToken');
+      if (sts.fail || sts.failRegions.includes(cfg.region ?? '')) throw new Error('ExpiredToken');
       const w = wiring.current as { mode?: string; mixed?: unknown } | undefined;
       const base =
         w?.mode === 'emulator' || (w?.mixed && !cfg.__realAws)
@@ -311,6 +312,7 @@ afterEach(() => {
   groupProvider.make = undefined;
   sts.calls = [];
   sts.fail = false;
+  sts.failRegions = [];
   vi.restoreAllMocks();
 });
 
@@ -1427,5 +1429,23 @@ describe('invoke-agentcore: an unbuildable repository placeholder keeps main flo
     }
     expect(thrown).toContain(message);
     if (multiKey) expect(thrown).not.toContain('no record of the repository');
+  });
+});
+
+describe("an image keeps the run's pseudo set unless its own does strictly better (go-to-k/cdkd#8440)", () => {
+  it("run-task: the record's side has no account (China STS fails), so the run's own set builds the image", async () => {
+    sts.failRegions = ['cn-north-1'];
+    const source = SOURCES[1]!;
+    const stack = taskStack(
+      { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2' },
+      [{ Name: 'A', Value: { Ref: 'AWS::AccountId' } }]
+    );
+    const { context } = await buildEcsImageResolutionContext(stack, provider(source, 'cn-north-1') as never, {
+      ...source.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      uri: `${CALLER}.dkr.ecr.us-east-1.amazonaws.com/${REPO}:v2`,
+    });
   });
 });

@@ -11,6 +11,7 @@ import {
   buildImageRepoPseudoParameters,
   imageRepositoryReference,
   memoizeAccountLookup,
+  ownImagePseudoParameters,
   repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
@@ -106,7 +107,12 @@ function targetRuntimes(
  * (`mentionsAccountId`, go-to-k/cdkd#8440): an unselected arm or an unused
  * `Fn::Sub` variable naming the account costs one STS call, as on main.
  */
-export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: string): boolean {
+export function agentCoreRunNeedsAccount(
+  stack: StackInfo,
+  runtimeLogicalId?: string,
+  /** The loaded record: only a repository it holds builds with its own account. */
+  records?: Record<string, unknown>
+): boolean {
   const resources = stack.template.Resources ?? {};
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
@@ -117,7 +123,10 @@ export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: st
     // A same-stack repository image builds with its own account
     // (`agentCoreImagePseudoParameters`); everything else the resolver
     // substitutes is scanned whole (`mentionsAccountId`).
-    const artifact = imageRepositoryReference(uri, resources, 'invoke-agentcore')
+    const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore');
+    const ownAccount =
+      ref !== undefined && records !== undefined && Object.hasOwn(records, ref.repoLogicalId);
+    const artifact = ownAccount
       ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
       : props['AgentRuntimeArtifact'];
     return mentionsAccountId([
@@ -235,14 +244,11 @@ export function resolveAgentCoreTargetWithImageContext(
     stacks[at] ?? stacks.find((s) => s.stackName === rest.stack.stackName) ?? rest.stack;
   const resources = original.template.Resources ?? {};
   const uri = containerUriOf(resources[rest.logicalId]);
-  const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore');
-  const byRepo = context?.imagePseudoParameters;
-  let imageContext: AgentCoreImageContext | undefined = context;
-  if (ref && byRepo && context) {
-    const { pseudoParameters: _run, ...withoutRun } = context;
-    const own = byRepo[ref.repoLogicalId];
-    imageContext = own ? { ...withoutRun, pseudoParameters: own } : withoutRun;
-  }
+  // The repository's own pseudo parameters only when they do strictly better
+  // than the run's (`ownImagePseudoParameters`); otherwise main's flow.
+  const own = ownImagePseudoParameters(uri, resources, 'invoke-agentcore', context);
+  const imageContext: AgentCoreImageContext | undefined =
+    own && context ? { ...context, pseudoParameters: own } : context;
   // The image alone: the authorizer is not read under the image's context.
   // Attempted first; only a Join that did not reduce is named by its cause,
   // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).

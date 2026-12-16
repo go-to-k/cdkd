@@ -12,7 +12,7 @@ import {
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
 } from '../intrinsic-image.js';
-import { imageRepositoryReference, repositoryImageGap } from '../image-repo-pseudo.js';
+import { ownImagePseudoParameters, repositoryImageGap } from '../image-repo-pseudo.js';
 import { isMultiKeyImage } from '../image-intrinsic-walk.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
@@ -297,13 +297,8 @@ function imageResolutionContext(
   resources: Record<string, TemplateResource>,
   context: EcsImageResolutionContext | undefined
 ): EcsImageResolutionContext | undefined {
-  const byRepo = context?.imagePseudoParameters;
-  if (!byRepo) return context;
-  const ref = imageRepositoryReference(raw, resources, 'run-task');
-  if (!ref) return context;
-  const { pseudoParameters: _run, ...rest } = context;
-  const own = byRepo[ref.repoLogicalId];
-  return own ? { ...rest, pseudoParameters: own } : rest;
+  const own = ownImagePseudoParameters(raw, resources, 'run-task', context);
+  return own && context ? { ...context, pseudoParameters: own } : context;
 }
 
 /**

@@ -7,7 +7,7 @@ import type { EcsImageResolutionNeeds } from './types.js';
 import {
   holdsRepositoryObjectRef,
   imageIntrinsicRoot,
-  isMultiKeyImage,
+  isRecognizedImage,
   mentionsAccountId,
 } from '../image-intrinsic-walk.js';
 import { imageRepositoryReference } from '../image-repo-pseudo.js';
@@ -23,11 +23,12 @@ export function detectEcsImageResolutionNeeds(
     onlyTask !== undefined && resources[onlyTask]?.Type === 'AWS::ECS::TaskDefinition'
       ? onlyTask
       : undefined;
-  // A multi-key image object (invalid CloudFormation) in ANY task of the stack
-  // makes the WHOLE result origin/main's: every task, legacy image needs
-  // (`legacy-image-needs.ts`), and any pseudo parameter asking STS, so every
-  // image of that stack resolves exactly as before go-to-k/cdkd#8440.
-  const legacy = taskImages(resources, undefined).some(isMultiKeyImage);
+  // The new needs apply only when EVERY image of the stack is a form they read
+  // fully (`isRecognizedImage`); otherwise the WHOLE result is origin/main's:
+  // every task, legacy image needs (`legacy-image-needs.ts`), and any pseudo
+  // parameter asking STS, so every image resolves exactly as before
+  // go-to-k/cdkd#8440 (a multi-key object, a plain string holding `${`).
+  const legacy = !taskImages(resources, undefined).every(isRecognizedImage);
   return scanNeeds(resources, legacy ? undefined : only, legacy);
 }
 

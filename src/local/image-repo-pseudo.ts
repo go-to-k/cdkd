@@ -95,6 +95,31 @@ export function imageRepositoryReference(
 }
 
 /**
+ * The repository's own record-sourced pseudo parameters for `image`, or
+ * `undefined` to keep the run's own set exactly as before go-to-k/cdkd#8440.
+ * The own set is used only when it does strictly better: the image references
+ * a same-stack repository whose record exists, and the set holds every value
+ * the image needs (the account when it asks for one).
+ */
+export function ownImagePseudoParameters(
+  image: unknown,
+  resources: Record<string, TemplateResource>,
+  consumer: ImageConsumer,
+  context:
+    | (Pick<ImageResolutionContext, 'stateResources'> & {
+        imagePseudoParameters?: Record<string, PseudoParameters>;
+      })
+    | undefined
+): PseudoParameters | undefined {
+  const ref = imageRepositoryReference(image, resources, consumer, context?.stateResources);
+  if (!ref) return undefined;
+  // An entry exists only for a repository the record holds (`buildImageRepoPseudoParameters`).
+  const own = context?.imagePseudoParameters?.[ref.repoLogicalId];
+  if (!own?.region || (ref.needsAccount && !own.accountId)) return undefined;
+  return own;
+}
+
+/**
  * Why a same-stack repository image that did not reduce cannot be built
  * (go-to-k/cdkd#8440), or `undefined` when its repository is not the cause:
  * - `no-state`: no state record loaded at all;

@@ -120,6 +120,21 @@ export function isMultiKeyImage(image: unknown): boolean {
 }
 
 /**
+ * Whether the PR's image machinery can read `image` fully: a plain string
+ * with no `${` placeholder, or an object with exactly ONE key that is
+ * `Fn::GetAtt`, `Fn::Join` or `Fn::Sub` (go-to-k/cdkd#8440). Any other image
+ * (a multi-key object, a plain string holding a placeholder) is computed as
+ * before the PR, where its resolution happened only incidentally.
+ */
+export function isRecognizedImage(image: unknown): boolean {
+  if (image === undefined) return true;
+  if (typeof image === 'string') return !image.includes('${');
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return false;
+  const keys = Object.keys(image);
+  return keys.length === 1 && ['Fn::GetAtt', 'Fn::Join', 'Fn::Sub'].includes(keys[0]!);
+}
+
+/**
  * The top-level image intrinsic its consumer's resolver reads, or
  * `undefined`; a multi-key object ({@link isMultiKeyImage}) is returned as is
  * and the walk reads nothing of it:

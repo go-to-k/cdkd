@@ -40,7 +40,9 @@ import { buildAgentCoreImageContext, resolveAgentCoreImage } from '../../../src/
 import { resolveAgentCoreTarget } from '../../../src/local/agentcore-resolver.js';
 
 const URI = '111111111111.dkr.ecr.us-east-1.amazonaws.com/${Repo2}:abc123';
-const stack = {
+/** The account and region as pseudo parameters: main filled them from its own set. */
+const PSEUDO_URI = '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo2}:abc123';
+const stackFor = (uri: string) => ({
   stackName: 'S',
   displayName: 'S',
   artifactId: 'S',
@@ -52,11 +54,11 @@ const stack = {
       Repo2: { Type: 'AWS::ECR::Repository', Properties: {} },
       Agent: {
         Type: 'AWS::BedrockAgentCore::Runtime',
-        Properties: { AgentRuntimeArtifact: { ContainerConfiguration: { ContainerUri: { 'Fn::Sub': URI } } } },
+        Properties: { AgentRuntimeArtifact: { ContainerConfiguration: { ContainerUri: { 'Fn::Sub': uri } } } },
       },
     },
   },
-} as never;
+}) as never;
 const provider = () => ({
   label: 'state',
   load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: {} })),
@@ -71,7 +73,13 @@ describe('invoke-agentcore: an unrecorded ${Repo} Sub image still reaches the lo
     mocks.lookedUp = [];
   });
 
-  it.each([{ fromState: true }, { fromCfnStack: true }])('builds the matching asset (%o)', async (opts) => {
+  it.each(
+    [{ fromState: true }, { fromCfnStack: true }].flatMap((opts) => [
+      [opts, URI, URI] as const,
+      [opts, PSEUDO_URI, URI] as const,
+    ])
+  )('builds the matching asset (%o, %s)', async (opts, template, looked) => {
+    const stack = stackFor(template);
     const options = { ...opts, region: 'us-east-1', output: 'cdk.out', build: true } as never;
     const { context } = await buildAgentCoreImageContext(stack, provider() as never, options);
     // The command's own call site on the PR head; the plain resolver on main.
@@ -81,6 +89,6 @@ describe('invoke-agentcore: an unrecorded ${Repo} Sub image still reaches the lo
     const resolve = wrapper?.resolveAgentCoreTargetWithImageContext ?? resolveAgentCoreTarget;
     const resolved = resolve('Agent', [stack], context as never);
     expect(await resolveAgentCoreImage(resolved, options, '/tmp/cdk.out', 'linux/arm64')).toBe('cdkd-local-image');
-    expect(mocks.lookedUp).toEqual([URI]);
+    expect(mocks.lookedUp).toEqual([looked]);
   });
 });
