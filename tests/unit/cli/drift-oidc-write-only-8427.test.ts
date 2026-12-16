@@ -297,6 +297,21 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     });
   }
 
+  it('the update sees the secret on its previous side too, so a diffing provider reads no change there', async () => {
+    live.port = 8443;
+    const provider = registry.provider as ELBv2Provider;
+    const update = vi.spyOn(provider, 'update');
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: observed() })
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(update).toHaveBeenCalledTimes(1);
+    const [, , , desired, previous] = update.mock.calls[0]!;
+    expect(sentSecrets(desired)).toEqual([LITERAL]);
+    expect(sentSecrets(previous)).toEqual([LITERAL]);
+    expect(previous['Port']).toBe(8443);
+  });
+
   it('a masked recorded secret is never sent: the payload stays as before', async () => {
     live.port = 8443;
     mockGetState.mockResolvedValue(
