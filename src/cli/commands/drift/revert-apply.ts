@@ -138,7 +138,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       args.writeOnlyGaps?.resolved,
       args.writeOnlyGaps?.names ?? [],
       args.writeOnlyGaps?.paths ?? [],
-      args.writeOnlyGaps?.unreadable ?? []
+      args.writeOnlyGaps?.unreadable ?? [],
+      // go-to-k/cdkd#8430: a schema-typed scalar pairs by its text.
+      await scalarTypeTreeFor(outcome.resourceType)
     );
     if (gaps.skipped.length > 0) {
       logger.warn(

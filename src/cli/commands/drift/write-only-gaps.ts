@@ -20,7 +20,12 @@
  * Paths are segments under `properties`, `*` for every list element.
  */
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
+import {
+  sameScalarTextAt,
+  scalarChildNode,
+  type ScalarNode,
+} from '../../../analyzer/drift-scalar-text.js';
+import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { isPlainRecord } from './revert-merge.js';
@@ -198,7 +203,8 @@ export function withWriteOnlyGapsFilled(
   resolved: Record<string, unknown> | undefined,
   names: readonly string[],
   paths: Paths,
-  unreadable: Paths = []
+  unreadable: Paths = [],
+  scalarTypes?: ScalarTypeTree
 ): WriteOnlyGapsResult {
   const skipped: string[] = [];
   if (names.length === 0 || !isPlainRecord(resolved)) return { desired, previous, skipped };
@@ -214,7 +220,9 @@ export function withWriteOnlyGapsFilled(
       pair.p,
       resolved,
       path,
-      ignored.filter((p) => p[0] === path[0])
+      ignored.filter((p) => p[0] === path[0]),
+      false,
+      scalarTypes
     );
     if (result.skipped && !skipped.includes(path[0]!)) skipped.push(path[0]!);
     pair = { d: result.d, p: result.p, skipped: false };
@@ -242,7 +250,8 @@ function fill(
   t: unknown,
   path: readonly string[],
   writeOnly: Paths,
-  nested = false
+  nested = false,
+  node: ScalarNode = undefined
 ): Filled {
   if (path.length === 0) {
     if (!present(t) || present(d) || present(p)) return { d, p, skipped: false };
@@ -253,7 +262,8 @@ function fill(
   const below = writeOnly.filter((w) => w[0] === segment).map((w) => w.slice(1));
   if (segment === '*') {
     if (!Array.isArray(t) || !Array.isArray(d)) return { d, p, skipped: false };
-    const dPartners = pairItems(d, t, below);
+    const items = scalarChildNode(node, '[]');
+    const dPartners = pairItems(d, t, below, items);
     // A template item holding a value to fill that no desired item partners,
     // while some desired item stays unpaired (one removed and `--accept`ed
     // away sends nothing, so nothing can be refused).
@@ -261,7 +271,7 @@ function fill(
       dPartners.includes(undefined) &&
       t.some((item, k) => valuesAt(item, rest).length > 0 && !dPartners.includes(k));
     const pList = Array.isArray(p) ? p : undefined;
-    const pPartners = pList ? pairItems(pList, t, below) : [];
+    const pPartners = pList ? pairItems(pList, t, below, items) : [];
     const nextP = pList ? [...pList] : undefined;
     let pChanged = false;
     const nextD = d.map((element, index) => {
@@ -275,7 +285,8 @@ function fill(
         partner,
         rest,
         below,
-        true
+        true,
+        items
       );
       if (result.skipped) skipped = true;
       if (nextP && pIndex !== -1 && result.p !== pList![pIndex]) {
@@ -296,8 +307,8 @@ function fill(
     // other template member equal there, so a credential never lands in a
     // container an `--accept` pointed elsewhere (a Firehose destination's URL).
     const shape = withoutPaths(t, writeOnly);
-    if (!covers(shape, d)) return { d, p, skipped: present(t[segment!]) };
-    if (pRecord && !covers(shape, pRecord)) pRecord = undefined;
+    if (!covers(shape, d, node)) return { d, p, skipped: present(t[segment!]) };
+    if (pRecord && !covers(shape, pRecord, node)) pRecord = undefined;
   }
   const result = fill(
     hasOwnKey(d, segment!) ? d[segment!] : undefined,
@@ -305,7 +316,8 @@ function fill(
     t[segment!],
     rest,
     below,
-    true
+    true,
+    scalarChildNode(node, segment!)
   );
   let nextD: unknown = d;
   if (result.d !== (hasOwnKey(d, segment!) ? d[segment!] : undefined) && result.d !== undefined) {
@@ -327,8 +339,9 @@ function fill(
 /**
  * For each item of `bag`, the index of its partner in `template`, or
  * `undefined`: a template item partners a bag item when every template leaf
- * outside the write-only paths equals the bag's there, scalars compared by
- * their text (a template's `SessionTimeout: "604800"` reads back as a number);
+ * outside the write-only paths equals the bag's there, a scalar the type's
+ * schema types compared by its text (a template's `SessionTimeout: "604800"`
+ * reads back as a number, go-to-k/cdkd#8430);
  * keys only the bag holds (AWS defaults) are ignored. Item by item, so an
  * `--accept`ed sibling item does not unpair the rest; a partner must be unique
  * both ways, never a guess.
@@ -336,11 +349,12 @@ function fill(
 function pairItems(
   bag: readonly unknown[],
   template: readonly unknown[],
-  writeOnly: Paths
+  writeOnly: Paths,
+  node: ScalarNode
 ): Array<number | undefined> {
   const shapes = template.map((item) => withoutPaths(item, writeOnly));
   const candidates = bag.map((item) =>
-    shapes.flatMap((shape, index) => (covers(shape, item) ? [index] : []))
+    shapes.flatMap((shape, index) => (covers(shape, item, node) ? [index] : []))
   );
   return candidates.map((own) =>
     own.length === 1 && candidates.filter((c) => c.includes(own[0]!)).length === 1
@@ -365,23 +379,25 @@ function withoutPaths(value: unknown, paths: Paths): unknown {
   return out;
 }
 
-function covers(template: unknown, actual: unknown): boolean {
+function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
   if (isPlainRecord(template)) {
     return (
       isPlainRecord(actual) &&
       Object.keys(template).every(
-        (key) => hasOwnKey(actual, key) && covers(template[key], actual[key])
+        (key) =>
+          hasOwnKey(actual, key) && covers(template[key], actual[key], scalarChildNode(node, key))
       )
     );
   }
   if (Array.isArray(template)) {
+    const items = scalarChildNode(node, '[]');
     return (
       Array.isArray(actual) &&
       template.length === actual.length &&
-      template.every((child, index) => covers(child, actual[index]))
+      template.every((child, index) => covers(child, actual[index], items))
     );
   }
-  return template === actual || sameScalarText(template, actual);
+  return template === actual || sameScalarTextAt(template, actual, node);
 }
 
 /** Every value present at `path` under `node` (`*`: each list element). */

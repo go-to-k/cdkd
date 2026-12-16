@@ -26,7 +26,12 @@
  * did would read each key as narrowed in `collectNarrowedTopLevelKeys`.
  */
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
+import {
+  sameScalarTextAt,
+  scalarChildNode,
+  type ScalarNode,
+} from '../../../analyzer/drift-scalar-text.js';
+import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import {
@@ -150,7 +155,8 @@ export function withDeclaredWriteOnlyValues(
   send: Record<string, unknown>,
   resolvedProperties: Record<string, unknown> | undefined,
   names: readonly string[],
-  paths: ReadonlyArray<readonly string[]>
+  paths: ReadonlyArray<readonly string[]>,
+  scalarTypes?: ScalarTypeTree
 ): DeclaredWriteOnlyResult {
   const skipped: string[] = [];
   const wholesale: string[] = [];
@@ -170,7 +176,7 @@ export function withDeclaredWriteOnlyValues(
       let value: unknown = send[name];
       let matched = true;
       for (const rest of own) {
-        const grafted = graftAt(value, declared, rest, own);
+        const grafted = graftAt(value, declared, rest, own, scalarChildNode(scalarTypes, name));
         if (!grafted.ok) matched = false;
         value = grafted.value;
       }
@@ -206,7 +212,8 @@ function graftAt(
   send: unknown,
   declared: unknown,
   path: readonly string[],
-  writeOnly: ReadonlyArray<readonly string[]>
+  writeOnly: ReadonlyArray<readonly string[]>,
+  node: ScalarNode = undefined
 ): { value: unknown; ok: boolean } {
   if (path.length === 0 || send === undefined || send === null) {
     return { value: declared, ok: true };
@@ -218,11 +225,12 @@ function graftAt(
     // A bag holding another shape here cannot take a graft: send the
     // template whole, reported.
     if (!Array.isArray(send)) return { value: send, ok: false };
-    const partners = pairListItems(send, declared, below);
+    const items = scalarChildNode(node, '[]');
+    const partners = pairListItems(send, declared, below, items);
     if (!partners) return { value: send, ok: false };
     let ok = true;
     const value = send.map((element, index) => {
-      const grafted = graftAt(element, partners[index], rest, below);
+      const grafted = graftAt(element, partners[index], rest, below, items);
       if (!grafted.ok) ok = false;
       return grafted.value;
     });
@@ -235,7 +243,8 @@ function graftAt(
     hasOwnKey(base, segment!) ? base[segment!] : undefined,
     declared[segment!],
     rest,
-    below
+    below,
+    scalarChildNode(node, segment!)
   );
   defineOwnKey(base, segment!, grafted.value);
   return { value: base, ok: grafted.ok };
@@ -253,7 +262,8 @@ function graftAt(
 function pairListItems(
   send: readonly unknown[],
   declared: readonly unknown[],
-  writeOnly: ReadonlyArray<readonly string[]>
+  writeOnly: ReadonlyArray<readonly string[]>,
+  node: ScalarNode
 ): unknown[] | undefined {
   if (send.length !== declared.length) return undefined;
   const templates = declared.map((item) => withoutPaths(item, writeOnly));
@@ -261,7 +271,7 @@ function pairListItems(
   const used = new Set<number>();
   for (const item of send) {
     const candidates = templates
-      .map((t, index) => (covers(t, item) ? index : -1))
+      .map((t, index) => (covers(t, item, node) ? index : -1))
       .filter((index) => index !== -1);
     if (candidates.length !== 1 || used.has(candidates[0]!)) return undefined;
     used.add(candidates[0]!);
@@ -288,22 +298,23 @@ function withoutPaths(value: unknown, paths: ReadonlyArray<readonly string[]>): 
 }
 
 /** Every leaf of `template` equals `actual`'s value there; extra keys in `actual` are ignored. */
-function covers(template: unknown, actual: unknown): boolean {
+function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
   if (isPlainRecord(template)) {
     if (!isPlainRecord(actual)) return false;
     return Object.entries(template).every(
-      ([key, child]) => hasOwnKey(actual, key) && covers(child, actual[key])
+      ([key, child]) =>
+        hasOwnKey(actual, key) && covers(child, actual[key], scalarChildNode(node, key))
     );
   }
   if (Array.isArray(template)) {
     return (
       Array.isArray(actual) &&
       template.length === actual.length &&
-      template.every((child, index) => covers(child, actual[index]))
+      template.every((child, index) => covers(child, actual[index], scalarChildNode(node, '[]')))
     );
   }
   // go-to-k/cdkd#8430: a template's `"604800"` partners the read's `604800`.
-  return deepEqualUnordered(template, actual) || sameScalarText(template, actual);
+  return deepEqualUnordered(template, actual) || sameScalarTextAt(template, actual, node);
 }
 
 /** True when `value` holds a single-key `Ref` / `Fn::*` object at any depth. */

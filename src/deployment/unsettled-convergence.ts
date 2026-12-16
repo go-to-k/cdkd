@@ -30,6 +30,7 @@
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
+import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -307,6 +308,10 @@ export async function unsettledAfterUpdate(
     // go-to-k/cdkd#8428: an unknown path through a list (a listener OIDC
     // action's write-only `ClientSecret`) leaves both sides, as in drift.
     const listPaths = unknownListPaths(ignorePaths);
+    // A Cloud Control read never returns a write-only value and that provider
+    // declares no unknown paths: the schema's write-only positions (list ones
+    // included) leave the sent side wherever the read holds nothing.
+    const writeOnlyPaths = getSettledWriteOnlyPropertyPaths(args.resourceType);
     const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
       withoutUnreadWriteOnlyLeaves(
         provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag,
@@ -326,7 +331,13 @@ export async function unsettledAfterUpdate(
       }
       if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
       const drift = calculateResourceDrift(
-        canonical({ [name]: desired[name] }),
+        canonical(
+          withoutUnreadWriteOnlyLeaves(
+            { [name]: desired[name] },
+            { [name]: live[name] },
+            writeOnlyPaths
+          )
+        ),
         canonical({ [name]: live[name] }),
         {
           ignorePaths,

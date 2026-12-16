@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { sameScalarText } from '../../../src/analyzer/drift-scalar-text.js';
 import { projectOntoDeclared } from '../../../src/provisioning/drift-declared-projection.js';
-import type { ScalarTypeTree } from '../../../src/provisioning/schema-scalar-coerce.js';
+import {
+  scalarTypeTreeFor,
+  type ScalarTypeTree,
+} from '../../../src/provisioning/schema-scalar-coerce.js';
+import { canonicalizeUnorderedArraysAtPaths } from '../../../src/analyzer/drift-normalize.js';
 
 /**
  * go-to-k/cdkd#8430: the comparator's scalar rule, over the input space
@@ -121,5 +125,22 @@ describe('a scalar spelled in two types (go-to-k/cdkd#8430)', () => {
     const observed = { P: [{ V: 1 }, { V: '1' }] };
     const read = { P: [{ V: '1' }, { V: 1 }] };
     expect(calculateResourceDrift(observed, read, { unorderedPaths: ['P'] })).toEqual([]);
+  });
+});
+
+describe('a typed scalar list spelled partly as strings (go-to-k/cdkd#8430)', () => {
+  // AWS::Transfer::User PosixProfile.SecondaryGids: a set of numbers.
+  const TYPE = 'AWS::Transfer::User';
+  const bag = (gids: unknown[]) => ({ PosixProfile: { Uid: 1, Gid: 1, SecondaryGids: gids } });
+
+  it('compares a sent [2, "10"] clean against the read [2, 10], and a changed member as drift', async () => {
+    const tree = await scalarTypeTreeFor(TYPE);
+    const opts = { resourceType: TYPE, sentScalarTypes: tree };
+    expect(calculateResourceDrift(bag([2, '10']), bag([10, 2]), opts)).toEqual([]);
+    expect(calculateResourceDrift(bag([2, '10']), bag([2, 11]), opts)).toHaveLength(1);
+  });
+
+  it('keeps a mixed list off the tree in its order (two reads)', () => {
+    expect(canonicalizeUnorderedArraysAtPaths({ P: [2, '1'] }, ['P[]'])).toEqual({ P: [2, '1'] });
   });
 });

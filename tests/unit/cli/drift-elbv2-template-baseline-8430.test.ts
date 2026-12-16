@@ -334,7 +334,8 @@ describe('Cloud Control-routed listener rule against its template (go-to-k/cdkd#
 });
 
 describe('the Cloud Control revert pairs a template action whose SessionTimeout is a string (go-to-k/cdkd#8430)', () => {
-  it('grafts the write-only secret into the read action that differs only by the scalar type', () => {
+  it('grafts the write-only secret into the read action that differs only by the scalar type', async () => {
+    const tree = await scalarTypeTreeFor('AWS::ElasticLoadBalancingV2::ListenerRule');
     const read = [
       {
         Order: 1,
@@ -349,9 +350,12 @@ describe('the Cloud Control revert pairs a template action whose SessionTimeout 
         AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: '3600', ClientSecret: 'literal-oidc-secret' },
       },
     ];
-    const out = withDeclaredWriteOnlyValues({ Actions: read }, { Actions: declared }, ['Actions'], [
-      ['Actions', '*', 'AuthenticateOidcConfig', 'ClientSecret'],
-    ]);
+    const paths = [['Actions', '*', 'AuthenticateOidcConfig', 'ClientSecret']];
+    // Without the type's schema a type difference is no match (go-to-k/cdkd#8430).
+    expect(
+      withDeclaredWriteOnlyValues({ Actions: read }, { Actions: declared }, ['Actions'], paths).wholesale
+    ).toEqual(['Actions']);
+    const out = withDeclaredWriteOnlyValues({ Actions: read }, { Actions: declared }, ['Actions'], paths, tree);
     expect(out.wholesale).toEqual([]);
     const [action] = out.properties['Actions'] as Array<{ AuthenticateOidcConfig: Record<string, unknown> }>;
     expect(action!.AuthenticateOidcConfig['ClientSecret']).toBe('literal-oidc-secret');
@@ -386,6 +390,40 @@ describe('a sent string SessionTimeout against the read number, on the other sen
       );
     expect(verify('3600')).toEqual([]);
     expect(verify('7200')).toEqual(['DefaultActions']);
+  });
+
+  it("a Cloud Control rule's settle proof leaves the schema's write-only secret out", async () => {
+    const RULE_TYPE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
+    const sentAction = (clientId: string) => [
+      {
+        Type: 'authenticate-oidc',
+        Order: 1,
+        AuthenticateOidcConfig: { ...ENDPOINTS, ClientId: clientId, ClientSecret: 'literal-oidc-secret' },
+      },
+    ];
+    const settled = (clientId: string) =>
+      unsettledAfterUpdate({
+        // Cloud Control: no unknown paths of its own.
+        provider: {
+          readCurrentState: async () => ({
+            Actions: [
+              {
+                Order: 1,
+                Type: 'authenticate-oidc',
+                AuthenticateOidcConfig: { ...ENDPOINTS, ...FILLED, UseExistingClientSecret: false },
+              },
+            ],
+          }),
+        } as unknown as ResourceProvider,
+        logicalId: 'R',
+        physicalId: ARN,
+        resourceType: RULE_TYPE,
+        recordedProperties: {},
+        names: new Set(['Actions']),
+        desired: { Actions: sentAction(clientId) },
+      });
+    await expect(settled('probe')).resolves.toEqual([]);
+    await expect(settled('other')).resolves.toEqual(['Actions']);
   });
 
   it("a deploy's settle proof reads the update as settled, and a differing text as not", async () => {

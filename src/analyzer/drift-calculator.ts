@@ -44,22 +44,12 @@ import { hasPlainPrototype } from '../utils/own-keys.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
-import { sameScalarText } from './drift-scalar-text.js';
+import {
+  sameScalarTextAt,
+  scalarChildNode as childNode,
+  type ScalarNode,
+} from './drift-scalar-text.js';
 import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
-
-/**
- * Where the comparison stands in a sent side's schema scalar tree
- * (go-to-k/cdkd#8430): a subtree, a scalar kind at a typed leaf, or
- * `undefined` off the tree (a read baseline, a free-form document).
- */
-type ScalarNode = ScalarTypeTree | string | undefined;
-
-/** The node under `segment` (`[]`: a list's elements); `undefined` off the tree. */
-function childNode(node: ScalarNode, segment: string): ScalarNode {
-  if (node === undefined || typeof node === 'string' || !Object.hasOwn(node, segment))
-    return undefined;
-  return node[segment];
-}
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -198,11 +188,13 @@ export function calculateResourceDrift(
   // below compares arrays positionally). See drift-normalize.ts.
   stateProperties = canonicalizeUnorderedArraysAtPaths(
     canonicalizeIdArraysDeep(canonicalizeTagListsDeep(stateProperties), orderedIdPaths),
-    unordered
+    unordered,
+    options?.sentScalarTypes
   ) as Record<string, unknown>;
   awsProperties = canonicalizeUnorderedArraysAtPaths(
     canonicalizeIdArraysDeep(canonicalizeTagListsDeep(awsProperties), orderedIdPaths),
-    unordered
+    unordered,
+    options?.sentScalarTypes
   ) as Record<string, unknown>;
   // Top-level walk is intentionally state-keys-only even with union mode:
   // the top-level shape is fully described by what `provider.create()`
@@ -484,7 +476,7 @@ function deepEqual(
   // go-to-k/cdkd#8430: at a schema-typed scalar position of a sent side, a
   // `"604800"` and the read's `604800` are one value (`drift-scalar-text.ts`);
   // a differing text stays drift. Elsewhere #6852's strict leaf equality.
-  if (typeof scalarNode === 'string' && sameScalarText(a, b)) return true;
+  if (sameScalarTextAt(a, b, scalarNode)) return true;
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object') return false;
 

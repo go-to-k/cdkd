@@ -11,8 +11,31 @@
  *
  * Only an IDENTICAL text: `"07"` and `7`, `"7.0"` and `7`, or `"True"` and
  * `true` stay different, since nothing proves AWS stores them alike. Two
- * values of one type are never folded here. A LEAF: no imports.
+ * values of one type are never folded here. Only at a position the type's
+ * registry schema types as ONE scalar ({@link sameScalarTextAt}): a free-form
+ * JSON document keeps its types. A LEAF: a type-only import.
  */
+import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+
+/**
+ * Where a walk stands in a type's schema scalar tree: a subtree, a scalar
+ * kind at a typed leaf, or `undefined` off the tree (a free-form document, a
+ * map's values, a caller comparing two reads).
+ */
+export type ScalarNode = ScalarTypeTree | string | undefined;
+
+/** The node under `segment` (`[]`: a list's elements); `undefined` off the tree. */
+export function scalarChildNode(node: ScalarNode, segment: string): ScalarNode {
+  if (node === undefined || typeof node === 'string' || !Object.hasOwn(node, segment))
+    return undefined;
+  return node[segment];
+}
+
+/** {@link sameScalarText}, only at a leaf `node` types as one scalar. */
+export function sameScalarTextAt(a: unknown, b: unknown, node: ScalarNode): boolean {
+  return typeof node === 'string' && sameScalarText(a, b);
+}
+
 export function sameScalarText(a: unknown, b: unknown): boolean {
   return isScalar(a) && isScalar(b) && typeof a !== typeof b && scalarText(a) === scalarText(b);
 }

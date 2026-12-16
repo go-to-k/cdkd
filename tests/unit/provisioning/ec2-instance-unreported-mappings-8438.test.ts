@@ -166,6 +166,31 @@ describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#84
     }
   });
 
+  it('reports an EBS volume an --accept recorded at a suppressed device and later detached', async () => {
+    liveInstance();
+    const provider = new EC2Provider();
+    const properties = { ImageId: 'ami-1', BlockDeviceMappings: [ROOT, NO_DEVICE] };
+    const sdb = { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: false, VolumeType: 'gp3', VolumeSize: 1 } };
+    const observed = { ImageId: 'ami-1', BlockDeviceMappings: [ROOT, sdb] };
+    const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
+    const changes = await computeDriftChanges({
+      resource: {
+        resourceType: TYPE,
+        physicalId: 'i-1',
+        properties,
+        observedProperties: observed,
+        attributes: {},
+      } as unknown as ResourceState,
+      logicalId: 'Inst',
+      provider,
+      comparisonBaseline: observed,
+      aws: { ImageId: 'ami-1', ...aws },
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes.map((c) => c.path)).toEqual(['BlockDeviceMappings']);
+    expect(deviceNames(changes[0]!.stateValue)).toContain('/dev/sdb');
+  });
+
   it("with CDK's root mapping, any remaining difference is the root's, never the unreported device", async () => {
     // The root's undeclared volume members (Iops, Throughput, Encrypted,
     // SnapshotId) are a separate template-baseline difference.

@@ -52,6 +52,12 @@ interface FilledElementDefault {
    * service derives from `parent`, the object holding the member.
    */
   readonly derived?: (value: unknown, parent: Record<string, unknown>) => boolean;
+  /**
+   * Which containers of the member can hold it (an ELBv2 forward action for
+   * `ForwardConfig`); absent: every container. Only those count when deciding
+   * whether the template declares the member everywhere it applies.
+   */
+  readonly holds?: (container: Record<string, unknown>) => boolean;
 }
 
 /**
@@ -86,7 +92,11 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
     // `ForwardConfig` that one target means (go-to-k/cdkd#8332 measured it on
     // Cloud Control, #8430 on DescribeListeners / DescribeRules). Only that
     // exact expansion: a weight, a second group or stickiness stays compared.
-    { path: [list, '*', 'ForwardConfig'], derived: isSingleTargetForwardExpansion },
+    {
+      path: [list, '*', 'ForwardConfig'],
+      derived: isSingleTargetForwardExpansion,
+      holds: (action) => action['Type'] === 'forward',
+    },
   ];
 }
 
@@ -147,14 +157,15 @@ export function stripArrayElementMembers(
     if (declaresPath(declared, path)) continue;
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
   }
-  for (const { path, values, derived } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
+  for (const { path, values, derived, holds } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ??
+    []) {
     // go-to-k/cdkd#8430: a member EVERY template element holding its
     // container declares stays on both sides, so `--accept` records it and a
     // revert's list pairing still finds the template's item; the declared
     // value compares as it is. A list declaring it in only some elements is
     // stripped as before (#8077): the elements cannot be paired before the
     // sort, and keeping it would make the undeclared ones drift.
-    if (declaredByEveryHolder(declared, path)) continue;
+    if (declaredByEveryHolder(declared, path, holds)) continue;
     out = stripAt(
       out,
       path,
@@ -215,11 +226,18 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
 
 /**
  * Whether `properties` declares the member at `path` in every place its
- * container exists (`*`: each element holding the container), and in one at
- * least. The last segment names the member, the one before its container.
+ * container exists (`*`: each element holding the container) and `holds`
+ * accepts (go-to-k/cdkd#8430: only forward actions hold a `ForwardConfig`),
+ * and in one at least. The last segment names the member, the one before its container.
  */
-function declaredByEveryHolder(properties: unknown, path: readonly string[]): boolean {
-  const holders = valuesAt(properties, path.slice(0, -1));
+function declaredByEveryHolder(
+  properties: unknown,
+  path: readonly string[],
+  holds: (container: Record<string, unknown>) => boolean = () => true
+): boolean {
+  const holders = valuesAt(properties, path.slice(0, -1)).filter(
+    (h) => !isPlainObject(h) || holds(h)
+  );
   const member = path[path.length - 1]!;
   return (
     holders.length > 0 &&
