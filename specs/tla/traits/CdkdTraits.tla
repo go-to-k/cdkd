@@ -44,7 +44,7 @@
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
               (replay-single.ts:259); each delete retried by
-              deleteWithRollbackRetry (replay-orphan-delete.ts:379,
+              deleteWithRollbackRetry (replay-orphan-delete.ts:384,
               replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:395 maxAttempts 3); a failed
@@ -82,11 +82,11 @@
                       arm opens with the failed forward's own delete-first
                       replacement (`fwdRep`: a new copy, C updated onto it or
                       not reached); after the re-create the replay re-points
-                      C (`rp`, replay-completed.ts:536 `sweepReaders`, the
+                      C (`rp`, replay-completed.ts:562 `sweepReaders`, the
                       substitution revision-readers.ts `noteReversalMove` /
                       `readersToRepoint`), and a reversal that fails while
                       the forward's copy is still live re-points C onto that
-                      copy (replay-completed.ts:471).          RepointReaders
+                      copy (replay-completed.ts:497).          RepointReaders
                       (TRUE on main; FALSE = main before #7723, the
                       `R-7723-prefix` witness).
               rbFail  the rollback of a failed delete-first replacement:
@@ -97,7 +97,7 @@
                       record under a new id
                       (replay-failed-replaced-deleted.ts:256), notes the move
                       (:349 `noteRecreatedOldMove`), and the reader sweep
-                      re-points C (`rp`, replay-completed.ts:536, seeded by
+                      re-points C (`rp`, replay-completed.ts:562, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the
                       `R-7725-prefix` witness).  No refusal fires: that
@@ -289,7 +289,7 @@ Apply(o) ==
                    /\ tm' = [tm EXCEPT ![r] = IF async THEN Bound ELSE 0]
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
-         \* rollback / destroy drop the record (replay-orphan-delete.ts:400);
+         \* rollback / destroy drop the record (replay-orphan-delete.ts:405);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
          \* (replay-reverse-replacement/recreate.ts:159).
