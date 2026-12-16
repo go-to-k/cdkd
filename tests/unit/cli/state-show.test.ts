@@ -1715,8 +1715,11 @@ describe('cdkd state show', () => {
       })
     );
     mockGetLockInfo.mockResolvedValue(null);
-    for (const flags of [['--json'], ['--show-nested', '--json']]) {
-      const out = await runStateShow(['show', 'OidcStack', ...flags]);
+    const outs = [
+      await runStateShow(['show', 'OidcStack', '--json']),
+      await runStateShow(['show', 'OidcStack', '--show-nested', '--json']),
+    ];
+    for (const out of outs) {
       expect(out).not.toContain('old-plaintext');
       expect(JSON.parse(out).state.resources.L.observedProperties.DefaultActions[0].AuthenticateOidcConfig).toEqual({
         ClientId: 'cdkd',
