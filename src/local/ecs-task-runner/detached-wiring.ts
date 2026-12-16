@@ -1,8 +1,13 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { getActiveWorkloadAwsWiring, removeKeptWorkloadTempDir } from 'cdk-local/internal';
-import { safeMsg } from '../../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 import { recordTask, type TaskIdentity } from './detached-record.js';
 import type { EcsRunState } from './types.js';
+
+/** What cdk-local's `keepTempFiles` writes into each dir it hands over; removal requires it. */
+const KEPT_MARKER = 'kept';
 
 /**
  * go-to-k/cdkd#8401: the containers of a task that outlives cdkd bind-mount the
@@ -15,16 +20,25 @@ export function keepWiringTempDirs(): string[] {
 }
 
 /**
- * {@link recordTask} with the wiring's temp dirs taken over first. A record
- * that cannot be written leaves no owner, so the dirs go again before the
- * error does; the caller then removes the containers.
+ * {@link recordTask} with the wiring's temp dirs taken over first. A dir whose
+ * kept marker could not be written is handed over but cannot be removed by
+ * `stop-task`, so it is named for manual removal instead of recorded. A record
+ * that cannot be written leaves no owner, so the dirs go again before the error
+ * does; the caller then removes the containers.
  */
 export function recordTaskKeepingWiring(
   identity: TaskIdentity,
   state: EcsRunState,
   profilePath?: string
 ): void {
-  const dirs = keepWiringTempDirs();
+  const kept = keepWiringTempDirs();
+  const dirs = kept.filter((dir) => existsSync(join(dir, KEPT_MARKER)));
+  const unmarked = kept.filter((dir) => !dirs.includes(dir));
+  if (unmarked.length > 0) {
+    getLogger().warn(
+      safeMsg`The task containers mount files from ${unmarked.map((d) => displayIdent(d)).join(', ')}, which stop-task cannot remove; remove them after removing the containers.`
+    );
+  }
   try {
     recordTask(identity, state, profilePath, dirs);
   } catch (err) {
@@ -32,7 +46,9 @@ export function recordTaskKeepingWiring(
       try {
         removeKeptWorkloadTempDir(dir);
       } catch (removeErr) {
-        getLogger().debug(safeMsg`Failed to remove ${dir}: ${(removeErr as Error).message}`);
+        getLogger().warn(
+          safeMsg`Could not remove ${displayIdent(dir)}: ${(removeErr as Error).message} Remove it after the task's containers are gone.`
+        );
       }
     }
     throw err;

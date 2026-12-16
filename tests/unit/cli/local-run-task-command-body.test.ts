@@ -663,8 +663,23 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       writeFileSync(ca, rootCertificates[0]!);
       const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
       vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+      if (flag === '--keep-running') {
+        // The retain hook keeps the files only for a run that started a container.
+        const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+        vi.mocked(createEcsRunState).mockReturnValueOnce({
+          containers: [],
+          entries: new Map(),
+          startedContainers: [{ name: 'app', id: 'c'.repeat(64) }],
+        } as never);
+      }
       const { getLogger } = await import('../../../src/utils/logger.js');
       const info = vi.spyOn(getLogger(), 'info');
+      // Named before the health wait: a ^C during it exits with no later notice.
+      let atWait = '';
+      waitSpy.fn.mockImplementationOnce(async () => {
+        atWait = info.mock.calls.map(([message]) => message).join('\n');
+        return undefined as never;
+      });
       let output: string;
       try {
         await (flag === '--detach'
@@ -685,6 +700,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       wiring.setActiveWorkloadAwsWiring(undefined);
       expect(existsSync(dir)).toBe(true);
       expect(output).toContain(dir);
+      if (flag === "--detach") expect(atWait).toContain(dir);
       wiring.removeKeptWorkloadTempDir(dir);
     }
   );

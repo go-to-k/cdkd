@@ -64,7 +64,7 @@ const dockerId = /^[a-f0-9]{64}$/;
 const volumeName = /^cdkd-local-[a-zA-Z0-9_.-]+-[a-f0-9]{8}$/;
 // `mkdtemp(<tmpdir>/<product>-<kind>-)` as cdk-local's wiring names them; its
 // removeKeptWorkloadTempDir checks the product, the parent and the kept marker.
-const wiringDirName = /\/[a-z0-9-]+-(?:ca|truststore|resign)-[a-zA-Z0-9]{6}$/;
+const wiringDirName = /^[a-z0-9-]+-(?:ca|truststore|resign)-[a-zA-Z0-9]{6}$/;
 
 function directory(): string {
   return join(homedir(), '.cdkd', 'local', 'tasks');
@@ -107,7 +107,8 @@ function validate(value: unknown, id: string): TaskRecord {
         !new RegExp(`^cdkd-profile-creds-${id}-[a-zA-Z0-9]{6}$`).test(basename(r.profileDir)) ||
         resolve(r.profileDir) !== r.profileDir)) ||
     (r.wiringDirs !== undefined &&
-      (!isList(r.wiringDirs, wiringDirName) || r.wiringDirs.some((d) => resolve(d) !== d)))
+      (!isList(r.wiringDirs, /./) ||
+        r.wiringDirs.some((d) => !wiringDirName.test(basename(d)) || resolve(d) !== d)))
   ) {
     throw new Error(`Invalid local task record for ${id}. Check ${file(id)} before retrying.`);
   }
@@ -218,6 +219,12 @@ export function removeProfile(record: TaskRecord): void {
 export function removeWiringDirs(record: TaskRecord): void {
   const failures: string[] = [];
   for (const dir of record.wiringDirs ?? []) {
+    try {
+      // Gone already (an earlier partial stop): done, whatever TMPDIR says now.
+      lstatSync(dir);
+    } catch (err) {
+      if (missing(err)) continue;
+    }
     try {
       removeKeptWorkloadTempDir(dir);
     } catch (err) {

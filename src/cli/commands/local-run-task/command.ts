@@ -242,9 +242,12 @@ async function runTask(
               if (!identity) {
                 // Manual cleanup on non-Docker clients. go-to-k/cdkd#8401: the
                 // containers keep mounting the wiring's temp files, and no task
-                // record can remove them: keep and name them.
-                const notice = strandedWiringNotice(keepWiringTempDirs());
-                if (notice) getLogger().info(notice);
+                // record can remove them: keep and name them. Nothing started,
+                // nothing to keep: the files go at exit.
+                if (state.startedContainers?.length) {
+                  const notice = strandedWiringNotice(keepWiringTempDirs());
+                  if (notice) getLogger().info(notice);
+                }
                 return true;
               }
               if (!state.startedContainers.length) return false;
@@ -665,6 +668,14 @@ async function runTask(
         recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
       if (identity) announce(identity);
+      // No task record to remove them with: name them now, before a ^C during
+      // the wait can end the run (go-to-k/cdkd#8401).
+      if (!identity) {
+        if (channels.profileCredsFile)
+          logger.info(strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!);
+        const wiringNotice = strandedWiringNotice(strandedWiringDirs);
+        if (wiringNotice) logger.info(wiringNotice);
+      }
       // go-to-k/cdkd#8403: return once healthy unless --no-wait. A signal from
       // here on exits at once: the task is already handed off and recorded.
       let health: HealthResult | undefined;
@@ -687,16 +698,11 @@ async function runTask(
       const forwarderNotice = describeDetachedForwarders(result.state);
       if (forwarderNotice) logger.info(forwarderNotice);
       // A manual recovery path remains useful if the task record is lost.
-      if (channels.profileCredsFile) {
+      if (identity && channels.profileCredsFile) {
         logger.info(
-          identity
-            ? safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
-            : strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!
+          safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
         );
       }
-      // No task record to remove them with: name them.
-      const wiringNotice = strandedWiringNotice(strandedWiringDirs);
-      if (wiringNotice) logger.info(wiringNotice);
       signalCount = 99;
       await flushStdio();
       return;

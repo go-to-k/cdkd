@@ -11,6 +11,7 @@ import { rootCertificates } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { setEmbedConfig } from 'cdk-local';
 import {
+  getActiveWorkloadAwsWiring,
   resolveWorkloadAwsWiring,
   setActiveWorkloadAwsWiring,
 } from 'cdk-local/internal';
@@ -22,6 +23,7 @@ import {
 } from '../../../src/local/ecs-task-runner/detached-record.js';
 import { recordTaskKeepingWiring } from '../../../src/local/ecs-task-runner/detached-wiring.js';
 import { stopTask } from '../../../src/local/detached-tasks.js';
+import { getLogger } from '../../../src/utils/logger.js';
 
 const { run } = vi.hoisted(() => ({ run: vi.fn<(args: string[]) => string>() }));
 vi.mock('node:child_process', async (original) => ({
@@ -40,12 +42,14 @@ vi.mock('node:child_process', async (original) => ({
 }));
 
 const container = 'a'.repeat(64),
+  forwarder = 'b'.repeat(64),
   sidecar = 'c'.repeat(64),
   network = 'd'.repeat(64);
 
 let home: string;
 let identity: TaskIdentity;
 let failRemove: boolean;
+let failForwarder: boolean;
 
 function runState() {
   const state = createEcsRunState();
@@ -56,6 +60,7 @@ function runState() {
     sidecarIp: 'unused',
   };
   state.startedContainers.push({ name: 'app', id: container });
+  state.forwarders.push({ name: 'fwd', id: forwarder, joined: true, container: 'app' });
   return state;
 }
 
@@ -79,12 +84,14 @@ beforeEach(() => {
   vi.stubEnv('USERPROFILE', home);
   identity = newTaskIdentity('Stack/Task', 'detach', 'engine');
   failRemove = false;
+  failForwarder = false;
   run.mockImplementation((args) => {
     const name = args.at(-1)!;
     if (args[0] === 'context') return 'original';
     if (args[0] === 'info') return 'engine';
     if (args[1] === 'inspect') return `${name} ${identity.taskId} false`;
     if (args[1] === 'rm' && name === container && failRemove) throw new Error('daemon unavailable');
+    if (args[1] === 'rm' && name === forwarder && failForwarder) throw new Error('forwarder busy');
     return name;
   });
 });
@@ -126,6 +133,49 @@ describe('the wiring temp files of a retained task (#8401)', () => {
     expect(() => recordTaskKeepingWiring(identity, state)).toThrow(/Cannot retain task/);
     expect(existsSync(dirname(bundle))).toBe(false);
     expect(readTask(identity.taskId)).toBeUndefined();
+  });
+
+  it('stay while a forwarder that mounts them cannot be removed', async () => {
+    const bundle = await activeWiring();
+    recordTaskKeepingWiring(identity, runState());
+    failForwarder = true;
+    await expect(stopTask(identity.taskId)).rejects.toThrow(/Retry/);
+    expect(existsSync(bundle)).toBe(true);
+    failForwarder = false;
+    await stopTask(identity.taskId);
+    expect(existsSync(dirname(bundle))).toBe(false);
+  });
+
+  it('a dir already gone counts as removed, under any TMPDIR', async () => {
+    const bundle = await activeWiring();
+    recordTaskKeepingWiring(identity, runState());
+    rmSync(dirname(bundle), { recursive: true });
+    vi.stubEnv('TMPDIR', home);
+    await stopTask(identity.taskId);
+    expect(readTask(identity.taskId)).toBeUndefined();
+  });
+
+  it('a dir whose kept marker is missing is named, not recorded', async () => {
+    const bundle = await activeWiring();
+    const wiring = getActiveWorkloadAwsWiring()!;
+    const keep = wiring.keepTempFiles!;
+    // As if cdk-local could not write the marker: stop-task could never remove it.
+    wiring.keepTempFiles = () => {
+      const dirs = keep();
+      for (const d of dirs) rmSync(join(d, 'kept'));
+      return dirs;
+    };
+    const warn = vi.spyOn(getLogger(), 'warn');
+    try {
+      recordTaskKeepingWiring(identity, runState());
+      expect(warn.mock.calls.flat().join('\n')).toContain(dirname(bundle));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readTask(identity.taskId)!).not.toHaveProperty('wiringDirs');
+    setActiveWorkloadAwsWiring(undefined);
+    expect(existsSync(bundle)).toBe(true);
+    rmSync(dirname(bundle), { recursive: true });
   });
 
   it('records nothing extra without an active wiring', () => {
