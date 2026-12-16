@@ -126,7 +126,6 @@ const fromEcrRepositoryJoin = (repo: string): unknown => ({
 });
 
 const SAME_STACK = /references same-stack ECR repository 'Repo'.*--image-override/s;
-const UNSUPPORTED_JOIN = /unsupported Fn::Join Image shape/;
 
 /**
  * Each image shape the resolver can fail on, plus a resolvable control. `error`
@@ -142,7 +141,9 @@ const SHAPES: Array<{
   {
     name: 'fromEcrRepository Fn::Join',
     image: fromEcrRepositoryJoin('Repo'),
-    error: { noState: SAME_STACK, state: UNSUPPORTED_JOIN },
+    // cdk-local 0.174.0: a state record without the repository is the
+    // same-stack refusal (naming `--image-override`), no longer "unsupported".
+    error: { noState: SAME_STACK, state: SAME_STACK },
   },
   {
     name: 'Fn::Join with a non-string delimiter',
