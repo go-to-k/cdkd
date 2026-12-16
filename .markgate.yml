@@ -248,6 +248,8 @@ gates:
       - "specs/tla/**"
       - "src/analyzer/dag-builder.ts"
       - "src/cli/commands/deploy/helpers.ts"
+      - "src/cli/commands/local-profile-credentials-file.ts"
+      - "src/cli/commands/local-run-task/command.ts"
       - "src/cli/commands/destroy-runner/delete-dag.ts"
       - "src/cli/commands/destroy-runner/delete-resource.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"

@@ -32,6 +32,7 @@ vi.mock('../../../src/cli/commands/local-start-api.js', () => ({
 import { setActiveWorkloadAwsWiring, type WorkloadAwsWiring } from 'cdk-local/internal';
 import {
   buildRunEcsTaskOptions,
+  planTaskRoleCredentials,
   resolveTaskCredentialChannels,
 } from '../../../src/cli/commands/local-run-task/credentials.js';
 import { CONTAINER_AWS_CREDENTIALS_PATH } from '../../../src/cli/commands/local-profile-credentials-file.js';
@@ -347,6 +348,34 @@ describe('buildDockerRunArgs in mixed mode: the profile file per container (go-t
     } as Parameters<typeof buildDockerRunArgs>[0]);
     expect(fileMounts(built)).toHaveLength(1);
     expect(containerEnv(built)['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
+  });
+
+  it('a secret that drops only the STS exception: the plan still resolves the caller, and the container gets it with the file', () => {
+    // go-to-k/cdkd#8421 review: every container excepts STS before secrets,
+    // so the plan skipped the caller; a secret then points `api`'s STS back
+    // at the emulator while its Secrets Manager exception stays, leaving it
+    // with neither the role nor the caller.
+    const api = {
+      ...container('api'),
+      secrets: [{ name: 'AWS_ENDPOINT_URL_STS', valueFrom: 'arn:aws:ssm:us-east-1:000000000000:parameter/x' }],
+    } as unknown as ResolvedEcsContainer;
+    const onlyApi = { api: EXCEPTIONS.api };
+    expect(planTaskRoleCredentials([api], onlyApi, true).callerIdentityNeeded).toBe(true);
+    // Without such a secret the caller is still skipped (the role covers it).
+    expect(planTaskRoleCredentials([container('api')], onlyApi, true).callerIdentityNeeded).toBe(
+      false
+    );
+    const built = build('api', {
+      envOverrides: { api: { AWS_ENDPOINT_URL_SECRETS_MANAGER: 'real-aws' } },
+      secrets: [{ name: 'AWS_ENDPOINT_URL_STS', value: 'https://127.0.0.1:9297' }],
+      mixedModeRealCredentials: PROFILE_KEYS,
+      mixedModeRealTaskCredentials: REAL_ROLE,
+      profileCredentialsFile: FILE,
+    });
+    const env = containerEnv(built);
+    expect(env['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
+    expect(Object.values(env)).not.toContain(REAL_ROLE.secretAccessKey);
+    expect(fileMounts(built)).toHaveLength(1);
   });
 
   it('without --profile: no file anywhere; the excepting container gets the host chain keys only', () => {

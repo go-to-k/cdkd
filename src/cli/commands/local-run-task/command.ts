@@ -573,6 +573,12 @@ async function runTask(
     // Both credential channels this task gets, resolved together — see
     // `resolveTaskCredentialChannels` for why they are ONE call (issue
     // go-to-k/cdkd#3378).
+    // A signal during the awaits above (the task-role assume, state reads)
+    // began the teardown, whose dispose found neither `channels` nor a
+    // resolution in flight: one started now would write a credentials file
+    // nothing removes (go-to-k/cdkd#8421 review; modelled in
+    // specs/tla/run-task-creds-teardown as `Guard`).
+    if (cleanupPromise || state.closing) return;
     channelsInFlight = resolveTaskCredentialChannels(options, assumedCredentials, {
       ...(identity && { taskId: identity.taskId }),
       onDirCreated: (hostPath) => {

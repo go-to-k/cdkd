@@ -148,6 +148,30 @@ vi.mock('../../../src/cli/commands/local-profile-credentials-file.js', async (im
   return { ...actual, writeProfileCredentialsFile: write };
 });
 
+// `--assume-task-role <arn>`'s STS hop, with a hook a case sets to send a
+// signal during it (go-to-k/cdkd#8421 review); the resolution after it is
+// spied so a case can tell whether it started.
+const assumeHook = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-run-task/stack-account.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  assumeTaskRole: vi.fn(async () => {
+    assumeHook.hook?.();
+    return { accessKeyId: 'cdkd-unit-role-key', secretAccessKey: 'role', sessionToken: 'token' };
+  }),
+}));
+const resolveChannelsSpy = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/cli/commands/local-run-task/credentials.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-run-task/credentials.js');
+  const actual = await importOriginal<Mod>();
+  return {
+    ...actual,
+    resolveTaskCredentialChannels: (...a: Parameters<Mod['resolveTaskCredentialChannels']>) => {
+      resolveChannelsSpy();
+      return actual.resolveTaskCredentialChannels(...a);
+    },
+  };
+});
+
 const restoreContext = vi.fn();
 vi.mock('../../../src/local/detached-tasks.js', () => ({
   dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
@@ -1134,6 +1158,27 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
       expect(io.exits[0]).toBe(signal === 'SIGINT' ? 130 : 143);
     }
   );
+
+  it('a signal before the credentials resolution starts: it never starts, so nothing is written', async () => {
+    // go-to-k/cdkd#8421 review: the teardown found neither `channels` nor a
+    // resolution in flight, and the body then started one anyway.
+    const io = captureProcess();
+    resolveChannelsSpy.mockClear();
+    assumeHook.hook = (): void => {
+      assumeHook.hook = undefined;
+      fire('SIGINT');
+    };
+    try {
+      await runTask(['--assume-task-role', 'arn:aws:iam::000000000000:role/UnitRole']);
+      await io.exitCalled;
+    } finally {
+      assumeHook.hook = undefined;
+      io.restore();
+    }
+    expect(resolveChannelsSpy).not.toHaveBeenCalled();
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(io.exits[0]).toBe(130);
+  });
 
   it('removes its SIGTERM listener when the run ends', async () => {
     const before = process.listeners('SIGTERM').length;

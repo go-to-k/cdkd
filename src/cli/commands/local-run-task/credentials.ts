@@ -88,7 +88,10 @@ export async function resolveSidecarCredentials(
  * after; the two agree unless a reference resolves to `"real-aws"`.
  */
 export function planTaskRoleCredentials(
-  containers: ReadonlyArray<Pick<ResolvedEcsContainer, 'name' | 'environment'>>,
+  containers: ReadonlyArray<
+    Pick<ResolvedEcsContainer, 'name' | 'environment'> &
+      Partial<Pick<ResolvedEcsContainer, 'secrets'>>
+  >,
   envOverrides: RunEcsTaskOptions['envOverrides'],
   roleRequested: boolean
 ): {
@@ -103,9 +106,20 @@ export function planTaskRoleCredentials(
   const assumeInRealAws = roleRequested && realSts.some((r) => r);
   const assumeInEmulator = roleRequested && wiring?.mode === 'emulator';
   const ignoredInMixedMode = roleRequested && wiring?.mixed !== undefined && !assumeInRealAws;
-  const callerIdentityNeeded = envs.some(
-    (env, i) => !workloadGetsEmulatorKeysOnly(env, wiring) && !(assumeInRealAws && realSts[i])
+  // The env above has no task secrets yet (they resolve in the runner), and
+  // `buildDockerRunArgs` judges each container after them: a secret named
+  // `AWS_ENDPOINT_URL_<SERVICE>` can drop an STS exception while another
+  // stays, or add one. Such a container may take the caller's identity, so it
+  // is resolved for it; otherwise that container would run with neither the
+  // role nor the caller (go-to-k/cdkd#8421 review).
+  const secretMayMoveException = containers.some((c) =>
+    (c.secrets ?? []).some((s) => s.name.startsWith('AWS_ENDPOINT_URL'))
   );
+  const callerIdentityNeeded =
+    (wiring?.mixed !== undefined && secretMayMoveException) ||
+    envs.some(
+      (env, i) => !workloadGetsEmulatorKeysOnly(env, wiring) && !(assumeInRealAws && realSts[i])
+    );
   return { assumeInRealAws, assumeInEmulator, ignoredInMixedMode, callerIdentityNeeded };
 }
 
