@@ -35,6 +35,7 @@
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 
 /**
  * Where the read-only lookups go: the EC2 client of the region the instance
@@ -117,7 +118,7 @@ function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
   const snapshots = new Map<string, Promise<number | undefined>>();
   const failed = (what: string) => (err: unknown) => {
     io.debug(
-      `Could not read ${what} for an instance's drift baseline: ${describeAwsFailure(err).summary}`
+      safeMsg`Could not read ${what} for an instance's drift baseline: ${describeAwsFailure(err).summary}`
     );
     return undefined;
   };
