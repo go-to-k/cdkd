@@ -38,6 +38,15 @@ the members AWS fills (`Scope`, `SessionCookieName`,
 one target group, read back with the `ForwardConfig` that target means, drops
 its read-back baseline at the same step and compares clean too.
 
+A listener on port 8081 forwards to two target groups by weight, a template
+that leaves out the stickiness AWS fills (Refs #8442). The script then turns
+the OIDC and weighted listener records into Cloud Control ones with no
+read-back baseline, each recorded list (the OIDC listener's two actions, the
+weighted forward's two target groups) the reverse of the order AWS reads it,
+and checks `cdkd drift` is clean without printing the secret. It moves the
+weights out of band, checks `cdkd drift` reports the weighted listener, puts
+them back and checks drift is clean again.
+
 It then destroys the stack and checks that the load balancer, VPC, state and
 the imported certificate are gone.
 

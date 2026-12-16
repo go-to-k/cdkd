@@ -207,7 +207,8 @@ async function projectEbs(
   declared: Bag | undefined,
   live: Bag,
   sources: LaunchSources,
-  derive: boolean
+  derive: boolean,
+  knownAmiOnly = false
 ): Promise<Bag> {
   const open = (key: string): boolean =>
     !has(recorded, key) && !has(declared, key) && has(live, key);
@@ -259,7 +260,9 @@ async function projectEbs(
     } else {
       // A new empty volume's `""` needs no AMI only when the AMI is unknown:
       // a known AMI mapping the device makes `""` a replacement.
-      dropIf('SnapshotId', '');
+      // `knownAmiOnly` (a revert's write gate, go-to-k/cdkd#8452): an
+      // unknown AMI cannot prove `""` is the launch's snapshot.
+      if (!knownAmiOnly) dropIf('SnapshotId', '');
       if (givenType === 'gp2') dropIf('Iops', defaultIops('gp2', givenSize));
     }
   }
@@ -280,7 +283,8 @@ export async function projectInstanceEbsRead(
   live: readonly unknown[],
   template: unknown,
   imageId: unknown,
-  launchTemplate: boolean
+  launchTemplate: boolean,
+  knownAmiOnly = false
 ): Promise<readonly unknown[]> {
   const byDevice = (list: unknown): Map<string, Bag> => {
     const out = new Map<string, Bag>();
@@ -309,7 +313,8 @@ export async function projectInstanceEbsRead(
       declaredByDevice.get(device as string),
       m['Ebs'],
       sources,
-      !launchTemplate
+      !launchTemplate,
+      knownAmiOnly
     );
     if (ebs !== m['Ebs']) changed = true;
     out.push(ebs === m['Ebs'] ? m : { ...m, Ebs: ebs });

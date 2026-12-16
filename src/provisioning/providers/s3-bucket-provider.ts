@@ -7,6 +7,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { BucketRegionProbe, UnverifiedIdentityCause } from './s3-bucket/create-identity.js';
 import { S3_BUCKET_READBACK_KEYS } from './s3-bucket/readback-keys.js';
+import { adoptGeneratedIds } from './s3-bucket/generated-ids.js';
 import type { CfnTagEntry } from '../tag-list.js';
 import { type ConsoleLogger, getLogger } from '../../utils/logger.js';
 import type {
@@ -825,10 +826,11 @@ export class S3BucketProvider implements ResourceProvider {
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    live: unknown
+    live: unknown,
+    liveProperties?: Record<string, unknown>
   ): boolean | undefined {
     return resourceType === 'AWS::S3::Bucket'
-      ? s3UnsettledValueSettled(name, desired, live)
+      ? s3UnsettledValueSettled(name, desired, live, liveProperties)
       : undefined;
   }
   canonicalizeDriftPair(
@@ -837,7 +839,12 @@ export class S3BucketProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return Promise.resolve(completeOwnBucketLogging(baseline, aws, properties));
+    const logging = completeOwnBucketLogging(baseline, aws, properties);
+    // go-to-k/cdkd#8451: the `Id` S3 generated for an item declared without one.
+    const completed = adoptGeneratedIds(logging.baseline, logging.aws);
+    return Promise.resolve(
+      completed === logging.baseline ? logging : { baseline: completed, aws: logging.aws }
+    );
   }
   readVersioning(bucket: string): Promise<Record<string, unknown>> {
     return readVersioning.call(this, bucket);

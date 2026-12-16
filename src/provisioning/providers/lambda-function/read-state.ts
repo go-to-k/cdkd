@@ -153,11 +153,11 @@ export async function unsettledInTransition(
  * deployed code, not the asset hash cdkd state holds, so they could
  * never match. Those keys are declared via `getDriftUnknownPaths` so
  * the drift comparator skips them, along with `Code.S3ObjectStorageMode`
- * (no read-back member) and `Code.SourceKMSKeyArn` (see
- * `getDriftUnknownPaths`). `Code.ImageUri` IS surfaced for
+ * (no read-back member). `Code.ImageUri` IS surfaced for
  * container Lambdas (`PackageType: 'Image'`) — AWS returns it on the
  * `GetFunction.Code.ImageUri` field, so a console-side image swap is
- * detectable as drift.
+ * detectable as drift — and so is `Code.SourceKMSKeyArn` on a ZIP function
+ * holding one (go-to-k/cdkd#8454).
  *
  * `Tags` is surfaced from the `Tags` map on the same `GetFunction`
  * response. CDK's auto-injected `aws:cdk:*` tags (which AWS happily
@@ -200,11 +200,18 @@ export async function readCurrentState(
     // functions; ZIP-package functions return a pre-signed S3 URL on
     // `Code.Location` which is NOT the asset key cdkd state carries
     // (the ZIP-side sub-paths stay declared via getDriftUnknownPaths).
-    // The Code subtree is only emitted when AWS reports an ImageUri so
-    // ZIP-package functions don't get a misleading `Code: {}` placeholder.
-    if (resp.Code?.ImageUri !== undefined) {
-      result['Code'] = { ImageUri: resp.Code.ImageUri };
+    // `Code.SourceKMSKeyArn` comes back on a ZIP function holding a customer
+    // managed key, as sent (an alias ARN stays an alias ARN), and is absent
+    // otherwise; an Image function cannot hold one (measured us-east-1,
+    // go-to-k/cdkd#8454). The Code subtree is only emitted when AWS reports
+    // one of the two, so a keyless ZIP function gets no `Code: {}`
+    // placeholder.
+    const code: Record<string, unknown> = {};
+    if (resp.Code?.ImageUri !== undefined) code['ImageUri'] = resp.Code.ImageUri;
+    if (resp.Code?.SourceKMSKeyArn !== undefined) {
+      code['SourceKMSKeyArn'] = resp.Code.SourceKMSKeyArn;
     }
+    if (Object.keys(code).length > 0) result['Code'] = code;
     result['TracingConfig'] = { Mode: cfg.TracingConfig?.Mode ?? 'PassThrough' };
     if (cfg.EphemeralStorage?.Size !== undefined) {
       result['EphemeralStorage'] = { Size: cfg.EphemeralStorage.Size };

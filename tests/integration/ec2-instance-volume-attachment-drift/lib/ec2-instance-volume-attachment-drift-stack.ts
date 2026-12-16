@@ -17,7 +17,9 @@ import type { Construct } from 'constructs';
  *    It also suppresses `/dev/sdb` (`NoDevice`), which no read lists, so its
  *    template baseline never reports that device (go-to-k/cdkd#8438);
  *  - `Suppressed` declares only that suppression, so its template baseline
- *    compares its mappings clean (go-to-k/cdkd#8438).
+ *    compares its mappings clean (go-to-k/cdkd#8438);
+ *  - `SizeOnly` and `Reordered` (no attachment) are template-baseline
+ *    arms for go-to-k/cdkd#8444 and go-to-k/cdkd#8452.
  */
 export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -114,6 +116,38 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
       ],
     });
     new cdk.CfnOutput(this, 'SizeOnlyInstanceId', { value: sizeOnly.instanceId });
+
+    // go-to-k/cdkd#8452: the data device listed BEFORE the root, each
+    // declaring DeleteOnTermination beside a size and type only. A revert
+    // pairs the read by device and compares it as drift does (the members
+    // the template leaves out, at the launch's values, drop): it clears
+    // /dev/sdb's declared false, and withholds the root's true, which needs
+    // the read to match the record member for member and in order. It
+    // launches /dev/sdb `true` and a later deploy declares `false`
+    // (CDKD_TEST_REORDERED_SDB_DOT), so no failed launch leaves a volume
+    // that outlives its instance.
+    const reordered = new ec2.Instance(this, 'Reordered', {
+      vpc,
+      instanceType,
+      machineImage,
+      blockDevices: [
+        {
+          deviceName: '/dev/sdb',
+          volume: ec2.BlockDeviceVolume.ebs(1, {
+            volumeType: ec2.EbsDeviceVolumeType.GP2,
+            deleteOnTermination: process.env.CDKD_TEST_REORDERED_SDB_DOT !== 'false',
+          }),
+        },
+        {
+          deviceName: '/dev/xvda',
+          volume: ec2.BlockDeviceVolume.ebs(8, {
+            volumeType: ec2.EbsDeviceVolumeType.GP3,
+            deleteOnTermination: true,
+          }),
+        },
+      ],
+    });
+    new cdk.CfnOutput(this, 'ReorderedInstanceId', { value: reordered.instanceId });
 
     for (const [name, instance] of [
       ['Plain', plain],

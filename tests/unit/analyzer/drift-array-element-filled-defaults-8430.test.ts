@@ -52,9 +52,9 @@ const drifted = (
 
 describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => {
   it('reads the table (literal floor per type)', () => {
-    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::Listener').length).toBe(17);
-    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::ListenerRule').length).toBe(17);
-    expect(valueRows.length).toBeGreaterThanOrEqual(35);
+    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::Listener').length).toBe(18);
+    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::ListenerRule').length).toBe(18);
+    expect(valueRows.length).toBeGreaterThanOrEqual(37);
   });
 
   it.each(valueRows.map((r) => [`${r.type} ${r.path.join('.')}`, r] as const))('%s', async (_label, row) => {

@@ -1,8 +1,16 @@
+import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../config-shape.js';
+import {
+  blockDeviceMappingsDifferOnlyInDeleteOnTermination,
+  scalarsAsStrings,
+} from '../../../analyzer/replacement-rules/predicates.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { refusedBeforeApplying } from './instance-support.js';
+import { declaresLaunchTemplate, projectInstanceEbsRead } from './instance-drift-ebs.js';
+import type { EC2Client } from '@aws-sdk/client-ec2';
 
 /** One `ModifyInstanceAttribute` BlockDeviceMappings entry. */
 export interface DeleteOnTerminationFlip {
@@ -30,13 +38,189 @@ const ebsOf = (mapping: unknown): Bag | undefined => {
 const declares = (ebs: Bag | undefined): boolean =>
   ebs !== undefined && ebs['DeleteOnTermination'] != null;
 
+const sameValue = (a: unknown, b: unknown): boolean =>
+  isDeepStrictEqual(scalarsAsStrings(a), scalarsAsStrings(b));
+
+/**
+ * go-to-k/cdkd#8452: each `after` mapping's partner in `before`, by
+ * `DeviceName`, `undefined` where `before` has none. A device names one
+ * mapping, and a template may list its devices in any order (DescribeInstances
+ * returns its own). Only when a name is missing (an unresolved intrinsic) or
+ * repeated on either side does it fall back to position.
+ */
+export function pairBlockDeviceMappings(
+  after: readonly unknown[],
+  before: readonly unknown[]
+): unknown[] {
+  const names = (list: readonly unknown[]): Array<string | undefined> =>
+    list.map((m) =>
+      isBag(m) && typeof m['DeviceName'] === 'string' ? m['DeviceName'] : undefined
+    );
+  const usable = (list: Array<string | undefined>): list is string[] =>
+    list.every((n) => n !== undefined) && new Set(list).size === list.length;
+  const afterNames = names(after);
+  const beforeNames = names(before);
+  if (!usable(afterNames) || !usable(beforeNames)) return after.map((_, i) => before[i]);
+  const byName = new Map(beforeNames.map((n, i) => [n, before[i]]));
+  return afterNames.map((n) => byName.get(n));
+}
+
+/**
+ * go-to-k/cdkd#8452: `cdkd drift --revert`'s counterpart of
+ * `blockDeviceMappingsDifferOnlyInDeleteOnTermination`, which compares two
+ * templates by position. `read` is the instance read AS THE DRIFT COMPARISON
+ * SEES IT: `projectInstanceEbsRead` (go-to-k/cdkd#8444) has dropped each
+ * member the baseline leaves to AWS while it holds the launch's value, so
+ * what remains is the read's real difference from a launch of `desired`.
+ * `desired` is the drift baseline (a template's order and declared members,
+ * or an observed capture). True when every mapping pairs by device
+ * ({@link pairBlockDeviceMappings}) and the two agree in every member on
+ * either side but `Ebs.DeleteOnTermination`: a member the read keeps and the
+ * baseline lacks (a volume replaced out of band with another size, type or
+ * snapshot) is a difference, so no flag is sent for that volume. A desired
+ * mapping with no `Ebs` that the read cannot hold (`NoDevice`,
+ * `VirtualName`; go-to-k/cdkd#8438) needs no partner; any other unpaired
+ * mapping, on either side, is a difference.
+ */
+export function revertMappingsDifferOnlyInDeleteOnTermination(
+  read: unknown,
+  desired: unknown
+): boolean {
+  if (!Array.isArray(read) || !Array.isArray(desired)) return false;
+  const partners = pairBlockDeviceMappings(desired, read);
+  const paired = new Set<unknown>();
+  const unreported = (m: Bag): boolean =>
+    m['Ebs'] == null && (m['NoDevice'] != null || m['VirtualName'] != null);
+  const sameBut = (a: Bag, b: Bag, skip: string): boolean =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+      (key) => key === skip || sameValue(a[key], b[key])
+    );
+  const matches = desired.every((want, i) => {
+    const have = partners[i];
+    if (!isBag(want)) return false;
+    if (have === undefined) return unreported(want);
+    if (!isBag(have)) return false;
+    paired.add(have);
+    if (!sameBut(want, have, 'Ebs')) return false;
+    if (want['Ebs'] == null && have['Ebs'] == null) return true;
+    const wantEbs = ebsOf(want);
+    const haveEbs = ebsOf(have);
+    return (
+      wantEbs !== undefined &&
+      haveEbs !== undefined &&
+      sameBut(wantEbs, haveEbs, 'DeleteOnTermination')
+    );
+  });
+  return matches && read.every((m) => paired.has(m));
+}
+
+/** go-to-k/cdkd#8452: why a revert changed no flag on a read missing a volume's details. */
+export function unreadVolumeReason(): string {
+  return `drift --revert could not read the volume details of every BlockDeviceMappings device (a volume was gone when it was described), so no Ebs.DeleteOnTermination is changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} again.`;
+}
+
+/**
+ * go-to-k/cdkd#8452: on a drift revert, the read's mappings as the drift
+ * comparison saw them ({@link revertMappingsDifferOnlyInDeleteOnTermination}),
+ * projected against the record's template
+ * (`UpdateContext.revertTemplateProperties`; the baseline stands in when it
+ * is absent); `undefined` elsewhere. Stricter than the comparison where a write
+ * needs proof: with the AMI unknown, an empty `SnapshotId` is not taken as
+ * the launch's, and a read missing a volume's details is `false`, which the
+ * gate refuses.
+ */
+export async function revertComparedMappings(
+  provider: {
+    ec2Client: EC2Client;
+    logger: { debug(message: string): void; warn(message: string): void };
+  },
+  logicalId: string,
+  desired: Record<string, unknown>,
+  read: Record<string, unknown>,
+  context: UpdateContext | undefined
+): Promise<unknown> {
+  if (context?.desiredFromAwsReadback !== true) return undefined;
+  if (context.changedProperties?.has('BlockDeviceMappings') === false) return undefined;
+  const recorded = desired['BlockDeviceMappings'];
+  const live = read['BlockDeviceMappings'];
+  if (!Array.isArray(recorded) || !Array.isArray(live)) return live;
+  // A volume DescribeVolumes did not describe (`InvalidVolume.NotFound` drops
+  // every device's details, `read-instance-state.ts`) proves nothing about
+  // what is at its device: `false` makes the gate refuse.
+  const described = (m: unknown): boolean => {
+    const ebs = ebsOf(m);
+    return ebs === undefined || (ebs['VolumeSize'] != null && ebs['VolumeType'] != null);
+  };
+  if (!live.every(described)) {
+    provider.logger.warn(safeMsg`${logicalId} (AWS::EC2::Instance): ${unreadVolumeReason()}`);
+    return false;
+  }
+  // As detection's `templateOf`: the record's template whenever it is handed
+  // over (no list there declares no member, and its `LaunchTemplate` still
+  // counts); the baseline stands in only when it is not.
+  const given = context.revertTemplateProperties;
+  const template: Bag = given !== undefined ? { ...given } : desired;
+  return projectInstanceEbsRead(
+    { ec2: () => provider.ec2Client, debug: (m) => provider.logger.debug(m) },
+    recorded,
+    live,
+    template['BlockDeviceMappings'],
+    read['ImageId'],
+    declaresLaunchTemplate(template),
+    true
+  );
+}
+
+/**
+ * go-to-k/cdkd#8452: on a drift revert, the flips that may be sent. Pairing
+ * by device and comparing the projected read show the mapping is the
+ * template's, not that the volume at the device is the one the record
+ * describes (a volume or root replaced out of band, or swapped while the
+ * revert waits, can match). So only clearing the flag (`false`, which keeps
+ * the volume) goes out on that evidence; setting it `true`, which deletes
+ * the volume when the instance terminates, still needs what it needed before:
+ * the RAW read equal to the baseline member for member, in order
+ * (`blockDeviceMappingsDifferOnlyInDeleteOnTermination`), each device named
+ * once. A withheld flip is
+ * warned with its next step, and the revert's verification reports the
+ * resource as still differing.
+ */
+export function withholdUnprovenArming(
+  flips: DeleteOnTerminationFlip[],
+  read: unknown,
+  desired: unknown,
+  site: DeleteOnTerminationSite
+): { flips: DeleteOnTerminationFlip[]; withheld?: string } {
+  if (!flips.some((f) => f.DeleteOnTermination)) return { flips };
+  // Every recorded mapping named, each name once: otherwise which mapping is
+  // the device's is ambiguous.
+  const names = Array.isArray(desired)
+    ? desired.map((m) => (isBag(m) ? m['DeviceName'] : undefined))
+    : [];
+  const unambiguous =
+    Array.isArray(desired) &&
+    names.every((n) => typeof n === 'string') &&
+    new Set(names).size === names.length;
+  if (unambiguous && blockDeviceMappingsDifferOnlyInDeleteOnTermination(read, desired)) {
+    return { flips };
+  }
+  const devices = flips.filter((f) => f.DeleteOnTermination).map((f) => f.DeviceName);
+  const why = unambiguous
+    ? "the instance's mappings do not match the recorded ones member for member and in order"
+    : 'the recorded mappings name a device twice or not at all';
+  const withheld = safeMsg`BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${devices.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`;
+  site.warn(safeMsg`${site.logicalId} (${site.resourceType}): ${withheld}`);
+  return { flips: flips.filter((f) => !f.DeleteOnTermination), withheld };
+}
+
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)
 /**
  * go-to-k/cdkd#7905: the `ModifyInstanceAttribute` flips a
  * `BlockDeviceMappings[].Ebs.DeleteOnTermination`-only change of an
  * `AWS::EC2::Instance` sends. Only called once
- * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` holds, so both lists
- * name the same devices in the same order; any other change replaces the
+ * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` (a drift revert's
+ * {@link revertMappingsDifferOnlyInDeleteOnTermination}) holds, pairing by
+ * device ({@link pairBlockDeviceMappings}). Any other change replaces the
  * instance (go-to-k/cdkd#5446), and the new one is launched with the
  * create path's `DeleteOnTermination: true` default for an omitted member.
  *
@@ -80,10 +264,11 @@ export function planDeleteOnTerminationFlips(
   const removed: string[] = [];
   const unreadable: string[] = [];
   const unrestored: string[] = [];
+  const recorded = pairBlockDeviceMappings(after, before);
   after.forEach((mapping, i) => {
     const deviceName = isBag(mapping) ? mapping['DeviceName'] : undefined;
     const ebs = ebsOf(mapping);
-    const recordedEbs = ebsOf(before[i]);
+    const recordedEbs = ebsOf(recorded[i]);
     if (typeof deviceName !== 'string' || ebs === undefined) return;
     const had = declares(recordedEbs)
       ? coerceCfnBoolean(recordedEbs!['DeleteOnTermination'])

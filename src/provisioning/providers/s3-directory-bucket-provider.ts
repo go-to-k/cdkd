@@ -1,3 +1,5 @@
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
+import { directoryBucketUnsettledValueSettled } from './s3-directory-bucket/unsettled-verdict.js';
 import {
   S3Client,
   DeleteBucketMetricsConfigurationCommand,
@@ -156,7 +158,8 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     _resourceType: string,
     names: ReadonlySet<string>,
     recordedProperties?: Record<string, unknown>,
-    desiredProperties?: Record<string, unknown>
+    desiredProperties?: Record<string, unknown>,
+    attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     // Every unsettled name must be read: a failed read throws.
     const live = await this.readState(physicalId);
@@ -176,9 +179,12 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
       // then dropped from the template before the next deploy, is named by
       // neither side and stays.
       if (name === 'MetricsConfigurations' || name === 'InventoryConfigurations') {
+        // go-to-k/cdkd#8453: and the Ids a removal still read back with,
+        // which the record kept as attempted items once it stopped declaring them.
         const named = new Set([
           ...recordedItems(recordedProperties?.[name]).keys(),
           ...recordedItems(desiredProperties?.[name]).keys(),
+          ...[...(attemptedItems?.get(name) ?? [])].filter(isUsableAttemptedName),
         ]);
         const items = live[name];
         out[name] = Array.isArray(items)
@@ -192,6 +198,29 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
       out[name] = live[name];
     }
     return out;
+  }
+
+  /** go-to-k/cdkd#8453: the metrics / inventory Ids a kept removal still reads back with. */
+  unsettledHeldItems(resourceType: string, name: string, live: unknown): string[] | undefined {
+    if (resourceType !== 'AWS::S3Express::DirectoryBucket') return undefined;
+    if (name !== 'MetricsConfigurations' && name !== 'InventoryConfigurations') return undefined;
+    if (!Array.isArray(live)) return undefined;
+    // `live` is `readUnsettled`'s, already narrowed to Ids cdkd recorded or attempted.
+    return live
+      .map(itemId)
+      .filter((id): id is string => id !== undefined && isUsableAttemptedName(id));
+  }
+
+  /** go-to-k/cdkd#8453: a removed configuration settles only once the read shows it gone. */
+  unsettledValueSettled(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    live: unknown
+  ): boolean | undefined {
+    return resourceType === 'AWS::S3Express::DirectoryBucket'
+      ? directoryBucketUnsettledValueSettled(name, desired, live)
+      : undefined;
   }
 
   /**

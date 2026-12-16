@@ -240,6 +240,16 @@ export interface UpdateContext extends SecretMaskingContext {
   siblingSgRuleIds?: ReadonlySet<string> | undefined;
 
   /**
+   * With {@link desiredFromAwsReadback}, for an `AWS::EC2::Instance`: the
+   * record's TEMPLATE side (`properties`) `BlockDeviceMappings` and
+   * `LaunchTemplate`, set by `cdkd drift --revert` only. The revert's
+   * `DeleteOnTermination` gate projects the read as the drift comparison did,
+   * which needs what the template declares, not the baseline standing in for
+   * it (go-to-k/cdkd#8452). Absent on every other caller.
+   */
+  revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
+
+  /**
    * `true` when the desired properties handed to `update()` come from a cdkd
    * STATE record rather than from the synthesized template — today that is the
    * rollback executor's two REVERT arms (`revert` and `revert-failed-update`),

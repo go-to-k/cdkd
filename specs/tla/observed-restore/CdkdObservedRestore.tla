@@ -116,8 +116,10 @@
           (update-in-place.ts:855-912) and kicks off a capture
           (update-in-place.ts:954) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:326;
-          an undeclared name is proven, unsettled-convergence.ts:390).
+          not show it yet (update-in-place.ts:687, unsettled-convergence.ts:327;
+          an undeclared name is proven unless the provider's removal verdict
+          sees the read still holding it, unsettled-convergence.ts:428; a
+          keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
           unapplied, update-in-place.ts:700; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.)
@@ -319,7 +321,7 @@
          (cluster-rollback-restore.ts:63) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
-         read fails (unsettled-convergence.ts:351-353, :382-383), and refuses the update
+         read fails (unsettled-convergence.ts:382-384, :413-414), and refuses the update
          while it moves (unsettled-convergence.ts:128); neither writes P. *)
 EXTENDS Naturals
 

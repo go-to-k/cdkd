@@ -362,3 +362,69 @@ describe('an SDK provider declaring a write-only member its read never returns (
     ]);
   });
 });
+
+describe('an object whose write-only members are filled together (go-to-k/cdkd#8454)', () => {
+  const paths = [
+    ['Code', 'S3Bucket'],
+    ['Code', 'S3Key'],
+    ['Code', 'S3ObjectVersion'],
+  ];
+  const read = { Code: { SourceKMSKeyArn: 'k' } };
+  const template = (version: string) => ({
+    Code: { S3Bucket: 'b', S3Key: 'z.zip', S3ObjectVersion: version, SourceKMSKeyArn: 'k' },
+  });
+
+  it('fills every member when each is sendable', () => {
+    const names = sdkRevertWriteOnlyNames(template('v1'), read, paths);
+    expect(names).toEqual(['Code']);
+    const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template('v1'), names, paths);
+    expect(filled.desired['Code']).toEqual(template('v1').Code);
+    expect(filled.skipped).toEqual([]);
+  });
+
+  for (const [label, version] of [
+    ['a masked sibling', '***'],
+    ['an unresolved reference sibling', '{{resolve:ssm:/v}}'],
+  ] as const) {
+    it(`${label}: fills none of the object, and says so`, () => {
+      const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template(version), ['Code'], paths);
+      expect(filled.desired).toBe(read);
+      expect(filled.skipped).toEqual(['Code']);
+    });
+  }
+
+  it('a masked sibling: the plan names no fill', () => {
+    expect(sdkRevertWriteOnlyNames(template('***'), read, paths)).toEqual([]);
+  });
+});
+
+describe('the together-or-not rule is per holding object (go-to-k/cdkd#8454)', () => {
+  const paths = [
+    ['Instances', 'Master', 'Secret'],
+    ['Instances', 'Core', 'Secret'],
+  ];
+  const read = { Instances: { Master: { Size: 1 }, Core: { Size: 2 } } };
+  const template = {
+    Instances: { Master: { Size: 1, Secret: '***' }, Core: { Size: 2, Secret: 'core-secret' } },
+  };
+
+  it('a masked member blocks only its own object; a sibling object still fills', () => {
+    expect(sdkRevertWriteOnlyNames(template, read, paths)).toEqual(['Instances']);
+    const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template, ['Instances'], paths);
+    expect(filled.desired).toEqual({
+      Instances: { Master: { Size: 1 }, Core: { Size: 2, Secret: 'core-secret' } },
+    });
+    expect(filled.skipped).toEqual(['Instances']);
+  });
+});
+
+describe('top-level write-only keys are not grouped together (go-to-k/cdkd#8454)', () => {
+  it('a masked top-level key blocks only itself; a sibling top-level key still fills', () => {
+    const paths = [['Password'], ['ApiKey']];
+    const template = { Password: '***', ApiKey: 'key-value' };
+    const filled = withWriteOnlyGapsFilled({}, {}, template, ['Password', 'ApiKey'], paths);
+    expect(filled.desired).toEqual({ ApiKey: 'key-value' });
+    expect(filled.previous).toEqual({ ApiKey: 'key-value' });
+    expect(filled.skipped).toEqual(['Password']);
+  });
+});

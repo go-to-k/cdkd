@@ -185,6 +185,16 @@ requires. Only that field comes from the template, on a line starting
 not the template's (an `--accept`ed different destination) is sent as read,
 with a warning.
 
+A Lambda function's source key (`Code.SourceKMSKeyArn`) and `Architectures`
+change only with a code upload, which a read never returns for a ZIP function.
+Their revert sends the template's code (its S3 object or inline code) with the
+recorded key. With a recorded snapshot of the function, the template's code is
+used only while the function's read `Code` is the template's: when no key is
+live, or a different key was taken with `--accept`, the revert has no code to
+send and refuses that function before any AWS write; `--accept` keeps what it
+holds. A function recorded without a snapshot compares against the template,
+whose whole `Code` the revert sends.
+
 To know which fields are write-only, cdkd reads the type's schema
 (`cloudformation:DescribeType`). When that read fails twice, for example under
 heavy throttling or without the permission, cdkd warns and takes the fields from

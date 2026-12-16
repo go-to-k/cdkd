@@ -80,6 +80,8 @@ export interface InstanceMemberPlan {
   /** `vpc-default` is resolved to a `set` by `prepareInstanceMemberUpdates`. */
   securityGroups?: { kind: 'set'; ids: string[] } | { kind: 'vpc-default' };
   deleteOnTermination?: Array<{ DeviceName: string; DeleteOnTermination: boolean }>;
+  /** go-to-k/cdkd#8452: why a `true` flip was withheld (`withholdUnprovenArming`). */
+  deleteOnTerminationWithheld?: string;
   /** go-to-k/cdkd#5630: in place, no stop. */
   shutdownBehavior?: string;
   /** go-to-k/cdkd#5630: in place, no stop; `true` for a removal. */

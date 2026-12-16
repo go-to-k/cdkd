@@ -307,14 +307,50 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
     );
   }
   if (Array.isArray(template)) {
-    return (
-      Array.isArray(actual) &&
-      template.length === actual.length &&
-      template.every((child, index) => covers(child, actual[index], scalarChildNode(node, '[]')))
-    );
+    if (!Array.isArray(actual) || template.length !== actual.length) return false;
+    const items = scalarChildNode(node, '[]');
+    if (template.every((child, index) => covers(child, actual[index], items))) return true;
+    // go-to-k/cdkd#8442: a nested list AWS reads in its own order (a weighted
+    // forward's `TargetGroups`) still identifies its item when each template
+    // element covers its own distinct read element. An EXACT matching, never a
+    // greedy one: a greedy miss would hide that a read item fits two template
+    // items, and `pairListItems` would take the other one as unique.
+    const fits: boolean[][] = [];
+    for (const child of template) {
+      const row = actual.map((element) => covers(child, element, items));
+      // A template element that fits no read element ends the search.
+      if (!row.includes(true)) return false;
+      fits.push(row);
+    }
+    return hasPerfectMatching(fits);
   }
   // go-to-k/cdkd#8430: a template's `"604800"` partners the read's `604800`.
   return deepEqualUnordered(template, actual) || sameScalarTextAt(template, actual, node);
+}
+
+/**
+ * Whether every row of the square `fits` matrix can take a distinct column
+ * it fits (augmenting paths; the lists are a handful of elements).
+ */
+function hasPerfectMatching(fits: readonly (readonly boolean[])[]): boolean {
+  const owner: number[] = fits.map(() => -1);
+  const augment = (row: number, seen: boolean[]): boolean => {
+    for (let column = 0; column < fits.length; column++) {
+      if (!fits[row]![column] || seen[column]) continue;
+      seen[column] = true;
+      if (owner[column] === -1 || augment(owner[column]!, seen)) {
+        owner[column] = row;
+        return true;
+      }
+    }
+    return false;
+  };
+  return fits.every((_, row) =>
+    augment(
+      row,
+      fits.map(() => false)
+    )
+  );
 }
 
 /** True when `value` holds a single-key `Ref` / `Fn::*` object at any depth. */

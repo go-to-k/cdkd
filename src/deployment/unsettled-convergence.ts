@@ -321,7 +321,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * sent (the template folded by `canonicalizeDesiredProperties`, go-to-k/cdkd#8445)
  * under drift's comparator (`Tags`: a desired tag missing from the resource). A name
  * the read does not report (a write-only property) is proven by the call that
- * sent it. A failed read keeps every name.
+ * sent it. A name `desired` omits is proven by the provider's removal verdict
+ * (go-to-k/cdkd#8453), else by the call. A failed read keeps every name.
  */
 export async function unsettledAfterUpdate(
   args: Identity & {
@@ -329,6 +330,36 @@ export async function unsettledAfterUpdate(
     desired: Record<string, unknown>;
     attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
   }
+): Promise<string[]> {
+  return (await unsettledAfterUpdateWithItems(args)).kept;
+}
+
+/**
+ * {@link unsettledAfterUpdate}, plus the item names each kept REMOVED name
+ * still reads back with (`ResourceProvider.unsettledHeldItems`,
+ * go-to-k/cdkd#8453), for the record's `unsettledItems`: the rebuilt record
+ * no longer declares them, so without these the next convergence would not
+ * read them.
+ */
+export async function unsettledAfterUpdateWithItems(
+  args: Identity & {
+    names: ReadonlySet<string>;
+    desired: Record<string, unknown>;
+    attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+  }
+): Promise<{ kept: string[]; heldItems: Map<string, ReadonlySet<string>> }> {
+  const heldItems = new Map<string, ReadonlySet<string>>();
+  const kept = await keptAfterUpdate(args, heldItems);
+  return { kept, heldItems };
+}
+
+async function keptAfterUpdate(
+  args: Identity & {
+    names: ReadonlySet<string>;
+    desired: Record<string, unknown>;
+    attemptedItems?: ReadonlyMap<string, ReadonlySet<string>>;
+  },
+  heldItems: Map<string, ReadonlySet<string>>
 ): Promise<string[]> {
   const { names, desired, provider } = args;
   if (names.size === 0) return [];
@@ -387,7 +418,28 @@ export async function unsettledAfterUpdate(
         if (!tagsHeld(desired[name], live[name])) kept.push(name);
         continue;
       }
-      if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
+      if (!Object.hasOwn(live, name)) continue;
+      // go-to-k/cdkd#8453: a name the desired side omits was REMOVED, which
+      // the update sent as the provider's removal (S3: `DeleteBucketLifecycle`,
+      // an empty notification Put). Only the provider knows what a read shows
+      // once that landed: its verdict keeps the name while the read still
+      // holds it. No verdict (a removal that sends nothing, as CloudFormation
+      // keeps the value) proves it, as before.
+      if (desired[name] === undefined) {
+        const removed = provider.unsettledValueSettled?.(
+          args.resourceType,
+          name,
+          desired,
+          live[name],
+          live
+        );
+        if (removed === false) {
+          kept.push(name);
+          const held = provider.unsettledHeldItems?.(args.resourceType, name, live[name]);
+          if (held !== undefined && held.length > 0) heldItems.set(name, new Set(held));
+        }
+        continue;
+      }
       // A name or member the fold drops is never sent: settled only while AWS
       // holds nothing there (an emptied S3 notification list still holding
       // the old targets is not).
@@ -400,7 +452,8 @@ export async function unsettledAfterUpdate(
         args.resourceType,
         name,
         desired,
-        live[name]
+        live[name],
+        live
       );
       if (verdict !== undefined) {
         if (!verdict) kept.push(name);
@@ -451,7 +504,7 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
   },
   warn: (message: string) => void
 ): Promise<R> {
-  const kept = await unsettledAfterUpdate(args);
+  const { kept, heldItems } = await unsettledAfterUpdateWithItems(args);
   if (kept.length === 0) return record;
   warn(
     safeMsg`${args.logicalId} (${args.resourceType}): the update succeeded, but AWS does not yet show the requested ${kept.join(', ')}; cdkd keeps ${kept.length === 1 ? 'it' : 'them'} unsettled and converges again on the next deploy.`
@@ -459,7 +512,11 @@ export async function withUnprovenUnsettled<R extends ResourceState>(
   const withNames = withUnsettledProperties(record, kept);
   // go-to-k/cdkd#5498: only the kept keys' attempted names, never the others'.
   // `withUnsettledItems` writes a path only under a name the record holds.
-  return withUnsettledItems(withNames, args.attemptedItems ?? new Map());
+  // go-to-k/cdkd#8453: plus the items a kept removal still reads back with.
+  return withUnsettledItems(
+    withUnsettledItems(withNames, args.attemptedItems ?? new Map()),
+    heldItems
+  );
 }
 
 /**
