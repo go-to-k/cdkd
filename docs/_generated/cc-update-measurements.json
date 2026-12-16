@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 341,
+    "types": 342,
     "clean": 260,
-    "refuses": 30,
+    "refuses": 31,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 8
@@ -1059,6 +1059,15 @@
       "issue": 6676,
       "measured": "2026-11-20",
       "note": "update only: LaunchTemplateData is write-only, so drift cannot see it"
+    },
+    {
+      "type": "AWS::EC2::NatGateway",
+      "probe": "SecondaryPrivateIpAddressCount (AssignPrivateNatGatewayAddress)",
+      "result": "refuses",
+      "exemption": "Cloud Control accepted the request but the revert failed verification. The drift planner now sends the declared count without the addresses AWS allocated for it.",
+      "issue": 8336,
+      "measured": "2026-12-16",
+      "note": "A private gateway updated from one to two secondary addresses. After one was released, sending both the count and the list produced three. Reverting just the count restored two on the same gateway with the same primary address."
     },
     {
       "type": "AWS::EC2::PlacementGroup",
@@ -2492,7 +2501,7 @@
   ],
   "population": {
     "types": 1860,
-    "measured": 333,
+    "measured": 334,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2837,6 +2846,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1178
+    "unmeasuredBaseline": 1177
   }
 }
