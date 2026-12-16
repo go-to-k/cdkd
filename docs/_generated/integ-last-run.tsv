@@ -10,7 +10,7 @@ acm-certificate	2026-12-15T03:47:21Z	PASS	120	verify.sh	rc ok, orph clean, us-ea
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-16T06:34:19Z	PASS	706	verify.sh	rc ok, orph clean, PR8415
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-16T12:15:42Z	PASS	545	verify.sh	PR 8443 7d23dbeab; rc ok, orph clean
+alb-listener-rule-update	2026-12-16T12:55:20Z	PASS	541	verify.sh	rc ok, orph clean, 4c5dd3387
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-15T08:24:21Z	PASS	140	verify.sh	rc ok, orph clean
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
@@ -223,7 +223,7 @@ ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clea
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance	2026-12-11T01:57:52Z	PASS	937	verify.sh	rc ok, orph clean (#8026 removal resets)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance-volume-attachment-drift	2026-12-16T12:15:42Z	PASS	480	verify.sh	PR 8443 7d23dbeab; rc ok, orph clean
+ec2-instance-volume-attachment-drift	2026-12-16T12:55:20Z	PASS	540	verify.sh	rc ok, orph clean, 4c5dd3387
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
