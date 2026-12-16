@@ -431,14 +431,9 @@ export interface ResourceProvider {
    * bag), when drift's comparator cannot tell (a value AWS generates, such as
    * an S3 lifecycle rule's `Id`). `undefined`: no verdict, so the comparator
    * decides. It must never answer `true` for a sent value AWS does not hold.
-   *
-   * go-to-k/cdkd#8453: also asked for a name `desired` OMITS (the update sent
-   * the provider's removal): `false` while `live` still holds what the
-   * removal clears or resets, so the name stays unsettled. `undefined` there
-   * means the removal sends nothing (CloudFormation keeps the value), and
-   * the name is proven by the call. `liveProperties` is the whole read, for
-   * a removal another live setting decides (S3 versioning is never suspended
-   * on an Object Lock bucket).
+   * go-to-k/cdkd#8453: also asked for a name `desired` OMITS: `false` while
+   * `live` holds what the removal clears; `undefined` when the removal sends
+   * nothing (proven by the call). `liveProperties` is the whole read.
    */
   unsettledValueSettled?(
     resourceType: string,
@@ -449,12 +444,8 @@ export interface ResourceProvider {
   ): boolean | undefined;
 
   /**
-   * go-to-k/cdkd#8453: the item names (an S3 Express metrics or inventory
-   * `Id`) a REMOVED `name` still reads back with, when the proof keeps it
-   * unsettled. They are recorded as the name's attempted items
-   * (`unsettledItems`) and handed to {@link readUnsettled} next time, so a
-   * record no longer declaring them still converges them. Absent or
-   * `undefined`: none.
+   * go-to-k/cdkd#8453: the item names a kept REMOVED `name` still reads back
+   * with, recorded as its `unsettledItems` for {@link readUnsettled}.
    */
   unsettledHeldItems?(
     resourceType: string,
