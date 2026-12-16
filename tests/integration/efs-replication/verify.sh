@@ -50,7 +50,7 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
-unset CDKD_TEST_UPDATE
+unset CDKD_TEST_UPDATE CDKD_TEST_SEED
 
 assert_empty() {
   assert_gone "state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -98,8 +98,9 @@ preflight() {
 
 inspect() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
-    jq -ce --argjson seed "$1" '.resources | select(.Source.provisionedBy == "cc-api" and
-      (.Source.properties | has("ReplicationConfiguration")) == $seed) |
+    jq -ce --argjson replicating "$1" '.resources |
+      select(.Source.provisionedBy == (if $replicating then "cc-api" else "sdk" end) and
+      (.Source.properties | has("ReplicationConfiguration")) == $replicating) |
       {source:.Source.physicalId,destination:.Destination.physicalId} |
       select(.source != .destination and all(.[]; type == "string" and startswith("fs-")))'
 }
@@ -118,11 +119,18 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 STACK_PHASE=active
-deploy
+CDKD_TEST_SEED=true deploy
+SEED="$(inspect false)"
+OLD="$(jq -er .source <<<"${SEED}")"
+echo "Replacing seed file system ${OLD} with a replication source"
+deploy --resource-timeout 15m --force-stateful-recreation --recreate-via-cc-api Source
 
 BEFORE="$(inspect true)"
 SOURCE="$(jq -r .source <<<"${BEFORE}")"
 DESTINATION="$(jq -r .destination <<<"${BEFORE}")"
+test "${SOURCE}" != "${OLD}"
+test "${DESTINATION}" = "$(jq -er .destination <<<"${SEED}")"
+assert_gone "seed file system still present" aws efs describe-file-systems --region "${REGION}" --file-system-id "${OLD}"
 assert_replicating
 
 if OUT="$(CDKD_TEST_UPDATE=true deploy --pin-cc-api Source 2>&1)"; then

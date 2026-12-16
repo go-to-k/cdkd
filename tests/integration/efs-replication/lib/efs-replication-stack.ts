@@ -19,12 +19,17 @@ export class EfsReplicationStack extends cdk.Stack {
         FileSystemTags: [{ Key: 'Name', Value: id + '-dest' }],
       },
     });
+    // Changing the immutable performance mode exercises a CREATE inside
+    // the deploy engine's UPDATE deadline, including the old file system.
+    const seed = process.env.CDKD_TEST_SEED === 'true';
     const source = new cdk.CfnResource(this, 'Source', {
       type: 'AWS::EFS::FileSystem',
       properties: {
         ...common,
+        PerformanceMode: seed ? 'maxIO' : 'generalPurpose',
+        ThroughputMode: 'bursting',
         FileSystemTags: [{ Key: 'Name', Value: id + '-source' }],
-        ...(process.env.CDKD_TEST_UPDATE !== 'true' && {
+        ...(!seed && process.env.CDKD_TEST_UPDATE !== 'true' && {
           ReplicationConfiguration: {
             Destinations: [{ FileSystemId: destination.ref, Region: this.region }],
           },

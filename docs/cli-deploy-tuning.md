@@ -121,7 +121,7 @@ the two.
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
-| `AWS::EFS::FileSystem` | 45 minutes for creation, including up to 30 minutes of Cloud Control polling |
+| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Cloud Control polls a create for up to 30 minutes. |
 | `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
 
@@ -157,7 +157,7 @@ type does not hold the stack for an hour.
   cdkd deploy MyStack --resource-timeout AWS::CloudFormation::CustomResource=5m
   ```
 
-- **A minimum applies to the type, whatever the operation.** The DynamoDB
+- **Some minimums apply to every operation on a type.** The DynamoDB
   30-minute minimum exists for deletes, but `--resource-timeout 5m` does not
   shorten a table's create or update limit either. Use
   `--resource-timeout AWS::DynamoDB::Table=5m` for that.

@@ -149,10 +149,17 @@ export function slowCcOperationTimeoutMs(
   if (!entry) {
     return 0;
   }
+  // The engine starts the UPDATE deadline before it knows whether the
+  // resource will be replaced. A replacement's CREATE needs the same
+  // headroom, even when selected late. The UPDATE poll stays unchanged.
+  const create = entry.create ?? 0;
+  const createDeadline = create + (entry.createHeadroom ?? 0);
   switch (operation) {
     case 'CREATE':
-      return (entry.create ?? 0) + (clock === 'deadline' ? (entry.createHeadroom ?? 0) : 0);
+      return clock === 'deadline' ? createDeadline : create;
     case 'UPDATE':
+      if (clock === 'deadline' && entry.createHeadroom !== undefined)
+        return Math.max(entry.update ?? 0, createDeadline);
       return entry.update ?? 0;
     case 'DELETE':
       return entry.delete ?? 0;

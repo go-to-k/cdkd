@@ -131,6 +131,7 @@ the model changed so that an invariant that held on main no longer does.
 | `remnant-settle/R-prefix` | as R with `Budget = 0` (main before #8063: the remnant delete was sent once) | NoSettlingRemnantLeft | **violated: #8063**, pre-fix witness |
 | `cc-create-budget/E` | Up to 960 s to observe success after up to 20 s of setup, or a stalled poll with a 30-minute cap and a 45-minute outer deadline | ObserveBoundedCreate, KeepRequest | hold (CI) |
 | `cc-create-budget/T-prefix` | Matching 30-minute limits let the caller time out before the poll can return its token | KeepRequest | **violated: #8385** |
+| `cc-create-budget/R-prefix` | A replacement polls CREATE for 30 minutes inside an UPDATE with a 15-minute global deadline | ObserveBoundedCreate | **violated: #8385** |
 | `cc-create-budget/E-prefix` | Same timing with the default outer deadline and no floor on the 15-minute poll cap | ObserveBoundedCreate | **violated: #8385**, pre-fix |
 | `table-tags/T` | up to three consecutive tag conflicts per request with three retries | FinishTagChanges | holds (CI) |
 | `table-tags/T-prefix` | same conflicts without retries | FinishTagChanges | **violated: #8354**, pre-fix |
