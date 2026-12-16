@@ -214,6 +214,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  # go-to-k/cdkd#8445 phase 2f's state copies and deploy log.
+  if [ -n "${P2F_DIR:-}" ]; then
+    rm -rf "${P2F_DIR}"
+  fi
   if [ -n "${REVERT_DIR:-}" ]; then
     rm -f "${REVERT_DIR}"/revert-ids-2r-before "${REVERT_DIR}"/revert-ids-2r-after "${REVERT_DIR}"/revert-2r.log
     rmdir "${REVERT_DIR}" 2>/dev/null
@@ -334,6 +338,7 @@ cleanup() {
   set -eu
 }
 
+P2F_DIR=""   # phase 2f's scratch dir; empty until that phase makes it
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -1354,7 +1359,9 @@ assert_lifecycle_baseline() { # $1 = phase label, $2 = rule count, $3 = archive 
 # spelling can never match the readback. Two halves in one bucket:
 #   - notification: CFn declares the event as the SCALAR `Event` where the SDK
 #     member is the LIST `Events`;
-#   - lifecycle: `t['TransitionInDays'] ?? t['Days']`.
+#   - lifecycle: the transition declares the CFn `TransitionInDays`; the SDK
+#     alias `Days` the applier also reads is not a CFn member and is refused
+#     pre-flight since #7947, so its fold is unit-tested only.
 # (`TopicArn` / `NoncurrentDays` are refused pre-flight by the nested-required
 # check and are no longer read — issue #3585.)
 #
@@ -1384,7 +1391,8 @@ alias_state() { # $1 = jq filter applied to the resource entry
 assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
   local phase="$1" expect_days="$2"
 
-  # --- the WIRE: the tolerated spellings still reach AWS unchanged ---
+  # --- the WIRE: the declared spellings reach AWS (the SDK alias `Days` is
+  # refused pre-flight since #7947, so the transition declares TransitionInDays) ---
   local wire_days wire_topic wire_events
   wire_days="$(LC "${ALIAS_BUCKET}" "Rules[?ID=='alias-transitions'].Transitions[0].Days | [0]")"
   if [ "${wire_days}" != "${expect_days}" ]; then
@@ -1413,12 +1421,11 @@ assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
     event: (.properties.NotificationConfiguration.TopicConfigurations[0] | has("Event")),
     events: (.properties.NotificationConfiguration.TopicConfigurations[0] | has("Events")),
     tid: (.properties.LifecycleConfiguration.Rules[0].Transitions[0] | has("TransitionInDays")),
-    days: (.properties.LifecycleConfiguration.Rules[0].Transitions[0] | has("Days")),
     tidValue: .properties.LifecycleConfiguration.Rules[0].Transitions[0].TransitionInDays
   } | tojson')"
   # Emptiness, not the exit code, is the read-failure signal (see `alias_state`).
   [ -n "${rec}" ] || { echo "FAIL [${phase}]: could not read the alias bucket state entry" >&2; exit 1; }
-  local want="{\"topic\":true,\"event\":true,\"events\":false,\"tid\":true,\"days\":false,\"tidValue\":${expect_days}}"
+  local want="{\"topic\":true,\"event\":true,\"events\":false,\"tid\":true,\"tidValue\":${expect_days}}"
   if [ "${rec}" != "${want}" ]; then
     echo "FAIL [${phase}]: recorded spellings ${rec}" >&2
     echo "      expected                  ${want}" >&2
@@ -1457,7 +1464,7 @@ assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
     exit 1
   fi
 
-  echo "    [${phase}] #1748: tolerated spellings reach the wire, the record + readback carry the emitted ones"
+  echo "    [${phase}] #1748: the scalar Event reaches the wire, the record + readback carry the emitted spellings"
   echo "    [${phase}] #1751: a CFn string 'false' is sent coerced and recorded coerced"
 }
 
@@ -1915,11 +1922,14 @@ assert_lifecycle_baseline "phase 2r" 4 365 60
 
 # --- Phase 2b: a MALFORMED EventBridgeEnabled on the template path (#1759, #3740)
 # The same bucket's EventBridgeEnabled becomes the string 'yes' on top of the
-# phase-2 template. Since issue #3740 a template-path update REFUSES it before
-# any write (the rollback revert arms and `drift --revert` keep the #1759
-# warn-and-skip; unit-covered in s3-bucket-provider-applier-template-refusal).
-# The deploy must fail NAMING the value, and AWS must still hold no block —
-# the #1759 property (a value cdkd cannot read never ENABLES delivery), now
+# phase-2 template. A template-path deploy REFUSES it before any write: since
+# #7896 the scalar pre-flight (`validateScalarTypes`, a string CloudFormation
+# would not convert to the schema's Boolean) owns that refusal and fires before
+# the #3740 applier guard, which no template literal reaches any more (the
+# guard stays unit-covered in s3-bucket-provider-applier-template-refusal; the
+# rollback revert arms and `drift --revert` keep the #1759 warn-and-skip,
+# phase 2c). The deploy must fail NAMING the value, and AWS must still hold no
+# block — the #1759 property (a value cdkd cannot read never ENABLES delivery),
 # reached through the refusal.
 echo "==> Phase 2b: re-deploy with a MALFORMED EventBridgeEnabled — must be REFUSED before any write"
 set +e
@@ -1933,11 +1943,11 @@ if [ "${PHASE2B_RC}" -eq 0 ]; then
   echo "FAIL [phase 2b]: the malformed EventBridgeEnabled deployed (exit 0); issue #3740 refuses it on the template path" >&2
   exit 1
 fi
-# Two independent markers on the refusal: the guard's own sentence and the
-# pre-flight's suffix. A wording drift in either fails loudly here.
-if ! grep -q 'EventBridgeEnabled must be a boolean' <<<"${PHASE2B_PLAIN}" ||
-   ! grep -q 'fix the template value' <<<"${PHASE2B_PLAIN}"; then
-  echo "FAIL [phase 2b]: the deploy failed, but not with the #3740 template-path refusal" >&2
+# Two independent markers on the #7896 refusal: the member and its type, and
+# the CloudFormation verdict. A wording drift in either fails loudly here.
+if ! grep -qF 'EbMalformedBucket (AWS::S3::Bucket): #/NotificationConfiguration.EventBridgeConfiguration.EventBridgeEnabled: expected type: Boolean, found: String' <<<"${PHASE2B_PLAIN}" ||
+   ! grep -qF 'CloudFormation refuses it too' <<<"${PHASE2B_PLAIN}"; then
+  echo "FAIL [phase 2b]: the deploy failed, but not with the #7896 scalar refusal of EventBridgeEnabled" >&2
   exit 1
 fi
 echo "    [phase 2b] the malformed EventBridgeEnabled was REFUSED (exit ${PHASE2B_RC})"
@@ -2348,6 +2358,63 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone_eventually "[phase 2e] ${RL_OLD_BUCKET} survived the deploy that removed it" \
   aws s3api head-bucket --bucket "${RL_OLD_BUCKET}" --region "${REGION}"
+
+# --- Phase 2f: an unsettled lifecycle the update sent folded settles (go-to-k/cdkd#8445)
+# LegacyBucket's `legacy-singular` rule declares shapes the writer folds
+# before sending (a `false` ExpiredObjectDeleteMarker it omits, the singular
+# `Transition`, `NoncurrentVersionExpirationInDays`). With its
+# LifecycleConfiguration marked unsettled on the record (as a failed update
+# leaves it), the converging deploy's settle proof must compare what it SENT,
+# so the name clears and no "does not yet show" warning is printed. Before the
+# fix it compared the template's spelling and kept the name forever. The mark
+# is put on the record directly: no lifecycle call can be cut short reliably.
+echo "==> Phase 2f: converge an unsettled LifecycleConfiguration whose rules the writer folds (#8445)"
+legacy_unsettled() { # the LegacyBucket record's unsettledProperties, comma-joined
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg name "${LEGACY_BUCKET}" '[.resources[]
+        | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)
+        | (.unsettledProperties // [])[]] | join(",")'
+}
+P2F_DIR="$(mktemp -d)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P2F_DIR}/state.json" --region "${REGION}" >/dev/null
+jq --arg name "${LEGACY_BUCKET}" '(.resources[] | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)) |= (.unsettledProperties = ["LifecycleConfiguration"])' \
+  "${P2F_DIR}/state.json" > "${P2F_DIR}/state.new.json"
+aws s3 cp "${P2F_DIR}/state.new.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+[ "$(legacy_unsettled)" = "LifecycleConfiguration" ] || {
+  echo "FAIL [phase 2f]: could not mark LifecycleConfiguration unsettled on the LegacyBucket record ('$(legacy_unsettled)')" >&2
+  exit 1
+}
+# Captured with `set +e`: under `pipefail` a `| tee` would exit before the FAIL line.
+set +e
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${P2F_DIR}/deploy.log" 2>&1
+P2F_RC=$?
+set -e
+cat "${P2F_DIR}/deploy.log"
+[ "${P2F_RC}" -eq 0 ] || { echo "FAIL [phase 2f]: the converging deploy failed (rc=${P2F_RC})" >&2; exit 1; }
+if grep -q "AWS does not yet show" "${P2F_DIR}/deploy.log"; then
+  echo "FAIL [phase 2f]: the converging deploy kept LegacyBucket's LifecycleConfiguration unsettled (go-to-k/cdkd#8445):" >&2
+  grep -n "does not yet show" "${P2F_DIR}/deploy.log" >&2
+  exit 1
+fi
+# The record must still be the SDK-routed LegacyBucket: an empty list read off
+# a missing or re-routed record would pass vacuously.
+P2F_RECORD="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | jq -r --arg name "${LEGACY_BUCKET}" '[.resources | to_entries[]
+      | select(.value.resourceType == "AWS::S3::Bucket" and .value.physicalId == $name)
+      | "\(.key)/\(.value.provisionedBy // "sdk")"] | join(",")')"
+[ "${P2F_RECORD}" = "LegacyBucket/sdk" ] || {
+  echo "FAIL [phase 2f]: expected one SDK-routed LegacyBucket record for ${LEGACY_BUCKET}, found '${P2F_RECORD}'" >&2
+  exit 1
+}
+P2F_LEFT="$(legacy_unsettled)"
+[ -z "${P2F_LEFT}" ] || {
+  echo "FAIL [phase 2f]: the LegacyBucket record still names '${P2F_LEFT}' unsettled after converging (go-to-k/cdkd#8445)" >&2
+  exit 1
+}
+rm -rf "${P2F_DIR}"
+P2F_DIR=""
+echo "    [phase 2f] the unsettled LifecycleConfiguration converged and cleared (go-to-k/cdkd#8445)"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"

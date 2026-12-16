@@ -8,7 +8,7 @@
  * `ImageResolutionContext` is re-exported as a type. See cdk-local's
  * `src/local/intrinsic-image.ts`.
  *
- * Two of the three symbols are bare re-exports. `derivePseudoParametersFromRegion`
+ * Every symbol but one is a bare re-export. `derivePseudoParametersFromRegion`
  * is NOT: it is wrapped, for the reason below.
  */
 
@@ -16,6 +16,7 @@ import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { derivePseudoParametersFromRegion as derivePseudoParametersFromRegionUpstream } from 'cdk-local/internal';
 
 export {
+  formatSameStackRepoGap,
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
   type ImageResolutionContext,

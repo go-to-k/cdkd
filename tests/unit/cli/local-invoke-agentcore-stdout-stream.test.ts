@@ -1513,8 +1513,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
         expect(String((rebuildError as Error).message)).toContain('Context lookup failed');
         expect(mocks.runDetached).toHaveBeenCalledTimes(1);
-        // Refused before the target was resolved again (the first run resolved once).
-        expect(resolveHook.calls).toBe(1);
+        // Refused before the target was resolved again. The first run resolved
+        // once, in two resolver calls: the runtime with its image held out, then
+        // the image alone (go-to-k/cdkd#8440).
+        expect(resolveHook.calls).toBe(2);
       });
 
     });

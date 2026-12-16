@@ -4,18 +4,81 @@ import type { TemplateResource } from '../../types/resource.js';
 import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } from './image.js';
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
+import {
+  holdsRepositoryObjectRef,
+  imageIntrinsicRoot,
+  isRecognizedImage,
+  mentionsAccountId,
+} from '../image-intrinsic-walk.js';
+import { imageRepositoryReference } from '../image-repo-pseudo.js';
+import { legacyImageNeeds } from './legacy-image-needs.js';
 
-export function detectEcsImageResolutionNeeds(stack: StackInfo): EcsImageResolutionNeeds {
+export function detectEcsImageResolutionNeeds(
+  stack: StackInfo,
+  /** The task being run: only its needs count when it names one (go-to-k/cdkd#8440). */
+  onlyTask?: string
+): EcsImageResolutionNeeds {
   const resources = stack.template.Resources ?? {};
+  const only =
+    onlyTask !== undefined && resources[onlyTask]?.Type === 'AWS::ECS::TaskDefinition'
+      ? onlyTask
+      : undefined;
+  // The new needs apply only when EVERY image of the stack is a form they read
+  // fully (`isRecognizedImage`); otherwise the WHOLE result is origin/main's:
+  // every task, legacy image needs (`legacy-image-needs.ts`), and any pseudo
+  // parameter asking STS, so every image resolves exactly as before
+  // go-to-k/cdkd#8440 (a multi-key object, a plain string holding `${`).
+  const legacy = !taskImages(resources).every(isRecognizedImage);
+  return scanNeeds(resources, legacy ? undefined : only, legacy);
+}
+
+/**
+ * Whether origin/main's needs for this stack (every task, legacy image needs)
+ * asked for pseudo parameters, i.e. whether main built the run's own pseudo
+ * set for any run of it: the run-task fallback builds it exactly then
+ * (go-to-k/cdkd#8440).
+ */
+export function legacyStackNeedsPseudoParameters(stack: StackInfo): boolean {
+  return scanNeeds(stack.template.Resources ?? {}, undefined, true).needsPseudoParameters;
+}
+
+/** Every container `Image` of the stack's task definitions. */
+function taskImages(resources: Record<string, TemplateResource>): unknown[] {
+  const images: unknown[] = [];
+  for (const res of Object.values(resources)) {
+    if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
+    const defs = res.Properties?.['ContainerDefinitions'];
+    if (!Array.isArray(defs)) continue;
+    for (const c of defs) {
+      if (c && typeof c === 'object') images.push((c as Record<string, unknown>)['Image']);
+    }
+  }
+  return images;
+}
+
+/**
+ * `only` scopes the IMAGE needs (state, pseudo parameters, account) to the
+ * task being run (go-to-k/cdkd#8440). Every other field (the asset-repo
+ * marker, env / secret substitution, the cross-stack resolver, the task-role
+ * state) is computed over every task, as origin/main computed it: the marker
+ * read in particular classifies the run task's own images.
+ */
+function scanNeeds(
+  resources: Record<string, TemplateResource>,
+  only: string | undefined,
+  legacy: boolean
+): EcsImageResolutionNeeds {
   let needsPseudoParameters = false;
+  let needsAccountId = false;
   let needsStateResources = false;
   let needsEnvOrSecretSubstitution = false;
   let needsCrossStackResolver = false;
   let needsAssetRepoMarker = false;
   let needsTaskRoleState = false;
 
-  for (const res of Object.values(resources)) {
+  for (const [lid, res] of Object.entries(resources)) {
     if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
+    const imagesCount = only === undefined || lid === only;
     const props = res.Properties ?? {};
     const containers = Array.isArray(props['ContainerDefinitions'])
       ? props['ContainerDefinitions']
@@ -24,8 +87,13 @@ export function detectEcsImageResolutionNeeds(stack: StackInfo): EcsImageResolut
       if (!c || typeof c !== 'object') continue;
       const co = c as Record<string, unknown>;
       const image = co['Image'];
-      const need = inspectImageForSubstitutions(image, resources);
+      const need = !imagesCount
+        ? { pseudo: false, account: false, state: false }
+        : legacy
+          ? { ...legacyImageNeeds(image, resources), account: false }
+          : inspectImageForSubstitutions(image, resources);
       if (need.pseudo) needsPseudoParameters = true;
+      if (need.account) needsAccountId = true;
       if (need.state) needsStateResources = true;
       // Issue #1025: an ECR-hosted image whose repo component is not one
       // of the conventional container-assets shapes may still be a cdkd
@@ -86,8 +154,11 @@ export function detectEcsImageResolutionNeeds(stack: StackInfo): EcsImageResolut
       needsEnvOrSecretSubstitution = true;
     }
   }
+  // Before go-to-k/cdkd#8440 every pseudo need asked STS.
+  if (legacy && needsPseudoParameters) needsAccountId = true;
   return {
     needsPseudoParameters,
+    needsAccountId,
     needsStateResources,
     needsEnvOrSecretSubstitution,
     needsCrossStackResolver,
@@ -214,98 +285,38 @@ function containerHasIntrinsicEnvOrSecret(c: Record<string, unknown>): boolean {
 function inspectImageForSubstitutions(
   image: unknown,
   resources: Record<string, TemplateResource>
-): { pseudo: boolean; state: boolean } {
-  if (!image || typeof image !== 'object') return { pseudo: false, state: false };
-  const obj = image as Record<string, unknown>;
-
-  // Fn::GetAtt direct shape against an ECR::Repository — Tier 2 only.
-  const getAtt = obj['Fn::GetAtt'];
-  if (getAtt !== undefined) {
-    let lid: string | undefined;
-    if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
-    else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
-    if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') {
-      return { pseudo: false, state: true };
-    }
-  }
-
-  // Fn::Join body: recursively walk every element for references that
-  // would trigger Tier 1 (pseudo) / Tier 2 (state) needs. CDK 2.x
-  // synthesizes `ContainerImage.fromEcrRepository(repo)` as a Fn::Join
-  // containing nested Fn::Select / Fn::Split over the repo's Arn GetAtt
-  // plus a Ref to the repo and `Ref: AWS::URLSuffix`.
-  const join = obj['Fn::Join'];
-  if (Array.isArray(join) && join.length === 2 && Array.isArray(join[1])) {
-    const scan: { pseudo: boolean; state: boolean } = { pseudo: false, state: false };
-    inspectIntrinsicNeeds(join[1], resources, scan);
-    if (scan.pseudo || scan.state) return scan;
-  }
-
-  // Fn::Sub body: scan every `${...}` placeholder.
-  let sub: string | undefined;
-  const subRaw = obj['Fn::Sub'];
-  if (typeof subRaw === 'string') sub = subRaw;
-  else if (Array.isArray(subRaw) && typeof subRaw[0] === 'string') sub = subRaw[0];
-  if (!sub) return { pseudo: false, state: false };
-
-  let pseudo = false;
-  let state = false;
-  const placeholderRegex = /\$\{([^}]+)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = placeholderRegex.exec(sub)) !== null) {
-    const key = m[1]!;
-    if (key.startsWith('AWS::')) {
-      pseudo = true;
-      continue;
-    }
-    const dot = key.indexOf('.');
-    const lid = dot === -1 ? key : key.slice(0, dot);
-    if (resources[lid]?.Type === 'AWS::ECR::Repository') state = true;
-  }
-  return { pseudo, state };
+): { pseudo: boolean; account: boolean; state: boolean } {
+  const none = { pseudo: false, account: false, state: false };
+  // The one-key intrinsic the resolver reads the image as (`imageIntrinsicRoot`).
+  const root = imageIntrinsicRoot(image, 'run-task');
+  if (root === undefined) return none;
+  // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
+  // builds its pseudo parameters from (go-to-k/cdkd#8440).
+  const selected = imageRepositoryReference(image, resources, 'run-task') !== undefined;
+  // The STATE need mirrors the image resolver (over-asking it refuses runs):
+  // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY arm of
+  // a Join, which cdk-local's Join walk refuses without a state record
+  // (`findEcrRepositoryRefInTree`).
+  const state = selected || ('Fn::Join' in root && holdsRepositoryObjectRef(root, resources));
+  // The pseudo and account needs over-approximate (go-to-k/cdkd#8440): a
+  // missing value breaks the image, an extra read only costs time. Any
+  // `AWS::*` pseudo parameter named anywhere needs the run's pseudo
+  // parameters (free, no AWS call); `AWS::AccountId` named anywhere asks STS
+  // (`mentionsAccountId`). A SELECTED repository builds with its own
+  // (`image-repo-pseudo.ts`), never the run's.
+  if (selected) return { pseudo: false, account: false, state };
+  const account = mentionsAccountId(root);
+  return { pseudo: account || mentionsPseudoParameter(root), account, state };
 }
 
-/**
- * Recursive needs probe used by `inspectImageForSubstitutions` for the
- * `Fn::Join` shape: walk every nested intrinsic and flag whether a
- * `Ref: AWS::*` pseudo parameter is reachable (Tier 1 needed) or a
- * `Ref` / `Fn::GetAtt` against an `AWS::ECR::Repository` is reachable
- * (Tier 2 needed).
- */
-function inspectIntrinsicNeeds(
-  node: unknown,
-  resources: Record<string, TemplateResource>,
-  scan: { pseudo: boolean; state: boolean }
-): void {
-  if (node === null || node === undefined) return;
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') return;
-  if (Array.isArray(node)) {
-    for (const item of node) inspectIntrinsicNeeds(item, resources, scan);
-    return;
-  }
-  if (typeof node !== 'object') return;
-  const obj = node as Record<string, unknown>;
-
-  if (typeof obj['Ref'] === 'string') {
-    const target = obj['Ref'];
-    if (target.startsWith('AWS::')) scan.pseudo = true;
-    else if (resources[target]?.Type === 'AWS::ECR::Repository') scan.state = true;
-    return;
-  }
-
-  const getAtt = obj['Fn::GetAtt'];
-  if (getAtt !== undefined) {
-    let lid: string | undefined;
-    if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
-    else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
-    if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') scan.state = true;
-    return;
-  }
-
-  // For every other intrinsic shape, descend into its arguments so a
-  // `Fn::Select` / `Fn::Split` / `Fn::Join` / `Fn::Sub` wrapper does
-  // not hide a reference deeper in the tree.
-  for (const value of Object.values(obj)) {
-    inspectIntrinsicNeeds(value, resources, scan);
-  }
+/** Whether `node` names any `AWS::*` pseudo parameter anywhere (a `Ref` or a `${AWS::...}`). */
+function mentionsPseudoParameter(node: unknown): boolean {
+  if (typeof node === 'string') return node.includes('${AWS::');
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(mentionsPseudoParameter);
+  return Object.entries(node as Record<string, unknown>).some(
+    ([key, value]) =>
+      (key === 'Ref' && typeof value === 'string' && value.startsWith('AWS::')) ||
+      mentionsPseudoParameter(value)
+  );
 }

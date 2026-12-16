@@ -89,7 +89,10 @@ import {
   setAssumedRoleCredentials,
   setPreAssumeEnvCredentials,
 } from '../../../src/utils/aws-client-defaults.js';
-import { ECR_REGISTRY_HOST_FORMS } from '../../../src/utils/ecr-uri.js';
+import { ECR_REGISTRY_HOST_FORMS, parseEcrRegistryHost } from '../../../src/utils/ecr-uri.js';
+import { extractEcrRepoComponent } from '../../../src/local/ecs-task-resolver/image.js';
+import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
+import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
 describe('parseEcrUri', () => {
   it('parses a same-region ECR URI', () => {
@@ -220,6 +223,76 @@ describe('parseEcrUri refuses a host that only a Unicode fold makes ASCII', () =
   it('canonicalizeImageUriHost leaves a non-ASCII code point as written', () => {
     expect(canonicalizeImageUriHost('Reg.K.Example/Repo:T')).toBe('reg.K.example/Repo:T');
   });
+});
+
+/**
+ * go-to-k/cdkd#8440: every ECR-URI reader agrees on the three reference forms.
+ * A `Fn::GetAtt RepositoryUri` image carries no tag; Docker and ECS read it as
+ * `:latest`, so the puller names it that way where it checks and pulls.
+ */
+describe('every ECR-URI reader accepts an untagged, tagged or digest reference', () => {
+  const HOST = '123456789012.dkr.ecr.cn-north-1.amazonaws.com.cn';
+  const DIGEST = `sha256:${'a'.repeat(64)}`;
+  const FORMS = [
+    { name: 'untagged', uri: `${HOST}/team/app`, tag: 'latest', canonical: `${HOST}/team/app:latest` },
+    { name: 'tagged', uri: `${HOST}/team/app:v1`, tag: 'v1', canonical: `${HOST}/team/app:v1` },
+    { name: 'digest', uri: `${HOST}/team/app@${DIGEST}`, digest: DIGEST, canonical: `${HOST}/team/app@${DIGEST}` },
+    {
+      name: 'tag and digest',
+      uri: `${HOST}/team/app:v1@${DIGEST}`,
+      tag: 'v1',
+      digest: DIGEST,
+      canonical: `${HOST}/team/app:v1@${DIGEST}`,
+    },
+  ];
+
+  it.each(FORMS)('parseEcrUri: $name', ({ uri, tag, digest, canonical }) => {
+    const parsed = parseEcrUri(uri);
+    expect(parsed).toMatchObject({
+      accountId: '123456789012',
+      region: 'cn-north-1',
+      repository: 'team/app',
+      canonicalUri: canonical,
+    });
+    expect(parsed?.tag).toBe(tag);
+    expect(parsed?.digest).toBe(digest);
+  });
+
+  it.each(FORMS)('parseEcrRegistryHost and extractEcrRepoComponent: $name', ({ uri }) => {
+    expect(parseEcrRegistryHost(uri)).toEqual({ accountId: '123456789012', region: 'cn-north-1' });
+    expect(extractEcrRepoComponent(uri)).toBe('team/app');
+  });
+
+  it.each(FORMS)('the ECS image classifier: $name', ({ uri }) => {
+    const stack = {
+      stackName: 'S',
+      displayName: 'S',
+      artifactId: 'S',
+      dependencyNames: [],
+      region: 'cn-north-1',
+      template: {
+        Resources: {
+          Task: {
+            Type: 'AWS::ECS::TaskDefinition',
+            Properties: { ContainerDefinitions: [{ Name: 'app', Image: uri }] },
+          },
+        },
+      },
+    } as unknown as StackInfo;
+    expect(resolveEcsTaskTarget('Task', [stack]).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri,
+      account: '123456789012',
+      region: 'cn-north-1',
+    });
+  });
+
+  it.each([`${HOST}/`, `${HOST}/app:`, `${HOST}/app@`, `${HOST}/app@notadigest`])(
+    'parseEcrUri refuses the malformed reference %s',
+    (uri) => {
+      expect(parseEcrUri(uri)).toBeUndefined();
+    }
+  );
 });
 
 describe('canonicalizeImageUriHost (issue #1801)', () => {

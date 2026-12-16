@@ -252,6 +252,13 @@ export type EcsImageResolutionContext = ImageResolutionContext & {
    * (go-to-k/cdkd#8382). Unknown provenance in mixed mode uses none.
    */
   stateRealSideLogicalIds?: readonly string[];
+  /**
+   * The pseudo parameters a same-stack repository's image is built with, by
+   * repository logical id: the record's region and its side's account
+   * (go-to-k/cdkd#8440, `src/local/image-repo-pseudo.ts`). When set, an image
+   * referencing a repository uses only its entry, never `pseudoParameters`.
+   */
+  imagePseudoParameters?: Record<string, NonNullable<ImageResolutionContext['pseudoParameters']>>;
 };
 
 /**
@@ -279,6 +286,11 @@ export interface ParsedEcsTarget {
 export interface EcsImageResolutionNeeds {
   /** Any `Fn::Sub` body references an `AWS::*` pseudo parameter. */
   needsPseudoParameters: boolean;
+  /**
+   * An image outside a same-stack repository reads `${AWS::AccountId}`: the
+   * only pseudo parameter an STS call answers (go-to-k/cdkd#8440).
+   */
+  needsAccountId: boolean;
   /**
    * Any `Fn::Sub` body references an `AWS::ECR::Repository` logical ID,
    * OR any `Fn::GetAtt: [<Repo>, 'RepositoryUri' | 'Arn']` is present.

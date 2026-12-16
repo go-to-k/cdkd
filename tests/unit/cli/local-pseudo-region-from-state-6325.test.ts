@@ -252,8 +252,14 @@ describe('local run-task --from-state: an env-agnostic stack takes the state rec
 
 describe('local invoke-agentcore --from-state: an env-agnostic stack takes the state record region (#6325)', () => {
   it('the image context pseudo parameters carry the record region and the account', async () => {
+    // A runtime env value reads the account (go-to-k/cdkd#8440: asked only then).
     const { context } = await buildAgentCoreImageContext(
-      stack(undefined, {}),
+      stack(undefined, {
+        Agent: {
+          Type: 'AWS::BedrockAgentCore::Runtime',
+          Properties: { EnvironmentVariables: { ACCT: { Ref: 'AWS::AccountId' } } },
+        },
+      }),
       provider('cn-north-1') as never,
       { fromState: true } as never
     );
