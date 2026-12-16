@@ -166,7 +166,6 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::Glue::Connection#ConnectionInput.AthenaProperties': REVERT_OK('Glue connection'),
   'AWS::Glue::Connection#ConnectionInput.Description': REVERT_OK('Glue connection'),
   'AWS::Glue::Connection#ConnectionInput.MatchCriteria': REVERT_OK('Glue connection'),
-  'AWS::Glue::Connection#ConnectionInput.PhysicalConnectionRequirements': REVERT_OK('Glue connection'),
   'AWS::Glue::Connection#ConnectionInput.PythonProperties': REVERT_OK('Glue connection'),
   'AWS::Glue::Connection#ConnectionInput.SparkProperties': REVERT_OK('Glue connection'),
   'AWS::Glue::Crawler#Classifiers': REVERT_OK('Glue crawler'),
