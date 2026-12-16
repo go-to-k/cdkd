@@ -137,6 +137,8 @@ describe('CloudControlProvider.update on a CloudFormation-applied read-only path
     expect(error?.message).toContain('PolicyDetails.CrossRegionCopyConfiguration changed');
     expect(error?.message).toContain('Cloud Control refuses to update it');
     expect(error?.message).toContain('CloudFormation applies it');
+    expect(error?.message).toContain('cdkd deploy --replace-resource P');
+    expect(error?.message).not.toContain('Deploy the change');
     expect(sentPatch).toBeUndefined();
   });
 
@@ -148,6 +150,7 @@ describe('CloudControlProvider.update on a CloudFormation-applied read-only path
         (e: unknown) => e as Error
       );
     expect(error?.message).toContain('Cloud Control refuses to update it');
+    expect(error?.message).toContain('cdkd deploy --replace-resource P');
     expect(sentPatch).toBeUndefined();
   });
 

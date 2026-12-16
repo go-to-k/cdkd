@@ -72,7 +72,9 @@ export function changedCfnAppliedReadOnlyPaths(
  * Throw, naming the cause and the next step, when the update changes one of
  * {@link CFN_APPLIED_READ_ONLY_PATHS}: the Cloud Control route can neither send
  * it (refused) nor drop it (AWS would keep the old value while cdkd reported
- * the update done).
+ * the update done). The next step is `--replace-resource`: Cloud Control's
+ * CreateResource accepts the member, and the route of an existing record may
+ * be pinned (`provisionedBy: 'cc-api'`), so moving it back is not offered.
  */
 export function refuseUndeliverableReadOnlyChange(
   resourceType: string,
@@ -85,8 +87,8 @@ export function refuseUndeliverableReadOnlyChange(
   throw new ProvisioningError(
     `Failed to update resource ${logicalId}: ${undeliverable.join(', ')} changed, ` +
       'and Cloud Control refuses to update it (the schema marks it read-only) although ' +
-      'CloudFormation applies it. Deploy the change through the SDK provider: remove the ' +
-      'template keys that route this resource to Cloud Control, or replace the resource',
+      'CloudFormation applies it, so it cannot be changed in place on this route. ' +
+      `To apply the value, recreate the resource with it: cdkd deploy --replace-resource ${logicalId}`,
     resourceType,
     logicalId,
     physicalId
