@@ -223,7 +223,7 @@ ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clea
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance	2026-12-11T01:57:52Z	PASS	937	verify.sh	rc ok, orph clean (#8026 removal resets)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance-volume-attachment-drift	2026-12-16T20:31:34Z	PASS	902	verify.sh	rc ok, orph clean; 5a proven true set, unproven withheld (#8463)
+ec2-instance-volume-attachment-drift	2026-12-16T22:58:16Z	PASS	1571	verify.sh	rc ok, orph clean; 5a proven true set, unproven withheld (#8463); 7a Armed proven root set, unproven withheld (#8477)
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
 ec2-sg-source-group-name	2026-11-29T12:57:59Z	PASS	58	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-subnet-dns64	2026-11-29T10:52:25Z	PASS	287	verify.sh	rc ok, orph clean; #7208 full sweep
