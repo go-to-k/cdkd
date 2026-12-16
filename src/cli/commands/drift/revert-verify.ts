@@ -39,6 +39,13 @@ export interface RevertedResource {
    * handed, which holds resolved secrets: it is compared, never printed.
    */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
+  /**
+   * go-to-k/cdkd#8452: top-level properties the provider deliberately did not
+   * send all of (`ResourceUpdateResult.withheld`), with its reason: a path
+   * still differing there is reported as withheld by cdkd, not as an update
+   * AWS failed to apply.
+   */
+  withheld?: ReadonlyArray<{ path: string; reason: string }>;
 }
 
 /**
@@ -120,6 +127,11 @@ export const REVERT_VERIFY_RETRY_DELAYS_MS: readonly number[] = [5_000, 8_000];
 export interface RevertVerifyResult {
   /** Resources whose re-read still differs on a path their revert sent. */
   notApplied: number;
+  /**
+   * go-to-k/cdkd#8452: resources whose re-read still differs only where the
+   * provider withheld a write (`RevertedResource.withheld`).
+   */
+  withheld: number;
   /** Resources whose re-read could not be compared. */
   unverified: number;
 }
@@ -196,7 +208,7 @@ export async function verifyRevertedStack(
           safeMsg`  ? ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but cdkd could not verify it: the re-read failed (${describeAwsFailure(failure).detail}).`
         );
       }
-      return { notApplied: 0, unverified: unverified + pending.length };
+      return { notApplied: 0, withheld: 0, unverified: unverified + pending.length };
     }
     const byId = new Map(fresh.outcomes.map((o) => [o.logicalId, o]));
     const next: RevertedResource[] = [];
@@ -241,11 +253,23 @@ export async function verifyRevertedStack(
     }
     pending = next;
   }
+  let withheldCount = 0;
   for (const r of pending) {
-    const paths = (stillDiffering.get(r) ?? []).join(', ');
+    const differing = stillDiffering.get(r) ?? [];
+    const paths = differing.join(', ');
+    // Withheld only when every differing path is under one the provider
+    // withheld: a path AWS ignored beside it still reads as not applied.
+    const withheld = (r.withheld ?? []).filter((w) => differing.some((p) => overlaps(p, w.path)));
+    if (withheld.length > 0 && differing.every((p) => withheld.some((w) => overlaps(p, w.path)))) {
+      logger.error(
+        safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not reverted — cdkd withheld it: ${withheld.map((w) => w.reason).join(' ')} A re-read still differs from cdkd state at ${paths}.`
+      );
+      withheldCount++;
+      continue;
+    }
     logger.error(
       safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.`
     );
   }
-  return { notApplied: pending.length, unverified };
+  return { notApplied: pending.length - withheldCount, withheld: withheldCount, unverified };
 }

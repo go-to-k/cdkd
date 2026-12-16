@@ -1052,3 +1052,32 @@ describe('attempted items ride with their unsettled key (go-to-k/cdkd#5498)', ()
     expect(run.saved?.resources['S']).not.toHaveProperty('unsettledItems');
   });
 });
+
+describe('a kept removal records the items it still reads back with (go-to-k/cdkd#8453)', () => {
+  it('the deploy record names them as attempted items under the kept name', async () => {
+    const live = { DeliveryStreamName: 'stream', Items: [{ Id: 'm' }] };
+    const run = await deploy({
+      state: stateOf({
+        properties: { DeliveryStreamName: 'stream', Items: [{ Id: 'm' }] },
+        unsettledProperties: ['Items'],
+      }),
+      template: templateOf({ DeliveryStreamName: 'stream' }),
+      hooks: {
+        readCurrentState: async () => live,
+        // The removal was sent; the read still holds `m`.
+        unsettledValueSettled: (_t: string, name: string, desired: Record<string, unknown>) =>
+          name === 'Items' && desired['Items'] === undefined ? false : undefined,
+        unsettledHeldItems: (_t: string, name: string, value: unknown) =>
+          name === 'Items' && Array.isArray(value)
+            ? value.map((item) => (item as { Id: string }).Id)
+            : undefined,
+      },
+      update: async (_id, pid) => ({ physicalId: pid, attributes: {} }),
+    });
+    expect(run.thrown).toBeUndefined();
+    const record = run.saved?.resources['S'];
+    expect(record?.unsettledProperties).toEqual(['Items']);
+    expect(record?.unsettledItems).toEqual({ Items: ['m'] });
+    expect(record?.properties).toEqual({ DeliveryStreamName: 'stream' });
+  });
+});

@@ -1716,7 +1716,12 @@ hands the items to the provider (`UpdateContext.unsettledItems`) and to
 the previous side, so the provider's own diff removes it when the template no
 longer names it; an item only AWS holds is still left, with the #5503 warning.
 A rebuilt record keeps only the items of names still unsettled after the
-proof, and every path that clears the names (`withoutUnsettledProperties`:
+proof, plus, for a removal the proof keeps because the read still shows it,
+the item names that read holds (`ResourceProvider.unsettledHeldItems`: an S3
+Express directory bucket's `MetricsConfigurations` / `InventoryConfigurations`
+`Id`s, issue [#8453](https://github.com/go-to-k/cdkd/issues/8453)); the record
+no longer declares them, so without this the next convergence would not read
+them. Every path that clears the names (`withoutUnsettledProperties`:
 success, `drift --accept` / `--revert`, a rollback revert) clears the items.
 
 A name can be secret-derived. The persist pass rewrites it (the

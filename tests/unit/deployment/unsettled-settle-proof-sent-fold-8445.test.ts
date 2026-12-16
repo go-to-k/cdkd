@@ -301,8 +301,10 @@ describe('values the fold or AWS supplies (go-to-k/cdkd#8445 review)', () => {
     ).resolves.toEqual(names);
     await expect(proof(S3, desired, { NotificationConfiguration: off }, names)).resolves.toEqual([]);
     const declaresQueue = { NotificationConfiguration: { QueueConfigurations: [queue] } };
+    // S3 generates the target's `Id` (go-to-k/cdkd#8453).
+    const heldQueue = { ...queue, Id: 'generated-id' };
     await expect(
-      proof(S3, declaresQueue, { NotificationConfiguration: { QueueConfigurations: [queue], ...off } }, names)
+      proof(S3, declaresQueue, { NotificationConfiguration: { QueueConfigurations: [heldQueue], ...off } }, names)
     ).resolves.toEqual([]);
   });
 

@@ -113,6 +113,9 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.S3Configuration.EncryptionConfiguration.NoEncryptionConfig',
   'AWS::KinesisFirehose::DeliveryStream SplunkDestinationConfiguration.SecretsManagerConfiguration',
   'AWS::Lambda::Function Code.ImageUri',
+  // go-to-k/cdkd#8454: GetFunction returns a ZIP function's source key; a
+  // revert of it sends the template's code source or is refused pre-write.
+  'AWS::Lambda::Function Code.SourceKMSKeyArn',
   'AWS::Lambda::Function SnapStart.ApplyOn',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
   'AWS::S3::Bucket ReplicationConfiguration.Rules.*.Prefix',

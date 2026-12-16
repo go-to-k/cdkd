@@ -26,6 +26,7 @@ import {
   type LifecycleFoldMode,
   lifecycleRuleRefused,
 } from './lifecycle-fold.js';
+import { listMatchesWithGeneratedIds } from './generated-ids.js';
 import { coerceCfnNumber, isPlainObject } from './shared.js';
 
 /**
@@ -308,20 +309,10 @@ export function lifecycleMatchesDeclared(
   }
   const readRules = read['Rules'];
   const declaredRules = expected['Rules'];
-  if (!Array.isArray(readRules) || !Array.isArray(declaredRules)) return false;
-  if (readRules.length !== declaredRules.length) return false;
   const restRead = withoutKeys(read, [TDMOS_KEY, 'Rules']);
   const restDeclared = withoutKeys(expected, [TDMOS_KEY, 'Rules']);
   if (!deepSameValue(restRead, restDeclared)) return false;
-  return declaredRules.every((declaredRule: unknown, index) => {
-    const readRule: unknown = readRules[index];
-    if (!isPlainObject(declaredRule) || !isPlainObject(readRule)) return false;
-    if (declaredRule['Id'] !== undefined) return deepSameValue(readRule, declaredRule);
-    return (
-      typeof readRule['Id'] === 'string' &&
-      deepSameValue(withoutKeys(readRule, ['Id']), declaredRule)
-    );
-  });
+  return listMatchesWithGeneratedIds(declaredRules, readRules);
 }
 
 /**

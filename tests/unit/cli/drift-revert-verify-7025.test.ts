@@ -236,6 +236,60 @@ describe('cdkd drift --revert verifies each reverted resource (go-to-k/cdkd#7025
     expect(mockSaveState).not.toHaveBeenCalled();
   });
 
+  it('a path the provider withheld is reported as withheld by cdkd, not as not applied by AWS (go-to-k/cdkd#8452)', async () => {
+    const provider = providerReading(DRIFTED);
+    const reason = 'MaximumRetryAttempts was not sent: a test reason. Set it by hand.';
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'MaximumRetryAttempts', reason }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain(
+      `TestStack/Mapping (${TYPE}): not reverted — cdkd withheld it: ${reason} A re-read still differs from cdkd state at MaximumRetryAttempts.`
+    );
+    expect(text(errorSpy)).not.toContain('not applied by AWS');
+    expect(text(infoSpy)).toContain('Revert summary: 1 reverted, 1 withheld by cdkd.');
+    expect(text(errorSpy)).toContain('1 reverted resource(s) still differ where cdkd withheld a write');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
+  it('a withheld path elsewhere does not excuse a path AWS did not apply', async () => {
+    const provider = providerReading(DRIFTED);
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'BatchSize', reason: 'unrelated.' }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain('not applied by AWS');
+    expect(text(errorSpy)).not.toContain('cdkd withheld it');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
+  it('a still-differing path beside a withheld one reads as not applied by AWS', async () => {
+    const both = { ...RECORDED, BatchSize: 99, MaximumRetryAttempts: 5 };
+    const provider = providerReading(both);
+    provider.update.mockImplementation(async () => ({
+      physicalId: 'esm-1',
+      wasReplaced: false,
+      withheld: [{ path: 'BatchSize', reason: 'BatchSize withheld.' }],
+    }));
+    mockRegistryGetProvider.mockReturnValue(provider);
+
+    await runRevert();
+
+    expect(text(errorSpy)).toContain('not applied by AWS');
+    expect(text(errorSpy)).not.toContain('cdkd withheld it');
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
   it('a lagging re-read that converges on the second attempt passes', async () => {
     const provider = providerReading(DRIFTED, DRIFTED, RECORDED);
     mockRegistryGetProvider.mockReturnValue(provider);

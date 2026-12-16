@@ -477,14 +477,12 @@ export function getDriftUnknownPaths(
  *
  * `TargetGroupAttributes` needs no declaration: it is a `{Key, Value}` list,
  * which the shared tag-list canonicalizer already sorts on both sides.
+ *
+ * A listener's `DefaultActions` and a weighted forward's `TargetGroups` are
+ * sets on every route through `POSITIONAL_LIST_CLASSIFICATION`
+ * (`positional-list-classification.ts`, go-to-k/cdkd#8442).
  */
 export function getDriftUnorderedPaths(this: ELBv2Provider, resourceType: string): string[] {
-  // go-to-k/cdkd#8430: DescribeListeners returned an authenticate-oidc action
-  // sent first (`Order: 1`) after the fixed-response one sent second (us-east-1,
-  // 2026-12-16, three reads). Each action's `Order` is what ELBv2 acts on, and
-  // AWS requires it on a list of more than one, so the list is a set; its
-  // elements stay compared whole.
-  if (resourceType === 'AWS::ElasticLoadBalancingV2::Listener') return ['DefaultActions[]'];
   if (resourceType !== 'AWS::ElasticLoadBalancingV2::TargetGroup') return [];
   return ['Targets'];
 }

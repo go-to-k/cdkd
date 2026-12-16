@@ -42,7 +42,12 @@ describe('positional uniqueItems lists are classified (go-to-k/cdkd#7414)', () =
 
   it('holds at least one row per verdict', () => {
     const verdicts = new Set(rows.flatMap(([, r]) => Object.values(r).map((row) => row.verdict)));
-    expect([...verdicts].sort()).toEqual(['measured-unordered', 'order-significant', 'unmeasured']);
+    expect([...verdicts].sort()).toEqual([
+      'measured-kept',
+      'measured-unordered',
+      'order-significant',
+      'unmeasured',
+    ]);
   });
 
   it.each(rows)('%s classifies exactly the lists its schema leaves positional', (type, table) => {
@@ -63,6 +68,8 @@ describe('positional uniqueItems lists are classified (go-to-k/cdkd#7414)', () =
         expect(UNORDERED_PATHS_SNAPSHOT.get(type) ?? []).not.toContain(path);
         expect(matchesPathPrefix(path.slice(0, -2), orderSignificantIdArrayPaths(type))).toBe(false);
       } else {
+        // A measurement that AWS kept the order cites it too.
+        if (row.verdict === 'measured-kept') expect(row.evidence).toMatch(/#\d+/);
         expect(declared).not.toContain(path);
       }
     }

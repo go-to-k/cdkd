@@ -758,6 +758,7 @@ export async function runRevert(
   // value it was sent, so each stack with a reverted resource is re-read,
   // after its lock is released, and compared again. Read-only.
   let totalNotApplied = 0;
+  let totalWithheld = 0;
   let totalUnverified = 0;
   for (const report of reports) {
     const reverted = tally.reverted.filter(
@@ -772,6 +773,7 @@ export async function runRevert(
       logger
     );
     totalNotApplied += verified.notApplied;
+    totalWithheld += verified.withheld;
     totalUnverified += verified.unverified;
   }
 
@@ -780,6 +782,7 @@ export async function runRevert(
   const resourceErrors = totalFailed + totalUnsupported + totalUnresolvable + totalSiblingRefused;
   const summaryParts = [`${totalSucceeded} reverted`];
   if (totalNotApplied > 0) summaryParts.push(`${totalNotApplied} not applied by AWS`);
+  if (totalWithheld > 0) summaryParts.push(`${totalWithheld} withheld by cdkd`);
   if (totalUnverified > 0) summaryParts.push(`${totalUnverified} not verified`);
   if (totalUnsupported > 0) summaryParts.push(`${totalUnsupported} update-not-supported`);
   if (totalSiblingRefused > 0) summaryParts.push(`${totalSiblingRefused} possible sibling writer`);
@@ -799,6 +802,12 @@ export async function runRevert(
         `the same update; this is usually a cdkd provider sending a value the service ignores, ` +
         `so please report it.`
       : '';
+  // go-to-k/cdkd#8452: a write cdkd itself withheld is no AWS failure to report.
+  const withheldSentence =
+    totalWithheld > 0
+      ? `${totalWithheld} reverted resource(s) still differ where cdkd withheld a write; each line above names why and the next step.`
+      : '';
+  const notDoneSentence = [notAppliedSentence, withheldSentence].filter((t) => t !== '').join(' ');
 
   if (writeAheadFailedStacks.length > 0) {
     throw new PartialFailureError(
@@ -809,7 +818,7 @@ export async function runRevert(
         (resourceErrors > 0
           ? ` Other stacks also reported ${resourceErrors} resource error(s) above.`
           : '') +
-        (notAppliedSentence ? ` ${notAppliedSentence}` : '')
+        (notDoneSentence ? ` ${notDoneSentence}` : '')
     );
   }
 
@@ -868,13 +877,13 @@ export async function runRevert(
         // unchanged; only the bracket kind differs from `--help`.
         `Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} to see the remaining drift, then ` +
         `${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }, { literal: '--revert' }]).command} to retry.` +
-        (notAppliedSentence ? ` ${notAppliedSentence}` : '')
+        (notDoneSentence ? ` ${notDoneSentence}` : '')
     );
   }
 
-  if (totalNotApplied > 0) {
+  if (totalNotApplied > 0 || totalWithheld > 0) {
     throw new PartialFailureError(
-      `${notAppliedSentence} Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} ` +
+      `${notDoneSentence} Re-run ${pasteableCommand('cdkd drift', [{ hole: 'stacks...' }]).command} ` +
         `to see what still differs.`
     );
   }
