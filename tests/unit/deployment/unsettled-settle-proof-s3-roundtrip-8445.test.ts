@@ -214,7 +214,7 @@ const LOSSY: ReadonlyArray<[string, Bag]> = [
   ],
   [
     'a legacy noncurrent scalar the wire cannot read beside the object',
-    lifecycle(rule({ NoncurrentVersionExpirationInDays: 'x', NoncurrentVersionExpiration: { NoncurrentDays: 30 } })),
+    lifecycle(rule({ NoncurrentVersionExpirationInDays: 'x', NoncurrentVersionExpiration: { NewerNoncurrentVersions: 2 } })),
   ],
   [
     'two transition spellings naming other days',
