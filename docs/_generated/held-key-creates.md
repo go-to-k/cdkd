@@ -159,7 +159,7 @@ is re-read (`scripts/held-key-create-sends.ts`, go-to-k/cdkd#8241).
 | `AWS::S3Tables::Namespace` | refuses | CreateNamespace: a key its parent already holds is refused (conflict) |  |  | CreateNamespaceCommand |
 | `AWS::S3Tables::Table` | refuses | CreateTable: a key its parent already holds is refused (conflict) |  |  | CreateTableCommand, PutTableMaintenanceConfigurationCommand |
 | `AWS::S3Tables::TableBucket` | refuses | CreateTableBucket: a taken name is refused (already-exists) |  |  | CreateTableBucketCommand, PutTableBucketLoggingCommand, PutTableBucketMaintenanceConfigurationCommand, PutTableBucketMetricsConfigurationCommand, PutTableBucketReplicationCommand |
-| `AWS::S3Vectors::VectorBucket` | refuses | CreateVectorBucket: a taken name is refused (already-exists) |  |  | CreateVectorBucketCommand |
+| `AWS::S3Vectors::VectorBucket` | refuses | CreateVectorBucket: a taken name is refused (already-exists) |  |  | CreateVectorBucketCommand, PutVectorBucketLoggingCommand |
 | `AWS::Scheduler::Schedule` | refuses | CreateSchedule: a taken name is refused (already-exists) (ConflictException) |  |  | CreateScheduleCommand |
 | `AWS::SecretsManager::Secret` | refuses | CreateSecret: a taken name is refused (already-exists) (ResourceExistsException) |  |  | CreateSecretCommand |
 | `AWS::ServiceDiscovery::HttpNamespace` | refuses | CreateHttpNamespace: a taken name is refused (already-exists) |  |  | CreateHttpNamespaceCommand |

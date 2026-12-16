@@ -14,6 +14,8 @@ import { pickString } from './pick.js';
 import { resolveRoleArn } from './role-arn.js';
 import type { ResolvedEcsTask, EcsImageResolutionContext, ParsedEcsTarget } from './types.js';
 import { parseVolume } from './volume.js';
+import type { SubstitutionContext } from '../state-resolver.js';
+import { mixedModeActive, stateRecordIsVerifiedReal } from '../local-aws-wiring.js';
 
 export function parseEcsTarget(target: string): ParsedEcsTarget {
   if (typeof target !== 'string' || target.length === 0) {
@@ -182,21 +184,40 @@ function extractTaskDefinitionProperties(
   const resources = stack.template.Resources ?? {};
 
   const subContext = buildSubstitutionContextFromImageContext(context);
-  // Mixed mode can make the record's roles the wrong side's (go-to-k/cdkd#6189):
-  // drop its IAM roles only, so a `Fn::Join` / `Fn::Sub` role ARN over pseudo
-  // parameters or other records still resolves.
+  // AWS Emulator mixed mode: the role is assumed in REAL AWS, while a record
+  // may be the emulator copy's. Every record a role expression reads (an IAM
+  // role's ARN, or any component of a `Fn::Join` / `Fn::Sub` ARN) must be
+  // PROVEN to come from real AWS (go-to-k/cdkd#8382); with IAM on the
+  // emulator side no IAM role record is used at all (go-to-k/cdkd#6189).
+  const provenance = { realSideLogicalIds: context?.stateRealSideLogicalIds };
+  const mixed = mixedModeActive();
+  // SSM-typed template parameters carry no provenance (they may be read from
+  // the emulator's SSM), so in mixed mode a role expression gets none, as
+  // cdk-local's run-task drops them (go-to-k/cdk-local#1055).
   const roleSubContext =
-    context?.ignoreStateForRoles && subContext
+    subContext && (context?.ignoreStateForRoles || mixed)
       ? {
-          ...subContext,
+          ...withoutParameters(subContext, mixed),
           resources: Object.fromEntries(
             Object.entries(subContext.resources).filter(
-              ([, r]) => r.resourceType !== 'AWS::IAM::Role'
+              ([id, r]) =>
+                (r.resourceType !== 'AWS::IAM::Role' || !context?.ignoreStateForRoles) &&
+                stateRecordIsVerifiedReal(provenance, id)
             )
           ),
         }
       : subContext;
   const taskRole = resolveRoleArn(props['TaskRoleArn'], resources, roleSubContext);
+  // A role the full record resolves but the proven records do not reads an
+  // unproven record: the CLI assumes none (go-to-k/cdkd#8382).
+  const taskRoleUnproven =
+    mixed &&
+    roleSubContext !== subContext &&
+    (taskRole.arn === undefined || taskRole.unresolved !== undefined) &&
+    (() => {
+      const full = resolveRoleArn(props['TaskRoleArn'], resources, subContext);
+      return full.arn !== undefined && full.unresolved === undefined;
+    })();
   const taskRoleArn = taskRole.arn;
   const executionRoleArn = resolveRoleArn(props['ExecutionRoleArn'], resources, roleSubContext).arn;
 
@@ -247,6 +268,7 @@ function extractTaskDefinitionProperties(
   };
   if (taskRoleArn !== undefined) out.taskRoleArn = taskRoleArn;
   if (taskRole.unresolved !== undefined) out.taskRoleUnresolved = taskRole.unresolved;
+  if (taskRoleUnproven) out.taskRoleUnproven = true;
   if (executionRoleArn !== undefined) out.executionRoleArn = executionRoleArn;
   if (runtimePlatform !== undefined) out.runtimePlatform = runtimePlatform;
   return out;
@@ -320,4 +342,11 @@ function resourcesWithNestedStacks(
     }
   }
   return merged;
+}
+
+/** `subContext` without its SSM-typed parameters when `drop` (mixed mode). */
+function withoutParameters(subContext: SubstitutionContext, drop: boolean): SubstitutionContext {
+  if (!drop) return subContext;
+  const { parameters: _p, sensitiveParameters: _s, ...rest } = subContext;
+  return rest;
 }

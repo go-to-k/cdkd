@@ -344,6 +344,28 @@ describe('local invoke resolves CloudFormation dynamic references (#2056)', () =
     expect(control.output).toContain('no cdkd state was loaded');
   });
 
+  it("bare --assume-role under --from-cfn-stack uses the deployed function's role (go-to-k/cdkd#8382)", async () => {
+    env = { GREETING: 'hello' };
+    const live = 'arn:aws:iam::111111111111:role/Consumer-role-8382';
+    const resolveLambdaExecutionRoleArn = vi.fn(async () => live);
+    mocks.createLocalStateProvider.mockReturnValue({
+      ...fakeStateProvider('unused').provider,
+      label: '--from-cfn-stack',
+      load: vi.fn().mockResolvedValue({
+        region: STATE_REGION,
+        outputs: {},
+        resources: {
+          Consumer: { physicalId: 'Consumer-8382', resourceType: 'AWS::Lambda::Function', properties: {} },
+        },
+      }),
+      resolveLambdaExecutionRoleArn,
+    });
+    const r = await invoke(['--from-cfn-stack', '--assume-role']);
+    expect(resolveLambdaExecutionRoleArn).toHaveBeenCalledExactlyOnceWith('Consumer-8382');
+    expect(r.output).toContain('auto-resolved execution role from GetFunctionConfiguration');
+    expect(r.output).not.toContain('could not resolve the execution role ARN');
+  });
+
   it('control: no token, no lookup and no sensitive key', async () => {
     env = { GREETING: 'hello' };
     const r = await invoke([]);

@@ -652,6 +652,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     ],
   ],
   ['AWS::Cassandra::Type', [['Fields'], ['KeyspaceName'], ['TypeName']]],
+  ['AWS::CDK::Metadata', []],
   [
     'AWS::CE::AnomalyMonitor',
     [['MonitorDimension'], ['MonitorSpecification'], ['MonitorType'], ['ResourceTags']],

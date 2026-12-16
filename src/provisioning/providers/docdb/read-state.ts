@@ -191,7 +191,6 @@ const DB_CLUSTER_READBACK_KEYS = [
   'EnableCloudwatchLogsExports',
   'EngineVersion',
   'KmsKeyId',
-  'ManageMasterUserPassword',
   'MasterUsername',
   'NetworkType',
   'Port',

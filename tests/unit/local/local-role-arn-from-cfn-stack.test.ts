@@ -104,4 +104,42 @@ describe('applyRoleArnForLocal + createLocalStateProvider --from-cfn-stack', () 
       provider!.dispose?.();
     }
   });
+
+  it("reads the deployed function env and the deployed roles (go-to-k/cdkd#8377, #8382) on the caller's credentials", async () => {
+    createLocalCommand();
+    await applyRoleArnForLocal({
+      roleArn: 'arn:aws:iam::222222222222:role/deploy',
+      region: 'us-east-1',
+    });
+    expect(process.env['AWS_ACCESS_KEY_ID']).toBe(ROLE.AccessKeyId);
+
+    const provider = createLocalStateProvider(
+      { fromState: false, statePrefix: 'cdkd', fromCfnStack: 'DeployedStack', region: 'us-east-1' },
+      'Stack',
+      'us-east-1'
+    );
+    // The readbacks cdkd's `local invoke` / `local start-api` /
+    // `local invoke-agentcore` call (go-to-k/cdkd#8377, #8382).
+    expect(provider?.resolveDeployedFunctionEnv).toBeTypeOf('function');
+    expect(provider?.resolveLambdaExecutionRoleArn).toBeTypeOf('function');
+    expect(provider?.resolveAgentCoreRuntimeRoleArn).toBeTypeOf('function');
+    try {
+      type Client = { config: { credentials: () => Promise<Record<string, unknown>> } };
+      const p = provider as unknown as {
+        getLambdaClient(): Client;
+        getAgentCoreControlClient(): Client;
+      };
+      // `getLambdaClient` serves `GetFunctionConfiguration` (env and role);
+      // `getAgentCoreControlClient` serves `GetAgentRuntime`.
+      for (const client of [p.getLambdaClient(), p.getAgentCoreControlClient()]) {
+        expect(await client.config.credentials()).toMatchObject({
+          accessKeyId: CALLER.accessKeyId,
+          secretAccessKey: CALLER.secretAccessKey,
+          sessionToken: CALLER.sessionToken,
+        });
+      }
+    } finally {
+      provider!.dispose?.();
+    }
+  });
 });

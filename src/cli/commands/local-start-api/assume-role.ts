@@ -3,9 +3,17 @@ import { getLogger } from '../../../utils/logger.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
 import type { TemplateResource } from '../../../types/resource.js';
 import { classifyExecutionRoleArnFromState } from '../local-invoke.js';
-import { mixedModeEmulatorRoleWarning } from '../local-invoke/execution-role.js';
-import { stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
-import { displayIdent, ROLE_ARN_MAX_CODE_POINTS } from '../../../utils/display-safe.js';
+import {
+  MIXED_MODE_NO_DEPLOYED_ROLE_READ,
+  mixedModeEmulatorRoleWarning,
+} from '../local-invoke/execution-role.js';
+import { mixedModeActive, stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
+import {
+  displayIdent,
+  displaySafe,
+  ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
+} from '../../../utils/display-safe.js';
 import { isPasteableIdent } from '../state-file-keys.js';
 import {
   plainOrDescribed,
@@ -118,6 +126,7 @@ export function resolveStartApiAssumeRoleArn(args: {
       `Pair --assume-role-auto with --from-state or --from-cfn-stack ` +
       `so the deployed Role's ARN can be looked up, OR pin the ARN explicitly with ` +
       `${assumeRolePin(logicalId)}. ` +
+      safeMsg`${stateBundle && mixedModeActive() ? displaySafe(MIXED_MODE_NO_DEPLOYED_ROLE_READ) : ''}` +
       "Falling back to the developer's shell credentials for this Lambda."
   );
   return undefined;

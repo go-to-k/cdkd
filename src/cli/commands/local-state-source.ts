@@ -31,14 +31,19 @@ import {
   type LocalStateSourceOptions as LocalStateSourceOptionsBase,
   type PseudoParameters,
   resolveCfnStackName,
+  withSideAwareStateProvider,
 } from 'cdk-local';
-import { awsEmulatorRealServices, getActiveWorkloadAwsWiring } from 'cdk-local/internal';
-import { createMixedModeFromStateProvider } from '../../local/mixed-mode-state.js';
+import {
+  createSideFromStateProvider,
+  emulatorCopySource,
+  settleEmulatorCopySource,
+} from '../../local/mixed-mode-state.js';
 import {
   S3LocalStateProvider,
   type S3LocalStateProviderOptions,
 } from '../../local/s3-local-state-provider.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { cdkdRemedy, commandHole } from '../../utils/pasteable-command.js';
 
 export {
   CfnLocalStateProvider,
@@ -123,22 +128,28 @@ const fromStateFactory: LocalStateProviderFactory = (options, behavior) => {
     // Routes the SSM parameter read by this workload's exceptions (#6307).
     ...(behavior.workload !== undefined && { workload: behavior.workload }),
   };
-  // AWS Emulator mixed mode (go-to-k/cdkd#6150): `--aws-emulator` makes the
-  // emulator the target, so names resolve from the state `cdkd deploy
-  // --aws-emulator` wrote into it; a `"real-aws"` exception's resources from
-  // the state `cdkd deploy` wrote into real AWS — as cdk-local's
-  // `--from-cfn-stack` does:
-  // - `behavior.workload`: by that ONE workload's own exceptions; `{}`
-  //   (`UNNAMED_WORKLOAD`) is the `Parameters` exceptions alone, the names a
-  //   multi-workload engine command shares;
-  // - a workload with no exception reads every name from the emulator.
-  // Outside mixed mode the plain read follows the flag (the emulator under
-  // `--aws-emulator`, real AWS without it).
-  const mixed = getActiveWorkloadAwsWiring()?.mixed;
-  if (!mixed) return new S3LocalStateProvider(providerOpts);
-  const realServices = awsEmulatorRealServices(behavior.workload) ?? mixed.realServices;
-  return createMixedModeFromStateProvider(providerOpts, realServices);
+  // Under `--aws-emulator` cdk-local asks for one copy at a time
+  // (go-to-k/cdkd#8374): in mixed mode `--from-state` names how the REAL copy
+  // was deployed, and the emulator copy is detected among cdkd's state and AWS
+  // Emulator's CloudFormation (both: refused). cdk-local merges the two per
+  // service and picks the side each method reads. Outside AWS Emulator (no
+  // side) the plain read follows the flag, on real AWS.
+  if (behavior.side === undefined) return new S3LocalStateProvider(providerOpts);
+  return createSideFromStateProvider(providerOpts, behavior.side);
 };
+
+/**
+ * {@link fromStateFactory}, marked side-aware for cdk-local. Built when the
+ * dispatcher reads it, so the removal it names when the emulator holds a
+ * cdkd copy AND a CloudFormation copy carries this run's flags
+ * (`--aws-emulator`, `--state-bucket`, ...), which are recorded only once the
+ * command is parsed.
+ */
+function sideAwareFromStateFactory(): LocalStateProviderFactory {
+  return withSideAwareStateProvider(fromStateFactory, {
+    destroyHint: cdkdRemedy('cdkd destroy', commandHole('stack')),
+  });
+}
 
 /** The options bag of cdkd's S3 `--from-state` provider, folded at this boundary. */
 function s3ProviderOptions(
@@ -206,11 +217,13 @@ function s3ProviderOptions(
  * (e.g. `runEcsServiceEmulator`) that accept a state-source factory
  * registry directly instead of going through `createLocalStateProvider`.
  * The engine calls `createLocalStateProvider` internally with this map,
- * so cdkd's `--from-state` flow is wired in transparently.
+ * so cdkd's `--from-state` flow is wired in transparently. `fromState` is a
+ * getter: see {@link sideAwareFromStateFactory}.
  */
-export const cdkdExtraStateProviders: ExtraStateProviders = {
-  fromState: fromStateFactory,
-};
+export const cdkdExtraStateProviders: ExtraStateProviders = Object.defineProperty({}, 'fromState', {
+  enumerable: true,
+  get: sideAwareFromStateFactory,
+}) as ExtraStateProviders;
 
 /**
  * Pick and construct the right `LocalStateProvider` for the supplied
@@ -243,13 +256,23 @@ export function createLocalStateProvider(
   // closed-shape (so unknown property accesses are TS errors, not
   // `unknown` reads). The cast is semantically safe — cdkd's interface
   // has every base field cdk-local reads.
-  return createLocalStateProviderBase(
+  const provider = createLocalStateProviderBase(
     options as unknown as LocalStateSourceOptionsBase,
     cdkdStackName,
     synthRegion,
     cdkdExtraStateProviders,
     behavior
   );
+  if (!provider) return provider;
+  // What the provider reports settles where the emulator copy came from when
+  // cdkd's state missed it (`withDeployedStackName` reads it).
+  const load = provider.load.bind(provider);
+  provider.load = async (stackName, region) => {
+    const record = await load(stackName, region);
+    settleEmulatorCopySource(stackName, record, provider.getLastLoadError?.());
+    return record;
+  };
+  return provider;
 }
 
 /**
@@ -267,9 +290,19 @@ export function withDeployedStackName(
   // (`<parent>-<id>NestedStack...-<suffix>`), never its `<parent>~<id>`
   // record name nor the top-level `--from-cfn-stack <name>`: leave it
   // unresolved there (go-to-k/cdk-local#986). cdkd's own deploy names the
-  // nested stack by its record name, so `--from-state` keeps it.
+  // nested stack by its record name, so `--from-state` keeps it. Under
+  // `--aws-emulator` the emulator copy is detected whichever flag was passed
+  // (go-to-k/cdkd#8374), so the source it was READ from decides, not the flag.
   const fromCfnStack = options.fromCfnStack;
-  if (fromCfnStack !== undefined && fromCfnStack !== false && stackName.includes('~')) {
+  const source = emulatorCopySource(stackName);
+  // An explicit `--from-cfn-stack <name>` names a CloudFormation stack: never
+  // detected. No emulator copy found (or none asked for): the flag decides.
+  const readFromCfn =
+    typeof fromCfnStack === 'string' ||
+    (source === 'cdkd' || source === 'cloudformation'
+      ? source === 'cloudformation'
+      : fromCfnStack === true);
+  if (readFromCfn && stackName.includes('~')) {
     return { ...pseudo };
   }
   return {

@@ -11,6 +11,15 @@ const BATCH_9 = { measuredOn: '2026-12-15', evidence: '#8040' } as const;
 export const RESET_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'reset' };
 export const KEPT_9: CcRemovalMeasurement = { ...BATCH_9, verdict: 'kept-cfn-parity' };
 
+// PR #8389: a Cloud Control `remove` of LoggingConfiguration left
+// GetVectorBucketLogging answering an empty status, as CloudFormation's
+// removal update did.
+const LOGGING_8389: CcRemovalMeasurement = {
+  measuredOn: '2026-12-16',
+  evidence: '#8389',
+  verdict: 'reset',
+};
+
 // Both handlers rejected a method with just the API, resource and HTTP verb.
 const METHOD_AUTHORIZATION: CcRemovalMeasurement = {
   ...BATCH_9,
@@ -201,7 +210,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_9: ReadonlyArray<
     },
   ],
   ['AWS::S3Tables::TableBucket', { StorageClassConfiguration: KEPT_9, Tags: RESET_9 }],
-  ['AWS::S3Vectors::VectorBucket', { Tags: RESET_9 }],
+  ['AWS::S3Vectors::VectorBucket', { LoggingConfiguration: LOGGING_8389, Tags: RESET_9 }],
   ['AWS::SSM::Parameter', { DataType: KEPT_9, Tags: RESET_9 }],
   ['AWS::ServiceDiscovery::HttpNamespace', { Description: RESET_9, Tags: RESET_9 }],
   [

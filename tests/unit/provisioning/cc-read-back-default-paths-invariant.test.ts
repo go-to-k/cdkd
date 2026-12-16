@@ -79,6 +79,7 @@ function liveModelOf(entries: readonly CcReadBackDefault[]): Bag {
   const live: Bag = { [OTHER]: 'live' };
   const sorted = [...entries].sort((x, y) => x.path.length - y.path.length);
   for (const e of sorted) {
+    if (e.onlyWhen) setAt(live, e.onlyWhen.path, e.onlyWhen.value);
     const parent = entries.some((o) => isPrefix(e.path, o.path));
     const value =
       e.value !== undefined ? clone(e.value) : parent ? {} : SAMPLE;

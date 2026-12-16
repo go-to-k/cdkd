@@ -223,8 +223,9 @@ export function createLocalCommand(): Command {
           "to the container so the handler runs with the deployed function's narrow permissions " +
           '(closes the "developer admin / function narrow" skew). Three forms: ' +
           '(1) `--assume-role <arn>` assumes the explicit ARN; ' +
-          "(2) `--assume-role` (bare) auto-resolves the function's execution role ARN from cdkd " +
-          'state (requires --from-state); ' +
+          "(2) `--assume-role` (bare) auto-resolves the function's execution role ARN from the " +
+          'deployed stack (requires --from-state or --from-cfn-stack; under --from-cfn-stack it ' +
+          "is read from the deployed function's configuration, never in AWS Emulator mixed mode); " +
           '(3) `--no-assume-role` explicitly opts out (forces dev creds even with --from-state). ' +
           "Off by default — when omitted, the developer's shell credentials are forwarded " +
           'unchanged (SAM-compatible default). STS failures degrade to a warn + dev-creds fallback.'

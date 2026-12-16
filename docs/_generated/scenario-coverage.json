@@ -864,6 +864,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-update-read-back-defaults",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-write-only-create-only",
       "annotated": false,
       "scenarios": []
@@ -2491,6 +2496,11 @@
         "local-agentcore-from-state",
         "local-agentcore-runtime"
       ]
+    },
+    {
+      "name": "local-invoke-aws-emulator-mixed-cfn",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "local-invoke-buildkit",
@@ -4923,6 +4933,7 @@
     "cc-to-sdk-reroute-mount-target",
     "cc-to-sdk-reroute-rest-api",
     "cc-to-sdk-reroute-vpc-endpoint",
+    "cc-update-read-back-defaults",
     "cc-write-only-create-only",
     "cc-write-only-kept-beside",
     "cc-write-only-reapplied-inputs",
@@ -5110,6 +5121,7 @@
     "listener-cert-vgw-propagation",
     "local-aws-emulator",
     "local-engine-role-identity",
+    "local-invoke-aws-emulator-mixed-cfn",
     "local-start-agentcore",
     "local-start-alb",
     "local-start-alb-cognito-from-state",

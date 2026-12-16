@@ -1145,6 +1145,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['MaxNestingDepth'],
     ],
   ],
+  ['AWS::CDK::Metadata', [['Id']]],
   [
     'AWS::CE::AnomalyMonitor',
     [
@@ -2133,7 +2134,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [
       ['ClusterResourceId'],
       ['Endpoint'],
-      ['Id'],
+      ['PortAsString'],
       ['ReadEndpoint'],
       ['ServerlessV2PlatformVersion'],
     ],

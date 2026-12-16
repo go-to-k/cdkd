@@ -4,8 +4,8 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as logs from 'aws-cdk-lib/aws-logs';
 
 /**
- * The value each routing phase declares on the archive, the source and the
- * destination. Consecutive deploys must differ: one the differ calls NO_CHANGE
+ * The value each routing phase declares on all four subjects. Consecutive
+ * deploys must differ: one the differ calls NO_CHANGE
  * never provisions a resource, so it could not flip. `announce` is deployed by
  * no phase: verify.sh's `cdkd diff` reads it, as a template that changes all
  * four resources under test.
@@ -16,23 +16,6 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   announce: 'a',
   pinned: 'a',
   flip: 'b',
-};
-
-/**
- * The delivery's value. It does not change at `pinned`: Cloud Control's update
- * handler refuses every update of a delivery to a CloudWatch Logs log group,
- * a tag-only patch included ("Provided delivery configuration is invalid for
- * the destination type", measured us-east-1, 2026-11-19: it sends the S3
- * settings GetDelivery reports back to UpdateDeliveryConfiguration), so a
- * pinned update cannot succeed. The flip is what moves such a record off that
- * handler.
- */
-const DELIVERY_VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
-  base: 'a',
-  seed: 'b',
-  announce: 'a',
-  pinned: 'b',
-  flip: 'a',
 };
 
 /**
@@ -117,12 +100,10 @@ export class CcToSdkRerouteCommonTypes12Stack extends cdk.Stack {
     new cdk.CfnOutput(this, 'DestinationRef', { value: destination.ref });
     new cdk.CfnOutput(this, 'DestinationArn', { value: destination.attrArn });
 
-    const deliveryValue = DELIVERY_VALUE_BY_PHASE[phaseName];
-    if (deliveryValue === undefined) throw new Error(`no delivery value for phase '${phaseName}'`);
     const delivery = new logs.CfnDelivery(this, 'RerouteDelivery', {
       deliverySourceName: source.ref,
       deliveryDestinationArn: destination.attrArn,
-      tags: [{ key: 'cdkd-reroute', value: deliveryValue }],
+      tags,
     });
     delivery.overrideLogicalId('RerouteDelivery');
     new cdk.CfnOutput(this, 'DeliveryRef', { value: delivery.ref });

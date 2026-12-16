@@ -516,6 +516,7 @@
     "AWS::DMS::ReplicationInstance": {"path":"Tags","expected":"array","refused":true},
     "AWS::DMS::ReplicationSubnetGroup": {"path":"SubnetIds","expected":"array","refused":true},
     "AWS::DMS::ReplicationTask": {"path":"Tags","expected":"array","refused":true},
+    "AWS::DocDB::DBCluster": {"path":"AvailabilityZones","expected":"array","refused":false},
     "AWS::DocDB::DBClusterParameterGroup": {"path":"Parameters","expected":"object","refused":true},
     "AWS::DocDB::DBInstance": {"path":"Tags","expected":"array","refused":true},
     "AWS::DocDB::DBSubnetGroup": {"path":"SubnetIds","expected":"array","refused":true},

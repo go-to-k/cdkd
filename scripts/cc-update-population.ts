@@ -162,12 +162,20 @@ export function l2SynthesizedTypes(cdkLibRoot: string): L2Read {
 }
 
 /**
+ * Registry types cdkd never sends to any provider: `AWS::CDK::Metadata`, the
+ * CDK construct-tree marker the deploy, diff, synth, import and export all
+ * filter (`hasNoRegistrySchema` in src/provisioning/describe-type.ts). The
+ * registry captures hold it since the 2026-12-16 refresh; it has no route.
+ */
+export const NEVER_PROVISIONED: ReadonlySet<string> = new Set(['AWS::CDK::Metadata']);
+
+/**
  * The population: every Cloud Control-routed type — `tier2` (no SDK provider),
  * every `AWS::` type the multi-region registry captures hold that the
  * us-east-1 coverage audit did not see (a region-limited type such as
  * `AWS::DeviceFarm::Project`: with no SDK provider and outside Tier 3, the
  * Cloud Control provider takes it), plus the SDK-provider types Cloud
- * Control can still serve.
+ * Control can still serve. {@link NEVER_PROVISIONED} types are left out.
  */
 export function ccRoutedTypes(
   coverage: {
@@ -180,7 +188,9 @@ export function ccRoutedTypes(
 ): string[] {
   const audited = new Set([...coverage.tier1, ...coverage.tier2, ...coverage.tier3]);
   const regionLimited = capturedTypes.filter((t) => t.startsWith('AWS::') && !audited.has(t));
-  return [...new Set([...coverage.tier2, ...regionLimited, ...sdkTypesWithCcRoute])].sort();
+  return [...new Set([...coverage.tier2, ...regionLimited, ...sdkTypesWithCcRoute])]
+    .filter((t) => !NEVER_PROVISIONED.has(t))
+    .sort();
 }
 
 /**

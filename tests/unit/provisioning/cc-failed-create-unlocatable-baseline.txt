@@ -390,7 +390,6 @@ AWS::DirectConnect::ResiliencyGroup
 AWS::DirectConnect::TransitVirtualInterface
 AWS::DirectoryService::MicrosoftAD
 AWS::DirectoryService::SimpleAD
-AWS::DocDB::DBCluster
 AWS::DocDBElastic::Cluster
 AWS::DocDBElastic::ClusterSnapshot
 AWS::EC2::ApplicationStatusCheck

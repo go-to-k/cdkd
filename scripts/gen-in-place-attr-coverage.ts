@@ -165,6 +165,14 @@ function typeInputFromFixture(type: string): TypeInput | undefined {
   };
 }
 
+/** A spec type plus the top-level read-only properties its fixture adds. */
+function withFixtureAttributes(t: TypeInput): TypeInput {
+  const extra = (typeInputFromFixture(t.type)?.attributes ?? []).filter(
+    (a) => !a.includes('/') && !t.attributes.includes(a) && !Object.hasOwn(t.properties, a)
+  );
+  return extra.length === 0 ? t : { ...t, attributes: [...t.attributes, ...extra].sort() };
+}
+
 // ---------------------------------------------------------------------------
 // Cloud Control rules. Each claims "never moves in place", bar the MOVING
 // rules, which claim "any in-place update may move it" and are emitted as
@@ -856,7 +864,9 @@ export function loadInputs(): Omit<BuildInput, 'baseline' | 'classification'> {
     );
     if (t === undefined || seen.has(t.type)) continue;
     seen.add(t.type);
-    types.push(t);
+    // #8389: a registered type's schema can gain an attribute before the
+    // pinned spec does (DocDB `PortAsString`); its fixture adds it here.
+    types.push(registered.has(t.type) ? withFixtureAttributes(t) : t);
   }
   for (const type of registered) {
     if (seen.has(type)) continue;

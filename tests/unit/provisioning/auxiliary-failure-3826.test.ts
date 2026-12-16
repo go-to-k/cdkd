@@ -51,6 +51,7 @@ import { LambdaClient } from '@aws-sdk/client-lambda';
 import { RDSClient } from '@aws-sdk/client-rds';
 import { Route53Client } from '@aws-sdk/client-route-53';
 import { S3Client } from '@aws-sdk/client-s3';
+import { S3VectorsClient } from '@aws-sdk/client-s3vectors';
 import { ServiceDiscoveryClient } from '@aws-sdk/client-servicediscovery';
 import { SNSClient } from '@aws-sdk/client-sns';
 import { STSClient } from '@aws-sdk/client-sts';
@@ -102,6 +103,7 @@ import { EmulatorRDSParameterGroupProvider } from '../../../src/provisioning/pro
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
+import { S3VectorsProvider } from '../../../src/provisioning/providers/s3-vectors-provider.js';
 import { ServiceDiscoveryProvider } from '../../../src/provisioning/providers/servicediscovery-provider.js';
 import { SNSTopicProvider } from '../../../src/provisioning/providers/sns-topic-provider.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
@@ -859,6 +861,27 @@ const CASES: Case[] = [
       'refused with its own collision mark (go-to-k/cdkd#4684, pinned in ' +
       'providers/s3-bucket-explicit-name-held-4684.test.ts); BucketAlreadyExists is deliberately ' +
       'unclassified (#3816)',
+  },
+  {
+    // PR #8389: a declared LoggingConfiguration is sent after
+    // CreateVectorBucket returned (the create has no logging member).
+    name: 's3-vectors AWS::S3Vectors::VectorBucket',
+    provider: () => new S3VectorsProvider(),
+    resourceType: 'AWS::S3Vectors::VectorBucket',
+    properties: {
+      VectorBucketName: 'vb',
+      LoggingConfiguration: {
+        TargetBucket: 'log-bucket',
+        TargetPrefix: 'logs/',
+        TargetObjectKeyFormat: { PartitionedPrefix: { PartitionDateSource: 'EventTime' } },
+      },
+    },
+    clients: [S3VectorsClient],
+    main: 'CreateVectorBucketCommand',
+    aux: 'PutVectorBucketLoggingCommand',
+    responses: {
+      CreateVectorBucketCommand: { vectorBucketArn: 'arn:aws:s3vectors:us-east-1:123456789012:bucket/vb' },
+    },
   },
   {
     name: 'servicediscovery AWS::ServiceDiscovery::Service',

@@ -1495,7 +1495,12 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
   ],
   [
     'AWS::S3Vectors::VectorBucket',
-    new Map<string, readonly string[]>([['Tags', ['Key', 'Value']]]),
+    new Map<string, readonly string[]>([
+      ['LoggingConfiguration', ['TargetBucket', 'TargetObjectKeyFormat', 'TargetPrefix']],
+      ['LoggingConfiguration.TargetObjectKeyFormat', ['PartitionedPrefix']],
+      ['LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix', ['PartitionDateSource']],
+      ['Tags', ['Key', 'Value']],
+    ]),
   ],
   [
     'AWS::Scheduler::Schedule',
@@ -2021,6 +2026,27 @@ export const NESTED_REQUIRED_IN_COMBINATORS: ReadonlyMap<
         'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource',
         ['ResourceConfigurationIdentifier'],
       ],
+    ]),
+  ],
+  [
+    'AWS::CleanRooms::IntermediateTable',
+    new Map<string, readonly string[]>([
+      ['AnalysisRules.Policy.V1.Custom', ['AllowedAnalyses']],
+      [
+        'AnalysisRules.Policy.V1.Custom.AggregationThresholds',
+        ['AllowedAggregateExpressionType', 'IdentityColumns', 'MinimumIdentityCount', 'Type'],
+      ],
+      [
+        'AnalysisRules.Policy.V1.Custom.AggregationThresholds.OutputColumnThresholds',
+        ['MinimumIdentityCount', 'OutputColumnName'],
+      ],
+      [
+        'AnalysisRules.Policy.V1.Custom.ComparisonControls',
+        ['AllowedColumnComparisonColumns', 'AllowedLiteralComparisonColumns'],
+      ],
+      ['AnalysisRules.Policy.V1.Custom.DifferentialPrivacy', ['Columns']],
+      ['AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns', ['Name']],
+      ['PopulationAnalysisConfiguration.JobParameters', ['AnalysisTemplateArn']],
     ]),
   ],
 ]);
@@ -2983,7 +3009,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::Config::OrganizationConfigRule',
-    '{"OrganizationCustomPolicyRuleMetadata":{"$":["PolicyText","Runtime"]},"OrganizationCustomRuleMetadata":{"$":["LambdaFunctionArn","OrganizationConfigRuleTriggerTypes"]},"OrganizationManagedRuleMetadata":{"$":["RuleIdentifier"]}}',
+    '{"OrganizationCustomPolicyRuleMetadata":{"$":["PolicyText","Runtime"]},"OrganizationCustomRuleMetadata":{"$":["LambdaFunctionArn","OrganizationConfigRuleTriggerTypes"]},"OrganizationManagedRuleMetadata":{"$":["RuleIdentifier"]},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::Config::StoredQuery', '{"Tags":{"$":["Key","Value"]}}'],
   ['AWS::Connect::AgentStatus', '{"Tags":{"$":["Key","Value"]}}'],
@@ -4842,7 +4868,10 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     'AWS::S3Vectors::Index',
     '{"MetadataConfiguration":{"TextSearchConfigurations":{"$":["MetadataKey"]}},"Tags":{"$":["Key","Value"]}}',
   ],
-  ['AWS::S3Vectors::VectorBucket', '{"Tags":{"$":["Key","Value"]}}'],
+  [
+    'AWS::S3Vectors::VectorBucket',
+    '{"LoggingConfiguration":{"$":["TargetBucket","TargetObjectKeyFormat","TargetPrefix"],"TargetObjectKeyFormat":{"$":["PartitionedPrefix"],"PartitionedPrefix":{"$":["PartitionDateSource"]}}},"Tags":{"$":["Key","Value"]}}',
+  ],
   ['AWS::SageMaker::Action', '{"Source":{"$":["SourceUri"]},"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::SageMaker::AIWorkloadConfig',

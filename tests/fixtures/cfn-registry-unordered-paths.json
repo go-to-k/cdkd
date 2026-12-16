@@ -1,7 +1,7 @@
 {
   "_comment": ["Every resource type in the public CloudFormation registry schema bundle (us-east-1, then","us-west-2, eu-west-1, eu-central-1, ap-northeast-1, us-east-2 for a type it lacks) with an array property marked","`insertionOrder: false`, with those paths (segments after `/properties/`, array elements","transparent). Rendered by scripts/gen-unordered-paths.ts into","src/provisioning/unordered-paths-snapshot.generated.ts (go-to-k/cdkd#7271).","Refresh: `vp run gen:cfn-registry-unordered-paths` (network)."],
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"eu-central-1","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
+  "homeRegions": {"AWS::CustomerProfiles::IntentDefinition":"us-west-2","AWS::DeviceFarm::DevicePool":"us-west-2","AWS::DeviceFarm::InstanceProfile":"us-west-2","AWS::DeviceFarm::NetworkProfile":"us-west-2","AWS::DeviceFarm::Project":"us-west-2","AWS::DeviceFarm::TestGridProject":"us-west-2","AWS::DeviceFarm::VPCEConfiguration":"us-west-2","AWS::GameLiftStreams::Application":"us-west-2","AWS::GameLiftStreams::StreamGroup":"us-west-2","AWS::IoTManagedIntegrations::AccountAssociation":"eu-west-1","AWS::IoTManagedIntegrations::ManagedThing":"eu-west-1","AWS::IoTManagedIntegrations::OtaTask":"eu-west-1","AWS::SSO::TrustedTokenIssuer":"us-east-2"},
   "inexpressible": 0,
   "types": {
     "AWS::ACMPCA::Permission": [["Actions"]],
@@ -243,6 +243,7 @@
     "AWS::ComputeOptimizer::AutomationRule": [["Criteria","EbsVolumeSizeInGib"],["Criteria","EbsVolumeSizeInGib","Values"],["Criteria","EbsVolumeType"],["Criteria","EbsVolumeType","Values"],["Criteria","EstimatedMonthlySavings"],["Criteria","EstimatedMonthlySavings","Values"],["Criteria","LookBackPeriodInDays"],["Criteria","LookBackPeriodInDays","Values"],["Criteria","Region"],["Criteria","Region","Values"],["Criteria","ResourceArn"],["Criteria","ResourceArn","Values"],["Criteria","ResourceTag"],["Criteria","ResourceTag","Values"],["Criteria","RestartNeeded"],["Criteria","RestartNeeded","Values"],["OrganizationConfiguration","AccountIds"],["OrganizationConfiguration","ExcludedAccountIds"],["OrganizationConfiguration","ExcludedOrganizationalUnitIds"],["OrganizationConfiguration","OrganizationalUnitIds"],["RecommendedActionTypes"],["Tags"]],
     "AWS::Config::AggregationAuthorization": [["Tags"]],
     "AWS::Config::Connector": [["Tags"]],
+    "AWS::Config::OrganizationConfigRule": [["Tags"]],
     "AWS::Connect::AgentStatus": [["Tags"]],
     "AWS::Connect::ContactFlow": [["Tags"]],
     "AWS::Connect::ContactFlowModule": [["Tags"]],

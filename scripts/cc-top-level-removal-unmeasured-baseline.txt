@@ -251,7 +251,7 @@ AWS::Config::ConfigurationRecorder RecordingGroup RecordingMode
 AWS::Config::ConformancePack ConformancePackInputParameters DeliveryS3Bucket DeliveryS3KeyPrefix Scope Tags
 AWS::Config::Connector Tags
 AWS::Config::DeliveryChannel ConfigSnapshotDeliveryProperties S3KeyPrefix S3KmsKeyArn SnsTopicARN
-AWS::Config::OrganizationConfigRule ExcludedAccounts OrganizationCustomPolicyRuleMetadata OrganizationCustomRuleMetadata OrganizationManagedRuleMetadata
+AWS::Config::OrganizationConfigRule ExcludedAccounts OrganizationCustomPolicyRuleMetadata OrganizationCustomRuleMetadata OrganizationManagedRuleMetadata Tags
 AWS::Config::OrganizationConformancePack ConformancePackInputParameters DeliveryS3Bucket DeliveryS3KeyPrefix ExcludedAccounts Tags
 AWS::Config::RemediationConfiguration Automatic ExecutionControls MaximumAutomaticAttempts Parameters ResourceType RetryAttemptSeconds TargetVersion
 AWS::Connect::AgentStatus Description DisplayOrder ResetOrderNumber Tags Type

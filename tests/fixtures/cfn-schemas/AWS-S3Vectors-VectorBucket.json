@@ -1,9 +1,10 @@
 {
   "resourceType": "AWS::S3Vectors::VectorBucket",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-16",
   "properties": [
     "CreationTime",
     "EncryptionConfiguration",
+    "LoggingConfiguration",
     "Tags",
     "VectorBucketArn",
     "VectorBucketName"
@@ -32,6 +33,13 @@
       "KmsKeyArn",
       "SseType"
     ],
+    "LoggingConfiguration": [
+      "PartitionDateSource",
+      "PartitionedPrefix",
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetPrefix"
+    ],
     "Tags": [
       "Key",
       "Value"
@@ -41,6 +49,13 @@
     "EncryptionConfiguration": [
       "KmsKeyArn",
       "SseType"
+    ],
+    "LoggingConfiguration": [
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetObjectKeyFormat.PartitionedPrefix",
+      "TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource",
+      "TargetPrefix"
     ],
     "Tags": [
       "Key",
@@ -53,11 +68,23 @@
       "VectorBucketArn": "scalar",
       "CreationTime": "scalar",
       "EncryptionConfiguration": "object",
+      "LoggingConfiguration": "object",
       "Tags": "array"
     },
     "EncryptionConfiguration": {
       "SseType": "scalar",
       "KmsKeyArn": "scalar"
+    },
+    "LoggingConfiguration": {
+      "TargetBucket": "scalar",
+      "TargetPrefix": "scalar",
+      "TargetObjectKeyFormat": "object"
+    },
+    "TargetObjectKeyFormat": {
+      "PartitionedPrefix": "object"
+    },
+    "PartitionedPrefix": {
+      "PartitionDateSource": "scalar"
     },
     "Tag": {
       "Key": "scalar",
@@ -65,12 +92,34 @@
     }
   },
   "definitionRequired": {
+    "LoggingConfiguration": [
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetPrefix"
+    ],
+    "TargetObjectKeyFormat": [
+      "PartitionedPrefix"
+    ],
+    "PartitionedPrefix": [
+      "PartitionDateSource"
+    ],
     "Tag": [
       "Key",
       "Value"
     ]
   },
   "nestedRequired": {
+    "LoggingConfiguration": [
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat": [
+      "PartitionedPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": [
+      "PartitionDateSource"
+    ],
     "Tags": [
       "Key",
       "Value"
@@ -78,6 +127,9 @@
   },
   "propertyShapes": {
     "EncryptionConfiguration": "object",
+    "LoggingConfiguration": "object",
+    "LoggingConfiguration.TargetObjectKeyFormat": "object",
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": "object",
     "Tags": "array",
     "Tags[]": "object"
   },
@@ -86,6 +138,12 @@
     "EncryptionConfiguration": "object",
     "EncryptionConfiguration.KmsKeyArn": "string",
     "EncryptionConfiguration.SseType": "string",
+    "LoggingConfiguration": "object",
+    "LoggingConfiguration.TargetBucket": "string",
+    "LoggingConfiguration.TargetObjectKeyFormat": "object",
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": "object",
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource": "string",
+    "LoggingConfiguration.TargetPrefix": "string",
     "Tags": "array",
     "Tags[]": "object",
     "Tags[].Key": "string",
@@ -97,12 +155,27 @@
     "EncryptionConfiguration.SseType": [
       "AES256",
       "aws:kms"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource": [
+      "DeliveryTime",
+      "EventTime"
     ]
   },
   "closedObjectMembers": {
     "EncryptionConfiguration": [
       "KmsKeyArn",
       "SseType"
+    ],
+    "LoggingConfiguration": [
+      "TargetBucket",
+      "TargetObjectKeyFormat",
+      "TargetPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat": [
+      "PartitionedPrefix"
+    ],
+    "LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix": [
+      "PartitionDateSource"
     ],
     "Tags": [
       "Key",

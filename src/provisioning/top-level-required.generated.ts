@@ -8548,6 +8548,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'TypeName',
     ],
   ],
+  ['AWS::CDK::Metadata', ['Analytics', 'Id', 'IsCanary', 'Modules']],
   [
     'AWS::CE::AnomalyMonitor',
     [
@@ -10458,6 +10459,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'OrganizationCustomPolicyRuleMetadata',
       'OrganizationCustomRuleMetadata',
       'OrganizationManagedRuleMetadata',
+      'Tags',
     ],
   ],
   [
@@ -12485,7 +12487,6 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'Endpoint',
       'EngineVersion',
       'GlobalClusterIdentifier',
-      'Id',
       'KmsKeyId',
       'ManageMasterUserPassword',
       'MasterUserPassword',
@@ -12493,6 +12494,7 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
       'MasterUsername',
       'NetworkType',
       'Port',
+      'PortAsString',
       'PreferredBackupWindow',
       'PreferredMaintenanceWindow',
       'ReadEndpoint',
@@ -25174,7 +25176,14 @@ export const TOP_LEVEL_PROPERTIES: ReadonlyMap<string, readonly string[]> = new 
   ],
   [
     'AWS::S3Vectors::VectorBucket',
-    ['CreationTime', 'EncryptionConfiguration', 'Tags', 'VectorBucketArn', 'VectorBucketName'],
+    [
+      'CreationTime',
+      'EncryptionConfiguration',
+      'LoggingConfiguration',
+      'Tags',
+      'VectorBucketArn',
+      'VectorBucketName',
+    ],
   ],
   ['AWS::S3Vectors::VectorBucketPolicy', ['Policy', 'VectorBucketArn', 'VectorBucketName']],
   [
@@ -28934,6 +28943,7 @@ export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>
   'AWS::Cassandra::Keyspace',
   'AWS::Cassandra::Table',
   'AWS::Cassandra::Type',
+  'AWS::CDK::Metadata',
   'AWS::CE::AnomalyMonitor',
   'AWS::CE::AnomalySubscription',
   'AWS::CE::CostCategory',

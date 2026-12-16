@@ -45,6 +45,7 @@ import {
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
   describeTypeRetryDelays,
+  hasNoRegistrySchema,
   resetAwsEmulatorRegistryMissReportForTests,
 } from '../../../src/provisioning/describe-type.js';
 import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
@@ -375,7 +376,11 @@ describe('getTopLevelWriteOnlyProperties on a failed lookup (#7253)', () => {
 
   it('every snapshot type with a write-only path answers a failed lookup with exactly its top-level names', async () => {
     // The class over the snapshot's whole input space, not two known types.
-    const withWriteOnly = [...WRITE_ONLY_PATHS_SNAPSHOT].filter(([, paths]) => paths.length > 0);
+    // A type cdkd never provisions answers none without any lookup
+    // (`hasNoRegistrySchema`: `AWS::CDK::Metadata`, now in the registry too).
+    const withWriteOnly = [...WRITE_ONLY_PATHS_SNAPSHOT].filter(
+      ([type, paths]) => paths.length > 0 && !hasNoRegistrySchema(type)
+    );
     expect(withWriteOnly.length).toBeGreaterThan(400);
     mockCloudFormationSend.mockRejectedValue(denied());
     const wrong: string[] = [];

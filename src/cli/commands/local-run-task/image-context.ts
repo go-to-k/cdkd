@@ -17,7 +17,10 @@ import { loadBootstrapContainerRepo } from '../local-state-loader.js';
 import type { LocalStateProvider } from '../../../local/local-state-provider.js';
 import type { LocalRunTaskOptions } from './types.js';
 import { resolveStackAccountId } from './stack-account.js';
-import { stateRoleRecordIsEmulatorSide } from '../../../local/local-aws-wiring.js';
+import {
+  stateRecordProvenance,
+  stateRoleRecordIsEmulatorSide,
+} from '../../../local/local-aws-wiring.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { withDeployedStackName } from '../local-state-source.js';
 
@@ -168,6 +171,11 @@ export async function buildEcsImageResolutionContext(
     const loaded = await stateProvider.load(candidate.stackName, candidate.region);
     if (loaded) {
       ctx.stateResources = loaded.resources;
+      // Which records came from real AWS, in mixed mode (go-to-k/cdkd#8382).
+      const provenance = stateRecordProvenance(loaded);
+      if (provenance.realSideLogicalIds !== undefined) {
+        ctx.stateRealSideLogicalIds = provenance.realSideLogicalIds;
+      }
       stateRecordRegion = loaded.region;
       // A `Ref` to an SSM-typed template parameter (go-to-k/cdkd#6307), read
       // only when an env / secret / command value needs substituting, as cdk-local gates it.

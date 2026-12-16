@@ -31,7 +31,7 @@ const CARRIER = 'stackInstanceIdCarriedFrom(';
 const EXEMPT: ReadonlyArray<{ file: string; marker: string; reason: string }> = [
   {
     file: 'src/cli/commands/local-start-api/state.ts',
-    marker: 'const syntheticState: StackState = {',
+    marker: 'const syntheticState: StackState & StateRecordProvenance = {',
     reason: 'an in-memory view for env-var substitution; never saved',
   },
 ];

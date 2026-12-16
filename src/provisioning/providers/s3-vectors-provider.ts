@@ -4,6 +4,7 @@ import {
   DeleteVectorBucketCommand,
   GetVectorBucketCommand,
   ListIndexesCommand,
+  PutVectorBucketLoggingCommand,
   ListTagsForResourceCommand,
   TagResourceCommand,
   UntagResourceCommand,
@@ -33,6 +34,7 @@ import type {
   ResourceImportResult,
   UpdateContext,
   ResourceNotFound,
+  ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isoTimestampAttribute } from '../attribute-timestamp.js';
@@ -49,6 +51,16 @@ import {
 } from '../masked-retry-logger.js';
 import { markNotGone } from '../not-gone.js';
 import { generatedNameFor } from '../resource-name.js';
+import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../auxiliary-failure.js';
+import { reportCreatedResource } from '../created-resource-sink.js';
+import {
+  applyVectorBucketLoggingUpdate,
+  checkDesiredVectorBucketLogging,
+  clearVectorBucketLoggingWrite,
+  noteVectorBucketLoggingWrite,
+  readVectorBucketLoggingInto,
+  vectorBucketLoggingStatus,
+} from './s3-vectors/logging.js';
 import {
   wrapMaskedAwsError,
   markRedactedCause,
@@ -56,7 +68,12 @@ import {
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
 
-const READBACK_KEYS: readonly string[] = ['EncryptionConfiguration', 'Tags', 'VectorBucketName'];
+const READBACK_KEYS: readonly string[] = [
+  'EncryptionConfiguration',
+  'LoggingConfiguration',
+  'Tags',
+  'VectorBucketName',
+];
 
 /**
  * The `Fn::GetAtt` attributes a vector bucket records, on create and import:
@@ -124,7 +141,7 @@ export class S3VectorsProvider implements ResourceProvider {
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
       'AWS::S3Vectors::VectorBucket',
-      new Set(['VectorBucketName', 'EncryptionConfiguration', 'Tags']),
+      new Set(['VectorBucketName', 'EncryptionConfiguration', 'LoggingConfiguration', 'Tags']),
     ],
   ]);
 
@@ -225,21 +242,15 @@ export class S3VectorsProvider implements ResourceProvider {
   }
 
   /**
-   * The ONLY in-place-updatable property of `AWS::S3Vectors::VectorBucket` is
-   * `Tags` — `VectorBucketName` and `EncryptionConfiguration` are create-only
-   * (per the CFn registry schema), so a change to either drives a replacement
-   * (handled by the deploy engine, not here). Reaching `update()` therefore
-   * means a non-create-only diff, which can only be `Tags`.
+   * The in-place-updatable properties of `AWS::S3Vectors::VectorBucket` are
+   * `Tags` and `LoggingConfiguration` (PR #8389) — `VectorBucketName` and
+   * `EncryptionConfiguration` are create-only (per the CFn registry schema),
+   * so a change to either drives a replacement (handled by the deploy engine,
+   * not here).
    *
-   * Pre-fix this method was a silent no-op (`return { wasReplaced: false }`),
-   * so a tag change was dropped while cdkd recorded the new Tags into state as
-   * if applied — the next deploy then saw no diff and the AWS-side tags stayed
-   * stale forever (the exact silent-drift failure mode documented in
-   * `feedback_tags_on_update_must_throw`). We now diff old vs new tags and
-   * apply them via TagResource / UntagResource, and any tag-API failure THROWS
-   * (state is NOT written, so the next deploy retries) rather than being
-   * swallowed. A non-Tags diff that somehow reaches here (immutable property)
-   * is surfaced as `ResourceUpdateNotSupportedError`.
+   * Tags are diffed and applied via TagResource / UntagResource; any failure
+   * THROWS (state is not written, so the next deploy retries). A create-only
+   * diff reaching here is surfaced as `ResourceUpdateNotSupportedError`.
    */
   private async updateVectorBucket(
     logicalId: string,
@@ -252,6 +263,19 @@ export class S3VectorsProvider implements ResourceProvider {
     // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call
     // (read as empty, it would untag every recorded key).
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+
+    // PR #8389: an unusable LoggingConfiguration is refused before any call on
+    // a template path; on a state-borne one (rollback replay, drift --revert)
+    // it warns, leaves logging as AWS holds it, and records the previous value.
+    const desiredLogging = checkDesiredVectorBucketLogging(
+      properties['LoggingConfiguration'],
+      context?.replayingState === true || context?.desiredFromAwsReadback === true,
+      resourceType,
+      logicalId,
+      physicalId,
+      (message) => this.logger.warn(message),
+      "leaving the bucket's logging as AWS holds it"
+    );
 
     // The physical id IS the bucket name, which can be secret-derived. Paired
     // with the RECORDED name (go-to-k/cdkd#4339): after a secret rotation the
@@ -299,9 +323,35 @@ export class S3VectorsProvider implements ResourceProvider {
     const toSet: Record<string, string> = Object.fromEntries(plan.set);
     const toRemove = plan.remove;
 
+    // PR #8389: LoggingConfiguration is written only when it changed; a
+    // removal turns logging off, as CloudFormation does (s3-vectors/logging.ts).
+    const effectiveProperties = await applyVectorBucketLoggingUpdate(
+      this.getClient(),
+      this.providerRegion ?? '',
+      physicalId,
+      desiredLogging,
+      properties,
+      previousProperties,
+      (error) =>
+        this.wrapCaughtError(
+          mask,
+          error,
+          (failure) =>
+            new ProvisioningError(
+              `Failed to update logging for S3 VectorBucket ${logicalId} (${mask(physicalId)}): ${failure}`,
+              resourceType,
+              logicalId,
+              physicalId,
+              error instanceof Error ? error : undefined
+            )
+        )
+    );
+    const result: ResourceUpdateResult = { physicalId, wasReplaced: false };
+    if (effectiveProperties !== undefined) result.effectiveProperties = effectiveProperties;
+
     if (Object.keys(toSet).length === 0 && toRemove.length === 0) {
-      // No tag delta — nothing to do on AWS (e.g. a metadata-only diff).
-      return { physicalId, wasReplaced: false };
+      // No tag delta — nothing more to do on AWS.
+      return result;
     }
 
     // TagResource / UntagResource need the bucket ARN; the update() contract
@@ -365,7 +415,7 @@ export class S3VectorsProvider implements ResourceProvider {
     this.logger.debug(
       `Updated tags for S3 VectorBucket ${logicalId} (${mask(physicalId)}): set ${Object.keys(toSet).length}, removed ${toRemove.length}`
     );
-    return { physicalId, wasReplaced: false };
+    return result;
   }
 
   async delete(
@@ -392,16 +442,37 @@ export class S3VectorsProvider implements ResourceProvider {
 
   /**
    * `createVectorBucket()`'s checks before any AWS call, shared with
-   * `refuseCreate` (go-to-k/cdkd#7627); returns the desired tags.
+   * `refuseCreate` (go-to-k/cdkd#7627); returns the desired tags, and the
+   * desired `LoggingConfiguration` (`undefined`: none to send).
    */
   private vectorBucketCreatePreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    _context?: CreateContext
-  ): CfnTagEntry[] {
+    context?: CreateContext
+  ): {
+    tags: CfnTagEntry[];
+    logging: Record<string, unknown> | undefined;
+    loggingSkipped: boolean;
+  } {
     // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-    return refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+    // PR #8389: an unusable LoggingConfiguration is refused before any call;
+    // a state replay (reverse replacement) warns and creates without it.
+    const logging = checkDesiredVectorBucketLogging(
+      properties['LoggingConfiguration'],
+      context?.replayingState === true,
+      resourceType,
+      logicalId,
+      undefined,
+      (message) => this.logger.warn(message),
+      'creating the bucket without logging'
+    );
+    return {
+      tags,
+      logging: logging.kind === 'usable' ? logging.value : undefined,
+      loggingSkipped: logging.kind === 'unusable',
+    };
   }
 
   private async createVectorBucket(
@@ -411,12 +482,11 @@ export class S3VectorsProvider implements ResourceProvider {
     context?: CreateContext
   ): Promise<ResourceCreateResult> {
     this.logger.debug(`Creating S3 VectorBucket ${logicalId}`);
-    const desiredTags = this.vectorBucketCreatePreflight(
-      logicalId,
-      resourceType,
-      properties,
-      context
-    );
+    const {
+      tags: desiredTags,
+      logging,
+      loggingSkipped,
+    } = this.vectorBucketCreatePreflight(logicalId, resourceType, properties, context);
 
     // go-to-k/cdkd#5309: the name is optional, as in CloudFormation, which
     // generates one; so does cdkd, through the shared rule.
@@ -443,6 +513,9 @@ export class S3VectorsProvider implements ResourceProvider {
     );
     const tags = Object.keys(tagRecord).length > 0 ? tagRecord : undefined;
 
+    // Set once CreateVectorBucket returned: the bucket exists, whatever the
+    // logging write after it does.
+    let createdName: string | undefined;
     try {
       const result = await this.getCreateClient().send(
         new CreateVectorBucketCommand({
@@ -456,6 +529,23 @@ export class S3VectorsProvider implements ResourceProvider {
           ...(tags && Object.keys(tags).length > 0 ? { tags } : {}),
         })
       );
+
+      createdName = vectorBucketName;
+      reportCreatedResource(logicalId, resourceType, vectorBucketName);
+
+      // PR #8389: CreateVectorBucket has no logging member, and logging is off
+      // on a new bucket, so only a declared configuration is sent. Either way
+      // this create decided the logging, noted for the capture after it.
+      clearVectorBucketLoggingWrite(this.providerRegion ?? '', vectorBucketName);
+      if (logging !== undefined) {
+        await this.getClient().send(
+          new PutVectorBucketLoggingCommand({
+            vectorBucketName,
+            vectorBucketLoggingStatus: vectorBucketLoggingStatus(logging),
+          })
+        );
+      }
+      noteVectorBucketLoggingWrite(this.providerRegion ?? '', vectorBucketName, logging);
 
       this.logger.debug(`Successfully created S3 VectorBucket ${logicalId}: ${vectorBucketName}`);
 
@@ -475,13 +565,19 @@ export class S3VectorsProvider implements ResourceProvider {
         );
       }
 
+      const effectiveProperties = loggingSkipped ? { ...properties } : undefined;
+      if (effectiveProperties !== undefined) delete effectiveProperties['LoggingConfiguration'];
       return {
         physicalId: vectorBucketName,
         attributes: vectorBucketAttributes(result.vectorBucketArn, creationTime),
+        ...(effectiveProperties !== undefined && { effectiveProperties }),
       };
     } catch (error) {
+      // A failed write after CreateVectorBucket is auxiliary: a retry's
+      // collision with this bucket is not another owner's name (#3826).
+      if (createdName !== undefined) markAuxiliaryFailure(error, logicalId);
       const cause = error instanceof Error ? error : undefined;
-      throw this.wrapCaughtError(
+      const thrown = this.wrapCaughtError(
         maskerOrIdentity(context?.maskSecrets),
         error,
         (text) =>
@@ -493,6 +589,12 @@ export class S3VectorsProvider implements ResourceProvider {
             cause
           )
       );
+      // A failed logging write leaves the bucket alive: journal it so
+      // `cdkd rollback --revert-failed` can delete it (go-to-k/cdkd#1710).
+      if (createdName !== undefined) {
+        markCreatedBeforeFailure(thrown, logicalId, resourceType, createdName);
+      }
+      throw thrown;
     }
   }
 
@@ -705,7 +807,8 @@ export class S3VectorsProvider implements ResourceProvider {
    * shape.
    *
    * Issues `GetVectorBucket` for the bucket name (the physical id) and
-   * surfaces `VectorBucketName` and `EncryptionConfiguration` (re-shaping
+   * surfaces `VectorBucketName` and `EncryptionConfiguration`, then `Tags`
+   * and `LoggingConfiguration` (PR #8389) from their own reads (re-shaping
    * the camelCase SDK response back to the CFn property names —
    * `sseType` → `SseType`, `kmsKeyArn` → `KmsKeyArn`).
    *
@@ -715,7 +818,9 @@ export class S3VectorsProvider implements ResourceProvider {
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    _properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     let resp;
     try {
@@ -786,6 +891,16 @@ export class S3VectorsProvider implements ResourceProvider {
         `S3Vectors GetVectorBucket(${physicalId}) returned no vectorBucketArn; skipping Tags readback`
       );
     }
+    // PR #8389: no extra call on the capture right after a logging write.
+    await readVectorBucketLoggingInto(
+      result,
+      this.getClient(),
+      this.providerRegion ?? '',
+      physicalId,
+      context,
+      (error) => this.isNotFoundError(error),
+      (message) => this.logger.debug(message)
+    );
     return result;
   }
 

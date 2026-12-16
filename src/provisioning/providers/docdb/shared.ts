@@ -351,8 +351,8 @@ export function clusterPortToSend(
 
 /**
  * The attribute map a DocumentDB DB cluster records (issue #3650), under
- * CloudFormation's `Fn::GetAtt` names (`Endpoint`, `Port`, `ReadEndpoint`,
- * `ClusterResourceId`, `ServerlessV2PlatformVersion`). The RDS-style dotted keys (`Endpoint.Address`, ...)
+ * CloudFormation's `Fn::GetAtt` names (`Endpoint`, `Port`, `PortAsString`,
+ * `ReadEndpoint`, `ClusterResourceId`, `ServerlessV2PlatformVersion`). The RDS-style dotted keys (`Endpoint.Address`, ...)
  * are kept for records and readers that already use them; no
  * `Fn::GetAtt` names them for this service, so on their own they left
  * `Fn::GetAtt [Cluster, Endpoint]` resolving to the cluster identifier.
@@ -372,6 +372,8 @@ export function clusterAttributes(
   return definedAttributes({
     Endpoint: cluster?.Endpoint,
     Port: stringifyIfAssigned(cluster?.Port),
+    // #8389: the schema's read-only string spelling of the same port.
+    PortAsString: stringifyIfAssigned(cluster?.Port),
     ReadEndpoint: cluster?.ReaderEndpoint,
     'Endpoint.Address': cluster?.Endpoint,
     'Endpoint.Port': stringifyIfAssigned(cluster?.Port),

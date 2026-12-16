@@ -231,6 +231,7 @@ const REGISTRY_TYPES_NOT_IN_SPEC: readonly string[] = [
   'AWS::BackupExternal::ApplianceNode',
   'AWS::BackupExternal::ResourceProvider',
   'AWS::BackupExternal::ResourceTarget',
+  'AWS::CDK::Metadata',
   'AWS::CloudFormation::TypePolicy',
   'AWS::CustomerProfiles::IntentDefinition',
   'AWS::DSQL::Stream',

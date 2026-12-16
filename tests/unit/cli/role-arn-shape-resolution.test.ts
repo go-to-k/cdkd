@@ -148,7 +148,7 @@ describe('resolveBareAssumeRoleFromState (`local invoke --assume-role` bare, fro
     expect(resolveBareAssumeRoleFromState(stateWith({}), logicalId)).toBeUndefined();
     const line = warnings(warn).join('\n');
     expect(line).toContain(
-      'could not resolve the execution role ARN from cdkd state for a logical id that is not a plain identifier.'
+      'could not resolve the execution role ARN from the deployed stack for a logical id that is not a plain identifier.'
     );
     // The remedy's hole is quoted (go-to-k/cdkd#4295).
     expect(line).toContain("Pass the ARN explicitly: --assume-role '<arn>'.");

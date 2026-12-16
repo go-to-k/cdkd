@@ -21,6 +21,7 @@ export {
   targetStackHint,
   pickTargetStacks,
   shouldEmitFromCfnRedundancyTip,
+  fromCfnStackForRedundancyTip,
   tryEmitFromCfnRedundancyTipOnce,
 } from './local-start-api/targets.js';
 export {

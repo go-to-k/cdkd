@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as kms from 'aws-cdk-lib/aws-kms';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3vectors from 'aws-cdk-lib/aws-s3vectors';
 
 export class S3VectorsStack extends cdk.Stack {
@@ -55,6 +56,34 @@ export class S3VectorsStack extends cdk.Stack {
         kmsKeyArn: key.keyArn,
       },
       tags,
+    });
+
+    // PR #8389: LoggingConfiguration (added by the 2026-12-16 schema refresh;
+    // not yet typed in this aws-cdk-lib, hence the override). The baseline
+    // deploy sets it, CDKD_TEST_UPDATE=true changes its prefix and date
+    // source, and CDKD_TEST_REMOVAL=true (with the update mode, so the tags
+    // stay the sibling it keeps) removes it, which turns logging off as
+    // CloudFormation does. CloudFormation needed no bucket policy on the
+    // target for PutVectorBucketLogging, so none is declared here.
+    const logBucket = new s3.Bucket(this, 'VectorLogBucket', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      // Log objects AWS delivers during the run would otherwise fail the
+      // bucket's delete.
+      autoDeleteObjects: true,
+    });
+    if (process.env.CDKD_TEST_REMOVAL !== 'true') {
+      vectorBucket.addPropertyOverride('LoggingConfiguration', {
+        TargetBucket: logBucket.bucketName,
+        TargetPrefix: isUpdate ? 'vlogs-updated/' : 'vlogs/',
+        TargetObjectKeyFormat: {
+          PartitionedPrefix: { PartitionDateSource: isUpdate ? 'DeliveryTime' : 'EventTime' },
+        },
+      });
+    }
+
+    new cdk.CfnOutput(this, 'VectorLogBucketName', {
+      value: logBucket.bucketName,
+      description: 'S3 bucket the vector bucket logs to (PR #8389)',
     });
 
     new cdk.CfnOutput(this, 'VectorBucketName', {

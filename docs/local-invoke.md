@@ -309,20 +309,26 @@ values, so `--from-cfn-stack` resolves less than `--from-state` does:
 | --- | --- |
 | `Ref` | Resolved from the stack's resource listing. |
 | `Fn::ImportValue` | Resolved from the account's exports. |
-| `Fn::GetAtt` in the invoked function's own variables | Read back from the deployed function's configuration. |
-| `Fn::GetAtt` anywhere else | Dropped with a warning. Override it with `--env-vars`. |
-| `Fn::GetStackOutput` | Dropped with a warning. Use `Fn::ImportValue`, or `--from-state`. |
+| Any other intrinsic in the invoked function's own variables (`Fn::GetAtt`, `Fn::GetStackOutput`, `Fn::If`, `Fn::Select`, ...) | Read back from the deployed function's configuration, and passed to the container without appearing on the `docker run` command line. |
+| A variable the deployed function does not have | Dropped with a warning. Override it with `--env-vars`. |
 
 The third row works because CloudFormation resolved every intrinsic when it
 deployed the function. The deployed function's configuration already holds
-the final values, and cdkd reads them from there.
+the final values, and cdkd reads them from there. It holds what the LAST
+deploy put there, so redeploy after changing a variable. Every value read
+back is treated as a secret, because nothing shows which ones are. Under
+`CDK_DOCKER=finch` on macOS or Windows, which puts such values on its own
+command line, cdkd does not read them back: the variables are dropped with one
+warning, unless you set `CDKD_ALLOW_SECRETS_ON_ARGV=1`.
 
 ### Intrinsics that are not resolved
 
 **Other intrinsics.** `Fn::Select`, `Fn::Split`, `Fn::If` and any intrinsic
 outside the set that
 [Value resolution in local execution](local-emulation-value-resolution.md#what-each-flag-can-resolve)
-lists are dropped with a warning under either flag.
+lists are dropped with a warning under `--from-state`. Under
+`--from-cfn-stack`, the deployed function's own value is used instead (see
+the table above).
 
 **References to another account or region.** Cross-stack references resolve
 within one AWS account. An `Fn::GetStackOutput` that carries a `RoleArn` for
@@ -337,14 +343,16 @@ cdkd assume the function's execution role and pass those temporary
 credentials to the container, so a missing IAM permission shows up locally.
 
 ```bash
-# the function's own role, read from cdkd state
+# the function's own role, read from the deployed stack
 cdkd local invoke MyStack/Handler --from-state --assume-role
 cdkd local invoke MyStack/Handler \
   --assume-role arn:aws:iam::123456789012:role/HandlerRole
 ```
 
-- The bare `--assume-role` reads the function's role from cdkd state, so it
-  requires `--from-state`.
+- The bare `--assume-role` reads the function's role from the deployed stack,
+  so it requires `--from-state` or `--from-cfn-stack`. Under
+  `--from-cfn-stack` the role ARN comes from the deployed function's
+  configuration, read with your own credentials (`lambda:GetFunctionConfiguration`).
 - `--assume-role <arn>` assumes the role you name. The ARN must be a
   well-formed role ARN (`arn:<partition>:iam::<account>:role/<name>`, at most
   2048 characters).

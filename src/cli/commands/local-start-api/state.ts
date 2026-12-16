@@ -1,9 +1,14 @@
 import { getLogger } from '../../../utils/logger.js';
-import { realAwsException } from '../../../local/local-aws-wiring.js';
+import {
+  realAwsException,
+  stateRecordProvenance,
+  type StateRecordProvenance,
+} from '../../../local/local-aws-wiring.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import {
   createLocalStateProvider,
   rejectExplicitCfnStackWithMultipleStacks,
+  resolveCfnFallbackRegion,
   withDeployedStackName,
 } from '../local-state-source.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
@@ -14,15 +19,20 @@ import { derivePartitionAndUrlSuffix } from '../../../local/ecs-task-resolver.js
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { namedEnvAwsRegion } from '../../../utils/emulator-default-region.js';
 import type { DiscoveredRoute } from '../../../local/route-discovery.js';
+import type { DiscoveredWebSocketApi } from '../../../local/websocket-route-discovery.js';
+import { resolveEnvVars, type EnvOverrideFile } from '../../../local/env-resolver.js';
 import type { RouteWithAuth } from '../../../local/authorizer-resolver.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import type { LocalStartApiOptions } from './types.js';
 import { reachedLambdas, lambdaOwners } from './served-lambdas.js';
 import { getTemplateEnv } from './env.js';
+import { deployedEnvWithheldByFinch, physicalIdOfType } from '../../../local/deployed-env-fill.js';
 import {
   awsEmulatorRealServices,
   groupWorkloadsRoutedApart,
+  keysOverriddenBy,
   UNNAMED_WORKLOAD,
+  withoutKeys,
   type AwsEmulatorWorkload,
 } from 'cdk-local/internal';
 import { readCdkPathOrUndefined } from '../../cdk-path.js';
@@ -50,7 +60,8 @@ export function stateBundleKey(stackName: string, workload: AwsEmulatorWorkload)
  * `--from-state`.
  */
 export interface StackStateBundle {
-  state: StackState;
+  /** With the record's mixed-mode provenance (go-to-k/cdkd#8382). */
+  state: StackState & StateRecordProvenance;
   /**
    * The region the state was loaded from — the owning stack's region, used
    * first when resolving a `{{resolve:...}}` env value (issue #2056).
@@ -71,6 +82,16 @@ export interface StackStateBundle {
    */
   parameters?: Record<string, string>;
   sensitiveParameters?: ReadonlySet<string>;
+  /**
+   * Per reachable Lambda (logical id) of this record whose template env is
+   * intrinsic-valued, its deployed `Environment.Variables`, read while the
+   * provider is alive (`--from-cfn-stack` only; go-to-k/cdkd#8377).
+   * {@link buildContainerSpec} fills the keys static substitution left
+   * unresolved from it.
+   */
+  deployedEnvByLambda?: ReadonlyMap<string, Record<string, string>>;
+  /** The readback was withheld under finch (`deployedEnvWithheldByFinch`). */
+  deployedEnvWithheld?: boolean;
 }
 
 /**
@@ -111,7 +132,11 @@ export async function loadStateForRoutedStacks(
   stacks: readonly StackInfo[],
   routes: readonly DiscoveredRoute[],
   routesWithAuth: readonly RouteWithAuth[],
-  options: LocalStartApiOptions
+  options: LocalStartApiOptions,
+  /** WebSocket APIs served too: their Lambdas read state like any routed one. */
+  webSocketApis: readonly DiscoveredWebSocketApi[] = [],
+  /** `--env-vars`: a key it replaces needs no deployed-env readback. */
+  overrides?: EnvOverrideFile
 ): Promise<Map<string, StackStateBundle>> {
   const logger = getLogger();
   const out = new Map<string, StackStateBundle>();
@@ -126,7 +151,7 @@ export async function loadStateForRoutedStacks(
   // Per stack: does any reachable Lambda in it have an intrinsic-valued env
   // map — gates the per-stack STS hop.
   const intrinsicEnvStacks = new Set<string>();
-  for (const ref of reachedLambdas(routes, routesWithAuth)) {
+  for (const ref of reachedLambdas(routes, routesWithAuth, webSocketApis)) {
     for (const owner of lambdaOwners(ref, stacks)) {
       reachableStackNames.add(owner.stackName);
       const resource = owner.template.Resources?.[ref.logicalId];
@@ -193,7 +218,7 @@ export async function loadStateForRoutedStacks(
   // its record by `stateBundleKey`.
   const loads = new Map<string, { stackName: string; workload: AwsEmulatorWorkload }>();
   const lambdas: { stackName: string; workload: AwsEmulatorWorkload }[] = [];
-  for (const ref of reachedLambdas(routes, routesWithAuth)) {
+  for (const ref of reachedLambdas(routes, routesWithAuth, webSocketApis)) {
     for (const owner of lambdaOwners(ref, stacks)) {
       const resource = owner.template.Resources?.[ref.logicalId];
       lambdas.push({
@@ -221,9 +246,13 @@ export async function loadStateForRoutedStacks(
   for (const [key, { stackName, workload }] of loads) {
     const stack = stacks.find((s) => s.stackName === stackName);
     if (!stack) continue;
-    const provider = createLocalStateProvider(options, stack.stackName, stack.region, {
-      workload,
-    });
+    const provider = createLocalStateProvider(
+      options,
+      stack.stackName,
+      // A profile-only region still reaches the CloudFormation read.
+      await resolveCfnFallbackRegion(options, stack.region),
+      { workload }
+    );
     if (!provider) continue;
     try {
       const loaded = await provider.load(stack.stackName, stack.region);
@@ -237,12 +266,15 @@ export async function loadStateForRoutedStacks(
       // `lastModified` carry placeholder values — the
       // sync `substituteEnvVarsFromState` resolver only reads
       // `resources`.
-      const syntheticState: StackState = {
+      const syntheticState: StackState & StateRecordProvenance = {
         version: 1,
         stackName: stack.stackName,
         resources: loaded.resources,
         outputs: loaded.outputs,
         lastModified: 0,
+        // Which records came from real AWS, in mixed mode: a role is assumed
+        // in real AWS only off one of those (go-to-k/cdkd#8382).
+        ...stateRecordProvenance(loaded),
       };
       const bundle: StackStateBundle = { state: syntheticState, region: loaded.region };
       if (stackHasIntrinsicEnv(stackName)) {
@@ -252,6 +284,40 @@ export async function loadStateForRoutedStacks(
         // by the provider for THIS load's workload, so mixed mode routes it by
         // that workload's exceptions.
         Object.assign(bundle, await templateSsmParameters(provider, stack.template));
+      }
+      // Deployed-env fallback source, as cdk-local's `local start-api` reads
+      // it: only the CFn provider implements `resolveDeployedFunctionEnv`
+      // (`--from-state` records carry attributes, so `Fn::GetAtt` resolves
+      // statically). One read per reachable Lambda of THIS record whose env
+      // is intrinsic-valued (go-to-k/cdkd#8377).
+      // Under finch without the opt-in, a filled value would reach finch's own
+      // argv: nothing is read, and `buildContainerSpec` warns which keys drop.
+      if (provider.resolveDeployedFunctionEnv && deployedEnvWithheldByFinch()) {
+        bundle.deployedEnvWithheld = true;
+      } else if (provider.resolveDeployedFunctionEnv) {
+        const deployedEnvByLambda = new Map<string, Record<string, string>>();
+        const read = new Set<string>();
+        for (const l of lambdas) {
+          const logicalId = l.workload.logicalId;
+          if (logicalId === undefined || read.has(logicalId)) continue;
+          if (l.stackName !== stackName || stateBundleKey(stackName, l.workload) !== key) continue;
+          const resource = stack.template.Resources?.[logicalId];
+          if (!resource || resource.Type !== 'AWS::Lambda::Function') continue;
+          // Keys an `--env-vars` override replaces are never filled, as in
+          // `buildContainerSpec`.
+          const declared = getTemplateEnv(resource);
+          const overridden = keysOverriddenBy(
+            declared,
+            (env) => resolveEnvVars(logicalId, l.workload.cdkPath, env, overrides).resolved
+          );
+          if (!envHasIntrinsicValue(declared && withoutKeys(declared, overridden))) continue;
+          const physicalId = physicalIdOfType(loaded.resources, logicalId, 'AWS::Lambda::Function');
+          if (!physicalId) continue;
+          read.add(logicalId);
+          const deployedEnv = await provider.resolveDeployedFunctionEnv(physicalId);
+          if (deployedEnv) deployedEnvByLambda.set(logicalId, deployedEnv);
+        }
+        if (deployedEnvByLambda.size > 0) bundle.deployedEnvByLambda = deployedEnvByLambda;
       }
       out.set(key, bundle);
       logger.debug(`${provider.label}: loaded state for ${stackName} (${loaded.region})`);

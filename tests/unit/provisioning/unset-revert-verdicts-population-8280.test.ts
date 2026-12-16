@@ -39,9 +39,12 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 /** The baseline's pair count: shrink-only. */
 // #8286: the four ODB backup resets need an Oracle Database@AWS subscription.
 // #8318: +7 pairs a schema refresh added (IAM Role on Cloud Control, RAM Permission, SSO TrustedTokenIssuer).
-const BASELINE_PAIRS = 12179;
+// #8389: -8 DocDB cluster keys the refreshed schema made write-only (cc-api), -1 its SDK
+// ManageMasterUserPassword (no longer a read-back key), +1 OrganizationConfigRule Tags
+// (needs AWS Organizations, which this account has no access to).
+const BASELINE_PAIRS = 12171;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'a9cc8695a28e76a3f34fa0c14a4dfdea1fd3bc03caedb915f20838a1f66ed0fe';
+const BASELINE_DIGEST = 'e08f91f8b02dbb631c3d0ae48d41fa4ffcfd4ea528eeb7a9b6f6f3e1d59ddf60';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

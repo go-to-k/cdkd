@@ -18,11 +18,12 @@
  *
  * A whole-resource refusal, as a create-only revert's (`revert-create-only.ts`):
  * a partial revert of the other properties would still leave drift the run
- * reports as reverted. SDK updates can also displace an alternate value in
+ * reports as reverted. Updates can also displace an alternate value in
  * the same request that restores the recorded one. Both routes are decided
  * by `runRevert` with no AWS call.
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
+import { observedMaskedLeavesOf } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import type { ResourceProvider } from '../../../types/resource.js';
@@ -68,7 +69,7 @@ export interface UnsetKeyRevert {
  * `reset` row of `CC_TOP_LEVEL_REMOVALS`, on an SDK provider's
  * (go-to-k/cdkd#8234) a key its `getDriftAbsentMeansDefaultKeys` names (that
  * hook's contract: its `update()` removal path resets the key) or one
- * displaced by a recorded alternate in the same SDK request. `awsProperties`
+ * displaced by a recorded alternate in the same request. `awsProperties`
  * is the raw read, where detection read the canonicalized one; intersecting
  * with the drifted paths keeps the answer to keys detection reported. Pure.
  */
@@ -127,10 +128,24 @@ export function unsetKeyRevertSplit(
     measuredReset.splice(measuredReset.indexOf(key), 1);
     resetByValue[key] = kept;
   }
-  // go-to-k/cdkd#8266: a key the restored alternate displaces in the same SDK
-  // request, decided per record.
+  // #8388: the Cloud Control update that restores gp2 also removes the
+  // gp3-only Throughput. Its removal alone would leave it set on gp3.
+  // Require the measured transition in the actual overlay, never infer
+  // a gp2 target from a template default or from the live value alone.
+  const restoresGp2 =
+    route.ccRead &&
+    resourceType === 'AWS::EC2::Volume' &&
+    hasOwnKey(awsProperties, 'VolumeType') &&
+    awsProperties['VolumeType'] === 'gp3' &&
+    record.observedProperties !== undefined &&
+    hasOwnKey(record.observedProperties, 'VolumeType') &&
+    record.observedProperties['VolumeType'] === 'gp2' &&
+    !observedMaskedLeavesOf(record)?.some((path) => path[0] === 'VolumeType') &&
+    changes.some((change) => change.path === 'VolumeType');
   const displaced = route.ccRead
-    ? []
+    ? restoresGp2
+      ? ['Throughput']
+      : []
     : displacedSdkKeys(resourceType, record, changes, awsProperties, keys);
   const resets = (key: string): boolean => displaced.includes(key);
   const derivedReset = unmeasured.filter(resets);

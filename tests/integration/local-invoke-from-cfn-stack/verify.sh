@@ -12,18 +12,26 @@
 # `cloudformation:DescribeStackResources` instead of cdkd's S3 state.
 #
 # Steps:
-#   1. install + build cdkd (root) + install fixture deps + docker pull
-#   2. cdk deploy CdkdLocalInvokeFromCfnStackFixture (upstream CDK CLI)
-#   3. baseline: cdkd local invoke (no --from-cfn-stack) — assert
-#      TABLE_NAME comes through as "unset" (env var dropped because it's
-#      intrinsic-valued and the default behavior warns + drops).
-#   4. issue #606: cdkd local invoke --from-cfn-stack — assert TABLE_NAME
-#      is the actual deployed DynamoDB table name, and STATIC_VALUE still
-#      passes through unchanged.
-#   5. issue #3240: the same invoke under a NO-permission --role-arn, with
-#      the caller's credentials as a static env triple — assert TABLE_NAME
-#      still resolves (the stack is read as the caller, not the role).
-#   6. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn)
+#   1. install + build cdkd (root) + Docker check + docker pull
+#   2. pre-flight orphan scan
+#   3. cdk deploy CdkdLocalInvokeFromCfnStackFixture (upstream CDK CLI)
+#   4. read the deployed table name / ARN and the runtime id from AWS
+#   5. baseline: cdkd local invoke (no --from-cfn-stack) — assert TABLE_NAME
+#      and TABLE_ARN come through as "unset" (intrinsic-valued, dropped).
+#   6. issue #606: cdkd local invoke --from-cfn-stack — assert TABLE_NAME is
+#      the deployed table name, STATIC_VALUE passes through, and (#8377)
+#      TABLE_ARN, an Fn::GetAtt, is read back from the deployed function.
+#   7. issue #3240: the same invoke under a NO-permission --role-arn, with the
+#      caller's credentials as a static env triple — assert TABLE_NAME and
+#      TABLE_ARN still resolve (the stack and the function are read as the
+#      caller, not the role).
+#   8. issue #8377: cdkd local start-api --from-cfn-stack — assert GET /echo
+#      returns the same TABLE_ARN, and the server leaves no container behind.
+#   9. issue #8382: bare --assume-role under --from-cfn-stack resolves the
+#      deployed role — local invoke from GetFunctionConfiguration, local
+#      invoke-agentcore from GetAgentRuntime.
+#  10. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn), then
+#      assert every resource the run created is gone.
 #
 # Run via `/run-integ local-invoke-from-cfn-stack` (recommended) or directly:
 #
@@ -36,6 +44,38 @@
 # against the freshly-installed aws-cdk-lib.
 
 set -euo pipefail
+
+# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
+# A destroy/leak assertion must distinguish "not found" from any other probe
+# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
+# failure as "gone" and silently passes the leak check.
+# gone_probe returns 0 when the probe fails with a not-found error (resource
+# confirmed gone), 1 when the probe succeeds (resource still exists), and
+# hard-FAILs the run on any other probe failure (undetermined result).
+# The first-arg guard catches a forgotten assert_gone description: without it,
+# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
+# "command not found" error would match the signature -- a silent pass.
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -72,8 +112,37 @@ docker pull "${IMAGE}"
 # and run `cdk destroy` on a stack we did NOT create, silently deleting
 # user resources. The sentinel is set only after `cdk deploy` succeeds.
 WE_CREATED_STACK=0
+SERVER_PID=""
+SERVER_LOG=""
+SERVER_LEFT=""
+# Stop the start-api server and remove what it left. The pool names its
+# containers cdkd-local-<logicalId>-<server pid>-<n>; a forced stop (SIGKILL
+# after 60 s) skips its own cleanup, so the containers of THIS server (and no
+# other session's: the pid scopes them) are removed here on every path, the
+# failure and interrupt traps included. SERVER_LEFT names what had to be
+# removed, which the step under test treats as a failure.
+stop_server() {
+  local pid="${SERVER_PID}"
+  if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+    kill -TERM "${SERVER_PID}" 2>/dev/null || true
+    for _ in $(seq 1 60); do
+      kill -0 "${SERVER_PID}" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "${SERVER_PID}" 2>/dev/null || true
+  fi
+  SERVER_LEFT=""
+  if [ -n "${pid}" ]; then
+    SERVER_LEFT=$(docker ps -a --format '{{.Names}}' | grep -E "^cdkd-local-.*-${pid}-[0-9]+$" || true)
+    [ -z "${SERVER_LEFT}" ] || echo "${SERVER_LEFT}" | xargs docker rm -f >/dev/null 2>&1 || true
+  fi
+  SERVER_PID=""
+  [ -z "${SERVER_LOG}" ] || rm -f "${SERVER_LOG}"
+  SERVER_LOG=""
+}
 cleanup() {
   rc=$?
+  stop_server
   if [ "${rc}" -ne 0 ] && [ "${WE_CREATED_STACK}" -eq 1 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting cdk destroy to clean up"
     (cd "${TEST_DIR}" && cdk destroy "${STACK}" --force --region "${REGION}" \
@@ -123,6 +192,29 @@ if [ -z "${DEPLOYED_TABLE}" ] || [ "${DEPLOYED_TABLE}" = "None" ]; then
   echo "[verify] FAIL: could not read deployed table name from CloudFormation"
   exit 1
 fi
+DEPLOYED_TABLE_ARN=$(aws dynamodb describe-table --table-name "${DEPLOYED_TABLE}" \
+  --region "${REGION}" --query 'Table.TableArn' --output text)
+echo "[verify]   deployed table ARN: ${DEPLOYED_TABLE_ARN}"
+case "${DEPLOYED_TABLE_ARN}" in
+  arn:aws*:dynamodb:*:table/*) ;;
+  *) echo "[verify] FAIL: could not read the deployed table ARN (got '${DEPLOYED_TABLE_ARN}')"; exit 1 ;;
+esac
+stack_output() {
+  aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+}
+HANDLER_ROLE_ARN=$(stack_output HandlerRoleArn)
+AGENT_ROLE_ARN=$(stack_output AgentRoleArn)
+DEPLOYED_FUNCTION=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::Lambda::Function`].PhysicalResourceId | [0]' --output text)
+RUNTIME_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::BedrockAgentCore::Runtime`].PhysicalResourceId | [0]' --output text)
+REST_API_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::ApiGateway::RestApi`].PhysicalResourceId | [0]' --output text)
+for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID; do
+  case "${!v}" in ''|None) echo "[verify] FAIL: could not read ${v} from the deployed stack"; exit 1 ;; esac
+done
+echo "[verify]   handler role: ${HANDLER_ROLE_ARN}; agent role: ${AGENT_ROLE_ARN}; runtime: ${RUNTIME_ID}"
 
 # Local invoke is flaky on cold dockers: the rie-client's TCP probe can
 # succeed before RIE has fully wired up its HTTP listener, producing a
@@ -162,6 +254,10 @@ grep -q '"tableName":"unset"' <<<"${RESULT_BASELINE}" || {
   echo "[verify] FAIL: expected TABLE_NAME to be dropped (default warn-and-drop), got: ${RESULT_BASELINE}"
   exit 1
 }
+grep -q '"tableArn":"unset"' <<<"${RESULT_BASELINE}" || {
+  echo "[verify] FAIL: expected TABLE_ARN to be dropped (default warn-and-drop), got: ${RESULT_BASELINE}"
+  exit 1
+}
 grep -q '"staticValue":"always-the-same"' <<<"${RESULT_BASELINE}" || {
   echo "[verify] FAIL: expected STATIC_VALUE=always-the-same in baseline response, got: ${RESULT_BASELINE}"
   exit 1
@@ -175,6 +271,11 @@ RESULT_FROM_CFN=$(invoke_with_retry "${STACK}/EchoTableHandler" --from-cfn-stack
 echo "[verify]   response: ${RESULT_FROM_CFN}"
 grep -q "\"tableName\":\"${DEPLOYED_TABLE}\"" <<<"${RESULT_FROM_CFN}" || {
   echo "[verify] FAIL: expected TABLE_NAME=${DEPLOYED_TABLE}, got: ${RESULT_FROM_CFN}"
+  exit 1
+}
+# Issue #8377: an Fn::GetAtt, read back from the deployed function's configuration.
+grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_FROM_CFN}" || {
+  echo "[verify] FAIL (#8377): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} (Fn::GetAtt read back from the deployed function), got: ${RESULT_FROM_CFN}"
   exit 1
 }
 grep -q '"staticValue":"always-the-same"' <<<"${RESULT_FROM_CFN}" || {
@@ -287,12 +388,128 @@ if ! awk -v arn="${ROLE_ARN}" 'index($0, "Assumed role ") && index($0, arn) { fo
   rm -f "${ROLE_ERR}"
   exit 1
 fi
+# Issue #8377: the deployed-function readback (lambda:GetFunctionConfiguration)
+# is a --from-cfn-stack read too, so it runs as the caller: the role has no
+# permission to read the function.
+if ! grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_ROLE}"; then
+  echo "[verify] FAIL (#8377): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} under --role-arn (the readback must run as the caller), got: ${RESULT_ROLE}"
+  tail -20 "${ROLE_ERR}"
+  rm -f "${ROLE_ERR}"
+  exit 1
+fi
 rm -f "${ROLE_ERR}"
 echo "[verify] step 7 ok: the stack was read as the caller under a no-permission --role-arn"
 
-echo "[verify] step 8: cdk destroy --force"
+echo "[verify] step 8: cdkd local start-api --from-cfn-stack — expect GET /echo to carry TABLE_ARN (issue #8377)"
+SERVER_LOG="$(mktemp)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local start-api --from-cfn-stack --no-pull --port 3797 --container-host 127.0.0.1 \
+  >"${SERVER_LOG}" 2>&1 &
+SERVER_PID=$!
+READY=0
+for _ in $(seq 1 120); do
+  grep -q 'Server listening' "${SERVER_LOG}" 2>/dev/null && { READY=1; break; }
+  kill -0 "${SERVER_PID}" 2>/dev/null || break
+  sleep 1
+done
+if [ "${READY}" -ne 1 ]; then
+  echo "[verify] FAIL: local start-api did not come up; log tail:"
+  tail -30 "${SERVER_LOG}"
+  exit 1
+fi
+API_PORT=$(grep -E 'Server listening on http://' "${SERVER_LOG}" | sed -E 's|.*://[^:]+:([0-9]+).*|\1|' | head -1)
+RESULT_API=""
+for _ in 1 2 3 4 5; do
+  RESULT_API=$(curl -sf "http://127.0.0.1:${API_PORT}/echo" 2>/dev/null) && grep -q '"tableName":' <<<"${RESULT_API}" && break
+  sleep 2
+done
+echo "[verify]   response: ${RESULT_API}"
+if ! grep -q "\"tableArn\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_API}" \
+  || ! grep -q "\"tableName\":\"${DEPLOYED_TABLE}\"" <<<"${RESULT_API}"; then
+  echo "[verify] FAIL (#8377): expected tableName=${DEPLOYED_TABLE} and tableArn=${DEPLOYED_TABLE_ARN} from local start-api, got: ${RESULT_API}; log tail:"
+  tail -30 "${SERVER_LOG}"
+  exit 1
+fi
+stop_server
+if [ -n "${SERVER_LEFT}" ]; then
+  echo "[verify] FAIL: local start-api left its containers behind (removed): ${SERVER_LEFT}"
+  exit 1
+fi
+echo "[verify] step 8 ok: local start-api filled the Fn::GetAtt from the deployed function"
+
+echo "[verify] step 9a: bare --assume-role under --from-cfn-stack — local invoke reads the deployed function's role (issue #8382)"
+# The caller cannot assume a Lambda execution role (it trusts the Lambda
+# service), so cdkd falls back to the caller's credentials after the assume;
+# what this arm checks is WHICH role it resolved.
+ROLE_ERR="$(mktemp)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local invoke "${STACK}/EchoTableHandler" --from-cfn-stack --assume-role --no-pull \
+  >/dev/null 2>"${ROLE_ERR}" || true
+if ! grep -qF "auto-resolved execution role from GetFunctionConfiguration: ${HANDLER_ROLE_ARN}" "${ROLE_ERR}"; then
+  echo "[verify] FAIL (#8382): local invoke --from-cfn-stack --assume-role did not resolve ${HANDLER_ROLE_ARN}; stderr tail:"
+  tail -20 "${ROLE_ERR}"
+  rm -f "${ROLE_ERR}"
+  exit 1
+fi
+echo "[verify] step 9a ok"
+
+echo "[verify] step 9b: bare --assume-role under --from-cfn-stack — local invoke-agentcore reads the deployed runtime's role (issue #8382)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local invoke-agentcore "${STACK}/EchoAgent" --from-cfn-stack --assume-role --no-pull \
+  >/dev/null 2>"${ROLE_ERR}" || true
+if ! grep -qF "auto-resolved execution role from GetAgentRuntime: ${AGENT_ROLE_ARN}" "${ROLE_ERR}"; then
+  echo "[verify] FAIL (#8382): local invoke-agentcore --from-cfn-stack --assume-role did not resolve ${AGENT_ROLE_ARN}; stderr tail:"
+  tail -20 "${ROLE_ERR}"
+  rm -f "${ROLE_ERR}"
+  exit 1
+fi
+rm -f "${ROLE_ERR}"
+echo "[verify] step 9b ok"
+
+echo "[verify] step 10: cdk destroy --force"
 cdk destroy "${STACK}" --force --region "${REGION}" \
   --no-version-reporting --no-asset-metadata --no-path-metadata
+WE_CREATED_STACK=0
+
+# AgentCore writes the runtime's log groups itself; nothing in the stack owns
+# them, so they outlive the destroy.
+for g in $(aws logs describe-log-groups --region "${REGION}" \
+  --log-group-name-prefix "/aws/bedrock-agentcore/runtimes/${RUNTIME_ID}" \
+  --query 'logGroups[].logGroupName' --output text); do
+  aws logs delete-log-group --region "${REGION}" --log-group-name "${g}"
+done
+
+echo "[verify] step 10b: everything the run created is gone"
+assert_gone "stack ${STACK} still exists after destroy" \
+  aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
+assert_gone "function ${DEPLOYED_FUNCTION} still exists after destroy" \
+  aws lambda get-function --function-name "${DEPLOYED_FUNCTION}" --region "${REGION}"
+assert_gone "table ${DEPLOYED_TABLE} still exists after destroy" \
+  aws dynamodb describe-table --table-name "${DEPLOYED_TABLE}" --region "${REGION}"
+assert_gone "REST API EchoApi (${REST_API_ID}) still exists after destroy" \
+  aws apigateway get-rest-api --rest-api-id "${REST_API_ID}" --region "${REGION}"
+# A runtime can read DELETING for a while after the stack delete returns.
+for _ in $(seq 1 24); do
+  if gone_probe aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" \
+    --region "${REGION}"; then
+    break
+  fi
+  sleep 5
+done
+assert_gone "AgentCore runtime ${RUNTIME_ID} still exists after destroy" \
+  aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" --region "${REGION}"
+for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${ROLE_ARN}"; do
+  assert_gone "IAM role ${ROLE##*/} still exists after destroy" aws iam get-role --role-name "${ROLE##*/}"
+done
+# A list that comes back empty is gone; a failed list fails the run (set -e).
+LEFT_LOGS=$(aws logs describe-log-groups --region "${REGION}" \
+  --log-group-name-prefix "/aws/lambda/${DEPLOYED_FUNCTION}" --query 'logGroups[].logGroupName' --output text)
+LEFT_LOGS="${LEFT_LOGS}$(aws logs describe-log-groups --region "${REGION}" \
+  --log-group-name-prefix "/aws/bedrock-agentcore/runtimes/${RUNTIME_ID}" --query 'logGroups[].logGroupName' --output text)"
+if [ -n "${LEFT_LOGS}" ]; then
+  echo "[verify] FAIL: log groups still exist after destroy: ${LEFT_LOGS}"
+  exit 1
+fi
 
 echo ""
-echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME with the deployed table name."
+echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME, read TABLE_ARN back from the deployed function, and resolved both deployed roles for a bare --assume-role."

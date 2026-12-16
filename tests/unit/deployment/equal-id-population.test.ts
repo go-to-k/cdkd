@@ -33,7 +33,6 @@ const NOT_A_SCOPE: ReadonlyMap<string, Readonly<Record<string, string>>> = new M
   string,
   Readonly<Record<string, string>>
 >([
-  ['AWS::DocDB::DBCluster', { DBClusterIdentifier: 'the physical id itself (primary identifier is the read-only Id)' }],
   ['AWS::GameLift::GameServerGroup', {
     GameServerGroupName: 'the name the id (group ARN) carries',
     DeleteOption: 'a delete option, not an address',

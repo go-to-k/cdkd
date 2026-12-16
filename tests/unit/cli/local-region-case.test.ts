@@ -808,6 +808,8 @@ describe('cdkd local *: --region is folded at the handler entry (source-level pi
    * goes away (update the count deliberately).
    */
   const MOVED_SIBLING_READS: Record<string, Record<string, number>> = {
+    // The env resolution `command.ts` calls after its fold (go-to-k/cdkd#8377 split).
+    'local-invoke.ts': { 'local-invoke/env-from-state.ts': 1 },
     'local-invoke-agentcore.ts': {
       'local-invoke-agentcore/env.ts': 3,
       'local-invoke-agentcore/image.ts': 2,
