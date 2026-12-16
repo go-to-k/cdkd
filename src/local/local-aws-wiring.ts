@@ -568,3 +568,32 @@ export function warnAwsEmulatorStateSourceHint(dropped: number, stateSourceGiven
 }
 
 export { getActiveWorkloadAwsWiring };
+
+/**
+ * Which STS answers for the account of a same-stack repository image built
+ * from `repoLogicalId`'s record (go-to-k/cdkd#8440): the side the record was
+ * read from. In mixed mode only a record the provider proves came from real
+ * AWS is real (the rest are the emulator copy's); outside it, the flag's route
+ * (the emulator's under `--aws-emulator` alone, real AWS otherwise).
+ */
+export function imageRecordIsRealSide(
+  repoLogicalId: string,
+  realSideLogicalIds: readonly string[] | undefined
+): boolean {
+  if (!mixedModeActive()) return realAwsException('STS');
+  return stateRecordIsVerifiedReal({ realSideLogicalIds }, repoLogicalId);
+}
+
+/**
+ * Whether `repoLogicalId`'s record was read on the side the run's own STS
+ * answers (always outside mixed mode). When it is not, the run's pseudo set
+ * names the OTHER side's account and must never build that repository's URI
+ * (go-to-k/cdkd#8440).
+ */
+export function imageRecordOnRunSide(
+  repoLogicalId: string,
+  realSideLogicalIds: readonly string[] | undefined
+): boolean {
+  if (!mixedModeActive()) return true;
+  return imageRecordIsRealSide(repoLogicalId, realSideLogicalIds) === realAwsException('STS');
+}

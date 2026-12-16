@@ -1,5 +1,15 @@
-import { groupWorkloadsRoutedApart } from 'cdk-local/internal';
-import { getActiveWorkloadAwsWiring } from '../../../local/local-aws-wiring.js';
+import { groupWorkloadsRoutedApart, type AwsEmulatorWorkload } from 'cdk-local/internal';
+import {
+  getActiveWorkloadAwsWiring,
+  realAwsException,
+  stateRecordProvenance,
+} from '../../../local/local-aws-wiring.js';
+import { imageRepositoryReference } from '../../../local/image-repo-pseudo.js';
+import {
+  createRunTaskAccountLookup,
+  imagePseudoParametersForTask,
+  type RunTaskAccountLookup,
+} from './image-pseudo.js';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import {
   applyCrossStackResolverToTask,
@@ -105,7 +115,7 @@ export async function runCrossStackPostPass(
  * container only, or a `null` clearing one) gets its `environment` and
  * `secrets` from a resolution against a record of its own set. Otherwise a
  * container excepting DynamoDB would get the EMULATOR's table name and address
- * it on real AWS, or the reverse. The image stays the base resolution's.
+ * it on real AWS, or the reverse. The image is {@link applyPerContainerImages}'s.
  *
  * Its drop WARNINGS follow too (go-to-k/cdkd#8406): the base pass's lines for
  * that container described values it no longer gets from that pass. With
@@ -115,7 +125,7 @@ export async function runCrossStackPostPass(
  * keep the other side's names, which it would address on its own side.
  *
  * The base context is reused: only the state record differs, loaded ONCE
- * per distinct excepted set, so the context's own lookups (STS for the pseudo
+ * per distinct excepted set (shared with the image pass, `routingGroupRecords`), so the context's own lookups (STS for the pseudo
  * parameters) and their warnings are not repeated. Returns the names of the
  * containers re-resolved, which the base cross-stack post-pass skips.
  */
@@ -126,25 +136,20 @@ export async function applyPerContainerNames(
   candidate: Parameters<typeof buildEcsImageResolutionContext>[0],
   options: LocalRunTaskOptions,
   baseContext: ImageContext,
-  crossStack?: CrossStackPass
+  crossStack?: CrossStackPass,
+  /** The groups' records, shared with {@link applyPerContainerImages}; loaded here when absent. */
+  shared?: RoutingGroupRecords
 ): Promise<Set<string>> {
   const done = new Set<string>();
   // No base context: the template needs no state, so no name differs by routing.
   if (!getActiveWorkloadAwsWiring()?.mixed || !candidate || !baseContext) return done;
-  // cdk-local's grouping (go-to-k/cdk-local#905): the containers whose own
-  // section routes a different set than `UNNAMED_WORKLOAD`, by that set.
-  const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name }));
-  for (const group of groups) {
-    const names = group.items.map((c) => c.name);
-    const provider = createLocalStateProvider(
-      options,
-      candidate.stackName,
-      await resolveCfnFallbackRegion(options, candidate.region),
-      { workload: group.workload }
-    );
-    if (!provider) continue;
-    try {
-      const loaded = await provider.load(candidate.stackName, candidate.region);
+  const records = shared ?? routingGroupRecords(task, candidate, options);
+  try {
+    for (const group of records.groups) {
+      const names = group.names;
+      const own$ = await group.record();
+      if (!own$) continue;
+      const { provider, loaded } = own$;
       const ownContext = { ...baseContext };
       // The SSM parameters too: this group's exceptions route that read (#6307).
       delete ownContext.stateParameters;
@@ -177,11 +182,137 @@ export async function applyPerContainerNames(
           only: new Set(names.filter((n) => done.has(n))),
         });
       }
-    } finally {
-      provider.dispose();
     }
+  } finally {
+    if (!shared) records.dispose();
   }
   return done;
+}
+
+type StateRecord = Awaited<ReturnType<LocalStateProvider['load']>>;
+
+/** One routing group: its containers and its own state record, loaded on first ask. */
+export interface RoutingGroupRecord {
+  workload: AwsEmulatorWorkload;
+  names: string[];
+  /** Loaded ONCE; `undefined` when no state source applies to the group. */
+  record(): Promise<{ provider: LocalStateProvider; loaded: StateRecord } | undefined>;
+}
+
+/**
+ * The mixed-mode routing groups of `task` (cdk-local's grouping,
+ * go-to-k/cdk-local#905), each record read once and shared by the image and
+ * the names pass (go-to-k/cdkd#8440). `dispose` releases every provider made.
+ */
+export interface RoutingGroupRecords {
+  groups: RoutingGroupRecord[];
+  dispose(): void;
+}
+
+export function routingGroupRecords(
+  task: EcsTask,
+  candidate: NonNullable<Parameters<typeof buildEcsImageResolutionContext>[0]>,
+  options: LocalRunTaskOptions
+): RoutingGroupRecords {
+  const made: LocalStateProvider[] = [];
+  const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name })).map(
+    (group): RoutingGroupRecord => {
+      let once: ReturnType<RoutingGroupRecord['record']> | undefined;
+      return {
+        workload: group.workload,
+        names: group.items.map((c) => c.name),
+        record: () =>
+          (once ??= (async () => {
+            const provider = createLocalStateProvider(
+              options,
+              candidate.stackName,
+              await resolveCfnFallbackRegion(options, candidate.region),
+              { workload: group.workload }
+            );
+            if (!provider) return undefined;
+            made.push(provider);
+            return { provider, loaded: await provider.load(candidate.stackName, candidate.region) };
+          })()),
+      };
+    }
+  );
+  return { groups, dispose: () => made.forEach((p) => p.dispose()) };
+}
+
+/**
+ * AWS Emulator mixed mode: give each container whose own section routes ECR
+ * apart from `Parameters` the IMAGE its own record names (go-to-k/cdkd#8440,
+ * docs/local-emulation.md "except ECR for that workload"). The task was
+ * resolved against the `Parameters` record, so a container excepting ECR
+ * (`AWS_ENDPOINT_URL_ECR: "real-aws"`) would otherwise pull the emulator
+ * copy's repository from real ECR, or the reverse. Only a container whose
+ * image references a same-stack repository is re-resolved, with that group's
+ * record, its region and side (`imagePseudoParametersForTask`). Runs before
+ * the `--image-override` selection, which reads the images; the group's env
+ * and secrets follow in {@link applyPerContainerNames}.
+ */
+export async function applyPerContainerImages(
+  task: EcsTask,
+  target: string,
+  stacks: Parameters<typeof resolveEcsTaskTarget>[1],
+  candidate: Parameters<typeof buildEcsImageResolutionContext>[0],
+  options: LocalRunTaskOptions,
+  baseContext: ImageContext,
+  accountLookup: RunTaskAccountLookup | undefined,
+  records: RoutingGroupRecords | undefined
+): Promise<void> {
+  // Gated on mixed mode and a state source, not on the base record: with the
+  // stack on the real side only, the `Parameters` record is missing while a
+  // container excepting ECR reads its own.
+  if (!getActiveWorkloadAwsWiring()?.mixed || !candidate || !baseContext || !records) return;
+  const resources = task.stack.template.Resources ?? {};
+  const defs = resources[task.taskDefinitionLogicalId]?.Properties?.['ContainerDefinitions'];
+  const rawImage = (name: string): unknown =>
+    (Array.isArray(defs) ? (defs as Array<Record<string, unknown>>) : []).find(
+      (d) => d?.['Name'] === name
+    )?.['Image'];
+  for (const group of records.groups) {
+    // Only a group routing ECR apart from `Parameters` reads another copy's repository.
+    if (realAwsException('ECR', group.workload) === realAwsException('ECR')) continue;
+    const names = group.names.filter(
+      (n) => imageRepositoryReference(rawImage(n), resources, 'run-task') !== undefined
+    );
+    if (names.length === 0) continue;
+    const own$ = await group.record();
+    if (!own$) continue;
+    const { provider, loaded } = own$;
+    const ownContext: NonNullable<ImageContext> = { ...baseContext };
+    delete ownContext.stateLoadFailureMessage;
+    if (loaded) {
+      const { realSideLogicalIds } = stateRecordProvenance(loaded);
+      ownContext.stateResources = loaded.resources;
+      if (realSideLogicalIds) ownContext.stateRealSideLogicalIds = realSideLogicalIds;
+      else delete ownContext.stateRealSideLogicalIds;
+      ownContext.imagePseudoParameters = await imagePseudoParametersForTask({
+        candidate,
+        target,
+        stateResources: loaded.resources,
+        recordRegion: loaded.region,
+        realSideLogicalIds,
+        options,
+        lookup: accountLookup ?? createRunTaskAccountLookup(options),
+        runPseudo: baseContext.pseudoParameters,
+      });
+    } else {
+      // No copy on this group's side: its image names that, never the other side's.
+      delete ownContext.stateResources;
+      ownContext.imagePseudoParameters = {};
+      ownContext.stateLoadFailureMessage =
+        (provider as { getLastLoadError?: () => string | undefined }).getLastLoadError?.() ??
+        `${provider.label} has no state for stack '${candidate.stackName}'`;
+    }
+    const own = resolveEcsTaskTarget(target, stacks, ownContext);
+    for (const name of names) {
+      const mine = own.containers.find((c) => c.name === name);
+      const into = task.containers.find((c) => c.name === name);
+      if (mine && into) into.image = mine.image;
+    }
+  }
 }
 
 /** Replace `into`'s state-derived fields with `mine`'s, the same container resolved for its own routing. */

@@ -7,7 +7,18 @@ import {
   parseEcrRegistryHost,
 } from '../../utils/ecr-uri.js';
 import { getLogger } from '../../utils/logger.js';
-import { substituteImagePlaceholders, tryResolveImageFnJoin } from '../intrinsic-image.js';
+import {
+  formatSameStackRepoGap,
+  substituteImagePlaceholders,
+  tryResolveImageFnJoin,
+} from '../intrinsic-image.js';
+import {
+  imageRepositoryReference,
+  ownImagePseudoParameters,
+  repositoryImageGap,
+} from '../image-repo-pseudo.js';
+import { imageRecordOnRunSide } from '../local-aws-wiring.js';
+import { isRecognizedImage } from '../image-intrinsic-walk.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -121,19 +132,28 @@ export function parseContainerImage(
   taskLogicalId: string,
   resources: Record<string, TemplateResource>,
   _stack: StackInfo,
-  context?: EcsImageResolutionContext
+  baseContext?: EcsImageResolutionContext
 ): ResolvedEcsImage {
+  const context = imageResolutionContext(raw, resources, baseContext);
+  // The repository's own record-sourced set builds this image (strictly
+  // better than main); otherwise the run's own set resolves it as main did.
+  const ownSet = ownImagePseudoParameters(raw, resources, 'run-task', baseContext) !== undefined;
+  // An attribute is built from a repository record only with that record's
+  // own pseudo set, for an image the PR's machinery reads fully
+  // (`isRecognizedImage`); any other image is resolved as before
+  // go-to-k/cdkd#8440 (a run-side set never builds another region's URI).
+  const derive = isRecognizedImage(raw) && ownSet;
   // Tier 2: handle `Fn::GetAtt: [<Repo>, 'RepositoryUri']` directly — it
   // produces a complete `<acct>.dkr.ecr.<region>.amazonaws.com/<name>` URI
   // we can match against the ECR regex below. The tag is whatever the
   // template provides; for the bare GetAtt shape there is none, which is
   // unusual but we surface the resulting tagless URI rather than guess.
-  const getAttImage = tryResolveImageGetAtt(raw, resources, context);
+  const getAttImage = tryResolveImageGetAtt(raw, resources, context, derive);
   if (getAttImage?.kind === 'resolved') {
     return classifyResolvedImage(getAttImage.uri, context?.cdkAssetContainerRepo);
   }
   if (getAttImage?.kind === 'needs-state') {
-    return sameStackEcrImage(containerName, taskLogicalId, getAttImage.repoLogicalId);
+    return sameStackEcrImage(containerName, taskLogicalId, getAttImage.repoLogicalId, context);
   }
 
   // Issue #271: CDK 2.x synthesizes `ContainerImage.fromEcrRepository(repo)`
@@ -142,7 +162,13 @@ export function parseContainerImage(
   // repo and `Ref: AWS::URLSuffix`. The repository's account-id and
   // region only exist in cdkd's S3 state (set at deploy time), so this
   // shape inherently requires `--from-state` (Tier 2).
-  const joinResolved = tryResolveImageFnJoin(raw, resources, context);
+  // A `${Repo.Attr}` inside a nested `Fn::Sub` builds from the record like the
+  // `Fn::GetAtt` element cdk-local's walk derives (go-to-k/cdkd#8440).
+  const joinResolved = tryResolveImageFnJoin(
+    derive ? withRecordedSubAttributes(raw, resources, context) : raw,
+    resources,
+    context
+  );
   if (joinResolved.kind === 'resolved') {
     return classifyResolvedImage(joinResolved.uri, context?.cdkAssetContainerRepo);
   }
@@ -151,6 +177,30 @@ export function parseContainerImage(
       containerName,
       taskLogicalId,
       joinResolved.repoLogicalId,
+      context,
+      ' via Fn::Join'
+    );
+  }
+  // A Join over a same-stack repository that did not reduce (an account
+  // element before the repository, or a record or account missing) is the
+  // same-stack refusal naming that cause, not an unsupported shape
+  // (go-to-k/cdkd#8440).
+  // A malformed Join (its delimiter, its argument shape) keeps its own message.
+  const elementsUnresolved =
+    joinResolved.kind === 'not-applicable' ||
+    (joinResolved.kind === 'unsupported-join' &&
+      joinResolved.reason === 'one or more Fn::Join elements could not be resolved');
+  const isJoin = !!raw && typeof raw === 'object' && 'Fn::Join' in raw;
+  const gap =
+    elementsUnresolved && isJoin
+      ? repositoryImageGap(raw, resources, context, 'run-task')
+      : undefined;
+  if (gap) {
+    return sameStackEcrImage(
+      containerName,
+      taskLogicalId,
+      gap.repoLogicalId,
+      context,
       ' via Fn::Join'
     );
   }
@@ -186,7 +236,10 @@ export function parseContainerImage(
   // the flat string when context is supplied. Pure string-rewrite —
   // unresolved placeholders pass through verbatim so the post-walk
   // diagnostics below can route to the precise error message.
-  const substituted = substituteImagePlaceholders(flat, resources, context);
+  const placeheld = substituteImagePlaceholders(flat, resources, context);
+  const substituted = derive
+    ? substituteRecordedRepositoryAttributes(placeheld, resources, context)
+    : placeheld;
 
   // Unresolved `${...}` placeholders survived substitution. Surface a
   // precise hint BEFORE the ECR regex match — otherwise a leftover
@@ -195,7 +248,7 @@ export function parseContainerImage(
   if (substituted.includes('${')) {
     const unresolvedRepoRef = findUnresolvedEcrRepositoryRef(substituted, resources);
     if (unresolvedRepoRef) {
-      return sameStackEcrImage(containerName, taskLogicalId, unresolvedRepoRef);
+      return sameStackEcrImage(containerName, taskLogicalId, unresolvedRepoRef, context);
     }
     if (substituted.includes('AWS::')) {
       return unresolvedImage(
@@ -241,6 +294,105 @@ export function parseContainerImage(
   }
 
   return { kind: 'public', uri: substituted };
+}
+
+/**
+ * The context an image resolves with: an image referencing a same-stack
+ * repository builds with that repository's own pseudo parameters (the
+ * record's region and side, go-to-k/cdkd#8440) once the CLI supplied them,
+ * never the run's.
+ */
+function imageResolutionContext(
+  raw: unknown,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): EcsImageResolutionContext | undefined {
+  const own = ownImagePseudoParameters(raw, resources, 'run-task', context);
+  if (own && context) return { ...context, pseudoParameters: own };
+  // A record read on the OTHER side (mixed mode) never builds with the run's
+  // set: its account is the other side's (go-to-k/cdkd#8440).
+  const ref = imageRepositoryReference(raw, resources, 'run-task', context?.stateResources);
+  if (
+    context &&
+    ref &&
+    context.stateResources &&
+    Object.hasOwn(context.stateResources, ref.repoLogicalId) &&
+    !imageRecordOnRunSide(ref.repoLogicalId, context.stateRealSideLogicalIds)
+  ) {
+    const { pseudoParameters: _otherSide, ...rest } = context;
+    return rest;
+  }
+  return context;
+}
+
+/**
+ * A same-stack repository's attribute from the loaded state: the recorded
+ * value, else one derived from the record's physical id (the repository name)
+ * and the pseudo parameters, as cdk-local's `Fn::Join` walk does. A
+ * `--from-cfn-stack` record carries no attributes, so without the derivation a
+ * `Fn::GetAtt` / `Fn::Sub` image never resolved there.
+ */
+function recordedRepositoryAttribute(
+  logicalId: string,
+  attr: string,
+  context: EcsImageResolutionContext | undefined
+): string | undefined {
+  const record = context?.stateResources?.[logicalId];
+  const cached = record?.attributes?.[attr];
+  if (typeof cached === 'string' && cached.length > 0) return cached;
+  const name = record?.physicalId;
+  if (!name) return undefined;
+  if (attr === 'RepositoryName') return name;
+  const p = context?.pseudoParameters;
+  if (!p?.accountId || !p.region) return undefined;
+  if (attr === 'RepositoryUri' && p.urlSuffix) {
+    return `${p.accountId}.dkr.ecr.${p.region}.${p.urlSuffix}/${name}`;
+  }
+  if (attr === 'Arn' && p.partition) {
+    return `arn:${p.partition}:ecr:${p.region}:${p.accountId}:repository/${name}`;
+  }
+  return undefined;
+}
+
+/**
+ * `raw` with every `${Repo.Attr}` of a nested `Fn::Sub` body replaced by
+ * {@link recordedRepositoryAttribute} when it can be built; a copy, `raw`
+ * itself when nothing changes.
+ */
+function withRecordedSubAttributes(
+  raw: unknown,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): unknown {
+  if (!raw || typeof raw !== 'object' || !context?.stateResources) return raw;
+  if (Array.isArray(raw)) return raw.map((v) => withRecordedSubAttributes(v, resources, context));
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'Fn::Sub' && typeof value === 'string') {
+      out[key] = substituteRecordedRepositoryAttributes(value, resources, context);
+    } else if (key === 'Fn::Sub' && Array.isArray(value) && typeof value[0] === 'string') {
+      out[key] = [
+        substituteRecordedRepositoryAttributes(value[0], resources, context),
+        ...value.slice(1).map((v) => withRecordedSubAttributes(v, resources, context)),
+      ];
+    } else {
+      out[key] = withRecordedSubAttributes(value, resources, context);
+    }
+  }
+  return out;
+}
+
+/** {@link recordedRepositoryAttribute} for every `${Repo.Attr}` a substitution left. */
+function substituteRecordedRepositoryAttributes(
+  substituted: string,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): string {
+  return substituted.replace(/\$\{([^}.]+)\.([^}]+)\}/g, (whole, lid: string, attr: string) =>
+    resources[lid]?.Type === 'AWS::ECR::Repository'
+      ? (recordedRepositoryAttribute(lid, attr, context) ?? whole)
+      : whole
+  );
 }
 
 /**
@@ -297,15 +449,33 @@ function sameStackEcrImage(
   containerName: string,
   taskLogicalId: string,
   repoLogicalId: string,
+  context: EcsImageResolutionContext | undefined,
   via = ''
 ): ResolvedEcsImage {
+  // A state that loaded without the repository's record is a different cause
+  // from no state at all (go-to-k/cdk-local#1067): name it, in cdk-local's words.
+  // A record the URI cannot be built from (no account or region resolved) is a
+  // third cause: a state was passed and has the repository.
+  const noStateCause =
+    'cdkd local run-task cannot resolve the repository URI without state — ' +
+    'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ';
+  const records = context?.stateResources;
+  // A state source that was passed but holds no record of the stack is named
+  // as such (cdk-local's remedy), never as a missing flag.
+  const cause = !records
+    ? context?.stateLoadFailureMessage
+      ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
+      : noStateCause
+    : !Object.hasOwn(records, repoLogicalId)
+      ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
+      : 'The loaded stack state records the repository, but its URI could not be built: no account or ' +
+        'region was resolved (check the AWS credentials and --region). Otherwise ';
   return {
     kind: 'same-stack-ecr',
     repoLogicalId,
     unresolvedReason:
       `Container '${containerName}' in task '${taskLogicalId}' references same-stack ECR repository '${repoLogicalId}'${via}. ` +
-      'cdkd local run-task cannot resolve the repository URI without state — ' +
-      'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ' +
+      cause +
       'build via ContainerImage.fromAsset, pin a public image, or pass --image-override to build it from a local Dockerfile.',
   };
 }
@@ -366,7 +536,9 @@ export function assertEcsTaskImagesResolvable(
 function tryResolveImageGetAtt(
   raw: unknown,
   resources: Record<string, TemplateResource>,
-  context: EcsImageResolutionContext | undefined
+  context: EcsImageResolutionContext | undefined,
+  /** Build a missing attribute from the record (one-key images only). */
+  derive: boolean
 ): { kind: 'resolved'; uri: string } | { kind: 'needs-state'; repoLogicalId: string } | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -397,7 +569,12 @@ function tryResolveImageGetAtt(
   if (attr !== 'RepositoryUri' && attr !== 'Arn') return undefined;
 
   const cached = context?.stateResources?.[logicalId]?.attributes?.[attr];
-  if (typeof cached === 'string' && cached.length > 0) return { kind: 'resolved', uri: cached };
+  const recorded = derive
+    ? recordedRepositoryAttribute(logicalId, attr, context)
+    : typeof cached === 'string' && cached.length > 0
+      ? cached
+      : undefined;
+  if (recorded !== undefined) return { kind: 'resolved', uri: recorded };
   // A `RepositoryUri` GetAtt with no state-recorded value is the same
   // unresolvable same-stack pin as the `Fn::Join` shape. (`Arn` is not an
   // image URI, so it keeps falling through to the unparseable-Image error.)

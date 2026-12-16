@@ -117,7 +117,15 @@ function agentCoreStack(): StackInfo {
     artifactId: 'AccountSourceStack',
     dependencyNames: [],
     region: 'us-east-1',
-    template: { Resources: {} },
+    template: {
+      Resources: {
+      Agent: {
+      Type: 'AWS::BedrockAgentCore::Runtime',
+      // An env value reads the account: it is asked only then (go-to-k/cdkd#8440).
+      Properties: { EnvironmentVariables: { ACCOUNT: { Ref: 'AWS::AccountId' } } },
+      },
+    },
+    },
   } as unknown as StackInfo;
 }
 
