@@ -69,6 +69,7 @@ import {
   pickCandidateStack,
 } from './image-context.js';
 import {
+  applyPerContainerImages,
   applyPerContainerNames,
   prepareCrossStackPass,
   runCrossStackPostPass,
@@ -383,13 +384,23 @@ async function runTask(
     // same-stack ECR Repository refs) get rewritten in-place during
     // `parseContainerImage`. STS / state-load are lazy — we only fire them
     // when at least one stack's template references the placeholders.
-    const { context: imageContext, stateRecordRegion } = await buildEcsImageResolutionContext(
-      candidate,
-      stateProvider,
-      options,
-      target
-    );
+    const {
+      context: imageContext,
+      stateRecordRegion,
+      accountLookup,
+    } = await buildEcsImageResolutionContext(candidate, stateProvider, options, target);
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
+    // Mixed mode: a container routing ECR apart takes its own record's image
+    // (go-to-k/cdkd#8440), before the override selection reads the images.
+    await applyPerContainerImages(
+      task,
+      target,
+      stacks,
+      candidate,
+      options,
+      imageContext,
+      accountLookup
+    );
     // Registered before the override selection below: its boot prompt can wait
     // on stdin, and a SIGTERM there must still run `cleanup` (the `--ca-bundle`
     // temp directory and the state provider), as it did when the prompt ran

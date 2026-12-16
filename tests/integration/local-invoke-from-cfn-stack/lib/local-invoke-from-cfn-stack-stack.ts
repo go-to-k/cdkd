@@ -133,15 +133,24 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       emptyOnDelete: true,
     });
     const repoUri = (repo.node.defaultChild as ecr.CfnRepository).attrRepositoryUri;
+    // Fargate refuses an ECR image without an execution role. `fromRegistry`
+    // over a GetAtt URI adds none, so the role is explicit; the image stays
+    // the `Fn::GetAtt RepositoryUri` shape this arm exercises.
+    const ecrExecutionRole = new iam.Role(this, 'EcrTaskExecutionRole', {
+      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
+    });
+    repo.grantPull(ecrExecutionRole);
     const ecrTask = new ecs.FargateTaskDefinition(this, 'EcrTask', {
       cpu: 256,
       memoryLimitMiB: 512,
+      executionRole: ecrExecutionRole,
     });
     ecrTask.addContainer('Main', {
       image: ecs.ContainerImage.fromRegistry(repoUri),
       command: ['sh', '-c', 'echo ECR_TASK'],
     });
     new cdk.CfnOutput(this, 'EcrTaskRoleArn', { value: ecrTask.taskRole.roleArn });
+    new cdk.CfnOutput(this, 'EcrTaskExecutionRoleArn', { value: ecrExecutionRole.roleArn });
     new cdk.CfnOutput(this, 'AgentRoleArn', { value: agent.role.roleArn });
     new cdk.CfnOutput(this, 'HandlerRoleArn', { value: handler.role!.roleArn });
   }

@@ -390,9 +390,10 @@ const routedDecision = (svc: string): RegExp => new RegExp(`realAwsException\\('
 /**
  * The decision an STS site on the local surface must take: a hop, or an
  * account lookup. A lookup may take the side the caller knows first (a
- * repository image's record, go-to-k/cdkd#8440): `<side> ?? realAwsException('STS')`.
+ * repository image's record, go-to-k/cdkd#8440), by these two spellings only:
+ * `realAwsSide ?? realAwsException('STS')`, `source.realAws ?? realAwsException('STS')`.
  */
-const STS_DECISION = /mixedModeActive\(\)|(?:[\w.]+ \?\? )?realAwsException\('STS'\)/;
+const STS_DECISION = /mixedModeActive\(\)|(?:(?:realAwsSide|source\.realAws) \?\? )?realAwsException\('STS'\)/;
 /**
  * `local run-task --assume-task-role` (go-to-k/cdkd#6147): the route is decided
  * PER CONTAINER by the caller (`planTaskRoleCredentials` →
@@ -409,6 +410,23 @@ const TASK_ROLE_ROUTE_DECISION = new RegExp(`${STS_DECISION.source}|route\\.real
  */
 const ROLE_EMULATION_FILE = 'src/local/role-permission-emulation.ts';
 const ROLE_EMULATION_DECISION = /args\.realAws\b/;
+
+describe('the STS decision accepts a caller-known side by its exact spellings only', () => {
+  const site = (args: string) => ({ args, above: '' });
+  it.each([
+    "{ profile, realAws: realAwsException('STS') }",
+    "{ profile, realAws: realAwsSide ?? realAwsException('STS') }",
+    "{ profile, realAws: source.realAws ?? realAwsException('STS') }",
+  ])('accepts %s', (args) => {
+    expect(passesRealAws(site(args), STS_DECISION)).toBe(true);
+  });
+  it.each([
+    "{ profile, realAws: true ?? realAwsException('STS') }",
+    "{ profile, realAws: anything.else ?? realAwsException('STS') }",
+  ])('refuses %s', (args) => {
+    expect(passesRealAws(site(args), STS_DECISION)).toBe(false);
+  });
+});
 
 describe('population: every AWS SDK client in src/ is accounted for', () => {
   const offenders: string[] = [];

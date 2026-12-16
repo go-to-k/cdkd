@@ -381,8 +381,12 @@ function sameStackEcrImage(
     'cdkd local run-task cannot resolve the repository URI without state — ' +
     'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ';
   const records = context?.stateResources;
+  // A state source that was passed but holds no record of the stack is named
+  // as such (cdk-local's remedy), never as a missing flag.
   const cause = !records
-    ? noStateCause
+    ? context?.stateLoadFailureMessage
+      ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
+      : noStateCause
     : !Object.hasOwn(records, repoLogicalId)
       ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
       : 'The loaded stack state records the repository, but its URI could not be built: no account or ' +

@@ -227,6 +227,7 @@ ECR_TASK_DEF_ARN=$(aws cloudformation describe-stack-resources --stack-name "${S
 ECR_REPO=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::ECR::Repository`].PhysicalResourceId | [0]' --output text)
 ECR_TASK_ROLE_ARN=$(stack_output EcrTaskRoleArn)
+ECR_EXECUTION_ROLE_ARN=$(stack_output EcrTaskExecutionRoleArn)
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 DEPLOYED_FUNCTION=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::Lambda::Function`].PhysicalResourceId | [0]' --output text)
@@ -235,7 +236,7 @@ RUNTIME_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}"
 REST_API_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::ApiGateway::RestApi`].PhysicalResourceId | [0]' --output text)
 for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN TASK_ROLE_ARN TASK_DEF_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID \
-  ECR_TASK_DEF_ARN ECR_REPO ECR_TASK_ROLE_ARN ACCOUNT; do
+  ECR_TASK_DEF_ARN ECR_REPO ECR_TASK_ROLE_ARN ECR_EXECUTION_ROLE_ARN ACCOUNT; do
   case "${!v}" in ''|None) echo "[verify] FAIL: could not read ${v} from the deployed stack"; exit 1 ;; esac
 done
 echo "[verify]   handler role: ${HANDLER_ROLE_ARN}; agent role: ${AGENT_ROLE_ARN}; runtime: ${RUNTIME_ID}"
@@ -627,7 +628,8 @@ if [ "${ECR_TASK_DEF_STATUS}" = "ACTIVE" ]; then
 fi
 assert_gone "ECR repository ${ECR_REPO} still exists after destroy" \
   aws ecr describe-repositories --repository-names "${ECR_REPO}" --region "${REGION}"
-for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${TASK_ROLE_ARN}" "${ECR_TASK_ROLE_ARN}" "${ROLE_ARN}"; do
+for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${TASK_ROLE_ARN}" "${ECR_TASK_ROLE_ARN}" \
+  "${ECR_EXECUTION_ROLE_ARN}" "${ROLE_ARN}"; do
   assert_gone "IAM role ${ROLE##*/} still exists after destroy" aws iam get-role --role-name "${ROLE##*/}"
 done
 # A list that comes back empty is gone; a failed list fails the run (set -e).

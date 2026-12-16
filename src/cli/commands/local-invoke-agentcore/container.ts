@@ -1,5 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
-import { agentCoreTargetContext } from './image-pseudo.js';
+import { resolveAgentCoreTargetWithImageContext } from './image-pseudo.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { Synthesizer, type SynthesisOptions } from '../../../synthesis/synthesizer.js';
@@ -11,7 +11,6 @@ import {
   AGENTCORE_A2A_PROTOCOL,
   AGENTCORE_MCP_PROTOCOL,
   pickAgentCoreCandidateStack,
-  resolveAgentCoreTarget,
   type ResolvedAgentCoreRuntime,
 } from '../../../local/agentcore-resolver.js';
 import { MCP_CONTAINER_PORT, MCP_PATH } from '../../../local/agentcore-mcp-client.js';
@@ -299,10 +298,10 @@ export async function rebuildAgentCoreContainer(args: {
     stateProvider && newCandidate
       ? await buildAgentCoreImageContext(newCandidate, stateProvider, options)
       : { context: undefined, loaded: undefined };
-  const newResolved = resolveAgentCoreTarget(
+  const newResolved = resolveAgentCoreTargetWithImageContext(
     resolvedTarget,
     newStacks,
-    agentCoreTargetContext(resolvedTarget, newStacks, newImageContext)
+    newImageContext
   );
 
   const boot = await bootAgentCoreContainer({

@@ -23,6 +23,7 @@
  */
 
 import type { TemplateResource } from '../types/resource.js';
+import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import {
   derivePseudoParametersFromRegion,
   type ImageResolutionContext,
@@ -81,54 +82,56 @@ export function imageRepositoryReference(
       ? { repoLogicalId: t.lid, needsAccount: attrNeedsAccount(t.lid, t.attr) }
       : undefined;
   }
-  const sub = subBody(obj);
-  if (sub !== undefined) {
-    let repo: string | undefined;
-    let needsAccount = false;
-    for (const m of sub.matchAll(/\$\{([^}]+)\}/g)) {
+  const scan = { repo: undefined as string | undefined, needsAccount: false };
+  const scanSub = (body: string): void => {
+    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
       const key = m[1]!;
-      if (key === 'AWS::AccountId') needsAccount = true;
+      if (key === 'AWS::AccountId') scan.needsAccount = true;
       const dot = key.indexOf('.');
       const lid = dot === -1 ? key : key.slice(0, dot);
       if (!isRepo(lid)) continue;
-      repo ??= lid;
-      if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) needsAccount = true;
+      scan.repo ??= lid;
+      if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) scan.needsAccount = true;
     }
-    return repo === undefined ? undefined : { repoLogicalId: repo, needsAccount };
-  }
-  if ('Fn::Join' in obj) {
-    const scan = { repo: undefined as string | undefined, needsAccount: false };
-    const walk = (node: unknown): void => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) return node.forEach(walk);
-      const o = node as Record<string, unknown>;
-      if (typeof o['Ref'] === 'string') {
-        if (o['Ref'] === 'AWS::AccountId') scan.needsAccount = true;
-        else if (isRepo(o['Ref'])) scan.repo ??= o['Ref'];
-        return;
+  };
+  // A `Fn::Join` element can be any intrinsic, a nested `Fn::Sub` included.
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const o = node as Record<string, unknown>;
+    if (typeof o['Ref'] === 'string') {
+      if (o['Ref'] === 'AWS::AccountId') scan.needsAccount = true;
+      else if (isRepo(o['Ref'])) scan.repo ??= o['Ref'];
+      return;
+    }
+    if ('Fn::GetAtt' in o) {
+      const t = getAttTarget(o['Fn::GetAtt']);
+      if (t && isRepo(t.lid)) {
+        scan.repo ??= t.lid;
+        if (attrNeedsAccount(t.lid, t.attr)) scan.needsAccount = true;
       }
-      if ('Fn::GetAtt' in o) {
-        const t = getAttTarget(o['Fn::GetAtt']);
-        if (t && isRepo(t.lid)) {
-          scan.repo ??= t.lid;
-          if (attrNeedsAccount(t.lid, t.attr)) scan.needsAccount = true;
-        }
-        return;
-      }
-      Object.values(o).forEach(walk);
-    };
-    walk(obj['Fn::Join']);
-    return scan.repo === undefined
-      ? undefined
-      : { repoLogicalId: scan.repo, needsAccount: scan.needsAccount };
-  }
-  return undefined;
+      return;
+    }
+    const body = subBody(o);
+    if (body !== undefined) scanSub(body);
+    Object.values(o).forEach(walk);
+  };
+  const sub = subBody(obj);
+  if (sub !== undefined) {
+    scanSub(sub);
+    walk(obj['Fn::Sub']);
+  } else if ('Fn::Join' in obj) walk(obj['Fn::Join']);
+  else return undefined;
+  return scan.repo === undefined
+    ? undefined
+    : { repoLogicalId: scan.repo, needsAccount: scan.needsAccount };
 }
 
 /**
  * The image pseudo parameters per referenced repository with a record, for
- * the images given. `lookupAccount(realAws, region)` asks the account of that
- * side; it is called at most once per side, and only when an image needs it.
+ * the images given. Per repository, the account is the run's own (already
+ * asked on that side, in the record's partition) or, only when an image needs it,
+ * `lookupAccount(side, region)`, which the caller memoizes per (side, region).
  */
 export async function buildImageRepoPseudoParameters(args: {
   images: readonly unknown[];
@@ -137,7 +140,14 @@ export async function buildImageRepoPseudoParameters(args: {
   recordRegion: string;
   /** Whether `repoLogicalId`'s record was read from real AWS (`imageRecordIsRealSide`). */
   realAwsFor: (repoLogicalId: string) => boolean;
+  /**
+   * The run's own pseudo parameters and the STS side they were asked on: the
+   * run's account is reused for a record on that side in the same partition.
+   */
+  run: { pseudo: PseudoParameters | undefined; side: boolean };
   lookupAccount: (realAws: boolean, region: string) => Promise<string | undefined>;
+  /** `${AWS::StackName}`, as the run's pseudo parameters carry it. */
+  stackName?: string | undefined;
 }): Promise<Record<string, PseudoParameters>> {
   const needs = new Map<string, boolean>();
   for (const image of args.images) {
@@ -145,27 +155,58 @@ export async function buildImageRepoPseudoParameters(args: {
     if (!ref || !Object.hasOwn(args.stateResources, ref.repoLogicalId)) continue;
     needs.set(ref.repoLogicalId, (needs.get(ref.repoLogicalId) ?? false) || ref.needsAccount);
   }
-  const accounts = new Map<boolean, Promise<string | undefined>>();
   const out: Record<string, PseudoParameters> = {};
   for (const [lid, needsAccount] of needs) {
-    let accountId: string | undefined;
-    if (needsAccount) {
-      const realAws = args.realAwsFor(lid);
-      if (!accounts.has(realAws))
-        accounts.set(realAws, args.lookupAccount(realAws, args.recordRegion));
-      accountId = await accounts.get(realAws);
-    }
+    const realAws = args.realAwsFor(lid);
+    const runAccount =
+      realAws === args.run.side && samePartition(args.run.pseudo?.region, args.recordRegion)
+        ? args.run.pseudo?.accountId
+        : undefined;
+    const accountId =
+      runAccount ??
+      (needsAccount ? await args.lookupAccount(realAws, args.recordRegion) : undefined);
     const p = derivePseudoParametersFromRegion(args.recordRegion, accountId);
-    if (p) out[lid] = p;
+    if (p) out[lid] = { ...p, ...(args.stackName !== undefined && { stackName: args.stackName }) };
   }
   return out;
 }
 
-/** Every container `Image` of the template's task definitions. */
-export function templateTaskImages(resources: Record<string, TemplateResource>): unknown[] {
+function samePartition(a: string | undefined, b: string): boolean {
+  return (
+    a !== undefined &&
+    derivePartitionAndUrlSuffix(a).partition === derivePartitionAndUrlSuffix(b).partition
+  );
+}
+
+/**
+ * Memoize an account lookup per (side, region): the image and the run's own
+ * pseudo parameters share one STS call (and one failure warning) per pair.
+ */
+export function memoizeAccountLookup(
+  lookup: (realAws: boolean, region: string | undefined) => Promise<string | undefined>
+): (realAws: boolean, region: string | undefined) => Promise<string | undefined> {
+  const seen = new Map<string, Promise<string | undefined>>();
+  return (realAws, region) => {
+    const key = `${realAws}|${region ?? ''}`;
+    let hit = seen.get(key);
+    if (!hit) seen.set(key, (hit = lookup(realAws, region)));
+    return hit;
+  };
+}
+
+/**
+ * Every container `Image` of the template's task definitions, or of `only`
+ * (the task being run) when it names one of them.
+ */
+export function templateTaskImages(
+  resources: Record<string, TemplateResource>,
+  only?: string
+): unknown[] {
   const images: unknown[] = [];
-  for (const res of Object.values(resources)) {
-    if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
+  const pick =
+    only !== undefined && resources[only]?.Type === 'AWS::ECS::TaskDefinition' ? only : undefined;
+  for (const [lid, res] of Object.entries(resources)) {
+    if (res.Type !== 'AWS::ECS::TaskDefinition' || (pick !== undefined && lid !== pick)) continue;
     const defs = res.Properties?.['ContainerDefinitions'];
     if (!Array.isArray(defs)) continue;
     for (const c of defs) {

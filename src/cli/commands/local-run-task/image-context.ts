@@ -1,5 +1,4 @@
 import { getLogger } from '../../../utils/logger.js';
-import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
   emulatorDefaultRegion,
@@ -16,8 +15,8 @@ import { stackForPathFormTarget } from '../../cdk-path.js';
 import { loadBootstrapContainerRepo } from '../local-state-loader.js';
 import type { LocalStateProvider } from '../../../local/local-state-provider.js';
 import type { LocalRunTaskOptions } from './types.js';
-import { resolveStackAccountId } from './stack-account.js';
 import {
+  realAwsException,
   stateRecordProvenance,
   stateRoleRecordIsEmulatorSide,
 } from '../../../local/local-aws-wiring.js';
@@ -25,7 +24,11 @@ import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { withDeployedStackName } from '../local-state-source.js';
 import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
 import { readEnvOverridesFile } from './env-overrides.js';
-import { imagePseudoParametersForTask } from './image-pseudo.js';
+import {
+  createRunTaskAccountLookup,
+  imagePseudoParametersForTask,
+  type RunTaskAccountLookup,
+} from './image-pseudo.js';
 
 /**
  * A stack's SSM-typed parameter values in the image context's keys
@@ -128,7 +131,12 @@ export async function buildEcsImageResolutionContext(
   options: LocalRunTaskOptions,
   /** The run's target, scoping the `--from-cfn-stack` attribute read-back. */
   target?: string
-): Promise<{ context?: EcsImageResolutionContext; stateRecordRegion?: string }> {
+): Promise<{
+  context?: EcsImageResolutionContext;
+  stateRecordRegion?: string;
+  /** The run's account lookup, for the per-container image pass (go-to-k/cdkd#8440). */
+  accountLookup?: RunTaskAccountLookup;
+}> {
   const logger = getLogger();
   if (!candidate) return {};
 
@@ -159,6 +167,13 @@ export async function buildEcsImageResolutionContext(
   // not part of the resolver's contract — it only scopes the cross-stack
   // resolver the caller builds afterwards (issue #1836).
   let stateRecordRegion: string | undefined;
+  // The loaded record's region and provenance, for the repository images.
+  let imageRecord:
+    | { region: string; realSideLogicalIds?: readonly string[] | undefined }
+    | undefined;
+  // One STS call per (side, region), shared by the image and env pseudo
+  // parameters (go-to-k/cdkd#8440).
+  const accountLookup = createRunTaskAccountLookup(options);
 
   // An image `Fn::Sub` naming only pseudo parameters loads the record too, for
   // its region, but only when nothing above the record in the region chain
@@ -192,20 +207,18 @@ export async function buildEcsImageResolutionContext(
         ctx.stateRealSideLogicalIds = provenance.realSideLogicalIds;
       }
       stateRecordRegion = loaded.region;
-      // A same-stack repository image builds from the record's own region and
-      // side, never the run's (go-to-k/cdkd#8440).
-      ctx.imagePseudoParameters = await imagePseudoParametersForTask(
-        candidate,
-        ctx.stateResources,
-        loaded.region,
-        provenance.realSideLogicalIds,
-        options
-      );
+      imageRecord = { region: loaded.region, realSideLogicalIds: provenance.realSideLogicalIds };
       // A `Ref` to an SSM-typed template parameter (go-to-k/cdkd#6307), read
       // only when an env / secret / command value needs substituting, as cdk-local gates it.
       if (needs.needsEnvOrSecretSubstitution) {
         Object.assign(ctx, await stateSsmParametersForImageContext(stateProvider, candidate));
       }
+    } else {
+      // A state source was passed but holds no record of the stack: the image
+      // refusal names that, not a missing flag.
+      ctx.stateLoadFailureMessage =
+        (stateProvider as { getLastLoadError?: () => string | undefined }).getLastLoadError?.() ??
+        `${stateProvider.label} has no state for stack '${candidate.stackName}'`;
     }
   } else if (!stateProvider && needs.needsStateResources) {
     // `--image-override` can replace a same-stack ECR image, so the warning is
@@ -243,20 +256,7 @@ export async function buildEcsImageResolutionContext(
           'Pass --region, set AWS_REGION, or declare env.region on the CDK stack.'
       );
     }
-    let accountId: string | undefined;
-    try {
-      accountId = await resolveStackAccountId({
-        region,
-        profile: options.profile,
-        fromState: options.fromState,
-        fromCfnStack: options.fromCfnStack,
-      });
-    } catch (err) {
-      logger.warn(
-        `Resolver needs \${AWS::AccountId} but STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
-          'Substitution will be skipped; affected env / secret entries will be dropped with per-key warnings.'
-      );
-    }
+    const accountId = await accountLookup(realAwsException('STS'), region);
     const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
     ctx.pseudoParameters = withDeployedStackName(
       {
@@ -270,6 +270,22 @@ export async function buildEcsImageResolutionContext(
       options,
       candidate.stackName
     );
+  }
+
+  // A same-stack repository image builds from the record's own region and
+  // side, never the run's; the run's account is reused on its own side
+  // (go-to-k/cdkd#8440).
+  if (imageRecord && ctx.stateResources) {
+    ctx.imagePseudoParameters = await imagePseudoParametersForTask({
+      candidate,
+      target,
+      stateResources: ctx.stateResources,
+      recordRegion: imageRecord.region,
+      realSideLogicalIds: imageRecord.realSideLogicalIds,
+      options,
+      lookup: accountLookup,
+      runPseudo: ctx.pseudoParameters,
+    });
   }
 
   // Issue #1025: a container Image targets an ECR repo whose name does not
@@ -303,7 +319,11 @@ export async function buildEcsImageResolutionContext(
     }
   }
 
-  return { context: ctx, ...(stateRecordRegion !== undefined && { stateRecordRegion }) };
+  return {
+    context: ctx,
+    ...(stateRecordRegion !== undefined && { stateRecordRegion }),
+    accountLookup,
+  };
 }
 
 /**

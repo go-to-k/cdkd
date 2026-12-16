@@ -8,17 +8,24 @@
  * region vs `--region`), driven through the real context builders of both
  * commands that resolve a repository image (`run-task`, `invoke-agentcore`).
  * Only STS and the routing switch are faked: the fake STS answers by the
- * route the client was built for, so a wrong route is a wrong account.
+ * route the client was built for and by its region's partition (a China
+ * region answers a China account), so a wrong route or region is a wrong
+ * account.
  */
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-const wiring = vi.hoisted(() => ({ current: undefined as unknown }));
+const wiring = vi.hoisted(() => ({
+  current: undefined as unknown,
+  groups: undefined as undefined | ((items: unknown[]) => unknown[]),
+}));
 vi.mock('cdk-local/internal', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   takeAwsEmulatorStateSourceHint: () => undefined,
   getActiveWorkloadAwsWiring: () => wiring.current,
-  // Mixed mode here excepts ECR only: STS and IAM stay on the emulator.
-  isAwsServiceRoutedToEmulator: (service: string) => service !== 'ECR',
+  groupWorkloadsRoutedApart: (items: unknown[]) => wiring.groups?.(items) ?? [],
+  // Mixed mode here excepts ECR for the `app` container only: STS and IAM stay on the emulator.
+  isAwsServiceRoutedToEmulator: (service: string, workload?: { containerName?: string }) =>
+    !(service === 'ECR' && workload?.containerName === 'app'),
 }));
 vi.mock('../../../src/utils/aws-client-defaults.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -35,19 +42,41 @@ const CALLER = '444444444444';
 const REAL_CALLER = '555555555555';
 const RECORDED = '999999999999';
 
-const sts = vi.hoisted(() => ({ calls: [] as Array<{ region?: string; realAws: boolean }> }));
+/** The account an STS in `region` answers: a China region's identity differs. */
+const inRegion = (account: string, region: string | undefined) =>
+  region?.startsWith('cn-') ? `6${account.slice(1)}` : account;
+const sts = vi.hoisted(() => ({
+  calls: [] as Array<{ region?: string; realAws: boolean }>,
+  fail: false,
+}));
 vi.mock('@aws-sdk/client-sts', () => ({
   STSClient: vi.fn((cfg: { __realAws: boolean; __caller: boolean; region?: string }) => ({
     send: async () => {
       sts.calls.push({ region: cfg.region, realAws: cfg.__realAws });
+      if (sts.fail) throw new Error('ExpiredToken');
       const w = wiring.current as { mode?: string; mixed?: unknown } | undefined;
-      if (w?.mode === 'emulator' || (w?.mixed && !cfg.__realAws)) return { Account: EMULATOR };
-      if (cfg.__realAws) return { Account: cfg.__caller ? REAL_CALLER : REAL_DEPLOY };
-      return { Account: cfg.__caller ? CALLER : DEPLOY };
+      const base =
+        w?.mode === 'emulator' || (w?.mixed && !cfg.__realAws)
+          ? EMULATOR
+          : cfg.__realAws
+            ? cfg.__caller
+              ? REAL_CALLER
+              : REAL_DEPLOY
+            : cfg.__caller
+              ? CALLER
+              : DEPLOY;
+      return { Account: inRegion(base, cfg.region) };
     },
     destroy: () => undefined,
   })),
   GetCallerIdentityCommand: vi.fn((input: unknown) => ({ input })),
+}));
+
+const groupProvider = vi.hoisted(() => ({ make: undefined as undefined | (() => unknown) }));
+vi.mock('../../../src/cli/commands/local-state-source.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createLocalStateProvider: () => groupProvider.make?.(),
+  resolveCfnFallbackRegion: async () => 'us-east-1',
 }));
 
 // The bootstrap-marker read (`--from-state` with a custom-named ECR image) asks
@@ -59,8 +88,8 @@ vi.mock('../../../src/cli/commands/local-state-loader.js', async (importOriginal
 
 import { buildEcsImageResolutionContext } from '../../../src/cli/commands/local-run-task/image-context.js';
 import { buildAgentCoreImageContext } from '../../../src/cli/commands/local-invoke-agentcore/image.js';
-import { agentCoreTargetContext } from '../../../src/cli/commands/local-invoke-agentcore/image-pseudo.js';
-import { resolveAgentCoreTarget } from '../../../src/local/agentcore-resolver.js';
+import { resolveAgentCoreTargetWithImageContext } from '../../../src/cli/commands/local-invoke-agentcore/image-pseudo.js';
+import { applyPerContainerImages } from '../../../src/cli/commands/local-run-task/per-container.js';
 import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
@@ -85,7 +114,9 @@ const SHAPES: Shape[] = [
   { name: 'Fn::Sub ${Repo.RepositoryUri}', image: { 'Fn::Sub': '${Repo.RepositoryUri}:v1' }, tag: ':v1' },
   {
     name: 'Fn::Sub over pseudo parameters and ${Repo}',
-    image: { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2' },
+    image: {
+      'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2',
+    },
     tag: ':v2',
     explicitAccount: true,
     agentCore: true,
@@ -99,6 +130,41 @@ const SHAPES: Shape[] = [
       ],
     },
     tag: ':latest',
+    agentCore: true,
+  },
+  {
+    // `Ref AWS::AccountId` asks for the account even beside recorded attributes.
+    name: 'Fn::Join over Ref AWS::AccountId',
+    image: {
+      'Fn::Join': [
+        '',
+        [
+          { Ref: 'AWS::AccountId' },
+          '.dkr.ecr.',
+          { Ref: 'AWS::Region' },
+          '.',
+          { Ref: 'AWS::URLSuffix' },
+          '/',
+          { Ref: 'Repo' },
+          ':j1',
+        ],
+      ],
+    },
+    tag: ':j1',
+    explicitAccount: true,
+    agentCore: true,
+  },
+  {
+    // A `Fn::Sub` nested in the Join names the account, beside a separate `Ref: Repo`.
+    name: 'Fn::Join over a nested Fn::Sub',
+    image: {
+      'Fn::Join': [
+        '',
+        [{ 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/' }, { Ref: 'Repo' }, ':j2'],
+      ],
+    },
+    tag: ':j2',
+    explicitAccount: true,
     agentCore: true,
   },
 ];
@@ -210,7 +276,7 @@ const agentStack = (image: unknown) =>
 
 function expected(shape: Shape, source: Source, region: string): { uri: string; stsRegion?: string } {
   const derived = !source.recorded || shape.explicitAccount;
-  const account = derived ? source.account : RECORDED;
+  const account = derived ? inRegion(source.account, region) : RECORDED;
   return {
     uri: `${account}.dkr.ecr.${region}.${suffixOf(region)}/${REPO}${shape.tag}`,
     ...(derived && { stsRegion: region }),
@@ -219,7 +285,11 @@ function expected(shape: Shape, source: Source, region: string): { uri: string; 
 
 afterEach(() => {
   wiring.current = undefined;
+  wiring.groups = undefined;
+  groupProvider.make = undefined;
   sts.calls = [];
+  sts.fail = false;
+  vi.restoreAllMocks();
 });
 
 const CASES = SHAPES.flatMap((shape) =>
@@ -265,9 +335,116 @@ describe('local run-task: a same-stack repository image builds from where its re
     );
     const task = resolveEcsTaskTarget('Task', [stack], context);
     expect(task.containers[0]!.image).toMatchObject({
-      uri: `${CALLER}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}`,
+      uri: `${inRegion(CALLER, 'cn-north-1')}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}`,
     });
     expect(task.containers[0]!.environment).toMatchObject({ R: 'us-east-1' });
+    // The run's account is another partition's: the image asks its own region.
+    expect(sts.calls.map((c) => c.region)).toEqual(['us-east-1', 'cn-north-1']);
+  });
+
+  it("reuses the run's account on the same side and partition: one STS call", async () => {
+    const source = SOURCES[1]!;
+    const stack = taskStack(SHAPES[0]!.image, [{ Name: 'A', Value: { Ref: 'AWS::AccountId' } }]);
+    const { context } = await buildEcsImageResolutionContext(
+      stack,
+      provider(source, 'eu-west-1') as never,
+      { ...source.options, region: 'us-east-1' } as never
+    );
+    const task = resolveEcsTaskTarget('Task', [stack], context);
+    expect(task.containers[0]!.image).toMatchObject({
+      uri: `${CALLER}.dkr.ecr.eu-west-1.amazonaws.com/${REPO}`,
+    });
+    expect(task.containers[0]!.environment).toMatchObject({ A: CALLER });
+    expect(sts.calls.map((c) => c.region)).toEqual(['us-east-1']);
+  });
+
+  it('asks no account for a task that is not the one being run', async () => {
+    const source = SOURCES[1]!;
+    const stack = stackWith({
+      Task: {
+        Type: 'AWS::ECS::TaskDefinition',
+        Properties: { ContainerDefinitions: [{ Name: 'app', Image: 'public.ecr.aws/x/y:1' }] },
+      },
+      Other: {
+        Type: 'AWS::ECS::TaskDefinition',
+        Properties: {
+          ContainerDefinitions: [{ Name: 'o', Image: { 'Fn::GetAtt': ['Repo', 'RepositoryUri'] } }],
+        },
+      },
+    });
+    await buildEcsImageResolutionContext(
+      stack,
+      provider(source, 'us-east-1') as never,
+      { ...source.options, region: 'us-east-1' } as never,
+      'Task'
+    );
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('asks no account for a repository the loaded state has no record of', async () => {
+    const source = SOURCES[1]!;
+    const stack = taskStack({ 'Fn::GetAtt': ['Repo2', 'RepositoryUri'] });
+    (stack.template.Resources as Record<string, unknown>)['Repo2'] = {
+      Type: 'AWS::ECR::Repository',
+      Properties: {},
+    };
+    const { context } = await buildEcsImageResolutionContext(
+      stack,
+      provider(source, 'us-east-1') as never,
+      { ...source.options, region: 'us-east-1' } as never
+    );
+    const img = resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image;
+    expect(img.kind).toBe('same-stack-ecr');
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('a failed STS call warns once and names the URI as not buildable', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = vi.spyOn(getLogger(), 'warn');
+    sts.fail = true;
+    const source = SOURCES[1]!;
+    const stack = taskStack(SHAPES[0]!.image);
+    const { context } = await buildEcsImageResolutionContext(
+      stack,
+      provider(source, 'us-east-1') as never,
+      { ...source.options, region: 'us-east-1' } as never
+    );
+    const img = resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image;
+    expect(img.kind).toBe('same-stack-ecr');
+    expect(img.kind === 'same-stack-ecr' ? img.unresolvedReason : '').toContain(
+      'its URI could not be built'
+    );
+    const stsWarnings = warn.mock.calls.filter(([m]) => String(m).includes('GetCallerIdentity'));
+    expect(stsWarnings).toHaveLength(1);
+    expect(String(stsWarnings[0]![0])).toContain('ECR repository image URI cannot be built');
+  });
+
+  it('a failed STS call shared by env and image is asked and warned once', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = vi.spyOn(getLogger(), 'warn');
+    sts.fail = true;
+    const source = SOURCES[1]!;
+    const stack = taskStack(SHAPES[0]!.image, [{ Name: 'A', Value: { Ref: 'AWS::AccountId' } }]);
+    await buildEcsImageResolutionContext(
+      stack,
+      provider(source, 'us-east-1') as never,
+      { ...source.options, region: 'us-east-1' } as never
+    );
+    expect(sts.calls.map((c) => c.region)).toEqual(['us-east-1']);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('GetCallerIdentity'))).toHaveLength(1);
+  });
+
+  it('a state source without the stack names that, not a missing --from-state', async () => {
+    const stack = taskStack(SHAPES[0]!.image);
+    const empty = { ...provider(SOURCES[1]!, 'us-east-1'), load: vi.fn(async () => undefined) };
+    const { context } = await buildEcsImageResolutionContext(stack, empty as never, {
+      fromCfnStack: true,
+      region: 'us-east-1',
+    } as never);
+    const img = resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image;
+    const reason = img.kind === 'same-stack-ecr' ? img.unresolvedReason : '';
+    expect(reason).toContain('the state-source attempt failed');
+    expect(reason).not.toContain('pass --from-state');
   });
 });
 
@@ -283,12 +460,145 @@ describe('local invoke-agentcore: a same-stack repository ContainerUri builds fr
         provider(source, region.record) as never,
         { ...source.options, region: region.run } as never
       );
-      const resolved = resolveAgentCoreTarget(
-        'Agent',
-        [stack],
-        agentCoreTargetContext('Agent', [stack], context)
-      );
-      expect(resolved.containerUri).toBe(expected(shape, source, region.record).uri);
+      const resolved = resolveAgentCoreTargetWithImageContext('Agent', [stack], context);
+      const want = expected(shape, source, region.record);
+      expect(resolved.containerUri).toBe(want.uri);
+      // Nothing else reads the run's account: a recorded URI asks none, a
+      // derivation asks once, in the record's region.
+      expect(sts.calls.map((c) => c.region)).toEqual(want.stsRegion ? [want.stsRegion] : []);
     }
   );
+
+  const JOIN = SHAPES.find((s) => s.name === 'fromEcrRepository Fn::Join')!;
+  const authorizer = {
+    CustomJWTAuthorizer: {
+      DiscoveryUrl: {
+        'Fn::Sub':
+          'https://idp.example.com/${AWS::AccountId}/${AWS::StackName}/.well-known/openid-configuration',
+      },
+      AllowedAudience: [{ 'Fn::Sub': '${AWS::StackName}-aud' }],
+    },
+  };
+  it.each([
+    ['--from-cfn-stack, attribute-less', SOURCES[1]!],
+    ['--from-state, attributes recorded', SOURCES[0]!],
+  ])(
+    'the JWT authorizer beside a China repository image keeps the run pseudo parameters (%s)',
+    async (_, source) => {
+      const stack = agentStack(JOIN.image);
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)[
+        'AuthorizerConfiguration'
+      ] = authorizer;
+      const { context } = await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'cn-north-1') as never,
+        { ...source.options, region: 'us-east-1' } as never
+      );
+      const resolved = resolveAgentCoreTargetWithImageContext('Agent', [stack], context);
+      expect(resolved.jwtAuthorizer).toMatchObject({
+        discoveryUrl: `https://idp.example.com/${source.account}/S/.well-known/openid-configuration`,
+        allowedAudience: ['S-aud'],
+      });
+      expect(resolved.containerUri).toBe(expected(JOIN, source, 'cn-north-1').uri);
+    }
+  );
+
+  it.each(['Agent', 'S:Agent', '*:Agent', 'S*:Agent', 'S/Agent'])(
+    'finds the runtime by the target form %s',
+    async (target) => {
+      const source = SOURCES[1]!;
+      const stack = agentStack(JOIN.image);
+      stack.template.Resources!['Agent']!.Metadata = { 'aws:cdk:path': 'S/Agent/Resource' };
+      const { context } = await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'cn-north-1') as never,
+        { ...source.options, region: 'us-east-1' } as never
+      );
+      expect(resolveAgentCoreTargetWithImageContext(target, [stack], context).containerUri).toBe(
+        expected(JOIN, source, 'cn-north-1').uri
+      );
+    }
+  );
+});
+
+describe('local run-task, AWS Emulator mixed mode: a container routing ECR apart takes its own record', () => {
+  function twoContainerStack(): StackInfo {
+    const image = { 'Fn::GetAtt': ['Repo', 'RepositoryUri'] };
+    return stackWith({
+      Task: {
+        Type: 'AWS::ECS::TaskDefinition',
+        Properties: {
+          ContainerDefinitions: [
+            { Name: 'app', Image: image },
+            { Name: 'side', Image: image },
+          ],
+        },
+      },
+    });
+  }
+
+  it.each([
+    ['the real copy', true],
+    ['no copy on its side', false],
+  ])('%s', async (_, hasCopy) => {
+    wiring.current = { mixed: {} };
+    // `app` excepts ECR; `side` follows `Parameters` (the emulator copy).
+    wiring.groups = (items) => [
+      { workload: { containerName: 'app' }, items: (items as Array<{ name: string }>).filter((c) => c.name === 'app') },
+    ];
+    const emulatorCopy: Source = { ...SOURCES[5]! };
+    const realCopy: Source = { ...SOURCES[3]! };
+    groupProvider.make = () => ({
+      ...provider(realCopy, 'us-east-1'),
+      ...(!hasCopy && { load: vi.fn(async () => undefined) }),
+    });
+    const stack = twoContainerStack();
+    const options = { fromCfnStack: true, region: 'us-east-1' };
+    const { context, accountLookup } = await buildEcsImageResolutionContext(
+      stack,
+      provider(emulatorCopy, 'us-east-1') as never,
+      options as never,
+      'Task'
+    );
+    const task = resolveEcsTaskTarget('Task', [stack], context);
+    await applyPerContainerImages(task, 'Task', [stack], stack, options as never, context, accountLookup);
+    const byName = Object.fromEntries(task.containers.map((c) => [c.name, c.image]));
+    expect(byName['side']).toMatchObject({ uri: `${EMULATOR}.dkr.ecr.us-east-1.amazonaws.com/${REPO}` });
+    if (hasCopy) {
+      expect(byName['app']).toMatchObject({ uri: `${REAL_CALLER}.dkr.ecr.us-east-1.amazonaws.com/${REPO}` });
+    } else {
+      expect(byName['app']?.kind).toBe('same-stack-ecr');
+    }
+  });
+});
+
+describe('every invoke-agentcore runtime resolution keeps the image apart', () => {
+  it('no src file calls resolveAgentCoreTarget but the wrapper', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join, relative } = await import('node:path');
+    const root = join(__dirname, '../../..');
+    const allowed = new Set(['src/cli/commands/local-invoke-agentcore/image-pseudo.ts']);
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (full.endsWith('.ts')) {
+          const rel = relative(root, full);
+          if (!allowed.has(rel) && /\bresolveAgentCoreTarget\(/.test(readFileSync(full, 'utf8'))) {
+            offenders.push(rel);
+          }
+        }
+      }
+    };
+    walk(join(root, 'src'));
+    expect(offenders).toEqual([]);
+    // The two call sites go through the wrapper.
+    for (const site of [
+      'src/cli/commands/local-invoke-agentcore/command.ts',
+      'src/cli/commands/local-invoke-agentcore/container.ts',
+    ]) {
+      expect(readFileSync(join(root, site), 'utf8')).toMatch(/resolveAgentCoreTargetWithImageContext\(/);
+    }
+  });
 });

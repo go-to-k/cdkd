@@ -2,8 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { getLogger } from '../../../utils/logger.js';
 import { readCdkPathOrUndefined } from '../../cdk-path.js';
-import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
-import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { displayAssemblyPath } from '../../../utils/assembly-path.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
@@ -40,7 +39,6 @@ import {
 } from '../../../assets/asset-manifest-loader.js';
 import type { FileAsset } from '../../../types/assets.js';
 import {
-  resolveStackAccountId,
   assumeRoleFallbackWarning,
   resolveAssumeRoleArn,
   assumeAgentCoreExecutionRole,
@@ -48,7 +46,13 @@ import {
 import { platformToArchitecture } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
-import { agentCoreImagePseudoParameters, type AgentCoreImageContext } from './image-pseudo.js';
+import { realAwsException } from '../../../local/local-aws-wiring.js';
+import {
+  agentCoreImagePseudoParameters,
+  agentCoreRunNeedsAccount,
+  createAgentCoreAccountLookup,
+  type AgentCoreImageContext,
+} from './image-pseudo.js';
 
 /**
  * Acquire the agent image. A CODE artifact (managed runtime) is built from
@@ -497,7 +501,6 @@ export async function buildAgentCoreImageContext(
   stateProvider: LocalStateProvider,
   options: LocalInvokeAgentCoreOptions
 ): Promise<{ context: AgentCoreImageContext | undefined; loaded: LocalStateRecord | undefined }> {
-  const logger = getLogger();
   // Loaded first: an env-agnostic stack has no synth region, and the state
   // record's region is where it was deployed (go-to-k/cdkd#6325).
   const loaded = await stateProvider.load(candidate.stackName, candidate.region);
@@ -510,22 +513,12 @@ export async function buildAgentCoreImageContext(
       emulatorDefaultRegion()
   );
 
-  let accountId: string | undefined;
-  try {
-    accountId = await resolveStackAccountId(
-      region,
-      options.profile,
-      options.fromState,
-      options.fromCfnStack
-    );
-  } catch (err) {
-    // cdkd-raw-beside-safe: the template is a `safeMsg` tag, which sanitizes
-    // every interpolation, `stateProvider.label` included.
-    logger.warn(
-      safeMsg`${stateProvider.label}: STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
-        'A same-stack ECR image URI referencing ${AWS::AccountId} may not resolve.'
-    );
-  }
+  // One STS call per (side, region), shared with the repository images, and
+  // only when something reads the run's account (go-to-k/cdkd#8440).
+  const lookup = createAgentCoreAccountLookup(options, stateProvider.label);
+  const accountId = agentCoreRunNeedsAccount(candidate)
+    ? await lookup(realAwsException('STS'), region)
+    : undefined;
 
   const context: AgentCoreImageContext = {};
   context.pseudoParameters = withDeployedStackName(
@@ -541,8 +534,8 @@ export async function buildAgentCoreImageContext(
     context.imagePseudoParameters = await agentCoreImagePseudoParameters(
       candidate,
       loaded,
-      options,
-      accountId
+      context.pseudoParameters,
+      lookup
     );
     if (stateProvider.resolveTemplateSsmParameters) {
       const ssm = await stateProvider.resolveTemplateSsmParameters(candidate.template);
