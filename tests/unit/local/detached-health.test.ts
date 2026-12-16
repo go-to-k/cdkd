@@ -181,7 +181,8 @@ describe('target group lookup', () => {
       TG: { Type: 'AWS::ElasticLoadBalancingV2::TargetGroup', Properties: {} },
       TG2: { Type: 'AWS::ElasticLoadBalancingV2::TargetGroup', Properties: {} },
     };
-    const found = targetGroupProbe(resources, 'TD', [app, container({ name: 'side', essential: false })]);
+    const side = container({ name: 'side', essential: false, portMappings: [{ containerPort: 81, protocol: 'tcp' }] });
+    const found = targetGroupProbe(resources, 'TD', [app, side]);
     expect(found).toMatchObject({ probe: { targetGroup: 'TG', containerName: 'app' } });
     expect(warn).toHaveBeenCalledWith(
       expect.stringMatching(/Several load balancer registrations .*Waiting on target group TG \(service Svc, container app port 8080\); not on TG2/)
@@ -489,6 +490,34 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
     await expect(
       waitForTaskHealth(t, started, { kind: 'container', containers: ['a', 'b'] }, opts)
     ).resolves.toMatchObject({ status: 'timeout', container: 'a' });
+  });
+  it('times out naming the watched container that is still not healthy', async () => {
+    states['c-app'] = ['running 0 healthy'];
+    states['c-side'] = ['running 0 starting'];
+    const t = task([container({ healthCheck }), container({ name: 'side', healthCheck })]);
+    const started = [
+      { name: 'app', id: 'c-app' },
+      { name: 'side', id: 'c-side' },
+    ];
+    await expect(
+      waitForTaskHealth(t, started, { kind: 'container', containers: ['app', 'side'] }, opts)
+    ).resolves.toMatchObject({ status: 'timeout', container: 'side' });
+  });
+  it('warns when an unreadable registration sits beside the usable one', () => {
+    const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => {});
+    const resources = {
+      ...albResources(),
+      Svc2: {
+        Type: 'AWS::ECS::Service',
+        Properties: {
+          TaskDefinition: { Ref: 'TD' },
+          LoadBalancers: [{ ContainerName: 'app', ContainerPort: { Ref: 'P' }, TargetGroupArn: { Ref: 'TG' } }],
+        },
+      },
+    };
+    expect(targetGroupProbe(resources, 'TD', [app])).toMatchObject({ probe: { targetGroup: 'TG' } });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/service Svc2 \(settings not literal\)/));
+    warn.mockRestore();
   });
   it('is not healthy while another essential container cannot be inspected', async () => {
     states['c-a'] = ['running 0 healthy'];
