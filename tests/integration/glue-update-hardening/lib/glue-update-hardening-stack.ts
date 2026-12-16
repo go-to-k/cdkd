@@ -480,11 +480,10 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
     // 19. go-to-k/cdkd#8439: a MYSQL connection authenticating through a
     //     secret. Its own secret, not `basicAuthenticationCredentials`: Glue
     //     stores those in a secret it creates and leaves behind on delete.
+    //     Secrets Manager generates the value, so no credential is in the
+    //     template (the connection is never validated against a database).
     const authSecret = new secretsmanager.Secret(this, 'AuthConnectionSecret', {
       secretName: `${this.stackName}-auth-conn`.toLowerCase(),
-      secretStringValue: cdk.SecretValue.unsafePlainText(
-        JSON.stringify({ username: 'cdkd', password: 'cdkd-integ-not-a-secret' })
-      ),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     new glue.CfnConnection(this, 'AuthConnection', {

@@ -1546,7 +1546,7 @@ for chk in \
   fi
 done
 echo "    OK: all Glue resources are gone"
-assert_gone "secret ${AUTH_SECRET_NAME} still exists after destroy (issue #8439)" \
+assert_gone "secret ${AUTH_SECRET_NAME} is still present after the teardown (issue #8439)" \
   aws secretsmanager describe-secret --secret-id "${AUTH_SECRET_NAME}" --region "${REGION}"
 
 assert_gone "log group ${TAGGED_LG_NAME} still exists after destroy" \
