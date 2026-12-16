@@ -230,7 +230,8 @@ export class S3LifecycleStack extends cdk.Stack {
     // delivery ON, on a LIVE bucket, with no warning anywhere.
     //
     // A template-path deploy REFUSES the value on create AND, since issue
-    // #3740, on update too (only the rollback revert arms and
+    // #3740, on update too (since #7896 the scalar pre-flight refuses a string
+    // like 'yes' first) (only the rollback revert arms and
     // `cdkd drift --revert` still warn and SKIP the whole notification
     // configuration). So phase 1 deploys a usable `false`, and phase 2b
     // (`CDKD_TEST_EB_MALFORMED=true`, on top of the phase-2 template) replaces

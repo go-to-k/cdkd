@@ -1922,11 +1922,14 @@ assert_lifecycle_baseline "phase 2r" 4 365 60
 
 # --- Phase 2b: a MALFORMED EventBridgeEnabled on the template path (#1759, #3740)
 # The same bucket's EventBridgeEnabled becomes the string 'yes' on top of the
-# phase-2 template. Since issue #3740 a template-path update REFUSES it before
-# any write (the rollback revert arms and `drift --revert` keep the #1759
-# warn-and-skip; unit-covered in s3-bucket-provider-applier-template-refusal).
-# The deploy must fail NAMING the value, and AWS must still hold no block —
-# the #1759 property (a value cdkd cannot read never ENABLES delivery), now
+# phase-2 template. A template-path deploy REFUSES it before any write: since
+# #7896 the scalar pre-flight (`validateScalarTypes`, a string CloudFormation
+# would not convert to the schema's Boolean) owns that refusal and fires before
+# the #3740 applier guard, which no template literal reaches any more (the
+# guard stays unit-covered in s3-bucket-provider-applier-template-refusal; the
+# rollback revert arms and `drift --revert` keep the #1759 warn-and-skip,
+# phase 2c). The deploy must fail NAMING the value, and AWS must still hold no
+# block — the #1759 property (a value cdkd cannot read never ENABLES delivery),
 # reached through the refusal.
 echo "==> Phase 2b: re-deploy with a MALFORMED EventBridgeEnabled — must be REFUSED before any write"
 set +e
@@ -1940,11 +1943,11 @@ if [ "${PHASE2B_RC}" -eq 0 ]; then
   echo "FAIL [phase 2b]: the malformed EventBridgeEnabled deployed (exit 0); issue #3740 refuses it on the template path" >&2
   exit 1
 fi
-# Two independent markers on the refusal: the guard's own sentence and the
-# pre-flight's suffix. A wording drift in either fails loudly here.
-if ! grep -q 'EventBridgeEnabled must be a boolean' <<<"${PHASE2B_PLAIN}" ||
-   ! grep -q 'fix the template value' <<<"${PHASE2B_PLAIN}"; then
-  echo "FAIL [phase 2b]: the deploy failed, but not with the #3740 template-path refusal" >&2
+# Two independent markers on the #7896 refusal: the member and its type, and
+# the CloudFormation verdict. A wording drift in either fails loudly here.
+if ! grep -qF 'EbMalformedBucket (AWS::S3::Bucket): #/NotificationConfiguration.EventBridgeConfiguration.EventBridgeEnabled: expected type: Boolean, found: String' <<<"${PHASE2B_PLAIN}" ||
+   ! grep -qF 'CloudFormation refuses it too' <<<"${PHASE2B_PLAIN}"; then
+  echo "FAIL [phase 2b]: the deploy failed, but not with the #7896 scalar refusal of EventBridgeEnabled" >&2
   exit 1
 fi
 echo "    [phase 2b] the malformed EventBridgeEnabled was REFUSED (exit ${PHASE2B_RC})"
