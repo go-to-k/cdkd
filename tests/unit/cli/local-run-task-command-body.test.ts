@@ -653,28 +653,37 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     }
   );
 
-  it('KEEPS and NAMES the wiring files under --detach when no task record can be written (go-to-k/cdkd#8401)', async () => {
-    setEnv('HOME', credsDir);
-    const ca = path.join(credsDir, 'ca.pem');
-    writeFileSync(ca, rootCertificates[0]!);
-    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
-    vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
-    const { getLogger } = await import('../../../src/utils/logger.js');
-    const info = vi.spyOn(getLogger(), 'info');
-    let output: string;
-    try {
-      await runTask(['--detach', '--ca-bundle', ca]);
-      output = info.mock.calls.map(([message]) => message).join('\n');
-    } finally {
-      info.mockRestore();
+  it.each(['--detach', '--keep-running'])(
+    'KEEPS and NAMES the wiring files under %s when no task record can be written (go-to-k/cdkd#8401)',
+    async (flag) => {
+      setEnv('HOME', credsDir);
+      const ca = path.join(credsDir, 'ca.pem');
+      writeFileSync(ca, rootCertificates[0]!);
+      const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+      vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const info = vi.spyOn(getLogger(), 'info');
+      let output: string;
+      try {
+        await runTask([flag, '--ca-bundle', ca]);
+        if (flag === '--keep-running') {
+          // The retain hook the run's cleanup consults before keeping the containers.
+          const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+          expect(options.retainTask()).toBe(true);
+        }
+        output = info.mock.calls.map(([message]) => message).join('\n');
+      } finally {
+        info.mockRestore();
+      }
+      const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+      const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+      // The dispose cdkd's exit hook runs.
+      wiring.setActiveWorkloadAwsWiring(undefined);
+      expect(existsSync(dir)).toBe(true);
+      expect(output).toContain(dir);
+      wiring.removeKeptWorkloadTempDir(dir);
     }
-    const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
-    const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
-    wiring.setActiveWorkloadAwsWiring(undefined);
-    expect(existsSync(dir)).toBe(true);
-    expect(output).toContain(dir);
-    wiring.removeKeptWorkloadTempDir(dir);
-  });
+  );
 
   it('NAMES the credentials file on the double-^C force-exit', async () => {
     // Issue [#3410](https://github.com/go-to-k/cdkd/issues/3410). The second ^C

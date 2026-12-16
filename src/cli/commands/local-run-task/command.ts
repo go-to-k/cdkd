@@ -239,7 +239,14 @@ async function runTask(
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
-              if (!identity) return true; // Manual cleanup on non-Docker clients.
+              if (!identity) {
+                // Manual cleanup on non-Docker clients. go-to-k/cdkd#8401: the
+                // containers keep mounting the wiring's temp files, and no task
+                // record can remove them: keep and name them.
+                const notice = strandedWiringNotice(keepWiringTempDirs());
+                if (notice) getLogger().info(notice);
+                return true;
+              }
               if (!state.startedContainers.length) return false;
               try {
                 recordTaskKeepingWiring(identity, state, credsHostPath);
@@ -688,11 +695,8 @@ async function runTask(
         );
       }
       // No task record to remove them with: name them.
-      if (strandedWiringDirs.length > 0) {
-        logger.info(
-          safeMsg`The task containers mount files from ${strandedWiringDirs.map((d) => displayIdent(d)).join(', ')}; remove them after removing the containers.`
-        );
-      }
+      const wiringNotice = strandedWiringNotice(strandedWiringDirs);
+      if (wiringNotice) logger.info(wiringNotice);
       signalCount = 99;
       await flushStdio();
       return;
@@ -815,4 +819,14 @@ function forceExitLead(signal: ShutdownSignal, first: ShutdownSignal | undefined
   return first !== undefined && first !== signal
     ? `Force-exit on a second signal (${label})`
     : `Force-exit on second ${label}`;
+}
+
+/**
+ * go-to-k/cdkd#8401: with no task record to remove them with (a client with
+ * no Docker engine id), the wiring dirs a retained task's containers mount are
+ * named, under `--detach` and `--keep-running` alike.
+ */
+function strandedWiringNotice(dirs: readonly string[]): string | undefined {
+  if (dirs.length === 0) return undefined;
+  return safeMsg`The task containers mount files from ${dirs.map((d) => displayIdent(d)).join(', ')}; remove them after removing the containers.`;
 }
