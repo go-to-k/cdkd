@@ -74,7 +74,7 @@ export function changedCfnAppliedReadOnlyPaths(
  * it (refused) nor drop it (AWS would keep the old value while cdkd reported
  * the update done).
  */
-export function refuseCfnAppliedReadOnlyChange(
+export function refuseUndeliverableReadOnlyChange(
   resourceType: string,
   logicalId: string,
   physicalId: string,
@@ -107,7 +107,7 @@ export function dropDeclaredReadOnlyPaths(
 ): boolean {
   if (refuseFor && bags.length === 2) {
     const { resourceType, logicalId, physicalId } = refuseFor;
-    refuseCfnAppliedReadOnlyChange(resourceType, logicalId, physicalId, [bags[0]!, bags[1]!]);
+    refuseUndeliverableReadOnlyChange(resourceType, logicalId, physicalId, [bags[0]!, bags[1]!]);
   }
   if (readOnlyPaths === undefined || readOnlyPaths.length === 0) return false;
   // Nested values are never mutated, so a shallow copy keeps each bag as given.
