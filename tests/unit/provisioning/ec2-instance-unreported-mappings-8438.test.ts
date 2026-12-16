@@ -67,7 +67,8 @@ function liveInstance(extra: Array<{ DeviceName: string; VolumeId: string }> = [
     if (command instanceof DescribeVolumesCommand) {
       return Promise.resolve({
         Volumes: [
-          { VolumeId: 'vol-root', VolumeType: 'gp3', Size: 8 },
+          // What DescribeVolumes returns for a gp3 root volume from an AMI.
+          { VolumeId: 'vol-root', ...ROOT_VOLUME },
           ...extra.map((e) => ({ VolumeId: e.VolumeId, VolumeType: 'gp3', Size: 1 })),
         ],
       });
@@ -76,12 +77,40 @@ function liveInstance(extra: Array<{ DeviceName: string; VolumeId: string }> = [
   });
 }
 
-const ROOT = { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true, VolumeType: 'gp3', VolumeSize: 8 } };
+const ROOT_VOLUME = {
+  VolumeType: 'gp3',
+  Size: 8,
+  Iops: 3000,
+  Throughput: 125,
+  Encrypted: false,
+  SnapshotId: 'snap-0123456789abcdef0',
+};
+/** A root mapping declaring every member the read holds. */
+const ROOT = {
+  DeviceName: '/dev/xvda',
+  Ebs: {
+    DeleteOnTermination: true,
+    VolumeType: 'gp3',
+    VolumeSize: 8,
+    Iops: 3000,
+    Throughput: 125,
+    Encrypted: false,
+    SnapshotId: 'snap-0123456789abcdef0',
+  },
+};
+/** The root mapping as CDK's `blockDevices` writes it. */
+const CDK_ROOT = { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true, VolumeType: 'gp3', VolumeSize: 8 } };
 const NO_DEVICE = { DeviceName: '/dev/sdb', NoDevice: {} };
 const EPHEMERAL = { DeviceName: '/dev/sdc', VirtualName: 'ephemeral0' };
 
 /** Real EC2 read, real comparison, the template as the only baseline. */
 async function templateDrift(mappings: unknown[]): Promise<string[]> {
+  return (await templateChanges(mappings)).map((c) => c.path);
+}
+
+async function templateChanges(
+  mappings: unknown[]
+): Promise<Array<{ path: string; stateValue: unknown; awsValue: unknown }>> {
   const provider = new EC2Provider();
   const properties = { ImageId: 'ami-1', BlockDeviceMappings: mappings };
   const aws = (await provider.readCurrentState('i-1', 'Inst', TYPE, properties)) as Record<string, unknown>;
@@ -93,8 +122,11 @@ async function templateDrift(mappings: unknown[]): Promise<string[]> {
     aws: { ImageId: 'ami-1', ...aws },
     resolvePrincipalUniqueId: async () => undefined,
   });
-  return changes.map((c) => c.path);
+  return changes;
 }
+
+const deviceNames = (value: unknown): string[] =>
+  Array.isArray(value) ? value.map((m) => (m as { DeviceName?: string }).DeviceName ?? '') : [];
 
 describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#8438)', () => {
   beforeEach(() => {
@@ -122,11 +154,26 @@ describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#84
     ).resolves.toEqual(['BlockDeviceMappings']);
   });
 
-  it('reports an EBS volume attached at a device the template suppresses', async () => {
-    liveInstance([{ DeviceName: '/dev/sdb', VolumeId: 'vol-b' }]);
-    await expect(templateDrift([ROOT, NO_DEVICE])).resolves.toEqual(['BlockDeviceMappings']);
-    liveInstance([{ DeviceName: '/dev/sdb', VolumeId: 'vol-b' }]);
-    await expect(templateDrift([NO_DEVICE])).resolves.toEqual(['BlockDeviceMappings']);
+  it('reports an EBS volume attached at a device the template suppresses, the suppression kept', async () => {
+    for (const mappings of [[ROOT, NO_DEVICE], [NO_DEVICE]]) {
+      liveInstance([{ DeviceName: '/dev/sdb', VolumeId: 'vol-b' }]);
+      const [change, ...rest] = await templateChanges(mappings);
+      expect(rest).toEqual([]);
+      expect(change!.path).toBe('BlockDeviceMappings');
+      // The baseline still names the suppressed device the read now holds.
+      expect(deviceNames(change!.stateValue)).toContain('/dev/sdb');
+      expect(deviceNames(change!.awsValue)).toContain('/dev/sdb');
+    }
+  });
+
+  it("with CDK's root mapping, any remaining difference is the root's, never the unreported device", async () => {
+    // The root's undeclared volume members (Iops, Throughput, Encrypted,
+    // SnapshotId) are a separate template-baseline difference.
+    liveInstance();
+    const changes = await templateChanges([CDK_ROOT, NO_DEVICE, EPHEMERAL]);
+    for (const change of changes) {
+      expect(deviceNames(change.stateValue)).toEqual(['/dev/xvda']);
+    }
   });
 
   it('keeps an EBS mapping whose device is gone from the read, so its removal is drift', async () => {

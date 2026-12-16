@@ -24,11 +24,13 @@
  *     resized arrays surface as a single drift entry on the parent path
  *     (we do not synthesize per-index drift entries — that's not useful
  *     output).
- *   - With `stateIsSent` (the state side is a template or a payload cdkd
- *     sent, never a read), a string and a number or boolean with the same
- *     text are one value (`drift-scalar-text.ts`, go-to-k/cdkd#8430): the API
- *     stores one typed value for both spellings. Otherwise leaf equality is
- *     strict (#6852): two reads never differ in type alone.
+ *   - With `sentScalarTypes` (the state side is a template or a payload cdkd
+ *     sent, never a read; the value is the type's registry scalar tree), a
+ *     string and a number or boolean with the same text are one value at a
+ *     position the schema types as ONE scalar (`drift-scalar-text.ts`,
+ *     go-to-k/cdkd#8430): the API stores one typed value for both spellings.
+ *     Anywhere else (two reads, a free-form JSON document such as a state
+ *     machine's `Pass.Result`) leaf equality is strict (#6852).
  */
 import { mentionsDynamicReference } from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -43,6 +45,21 @@ import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
 import { sameScalarText } from './drift-scalar-text.js';
+import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+
+/**
+ * Where the comparison stands in a sent side's schema scalar tree
+ * (go-to-k/cdkd#8430): a subtree, a scalar kind at a typed leaf, or
+ * `undefined` off the tree (a read baseline, a free-form document).
+ */
+type ScalarNode = ScalarTypeTree | string | undefined;
+
+/** The node under `segment` (`[]`: a list's elements); `undefined` off the tree. */
+function childNode(node: ScalarNode, segment: string): ScalarNode {
+  if (node === undefined || typeof node === 'string' || !Object.hasOwn(node, segment))
+    return undefined;
+  return node[segment];
+}
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -143,7 +160,7 @@ export function calculateResourceDrift(
     unionWalkPaths?: readonly string[];
     resourceType?: string;
     declaredProperties?: Record<string, unknown>;
-    stateIsSent?: boolean;
+    sentScalarTypes?: ScalarTypeTree | undefined;
   }
 ): PropertyDrift[] {
   const drifts: PropertyDrift[] = [];
@@ -203,7 +220,7 @@ export function calculateResourceDrift(
       ignore,
       union,
       unionPaths,
-      options?.stateIsSent === true
+      childNode(options?.sentScalarTypes, key)
     );
   }
   return drifts;
@@ -300,7 +317,7 @@ function diffAt(
   ignorePaths: readonly string[],
   unionWalkObjects: boolean,
   unionWalkPaths: readonly string[],
-  scalarText: boolean,
+  scalarNode: ScalarNode,
   shadow?: { readonly state: unknown; readonly aws: unknown }
 ): void {
   // Compared and DESCENDED in JSON form (issue #3121 follow-up): a `Date` the
@@ -319,14 +336,14 @@ function diffAt(
     stateForm = asStatementList(stateForm, awsForm);
     awsForm = asStatementList(awsForm, stateForm);
   }
-  if (deepEqual(stateForm, awsForm, undefined, scalarText)) return;
+  if (deepEqual(stateForm, awsForm, undefined, scalarNode)) return;
   // go-to-k/cdkd#7761: below two policy documents the walk carries their
   // canonical copies (set lists sorted) as a SHADOW, and a child whose shadows
   // are equal is no drift, so a real change beside a reorder reports only
   // itself. The pushed values stay the originals.
   if (shadow === undefined && isPolicyDocument(stateForm) && isPolicyDocument(awsForm)) {
     shadow = { state: canonicalPolicyDocument(stateForm), aws: canonicalPolicyDocument(awsForm) };
-  } else if (shadow !== undefined && deepEqual(shadow.state, shadow.aws, undefined, scalarText)) {
+  } else if (shadow !== undefined && deepEqual(shadow.state, shadow.aws, undefined, scalarNode)) {
     return;
   }
   // go-to-k/cdkd#6852: inside a verbatim-echo document's `Statement`, the
@@ -395,7 +412,7 @@ function diffAt(
         ignorePaths,
         unionWalkObjects,
         unionWalkPaths,
-        scalarText,
+        childNode(scalarNode, key),
         shadow === undefined ? undefined : childShadow(shadow, key)
       );
     }
@@ -441,7 +458,7 @@ function deepEqual(
   a: unknown,
   b: unknown,
   stringLeafEqual?: (a: string, b: string) => boolean,
-  scalarText = false
+  scalarNode: ScalarNode = undefined
 ): boolean {
   a = jsonForm(a);
   b = jsonForm(b);
@@ -458,23 +475,24 @@ function deepEqual(
   // `HookDetails`: template string, AWS object) is the same value.
   if (typeof a === 'string' && typeof b === 'object') {
     const aDoc = parseJsonDocument(a);
-    return aDoc !== undefined && deepEqual(aDoc, b, stringLeafEqual, scalarText);
+    return aDoc !== undefined && deepEqual(aDoc, b, stringLeafEqual);
   }
   if (typeof b === 'string' && typeof a === 'object') {
     const bDoc = parseJsonDocument(b);
-    return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual, scalarText);
+    return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual);
   }
-  // go-to-k/cdkd#8430: a sent or declared `"604800"` and the read's `604800`
-  // are one value (`drift-scalar-text.ts`); a differing text stays drift.
-  // Read against read keeps #6852's strict leaf equality.
-  if (scalarText && sameScalarText(a, b)) return true;
+  // go-to-k/cdkd#8430: at a schema-typed scalar position of a sent side, a
+  // `"604800"` and the read's `604800` are one value (`drift-scalar-text.ts`);
+  // a differing text stays drift. Elsewhere #6852's strict leaf equality.
+  if (typeof scalarNode === 'string' && sameScalarText(a, b)) return true;
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object') return false;
 
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b)) return false;
     if (a.length !== b.length) return false;
-    return a.every((v, i) => deepEqual(v, b[i], stringLeafEqual, scalarText));
+    const items = childNode(scalarNode, '[]');
+    return a.every((v, i) => deepEqual(v, b[i], stringLeafEqual, items));
   }
 
   let aObj = a as Record<string, unknown>;
@@ -491,7 +509,9 @@ function deepEqual(
   if (aKeys.length !== definedKeys(bObj).length) return false;
   for (const key of aKeys) {
     if (!Object.prototype.hasOwnProperty.call(bObj, key)) return false;
-    if (!deepEqual(aObj[key], bObj[key], stringLeafEqual, scalarText)) return false;
+    if (!deepEqual(aObj[key], bObj[key], stringLeafEqual, childNode(scalarNode, key))) {
+      return false;
+    }
   }
   return true;
 }

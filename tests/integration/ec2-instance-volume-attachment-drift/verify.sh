@@ -10,7 +10,8 @@
 # Phases:
 #   1. Deploy two instances (`Plain` declares no BlockDeviceMappings,
 #      `Declared` declares its root device), each with a VolumeAttachment on
-#      /dev/sdf; assert both volumes are attached.
+#      /dev/sdf; assert both volumes are attached. A third, `Suppressed`,
+#      declares only a NoDevice /dev/sdb (#8438).
 #   2. `cdkd drift` exits 0 and compares every resource.
 #   3. Flip DeleteOnTermination on the Declared root device OUT OF BAND.
 #   4. `cdkd drift` exits 1, reports the Declared instance's
@@ -18,9 +19,11 @@
 #      the Plain instance (a declared list is still compared).
 #   5. `cdkd drift --revert -y` restores DeleteOnTermination=true and leaves
 #      /dev/sdf attached; `cdkd drift` exits 0 again.
-#   5b. Drop the Declared record's read-back baseline: its template, which
-#      also suppresses /dev/sdb (NoDevice, never listed by DescribeInstances),
-#      reports no BlockDeviceMappings drift (go-to-k/cdkd#8438).
+#   5b. Drop the Declared and Suppressed records' read-back baselines: their
+#      templates suppress /dev/sdb (NoDevice, never listed by
+#      DescribeInstances); drift never compares that device, and Suppressed,
+#      which declares nothing else, reports no BlockDeviceMappings drift
+#      (go-to-k/cdkd#8438).
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
 #   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
@@ -243,37 +246,54 @@ fi
 drift_clean "Phase 5"
 echo "    reverted; drift clean again"
 
-# --- Phase 5b: the Declared instance against its template (#8438) -----------
-echo "==> Phase 5b: the Declared instance's template baseline, NoDevice /dev/sdb included (#8438)"
+# --- Phase 5b: template baselines with a suppressed /dev/sdb (#8438) --------
+echo "==> Phase 5b: template baselines declaring NoDevice /dev/sdb (#8438)"
 # A record with no read-back baseline (an older cdkd's, or an import that
-# recorded none) is compared against its template.
+# recorded none) is compared against its template. `Declared` also declares
+# its root volume, whose undeclared volume members (Iops, Throughput, ...)
+# may differ on their own; only /dev/sdb is this arm's. `Suppressed` declares
+# nothing else, so its mappings compare clean.
+SUPPRESSED_ID="$(output_of SuppressedInstanceId)"
+SUPPRESSED_LID="$(jq -r --arg id "${SUPPRESSED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
+[ -n "${SUPPRESSED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${SUPPRESSED_ID}" >&2; exit 1; }
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq --arg id "${DECLARED_LID}" 'del(.resources[$id].observedProperties)' |
+  jq --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" \
+    'del(.resources[$d].observedProperties) | del(.resources[$s].observedProperties)' |
   aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq -e --arg id "${DECLARED_LID}" '.resources[$id] | (has("observedProperties") | not)
-    and (.properties.BlockDeviceMappings | map(select(.DeviceName == "/dev/sdb" and has("NoDevice") and (has("Ebs") | not))) | length == 1)' >/dev/null \
-  || { echo "FAIL: premise (#8438): the Declared record keeps a read-back baseline or declares no NoDevice /dev/sdb" >&2; exit 1; }
+  jq -e --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" '[.resources[$d], .resources[$s]]
+    | all((has("observedProperties") | not)
+      and (.properties.BlockDeviceMappings | map(select(.DeviceName == "/dev/sdb" and has("NoDevice") and (has("Ebs") | not))) | length == 1))
+    and (.[1].properties.BlockDeviceMappings | length == 1)' >/dev/null \
+  || { echo "FAIL: premise (#8438): a record keeps a read-back baseline, or its template does not suppress /dev/sdb as expected" >&2; exit 1; }
 BDM_DRIFT_RC=0
 BDM_DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || BDM_DRIFT_RC=$?
 # Exit 1 is drift on another template-baseline property; 2+ is a failed run.
 [ "${BDM_DRIFT_RC}" -le 1 ] || { echo "FAIL: Phase 5b: cdkd drift --json exited ${BDM_DRIFT_RC}" >&2; exit 1; }
-BDM_PATHS="$(jq -r --arg stack "${STACK}" --arg id "${DECLARED_LID}" \
-  '[.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == $id) | .changes[].path | select(startswith("BlockDeviceMappings"))] | join(",")' \
-  <<<"${BDM_DRIFT_JSON}")" || { echo "FAIL: Phase 5b: unreadable drift --json report" >&2; exit 1; }
-# Sentinel: the report names the Declared instance as compared (clean or drifted).
-jq -e --arg stack "${STACK}" --arg id "${DECLARED_LID}" \
-  '[.[] | select(.stack == $stack) | (.clean[]?, .drifted[]?) | select(.logicalId == $id)] | length == 1' \
+# Sentinel: the report lists both instances as compared (clean or drifted).
+jq -e --arg stack "${STACK}" --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" \
+  '[.[] | select(.stack == $stack) | (.clean[]?, .drifted[]?) | select(.logicalId == $d or .logicalId == $s)] | length == 2' \
   <<<"${BDM_DRIFT_JSON}" >/dev/null \
-  || { echo "FAIL: Phase 5b: the drift report does not list the Declared instance as compared" >&2; exit 1; }
-[ -z "${BDM_PATHS}" ] || { echo "FAIL: #8438: drift reports the template-baseline Declared instance's ${BDM_PATHS}" >&2; exit 1; }
-echo "    the template baseline's NoDevice /dev/sdb is no drift"
+  || { echo "FAIL: Phase 5b: the drift report does not list both instances as compared" >&2; exit 1; }
+bdm_changes() { # usage: bdm_changes <logical id> — that record's BlockDeviceMappings changes, as JSON
+  jq -c --arg stack "${STACK}" --arg id "$1" \
+    '[.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == $id) | .changes[] | select(.path | startswith("BlockDeviceMappings"))]' \
+    <<<"${BDM_DRIFT_JSON}"
+}
+SUPPRESSED_BDM="$(bdm_changes "${SUPPRESSED_LID}")" || { echo "FAIL: Phase 5b: unreadable drift --json report" >&2; exit 1; }
+[ "${SUPPRESSED_BDM}" = "[]" ] || { echo "FAIL: #8438: drift reports the template-baseline Suppressed instance's mappings: ${SUPPRESSED_BDM}" >&2; exit 1; }
+DECLARED_BDM="$(bdm_changes "${DECLARED_LID}")" || { echo "FAIL: Phase 5b: unreadable drift --json report" >&2; exit 1; }
+if jq -e 'any(.[]; [.stateValue, .awsValue] | tostring | contains("/dev/sdb"))' <<<"${DECLARED_BDM}" >/dev/null; then
+  echo "FAIL: #8438: drift compares the Declared instance's suppressed /dev/sdb: ${DECLARED_BDM}" >&2
+  exit 1
+fi
+echo "    the template baselines' NoDevice /dev/sdb is no drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for iid in "${PLAIN_ID}" "${DECLARED_ID}"; do
+for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}"; do
   st="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${iid}" \
     --query 'Reservations[0].Instances[0].State.Name' --output text)"
   case "${st}" in

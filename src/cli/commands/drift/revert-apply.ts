@@ -56,6 +56,7 @@ import {
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
+import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   siblingRevertRefusal,
@@ -562,6 +563,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     const verifiedPaths = outcome.changes
       .map((change) => change.path)
       .filter((path) => !narrowedKeys.includes(path.split('.', 1)[0] ?? ''));
+    // go-to-k/cdkd#8430: the payload's schema-typed scalars, as the API stores them.
+    const sentScalarTypes = await scalarTypeTreeFor(outcome.resourceType);
     tally.reverted.push({
       stackName: report.stackName,
       region: report.region,
@@ -575,7 +578,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           verifiedPaths,
           provider,
           outcome.resourceType,
-          stateResource.properties ?? {}
+          stateResource.properties ?? {},
+          sentScalarTypes
         ),
     });
     recordReturnedIdentity(args, updateResult, 'reverted');

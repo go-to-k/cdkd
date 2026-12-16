@@ -18,6 +18,7 @@ import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-cha
 import { withDeclaredWriteOnlyValues } from '../../../src/cli/commands/drift/revert-write-only.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -136,6 +137,32 @@ describe('SDK-routed listener against its template (go-to-k/cdkd#8430)', () => {
   it('reports a changed action Order (the reorder is only the read order)', async () => {
     live.actions = describedActions().map((a) => ({ ...a, Order: (a as { Order: number }).Order === 1 ? 2 : 1 }));
     await expect(listenerDrift(templateActions())).resolves.toEqual(['DefaultActions']);
+  });
+
+  it('keeps a declared filled member in what --accept records, so a later revert still pairs it', async () => {
+    live.actions = describedActions({ ClientId: 'oob' });
+    const provider = new ELBv2Provider();
+    const properties = {
+      LoadBalancerArn: LB,
+      Port: 443,
+      Protocol: 'HTTPS',
+      DefaultActions: templateActions({ Scope: 'openid' }),
+    };
+    const aws = (await provider.readCurrentState(ARN, 'L', LISTENER, properties)) as Record<string, unknown>;
+    const [change] = await computeDriftChanges({
+      resource: { resourceType: LISTENER, physicalId: ARN, properties, attributes: {} } as unknown as ResourceState,
+      logicalId: 'L',
+      provider,
+      comparisonBaseline: properties,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(change?.path).toBe('DefaultActions');
+    const oidc = (change!.awsValue as Array<{ AuthenticateOidcConfig?: Record<string, unknown> }>).find(
+      (a) => a.AuthenticateOidcConfig
+    );
+    expect(oidc!.AuthenticateOidcConfig!['Scope']).toBe('openid');
+    expect(oidc!.AuthenticateOidcConfig!['ClientId']).toBe('oob');
   });
 
   it('is clean for a forward action read back with its one-target ForwardConfig', async () => {
@@ -285,18 +312,20 @@ describe('the Cloud Control revert pairs a template action whose SessionTimeout 
 });
 
 describe('a sent string SessionTimeout against the read number, on the other sent-side comparisons (go-to-k/cdkd#8430)', () => {
+  // The sent shape, write-only secret included.
   const sentActions = (timeout: string) => [
     {
       Type: 'authenticate-oidc',
       Order: 1,
-      AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: timeout },
+      AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: timeout, ClientSecret: 'literal-oidc-secret' },
     },
   ];
   const readActions = [
     { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ...ENDPOINTS, ...FILLED, SessionTimeout: 3600 } },
   ];
 
-  it('revert verification reads the payload as applied, and a differing text as not', () => {
+  it('revert verification reads the payload as applied, and a differing text as not', async () => {
+    const tree = await scalarTypeTreeFor(LISTENER);
     const verify = (timeout: string) =>
       sentDiffPaths(
         { DefaultActions: sentActions(timeout) },
@@ -304,7 +333,8 @@ describe('a sent string SessionTimeout against the read number, on the other sen
         ['DefaultActions'],
         new ELBv2Provider(),
         LISTENER,
-        { DefaultActions: sentActions(timeout) }
+        { DefaultActions: sentActions(timeout) },
+        tree
       );
     expect(verify('3600')).toEqual([]);
     expect(verify('7200')).toEqual(['DefaultActions']);
@@ -313,9 +343,10 @@ describe('a sent string SessionTimeout against the read number, on the other sen
   it("a deploy's settle proof reads the update as settled, and a differing text as not", async () => {
     const settled = (timeout: string) =>
       unsettledAfterUpdate({
-        provider: {
+        // The real provider's unknown paths, its read stubbed.
+        provider: Object.assign(new ELBv2Provider(), {
           readCurrentState: async () => ({ DefaultActions: readActions }),
-        } as unknown as ResourceProvider,
+        }) as unknown as ResourceProvider,
         logicalId: 'L',
         physicalId: ARN,
         resourceType: LISTENER,

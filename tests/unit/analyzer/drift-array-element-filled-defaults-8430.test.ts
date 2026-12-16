@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
 import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
+import {
+  scalarTypeTreeFor,
+  type ScalarTypeTree,
+} from '../../../src/provisioning/schema-scalar-coerce.js';
 
 /**
  * go-to-k/cdkd#8077 / #8430: every row of the measured filled-default table,
@@ -37,8 +41,14 @@ function otherThan(value: unknown): unknown {
   return { Changed: 'yes' };
 }
 
-const drifted = (type: string, state: Record<string, unknown>, aws: Record<string, unknown>) =>
-  calculateResourceDrift(state, aws, { resourceType: type, declaredProperties: state }).length > 0;
+const drifted = (
+  type: string,
+  state: Record<string, unknown>,
+  aws: Record<string, unknown>,
+  sentScalarTypes?: ScalarTypeTree
+) =>
+  calculateResourceDrift(state, aws, { resourceType: type, declaredProperties: state, sentScalarTypes })
+    .length > 0;
 
 describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => {
   it('reads the table (literal floor per type)', () => {
@@ -47,7 +57,7 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
     expect(valueRows.length).toBeGreaterThanOrEqual(35);
   });
 
-  it.each(valueRows.map((r) => [`${r.type} ${r.path.join('.')}`, r] as const))('%s', (_label, row) => {
+  it.each(valueRows.map((r) => [`${r.type} ${r.path.join('.')}`, r] as const))('%s', async (_label, row) => {
     const omitted = bagAt(row.path, undefined);
     const atDefault = bagAt(row.path, row.value);
     const atOther = bagAt(row.path, otherThan(row.value));
@@ -55,9 +65,22 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
     expect(drifted(row.type, omitted, atDefault)).toBe(false);
     // Declared at the default: not drift.
     expect(drifted(row.type, atDefault, atDefault)).toBe(false);
-    // A scalar default spelled as the template's string: not drift.
+    // Declared at the default, the member is compared, never stripped: an
+    // --accept records it and a revert's list pairing finds it.
+    const movedSibling = bagAt(row.path, row.value);
+    (movedSibling[row.path[0]!] as Array<Record<string, unknown>>)[0]!['Keep'] = 'moved';
+    const kept = calculateResourceDrift(atDefault, movedSibling, {
+      resourceType: row.type,
+      declaredProperties: atDefault,
+    });
+    expect(kept.map((c) => c.path)).toEqual([row.path[0]]);
+    expect(JSON.stringify(kept[0]!.awsValue)).toContain(JSON.stringify(row.value));
+    expect(JSON.stringify(kept[0]!.stateValue)).toContain(JSON.stringify(row.value));
+    // A scalar default the template spells as a string: not drift, against
+    // the type's schema (a sent side).
     if (typeof row.value === 'number' || typeof row.value === 'boolean') {
-      expect(drifted(row.type, bagAt(row.path, String(row.value)), atDefault)).toBe(false);
+      const tree = await scalarTypeTreeFor(row.type);
+      expect(drifted(row.type, bagAt(row.path, String(row.value)), atDefault, tree)).toBe(false);
     }
     // Set out of band to another value while undeclared: drift.
     expect(drifted(row.type, omitted, atOther)).toBe(true);

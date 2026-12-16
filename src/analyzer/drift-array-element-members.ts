@@ -17,9 +17,10 @@
  *   keeps the member compared in every element.
  * - A writable member holding a value the service is MEASURED to fill when
  *   the template omits it ({@link ARRAY_ELEMENT_FILLED_DEFAULTS}). Only that
- *   value: any other value of the member (set out of band, or declared) stays
- *   on its side and is compared. Never a value AWS treats differently from the
- *   omission (go-to-k/cdkd#6852's rule for folds).
+ *   value: any other value of the member (set out of band) stays on its side
+ *   and is compared, and a member any element of the template's list declares
+ *   is never removed (go-to-k/cdkd#8430). Never a value AWS treats differently
+ *   from the omission (go-to-k/cdkd#6852's rule for folds).
  *
  * Both are decided by schema or measurement per type and position, never by
  * the shape of one read, and are removed from both sides through this one
@@ -93,17 +94,17 @@ function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
 function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
   const target = action['TargetGroupArn'];
   if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
-  if (!isPlainObject(value) || Object.keys(value).length !== 2) return false;
+  if (!isPlainObject(value) || definedKeyCount(value) !== 2) return false;
   const groups = value['TargetGroups'];
   const stickiness = value['TargetGroupStickinessConfig'];
   if (!Array.isArray(groups) || groups.length !== 1 || !isPlainObject(groups[0])) return false;
   const group = groups[0];
   return (
-    Object.keys(group).length === 2 &&
+    definedKeyCount(group) === 2 &&
     group['TargetGroupArn'] === target &&
     sameJsonOrScalarText(group['Weight'], 1) &&
     isPlainObject(stickiness) &&
-    Object.keys(stickiness).length === 1 &&
+    definedKeyCount(stickiness) === 1 &&
     sameJsonOrScalarText(stickiness['Enabled'], false)
   );
 }
@@ -147,6 +148,11 @@ export function stripArrayElementMembers(
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
   }
   for (const { path, values, derived } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
+    // go-to-k/cdkd#8430: a member the template declares in any element of the
+    // list stays on both sides, so `--accept` records it and a revert's list
+    // pairing still finds the template's item; the declared value compares
+    // as it is.
+    if (declaresPath(declared, path)) continue;
     out = stripAt(
       out,
       path,
@@ -203,6 +209,11 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
   }
   if (!isPlainObject(properties) || !Object.hasOwn(properties, segment)) return false;
   return declaresPath(properties[segment], path, index + 1);
+}
+
+/** The keys of `value` holding a defined value (an SDK read leaves absent members `undefined`). */
+function definedKeyCount(value: Record<string, unknown>): number {
+  return Object.values(value).filter((v) => v !== undefined).length;
 }
 
 /** One value by JSON form, or one scalar spelled in two types (`drift-scalar-text.ts`). */

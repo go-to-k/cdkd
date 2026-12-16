@@ -337,7 +337,7 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  * FOUR element shapes are sorted, each only when the array is HOMOGENEOUS in it:
  *
  * 1. every element a plain string — sorted lexically;
- * 2. every element a finite number — sorted numerically (a registry schema's
+ * 2. every element a finite number — sorted by its text, then numerically (a registry schema's
  *    `insertionOrder: false` list of ids or ports, go-to-k/cdkd#7271);
  * 3. every element a plain object — sorted by {@link canonicalJson}, a
  *    key-order-independent serialization (issue
@@ -388,21 +388,25 @@ export function canonicalizeUnorderedArraysAtPaths(v: unknown, paths: readonly s
  * `undefined`) and the other via JSON round-tripped state (where it is simply
  * gone), so without the skip the same target would key two different ways.
  */
-function canonicalJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+function canonicalJson(v: unknown, textScalars: boolean): string {
+  if (Array.isArray(v)) return `[${v.map((el) => canonicalJson(el, textScalars)).join(',')}]`;
   if (v && typeof v === 'object') {
     const bag = v as Record<string, unknown>;
     const entries = Object.keys(bag)
       .filter((k) => bag[k] !== undefined)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k])}`);
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k], textScalars)}`);
     return `{${entries.join(',')}}`;
   }
-  // go-to-k/cdkd#8430: a number or boolean keys as its text, so an element
-  // holding `"604800"` sorts where its `604800` twin does on the other side.
-  if (typeof v === 'number' || typeof v === 'boolean') return JSON.stringify(String(v));
+  // go-to-k/cdkd#8430: with `textScalars`, a number or boolean keys as its
+  // text, so an element holding `"604800"` sorts where its `604800` twin does.
+  if (textScalars && (typeof v === 'number' || typeof v === 'boolean')) {
+    return JSON.stringify(String(v));
+  }
   return JSON.stringify(v) ?? 'null';
 }
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const isPlainObjectElement = (el: unknown): boolean =>
   el !== null && typeof el === 'object' && !Array.isArray(el);
@@ -492,11 +496,19 @@ function walkUnorderedAt(
     if (mapped.length > 1 && matchesUnordered(path, segments, nested, m)) {
       if (mapped.every((el) => typeof el === 'string'))
         return [...(mapped as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      // go-to-k/cdkd#8430: numbers by their text, as a string list is, so
+      // `["2", "10"]` and `[2, 10]` pair alike.
       if (mapped.every((el) => typeof el === 'number' && Number.isFinite(el)))
-        return [...(mapped as number[])].sort((a, b) => a - b);
+        return [...(mapped as number[])].sort((a, b) => compareText(String(a), String(b)) || a - b);
       if (mapped.every(isPlainObjectElement) || mapped.every((el) => Array.isArray(el))) {
-        const keyed = mapped.map((el) => ({ el, key: canonicalJson(el) }));
-        keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        // Scalars keyed by their text first (go-to-k/cdkd#8430), then by type,
+        // so twins differing only in a scalar's type still sort apart.
+        const keyed = mapped.map((el) => ({
+          el,
+          key: canonicalJson(el, true),
+          tie: canonicalJson(el, false),
+        }));
+        keyed.sort((a, b) => compareText(a.key, b.key) || compareText(a.tie, b.tie));
         return keyed.map((k) => k.el);
       }
     }

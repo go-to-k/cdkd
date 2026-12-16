@@ -15,7 +15,9 @@ import type { Construct } from 'constructs';
  *  - `Declared` declares its root device (`blockDevices`), so drift compares
  *    the declared device only, and an out-of-band change to it is still drift.
  *    It also suppresses `/dev/sdb` (`NoDevice`), which no read lists, so its
- *    template baseline compares clean (go-to-k/cdkd#8438).
+ *    template baseline never reports that device (go-to-k/cdkd#8438);
+ *  - `Suppressed` declares only that suppression, so its template baseline
+ *    compares its mappings clean (go-to-k/cdkd#8438).
  */
 export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -86,6 +88,18 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         { deviceName: '/dev/sdb', volume: ec2.BlockDeviceVolume.ephemeral(0), mappingEnabled: false },
       ],
     });
+
+    // go-to-k/cdkd#8438: a template whose only mapping is a suppressed device:
+    // no declared device can be read, and none of the live ones is its own.
+    const suppressed = new ec2.Instance(this, 'Suppressed', {
+      vpc,
+      instanceType,
+      machineImage,
+      blockDevices: [
+        { deviceName: '/dev/sdb', volume: ec2.BlockDeviceVolume.ephemeral(0), mappingEnabled: false },
+      ],
+    });
+    new cdk.CfnOutput(this, 'SuppressedInstanceId', { value: suppressed.instanceId });
 
     for (const [name, instance] of [
       ['Plain', plain],

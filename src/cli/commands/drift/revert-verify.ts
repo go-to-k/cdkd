@@ -20,6 +20,7 @@ import { type StackDriftReport, matchOutcome, type DriftOutcome } from './outcom
 import { displayDriftPath, reportPath } from './report.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import { calculateResourceDrift } from '../../../analyzer/drift-calculator.js';
+import type { ScalarTypeTree } from '../../../provisioning/schema-scalar-coerce.js';
 import { canonicalizeIpProtocols } from '../../../analyzer/drift-protocol-normalize.js';
 import { verbatimEchoDriftKeys } from '../../../analyzer/drift-verbatim-paths.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
@@ -61,7 +62,8 @@ export function sentDiffPaths(
     'canonicalizeDriftProperties' | 'getDriftUnorderedPaths' | 'getDriftUnknownPaths'
   >,
   resourceType: string,
-  recordedProperties: Record<string, unknown>
+  recordedProperties: Record<string, unknown>,
+  sentScalarTypes?: ScalarTypeTree
 ): string[] {
   const keys = new Set(paths.map((p) => p.split('.', 1)[0] ?? ''));
   const sentTargets: Record<string, unknown> = {};
@@ -97,7 +99,7 @@ export function sentDiffPaths(
       resourceType,
       declaredProperties: recordedProperties,
       // go-to-k/cdkd#8430: what the revert sent, typed by the API on write.
-      stateIsSent: true,
+      sentScalarTypes,
     }
   )
     .map((change) => change.path)

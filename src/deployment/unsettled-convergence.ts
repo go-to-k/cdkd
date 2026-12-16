@@ -29,6 +29,11 @@
  */
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
+import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
+import {
+  unknownListPaths,
+  withoutUnreadWriteOnlyLeaves,
+} from '../cli/commands/drift/write-only-gaps.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 
@@ -299,8 +304,16 @@ export async function unsettledAfterUpdate(
     if (live === 'unreadable') return [...names].sort();
     const ignorePaths = provider.getDriftUnknownPaths?.(args.resourceType) ?? [];
     const unorderedPaths = provider.getDriftUnorderedPaths?.(args.resourceType) ?? [];
+    // go-to-k/cdkd#8428: an unknown path through a list (a listener OIDC
+    // action's write-only `ClientSecret`) leaves both sides, as in drift.
+    const listPaths = unknownListPaths(ignorePaths);
     const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
-      provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag;
+      withoutUnreadWriteOnlyLeaves(
+        provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag,
+        {},
+        listPaths
+      );
+    const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
     for (const name of names) {
       if (moving.has(name)) {
@@ -321,7 +334,7 @@ export async function unsettledAfterUpdate(
           resourceType: args.resourceType,
           declaredProperties: desired,
           // go-to-k/cdkd#8430: the desired bag is what the update sent.
-          stateIsSent: true,
+          sentScalarTypes,
         }
       );
       if (drift.length > 0) kept.push(name);

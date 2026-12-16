@@ -39,6 +39,7 @@ import {
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import {
   formatOwnedPath,
@@ -370,8 +371,9 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
-    // go-to-k/cdkd#8430: a template's `"604800"` is the read's `604800`.
-    stateIsSent: !useObserved,
+    // go-to-k/cdkd#8430: a template's `"604800"` is the read's `604800` at a
+    // position the schema types as one scalar.
+    sentScalarTypes: useObserved ? undefined : await scalarTypeTreeFor(resource.resourceType),
     unorderedPaths,
     // go-to-k/cdkd#6622: a key added out of band inside a verbatim-echo
     // document is drift on the template-only baseline too.
