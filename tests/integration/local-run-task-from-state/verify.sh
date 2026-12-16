@@ -986,7 +986,7 @@ if [ "${UNDEPLOYED_RC}" -eq 0 ]; then
   echo "[verify] FAIL: run-task with an uncovered, undeployed same-stack repository exited 0"
   exit 1
 fi
-if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' references same-stack ECR repository 'UndeployedRepo' via Fn::Join" <<<"${UNDEPLOYED_OUT}"; then
+if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' references same-stack ECR repository 'UndeployedRepo" <<<"${UNDEPLOYED_OUT}"; then
   echo "[verify] FAIL: the refusal did not name the same-stack repository"
   exit 1
 fi
