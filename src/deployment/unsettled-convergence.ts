@@ -286,6 +286,35 @@ function sentFold(
   }
 }
 
+/** Whether `value` holds anything: not absent, `null`, `''`, `[]` or `{}`. */
+function holdsSomething(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
+/**
+ * Whether `held` (AWS) holds something at a position the sent fold dropped
+ * from `declared`: an object member missing from `sent`, walked through
+ * objects and same-length lists.
+ */
+function heldWhereFoldDropped(declared: unknown, sent: unknown, held: unknown): boolean {
+  if (sent === undefined) return declared !== undefined && holdsSomething(held);
+  if (Array.isArray(declared) && Array.isArray(sent)) {
+    if (declared.length !== sent.length || !Array.isArray(held)) return false;
+    return declared.some((item, i) => heldWhereFoldDropped(item, sent[i], held[i]));
+  }
+  if (!isRecord(declared) || !isRecord(sent) || !isRecord(held)) return false;
+  return Object.keys(declared).some((key) =>
+    heldWhereFoldDropped(declared[key], Object.hasOwn(sent, key) ? sent[key] : undefined, held[key])
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * The unsettled names that stay unsettled after a successful `update()`: one
  * AWS is still changing, or whose live value does not match what the update
@@ -346,7 +375,6 @@ export async function unsettledAfterUpdate(
     // lifecycle rule's `false` marker is never sent; a Kinesis `ALL` metric
     // is sent expanded), folded over the WHOLE bag, since a fold may read
     // siblings. The read already holds that spelling, so it is left as read.
-    // A name the fold drops is treated like one the template omits.
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
@@ -359,7 +387,25 @@ export async function unsettledAfterUpdate(
         if (!tagsHeld(desired[name], live[name])) kept.push(name);
         continue;
       }
-      if (!Object.hasOwn(live, name) || sentDesired[name] === undefined) continue;
+      if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
+      // A name or member the fold drops is never sent: settled only while AWS
+      // holds nothing there (an emptied S3 notification list still holding
+      // the old targets is not).
+      if (heldWhereFoldDropped(desired[name], sentDesired[name], live[name])) {
+        kept.push(name);
+        continue;
+      }
+      if (sentDesired[name] === undefined) continue;
+      const verdict = provider.unsettledValueSettled?.(
+        args.resourceType,
+        name,
+        desired,
+        live[name]
+      );
+      if (verdict !== undefined) {
+        if (!verdict) kept.push(name);
+        continue;
+      }
       const drift = calculateResourceDrift(
         canonical(
           withoutUnreadWriteOnlyLeaves(

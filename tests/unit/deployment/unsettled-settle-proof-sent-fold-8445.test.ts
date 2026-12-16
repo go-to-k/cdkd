@@ -150,11 +150,12 @@ describe('settle proof over the sent-value fold (go-to-k/cdkd#8445)', () => {
 
   const droppingCases = cases.filter(({ type, bag }) => folded(type, bag).dropped.length > 0);
 
-  it.each(droppingCases)('$label: a dropped name is treated like an omitted one', async ({ type, bag }) => {
+  it.each(droppingCases)('$label: a dropped name settles only while AWS holds nothing there', async ({ type, bag }) => {
     const { dropped, sent } = folded(type, bag);
-    // AWS holds the declared value anyway; the writer never sent it.
+    await expect(proof(type, bag, sent, dropped)).resolves.toEqual([]);
+    // The writer never sent it, so whatever AWS holds there is not the template.
     const held = { ...sent, ...Object.fromEntries(dropped.map((n) => [n, bag[n]])) };
-    await expect(proof(type, bag, held, dropped)).resolves.toEqual([]);
+    await expect(proof(type, bag, held, dropped)).resolves.toEqual(dropped);
   });
 
   it('has a sample whose fold drops a declared name', () => {
@@ -240,5 +241,49 @@ describe('the sent fold fallback (go-to-k/cdkd#8445)', () => {
     };
     await expect(run(stub(boom), { Mode: 'blank' })).resolves.toEqual([]);
     await expect(run(stub(boom), { Mode: 'ON' })).resolves.toEqual(['Mode']);
+  });
+});
+
+describe('values the fold or AWS supplies (go-to-k/cdkd#8445 review)', () => {
+  const S3 = 'AWS::S3::Bucket';
+  const LC = ['LifecycleConfiguration'];
+
+  it('an S3 rule declared without an Id settles against the Id S3 generated', async () => {
+    const declared = lifecycle({ Status: 'Enabled', ExpirationInDays: 30, Prefix: 'logs/' });
+    const read = lifecycle({ Id: 'NGQ0ZTQ0', Status: 'Enabled', Prefix: 'logs/', ExpirationInDays: 30 });
+    await expect(proof(S3, declared, read, LC)).resolves.toEqual([]);
+    const other = lifecycle({ Id: 'NGQ0ZTQ0', Status: 'Enabled', Prefix: 'logs/', ExpirationInDays: 60 });
+    await expect(proof(S3, declared, other, LC)).resolves.toEqual(LC);
+  });
+
+  it('a quoted S3 object size settles against the number S3 reads back', async () => {
+    const rule = (size: unknown): Bag => ({
+      Id: 'big',
+      Status: 'Enabled',
+      ExpirationInDays: 30,
+      Filter: { ObjectSizeGreaterThan: size },
+    });
+    await expect(proof(S3, lifecycle(rule('1048576')), lifecycle(rule(1048576)), LC)).resolves.toEqual([]);
+    await expect(proof(S3, lifecycle(rule('1048576')), lifecycle(rule(2048)), LC)).resolves.toEqual(LC);
+  });
+
+  it('an emptied S3 notification list AWS still holds stays unsettled', async () => {
+    const topic = { Topic: 'arn:aws:sns:us-east-1:000000000000:t', Event: 's3:ObjectCreated:*' };
+    const names = ['NotificationConfiguration'];
+    const desired = { NotificationConfiguration: { TopicConfigurations: [] } };
+    await expect(
+      proof(S3, desired, { NotificationConfiguration: { TopicConfigurations: [topic] } }, names)
+    ).resolves.toEqual(names);
+    await expect(
+      proof(S3, desired, { NotificationConfiguration: { TopicConfigurations: [] } }, names)
+    ).resolves.toEqual([]);
+  });
+
+  it('a GlobalTable StreamSpecification the template omits is not compared with the implied one', async () => {
+    const desired = { TableName: 't', Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }] };
+    const live = { ...desired, StreamSpecification: { StreamViewType: 'KEYS_ONLY' } };
+    await expect(
+      proof('AWS::DynamoDB::GlobalTable', desired, live, ['StreamSpecification'])
+    ).resolves.toEqual([]);
   });
 });

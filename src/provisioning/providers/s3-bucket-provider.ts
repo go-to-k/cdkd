@@ -142,6 +142,7 @@ import { replacedSurvivorIdentity } from './s3-bucket/survivor-identity.js';
 import {
   type DeclaredLifecycle,
   LIFECYCLE_BASELINE_REREAD_DELAYS_MS,
+  lifecycleSettled,
   settleLifecycleRead,
 } from './s3-bucket/lifecycle-baseline.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -819,6 +820,14 @@ export class S3BucketProvider implements ResourceProvider {
   }
   getDriftUnknownPaths(): string[] {
     return getDriftUnknownPaths.call(this);
+  }
+  unsettledValueSettled(
+    resourceType: string,
+    name: string,
+    desired: Record<string, unknown>,
+    live: unknown
+  ): boolean | undefined {
+    return resourceType === 'AWS::S3::Bucket' ? lifecycleSettled(name, desired, live) : undefined;
   }
   canonicalizeDriftPair(
     _resourceType: string,

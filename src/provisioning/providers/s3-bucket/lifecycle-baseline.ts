@@ -395,3 +395,21 @@ function withoutKeys(bag: Record<string, unknown>, keys: string[]): Record<strin
   }
   return out;
 }
+
+/**
+ * go-to-k/cdkd#8445: the settle proof's verdict on `LifecycleConfiguration`
+ * (`ResourceProvider.unsettledValueSettled`), by {@link lifecycleMatchesDeclared},
+ * which accepts the `Id` S3 generates for a rule declared without one. No
+ * verdict for a declaration the applier does not send as written.
+ */
+export function lifecycleSettled(
+  name: string,
+  desired: Record<string, unknown>,
+  live: unknown
+): boolean | undefined {
+  if (name !== 'LifecycleConfiguration' || !isPlainObject(live)) return undefined;
+  const declared = declaredLifecycle(desired);
+  if (declared === undefined) return undefined;
+  if (declared.kind === 'absent') return lifecycleReadIsAbsent(live);
+  return lifecycleMatchesDeclared(live, declared.expected);
+}
