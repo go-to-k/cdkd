@@ -106,7 +106,8 @@ const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP', 'QUIC', 'TCP_QUIC
 /**
  * One candidate's health check, with the ELB defaults for what the template
  * leaves out: an ALB target group (`HTTP` / `HTTPS`) checks `HTTP` on `/`
- * for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP`) checks
+ * for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP` / `QUIC` /
+ * `TCP_QUIC`) checks
  * `TCP`, and `200-399` when it is set to HTTP(S). `traffic-port` is the
  * service's `ContainerPort`.
  */
@@ -365,12 +366,13 @@ async function portOwner(containerId: string, timeoutMs: number): Promise<string
 async function assignedPort(
   containerId: string,
   containerPort: number,
-  timeoutMs: number
+  /** The time left for the next call, recomputed before each. */
+  budget: () => number
 ): Promise<number | undefined> {
-  const owner = await portOwner(containerId, timeoutMs);
+  const owner = await portOwner(containerId, budget());
   const args = ['port', owner, `${containerPort}/tcp`];
   try {
-    const { stdout } = await execFileAsync(getDockerCmd(), args, { timeout: timeoutMs });
+    const { stdout } = await execFileAsync(getDockerCmd(), args, { timeout: budget() });
     const m = /:(\d+)\s*$/m.exec(stdout.split('\n')[0] ?? '');
     return m ? Number(m[1]) : undefined;
   } catch (err) {
@@ -413,6 +415,7 @@ export async function waitForTaskHealth(
   const watched = plan.kind === 'container' ? plan.containers : [plan.probe.containerName];
   let url: string | undefined;
   let port: number | undefined;
+  let blocker = watched[0]!;
   const host = probeHost(opts.containerHost);
   if (plan.kind === 'target-group') {
     const { probe } = plan;
@@ -452,14 +455,19 @@ export async function waitForTaskHealth(
     }
     // Healthy only on a poll that read every essential container as running
     // (not paused or restarting).
-    const notRunning = essentials.find((c) => states.get(c.name)?.status !== 'running');
-    const allRead = !notRunning;
-    // What a timeout names: an essential container not read as running, else
-    // the first watched one not yet healthy.
-    let blocker = notRunning?.name ?? watched[0]!;
+    const notRunning = essentials.find(
+      (c) => states.has(c.name) && states.get(c.name)!.status !== 'running'
+    );
+    const allRead = states.size === essentials.length && !notRunning;
+    // What a timeout names, from what this poll could read (a failed read
+    // keeps the last one): an essential container not running, else the first
+    // watched one not yet healthy.
+    if (notRunning) blocker = notRunning.name;
     let healthy = false;
     if (plan.kind === 'container') {
-      const bad = plan.containers.filter((name) => states.get(name)?.health !== 'healthy');
+      const bad = plan.containers.filter(
+        (name) => states.has(name) && states.get(name)!.health !== 'healthy'
+      );
       const unhealthy = plan.containers.find((name) => states.get(name)?.health === 'unhealthy');
       if (unhealthy) return { status: 'unhealthy', source, container: unhealthy };
       healthy = allRead && !bad.length;
@@ -467,7 +475,7 @@ export async function waitForTaskHealth(
     } else {
       if (port === 0) {
         const id = idOf.get(plan.probe.containerName);
-        if (id) port = (await assignedPort(id, plan.probe.containerPort, left(STEP_MS))) || 0;
+        if (id) port = (await assignedPort(id, plan.probe.containerPort, () => left(STEP_MS))) || 0;
       }
       if (port) {
         url ??=
@@ -487,10 +495,11 @@ export async function waitForTaskHealth(
       return { status: 'timeout', source, container: blocker, ...(url && { url }) };
     }
     if (healthy) return { status: 'healthy', source, containers: watched, ...(url && { url }) };
+    await new Promise((r) => setTimeout(r, Math.min(interval, Math.max(0, deadline - Date.now()))));
+    // No poll starts at the deadline: it would only have a millisecond.
     if (Date.now() >= deadline) {
       return { status: 'timeout', source, container: blocker, ...(url && { url }) };
     }
-    await new Promise((r) => setTimeout(r, Math.min(interval, Math.max(0, deadline - Date.now()))));
   }
 }
 

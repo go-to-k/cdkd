@@ -532,6 +532,23 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       waitForTaskHealth(t, started, { kind: 'container', containers: ['app'] }, opts)
     ).resolves.toMatchObject({ status: 'timeout', container: 'side' });
   });
+  it('keeps naming the last known blocker when later polls cannot read', async () => {
+    let poll = 0;
+    run.mockImplementation((args) => {
+      if (args[0] !== 'inspect') return '';
+      if (args.at(-1) === 'c-app') poll++;
+      if (poll > 1) throw new Error('daemon busy');
+      return args.at(-1) === 'c-app' ? 'running 0 healthy' : 'running 0 starting';
+    });
+    const t = task([container({ healthCheck }), container({ name: 'side', healthCheck })]);
+    const started = [
+      { name: 'app', id: 'c-app' },
+      { name: 'side', id: 'c-side' },
+    ];
+    await expect(
+      waitForTaskHealth(t, started, { kind: 'container', containers: ['app', 'side'] }, opts)
+    ).resolves.toMatchObject({ status: 'timeout', container: 'side' });
+  });
   it('does not accept a success that lands after the deadline', async () => {
     let polls = 0;
     const original = run.getMockImplementation()!;
