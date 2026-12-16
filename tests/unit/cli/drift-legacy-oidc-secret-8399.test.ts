@@ -208,15 +208,12 @@ describe('a listener whose properties an older cdkd import took from the emulato
     expect(saved.properties).toEqual(imported().state.resources['L']!.properties);
   });
 
-  it('a display on AWS Emulator leaves it out; a load for a write, or AWS, keeps it', () => {
+  it('is never stripped from properties, which hold the declared value, on AWS or AWS Emulator', () => {
     const input = imported().state;
     const props = input.resources['L']!.properties;
-    expect(withoutRecordedOidcSecrets(input, { forDisplay: true }).resources['L']!.properties).toBe(props);
+    expect(withoutRecordedOidcSecrets(input).resources['L']!.properties).toBe(props);
     emulator(true);
     expect(withoutRecordedOidcSecrets(input).resources['L']!.properties).toBe(props);
-    expect(
-      JSON.stringify(withoutRecordedOidcSecrets(input, { forDisplay: true }).resources['L']!.properties)
-    ).not.toContain('live-plaintext');
   });
 });
 

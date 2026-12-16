@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { existsSync, readFileSync } from 'node:fs';
-import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
 import { resolve } from 'node:path';
 import { marked, type Tokens } from 'marked';
 import type { LockInfo, ResourceState, StackState } from '../../../src/types/state.js';
@@ -1725,33 +1724,6 @@ describe('cdkd state show', () => {
       expect(JSON.parse(out).state.resources.L.observedProperties.DefaultActions[0].AuthenticateOidcConfig).toEqual({
         ClientId: 'cdkd',
       });
-    }
-  });
-
-  it('with --aws-emulator, also leaves out a listener secret an older cdkd import recorded as its properties (go-to-k/cdkd#8399)', async () => {
-    mockListStacks.mockResolvedValue(defaultListResponse('OidcStack'));
-    const oidc = { Type: 'authenticate-oidc', AuthenticateOidcConfig: { ClientId: 'cdkd', ClientSecret: 'live-plaintext' } };
-    mockGetState.mockResolvedValue(
-      makeState({
-        stackName: 'OidcStack',
-        resources: {
-          L: {
-            ...makeResource({ resourceType: 'AWS::ElasticLoadBalancingV2::Listener', physicalId: 'arn:l' }),
-            properties: { Port: 443, DefaultActions: [oidc] },
-          },
-        },
-      })
-    );
-    mockGetLockInfo.mockResolvedValue(null);
-    setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
-    try {
-      const outs = [
-        await runStateShow(['show', 'OidcStack', '--json']),
-        await runStateShow(['show', 'OidcStack', '--show-nested', '--json']),
-      ];
-      for (const out of outs) expect(out).not.toContain('live-plaintext');
-    } finally {
-      setAwsEndpointOverrideSource(undefined);
     }
   });
 

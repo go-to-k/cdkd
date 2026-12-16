@@ -10,11 +10,11 @@
   --json` also take an older captured read-back out of the state they load,
   so `--accept` on a stack with drift writes it back without it and
   `--revert` never resends it; otherwise the state keeps it until the
-  listener is next updated or `cdkd state refresh-observed` runs. With
-  `--aws-emulator`, `cdkd state show --json` also hides a secret in a
-  listener's recorded properties, where an older `cdkd import` could put the
-  emulator's value; that one stays in state, like a declared secret, until a
-  deploy updates the listener. Because the emulator accepts an OIDC
+  listener is next updated or `cdkd state refresh-observed` runs. An older
+  `cdkd import` on AWS Emulator could also record the emulator's secret as the
+  listener's properties; like a secret the template declares, it stays there,
+  and `cdkd state show` and `cdkd diff` print it, until a deploy updates the
+  listener. Because the emulator accepts an OIDC
   action without a secret and leaves the secret empty, a `drift --revert` (a
   port-only one included, as the update sends the default actions whole) or
   a rollback that would send one is refused on AWS Emulator before any

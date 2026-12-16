@@ -12,7 +12,6 @@ import { markNonRetryable } from '../../../deployment/retryable-errors/marks.js'
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
-import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 
 type Bag = Record<string, unknown>;
 
@@ -107,38 +106,26 @@ function withoutBagOidcSecret(bag: unknown, key: string): unknown {
 }
 
 /**
- * The record with its recorded actions' OIDC secret taken out; identity when
- * none. `observedProperties` always: no AWS read holds it. `properties` only
- * for a DISPLAY (`forDisplay`) on AWS Emulator, where an older `cdkd import`
- * may have recorded the emulator's read-back there. It cannot be told from
- * the template's declared secret, which state keeps as the previous side of
- * the next diff and which a revert or a rollback sends, so it is never
- * stripped from state that is written back or sent.
+ * The record with its recorded actions' OIDC secret taken out of
+ * `observedProperties`, which no AWS read holds; identity when none.
+ * `properties` is the template's declared value and is left as it is.
  */
-function withoutRecordOidcSecret(record: unknown, forDisplay: boolean): unknown {
+function withoutRecordOidcSecret(record: unknown): unknown {
   if (!isBag(record) || typeof record['resourceType'] !== 'string') return record;
   const key = RECORDED_ACTION_KEYS[record['resourceType']];
   if (key === undefined) return record;
   const observed = withoutBagOidcSecret(record['observedProperties'], key);
-  const properties =
-    forDisplay && awsEndpointOverrideActive()
-      ? withoutBagOidcSecret(record['properties'], key)
-      : record['properties'];
-  if (observed === record['observedProperties'] && properties === record['properties'])
-    return record;
-  return {
-    ...record,
-    ...(observed !== record['observedProperties'] && { observedProperties: observed }),
-    ...(properties !== record['properties'] && { properties }),
-  };
+  return observed === record['observedProperties']
+    ? record
+    : { ...record, observedProperties: observed };
 }
 
 /** A list of `{ state: <record> }` entries (orphans, superseded records) with each record stripped. */
-function withoutListedOidcSecrets(list: unknown, forDisplay: boolean): unknown {
+function withoutListedOidcSecrets(list: unknown): unknown {
   if (!Array.isArray(list)) return list;
   const out = list.map((entry) => {
     if (!isBag(entry)) return entry;
-    const record = withoutRecordOidcSecret(entry['state'], forDisplay);
+    const record = withoutRecordOidcSecret(entry['state']);
     return record === entry['state'] ? entry : { ...entry, state: record };
   });
   return out.every((e, i) => e === list[i]) ? list : out;
@@ -149,24 +136,19 @@ function withoutListedOidcSecrets(list: unknown, forDisplay: boolean): unknown {
  * the `observedProperties` an older cdkd captured on AWS Emulator, whose read
  * returned it: in `resources`, and in the records `orphans` and
  * `supersededResources` keep. A reader that may write the state back
- * (`drift --accept`, `drift --revert`) applies this on load, so the old
- * plaintext is neither carried forward nor resent as a revert's desired
- * value. `forDisplay` (`state show`) also takes it out of `properties` on
- * AWS Emulator (see {@link withoutRecordOidcSecret}). Identity when nothing
+ * (`drift --accept`, `drift --revert`) or show it applies this on load, so
+ * the old plaintext is neither carried forward nor resent as a revert's
+ * desired value. `properties` is left as it is. Identity when nothing
  * applies; a malformed record is left for the caller's own repair or refusal.
  */
-export function withoutRecordedOidcSecrets<S extends object>(
-  state: S,
-  options: { forDisplay?: boolean } = {}
-): S {
-  const forDisplay = options.forDisplay === true;
+export function withoutRecordedOidcSecrets<S extends object>(state: S): S {
   const bag = state as Bag;
   let out: Bag | undefined;
   const resources = bag['resources'];
   if (isBag(resources)) {
     let stripped: Bag | undefined;
     for (const [logicalId, record] of Object.entries(resources)) {
-      const next = withoutRecordOidcSecret(record, forDisplay);
+      const next = withoutRecordOidcSecret(record);
       if (next === record) continue;
       stripped ??= { ...resources };
       stripped[logicalId] = next;
@@ -174,7 +156,7 @@ export function withoutRecordedOidcSecrets<S extends object>(
     if (stripped !== undefined) out = { ...bag, resources: stripped };
   }
   for (const listKey of ['orphans', 'supersededResources']) {
-    const next = withoutListedOidcSecrets(bag[listKey], forDisplay);
+    const next = withoutListedOidcSecrets(bag[listKey]);
     if (next !== bag[listKey]) out = { ...(out ?? bag), [listKey]: next };
   }
   return (out ?? state) as S;

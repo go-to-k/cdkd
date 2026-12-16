@@ -707,9 +707,9 @@ state until the resource is next updated, a `cdkd drift --accept` saves the
 stack, or `cdkd state refresh-observed` runs; `cdkd drift` and
 `cdkd state show --json` leave it out meanwhile. An earlier `cdkd import`
 could also record the emulator's secret as the resource's properties, where
-cdkd cannot tell it from a secret your template declares: it stays until a
-deploy updates the resource, and `cdkd state show --aws-emulator --json`
-hides it. AWS Emulator also accepts an action sent without a secret,
+cdkd cannot tell it from a secret your template declares: like one, it stays
+there, and `cdkd state show` and `cdkd diff` print it, until a deploy updates
+the resource. AWS Emulator also accepts an action sent without a secret,
 with or without `UseExistingClientSecret`, and then leaves the secret empty.
 So with `--aws-emulator`, a `cdkd drift --revert` or a rollback that would
 send such an action without its secret is refused before anything is
