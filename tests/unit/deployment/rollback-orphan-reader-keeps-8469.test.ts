@@ -1,0 +1,298 @@
+/**
+ * go-to-k/cdkd#8469 (recurrence of #7736): a resource `cdkd rollback --orphan`
+ * leaves at the failed deploy's configuration is a reader no run of the
+ * rollback reverts. A copy it still uses -- a resource the failed deploy
+ * CREATED, or a replacement's new copy -- is kept, recorded and warned (a
+ * settled keep, exit 2), never deleted from under it.
+ *
+ * Every arm that removes such a copy is driven with an orphaned reader:
+ * the CREATE delete (an orphaned UPDATE reader and an orphaned CREATE
+ * reader), a renamed reversal's deferred delete of its new copy, and the
+ * re-adopt of a retained old copy. Each has a control where the reader is
+ * not orphaned, or orphaned but naming nothing the arm removes.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import {
+  replayRollback,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const KEY = 'AWS::KMS::Key';
+const TABLE = 'AWS::Cassandra::Table';
+const ROLE = 'AWS::IAM::Role';
+const MANAGED = 'AWS::IAM::ManagedPolicy';
+const KEY_ID = '1234abcd-12ab-34cd-56ef-1234567890ab';
+const TABLE_ID = 'ks|tbl';
+const OLD_ROLE = 'App-Role-7b29ef5fc296';
+const NEW_ROLE = 'App-Role-gen2-0a1b2c3d4e5f';
+const MANAGED_ARN = 'arn:aws:iam::111122223333:policy/App-Managed';
+const DOC = { Version: '2012-10-17', Statement: [] };
+
+const rec = (
+  physicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  dependencies: string[] = []
+): ResourceState => ({
+  physicalId,
+  resourceType,
+  properties,
+  attributes: {},
+  dependencies,
+  provisionedBy: 'sdk',
+});
+
+function harness() {
+  const calls: string[] = [];
+  const warns: string[] = [];
+  const provider = {
+    create: vi.fn(async (logicalId: string) => {
+      calls.push(`create ${logicalId}`);
+      return { physicalId: OLD_ROLE, attributes: {} };
+    }),
+    update: vi.fn(async (logicalId: string, physicalId: string) => {
+      calls.push(`update ${logicalId}`);
+      return { physicalId, wasReplaced: false };
+    }),
+    delete: vi.fn(async (logicalId: string, physicalId: string) => {
+      calls.push(`delete ${logicalId} ${physicalId}`);
+    }),
+  };
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn((m: string) => warns.push(String(m))),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+  const recordEvent = vi.fn();
+  const ctx = {
+    region: 'us-east-1',
+    logger,
+    recordEvent,
+    providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+  } as unknown as RollbackExecutorContext;
+  const recording = { onSuperseded: vi.fn(), onSupersededSettled: vi.fn() };
+  return { calls, warns, provider, ctx, recordEvent, recording };
+}
+
+/** The issue's shape: Key created, Tbl updated onto it. */
+function createdKeyShape(): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
+  return {
+    ops: [
+      { logicalId: 'Key', changeType: 'CREATE', resourceType: KEY, physicalId: KEY_ID, provisionedBy: 'sdk' },
+      {
+        logicalId: 'Tbl',
+        changeType: 'UPDATE',
+        resourceType: TABLE,
+        physicalId: TABLE_ID,
+        provisionedBy: 'sdk',
+        previousState: rec(TABLE_ID, TABLE, { EncryptionSpecification: { EncryptionType: 'AWS_OWNED_KMS_KEY' } }),
+      },
+    ] as CompletedOperation[],
+    state: {
+      Key: rec(KEY_ID, KEY, {}),
+      Tbl: rec(
+        TABLE_ID,
+        TABLE,
+        { EncryptionSpecification: { EncryptionType: 'CUSTOMER_MANAGED_KMS_KEY', KmsKeyIdentifier: KEY_ID } },
+        ['Key']
+      ),
+    },
+  };
+}
+
+describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
+  it('CREATE delete: an orphaned UPDATE reader keeps the created resource, recorded and warned, no failure', async () => {
+    const h = harness();
+    const { ops, state } = createdKeyShape();
+    const result = await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Tbl']) });
+    expect(h.calls).toEqual([]);
+    expect(state['Key']?.physicalId).toBe(KEY_ID);
+    expect(state['Tbl']?.properties['EncryptionSpecification']).toMatchObject({ KmsKeyIdentifier: KEY_ID });
+    expect(result.failures).toBe(0);
+    expect(result.warnings).toBeGreaterThanOrEqual(1);
+    const warned = h.warns.join('\n');
+    expect(warned).toMatch(/keeping created Key .*Tbl, left at the failed deploy's configuration by --orphan, still uses it/);
+    expect(warned).not.toMatch(/re-running/);
+    expect(h.recordEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        logicalId: 'Key',
+        eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
+        reason: expect.stringMatching(/--orphan left at the failed deploy's configuration still uses it/),
+      })
+    );
+  });
+
+  it('control: without --orphan the reader reverts and the created resource is deleted', async () => {
+    const h = harness();
+    const { ops, state } = createdKeyShape();
+    const result = await replayRollback(ops, state, 'S', h.ctx, {});
+    expect(h.calls).toEqual(['update Tbl', `delete Key ${KEY_ID}`]);
+    expect(state['Key']).toBeUndefined();
+    expect(result.failures).toBe(0);
+    expect(result.warnings).toBe(0);
+  });
+
+  it('control: an orphaned reader whose record names nothing created leaves the delete alone', async () => {
+    const h = harness();
+    const { ops, state } = createdKeyShape();
+    state['Tbl'] = { ...state['Tbl']!, dependencies: [] };
+    const result = await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Tbl']) });
+    expect(h.calls).toEqual([`delete Key ${KEY_ID}`]);
+    expect(state['Key']).toBeUndefined();
+    expect(result.warnings).toBe(0);
+  });
+
+  it('CREATE delete: an orphaned CREATE reader (left in AWS, dropped from state) keeps the resource it uses', async () => {
+    const h = harness();
+    const ops = [
+      { logicalId: 'Key', changeType: 'CREATE', resourceType: KEY, physicalId: KEY_ID, provisionedBy: 'sdk' },
+      { logicalId: 'Tbl2', changeType: 'CREATE', resourceType: TABLE, physicalId: 'ks|tbl2', provisionedBy: 'sdk' },
+    ] as CompletedOperation[];
+    const state = {
+      Key: rec(KEY_ID, KEY, {}),
+      Tbl2: rec('ks|tbl2', TABLE, { KmsKeyIdentifier: KEY_ID }, ['Key']),
+    };
+    const result = await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Tbl2']) });
+    expect(h.calls).toEqual([]);
+    expect(state['Tbl2' as keyof typeof state]).toBeUndefined();
+    expect(state['Key']?.physicalId).toBe(KEY_ID);
+    expect(result.failures).toBe(0);
+    expect(result.warnings).toBeGreaterThanOrEqual(1);
+    expect(h.warns.join('\n')).toMatch(/keeping created Key .*Tbl2, left at the failed deploy's configuration by --orphan/);
+  });
+
+  /** A renamed role replacement with a managed policy on its new copy. */
+  function roleShape(retained: boolean): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
+    return {
+      ops: [
+        {
+          logicalId: 'Role',
+          changeType: 'UPDATE',
+          resourceType: ROLE,
+          provisionedBy: 'sdk',
+          physicalId: NEW_ROLE,
+          previousState: rec(OLD_ROLE, ROLE, { AssumeRolePolicyDocument: DOC }),
+          oldResourceRetained: retained,
+        },
+        {
+          logicalId: 'Managed',
+          changeType: 'UPDATE',
+          resourceType: MANAGED,
+          provisionedBy: 'sdk',
+          physicalId: MANAGED_ARN,
+          previousState: rec(MANAGED_ARN, MANAGED, { PolicyDocument: DOC, Roles: [OLD_ROLE] }, ['Role']),
+        },
+      ] as CompletedOperation[],
+      state: {
+        Role: rec(NEW_ROLE, ROLE, { AssumeRolePolicyDocument: DOC }),
+        Managed: rec(MANAGED_ARN, MANAGED, { PolicyDocument: DOC, Roles: [NEW_ROLE] }, ['Role']),
+      },
+    };
+  }
+
+  it('a renamed reversal whose only reader is orphaned (run as one step) keeps the new copy, as superseded', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      orphanLogicalIds: new Set(['Managed']),
+      ...h.recording,
+    });
+    expect(h.calls).toEqual(['create Role']);
+    expect(state['Role']?.physicalId).toBe(OLD_ROLE);
+    expect(h.recording.onSuperseded).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalId: 'Role', state: expect.objectContaining({ physicalId: NEW_ROLE }) })
+    );
+    expect(h.recording.onSupersededSettled).not.toHaveBeenCalled();
+    expect(result.failures).toBe(0);
+    expect(result.warnings).toBeGreaterThanOrEqual(1);
+  });
+
+  it('control: the same reversal without --orphan reverts the reader and deletes the new copy', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    const result = await replayRollback(ops, state, 'S', h.ctx, h.recording);
+    expect(h.calls).toEqual(['create Role', 'update Managed', `delete Role ${NEW_ROLE}`]);
+    expect(result.failures).toBe(0);
+    expect(result.warnings).toBe(0);
+  });
+
+  it("a split reversal's deferred delete keeps the new copy an orphaned reader uses, as superseded", async () => {
+    const h = harness();
+    const { ops, state } = roleShape(false);
+    // A second reader that does revert pulls the re-create ahead of it, so the
+    // new copy's delete is deferred to its own step (`delete-new`).
+    ops.push({
+      logicalId: 'Managed2',
+      changeType: 'UPDATE',
+      resourceType: MANAGED,
+      provisionedBy: 'sdk',
+      physicalId: `${MANAGED_ARN}2`,
+      previousState: rec(`${MANAGED_ARN}2`, MANAGED, { PolicyDocument: DOC, Roles: [OLD_ROLE] }, ['Role']),
+    } as CompletedOperation);
+    state['Managed2'] = rec(`${MANAGED_ARN}2`, MANAGED, { PolicyDocument: DOC, Roles: [NEW_ROLE] }, ['Role']);
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      orphanLogicalIds: new Set(['Managed']),
+      ...h.recording,
+    });
+    expect(h.calls).toEqual(['create Role', 'update Managed2']);
+    expect(h.recording.onSuperseded).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalId: 'Role', state: expect.objectContaining({ physicalId: NEW_ROLE }) })
+    );
+    expect(h.recording.onSupersededSettled).not.toHaveBeenCalled();
+    expect(result.failures).toBe(0);
+    expect(h.warns.join('\n')).toMatch(/was not deleted: a resource that references it did not revert/);
+  });
+
+  it('re-adopt of a retained old copy keeps the new copy an orphaned reader uses, as superseded', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(true);
+    const result = await replayRollback(ops, state, 'S', h.ctx, {
+      orphanLogicalIds: new Set(['Managed']),
+      ...h.recording,
+    });
+    expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    expect(state['Role']?.physicalId).toBe(OLD_ROLE);
+    expect(h.recording.onSuperseded).toHaveBeenCalledWith(
+      expect.objectContaining({ logicalId: 'Role', state: expect.objectContaining({ physicalId: NEW_ROLE }) })
+    );
+    expect(result.failures).toBe(0);
+    expect(h.warns.join('\n')).toMatch(/keeping its new resource .*Managed, left at the failed deploy's configuration by --orphan/);
+  });
+
+  it('re-adopt with no superseded writer refuses, naming the flags rather than a re-run that reverts', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(true);
+    const result = await replayRollback(ops, state, 'S', h.ctx, { orphanLogicalIds: new Set(['Managed']) });
+    expect(h.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    expect(state['Role']?.physicalId).toBe(NEW_ROLE);
+    expect(result.failures).toBe(1);
+    const warned = h.warns.join('\n');
+    expect(warned).toMatch(/Managed was left in place by --orphan, which a re-run keeps doing/);
+    expect(warned).not.toMatch(/reverts it first/);
+  });
+
+  it('control: the re-adopt without --orphan reverts the reader and deletes the new copy', async () => {
+    const h = harness();
+    const { ops, state } = roleShape(true);
+    const result = await replayRollback(ops, state, 'S', h.ctx, h.recording);
+    expect(h.calls).toContain(`delete Role ${NEW_ROLE}`);
+    expect(h.calls).toContain('update Managed');
+    expect(result.failures).toBe(0);
+  });
+});

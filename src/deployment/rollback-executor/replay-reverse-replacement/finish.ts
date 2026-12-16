@@ -672,5 +672,22 @@ export async function finishReverseReplacement(
     );
     return;
   }
+  // go-to-k/cdkd#8469: a resource `--orphan` left at the failed deploy's
+  // configuration still uses the new resource, and no re-run reverts it: the
+  // new resource is kept and recorded as superseded, as the split reversal's
+  // deferred delete keeps it (`usedByFailedRevert`).
+  const leftByOrphan =
+    retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.();
+  if (
+    leftByOrphan?.recordSuperseded !== undefined &&
+    (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
+    canRecordSuperseded(current, {})
+  ) {
+    leftByOrphan.recordSuperseded(superseded);
+    keep(
+      safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`
+    );
+    return;
+  }
   await finish();
 }

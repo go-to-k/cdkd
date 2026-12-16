@@ -182,6 +182,11 @@ that means depends on what the deploy did to the resource:
 - A resource the deploy updated keeps its new properties, and the state record
   is kept as it is.
 
+A resource you leave alone may use one the same deploy created, or the new
+copy of one it replaced. The rollback does not delete that resource: it keeps
+it in AWS and in the state record, warns, and exits 2. The next
+`cdkd deploy` decides what it keeps.
+
 ### `--remove-protection`
 
 `--remove-protection` turns deletion protection off on a resource before the

@@ -3415,6 +3415,11 @@
       ]
     },
     {
+      "name": "rollback-orphan-reader-keep",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-regenerated-secret",
       "annotated": false,
       "scenarios": []
@@ -5261,6 +5266,7 @@
     "rollback-inplace-revert-order",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
+    "rollback-orphan-reader-keep",
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",

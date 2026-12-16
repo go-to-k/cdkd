@@ -82,8 +82,38 @@ export interface NewCopyReaders {
    * later attempt's records).
    */
   readonly settledLost?: readonly string[] | undefined;
+  /**
+   * go-to-k/cdkd#8469: those of `settled` the user left in place with
+   * `--orphan`: no run of this command reverts them.
+   */
+  readonly settledOrphaned?: readonly string[] | undefined;
   /** The driver's superseded-resource writer, when it has one. */
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+}
+
+/**
+ * Why each of `readers.settled` was settled, as one clause after their ids:
+ * a later attempt's record, a revert naming a copy lost before the deploy
+ * (#7747), or a resource `--orphan` left at the failed deploy's configuration
+ * (#8469). Never a promise that a re-run reverts them.
+ */
+export function settledReadersWhy(readers: NewCopyReaders): string {
+  const lost = new Set(readers.settledLost ?? []);
+  const orphaned = new Set(readers.settledOrphaned ?? []);
+  const kinds = new Set(
+    readers.settled.map((id) => (orphaned.has(id) ? 'orphaned' : lost.has(id) ? 'lost' : 'later'))
+  );
+  if (kinds.size === 1 && kinds.has('lost')) {
+    return 'whose previous configuration names a copy lost before this deploy';
+  }
+  if (kinds.size === 1 && kinds.has('orphaned')) {
+    return "left at the failed deploy's configuration by --orphan";
+  }
+  return [
+    ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
+    ...(kinds.has('later') ? ["left as a later attempt's"] : []),
+    ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
+  ].join(' or ');
 }
 
 /**

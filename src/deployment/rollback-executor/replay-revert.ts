@@ -5,7 +5,7 @@ import { ccIdentifierFromSdkRecord } from '../../provisioning/cc-identifier-from
 import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
-import { replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from './replay-scope.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { replacementDeletePolicy } from '../../provisioning/final-snapshot.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
@@ -260,13 +260,21 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     readers === undefined ? [] : [...readers.blocking, ...(keepAsSuperseded ? [] : settled)];
   if (holders.length > 0) {
     const one = holders.length === 1;
+    // go-to-k/cdkd#8469: a reader `--orphan` left in place is never reverted
+    // by a re-run, so the remedy names the flags, not the re-run.
+    const orphaned = new Set(readers?.settledOrphaned ?? []);
+    const leftByOrphan = holders.filter((id) => orphaned.has(id));
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
           safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} its new resource ` +
           safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), which the re-adopt would delete. ` +
-          `State and the rollback journal keep the new resource; re-running ` +
-          `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`,
+          (leftByOrphan.length > 0
+            ? safeMsg`State and the rollback journal keep the new resource; ${leftByOrphan.map(shownLogicalId).join(', ')} ` +
+              `${leftByOrphan.length === 1 ? 'was' : 'were'} left in place by --orphan, which a re-run keeps doing: ` +
+              safeMsg`re-run without --orphan for ${leftByOrphan.length === 1 ? 'it' : 'them'}, or with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
+            : `State and the rollback journal keep the new resource; re-running ` +
+              `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
@@ -280,7 +288,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     logger.warn(
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
-        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settled.every((id) => (readers.settledLost ?? []).includes(id)) ? 'whose previous configuration names a copy lost before this deploy' : "left as a later attempt's"}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
         safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
     );
     result.warnings++;

@@ -1,5 +1,10 @@
 import { getStackRecords } from '../stack-records-scope.js';
-import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
+import {
+  noteRolledBackCreate,
+  replayStackMask,
+  settledReadersWhy,
+  withReplayDeletePrinting,
+} from './replay-scope.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { prepareCreateRollbackFinalSnapshot } from './names.js';
 import {
@@ -258,17 +263,16 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     );
   }
   // go-to-k/cdkd#7724 review: a resource skipped as a later attempt's record
-  // still uses it, and no re-run reverts that one: kept, recorded, warned.
+  // still uses it, and no re-run reverts that one: kept, recorded, warned. So
+  // is one `--orphan` left at the failed deploy's configuration (#8469).
   const settled = readers?.settled ?? [];
-  if (settled.length > 0) {
-    // Worded by why each reader was settled: a later attempt's record, or a
-    // revert refused for good over a copy lost before the deploy (#7747).
-    const lost = new Set(readers?.settledLost ?? []);
-    const why = settled.every((id) => lost.has(id))
-      ? 'whose previous configuration names a copy lost before this deploy'
-      : settled.some((id) => lost.has(id))
-        ? "left as a later attempt's or naming a copy lost before this deploy"
-        : "left as a later attempt's";
+  if (readers !== undefined && settled.length > 0) {
+    // Worded by why each reader was settled: a later attempt's record, a
+    // revert refused for good over a copy lost before the deploy (#7747), or
+    // `--orphan` (#8469).
+    const lost = new Set(readers.settledLost ?? []);
+    const orphaned = new Set(readers.settledOrphaned ?? []);
+    const why = settledReadersWhy(readers);
     logger.warn(
       safeMsg`  Rollback: keeping created ${shownLogicalId(op.logicalId)} (${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${why}, still ${settled.length === 1 ? 'uses' : 'use'} it. It stays in state; ` +
@@ -282,8 +286,9 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       logicalId: op.logicalId,
       resourceType: op.resourceType,
       ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
-      reason:
-        lost.size > 0
+      reason: settled.every((id) => orphaned.has(id))
+        ? "Kept: a resource --orphan left at the failed deploy's configuration still uses it, so the rollback did not delete it."
+        : settled.some((id) => lost.has(id))
           ? 'Kept: a resource whose revert names a copy lost before this deploy still uses it, so the rollback did not delete it.'
           : 'Kept: a resource a later attempt recorded still uses it, so the rollback did not delete it.',
     });

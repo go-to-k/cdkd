@@ -289,29 +289,55 @@ export async function replayRollbackUnbound(
   const settledSkips = new Set<CompletedOperation>();
   // go-to-k/cdkd#7747: readers whose revert was settled as unrecoverable.
   const settledLostIds = new Set<string>();
+  // go-to-k/cdkd#8469: the ops `--orphan` leaves in place, with what their
+  // records name as the replay starts (an orphaned CREATE's record is dropped
+  // when its step runs). The orphan arm reverts none of them and no re-run
+  // does, so each is a settled reader of every copy its record names, from
+  // the first step: the order gives an orphan step no edge to wait on.
+  // CloudFormation's `--resources-to-skip` deletes such a copy (measured on
+  // #8469); docs/rollback.md's keep promise wins over that parity.
+  const orphanedReaders = orphanedReaderRefs(operations, stateResources, orphanLogicalIds);
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /**
    * The logical ids of those that still use `target`'s new copy and that a
    * re-run reverts (a settled skip is left out: it would keep the segment on
-   * every run).
+   * every run; so is an op `--orphan` leaves in place).
    */
   function failedReadersOf(target: CompletedOperation): string[] {
-    return readersAmong(target, (failed) => !settledSkips.has(failed));
+    return readersAmong(
+      target,
+      (failed) => !settledSkips.has(failed) && !orphanedReaders.has(failed)
+    );
   }
-  /** The settled skips that still use `target`'s new copy. */
+  /** The settled skips and `--orphan`ed ops that still use `target`'s new copy. */
   function settledReadersOf(target: CompletedOperation): string[] {
-    return readersAmong(target, (failed) => settledSkips.has(failed));
+    return [
+      ...new Set([
+        ...readersAmong(target, (failed) => settledSkips.has(failed)),
+        ...orphanedReadersOf(target),
+      ]),
+    ].sort();
+  }
+  /** go-to-k/cdkd#8469: the `--orphan`ed ops whose record names `target`. */
+  function orphanedReadersOf(target: CompletedOperation): string[] {
+    return [...orphanedReaders]
+      .filter(
+        ([orphaned, refs]) => orphaned.logicalId !== target.logicalId && refs.has(target.logicalId)
+      )
+      .map(([orphaned]) => orphaned.logicalId);
   }
   /** What a delete or re-adopt arm reads before removing `target`'s copy. */
   function newCopyReaders(target: CompletedOperation): NewCopyReaders {
     const blocking = failedReadersOf(target);
     if (blocking.length > 0) keptForReaders.add(target);
     const settled = settledReadersOf(target);
+    const orphaned = new Set(orphanedReadersOf(target));
     return {
       blocking,
       settled,
       settledLost: settled.filter((id) => settledLostIds.has(id)),
+      settledOrphaned: settled.filter((id) => orphaned.has(id)),
       recordSuperseded: options.onSuperseded,
     };
   }
@@ -756,6 +782,29 @@ export async function replayRollbackUnbound(
   }
   if (regenerated.size > 0) result.regeneratedSecrets = regenerated;
   return result;
+}
+
+/**
+ * go-to-k/cdkd#8469: each op `--orphan` leaves in place (`classifyRollbackOp`
+ * answers `orphan-flag` for every op its set names), with the logical ids its
+ * CURRENT record lists as dependencies: what the resource left in AWS uses.
+ * Its old record is not read: the orphan never writes it back.
+ */
+function orphanedReaderRefs(
+  operations: readonly CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: ReadonlySet<string>
+): Map<CompletedOperation, ReadonlySet<string>> {
+  const out = new Map<CompletedOperation, ReadonlySet<string>>();
+  for (const op of operations) {
+    if (!orphanLogicalIds.has(op.logicalId)) continue;
+    const record = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
+    const deps = Array.isArray(record?.dependencies) ? record.dependencies : [];
+    out.set(op, new Set(deps.filter((id): id is string => typeof id === 'string')));
+  }
+  return out;
 }
 
 /** The arms that reverse a replacement: the copy they leave may carry another id. */
