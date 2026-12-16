@@ -44,12 +44,12 @@ type Bag = Record<string, unknown>;
 const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** What the update sends, and why its `BlockDeviceMappings` change was withheld. */
-export interface CcArmingGate {
+interface CcArmingGate {
   properties: Bag;
   withheld?: string;
 }
 
-export interface CcArmingSite {
+interface CcArmingSite {
   logicalId: string;
   physicalId: string;
   resourceType: string;
@@ -76,7 +76,7 @@ function armedDevices(list: readonly unknown[]): unknown[] {
 }
 
 /** go-to-k/cdkd#8477: see the module comment. */
-export async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
+async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
   const { properties, previousProperties, context, physicalId } = site;
   if (site.resourceType !== 'AWS::EC2::Instance' || context?.desiredFromAwsReadback !== true) {
     return { properties };
