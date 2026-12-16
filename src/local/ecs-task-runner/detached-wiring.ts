@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { getActiveWorkloadAwsWiring, removeKeptWorkloadTempDir } from 'cdk-local/internal';
-import { displayIdent, safeMsg } from '../../utils/display-safe.js';
+import { displayIdent, displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getLogger } from '../../utils/logger.js';
 import { recordTask, type TaskIdentity } from './detached-record.js';
 import type { EcsRunState } from './types.js';
@@ -47,7 +48,7 @@ export function recordTaskKeepingWiring(
         removeKeptWorkloadTempDir(dir);
       } catch (removeErr) {
         getLogger().warn(
-          safeMsg`Could not remove ${displayIdent(dir)}: ${(removeErr as Error).message} Remove it after the task's containers are gone.`
+          safeMsg`Could not remove ${displayIdent(dir)}: ${displaySafe(describeAwsFailure(removeErr).detail)} Remove it after the task's containers are gone.`
         );
       }
     }
