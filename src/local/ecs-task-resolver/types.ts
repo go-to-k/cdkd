@@ -165,7 +165,16 @@ export type ResolvedEcsImage =
    * (`assertEcsTaskImagesResolvable`; go-to-k/cdkd#5768, mirroring
    * go-to-k/cdk-local#847).
    */
-  | { kind: 'same-stack-ecr'; repoLogicalId: string; unresolvedReason: string };
+  | { kind: 'same-stack-ecr'; repoLogicalId: string; unresolvedReason: string }
+  /**
+   * Any other image the resolver cannot resolve (an `Fn::Join` it cannot walk,
+   * e.g. a state lacking the repository's record; an unparseable `Image`; a
+   * placeholder that survived substitution). Deferred like `same-stack-ecr`, so
+   * `--image-override` can replace it whatever the state source;
+   * `assertEcsTaskImagesResolvable` raises `unresolvedReason` for a container no
+   * override covers (go-to-k/cdkd#8418).
+   */
+  | { kind: 'unresolved'; unresolvedReason: string };
 
 export interface ResolvedEcsVolume {
   name: string;

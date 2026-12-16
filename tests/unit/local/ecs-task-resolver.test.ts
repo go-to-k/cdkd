@@ -346,7 +346,10 @@ describe('resolveEcsTaskTarget', () => {
         },
       }),
     });
-    expect(() => resolveEcsTaskTarget('TD', [stack])).toThrow(/pseudo parameters/);
+    // Deferred, not thrown, so `--image-override` can replace it (go-to-k/cdkd#8418).
+    const task = resolveEcsTaskTarget('TD', [stack]);
+    expect(task.containers[0]!.image.kind).toBe('unresolved');
+    expect(() => assertEcsTaskImagesResolvable(task)).toThrow(/pseudo parameters/);
   });
 
   it('prefix-based path matching resolves L2 → L1 child', () => {

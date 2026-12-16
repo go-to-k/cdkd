@@ -145,6 +145,30 @@ export class LocalRunTaskFromStateStack extends cdk.Stack {
     });
     (taskDefL2.node.defaultChild as ecs.CfnTaskDefinition).overrideLogicalId('NginxTaskDefL2');
 
+    // ─── Issue #8418: a same-stack repository the deployed state lacks ────
+    //
+    // Synthesized only under `-c cdkd8418Undeployed=true`, which verify.sh
+    // passes to `local run-task` and never to `deploy`: the template then
+    // names a repository the --from-state record has no entry for. Under
+    // `--image-override` the task must run; uncovered it must refuse with the
+    // resolver's own message.
+    if (this.node.tryGetContext('cdkd8418Undeployed') === 'true') {
+      const undeployedRepo = new ecr.Repository(this, 'UndeployedRepo');
+      const undeployedTaskDef = new ecs.TaskDefinition(this, 'UndeployedRepoTaskDef', {
+        compatibility: ecs.Compatibility.EC2,
+        networkMode: ecs.NetworkMode.BRIDGE,
+      });
+      undeployedTaskDef.addContainer('web', {
+        image: ecs.ContainerImage.fromEcrRepository(undeployedRepo, 'latest'),
+        essential: true,
+        memoryLimitMiB: 256,
+        portMappings: [{ containerPort: 80, hostPort: 18086, protocol: ecs.Protocol.TCP }],
+      });
+      (undeployedTaskDef.node.defaultChild as ecs.CfnTaskDefinition).overrideLogicalId(
+        'UndeployedRepoTaskDef'
+      );
+    }
+
     // ─── Issue #1855: the same image through NON-PLAIN registry hosts ─────
     //
     // `GetAuthorizationToken` reports the PLAIN host as its `proxyEndpoint`,
