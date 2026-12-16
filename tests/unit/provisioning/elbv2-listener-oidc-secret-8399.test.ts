@@ -163,8 +163,23 @@ describe('the listener drift comparison (go-to-k/cdkd#8399)', () => {
     await expect(drift({ ...listener(extra), Tags: [] }, live)).resolves.toEqual([]);
   });
 
-  it('compares as before on AWS, where a template secret keeps the default actions in a revert payload', async () => {
-    const changes = await drift({ ...listener({ ClientSecret: 'tmpl' }), Tags: [] }, live);
+  it('leaves a template secret out on AWS too, which the read never returns (go-to-k/cdkd#8428)', async () => {
+    await expect(drift({ ...listener({ ClientSecret: 'tmpl' }), Tags: [] }, live)).resolves.toEqual([]);
+  });
+
+  it('leaves a declared UseExistingClientSecret out on AWS too, which the read never returns', async () => {
+    for (const flag of [true, false]) {
+      await expect(
+        drift({ ...listener({ UseExistingClientSecret: flag }), Tags: [] }, live)
+      ).resolves.toEqual([]);
+    }
+  });
+
+  it('still reports a changed default action on AWS', async () => {
+    const changes = await drift(
+      { ...listener({ ClientSecret: 'tmpl', UseExistingClientSecret: false }), Tags: [] },
+      { ...live, DefaultActions: actions({ ClientId: 'other' }) }
+    );
     expect(changes.map((c) => c.path)).toEqual(['DefaultActions']);
   });
 

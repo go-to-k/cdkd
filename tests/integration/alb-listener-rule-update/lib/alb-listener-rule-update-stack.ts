@@ -75,6 +75,47 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
       }),
     });
 
+    // go-to-k/cdkd#8427 / #8428: an HTTPS listener whose default action is
+    // authenticate-oidc. Its ClientSecret is write-only: AWS never returns it,
+    // and ModifyListener refuses an OIDC action without it. The certificate is
+    // a self-signed one verify.sh imports into ACM. Every member AWS reads
+    // back is declared (SessionTimeout as the number AWS returns), so a
+    // template-baseline comparison differs only where the read cannot see.
+    const certificateArn = process.env['CDKD_TEST_OIDC_CERT_ARN'];
+    if (certificateArn) {
+      const oidcListener = new elbv2.CfnListener(this, 'OidcListener', {
+        loadBalancerArn: lb.loadBalancerArn,
+        port: 8443,
+        protocol: 'HTTPS',
+        certificates: [{ certificateArn }],
+        defaultActions: [
+          {
+            type: 'authenticate-oidc',
+            order: 1,
+            authenticateOidcConfig: {
+              issuer: 'https://idp.example.com',
+              authorizationEndpoint: 'https://idp.example.com/authorize',
+              tokenEndpoint: 'https://idp.example.com/token',
+              userInfoEndpoint: 'https://idp.example.com/userinfo',
+              clientId: 'cdkd-integ',
+              // A dummy: nothing authenticates against it.
+              clientSecret: 'cdkd-integ-oidc-dummy-8427',
+              scope: 'openid',
+              sessionCookieName: 'AWSELBAuthSessionCookie',
+              onUnauthenticatedRequest: 'authenticate',
+            },
+          },
+          {
+            type: 'fixed-response',
+            order: 2,
+            fixedResponseConfig: { statusCode: '200', contentType: 'text/plain', messageBody: 'oidc' },
+          },
+        ],
+      });
+      oidcListener.addPropertyOverride('DefaultActions.0.AuthenticateOidcConfig.SessionTimeout', 604800);
+      new cdk.CfnOutput(this, 'OidcListenerArn', { value: oidcListener.ref });
+    }
+
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'LoadBalancerArn', { value: lb.loadBalancerArn });
     new cdk.CfnOutput(this, 'ListenerArn', { value: listener.listenerArn });

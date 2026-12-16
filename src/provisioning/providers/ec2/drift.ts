@@ -449,6 +449,10 @@ export function getDriftUnknownPaths(
         'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
+        // go-to-k/cdkd#8428: DescribeInstances reports neither member of a
+        // mapping (`read-instance-state.ts`).
+        'BlockDeviceMappings.*.NoDevice',
+        'BlockDeviceMappings.*.VirtualName',
         // An ABSENT bag compares (`.claude/rules/layout-drift.md`): the
         // unsettled re-check passes none.
         ...(properties !== undefined && userDataUnreadable(properties, provenance)

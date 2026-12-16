@@ -548,6 +548,13 @@ export interface ResourceProvider {
    * `['Code']` and the comparator treats that key as out-of-scope.
    *
    * Paths use dot-notation for nested keys (e.g. `'VpcConfig.SubnetIds'`).
+   * A `*` segment names every element of a list
+   * (`'DefaultActions.*.AuthenticateOidcConfig.ClientSecret'`), which the
+   * comparator's ignore cannot cross: `cdkd drift`'s comparison and its
+   * post-revert check drop such a path from both sides instead, and a
+   * `drift --revert` fills a nested schema write-only one from the template
+   * (go-to-k/cdkd#8427, #8428; `write-only-gaps.ts`). Other callers (the
+   * deploy's unsettled-key settle) ignore it.
    *
    * Some paths are unknown only for a SUBSET of a type's resources, decided
    * by the resource's own configuration — API Gateway V2 `TlsConfig` is
@@ -576,6 +583,16 @@ export interface ResourceProvider {
      */
     provenance?: RecordedProvenanceFields
   ): string[];
+
+  /**
+   * go-to-k/cdkd#8427: send-only members among {@link getDriftUnknownPaths}
+   * that are not schema write-only but that `drift --revert` must put back from
+   * the template beside the write-only ones, because the provider's update
+   * sends their container whole (a listener action's
+   * `UseExistingClientSecret: true`, declared instead of a secret). Same
+   * dotted spelling, `*` for every list element. Absent: none.
+   */
+  getDriftSendOnlyPaths?(resourceType: string): readonly string[];
 
   /**
    * Narrow a property bag the same way this provider narrows what it actually

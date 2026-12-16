@@ -7399,6 +7399,7 @@
       "resourceType": "AWS::ElasticLoadBalancingV2::Listener",
       "integs": [
         "alb",
+        "alb-listener-rule-update",
         "cc-elbv2-attributes",
         "deletion-ordering-complex",
         "foreign-holder-creates",
@@ -7415,6 +7416,9 @@
       "signals": {
         "alb": [
           "literal"
+        ],
+        "alb-listener-rule-update": [
+          "l1"
         ],
         "cc-elbv2-attributes": [
           "l1",

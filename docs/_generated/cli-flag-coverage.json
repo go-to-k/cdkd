@@ -3125,6 +3125,7 @@
       "flag": "--tags",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "alb-listener-rule-update",
         "apigw-stage-props",
         "cc-abandoned-create-resume",
         "cc-api-fallback",

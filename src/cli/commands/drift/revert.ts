@@ -43,6 +43,8 @@ import {
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
+import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
   siblingRevertRefusal,
@@ -56,6 +58,7 @@ import {
   verifyRevertedStack,
 } from './revert-verify.js';
 import {
+  getSettledWriteOnlyPropertyPaths,
   getSnapshotTopLevelWriteOnlyProperties,
   isWriteOnlyEmulatorRegistryMissType,
   tryGetLiveTopLevelWriteOnlyProperties,
@@ -130,6 +133,8 @@ export async function runRevert(
   // confirmation) and the update read the same names. One lookup per region
   // and type, in that stack's own region scope, as the update's own is.
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
+  // go-to-k/cdkd#8427: the SDK-routed ones among them, filled on both sides.
+  const writeOnlyFilled = new Set<DriftedOutcome>();
   // go-to-k/cdkd#7240: Cloud Control routed outcomes whose lookup failed and
   // whose type cdkd's committed registry snapshot does not carry (#7253). The
   // update cannot be built without the names: the send bag is the readback,
@@ -157,11 +162,38 @@ export async function runRevert(
         };
         if (refuseSiblingWrite([])) return [];
         const scope = regionScope(report.region);
-        const { provisionedBy } = scope.registry.getProviderFor({
+        const { provider, provisionedBy } = scope.registry.getProviderFor({
           resourceType: o.resourceType,
           provisionedBy: record.provisionedBy,
         });
-        if (provisionedBy !== 'cc-api') return [];
+        if (provisionedBy !== 'cc-api') {
+          // go-to-k/cdkd#8427: an SDK provider's update is built from the
+          // read too; the keys whose template value it fills at a nested
+          // write-only position its provider declares unreadable, where
+          // neither side holds one (`write-only-gaps.ts`). From the settled
+          // paths (the committed snapshot until a lookup settles): no
+          // lookup. Not on AWS Emulator, whose OIDC refusal
+          // (go-to-k/cdkd#8399) stands as it is.
+          if (awsEndpointOverrideActive()) return [];
+          const names = sdkRevertWriteOnlyNames(
+            record.properties,
+            o.awsProperties,
+            sdkRevertFillPaths(
+              getSettledWriteOnlyPropertyPaths(o.resourceType),
+              provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? [],
+              provider.getDriftSendOnlyPaths?.(o.resourceType) ?? []
+            ),
+            record.observedProperties ?? record.properties ?? {}
+          );
+          // Both sides take the same value, so the names are no write of their
+          // own: the sibling check reads the payload the update sends
+          // (`applyRevertUpdate`), not these names.
+          if (names.length > 0) {
+            writeOnlyResend.set(o, names);
+            writeOnlyFilled.add(o);
+          }
+          return [];
+        }
         let byType = writeOnlyLookups.get(report.region);
         if (!byType) {
           byType = new Map();
@@ -295,7 +327,8 @@ export async function runRevert(
     writeOnlyUnknown,
     createOnlyDrift,
     unsetKeys,
-    siblingRefusals
+    siblingRefusals,
+    writeOnlyFilled
   );
 
   if (options.dryRun) {

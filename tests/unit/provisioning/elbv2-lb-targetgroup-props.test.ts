@@ -1287,7 +1287,11 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       // back via DescribeTargetHealth and declared UNORDERED instead. With no
       // properties bag the contract is to fall back to COMPARING.
       expect(provider.getDriftUnknownPaths(TG_TYPE)).toEqual([]);
-      expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([]);
+      // go-to-k/cdkd#8428: a listener's OIDC client secret, through its list.
+      expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([
+        'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+        'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
+      ]);
     });
   });
 
@@ -1326,7 +1330,10 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       ]);
       expect(
         provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener', { Port: 443 })
-      ).toEqual([]);
+      ).toEqual([
+        'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+        'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
+      ]);
     });
   });
 

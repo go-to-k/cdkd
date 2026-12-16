@@ -63,9 +63,10 @@ interface CompareDriftReadbackArgs {
   /**
    * The type's schema write-only paths (`writeOnlyDriftPaths`), started
    * beside a Cloud Control read of a record with no observed baseline
-   * (go-to-k/cdkd#6854); absent otherwise.
+   * (go-to-k/cdkd#6854, list paths too since go-to-k/cdkd#8428); absent
+   * otherwise, an SDK read's being its provider's unknown paths.
    */
-  writeOnlyPathsLookup?: Promise<readonly string[] | undefined>;
+  writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   /**
    * The ARNs of the stack's managed policies this run did not compare
    * (`not-compared-policies.ts`, go-to-k/cdkd#6697); absent when none was

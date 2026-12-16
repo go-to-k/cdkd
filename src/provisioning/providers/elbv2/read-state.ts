@@ -392,6 +392,29 @@ export async function attachRegisteredTargets(
 }
 
 /**
+ * go-to-k/cdkd#8427: the send-only flag among {@link LISTENER_OIDC_UNREAD_PATHS}
+ * a revert puts back from the template: `ModifyListener` takes the action
+ * whole, and a declared `UseExistingClientSecret: true` stands in for the
+ * secret.
+ */
+export function getDriftSendOnlyPaths(resourceType: string): readonly string[] {
+  return resourceType === 'AWS::ElasticLoadBalancingV2::Listener'
+    ? ['DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret']
+    : [];
+}
+
+/**
+ * What DescribeListeners never returns of an OIDC default action
+ * (go-to-k/cdkd#8427, #8428): the write-only client secret, and the send-only
+ * `UseExistingClientSecret`, which a template may declare (`false` beside the
+ * secret, or `true` instead of it).
+ */
+const LISTENER_OIDC_UNREAD_PATHS: readonly string[] = [
+  'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+  'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
+];
+
+/**
  * `Targets` is scoped PER RESOURCE (issue
  * [#1602](https://github.com/go-to-k/cdkd/issues/1602)'s seam), not switched
  * off for the type: it is compared only for a target group whose TEMPLATE
@@ -421,6 +444,13 @@ export function getDriftUnknownPaths(
       // orchestration flag (wait-for-provisioned opt-in) with no AWS-side
       // readback — it is not a resource property on the wire.
       return ['EnableCapacityReservationProvisionStabilize'];
+    case 'AWS::ElasticLoadBalancingV2::Listener':
+      // go-to-k/cdkd#8427 / #8428: DescribeListeners never returns an OIDC
+      // action's write-only client secret (cdkd strips the one AWS Emulator
+      // returns) nor its send-only `UseExistingClientSecret`. Left out of both
+      // comparison sides; a revert fills the secret back into the action it
+      // sends (`write-only-gaps.ts`).
+      return [...LISTENER_OIDC_UNREAD_PATHS];
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
       if (
         properties !== undefined &&
@@ -620,13 +650,13 @@ export async function attachTags(
  * read-back never holds them (AWS never returns the secret, and cdkd strips
  * the one AWS Emulator returns), while a template baseline, or an
  * `observedProperties` captured on the emulator before the strip, may: both
- * sides drop them, so neither reads as drift. The comparator never walks into
- * a list, so no unknown path can name them. Identity when nothing applies.
+ * sides drop them, so neither reads as drift. On AWS Emulator the unknown
+ * paths (both members) already do the same; this fold predates them and is
+ * kept for the emulator's own captures. Identity when nothing applies.
  *
- * On AWS Emulator only. On AWS the template secret's difference keeps
- * `DefaultActions` in a revert's payload, which is what sends the secret
- * `ModifyListener` requires: folding it there would send the read-back's
- * secret-less action instead, which AWS refuses.
+ * On AWS Emulator only. On AWS the `ClientSecret` leaves both sides through
+ * {@link getDriftUnknownPaths} (go-to-k/cdkd#8428), and a revert fills it
+ * back into the payload from the template (go-to-k/cdkd#8427).
  */
 export function canonicalizeDriftProperties(
   this: ELBv2Provider,

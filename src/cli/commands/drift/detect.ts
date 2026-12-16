@@ -589,8 +589,11 @@ export async function runDriftForStack(
           !CC_API_FALLBACK_DENY_LIST[resource.resourceType])
           ? getReadOnlyPropertyPaths(resource.resourceType)
           : undefined;
-      // go-to-k/cdkd#6854: the write-only paths, only for a record compared
-      // against its template (no observed baseline). Same gate and overlap.
+      // go-to-k/cdkd#6854 / #8428: the write-only paths (list paths too), only
+      // for a record compared against its template (no observed baseline).
+      // Same gate and overlap: a Cloud Control read never returns one. An SDK
+      // read returns what its provider says, so a position it cannot return
+      // is the provider's `getDriftUnknownPaths` entry instead.
       const writeOnlyPathsLookup =
         readOnlyPathsLookup !== undefined && resource.observedProperties === undefined
           ? writeOnlyDriftPaths(resource.resourceType)

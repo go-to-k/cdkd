@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # ELBv2 listener rules with path / host conditions update in place when only
 # their action or priority changes, and drift --revert restores an
-# out-of-band change (go-to-k/cdkd#6663).
+# out-of-band change (go-to-k/cdkd#6663). An HTTPS listener with an
+# authenticate-oidc default action reverts with its write-only client secret,
+# and compares clean against its template (go-to-k/cdkd#8427, #8428).
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -44,6 +46,9 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LB_ARN=""
 VPC_ID=""
 CLEANED_UP=0
+# go-to-k/cdkd#8427: the OIDC listener's self-signed certificate, imported below.
+OIDC_CERT_ARN=""
+OIDC_TMP=""
 cleanup() {
   [ "${CLEANED_UP}" = 1 ] && return 0
   CLEANED_UP=1
@@ -54,6 +59,21 @@ cleanup() {
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
     fi
     :
+  )
+  delete_oidc_certificate
+}
+# The certificate stays in use for a while after its listener is deleted.
+delete_oidc_certificate() {
+  (
+    set +eu
+    [ -n "${OIDC_TMP}" ] && rm -rf "${OIDC_TMP}"
+    [ -n "${OIDC_CERT_ARN}" ] || exit 0
+    for _ in $(seq 1 30); do
+      aws acm delete-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" >/dev/null 2>&1 && exit 0
+      gone_probe aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" && exit 0
+      sleep 10
+    done
+    echo "WARN: could not delete the imported certificate ${OIDC_CERT_ARN}; delete it by hand" >&2
   )
 }
 trap cleanup EXIT
@@ -103,6 +123,32 @@ drifted_ids() {
 
 cleanup
 CLEANED_UP=0
+
+# go-to-k/cdkd#8427: the OIDC listener needs an HTTPS certificate; a
+# self-signed one, exported so every phase declares the same listener. One an
+# earlier failed run left behind (tagged at import) is deleted first; one
+# still in use by a leftover listener is left to the next run.
+sweep_tagged_certificates() {
+  (
+    set +eu
+    for arn in $(aws acm list-certificates --region "${REGION}" \
+      --query 'CertificateSummaryList[].CertificateArn' --output text); do
+      [ "$(aws acm list-tags-for-certificate --region "${REGION}" --certificate-arn "${arn}" \
+        --query "Tags[?Key=='cdkd-integ'].Value | [0]" --output text 2>/dev/null)" = alb-listener-rule-update ] || continue
+      aws acm delete-certificate --region "${REGION}" --certificate-arn "${arn}" >/dev/null 2>&1 \
+        || echo "WARN: could not delete the earlier run's certificate ${arn}" >&2
+    done
+  )
+}
+sweep_tagged_certificates
+OIDC_TMP=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_TMP}/key.pem" -out "${OIDC_TMP}/cert.pem" \
+  -days 2 -subj /CN=cdkd-integ-oidc.example.com 2>/dev/null
+OIDC_CERT_ARN=$(aws acm import-certificate --region "${REGION}" --certificate "fileb://${OIDC_TMP}/cert.pem" \
+  --private-key "fileb://${OIDC_TMP}/key.pem" --tags Key=cdkd-integ,Value=alb-listener-rule-update \
+  --query CertificateArn --output text)
+case "${OIDC_CERT_ARN}" in arn:aws*:acm:*:certificate/?*) ;; *) echo "FAIL: no imported certificate ARN: '${OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
+export CDKD_TEST_OIDC_CERT_ARN="${OIDC_CERT_ARN}"
 
 echo "==> Deploy the ALB with two listener rules"
 deploy_phase false
@@ -214,6 +260,80 @@ grep -q 'No drift detected — nothing to revert.' <<<"${REVERT_LOG}" || {
 }
 echo "    OK: drift --revert has nothing to do"
 
+echo "==> OIDC listener: port changed out of band, then drift --revert (#8427)"
+OIDC_SECRET='cdkd-integ-oidc-dummy-8427'
+OIDC_ARN=$(state_json | jq -r '.outputs.OidcListenerArn') || exit 1
+case "${OIDC_ARN}" in arn:aws*:elasticloadbalancing:*:listener/app/?*) ;; *) echo "FAIL: no OIDC listener ARN: '${OIDC_ARN}'" >&2; exit 1 ;; esac
+OIDC_ID=$(state_json | jq -r --arg arn "${OIDC_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
+[ -n "${OIDC_ID}" ] || { echo "FAIL: no OIDC listener record in state" >&2; exit 1; }
+# Premise: the SDK route (the Cloud Control route already restored the secret)
+# and a deploy-time read-back baseline, which holds no secret.
+OIDC_ROUTE=$(state_json | jq -r --arg id "${OIDC_ID}" '.resources[$id].provisionedBy // "sdk"') || exit 1
+[ "${OIDC_ROUTE}" != cc-api ] || { echo "FAIL: premise (#8427): the OIDC listener is Cloud Control routed" >&2; exit 1; }
+state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id].observedProperties.DefaultActions | length == 2' >/dev/null \
+  || { echo "FAIL: premise (#8427): the OIDC listener has no read-back baseline" >&2; exit 1; }
+if state_json | jq -e --arg id "${OIDC_ID}" --arg s "${OIDC_SECRET}" '.resources[$id].observedProperties | tostring | contains($s)' >/dev/null; then
+  echo "FAIL: the OIDC listener's read-back baseline holds the client secret" >&2
+  exit 1
+fi
+live_oidc() { # "<port> <client id>" of the OIDC listener
+  local out
+  out=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${OIDC_ARN}" \
+    --query 'Listeners[0].[Port, DefaultActions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientId]' --output text) || return 1
+  printf '%s\n' "${out//$'\t'/ }"
+}
+[ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: the OIDC listener reads '$(live_oidc)', expected '8443 cdkd-integ'" >&2; exit 1; }
+aws elbv2 modify-listener --region "${REGION}" --listener-arn "${OIDC_ARN}" --port 8444 >/dev/null
+[ "$(drifted_ids)" = "${OIDC_ID}|0" ] || { echo "FAIL: drift did not report exactly the OIDC listener: $(drifted_ids)" >&2; exit 1; }
+# Before the fix ModifyListener went out with the read-back's secret-less
+# OIDC action, which AWS refuses, so the revert failed.
+REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
+  echo "FAIL: drift --revert of the OIDC listener's port failed (#8427): ${REVERT_LOG}" >&2
+  exit 1
+}
+grep -qF "fills in the template's write-only fields of DefaultActions" <<<"${REVERT_LOG}" || {
+  echo "FAIL: the revert plan did not name the OIDC listener's write-only DefaultActions (#8427): ${REVERT_LOG}" >&2
+  exit 1
+}
+if grep -qF "${OIDC_SECRET}" <<<"${REVERT_LOG}"; then
+  echo "FAIL: drift --revert printed the OIDC client secret" >&2
+  exit 1
+fi
+[ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: after drift --revert the OIDC listener reads '$(live_oidc)', expected '8443 cdkd-integ'" >&2; exit 1; }
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the OIDC listener's revert: $(drifted_ids)" >&2; exit 1; }
+echo "    OK: drift --revert restored the OIDC listener's port, sending the template's secret"
+
+echo "==> OIDC listener compared against its template: no phantom drift, no secret printed (#8428)"
+# A record with no read-back baseline (an older cdkd's, or an import that
+# recorded none) is compared against its template, which declares the secret.
+# The template declares every member AWS fills; a recorded SessionTimeout is
+# put in the number AWS returns, since a string one differs on its own (#8430).
+state_json | jq --arg id "${OIDC_ID}" 'del(.resources[$id].observedProperties)
+  | .resources[$id].properties.DefaultActions |= map(
+      if .AuthenticateOidcConfig.SessionTimeout? | type == "string"
+      then .AuthenticateOidcConfig.SessionTimeout |= tonumber else . end)' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id] | has("observedProperties") | not' >/dev/null \
+  || { echo "FAIL: premise (#8428): the OIDC listener still has a read-back baseline" >&2; exit 1; }
+DRIFT_RC=0
+DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
+# Clean is exit 0; any other code is drift or an error, never this arm's pass.
+[ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the template-baseline OIDC listener (#8428): $(drifted_ids)" >&2; exit 1; }
+if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
+  echo "FAIL: drift --json printed the OIDC client secret (#8428)" >&2
+  exit 1
+fi
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift reports the template-baseline OIDC listener (#8428): $(drifted_ids)" >&2; exit 1; }
+echo "    OK: the template-baseline OIDC listener compares clean"
+aws elbv2 modify-listener --region "${REGION}" --listener-arn "${OIDC_ARN}" --port 8444 >/dev/null
+[ "$(drifted_ids)" = "${OIDC_ID}|0" ] || { echo "FAIL: drift did not report the template-baseline OIDC listener's port: $(drifted_ids)" >&2; exit 1; }
+REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
+  echo "FAIL: drift --revert of the template-baseline OIDC listener failed (#8427): ${REVERT_LOG}" >&2
+  exit 1
+}
+[ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: after the template-baseline revert the OIDC listener reads '$(live_oidc)'" >&2; exit 1; }
+echo "    OK: drift --revert restored the template-baseline OIDC listener's port"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
@@ -221,5 +341,7 @@ assert_gone "load balancer still exists" aws elbv2 describe-load-balancers --reg
 assert_gone "VPC still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC_ID}"
 assert_gone "state still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CLEANED_UP=1
+delete_oidc_certificate
+assert_gone "imported OIDC certificate still exists" aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}"
 trap - EXIT INT TERM
-echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), clean destroy (#6663)"
+echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428), clean destroy (#6663)"

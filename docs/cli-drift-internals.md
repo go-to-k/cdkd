@@ -635,10 +635,15 @@ cdkd's committed snapshot of the public registry schemas
 (`read-only-snapshot.generated.ts`, issue #8009), and only for a type that
 snapshot lacks is every field compared.
 
-A Cloud Control read never returns a write-only property. On a record with no
-deploy-time snapshot, whose template is the baseline, the type's schema
-write-only fields are therefore not compared, as CloudFormation drift does
-not compare them; a write-only field inside a list stays compared.
+A Cloud Control read never returns a write-only property. On a record with
+no deploy-time snapshot, whose template is the baseline, the type's schema
+write-only fields are therefore left out of the template side, inside a list
+too (a listener rule's `authenticate-oidc` `ClientSecret`), as CloudFormation
+drift does not compare them; `drift --json` does not print them. An SDK
+provider's read returns what the provider says it does, so a field it cannot
+read is the provider's unknown path, which may run through a list (a
+listener's `DefaultActions.*.AuthenticateOidcConfig.ClientSecret`) and is then
+left out of both sides on any baseline.
 
 A read can also echo one member beside the member it is derived from, where a
 write accepts only one (`stripDerivedEchoMembers`, go-to-k/cdkd#6497): a
@@ -695,6 +700,32 @@ without its nested member (`ApiKeyValue`), and Cloud Control refused the model.
   the read model it patches, so a BASIC connection's `Description`-only patch
   is refused for the missing `Password` (measured), and a wholly write-only
   key would take its default.
+
+`--revert` on an SDK-routed record fills the template's value of each NESTED
+schema write-only member its provider declares unreadable
+(`withWriteOnlyGapsFilled` in `drift/write-only-gaps.ts`, go-to-k/cdkd#8427).
+The provider builds its call from the same readback, so a container it sends
+whole went out without the member: `ModifyListener` with an
+`authenticate-oidc` action and no `ClientSecret`, which AWS refuses.
+
+- **Declared positions, both sides, gaps only.** Only a position in the
+  provider's unknown paths (`sdkRevertFillPaths`): an SDK read may return a
+  schema write-only member, or its current spelling. It is filled only where
+  neither the desired nor the previous bag holds a value, and on both: a
+  provider that sends the container whole sends the member, and one that
+  diffs the two sides sees no change there. A top-level key is never filled.
+- **Values and items.** The resolved record value, masked. A mask or an
+  intrinsic is never named, so the plan shows no line for it and the update
+  goes as before. List items pair one by one (scalars compared by text), and
+  the object holding the field must hold the template's other members, so a
+  credential never lands in an `--accept`ed different destination; an item or
+  object with no match, or a reference the revert could not resolve, is left
+  as it was, with a warning. The plan line reads `+ fills in the template's
+  write-only fields of`, and the names are no write of their own for the
+  sibling check, which reads the payload.
+- **Echo.** A filled member is taken out of a provider's `effectiveProperties`
+  before any narrowing reaches the baseline.
+- **AWS Emulator.** No fill: the emulator's OIDC refusal (#8399) stands.
 
 ## Malformed records under `--accept` and `--revert`
 

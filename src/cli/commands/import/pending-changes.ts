@@ -20,9 +20,10 @@
  * A key or member AWS's read does not report differs like any other value:
  * the readback contract (`ResourceProvider.readCurrentState`) reports what the
  * provider manages, an unreadable path is the provider's `getDriftUnknownPaths`
- * (ignored by the comparison), and on a Cloud Control record the schema's
- * write-only and read-only paths are looked up and ignored, as `cdkd drift`
- * does for a record compared against its template. An absent top-level key is
+ * (ignored by the comparison, a list path through `*` included,
+ * go-to-k/cdkd#8428), and on a Cloud Control record the schema's write-only
+ * and read-only paths are looked up and ignored, as `cdkd drift` does for a
+ * record compared against its template. An absent top-level key is
  * recorded absent, so the next deploy adds it.
  *
  * NOT RECORDED, WARNED by key name (never value) instead, so a key the next

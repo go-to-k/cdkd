@@ -3324,7 +3324,8 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // scaling case emits an empty `{}` placeholder so the literal
       // `WriteCapacityUnits` subtree doesn't false-fire). `TableType` has no
       // API member to read (go-to-k/cdkd#2762).
-      expect(paths).toEqual(['TableType']);
+      // go-to-k/cdkd#8428: plus the write-only `SeedCapacity` members.
+      expect(paths.filter((p) => !p.endsWith('.SeedCapacity'))).toEqual(['TableType']);
       expect(paths).not.toContain('TimeToLiveSpecification');
     });
   });

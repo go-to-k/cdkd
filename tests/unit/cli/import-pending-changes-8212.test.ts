@@ -20,6 +20,7 @@ import {
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
 import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -423,5 +424,37 @@ describe('reconcileImportedProperties secret coordinates, against an UNMASKED ba
       observed: { Nested: { Pw: 'live' } },
     });
     expect(outcome.recorded).toEqual(['Nested']);
+  });
+});
+
+describe('reconcileImportedProperties on an SDK-routed record with a write-only list path (go-to-k/cdkd#8428)', () => {
+  const oidc = (extra: Record<string, unknown>) => [
+    { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ClientId: 'c', ...extra } },
+  ];
+  const listener = (secret: string): ResourceState =>
+    record(
+      { Port: 443, DefaultActions: oidc({ ClientSecret: secret }) },
+      { resourceType: 'AWS::ElasticLoadBalancingV2::Listener', provisionedBy: 'sdk' }
+    );
+
+  it("keeps the template's DefaultActions: its provider declares the client secret unreadable", async () => {
+    const outcome = await reconcileImportedProperties({
+      logicalId: 'Listener',
+      resource: listener('literal-secret'),
+      provider: new ELBv2Provider(),
+      observed: { Port: 443, DefaultActions: oidc({}) },
+    });
+    expect(outcome.recorded).toEqual([]);
+    expect(outcome.properties).toEqual({ Port: 443, DefaultActions: oidc({ ClientSecret: 'literal-secret' }) });
+  });
+
+  it('negative control: another member of the action still records the live list', async () => {
+    const outcome = await reconcileImportedProperties({
+      logicalId: 'Listener',
+      resource: listener('literal-secret'),
+      provider: new ELBv2Provider(),
+      observed: { Port: 443, DefaultActions: [{ ...oidc({})[0]!, Order: 2 }] },
+    });
+    expect(outcome.recorded).toEqual(['DefaultActions']);
   });
 });
