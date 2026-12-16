@@ -24,7 +24,6 @@
  * value back in (`write-only-gaps.ts`).
  */
 import { asRecord } from './shared.js';
-import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 
 type Bag = Record<string, unknown>;
@@ -113,13 +112,14 @@ export const CONNECTION_UNREADABLE_AUTH_PATHS = [
 
 /**
  * `declared` laid over `live`: plain objects member by member, a list item by
- * item. A declared leaf holding a dynamic reference or a redaction mask yields
- * the live value: the record's `properties` hold the reference unresolved, and
- * laid into the baseline it would compare as drift and a revert would send
- * the literal reference.
+ * item. A declared leaf holding a dynamic reference yields the live value: the
+ * record's `properties` hold the reference unresolved, and laid into the
+ * baseline it would compare as drift and a revert would send the literal
+ * reference. (A redaction mask there is the drift baseline's usual mask,
+ * which the comparison's mask rules already handle.)
  */
 function declaredOverLive(live: unknown, declared: unknown): unknown {
-  const unsendable = carriesDynamicReference(declared) || holdsMaskLeaf(declared);
+  const unsendable = carriesDynamicReference(declared);
   if (Array.isArray(live) && Array.isArray(declared) && live.length === declared.length) {
     return declared.map((item, i) => declaredOverLive(live[i], item));
   }

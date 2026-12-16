@@ -129,7 +129,7 @@ describe('completeLegacyGlueBaseline', () => {
 
   for (const [label, value] of [
     ['a dynamic reference', '{{resolve:ssm:/conn/secret-arn}}'],
-    ['a redaction mask', '***'],
+    ['an embedded dynamic reference', 'arn:{{resolve:ssm:/conn/suffix}}'],
   ] as const) {
     it(`takes the live value where the template holds ${label}`, async () => {
       const declared = {
