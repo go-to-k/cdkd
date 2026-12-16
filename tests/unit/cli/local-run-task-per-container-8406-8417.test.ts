@@ -6,9 +6,14 @@
  *
  * - go-to-k/cdkd#8406: its drop warnings are its own pass's, at the container
  *   and on the task (what the runner prints), not the base pass's.
- * - go-to-k/cdkd#8417: the cross-stack post-pass resolves it against that same
- *   record and its producer resolver, so an `Fn::Join` of an `Fn::ImportValue`
- *   and a `Ref` gets both halves from its own side.
+ * - go-to-k/cdkd#8417: the cross-stack post-pass resolves its same-stack half
+ *   against that same record, so an `Fn::Join` of an `Fn::ImportValue` and a
+ *   `Ref` names its own side's table. The import half comes from the producer
+ *   exports of the AWS Emulator copy for every container: mixed mode reads
+ *   cross-stack references from that copy only (`mixed-mode-state.ts`), so the
+ *   one shared resolver is built from the base provider.
+ * - a container whose own copy is missing drops its state-derived values
+ *   rather than keep the other side's.
  *
  * The state providers and the target resolver are doubled; the cross-stack
  * post-pass (`applyCrossStackResolverToTask`) runs for real.
@@ -31,6 +36,7 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
 import { setActiveWorkloadAwsWiring, setAwsEmulatorServiceRouting, type WorkloadAwsWiring } from 'cdk-local/internal';
 import {
   applyPerContainerNames,
+  prepareCrossStackPass,
   runCrossStackPostPass,
 } from '../../../src/cli/commands/local-run-task/per-container.js';
 
@@ -55,24 +61,28 @@ const MIXED = {
 
 type Side = 'real' | 'emu';
 const TABLE: Record<Side, string> = { real: 'Real-Table', emu: 'Emu-Table' };
-const EXPORT: Record<Side, string> = { real: 'real-export', emu: 'emu-export' };
+/** The producer export, read from the emulator copy for every container. */
+const EXPORT = 'emu-export';
 const NAMES = ['web', 'worker', 'api'] as const;
 const DROPPED = (k: string): string => `Environment '${k}' dropped: base pass reason`;
 const TASK_LEVEL = 'a task-level warning that is no container own';
+const BASE_CONTEXT = { stateResources: { Table: { physicalId: TABLE.emu } }, pseudoParameters: { region: 'us-east-1' } };
 
-/** A container both passes left with `MIXED` (cross-stack) unresolved and `LOCAL` resolved. */
-function container(name: string, side: Side, ownWarnings: string[]) {
+type Kind = Side | 'none';
+/** A container both passes left with `MIXED` (cross-stack) unresolved; `LOCAL` resolved unless no record. */
+function container(name: string, kind: Kind) {
   return {
     name,
-    environment: { LOCAL: TABLE[side] },
-    secrets: [],
-    warnings: ownWarnings,
+    environment: kind === 'none' ? {} : { LOCAL: TABLE[kind] },
+    secrets: kind === 'none' ? [] : [{ name: 'S', valueFrom: `arn-${kind}` }],
+    droppedSecretNames: [`D_${kind}`],
+    warnings: [DROPPED('MIXED'), DROPPED(`ONLY_${kind.toUpperCase()}`)],
   };
 }
 
-/** The task as `resolveEcsTaskTarget` returns it, against `side`'s record. */
-function task(side: Side) {
-  const containers = NAMES.map((n) => container(n, side, [DROPPED('MIXED'), DROPPED(`ONLY_${side.toUpperCase()}`)]));
+/** The task as `resolveEcsTaskTarget` returns it: against `kind`'s record, or none. */
+function task(kind: Kind) {
+  const containers = NAMES.map((n) => container(n, kind));
   return {
     stack: { stackName: 'Svc', region: 'us-east-1' },
     taskDefinitionLogicalId: 'Task',
@@ -96,13 +106,12 @@ function task(side: Side) {
   };
 }
 
-/** A provider reading `side`'s copy: its record and its producer exports. */
-function provider(side: Side, exported = true) {
+/** A provider for one copy. `resources: undefined` = that copy is missing. */
+function provider(resources: Record<string, unknown> | undefined) {
   return {
-    side,
-    load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: { Table: { physicalId: TABLE[side] } } })),
+    load: vi.fn(async () => (resources ? { region: 'us-east-1', outputs: {}, resources } : undefined)),
     buildCrossStackResolver: vi.fn(async () => ({
-      resolveImport: async () => (exported ? EXPORT[side] : undefined),
+      resolveImport: async () => EXPORT,
       resolveGetStackOutput: async () => undefined,
     })),
     resolveTemplateSsmParameters: vi.fn(async () => ({ values: {}, secureStringLogicalIds: [] })),
@@ -116,6 +125,38 @@ afterEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
 });
 
+function route(excepting: readonly string[]): void {
+  setActiveWorkloadAwsWiring(MIXED);
+  setAwsEmulatorServiceRouting({
+    realServices: ['DYNAMODB'],
+    override: { endpoint: 'https://127.0.0.1:9381' },
+    envOverrides: Object.fromEntries(excepting.map((n) => [n, { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws' }])),
+  });
+}
+
+/** Both passes as `local run-task` runs them, the base one against the emulator copy. */
+async function runBoth(base: ReturnType<typeof task>, groupRecord: Record<string, unknown> | undefined) {
+  const groupProviders: ReturnType<typeof provider>[] = [];
+  mocks.createLocalStateProvider.mockImplementation(() => {
+    const p = provider(groupRecord);
+    groupProviders.push(p);
+    return p;
+  });
+  const baseProvider = provider(BASE_CONTEXT.stateResources);
+  const pass = await prepareCrossStackPass(base as never, baseProvider as never, 'us-east-1', {} as never);
+  const routed = await applyPerContainerNames(
+    base as never,
+    'Svc/Task',
+    [],
+    { stackName: 'Svc', region: 'us-east-1' } as never,
+    {} as never,
+    BASE_CONTEXT as never,
+    pass
+  );
+  await runCrossStackPostPass(base as never, BASE_CONTEXT as never, pass!, {} as never, { except: routed });
+  return { routed, groupProviders, baseProvider };
+}
+
 /** Every assignment of web / worker / api to excepting DynamoDB in its own section. */
 const ROUTINGS = Array.from({ length: 1 << NAMES.length }, (_, bits) =>
   NAMES.filter((_, i) => bits & (1 << i))
@@ -128,37 +169,23 @@ describe('local run-task mixed mode: a container routed apart is its own record 
   });
 
   it.each(ROUTINGS.map((r) => [r.join(',') || 'none', r] as const))('excepted: %s', async (_label, excepting) => {
-    setActiveWorkloadAwsWiring(MIXED);
-    setAwsEmulatorServiceRouting({
-      realServices: ['DYNAMODB'],
-      override: { endpoint: 'https://127.0.0.1:9381' },
-      envOverrides: Object.fromEntries(excepting.map((n) => [n, { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws' }])),
-    });
-    mocks.createLocalStateProvider.mockImplementation(() => provider('real'));
+    route(excepting);
     mocks.resolveEcsTaskTarget.mockImplementation(() => task('real'));
     const base = task('emu');
-    const baseContext = { stateResources: { Table: { physicalId: TABLE.emu } }, pseudoParameters: { region: 'us-east-1' } };
-    const pass = { stateRecordRegion: 'us-east-1' };
 
-    const routed = await applyPerContainerNames(
-      base as never,
-      'Svc/Task',
-      [],
-      { stackName: 'Svc', region: 'us-east-1' } as never,
-      {} as never,
-      baseContext as never,
-      pass
-    );
-    await runCrossStackPostPass(base as never, provider('emu') as never, baseContext as never, pass, {} as never, {
-      except: routed,
-    });
+    const { routed, groupProviders, baseProvider } = await runBoth(base, { Table: { physicalId: TABLE.real } });
 
     expect([...routed].sort()).toEqual([...excepting].sort());
+    // One producer resolver for the run, from the base provider.
+    expect(baseProvider.buildCrossStackResolver).toHaveBeenCalledTimes(1);
+    for (const p of groupProviders) expect(p.buildCrossStackResolver).not.toHaveBeenCalled();
     for (const name of NAMES) {
       const side: Side = (excepting as readonly string[]).includes(name) ? 'real' : 'emu';
       const c = base.containers.find((x) => x.name === name)!;
-      // go-to-k/cdkd#8417: both halves of the cross-stack value from its own side.
-      expect(c.environment, name).toEqual({ LOCAL: TABLE[side], MIXED: `${EXPORT[side]}/${TABLE[side]}` });
+      // go-to-k/cdkd#8417: the same-stack half from its own record.
+      expect(c.environment, name).toEqual({ LOCAL: TABLE[side], MIXED: `${EXPORT}/${TABLE[side]}` });
+      expect(c.secrets, name).toEqual([{ name: 'S', valueFrom: `arn-${side}` }]);
+      expect(c.droppedSecretNames, name).toEqual([`D_${side}`]);
       // go-to-k/cdkd#8406: its own pass's warnings, the resolved key's gone.
       expect(c.warnings, name).toEqual([DROPPED(`ONLY_${side.toUpperCase()}`)]);
       const onTask = base.warnings.filter((w) => w.startsWith(`Container '${name}': `));
@@ -167,35 +194,35 @@ describe('local run-task mixed mode: a container routed apart is its own record 
     expect(base.warnings).toContain(TASK_LEVEL);
   });
 
-  it('a value its own side cannot resolve stays dropped, never taken from the other side', async () => {
-    setActiveWorkloadAwsWiring(MIXED);
-    setAwsEmulatorServiceRouting({
-      realServices: ['DYNAMODB'],
-      override: { endpoint: 'https://127.0.0.1:9381' },
-      envOverrides: { web: { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws' } },
-    });
-    // The real copy of the producer exports nothing.
-    mocks.createLocalStateProvider.mockImplementation(() => provider('real', false));
+  it('a value its own record cannot resolve stays dropped, never taken from the other side', async () => {
+    route(['web']);
     mocks.resolveEcsTaskTarget.mockImplementation(() => task('real'));
     const base = task('emu');
-    const baseContext = { stateResources: { Table: { physicalId: TABLE.emu } }, pseudoParameters: { region: 'us-east-1' } };
-    const pass = { stateRecordRegion: 'us-east-1' };
-    const routed = await applyPerContainerNames(
-      base as never,
-      'Svc/Task',
-      [],
-      { stackName: 'Svc', region: 'us-east-1' } as never,
-      {} as never,
-      baseContext as never,
-      pass
-    );
-    await runCrossStackPostPass(base as never, provider('emu') as never, baseContext as never, pass, {} as never, {
-      except: routed,
-    });
+    // web's own record lacks the table its value joins.
+    await runBoth(base, {});
     const web = base.containers.find((c) => c.name === 'web')!;
-    expect(web.environment).toEqual({ LOCAL: TABLE.real });
+    expect((web.environment as Record<string, string>)['MIXED']).toBeUndefined();
     expect(web.warnings).toContain(DROPPED('MIXED'));
-    // worker, on the emulator copy, still resolves.
-    expect((base.containers.find((c) => c.name === 'worker')!.environment as Record<string, string>)['MIXED']).toBe(`${EXPORT.emu}/${TABLE.emu}`);
+    const worker = base.containers.find((c) => c.name === 'worker')!;
+    expect((worker.environment as Record<string, string>)['MIXED']).toBe(`${EXPORT}/${TABLE.emu}`);
+  });
+
+  it('a container whose own copy is missing drops its state-derived values, never keeps the other side', async () => {
+    route(['web']);
+    mocks.resolveEcsTaskTarget.mockImplementation(() => task('none'));
+    const base = task('emu');
+    const { routed } = await runBoth(base, undefined);
+    expect([...routed]).toEqual(['web']);
+    // Resolved against no record...
+    expect(mocks.resolveEcsTaskTarget.mock.calls[0]![2]).not.toHaveProperty('stateResources');
+    const web = base.containers.find((c) => c.name === 'web')!;
+    // ...so nothing of the emulator copy's stays, and no cross-stack pass filled it.
+    expect(web.environment).toEqual({});
+    expect(web.secrets).toEqual([]);
+    expect(web.warnings).toEqual([DROPPED('MIXED'), DROPPED('ONLY_NONE')]);
+    expect(base.containers.find((c) => c.name === 'worker')!.environment).toEqual({
+      LOCAL: TABLE.emu,
+      MIXED: `${EXPORT}/${TABLE.emu}`,
+    });
   });
 });

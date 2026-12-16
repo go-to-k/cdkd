@@ -68,7 +68,11 @@ import {
   taskRoleRecordIsEmulatorSide,
   pickCandidateStack,
 } from './image-context.js';
-import { applyPerContainerNames, runCrossStackPostPass } from './per-container.js';
+import {
+  applyPerContainerNames,
+  prepareCrossStackPass,
+  runCrossStackPostPass,
+} from './per-container.js';
 
 export { applyPerContainerNames };
 import { readEnvOverridesFile } from './env-overrides.js';
@@ -385,7 +389,9 @@ async function runTask(
     const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
     const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
     const crossStack =
-      stateProvider && taskNeeds.needsCrossStackResolver ? { stateRecordRegion } : undefined;
+      stateProvider && taskNeeds.needsCrossStackResolver
+        ? await prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
+        : undefined;
     // Mixed mode: a container routed apart runs its own post-pass there
     // (go-to-k/cdkd#8417); the base pass below skips it.
     const routedApart = await applyPerContainerNames(
@@ -410,10 +416,13 @@ async function runTask(
       `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
     );
 
-    if (stateProvider && crossStack) {
-      await runCrossStackPostPass(task, stateProvider, imageContext, crossStack, options, {
-        except: routedApart,
-      });
+    if (crossStack) {
+      // Every container routed apart already ran its own pass.
+      if (task.containers.some((c) => !routedApart.has(c.name))) {
+        await runCrossStackPostPass(task, imageContext, crossStack, options, {
+          except: routedApart,
+        });
+      }
     } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
       logger.warn(
         'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +

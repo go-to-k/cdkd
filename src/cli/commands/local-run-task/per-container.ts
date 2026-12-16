@@ -21,32 +21,45 @@ type ImageContext = Parameters<typeof resolveEcsTaskTarget>[2];
 
 /** What the cross-stack post-pass needs, when the task references another stack. */
 export interface CrossStackPass {
-  /** The region of the state record the base context loaded, if any. */
-  stateRecordRegion: string | undefined;
+  /** The consumer's region: the exports-index key the resolver was built for. */
+  consumerRegion: string;
+  /**
+   * The producer resolver, built ONCE from the base provider. In mixed mode
+   * cross-stack references resolve from the AWS Emulator copy only (cdk-local
+   * asks only that side; `mixed-mode-state.ts`), so a group's own provider
+   * would build the same resolver again, with its STS / S3 lookups.
+   */
+  resolver: NonNullable<Awaited<ReturnType<LocalStateProvider['buildCrossStackResolver']>>>;
+}
+
+/** The shared producer resolver for the post-pass, or `undefined` when it has none. */
+export async function prepareCrossStackPass(
+  task: EcsTask,
+  provider: LocalStateProvider,
+  stateRecordRegion: string | undefined,
+  options: LocalRunTaskOptions
+): Promise<CrossStackPass | undefined> {
+  const consumerRegion = resolveEcsConsumerRegion(stateRecordRegion, options, task.stack.region);
+  const resolver = await provider.buildCrossStackResolver(consumerRegion);
+  return resolver ? { consumerRegion, resolver } : undefined;
 }
 
 /**
  * The cross-stack post-pass (issue #454): re-attempt the `Fn::ImportValue` /
- * `Fn::GetStackOutput` entries the sync pass dropped, against `provider`'s
+ * `Fn::GetStackOutput` entries the sync pass dropped, against the producer
  * exports and `context`'s state. `scope` limits it to some containers: in AWS
- * Emulator mixed mode each routing group runs it against its OWN record and
- * producer resolver (go-to-k/cdkd#8417), and the base pass skips those.
+ * Emulator mixed mode each routing group runs it against its OWN record (the
+ * same-stack half of a value such as `Fn::Join` of an import and a `Ref`,
+ * go-to-k/cdkd#8417), and the base pass skips those.
  */
 export async function runCrossStackPostPass(
   task: EcsTask,
-  provider: LocalStateProvider,
   context: ImageContext,
   pass: CrossStackPass,
   options: LocalRunTaskOptions,
   scope?: { only?: ReadonlySet<string>; except?: ReadonlySet<string> }
 ): Promise<void> {
-  const consumerRegion = resolveEcsConsumerRegion(
-    pass.stateRecordRegion,
-    options,
-    task.stack.region
-  );
-  const resolver = await provider.buildCrossStackResolver(consumerRegion);
-  if (!resolver) return;
+  const { consumerRegion, resolver } = pass;
   const dynamicRefs = createCallerDynamicReferenceResolver(options.profile);
   const subContext: SubstitutionContext = {
     // The sync passes already consumed `stateResources` / `pseudoParameters`
@@ -89,7 +102,9 @@ export async function runCrossStackPostPass(
  * Its drop WARNINGS follow too (go-to-k/cdkd#8406): the base pass's lines for
  * that container described values it no longer gets from that pass. With
  * `crossStack`, the group's cross-stack post-pass runs here, against the same
- * record and that record's producer resolver (go-to-k/cdkd#8417).
+ * record (go-to-k/cdkd#8417). A group whose own copy is MISSING is resolved
+ * against no record: its state-derived values drop with a warning rather than
+ * keep the other side's names, which it would address on its own side.
  *
  * The base context is reused: only the state record differs, loaded ONCE
  * per distinct excepted set, so the context's own lookups (STS for the pseudo
@@ -122,12 +137,16 @@ export async function applyPerContainerNames(
     if (!provider) continue;
     try {
       const loaded = await provider.load(candidate.stackName, candidate.region);
-      if (!loaded) continue;
-      const ownContext = { ...baseContext, stateResources: loaded.resources };
+      const ownContext = { ...baseContext };
       // The SSM parameters too: this group's exceptions route that read (#6307).
       delete ownContext.stateParameters;
       delete ownContext.stateSensitiveParameters;
-      Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
+      if (loaded) {
+        ownContext.stateResources = loaded.resources;
+        Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
+      } else {
+        delete ownContext.stateResources;
+      }
       const own = resolveEcsTaskTarget(target, stacks, ownContext);
       for (const name of names) {
         const mine = own.containers.find((c) => c.name === name);
@@ -136,8 +155,8 @@ export async function applyPerContainerNames(
         adoptOwnResolution(task, into, mine);
         done.add(name);
       }
-      if (crossStack) {
-        await runCrossStackPostPass(task, provider, ownContext, crossStack, options, {
+      if (crossStack && loaded) {
+        await runCrossStackPostPass(task, ownContext, crossStack, options, {
           only: new Set(names.filter((n) => done.has(n))),
         });
       }
