@@ -424,9 +424,9 @@ function valuesAt(node: unknown, path: readonly string[]): unknown[] {
   return valuesAt(node[segment!], rest);
 }
 
-/** The dotted object holding a path's leaf; `undefined` for a list path (paired per item). */
+/** The dotted object holding a path's leaf; `undefined` for a top-level key or a list path (paired per item). */
 function containerOf(path: readonly string[]): string | undefined {
-  return path.includes('*') ? undefined : path.slice(0, -1).join('.');
+  return path.length < 2 || path.includes('*') ? undefined : path.slice(0, -1).join('.');
 }
 
 /**
