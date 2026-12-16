@@ -11,7 +11,7 @@ import {
 import { listMatchesWithGeneratedIds } from './generated-ids.js';
 import { lifecycleReadIsAbsent, lifecycleSettled } from './lifecycle-baseline.js';
 import { ABAC_DISABLED } from './metadata.js';
-import { isPlainObject } from './shared.js';
+import { declaresBucketObjectLock, isPlainObject } from './shared.js';
 
 /**
  * Whether AWS holds the notification configuration the update sent:
@@ -138,12 +138,24 @@ export const S3_REMOVAL_VERDICTS: ReadonlyMap<string, RemovalVerdict> = new Map<
   ['WebsiteConfiguration', holdsNothing],
 ]);
 
+/** The top-level flag or the nested `ObjectLockConfiguration.ObjectLockEnabled: Enabled`. */
+function declaresObjectLock(desired: Record<string, unknown>): boolean {
+  const nested = desired['ObjectLockConfiguration'];
+  return (
+    declaresBucketObjectLock(desired) ||
+    (isPlainObject(nested) && nested['ObjectLockEnabled'] === 'Enabled')
+  );
+}
+
 export function s3UnsettledValueSettled(
   name: string,
   desired: Record<string, unknown>,
   live: unknown
 ): boolean | undefined {
   if (desired[name] === undefined) {
+    // The provider never suspends versioning on an Object Lock bucket: it
+    // warns and keeps the previous status, so the removal sent nothing.
+    if (name === 'VersioningConfiguration' && declaresObjectLock(desired)) return undefined;
     const removed = S3_REMOVAL_VERDICTS.get(name);
     if (removed === undefined) return false;
     return removed === 'sends-nothing' ? undefined : removed(live);

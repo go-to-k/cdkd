@@ -184,3 +184,18 @@ describe('a notification target declared with an Id S3 does not hold', () => {
     ).resolves.toEqual([property]);
   });
 });
+
+describe('the baseline takes a generated Id only from the item S3 holds as declared', () => {
+  it('a rule deleted out of band before an Id-named one lends that rule no Id (S3 refuses duplicates)', async () => {
+    const { adoptGeneratedIds } = await import(
+      '../../../src/provisioning/providers/s3-bucket/generated-ids.js'
+    );
+    const a = { Status: 'Enabled', Prefix: 'a/', ExpirationInDays: 1 };
+    const b = { Id: 'b', Status: 'Enabled', Prefix: 'b/', ExpirationInDays: 2 };
+    const baseline = { LifecycleConfiguration: { Rules: [a, b] } };
+    const aws = { LifecycleConfiguration: { Rules: [b] } };
+    expect(adoptGeneratedIds(baseline, aws)).toBe(baseline);
+    const held = { LifecycleConfiguration: { Rules: [{ Id: 'gen', ...a }, b] } };
+    expect(adoptGeneratedIds(baseline, held)).toEqual(held);
+  });
+});

@@ -96,6 +96,16 @@ describe('S3: a removed lifecycle or notification configuration', () => {
     ).resolves.toEqual([]);
   });
 
+  it('versioning removed from an Object Lock bucket is proven by the call (the suspend is never sent)', async () => {
+    const names = ['VersioningConfiguration'];
+    const live = { VersioningConfiguration: { Status: 'Enabled' } };
+    await expect(proof(provider, {}, live, names)).resolves.toEqual(names);
+    await expect(proof(provider, { ObjectLockEnabled: true }, live, names)).resolves.toEqual([]);
+    await expect(
+      proof(provider, { ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } }, live, names)
+    ).resolves.toEqual([]);
+  });
+
   it('an unclassified name stays unsettled', async () => {
     await expect(proof(provider, {}, { SomeNewKey: { X: 1 } }, ['SomeNewKey'])).resolves.toEqual([
       'SomeNewKey',

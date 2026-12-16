@@ -48,10 +48,10 @@ function withoutId(item: Record<string, unknown>): Record<string, unknown> {
 
 /**
  * `baseline`'s items with the `Id` S3 generated filled in from `aws`, at each
- * position where the baseline item declares no `Id` and the read item has a
- * string one: only the generated value leaves the comparison, so a rule or
- * target whose other members differ still differs. `undefined` when nothing
- * applies.
+ * position where the baseline item declares no `Id` and the read item is it
+ * with a string `Id` ({@link itemMatchesWithGeneratedId}): only the generated
+ * value leaves the comparison, and a rule or target whose other members
+ * differ still differs. `undefined` when nothing applies.
  */
 function adoptIds(baseline: unknown, aws: unknown): unknown[] | undefined {
   if (!Array.isArray(baseline) || !Array.isArray(aws)) return undefined;
@@ -59,7 +59,11 @@ function adoptIds(baseline: unknown, aws: unknown): unknown[] | undefined {
   baseline.forEach((item: unknown, index) => {
     const read: unknown = aws[index];
     if (!isPlainObject(item) || item[ID] !== undefined || !isPlainObject(read)) return;
-    if (typeof read[ID] !== 'string') return;
+    // Only onto the item S3 holds as declared: a differing item (a rule
+    // deleted out of band shifts the next one here) keeps no `Id`, or
+    // `drift --revert` would send another rule's, which S3 refuses as a
+    // duplicate.
+    if (!itemMatchesWithGeneratedId(item, read)) return;
     out ??= [...baseline];
     out[index] = { ...item, [ID]: read[ID] };
   });
