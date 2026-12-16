@@ -121,6 +121,21 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.Transition',
+  // The AWS read API returns the member, but cdkd's read does not map it yet
+  // (go-to-k/cdkd#8439): declaring it unreadable would hide the gap, and a revert
+  // built from the read still lacks it.
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
+  'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
+  'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
   // Unhandled by design on the SDK provider (`unhandledByDesign`): a resource declaring the container is routed through Cloud Control, whose schema lookup covers it.
   'AWS::ApiGatewayV2::Api BodyS3Location.Bucket',
   'AWS::ApiGatewayV2::Api BodyS3Location.Etag',

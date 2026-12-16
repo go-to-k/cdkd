@@ -278,8 +278,6 @@ export function getDriftUnknownPaths(this: FirehoseProvider): string[] {
     // Write-only fields AWS does not return on read — no API workaround.
     'RedshiftDestinationConfiguration.Password',
     'HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey',
-    // go-to-k/cdkd#8428: the read reverse-maps no Snowflake destination.
-    'SnowflakeDestinationConfiguration',
   ];
 }
 

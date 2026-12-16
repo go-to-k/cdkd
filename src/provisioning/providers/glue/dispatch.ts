@@ -262,9 +262,7 @@ export function glueGetDriftUnknownPaths(
   properties?: Record<string, unknown>
 ): string[] {
   if (resourceType === 'AWS::Glue::Table') {
-    // go-to-k/cdkd#8428: `GetTable`'s read builds no `ViewDefinition`
-    // (`table-read.ts`).
-    return ['OpenTableFormatInput', 'TableInput.ViewDefinition'];
+    return ['OpenTableFormatInput'];
   }
   if (resourceType === 'AWS::Glue::Database') {
     // The usual default is to COMPARE when the bag is absent or unreadable —

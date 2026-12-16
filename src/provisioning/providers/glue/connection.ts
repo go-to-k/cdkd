@@ -376,18 +376,13 @@ export async function connectionGetAttribute(
 }
 
 /**
- * go-to-k/cdkd#8427 / #8428: what {@link connectionReadCurrentState} never
- * builds: the write-only authentication block and the two create-time
- * validation flags. Left out of both comparison sides; a revert fills the
- * flags back into the `ConnectionInput` that `UpdateConnection` replaces whole,
- * never the authentication block (it can hold a one-time authorization code).
+ * go-to-k/cdkd#8427 / #8428: the two create-time validation flags, which
+ * `GetConnection` never returns (they are `ConnectionInput` members only). Left
+ * out of both comparison sides; a revert fills them back into the
+ * `ConnectionInput` that `UpdateConnection` replaces whole.
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
-  return [
-    'ConnectionInput.AuthenticationConfiguration',
-    'ConnectionInput.ValidateCredentials',
-    'ConnectionInput.ValidateForComputeEnvironments',
-  ];
+  return ['ConnectionInput.ValidateCredentials', 'ConnectionInput.ValidateForComputeEnvironments'];
 }
 
 export async function connectionReadCurrentState(

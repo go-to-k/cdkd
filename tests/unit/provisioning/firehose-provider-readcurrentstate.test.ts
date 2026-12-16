@@ -902,8 +902,6 @@ describe('FirehoseProvider.getDriftUnknownPaths', () => {
     expect(provider.getDriftUnknownPaths()).toEqual([
       'RedshiftDestinationConfiguration.Password',
       'HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey',
-      // go-to-k/cdkd#8428: no Snowflake destination is reverse-mapped.
-      'SnowflakeDestinationConfiguration',
     ]);
   });
 });
