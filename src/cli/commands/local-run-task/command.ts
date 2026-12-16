@@ -198,6 +198,11 @@ async function runTask(
   // non-optional shape, so emptying this cannot typecheck -- and the dispose
   // reads the same object rather than a copy that can drift from it.
   let channels: Awaited<ReturnType<typeof resolveTaskCredentialChannels>> | undefined;
+  // The resolution while it runs: a first ^C / SIGTERM inside it (the profile
+  // lookup, or the file's `mkdtemp` + `writeFile`) runs the teardown with
+  // `channels` still `undefined`, and the file written after it would outlive
+  // the run (go-to-k/cdkd#8421 review). The teardown awaits it instead.
+  let channelsInFlight: ReturnType<typeof resolveTaskCredentialChannels> | undefined;
   // The credentials tmpdir's path, assigned the INSTANT it exists rather than
   // when `channels` resolves (go-to-k/cdkd#3435 review).
   // `writeProfileCredentialsFile` does `mkdtemp` and then `await writeFile`, and
@@ -220,15 +225,18 @@ async function runTask(
     if (!cleanupPromise) {
       cleanupPromise = (async () => {
         const disposeCreds = async (): Promise<void> => {
-          if (!channels?.profileCredsFile) return;
+          // A rejected resolution already removed its own directory (the
+          // writer's `onDirRemoved`), so there is nothing left to dispose.
+          const settled = channels ?? (await channelsInFlight?.catch(() => undefined));
+          if (!settled?.profileCredsFile) return;
           try {
-            await channels.profileCredsFile.dispose();
+            await settled.profileCredsFile.dispose();
             // Gone now: a second ^C from here on (the log drain, the flush)
             // must not tell the user to delete a file that no longer exists.
             credsHostPath = undefined;
           } catch (err) {
             getLogger().debug(
-              `Failed to remove profile credentials tmpdir ${channels.profileCredsFile.hostPath}: ${
+              `Failed to remove profile credentials tmpdir ${settled.profileCredsFile.hostPath}: ${
                 describeAwsFailure(err).detail
               }`
             );
@@ -588,7 +596,13 @@ async function runTask(
     // Both credential channels this task gets, resolved together — see
     // `resolveTaskCredentialChannels` for why they are ONE call (issue
     // go-to-k/cdkd#3378).
-    channels = await resolveTaskCredentialChannels(options, assumedCredentials, {
+    // A signal during the awaits above (the task-role assume, state reads)
+    // began the teardown, whose dispose found neither `channels` nor a
+    // resolution in flight: one started now would write a credentials file
+    // nothing removes (go-to-k/cdkd#8421 review; modelled in
+    // specs/tla/run-task-creds-teardown as `Guard`).
+    if (cleanupPromise || state.closing) return;
+    channelsInFlight = resolveTaskCredentialChannels(options, assumedCredentials, {
       ...(identity && { taskId: identity.taskId }),
       onDirCreated: (hostPath) => {
         credsHostPath = hostPath;
@@ -604,6 +618,7 @@ async function runTask(
         : plan
       ).callerIdentityNeeded,
     });
+    channels = await channelsInFlight;
 
     const runOpts = buildRunEcsTaskOptions(options, channels, {
       ...(envOverrides !== undefined && { envOverrides }),
@@ -638,6 +653,13 @@ async function runTask(
       );
     }
 
+    // A signal at any await since the credentials began to resolve (their
+    // resolution, the host-gateway probe, `--image-override`'s build) began
+    // the teardown, which disposes the file: start no container on it.
+    // Checked here, with no await before the runner call, so no signal can
+    // fall between the check and the start (go-to-k/cdkd#8421 review;
+    // `SkipStart = "late"` in specs/tla/run-task-creds-teardown).
+    if (cleanupPromise || state.closing) return;
     let result: Awaited<ReturnType<typeof runEcsTask>>;
     try {
       result = await runEcsTask(task, runOpts, state);

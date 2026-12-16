@@ -1601,6 +1601,7 @@
       "flag": "--profile",
       "integs": [
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",
         "local-run-task-multi-container"
       ]

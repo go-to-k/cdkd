@@ -132,6 +132,47 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
 }));
 
+// The real writer, with a hook a case can set to act the instant its directory
+// exists (a signal mid-write, go-to-k/cdkd#8421 review). Unset, a pass-through.
+const onCredsDirCreated = vi.hoisted(() => ({ hook: undefined as ((hostPath: string) => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-profile-credentials-file.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-profile-credentials-file.js');
+  const actual = await importOriginal<Mod>();
+  const write: Mod['writeProfileCredentialsFile'] = (profile, creds, opts) =>
+    actual.writeProfileCredentialsFile(profile, creds, {
+      ...opts,
+      onDirCreated: (hostPath) => {
+        opts?.onDirCreated?.(hostPath);
+        onCredsDirCreated.hook?.(hostPath);
+      },
+    });
+  return { ...actual, writeProfileCredentialsFile: write };
+});
+
+// `--assume-task-role <arn>`'s STS hop, with a hook a case sets to send a
+// signal during it (go-to-k/cdkd#8421 review); the resolution after it is
+// spied so a case can tell whether it started.
+const assumeHook = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-run-task/stack-account.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  assumeTaskRole: vi.fn(async () => {
+    assumeHook.hook?.();
+    return { accessKeyId: 'cdkd-unit-role-key', secretAccessKey: 'role', sessionToken: 'token' };
+  }),
+}));
+const resolveChannelsSpy = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/cli/commands/local-run-task/credentials.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-run-task/credentials.js');
+  const actual = await importOriginal<Mod>();
+  return {
+    ...actual,
+    resolveTaskCredentialChannels: (...a: Parameters<Mod['resolveTaskCredentialChannels']>) => {
+      resolveChannelsSpy();
+      return actual.resolveTaskCredentialChannels(...a);
+    },
+  };
+});
+
 const restoreContext = vi.fn();
 vi.mock('../../../src/local/detached-tasks.js', () => ({
   dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
@@ -1321,6 +1362,87 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
       expect(io.exits[0]).toBe(code);
     }
   );
+
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'a %s while the credentials file is being written: the teardown removes it, and no container starts',
+    async (signal) => {
+      // go-to-k/cdkd#8421 review: the teardown read the file off `channels`,
+      // which is assigned only once the write resolves, so a signal inside the
+      // write left the file behind after the teardown had already finished.
+      const io = captureProcess();
+      let dir: string | undefined;
+      onCredsDirCreated.hook = (hostPath): void => {
+        onCredsDirCreated.hook = undefined;
+        dir = hostPath;
+        fire(signal);
+      };
+      try {
+        await runTask();
+        await io.exitCalled;
+      } finally {
+        onCredsDirCreated.hook = undefined;
+        io.restore();
+      }
+      expect(dir, 'the case never reached the write').toBeDefined();
+      const tmpdirOfFile = path.dirname(dir!);
+      createdCredsDirs.add(tmpdirOfFile);
+      expect(
+        existsSync(tmpdirOfFile),
+        `the credentials tmpdir ${tmpdirOfFile} survived the teardown`
+      ).toBe(false);
+      expect(runEcsTaskMock).not.toHaveBeenCalled();
+      expect(io.exits[0]).toBe(signal === 'SIGINT' ? 130 : 143);
+    }
+  );
+
+  it('a signal before the credentials resolution starts: it never starts, so nothing is written', async () => {
+    // go-to-k/cdkd#8421 review: the teardown found neither `channels` nor a
+    // resolution in flight, and the body then started one anyway.
+    const io = captureProcess();
+    resolveChannelsSpy.mockClear();
+    assumeHook.hook = (): void => {
+      assumeHook.hook = undefined;
+      fire('SIGINT');
+    };
+    try {
+      await runTask(['--assume-task-role', 'arn:aws:iam::000000000000:role/UnitRole']);
+      await io.exitCalled;
+    } finally {
+      assumeHook.hook = undefined;
+      io.restore();
+    }
+    expect(resolveChannelsSpy).not.toHaveBeenCalled();
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(io.exits[0]).toBe(130);
+  });
+
+  it('a signal during an await after the credentials resolved (the host-gateway probe): no container starts, the file goes', async () => {
+    // go-to-k/cdkd#8421 review: the start was guarded right after the
+    // resolution, and the awaits after that guard let a signal through.
+    const io = captureProcess();
+    const { resolveHostGatewayExtraHosts } = await import('../../../src/local/docker-version.js');
+    let hostPath: string | undefined;
+    onCredsDirCreated.hook = (p): void => {
+      onCredsDirCreated.hook = undefined;
+      hostPath = p;
+    };
+    vi.mocked(resolveHostGatewayExtraHosts).mockImplementationOnce(async () => {
+      fire('SIGINT');
+      return [];
+    });
+    try {
+      await runTask();
+      await io.exitCalled;
+    } finally {
+      onCredsDirCreated.hook = undefined;
+      io.restore();
+    }
+    expect(hostPath, 'the case never wrote the file').toBeDefined();
+    createdCredsDirs.add(path.dirname(hostPath!));
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(hostPath!))).toBe(false);
+    expect(io.exits[0]).toBe(130);
+  });
 
   it('removes its SIGTERM listener when the run ends', async () => {
     const before = process.listeners('SIGTERM').length;

@@ -206,9 +206,13 @@ export interface RunEcsTaskOptions {
   /**
    * ECS analogue of the Lambda-container fix shipped in PR #670:
    * synthesized AWS shared credentials file (one INI section under
-   * `[<profileName>]`) bind-mounted read-only into EVERY user
-   * container, plus `AWS_SHARED_CREDENTIALS_FILE` +
-   * `AWS_PROFILE` env-var injection. Lets handlers that call
+   * `[<profileName>]`) bind-mounted read-only into every user
+   * container that runs as the caller, plus `AWS_SHARED_CREDENTIALS_FILE` +
+   * `AWS_PROFILE` env-var injection. In AWS Emulator mixed mode
+   * (go-to-k/cdkd#8420) only a container keeping a `"real-aws"` exception
+   * and not taking the real task role gets the mount, and it gets no
+   * `AWS_PROFILE` (its env keys stay the default chain's answer); a
+   * container keeping no exception gets neither. Lets handlers that call
    * `fromIni({ profile: '<name>' })` explicitly resolve to the same
    * `--profile`-resolved creds the metadata sidecar serves, instead
    * of failing with `CredentialsProviderError: Profile <name> could
@@ -216,7 +220,8 @@ export interface RunEcsTaskOptions {
    *
    * Set by the CLI ONLY when `--profile` is effective AND
    * `--assume-task-role` is NOT (precedence: assume-task-role >
-   * profile-file > sidecar). Caller is responsible for the
+   * profile-file > sidecar); in mixed mode, when some container takes
+   * the caller's identity. Caller is responsible for the
    * `writeProfileCredentialsFile()` allocation + `dispose()` cleanup
    * in its single-flight chain — the runner just plumbs the mount
    * and env-vars through `buildDockerRunArgs`.

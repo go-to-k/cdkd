@@ -80,15 +80,21 @@ export async function resolveSidecarCredentials(
  *   no emulator-side role is assumed for the others; `ignoredInMixedMode`
  *   reports that no container takes the role at all.
  *
- * `callerIdentityNeeded` is whether a mixed-mode container keeping an
- * exception still takes the caller's real identity: none when the task role
- * covers every such container.
+ * `callerIdentityNeeded` is whether a mixed-mode container MAY take the
+ * caller's real identity: one keeping an exception that the task role does
+ * not cover, or any container when a task secret names an
+ * `AWS_ENDPOINT_URL_*` variable (the plan cannot see secret values, so such a
+ * run resolves the caller, and writes the `--profile` file, even when no
+ * container ends up taking either).
  *
  * It reads the env before dynamic references resolve, and `buildDockerRunArgs`
  * after; the two agree unless a reference resolves to `"real-aws"`.
  */
 export function planTaskRoleCredentials(
-  containers: ReadonlyArray<Pick<ResolvedEcsContainer, 'name' | 'environment'>>,
+  containers: ReadonlyArray<
+    Pick<ResolvedEcsContainer, 'name' | 'environment'> &
+      Partial<Pick<ResolvedEcsContainer, 'secrets'>>
+  >,
   envOverrides: RunEcsTaskOptions['envOverrides'],
   roleRequested: boolean
 ): {
@@ -103,9 +109,20 @@ export function planTaskRoleCredentials(
   const assumeInRealAws = roleRequested && realSts.some((r) => r);
   const assumeInEmulator = roleRequested && wiring?.mode === 'emulator';
   const ignoredInMixedMode = roleRequested && wiring?.mixed !== undefined && !assumeInRealAws;
-  const callerIdentityNeeded = envs.some(
-    (env, i) => !workloadGetsEmulatorKeysOnly(env, wiring) && !(assumeInRealAws && realSts[i])
+  // The env above has no task secrets yet (they resolve in the runner), and
+  // `buildDockerRunArgs` judges each container after them: a secret named
+  // `AWS_ENDPOINT_URL_<SERVICE>` can drop an STS exception while another
+  // stays, or add one. Such a container may take the caller's identity, so it
+  // is resolved for it; otherwise that container would run with neither the
+  // role nor the caller (go-to-k/cdkd#8421 review).
+  const secretMayMoveException = containers.some((c) =>
+    (c.secrets ?? []).some((s) => s.name.startsWith('AWS_ENDPOINT_URL'))
   );
+  const callerIdentityNeeded =
+    (wiring?.mixed !== undefined && secretMayMoveException) ||
+    envs.some(
+      (env, i) => !workloadGetsEmulatorKeysOnly(env, wiring) && !(assumeInRealAws && realSts[i])
+    );
   return { assumeInRealAws, assumeInEmulator, ignoredInMixedMode, callerIdentityNeeded };
 }
 
@@ -130,6 +147,10 @@ export function planTaskRoleCredentials(
  *    (assume-task-role > profile-file > sidecar): when `--assume-task-role`
  *    won, the sidecar's `/creds` endpoint already serves the assumed creds
  *    and the file's env vars must NOT override them.
+ *
+ *    In AWS Emulator mixed mode the file carries the caller's identity
+ *    (`mixedModeRealCredentials`), not the sidecar's emulator keys, and is
+ *    mounted per container (go-to-k/cdkd#8420; see the mixed-mode arm below).
  *
  * ONE helper rather than two, and that is the substance of issue
  * go-to-k/cdkd#3378 rather than a tidying choice. Both of these lived inline in
@@ -169,9 +190,9 @@ export async function resolveTaskCredentialChannels(
     /** The task role assumed in AWS Emulator (go-to-k/cdkd#6147). */
     emulatorTaskCredentials?: TaskCredentials | undefined;
     /**
-     * Mixed mode: whether a container takes the caller's real identity — one
-     * that keeps an exception and gets no real task role. `false` skips the
-     * lookup; omitted, it runs.
+     * Mixed mode: whether a container may take the caller's real identity
+     * ({@link planTaskRoleCredentials}). `false` skips the lookup and the
+     * file; omitted, both run.
      */
     callerIdentityNeeded?: boolean;
   }
@@ -196,8 +217,18 @@ export async function resolveTaskCredentialChannels(
   // emulator-issued credentials (above), and a REAL identity reaches only a
   // container that keeps a `"real-aws"` exception, as env keys: the task role
   // assumed in real AWS when the container excepts STS (go-to-k/cdkd#6147),
-  // else `--profile`, else the host's default chain. No credentials file is
-  // written: an excepting container gets the keys, and the others must get none.
+  // else `--profile`, else the host's default chain.
+  //
+  // With `--profile`, the caller's credentials are ALSO written to a
+  // credentials file (go-to-k/cdkd#8420), as without `--aws-emulator`, so app
+  // code calling `fromIni({ profile })` works in mixed mode too. The file
+  // holds the caller's keys and nothing else, and `buildDockerRunArgs` mounts
+  // it (without `AWS_PROFILE` in mixed mode) only into a container that takes
+  // those keys: one keeping an exception and not taking the real task role. A
+  // container with no exception gets no file. Written only when some container
+  // may take the caller's identity (`callerIdentityNeeded`). A task secret
+  // naming an `AWS_ENDPOINT_URL_*` variable makes that a may: the file can then
+  // be written and mounted nowhere, and is disposed with the run as usual.
   if (getActiveWorkloadAwsWiring()?.mixed) {
     // cdkd-local-env-identity: the caller's own identity, never the `--role-arn` role.
     const caller =
@@ -206,9 +237,18 @@ export async function resolveTaskCredentialChannels(
         : options.profile
           ? await resolveProfileCredentials(options.profile)
           : await resolveHostDefaultCredentials();
+    let profileCredsFile: ProfileCredentialsFile | undefined;
+    if (options.profile && caller) {
+      // cdkd-local-env-identity: `caller` above is `resolveProfileCredentials`
+      // through `awsClientDefaults({ ignoreAssumedRole: true })` — the caller's
+      // own `--profile` chain, never the `--role-arn` role, never the
+      // emulator's keys (`sidecarCredentials` here) and never a task role. The
+      // same bytes the excepting containers get as env keys.
+      profileCredsFile = await writeProfileCredentialsFile(options.profile, caller, opts);
+    }
     return {
       sidecarCredentials,
-      profileCredsFile: undefined,
+      profileCredsFile,
       ...(caller && { mixedModeRealCredentials: caller }),
       ...(assumedCredentials && { mixedModeRealTaskCredentials: assumedCredentials }),
       ...emulatorTask,

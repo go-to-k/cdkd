@@ -102,6 +102,10 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
+# run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
+CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
+BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"
+BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-guard-prefix:NoStrandedFile run-task-creds-teardown/R-start-prefix:NoLateStart"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
@@ -140,6 +144,7 @@ module_for() {
     secret-attachment) echo CdkdSecretAttachment.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
+    run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
