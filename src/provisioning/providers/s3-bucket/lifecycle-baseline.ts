@@ -23,6 +23,7 @@ import { memberReadFailure, reReadUntilSettled } from '../../settle-after-own-wr
 import {
   deepSameValue,
   effectiveLifecycleConfiguration,
+  type LifecycleFoldMode,
   lifecycleRuleRefused,
 } from './lifecycle-fold.js';
 import { coerceCfnNumber, isPlainObject } from './shared.js';
@@ -113,7 +114,10 @@ export type DeclaredLifecycle =
   | { kind: 'absent'; onUnsettled?: () => void }
   | { kind: 'present'; expected: Record<string, unknown>; onUnsettled?: () => void };
 
-export function declaredLifecycle(properties: unknown): DeclaredLifecycle | undefined {
+export function declaredLifecycle(
+  properties: unknown,
+  mode: LifecycleFoldMode = 'visible'
+): DeclaredLifecycle | undefined {
   if (!isPlainObject(properties)) return undefined;
   const config = properties['LifecycleConfiguration'];
   if (config == null) return { kind: 'absent' };
@@ -122,7 +126,7 @@ export function declaredLifecycle(properties: unknown): DeclaredLifecycle | unde
   if (rules == null || (Array.isArray(rules) && rules.length === 0)) return { kind: 'absent' };
   if (!Array.isArray(rules) || !rules.every(isPlainObject)) return undefined;
   if (rules.some(lifecycleRuleRefused)) return undefined;
-  const folded = effectiveLifecycleConfiguration(config) as Record<string, unknown>;
+  const folded = effectiveLifecycleConfiguration(config, mode) as Record<string, unknown>;
   const expected = readbackShape(folded);
   return expected === undefined ? undefined : { kind: 'present', expected };
 }
@@ -144,7 +148,8 @@ export function lifecycleSettleTarget(
   if (write !== 'put' || properties === undefined || Object.keys(properties).length === 0) {
     return undefined;
   }
-  const declared = declaredLifecycle(properties);
+  // go-to-k/cdkd#8445: what the Put SENT, a dropped member folded away.
+  const declared = declaredLifecycle(properties, 'sent');
   return declared?.kind === 'present' ? { ...declared, onUnsettled } : undefined;
 }
 
@@ -394,4 +399,22 @@ function withoutKeys(bag: Record<string, unknown>, keys: string[]): Record<strin
     if (!keys.includes(key)) out[key] = value;
   }
   return out;
+}
+
+/**
+ * go-to-k/cdkd#8445: the settle proof's verdict on `LifecycleConfiguration`
+ * (`ResourceProvider.unsettledValueSettled`), by {@link lifecycleMatchesDeclared},
+ * which accepts the `Id` S3 generates for a rule declared without one. No
+ * verdict for a declaration the applier does not send as written.
+ */
+export function lifecycleSettled(
+  name: string,
+  desired: Record<string, unknown>,
+  live: unknown
+): boolean | undefined {
+  if (name !== 'LifecycleConfiguration' || !isPlainObject(live)) return undefined;
+  const declared = declaredLifecycle(desired);
+  if (declared === undefined) return undefined;
+  if (declared.kind === 'absent') return lifecycleReadIsAbsent(live);
+  return lifecycleMatchesDeclared(live, declared.expected);
 }

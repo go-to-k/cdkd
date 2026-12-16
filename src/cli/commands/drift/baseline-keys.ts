@@ -558,7 +558,7 @@ const OWN_WRITE_MEMBERS: ReadonlyMap<string, readonly OwnWriteHeal[]> = new Map(
         // The comparator the post-write capture settles on, so the two agree.
         key: 'LifecycleConfiguration',
         liveIsDeclared: (properties, aws) => {
-          const declared = declaredLifecycle(properties);
+          const declared = declaredLifecycle(properties, 'sent');
           const live = aws['LifecycleConfiguration'];
           if (declared === undefined || typeof live !== 'object' || live === null) return false;
           const liveBag = live as Record<string, unknown>;
