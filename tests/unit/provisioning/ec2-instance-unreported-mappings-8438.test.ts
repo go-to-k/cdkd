@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { DescribeInstancesCommand, DescribeVolumesCommand } from '@aws-sdk/client-ec2';
+import {
+  DescribeImagesCommand,
+  DescribeInstancesCommand,
+  DescribeVolumesCommand,
+} from '@aws-sdk/client-ec2';
 
 const mockSend = vi.fn();
 
@@ -70,6 +74,19 @@ function liveInstance(extra: Array<{ DeviceName: string; VolumeId: string }> = [
           // What DescribeVolumes returns for a gp3 root volume from an AMI.
           { VolumeId: 'vol-root', ...ROOT_VOLUME },
           ...extra.map((e) => ({ VolumeId: e.VolumeId, VolumeType: 'gp3', Size: 1 })),
+        ],
+      });
+    }
+    if (command instanceof DescribeImagesCommand) {
+      // The AMI's own root mapping (go-to-k/cdkd#8444 derives from it).
+      return Promise.resolve({
+        Images: [
+          {
+            ImageId: 'ami-1',
+            BlockDeviceMappings: [
+              { DeviceName: '/dev/xvda', Ebs: { ...ROOT.Ebs, DeleteOnTermination: true } },
+            ],
+          },
         ],
       });
     }

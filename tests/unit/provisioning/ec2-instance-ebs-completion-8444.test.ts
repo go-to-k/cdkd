@@ -457,6 +457,70 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     expect(base!.Ebs).toEqual({ ...read!.Ebs, DeleteOnTermination: true });
   });
 
+  describe('a custom AMI with non-default gp3 settings and DeleteOnTermination false', () => {
+    // Measured us-east-1 (2026-12-16): an AMI whose root is gp3, 8 GiB, 4000
+    // IOPS, 250 MiB/s, DeleteOnTermination false, launched with each override.
+    const CUSTOM = { ...AMI_ROOT, Iops: 4000, Throughput: 250, DeleteOnTermination: false };
+    const volume = (patch: Record<string, unknown>): LiveDevice => ({
+      device: '/dev/xvda',
+      dot: true,
+      volume: { Encrypted: false, SnapshotId: AMI_SNAPSHOT, ...patch },
+    });
+    it.each([
+      [{ VolumeSize: 10 }, volume({ VolumeType: 'gp3', Size: 10, Iops: 4000, Throughput: 250 })],
+      [{ VolumeType: 'gp3' }, volume({ VolumeType: 'gp3', Size: 8, Iops: 4000, Throughput: 250 })],
+      [{ VolumeType: 'gp2' }, volume({ VolumeType: 'gp2', Size: 8, Iops: 100 })],
+    ])('override %j compares clean against the measured read', async (ebs, live) => {
+      liveInstance([live], { ami: CUSTOM });
+      await expect(templateDrift([{ DeviceName: '/dev/xvda', Ebs: ebs }])).resolves.toEqual([]);
+    });
+
+    it('the AMI IOPS changed out of band is still drift', async () => {
+      liveInstance([volume({ VolumeType: 'gp3', Size: 10, Iops: 3000, Throughput: 250 })], {
+        ami: CUSTOM,
+      });
+      await expect(
+        templateDrift([{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 10 } }])
+      ).resolves.toEqual(['BlockDeviceMappings']);
+    });
+  });
+
+  it('a declared LaunchTemplate leaves every derived member uncompleted, on both routes', async () => {
+    const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
+    const declared = { LaunchTemplate: { LaunchTemplateId: 'lt-1', Version: '1' }, BlockDeviceMappings: [m.declared] };
+    const aws = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        {
+          DeviceName: '/dev/sdb',
+          Ebs: { DeleteOnTermination: false, VolumeType: 'gp2', VolumeSize: 1, Iops: 100, Encrypted: false, SnapshotId: '' },
+        },
+      ],
+    };
+    const only = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, Encrypted: false, SnapshotId: '' } };
+    liveInstance([]);
+    const sdk = await new EC2Provider().canonicalizeDriftPair(TYPE, declared, aws, declared);
+    expect(sdk.baseline['BlockDeviceMappings']).toEqual([only]);
+    const cc = await new CloudControlProvider().canonicalizeDriftPair(TYPE, declared, aws);
+    expect(cc.baseline['BlockDeviceMappings']).toEqual([only]);
+    expect(sent(DescribeImagesCommand)).toBe(0);
+  });
+
+  it('a failed lookup logs no AMI or snapshot id', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const debug = getLogger().child('x').debug as ReturnType<typeof vi.fn>;
+    debug.mockClear();
+    const snap = 'snap-0ddddddddddddddddd';
+    liveInstance(
+      [{ device: '/dev/sdb', dot: true, volume: { VolumeType: 'gp2', Size: 5, Iops: 100, Encrypted: false, SnapshotId: snap } }],
+      { ami: Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }) }
+    );
+    await templateDrift([{ DeviceName: '/dev/sdb', Ebs: { SnapshotId: snap } }]);
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('drift baseline'))).toBe(true);
+    expect(lines.filter((l) => l.includes(snap) || l.includes(AMI))).toEqual([]);
+  });
+
   describe('class: every member the read emits has a completion rule', () => {
     /** Every member DescribeVolumes can hand the read, set. */
     const FULL_VOLUME = {

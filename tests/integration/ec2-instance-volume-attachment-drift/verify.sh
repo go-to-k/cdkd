@@ -314,27 +314,30 @@ sdc_dot() {
     --output text
 }
 [ "$(sdc_dot)" = "True" ] || { echo "FAIL: premise (#8444): /dev/sdc did not launch with DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
+SIZEONLY_VOLS="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${SIZEONLY_ID}" \
+  --query 'Reservations[0].Instances[0].BlockDeviceMappings[].Ebs.VolumeId' --output text)"
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":false}}]'
 [ "$(sdc_dot)" = "False" ] || { echo "FAIL: the out-of-band /dev/sdc flip did not land: $(sdc_dot)" >&2; exit 1; }
 BDM_DRIFT_RC=0
 BDM_DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || BDM_DRIFT_RC=$?
+# Restore BEFORE asserting: a volume left false outlives the instance's destroy.
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":true}}]'
+[ "$(sdc_dot)" = "True" ] || { echo "FAIL: could not restore /dev/sdc DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
 [ "${BDM_DRIFT_RC}" -eq 1 ] || { echo "FAIL: Phase 5c: cdkd drift --json exited ${BDM_DRIFT_RC}, expected 1" >&2; exit 1; }
 SIZEONLY_BDM="$(bdm_changes "${SIZEONLY_LID}")" || { echo "FAIL: Phase 5c: unreadable drift --json report" >&2; exit 1; }
 # The baseline side holds the launch's `true`, the AWS side the flipped `false`.
 jq -e 'length == 1 and (.[0] | [.stateValue, .awsValue] | map([.[] | select(.DeviceName == "/dev/sdc") | .Ebs.DeleteOnTermination]) == [[true], [false]])' \
   <<<"${SIZEONLY_BDM}" >/dev/null \
   || { echo "FAIL: #8444: drift does not report SizeOnly's /dev/sdc DeleteOnTermination true -> false: ${SIZEONLY_BDM}" >&2; exit 1; }
-aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
-  --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":true}}]'
-[ "$(sdc_dot)" = "True" ] || { echo "FAIL: could not restore /dev/sdc DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
 echo "    an out-of-band change to an undeclared member is still drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}"; do
+for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}" "${SIZEONLY_ID}"; do
   st="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${iid}" \
     --query 'Reservations[0].Instances[0].State.Name' --output text)"
   case "${st}" in
@@ -347,6 +350,11 @@ for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}"; do
 done
 assert_gone "volume ${PLAIN_VOL} still exists after destroy" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${PLAIN_VOL}"
 assert_gone "volume ${DECLARED_VOL} still exists after destroy" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${DECLARED_VOL}"
+# go-to-k/cdkd#8444: Phase 5c flipped /dev/sdc's DeleteOnTermination and put it back.
+read -r -a sizeonly_vols <<<"${SIZEONLY_VOLS}"
+aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SIZEONLY_ID}"
+aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${sizeonly_vols[@]}" ||
+  { echo "FAIL: SizeOnly's volumes ${SIZEONLY_VOLS} outlived the instance" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 # Multi-AZ EBS availability is regional. Look up the zone names in this account.

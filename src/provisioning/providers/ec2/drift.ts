@@ -34,7 +34,7 @@ import {
   isInstanceSubReadFailure,
   userDataUnreadable,
 } from './read-instance-state.js';
-import { completeInstanceEbsBaseline } from './instance-drift-ebs.js';
+import { completeInstanceEbsBaseline, declaresLaunchTemplate } from './instance-drift-ebs.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /** Recovery must not mistake an in-flight IPv6 association for absence. */
@@ -144,7 +144,8 @@ export async function canonicalizeDriftPair(
       { ec2: () => this.ec2Client, debug: (m) => this.logger.debug(m) },
       kept,
       live,
-      aws['ImageId']
+      aws['ImageId'],
+      declaresLaunchTemplate(properties) || declaresLaunchTemplate(baseline)
     );
     return completed === kept && kept.length === recorded.length
       ? { baseline, aws }
