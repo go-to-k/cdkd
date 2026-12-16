@@ -381,6 +381,57 @@ async function runTask(
       options
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
+    // Registered before the override selection below: its boot prompt can wait
+    // on stdin, and a SIGTERM there must still run `cleanup` (the `--ca-bundle`
+    // temp directory and the state provider), as it did when the prompt ran
+    // later (go-to-k/cdkd#8422).
+    // Double-^C exits 130 immediately (matches `cdkd local start-api`).
+    // SIGTERM takes the same path and exits 143 (go-to-k/cdkd#6285): before,
+    // it skipped this teardown and left the containers and the per-task
+    // network behind, whose subnet then refused the next run.
+    const onShutdownSignal = (signal: ShutdownSignal): void => {
+      signalCount += 1;
+      if (signalCount >= 2) {
+        // `process.exit` runs no `finally` and awaits nothing, so `cleanup()`
+        // never fires here and the mode-0600 credentials tmpdir survives with
+        // live AWS credentials in it (issue go-to-k/cdkd#3410). The message used
+        // to say only "container cleanup skipped", which names the containers an
+        // operator can already see in `docker ps` and says nothing about the one
+        // artifact nothing else will ever report. `strandedProfileCredentialsNotice`
+        // is the shared remedy sentence -- its doc carries why the remedy is to
+        // NAME the path rather than `rmSync` it.
+        //
+        // `process.stderr.write` rather than the logger, and UNCHANGED from
+        // before this issue -- the sink is not something go-to-k/cdkd#3410
+        // decided. Stated as the local fact rather than as a rule, because the
+        // sibling arm in `local-start-api.ts` uses `logger.warn` at the same
+        // point and is equally correct: cdkd's logger writes synchronously, so
+        // neither sink is at risk here. An earlier revision of this comment
+        // asserted a buffering hazard that would have condemned the sibling
+        // (go-to-k/cdkd#3435 review).
+        //
+        // Read off `credsHostPath`, NOT off `channels`. `channels` is assigned
+        // only when `resolveTaskCredentialChannels` RESOLVES, and that call
+        // contains an `await writeFile` -- so a double-`^C` inside it would find
+        // `channels === undefined` while the mode-0600 directory already exists,
+        // and the notice would name nothing for precisely the window this issue
+        // is about (go-to-k/cdkd#3435 review; the comment that used to sit here
+        // claimed the opposite). The early binding is set by `onDirCreated` at
+        // `mkdtemp` time and stays `undefined` for a run that passed no
+        // `--profile`, which is the case that must print nothing.
+        const stranded = strandedProfileCredentialsNotice(credsHostPath);
+        process.stderr.write(
+          `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
+            `${stranded ? ` ${stranded}` : ''}\n`
+        );
+        process.exit(shutdownSignalExitCode(signal));
+      }
+      firstSignal = signal;
+      logger.info('Stopping task...');
+      void cleanup().then(() => process.exit(shutdownSignalExitCode(signal)));
+    };
+    removeSignalHandlers = onShutdownSignals(onShutdownSignal);
+
     // `--image-override` SELECTION (the boot prompt, the orphan check, the image
     // assertion, `--strict-overrides`) runs before any state read, cross-stack
     // lookup, `--assume-task-role` STS call or credentials file: an image that
@@ -436,53 +487,6 @@ async function runTask(
     // refuses here, before any credential or container work: running without
     // it runs a different command (go-to-k/cdkd#6271).
     assertEcsTaskCommandsResolved(task);
-
-    // Double-^C exits 130 immediately (matches `cdkd local start-api`).
-    // SIGTERM takes the same path and exits 143 (go-to-k/cdkd#6285): before,
-    // it skipped this teardown and left the containers and the per-task
-    // network behind, whose subnet then refused the next run.
-    const onShutdownSignal = (signal: ShutdownSignal): void => {
-      signalCount += 1;
-      if (signalCount >= 2) {
-        // `process.exit` runs no `finally` and awaits nothing, so `cleanup()`
-        // never fires here and the mode-0600 credentials tmpdir survives with
-        // live AWS credentials in it (issue go-to-k/cdkd#3410). The message used
-        // to say only "container cleanup skipped", which names the containers an
-        // operator can already see in `docker ps` and says nothing about the one
-        // artifact nothing else will ever report. `strandedProfileCredentialsNotice`
-        // is the shared remedy sentence -- its doc carries why the remedy is to
-        // NAME the path rather than `rmSync` it.
-        //
-        // `process.stderr.write` rather than the logger, and UNCHANGED from
-        // before this issue -- the sink is not something go-to-k/cdkd#3410
-        // decided. Stated as the local fact rather than as a rule, because the
-        // sibling arm in `local-start-api.ts` uses `logger.warn` at the same
-        // point and is equally correct: cdkd's logger writes synchronously, so
-        // neither sink is at risk here. An earlier revision of this comment
-        // asserted a buffering hazard that would have condemned the sibling
-        // (go-to-k/cdkd#3435 review).
-        //
-        // Read off `credsHostPath`, NOT off `channels`. `channels` is assigned
-        // only when `resolveTaskCredentialChannels` RESOLVES, and that call
-        // contains an `await writeFile` -- so a double-`^C` inside it would find
-        // `channels === undefined` while the mode-0600 directory already exists,
-        // and the notice would name nothing for precisely the window this issue
-        // is about (go-to-k/cdkd#3435 review; the comment that used to sit here
-        // claimed the opposite). The early binding is set by `onDirCreated` at
-        // `mkdtemp` time and stays `undefined` for a run that passed no
-        // `--profile`, which is the case that must print nothing.
-        const stranded = strandedProfileCredentialsNotice(credsHostPath);
-        process.stderr.write(
-          `${forceExitLead(signal, firstSignal)}; container cleanup skipped.` +
-            `${stranded ? ` ${stranded}` : ''}\n`
-        );
-        process.exit(shutdownSignalExitCode(signal));
-      }
-      firstSignal = signal;
-      logger.info('Stopping task...');
-      void cleanup().then(() => process.exit(shutdownSignalExitCode(signal)));
-    };
-    removeSignalHandlers = onShutdownSignals(onShutdownSignal);
 
     // `--assume-task-role` branches: bare flag (boolean `true`) uses the
     // task definition's resolved `TaskRoleArn`; otherwise the user-supplied
