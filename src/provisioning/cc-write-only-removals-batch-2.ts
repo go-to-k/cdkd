@@ -497,4 +497,116 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
       ),
     },
   ],
+  [
+    'AWS::ECS::Cluster',
+    {
+      ServiceConnectDefaults: refuse(
+        'the cluster keeps its default namespace, which new services can still use',
+        'keep ServiceConnectDefaults declared or for a top-level resource, preview replacement using the diff command with --replace-resource <LogicalId>'
+      ),
+    },
+  ],
+  [
+    'AWS::Events::EventBusPolicy',
+    {
+      Condition: refuse(
+        'EventBridge requires a wildcard principal with Condition, so removing the condition can grant access outside the organization',
+        'keep Condition declared or use a new StatementId with a Statement that limits access to the intended principals'
+      ),
+      Action: refuse(
+        'EventBridge requires an action without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Action without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+      Principal: refuse(
+        'EventBridge requires a principal without a Statement, and cdkd cannot verify a switch to Statement',
+        'keep Principal without Statement, or use a new StatementId to replace the policy with a Statement'
+      ),
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Authorizer',
+    {
+      AuthorizerCredentialsArn: refuse(
+        'the authorizer keeps its invocation role, so dropping its reference can lose a live dependency',
+        'keep AuthorizerCredentialsArn declared with the intended role'
+      ),
+      AuthorizerPayloadFormatVersion: refuse(
+        'the authorizer keeps its payload format, which determines how the function interprets requests',
+        'set AuthorizerPayloadFormatVersion explicitly'
+      ),
+      AuthorizerResultTtlInSeconds: refuse(
+        'the authorizer keeps the cache lifetime and can still reuse a cached decision',
+        'set AuthorizerResultTtlInSeconds explicitly, using zero to disable caching'
+      ),
+      AuthorizerUri: refuse(
+        'the authorizer keeps invoking the configured function and removing its reference can lose a live dependency',
+        'keep AuthorizerUri declared with the intended target'
+      ),
+      EnableSimpleResponses: refuse(
+        'the authorizer keeps the response format used to decide access',
+        'set EnableSimpleResponses explicitly'
+      ),
+    },
+  ],
+  [
+    'AWS::ApiGatewayV2::Route',
+    {
+      AuthorizerId: refuse(
+        'the route keeps its authorizer, so removing the reference can break deletion of that authorizer',
+        'keep AuthorizerId declared while the route uses that authorizer'
+      ),
+      RequestParameters: refuse(
+        'the route keeps the required request parameters and may still reject requests without them',
+        'declare the intended RequestParameters explicitly'
+      ),
+    },
+  ],
+  [
+    'AWS::Glue::Table',
+    {
+      OpenTableFormatInput: refuse(
+        'both update paths removed the Iceberg metadata reference from the table',
+        'keep OpenTableFormatInput declared to preserve the Iceberg table'
+      ),
+      TableInput: refuse(
+        'CloudFormation requires table metadata, while Cloud Control can keep the table after its definition leaves the record',
+        'keep TableInput declared with the intended table metadata'
+      ),
+    },
+  ],
+  [
+    'AWS::Glue::Trigger',
+    {
+      StartOnCreation: refuse(
+        'an active scheduled trigger stays active after omission on both paths, so dropping the flag could hide that jobs can still run',
+        'keep StartOnCreation declared and deactivate the trigger separately to stop scheduled runs'
+      ),
+    },
+  ],
+  [
+    'AWS::Logs::DeliverySource',
+    {
+      ResourceArn: refuse(
+        'CloudFormation requires the source ARN, while Cloud Control can keep the old resource attached',
+        'keep ResourceArn declared with the intended source'
+      ),
+    },
+  ],
+  [
+    'AWS::StepFunctions::StateMachine',
+    {
+      Definition: refuse(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep Definition declared or supply a new DefinitionString'
+      ),
+      DefinitionS3Location: refuse(
+        'the state machine keeps its definition and can still invoke resources referenced by its states',
+        'keep DefinitionS3Location declared or supply a new DefinitionString'
+      ),
+      DefinitionSubstitutions: refuse(
+        'removing substitutions can leave literal placeholders in the state machine definition',
+        'keep DefinitionSubstitutions declared even with a new definition and update the mapping to match'
+      ),
+    },
+  ],
 ];

@@ -660,7 +660,7 @@ describe('swapKeyDeclared (#8081)', () => {
 
   it('uses resolved omissions even when the raw restore template contains conditions', () => {
     const type = 'AWS::RDS::DBInstance';
-    const previous = { SourceDbiResourceId: 'db-original', UseLatestRestorableTime: true };
+    const previous: Record<string, unknown> = { SourceDbiResourceId: 'db-original', UseLatestRestorableTime: true };
     const desiredProperties = Object.fromEntries(Object.entries(previous).map(([k, v]) =>
       [k, { 'Fn::If': ['Restore', v, { Ref: 'AWS::NoValue' }] }]));
     const change: ResourceChange = {
@@ -677,6 +677,9 @@ describe('swapKeyDeclared (#8081)', () => {
     change.currentProperties = previous;
     desiredProperties['RestoreTime'] = { 'Fn::If': ['AtTime', '2026-12-10', { Ref: 'AWS::NoValue' }] };
     expect(check()).toEqual([]);
+    previous['RestoreTime'] = '2026-12-10';
+    expect(check().map((r) => r.property)).toContain('UseLatestRestorableTime');
+    delete previous['RestoreTime'];
     const first = change.propertyChanges![0]!;
     for (const pending of ['newValueKnownAfterDeploy', 'inPlacePropagated', 'replacementPropagated', 'maskedExpressionChanged'] as const) {
       first[pending] = true;
