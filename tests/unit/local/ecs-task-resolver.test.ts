@@ -758,6 +758,8 @@ describe('resolveEcsTaskTarget', () => {
     const r = resolveEcsTaskTarget('TD', [stack], {
       stateResources: attributeLessRecord(),
       pseudoParameters: pseudo,
+      // The record's own set: only it builds an attribute (go-to-k/cdkd#8440).
+      imagePseudoParameters: { MyRepo: pseudo },
     });
     const img = r.containers[0]!.image;
     expect(img.kind).toBe('ecr');

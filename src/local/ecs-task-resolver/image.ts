@@ -135,10 +135,14 @@ export function parseContainerImage(
   baseContext?: EcsImageResolutionContext
 ): ResolvedEcsImage {
   const context = imageResolutionContext(raw, resources, baseContext);
-  // An image the PR's machinery does not read fully (`isRecognizedImage`: a
-  // multi-key object, a plain string holding `${`) is resolved as before
-  // go-to-k/cdkd#8440: no attribute is built from a repository record.
-  const derive = isRecognizedImage(raw);
+  // The repository's own record-sourced set builds this image (strictly
+  // better than main); otherwise the run's own set resolves it as main did.
+  const ownSet = ownImagePseudoParameters(raw, resources, 'run-task', baseContext) !== undefined;
+  // An attribute is built from a repository record only with that record's
+  // own pseudo set, for an image the PR's machinery reads fully
+  // (`isRecognizedImage`); any other image is resolved as before
+  // go-to-k/cdkd#8440 (a run-side set never builds another region's URI).
+  const derive = isRecognizedImage(raw) && ownSet;
   // Tier 2: handle `Fn::GetAtt: [<Repo>, 'RepositoryUri']` directly — it
   // produces a complete `<acct>.dkr.ecr.<region>.amazonaws.com/<name>` URI
   // we can match against the ECR regex below. The tag is whatever the

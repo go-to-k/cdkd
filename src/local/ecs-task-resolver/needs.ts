@@ -32,6 +32,16 @@ export function detectEcsImageResolutionNeeds(
   return scanNeeds(resources, legacy ? undefined : only, legacy);
 }
 
+/**
+ * Whether origin/main's needs for this stack (every task, legacy image needs)
+ * asked for pseudo parameters, i.e. whether main built the run's own pseudo
+ * set for any run of it: the run-task fallback builds it exactly then
+ * (go-to-k/cdkd#8440).
+ */
+export function legacyStackNeedsPseudoParameters(stack: StackInfo): boolean {
+  return scanNeeds(stack.template.Resources ?? {}, undefined, true).needsPseudoParameters;
+}
+
 /** Every container `Image` of the stack's task definitions. */
 function taskImages(resources: Record<string, TemplateResource>): unknown[] {
   const images: unknown[] = [];

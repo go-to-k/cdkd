@@ -202,22 +202,21 @@ function samePartition(a: string | undefined, b: string): boolean {
 }
 
 /**
- * Memoize an account lookup per (side, partition): the image and the run's
- * own pseudo parameters share one STS call (and one failure warning) per
- * pair, and a failed call is not retried in another region of the partition.
+ * Memoize an account lookup per (side, region) (go-to-k/cdkd#8440): each
+ * region is asked once, and a failure in one region never stands for another
+ * (the run's own region is still asked after the record's failed, as main
+ * asked it). A success is shared across a partition by the image builder's
+ * reuse of the run's own account (`buildImageRepoPseudoParameters`).
  */
 export function memoizeAccountLookup(
   lookup: (realAws: boolean, region: string | undefined) => Promise<string | undefined>
 ): (realAws: boolean, region: string | undefined) => Promise<string | undefined> {
-  const seen = new Map<string, Promise<string | undefined>>();
+  const asked = new Map<string, Promise<string | undefined>>();
   return (realAws, region) => {
-    const key = injectiveKey(
-      String(realAws),
-      region === undefined ? '' : derivePartitionAndUrlSuffix(region).partition
-    );
-    let hit = seen.get(key);
-    if (!hit) seen.set(key, (hit = lookup(realAws, region)));
-    return hit;
+    const key = injectiveKey(String(realAws), region ?? '');
+    let pending = asked.get(key);
+    if (!pending) asked.set(key, (pending = lookup(realAws, region)));
+    return pending;
   };
 }
 

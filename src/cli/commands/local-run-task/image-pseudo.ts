@@ -19,7 +19,7 @@ import {
   type EcsImageResolutionContext,
 } from '../../../local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
-import { legacyImageNeeds } from '../../../local/ecs-task-resolver/legacy-image-needs.js';
+import { legacyStackNeedsPseudoParameters } from '../../../local/ecs-task-resolver/needs.js';
 import { withDeployedStackName } from '../local-state-source.js';
 import type { LocalRunTaskOptions } from './types.js';
 import { resolveStackAccountId } from './stack-account.js';
@@ -95,7 +95,8 @@ export async function imagePseudoParametersForTask(args: {
 /**
  * Whether an image of the task being run falls back to the run's own pseudo
  * set (its repository's set cannot build it: `ownImagePseudoParameters`) where
- * origin/main would have built that set (`legacyImageNeeds`): the caller then
+ * origin/main built that set for the stack (`legacyStackNeedsPseudoParameters`):
+ * the caller then
  * builds it exactly as main did, the account included (go-to-k/cdkd#8440).
  */
 export function runTaskFallsBackToRunPseudo(
@@ -108,13 +109,15 @@ export function runTaskFallsBackToRunPseudo(
     resources,
     target === undefined ? undefined : ecsTaskLogicalIdInStack(target, candidate)
   );
+  // Main built the run's own set when its stack-wide needs asked for any
+  // pseudo parameter, not per image.
+  if (!legacyStackNeedsPseudoParameters(candidate)) return false;
   return images.some((image) => {
     const ref = imageRepositoryReference(image, resources, 'run-task', context.stateResources);
     return (
       ref !== undefined &&
       imageRecordOnRunSide(ref.repoLogicalId, context.stateRealSideLogicalIds) &&
-      ownImagePseudoParameters(image, resources, 'run-task', context) === undefined &&
-      legacyImageNeeds(image, resources).pseudo
+      ownImagePseudoParameters(image, resources, 'run-task', context) === undefined
     );
   });
 }

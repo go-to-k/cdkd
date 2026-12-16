@@ -18,6 +18,8 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const mocks = vi.hoisted(() => ({
   stsCalls: [] as Array<string | undefined>,
+  /** The regions whose STS fails (the record's side). */
+  failRegions: ['cn-north-1'] as string[],
   buildContainerImage: vi.fn(),
   lookedUp: [] as string[],
   markerReads: 0,
@@ -30,7 +32,7 @@ vi.mock('@aws-sdk/client-sts', () => ({
   STSClient: vi.fn((cfg: { region?: string }) => ({
     send: async () => {
       mocks.stsCalls.push(cfg.region);
-      if (cfg.region?.startsWith('cn-')) throw new Error('ExpiredToken');
+      if (mocks.failRegions.includes(cfg.region ?? '')) throw new Error('ExpiredToken');
       return { Account: '111111111111' };
     },
     destroy: () => undefined,
@@ -94,37 +96,45 @@ const base = (main: Record<string, unknown>) =>
       },
     },
   }) as never;
-/** A China record holding the repository (its side's STS fails). */
-const chinaProvider = () => ({
+/** A record in `region` holding the repository (its side's STS fails). */
+const recordProvider = (region: string) => ({
   label: 'state',
   load: vi.fn(async () => ({
-    region: 'cn-north-1',
+    region,
     outputs: {},
     resources: { Repo: { physicalId: 'deployed-repo', resourceType: 'AWS::ECR::Repository', properties: {}, attributes: {}, dependencies: [] } },
   })),
   buildCrossStackResolver: vi.fn(async () => undefined),
   dispose: vi.fn(),
 });
+/** A China record holding the repository (its side's STS fails). */
+const chinaProvider = () => recordProvider('cn-north-1');
 const task = (images: unknown[], extra: Record<string, unknown> = {}) => ({
   Type: 'AWS::ECS::TaskDefinition',
   Properties: { ContainerDefinitions: images.map((Image, i) => ({ Name: `c${i}`, Image })), ...extra },
 });
 
-async function runTask(image: unknown, opts: object): Promise<string> {
+async function runTask(
+  image: unknown,
+  opts: object,
+  make: () => unknown = chinaProvider,
+  siblings: unknown[] = [],
+  others: unknown[] = []
+): Promise<string> {
   mocks.stsCalls = [];
-  const s = base({ Task: task([image]) });
-  const { context } = await buildEcsImageResolutionContext(s, chinaProvider() as never, { ...opts, region: 'us-east-1' } as never, 'Task');
+  const s = base({ Task: task([image, ...siblings]), ...(others.length > 0 && { Other: task(others) }) });
+  const { context } = await buildEcsImageResolutionContext(s, make() as never, { ...opts, region: 'us-east-1' } as never, 'Task');
   const img = resolveEcsTaskTarget('Task', [s], context).containers[0]!.image as { kind: string; uri?: string };
   return `${img.kind} ${img.uri ?? ''}`;
 }
 
-async function agent(image: unknown, opts: object): Promise<string> {
+async function agent(image: unknown, opts: object, make: () => unknown = chinaProvider): Promise<string> {
   mocks.lookedUp = [];
   const s = base({
     Agent: { Type: 'AWS::BedrockAgentCore::Runtime', Properties: { AgentRuntimeArtifact: { ContainerConfiguration: { ContainerUri: image } } } },
   });
   const options = { ...opts, region: 'us-east-1', output: 'cdk.out', build: true } as never;
-  const { context } = await buildAgentCoreImageContext(s, chinaProvider() as never, options);
+  const { context } = await buildAgentCoreImageContext(s, make() as never, options);
   const wrapper = (await import(
     '../../../src/cli/commands/local-invoke-agentcore/' + 'image-pseudo.js'
   ).catch(() => undefined)) as { resolveAgentCoreTargetWithImageContext?: typeof resolveAgentCoreTarget } | undefined;
@@ -150,6 +160,7 @@ function needsFields(other: Record<string, unknown>): string {
 }
 
 beforeEach(() => {
+  mocks.failRegions = ['cn-north-1'];
   mocks.buildContainerImage.mockReset();
   mocks.buildContainerImage.mockResolvedValue('cdkd-local-image');
   mocks.markerReads = 0;
@@ -163,6 +174,34 @@ const CASES: Array<readonly [string, () => Promise<string> | string]> = [
     [`invoke-agentcore | Join | ${source}`, () => agent(REPO_JOIN, opts)] as const,
     [`invoke-agentcore | Sub matching a local asset | ${source}`, () => agent(PSEUDO_SUB('abc123'), opts)] as const,
   ]),
+  // The record's region (eu-west-1) fails; the run's own region (us-east-1),
+  // same partition, is still asked, as main asked it.
+  ...Object.entries(SOURCES).flatMap(([source, opts]) => {
+    const euFails = () => {
+      mocks.failRegions = ['eu-west-1'];
+      return recordProvider('eu-west-1');
+    };
+    return [
+      [`eu record fails | run-task | Sub | ${source}`, () => runTask(PSEUDO_SUB('v2'), opts, euFails)] as const,
+      [`eu record fails | run-task | Join | ${source}`, () => runTask(REPO_JOIN, opts, euFails)] as const,
+      [`eu record fails | invoke-agentcore | Sub | ${source}`, () => agent(PSEUDO_SUB('v2'), opts, euFails)] as const,
+      [`eu record fails | invoke-agentcore | Join | ${source}`, () => agent(REPO_JOIN, opts, euFails)] as const,
+      [`eu record fails | invoke-agentcore | Sub matching a local asset | ${source}`, () => agent(PSEUDO_SUB('abc123'), opts, euFails)] as const,
+    ];
+  }),
+  // A China record fails; main built the run's own set because ANOTHER image
+  // of the stack (same task or another) asked for a pseudo parameter.
+  ...Object.entries(SOURCES).flatMap(([source, opts]) => {
+    const nested = { 'Fn::Join': ['', [{ 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/' }, { Ref: 'Repo' }]] };
+    const getAtt = { 'Fn::GetAtt': ['Repo', 'RepositoryUri'] };
+    const regionSub = { 'Fn::Sub': '123456789012.dkr.ecr.${AWS::Region}.amazonaws.com/b:1' };
+    return [
+      [`china record | nested-Sub Join, same task Region Sub | ${source}`, () => runTask(nested, opts, chinaProvider, [regionSub])] as const,
+      [`china record | nested-Sub Join, other task Region Sub | ${source}`, () => runTask(nested, opts, chinaProvider, [], [regionSub])] as const,
+      [`china record | RepositoryUri GetAtt, same task Region Sub | ${source}`, () => runTask(getAtt, opts, chinaProvider, [regionSub])] as const,
+      [`china record | RepositoryUri GetAtt, other task Region Sub | ${source}`, () => runTask(getAtt, opts, chinaProvider, [], [regionSub])] as const,
+    ];
+  }),
   ['needs | another task: a non-asset ECR image', () => needsFields(task(['123456789012.dkr.ecr.us-east-1.amazonaws.com/team-app:1']))],
   ['needs | another task: an intrinsic env value', () => needsFields({ ...task([]), Properties: { ContainerDefinitions: [{ Name: 'o', Image: 'public.ecr.aws/x/y:1', Environment: [{ Name: 'R', Value: { Ref: 'AWS::Region' } }] }] } })],
   ['needs | another task: an ImportValue env value', () => needsFields({ ...task([]), Properties: { ContainerDefinitions: [{ Name: 'o', Image: 'public.ecr.aws/x/y:1', Environment: [{ Name: 'X', Value: { 'Fn::ImportValue': 'Shared' } }] }] } })],
@@ -217,6 +256,24 @@ const MAIN: Record<string, string> = {
   "invoke-agentcore | Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2",
   "invoke-agentcore | Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest",
   "invoke-agentcore | Sub matching a local asset | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:abc123 cdkd-local-image",
+  "eu record fails | run-task | Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2",
+  "eu record fails | run-task | Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest",
+  "eu record fails | invoke-agentcore | Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2",
+  "eu record fails | invoke-agentcore | Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest",
+  "eu record fails | invoke-agentcore | Sub matching a local asset | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:abc123 cdkd-local-image",
+  "eu record fails | run-task | Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2",
+  "eu record fails | run-task | Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest",
+  "eu record fails | invoke-agentcore | Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2",
+  "eu record fails | invoke-agentcore | Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest",
+  "eu record fails | invoke-agentcore | Sub matching a local asset | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:abc123 cdkd-local-image",
+  "china record | nested-Sub Join, same task Region Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo",
+  "china record | nested-Sub Join, other task Region Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo",
+  "china record | RepositoryUri GetAtt, same task Region Sub | from-state": "same-stack-ecr ",
+  "china record | RepositoryUri GetAtt, other task Region Sub | from-state": "same-stack-ecr ",
+  "china record | nested-Sub Join, same task Region Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo",
+  "china record | nested-Sub Join, other task Region Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo",
+  "china record | RepositoryUri GetAtt, same task Region Sub | from-cfn-stack": "same-stack-ecr ",
+  "china record | RepositoryUri GetAtt, other task Region Sub | from-cfn-stack": "same-stack-ecr ",
   "needs | another task: a non-asset ECR image": "needsAssetRepoMarker=true needsEnvOrSecretSubstitution=false needsCrossStackResolver=false needsTaskRoleState=false",
   "needs | another task: an intrinsic env value": "needsAssetRepoMarker=false needsEnvOrSecretSubstitution=true needsCrossStackResolver=false needsTaskRoleState=false",
   "needs | another task: an ImportValue env value": "needsAssetRepoMarker=false needsEnvOrSecretSubstitution=true needsCrossStackResolver=true needsTaskRoleState=false",

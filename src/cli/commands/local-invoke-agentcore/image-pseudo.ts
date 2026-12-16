@@ -261,10 +261,7 @@ export function resolveAgentCoreTargetWithImageContext(
     ref &&
     context.stateResources &&
     Object.hasOwn(context.stateResources, ref.repoLogicalId) &&
-    !imageRecordOnRunSide(
-      ref.repoLogicalId,
-      stateRecordProvenance(context).realSideLogicalIds ?? context.imageRealSideLogicalIds
-    )
+    !imageRecordOnRunSide(ref.repoLogicalId, context.imageRealSideLogicalIds)
   ) {
     const { pseudoParameters: _otherSide, ...rest } = context;
     imageContext = rest;

@@ -554,7 +554,7 @@ describe('local invoke-agentcore: a same-stack repository ContainerUri builds fr
     expect(sts.calls).toEqual([]);
   });
 
-  it('a failed STS call shared by env and image is asked and warned once', async () => {
+  it('a failed STS call is asked once per region; a success is shared', async () => {
     const { getLogger } = await import('../../../src/utils/logger.js');
     const warn = vi.spyOn(getLogger(), 'warn');
     sts.fail = true;
@@ -562,15 +562,16 @@ describe('local invoke-agentcore: a same-stack repository ContainerUri builds fr
     (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)[
       'EnvironmentVariables'
     ] = { A: { Ref: 'AWS::AccountId' } };
-    // The run asks in us-east-1, the image in eu-west-1: one partition, one call.
+    // The run asks in us-east-1, the image in eu-west-1: a FAILURE is kept per
+    // region, so each region is asked once (a success would be shared).
     await buildAgentCoreImageContext(
       stack,
       provider(SOURCES[1]!, 'eu-west-1') as never,
       { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
       'Agent'
     );
-    expect(sts.calls.map((c) => c.region)).toEqual(['us-east-1']);
-    expect(warn.mock.calls.filter(([m]) => String(m).includes('GetCallerIdentity'))).toHaveLength(1);
+    expect(sts.calls.map((c) => c.region)).toEqual(['us-east-1', 'eu-west-1']);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('GetCallerIdentity'))).toHaveLength(2);
   });
   const authorizer = {
     CustomJWTAuthorizer: {
