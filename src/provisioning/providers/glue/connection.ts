@@ -58,7 +58,6 @@ import {
 import { CONNECTION_KEYS } from './readback-keys.js';
 import {
   authenticationConfigurationAsCfn,
-  completeLegacyGlueBaseline,
   CONNECTION_UNREADABLE_AUTH_PATHS,
 } from './readback-blocks.js';
 
@@ -528,7 +527,5 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
-  /** go-to-k/cdkd#8439: a baseline captured before the read mapped the authentication block. */
-  canonicalizeDriftPair: completeLegacyGlueBaseline,
   refuseCreate: connectionCreatePreflight,
 };

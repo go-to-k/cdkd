@@ -37,7 +37,6 @@ import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
 import { displayDriftPath } from './report.js';
-import { pairCompletedBaseline, seedMissingContainer } from './accept-seed.js';
 
 /**
  * Read the value at a dotted path, or `undefined` when any segment is missing.
@@ -362,21 +361,6 @@ export async function runAccept(
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
             : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
-        // go-to-k/cdkd#8439: a block the pair rule completed is seeded whole
-        // before an accepted member is written into it.
-        const completed =
-          existing.observedProperties === undefined
-            ? undefined
-            : await pairCompletedBaseline(
-                regionScope(report.region).registry.getProviderFor({
-                  resourceType: outcome.resourceType,
-                  provisionedBy: existing.provisionedBy,
-                }).provider,
-                outcome.resourceType,
-                newBaseline,
-                outcome.awsProperties,
-                existing.properties ?? {}
-              );
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
           // Issue #1914: anything the report had to MASK is not a value — it
@@ -408,7 +392,6 @@ export async function runAccept(
             );
             continue;
           }
-          if (completed !== undefined) seedMissingContainer(newBaseline, completed, change.path);
           setAtPath(newBaseline, change.path, change.awsValue);
           accepted.push(change);
         }

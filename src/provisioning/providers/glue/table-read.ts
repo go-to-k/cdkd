@@ -38,7 +38,7 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
-import { completeLegacyGlueBaseline, viewDefinitionAsCfn } from './readback-blocks.js';
+import { viewDefinitionAsCfn } from './readback-blocks.js';
 
 /**
  * The live table state the two merges need: its current `Parameters` (for
@@ -560,8 +560,6 @@ export async function importTable(
 export const tableReadMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
-  /** go-to-k/cdkd#8439: a baseline captured before the read mapped `TableInput.ViewDefinition`. */
-  canonicalizeDriftPair: completeLegacyGlueBaseline,
   readLiveTableState,
   buildTableInput,
   buildStorageDescriptor,
