@@ -187,9 +187,9 @@ above picked the function's only endpoint.
 `--from-state` reads cdkd's S3 state for the stack and replaces the `Ref`,
 `Fn::GetAtt`, `Fn::Sub`, `Fn::ImportValue` and `Fn::GetStackOutput`
 references in the revision's environment with the deployed values.
-`--from-cfn-stack`, for a stack deployed with the AWS CDK CLI, resolves only
-`Ref` and `Fn::ImportValue` there: an `Fn::GetAtt` is not resolved. The two
-flags are mutually exclusive.
+`--from-cfn-stack`, for a stack deployed with the AWS CDK CLI, resolves `Ref`
+and `Fn::ImportValue` there, and reads an `Fn::GetAtt` from the deployed
+resource through Cloud Control. The two flags are mutually exclusive.
 [What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
 compares them.
 

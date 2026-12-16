@@ -348,6 +348,9 @@ A failed reload never takes down what is running.
   service's replicas keep serving.
 - **An `--image-override` build fails.** cdkd prints a warning and keeps the
   previous image.
+- **An image no longer resolves** and no `--image-override` covers it. cdkd
+  prints a warning, neither rebuilds nor reloads that service, and its
+  replicas keep serving.
 - **The new replica does not accept a connection in time.** The log names the
   probe that timed out. The limit is `--shadow-ready-timeout`, 60 seconds by
   default. Raise it for applications that start slowly, such as JVM apps.
@@ -379,9 +382,12 @@ These parts of ECS are not emulated:
 | Security groups and per-task network interfaces under `awsvpc` | Check them against a real deploy. |
 | A Service Connect `Namespace` that is not a literal string | Use a literal namespace name. |
 | A task definition in another stack | Reference one in the same stack. |
-| `Fn::GetAtt` in container environment variables under `--from-cfn-stack` | Use `--from-state`. |
+| `Fn::GetAtt` in container environment variables under `--from-cfn-stack`, on a resource Cloud Control cannot read | Use `--from-state`. |
 
-In the last case cdkd drops the variable and prints a warning.
+In the last case cdkd drops the variable and prints a warning that names the
+cause. Other `Fn::GetAtt` values are read from the deployed resource, as
+[What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
+describes.
 
 Each replica is run the way [`cdkd local run-task`](local-run-task.md) runs a
 task. That page's rules for images, secrets, secret names, volumes and the

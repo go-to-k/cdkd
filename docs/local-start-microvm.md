@@ -227,8 +227,9 @@ The image's `EnvironmentVariables` reach every container. `--env-vars`
 overrides them. `--from-state` reads cdkd's S3 state for the stack and
 replaces the `Ref`, `Fn::GetAtt`, `Fn::Sub`, `Fn::ImportValue` and
 `Fn::GetStackOutput` references in them with the deployed values.
-`--from-cfn-stack`, for a stack deployed with the AWS CDK CLI, resolves only
-`Ref` and `Fn::ImportValue` there. The two flags are mutually exclusive.
+`--from-cfn-stack`, for a stack deployed with the AWS CDK CLI, resolves `Ref`
+and `Fn::ImportValue` there, and reads an `Fn::GetAtt` from the deployed
+resource through Cloud Control. The two flags are mutually exclusive.
 [What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
 compares them.
 

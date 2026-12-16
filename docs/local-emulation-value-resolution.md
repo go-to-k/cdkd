@@ -150,7 +150,23 @@ Both flags are off by default, and you cannot combine them.
 resource listing carries physical IDs but no attribute values, so cdkd can
 resolve an attribute only when the command has another way to read it back.
 Each command page says which attributes it recovers. The same limit applies to
-an `Fn::GetAtt` inside an `Fn::Sub` or `Fn::Join`. Under `--from-cfn-stack`,
+an `Fn::GetAtt` inside an `Fn::Sub` or `Fn::Join`.
+
+`cdkd local start-service`, `start-alb`, `start-web-function`,
+`start-microvm`, `start-agentcore` and `start-cloudfront` read such an
+attribute from the deployed resource through Cloud Control `GetResource`,
+once per resource. This needs `cloudformation:DescribeType`,
+`cloudformation:GetResource` and the read permission of the resource's
+service (for an SQS queue, `sqs:GetQueueAttributes`). A resource Cloud Control
+cannot address by its physical ID, a custom resource, or a failed read leaves
+the variable dropped with a warning that names the cause. A credential
+attribute, such as an access key's `SecretAccessKey`, reaches the container
+without appearing on the `docker run` command line, and is refused in an ECS
+container's `Command`, `EntryPoint` or health-check command. Under
+`--aws-emulator` mixed mode, the attribute is read from the side whose copy
+the record came from.
+
+Under `--from-cfn-stack`,
 where a command reads a function's own unresolved variables back from its
 deployed configuration, the read uses your own credentials, never the
 `--role-arn` role, and needs `lambda:GetFunctionConfiguration`. The values are
