@@ -47,6 +47,7 @@ import pLimit from 'p-limit';
 // scripts/audit-provider-coverage.ts`, not through a bundler. Using `.ts`
 // here keeps both the runtime and `tsconfig.test.json`'s type-check happy.
 import { getAwsClients } from '../src/utils/aws-clients.ts';
+import { NEVER_PROVISIONED } from './cc-update-population.ts';
 
 const SCHEMA_VERSION = 1;
 
@@ -431,6 +432,9 @@ export async function partitionCoverage(
       continue;
     }
     seen.add(typeName);
+    // A type cdkd never sends to any provider (`AWS::CDK::Metadata`) is in no tier: every
+    // reader of the tiers would otherwise take it as routed through Cloud Control.
+    if (NEVER_PROVISIONED.has(typeName)) continue;
     if (registeredTypes.has(typeName)) {
       tier1.push(typeName);
       if (options.knownProvisioningTypes?.get(typeName) === 'NON_PROVISIONABLE') {

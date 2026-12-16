@@ -254,7 +254,6 @@
     "AWS::Braket::SpendingLimit": ["braket:DeleteSpendingLimit","braket:ListTagsForResource","braket:SearchSpendingLimits"],
     "AWS::Budgets::Budget": ["budgets:ModifyBudget"],
     "AWS::Budgets::BudgetsAction": ["budgets:DeleteBudgetAction"],
-    "AWS::CDK::Metadata": [],
     "AWS::CE::AnomalyMonitor": ["ce:DeleteAnomalyMonitor"],
     "AWS::CE::AnomalySubscription": ["ce:DeleteAnomalySubscription"],
     "AWS::CE::CostCategory": ["ce:DeleteCostCategoryDefinition"],

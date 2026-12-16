@@ -254,7 +254,6 @@
     "AWS::Braket::SpendingLimit": ["braket:Create"],
     "AWS::Budgets::Budget": ["budgets:Modify"],
     "AWS::Budgets::BudgetsAction": ["budgets:Create","iam:Pass"],
-    "AWS::CDK::Metadata": [],
     "AWS::CE::AnomalyMonitor": ["ce:Create"],
     "AWS::CE::AnomalySubscription": ["ce:Create"],
     "AWS::CE::CostCategory": ["ce:Create"],

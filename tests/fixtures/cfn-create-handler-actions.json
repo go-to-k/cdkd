@@ -254,7 +254,6 @@
     "AWS::Braket::SpendingLimit": ["braket:CreateSpendingLimit","braket:SearchSpendingLimits","braket:TagResource"],
     "AWS::Budgets::Budget": ["billing:GetBillingViewData","budgets:ListTagsForResource","budgets:ModifyBudget","budgets:TagResource","budgets:ViewBudget"],
     "AWS::Budgets::BudgetsAction": ["budgets:CreateBudgetAction","budgets:TagResource","iam:PassRole"],
-    "AWS::CDK::Metadata": [],
     "AWS::CE::AnomalyMonitor": ["ce:CreateAnomalyMonitor","ce:TagResource"],
     "AWS::CE::AnomalySubscription": ["ce:CreateAnomalySubscription","ce:TagResource"],
     "AWS::CE::CostCategory": ["ce:CreateCostCategoryDefinition","ce:TagResource"],

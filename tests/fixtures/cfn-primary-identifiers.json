@@ -254,7 +254,6 @@
     "AWS::Braket::SpendingLimit": ["SpendingLimitArn"],
     "AWS::Budgets::Budget": ["Id"],
     "AWS::Budgets::BudgetsAction": ["ActionId","BudgetName"],
-    "AWS::CDK::Metadata": ["Id"],
     "AWS::CE::AnomalyMonitor": ["MonitorArn"],
     "AWS::CE::AnomalySubscription": ["SubscriptionArn"],
     "AWS::CE::CostCategory": ["Arn"],
