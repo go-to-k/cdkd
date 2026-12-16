@@ -123,9 +123,9 @@ export async function resolveEcsSecrets(
   const secretsFor = (containerName: string, valueFrom: string): SecretsManagerClient => {
     if (options.secretsManagerClient) return options.secretsManagerClient;
     const workload = { containerName };
+    const region = regionForWorkloadValue(valueFrom, options.region);
     // Mixed mode: real AWS only for a `"real-aws"` exception of THIS container.
     const realAws = realAwsException('SECRETS_MANAGER', workload);
-    const region = regionForWorkloadValue(valueFrom, options.region);
     const key = injectiveKey(String(realAws), region ?? '');
     let client = secretsClients.get(key);
     if (!client) {
@@ -141,9 +141,9 @@ export async function resolveEcsSecrets(
   const ssmFor = (containerName: string, valueFrom: string): SSMClient => {
     if (options.ssmClient) return options.ssmClient;
     const workload = { containerName };
+    const region = regionForWorkloadValue(valueFrom, options.region);
     // Mixed mode: real AWS only for a `"real-aws"` exception of THIS container.
     const realAws = realAwsException('SSM', workload);
-    const region = regionForWorkloadValue(valueFrom, options.region);
     const key = injectiveKey(String(realAws), region ?? '');
     let client = ssmClients.get(key);
     if (!client) {
