@@ -39,8 +39,8 @@ function pick(value: unknown, keys: readonly string[]): Bag | undefined {
 /**
  * `GetConnection`'s `AuthenticationConfiguration` as CloudFormation's
  * `AuthenticationConfigurationInput`: `AuthenticationType`, `SecretArn`,
- * `KmsKeyArn` and `OAuth2Properties` without its credential members, its
- * `OAuth2ClientApplication` read whether or not a sibling is set. A template
+ * `KmsKeyArn` and `OAuth2Properties`' grant type, token URL and
+ * `OAuth2ClientApplication` (read whether or not a sibling is set). A template
  * declaring `BasicAuthenticationCredentials` reads back the `SecretArn` of the
  * secret Glue made for them (measured on a MYSQL connection, us-east-1,
  * 2026-12-16). `CredentialBrokerProperties` is no CloudFormation member.
@@ -52,7 +52,9 @@ export function authenticationConfigurationAsCfn(value: unknown): Bag | undefine
   const auth = pick(value, ['AuthenticationType', 'SecretArn', 'KmsKeyArn']);
   if (auth === undefined || auth['AuthenticationType'] === undefined) return undefined;
   const oauthIn = asRecord(asRecord(value)?.['OAuth2Properties']);
-  const oauth: Bag = pick(oauthIn, ['OAuth2GrantType', 'TokenUrl', 'TokenUrlParametersMap']) ?? {};
+  // Not `TokenUrlParametersMap`: its values are free-form token request
+  // parameters, which can carry a client secret.
+  const oauth: Bag = pick(oauthIn, ['OAuth2GrantType', 'TokenUrl']) ?? {};
   const app = pick(oauthIn?.['OAuth2ClientApplication'], [
     'AWSManagedClientApplicationReference',
     'UserManagedClientApplicationClientId',
@@ -63,12 +65,18 @@ export function authenticationConfigurationAsCfn(value: unknown): Bag | undefine
 }
 
 const CREDENTIAL_MEMBERS = ['BasicAuthenticationCredentials', 'CustomAuthenticationCredentials'];
-const OAUTH2_CREDENTIAL_MEMBERS = ['AuthorizationCodeProperties', 'OAuth2Credentials'];
+const OAUTH2_CREDENTIAL_MEMBERS = [
+  'AuthorizationCodeProperties',
+  'OAuth2Credentials',
+  // Not read (it can carry a client secret), so not compared either.
+  'TokenUrlParametersMap',
+];
 
 /**
  * The provider's `canonicalizeDriftProperties` for `AWS::Glue::Connection`:
  * `properties` without the authentication block's credential members, which
- * no read returns. Applied to both comparison sides, so a declared
+ * no read returns, and without `OAuth2Properties.TokenUrlParametersMap`,
+ * which the read leaves out. Applied to both comparison sides, so a declared
  * credential is never reported removed; not a drift-unknown path, so a
  * revert never fills one back in. Returns the input by identity when it holds
  * none; never mutates it.
@@ -87,40 +95,55 @@ export function withoutConnectionCredentials(properties: Bag): Bag {
   if (oauth !== undefined) {
     const nextOauth: Bag = { ...oauth };
     for (const key of OAUTH2_CREDENTIAL_MEMBERS) delete nextOauth[key];
-    nextAuth['OAuth2Properties'] = nextOauth;
+    // An emptied container is none: AWS reports no `OAuth2Properties` then.
+    if (Object.keys(nextOauth).length > 0) nextAuth['OAuth2Properties'] = nextOauth;
+    else delete nextAuth['OAuth2Properties'];
   }
   return { ...properties, ConnectionInput: { ...input, AuthenticationConfiguration: nextAuth } };
 }
 
 /**
  * Why a `drift --revert` must not send this connection's `ConnectionInput`
- * (`desired`, built from the read and the baseline) over the live one
- * (`previous`, the read), or `undefined` when it may. Refused before any write,
- * as AWS would refuse it anyway or cdkd cannot vouch for it:
+ * (`desired`, built from the read and the baseline, credentials stripped) over
+ * the live one (`previous`, the read), or `undefined` when it may. Refused
+ * before any write, as AWS would refuse it or cdkd cannot vouch for it:
  *
- * - the live connection holds an authentication block the desired input
- *   lacks: a baseline recorded before cdkd read the block (#8456), and AWS
- *   refuses an update without it;
- * - its `AuthenticationType` is not `BASIC`: re-sending an OAuth2 or custom
- *   block without the credentials no read returns is measured for no type
- *   but BASIC, and replaying a template credential is never done.
+ * - the desired input has no authentication block while the live connection
+ *   holds one: AWS refuses an update without it (a drift baseline recorded
+ *   before cdkd read the block is one way to get here, #8456);
+ * - either side authenticates other than `BASIC`: re-sending such a block
+ *   without the credentials no read returns is measured for no other type, and
+ *   a BASIC block must not be sent over another type's secret;
+ * - the desired BASIC block names no `SecretArn`: with its credentials
+ *   stripped (never replayed) it would hold the type alone.
  */
 export function connectionRevertRefusal(desired: unknown, previous: unknown): string | undefined {
   const desiredAuth = asRecord(asRecord(desired)?.['AuthenticationConfiguration']);
   const liveAuth = asRecord(asRecord(previous)?.['AuthenticationConfiguration']);
+  const deploy = proseQuoted(cdkdRemedy('cdkd deploy'));
   if (desiredAuth === undefined) {
     return liveAuth === undefined
       ? undefined
-      : `the update would omit the connection's AuthenticationConfiguration, which AWS refuses: ` +
-          `its drift baseline was recorded before cdkd read that block. Record the live block with ` +
-          `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} or ` +
-          `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}, or apply the template with ` +
-          `${proseQuoted(cdkdRemedy('cdkd deploy'))}`;
+      : `the desired input has no AuthenticationConfiguration while the live connection holds one, ` +
+          `which AWS refuses to update without. If the drift baseline predates cdkd reading that block, ` +
+          `record the live block with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} or ` +
+          `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}; otherwise apply the template with ${deploy}`;
   }
-  const type = desiredAuth['AuthenticationType'];
-  return type === 'BASIC'
+  for (const [side, auth] of [
+    ['desired', desiredAuth],
+    ['live', liveAuth],
+  ] as const) {
+    const type = auth?.['AuthenticationType'];
+    if (auth !== undefined && type !== 'BASIC') {
+      return (
+        `cdkd re-sends a connection's AuthenticationConfiguration only for BASIC authentication ` +
+        `(the ${side} one is ${typeof type === 'string' ? type : 'of no readable type'}): its ` +
+        `credentials sit in a secret no read returns. Apply the template with ${deploy}`
+      );
+    }
+  }
+  return typeof desiredAuth['SecretArn'] === 'string' && desiredAuth['SecretArn'] !== ''
     ? undefined
-    : `cdkd re-sends a connection's AuthenticationConfiguration only for BASIC authentication ` +
-        `(this one is ${typeof type === 'string' ? type : 'of no readable type'}): its credentials ` +
-        `sit in a secret no read returns. Apply the template with ${proseQuoted(cdkdRemedy('cdkd deploy'))}`;
+    : `the desired BASIC AuthenticationConfiguration names no SecretArn, and cdkd never re-sends ` +
+        `a template credential. Apply the template with ${deploy}`;
 }

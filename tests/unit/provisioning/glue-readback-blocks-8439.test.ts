@@ -34,10 +34,18 @@ describe('authenticationConfigurationAsCfn', () => {
       OAuth2Properties: {
         OAuth2GrantType: 'AUTHORIZATION_CODE',
         TokenUrl: 'https://idp.example.com/token',
-        TokenUrlParametersMap: { a: 'b' },
         OAuth2ClientApplication: { UserManagedClientApplicationClientId: 'client' },
       },
     });
+  });
+
+  it('never reads TokenUrlParametersMap, whose values can carry a client secret', () => {
+    expect(
+      authenticationConfigurationAsCfn({
+        AuthenticationType: 'OAUTH2',
+        OAuth2Properties: { TokenUrlParametersMap: { client_secret: 'param-secret-should-not-appear' } },
+      })
+    ).toEqual({ AuthenticationType: 'OAUTH2' });
   });
 
   it('reads the OAuth2 client application when no sibling is set', () => {
@@ -88,6 +96,19 @@ describe('withoutConnectionCredentials', () => {
     expect(bag).toEqual(before);
   });
 
+  it('drops TokenUrlParametersMap, and an OAuth2 container it empties', () => {
+    expect(
+      withoutConnectionCredentials({
+        ConnectionInput: {
+          AuthenticationConfiguration: {
+            AuthenticationType: 'OAUTH2',
+            OAuth2Properties: { TokenUrlParametersMap: { a: 'b' }, OAuth2Credentials: { AccessToken: 'x' } },
+          },
+        },
+      })
+    ).toEqual({ ConnectionInput: { AuthenticationConfiguration: { AuthenticationType: 'OAUTH2' } } });
+  });
+
   it('returns a bag holding no credential by identity', () => {
     for (const bag of [
       {},
@@ -108,12 +129,20 @@ describe('connectionRevertRefusal', () => {
   });
 
   it('refuses omitting a block the live connection holds', () => {
-    expect(connectionRevertRefusal({ Name: 'c' }, auth('BASIC'))).toContain('before cdkd read that block');
+    expect(connectionRevertRefusal({ Name: 'c' }, auth('BASIC'))).toContain('predates cdkd reading that block');
   });
 
-  it('refuses any other authentication type, naming cdkd deploy', () => {
+  it('refuses any other authentication type, on either side, naming cdkd deploy', () => {
     for (const type of ['OAUTH2', 'CUSTOM', 'IAM']) {
       expect(connectionRevertRefusal(auth(type), auth(type))).toContain("'cdkd deploy'");
+      expect(connectionRevertRefusal(auth('BASIC'), auth(type))).toContain(`the live one is ${type}`);
+      expect(connectionRevertRefusal(auth(type), auth('BASIC'))).toContain(`the desired one is ${type}`);
     }
+  });
+
+  it('refuses a BASIC block naming no SecretArn', () => {
+    expect(
+      connectionRevertRefusal({ AuthenticationConfiguration: { AuthenticationType: 'BASIC' } }, auth('BASIC'))
+    ).toContain('names no SecretArn');
   });
 });

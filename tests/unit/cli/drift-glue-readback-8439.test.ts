@@ -331,6 +331,19 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
     });
   });
 
+  it('a BASIC template over a live connection switched to OAuth2: the revert is refused before any write', async () => {
+    live.conn['AuthenticationConfiguration'] = {
+      AuthenticationType: 'OAUTH2',
+      SecretArn: GLUE_SECRET,
+      OAuth2Properties: { OAuth2GrantType: 'CLIENT_CREDENTIALS', TokenUrl: 'https://idp.example.com/token' },
+    };
+    mockGetState.mockResolvedValue(conn(basicProps()));
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateConnectionCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('the live one is OAUTH2');
+    expect(exitCode()).not.toBe(0);
+  });
+
   it('an OAuth2 connection: a revert is refused before any write, naming cdkd deploy', async () => {
     const oauth = {
       AuthenticationType: 'OAUTH2',
@@ -365,7 +378,7 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.AuthenticationConfiguration']);
     await runDrift(['--revert', '--yes']);
     expect(sent('UpdateConnectionCommand')).toEqual([]);
-    expect(logged.lines.join('\n')).toContain('before cdkd read that block');
+    expect(logged.lines.join('\n')).toContain('predates cdkd reading that block');
     expect(exitCode()).not.toBe(0);
     await runDrift(['--accept', '--yes']);
     mockGetState.mockResolvedValue(lastSaved());
