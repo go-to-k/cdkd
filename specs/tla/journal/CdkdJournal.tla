@@ -220,7 +220,7 @@ FailSave ==       \* execute.ts:532-569
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailJournal ==    \* rollback-after-failure.ts:176 -> rollback-journal.ts:54
+FailJournal ==    \* rollback-after-failure.ts:179 -> rollback-journal.ts:54
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done, initial |-> isInit]) /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,

@@ -3389,6 +3389,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-invalid-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-lost-copy-settle",
       "annotated": false,
       "scenarios": []
@@ -5264,6 +5269,7 @@
     "rollback-attribute-only-revert",
     "rollback-command",
     "rollback-inplace-revert-order",
+    "rollback-invalid-refusal",
     "rollback-lost-copy-settle",
     "rollback-minted-id-survivor",
     "rollback-orphan-reader-keep",

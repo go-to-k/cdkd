@@ -129,6 +129,35 @@ export function settleLostCopyRevert(
  * expired token reads "invalid" too), and never one cdkd retries.
  */
 export function refusedForGood(error: unknown, lostIds: readonly string[] = []): boolean {
+  const links = unretryableChain(error);
+  if (links === undefined) return false;
+  if (links.some((l) => ccCodeOf(l) === 'NotFound' || NOT_FOUND_NAME.test(nameOf(l)))) return true;
+  const text = links.map(messageOf).join('\n');
+  return refusedAsInvalid(links) && lostIds.some((id) => namesMovableToken(text, id));
+}
+
+/**
+ * go-to-k/cdkd#8470: AWS rejected the request itself as invalid (Cloud Control
+ * `InvalidRequest`, InvalidParameter*, ValidationException), and nothing in
+ * the error is one cdkd retries or an auth failure. Weaker than
+ * {@link refusedForGood}: a bare "invalid" can still clear (an IAM principal
+ * propagating late), so this only changes what a message advises, never what
+ * the rollback does.
+ */
+export function refusedAsInvalidRequest(error: unknown): boolean {
+  const links = unretryableChain(error);
+  return links !== undefined && refusedAsInvalid(links);
+}
+
+function refusedAsInvalid(links: readonly object[]): boolean {
+  return links.some((l) => ccCodeOf(l) === 'InvalidRequest' || INVALID_NAME.test(nameOf(l)));
+}
+
+/**
+ * The error's `cause` chain, or `undefined` when a link is an auth error or
+ * one the retry classifier still treats as a reason AWS might accept it.
+ */
+function unretryableChain(error: unknown): readonly object[] | undefined {
   // The whole `cause` chain: an SDK provider wraps AWS's error in a
   // ProvisioningError, and Cloud Control reports its code as `ccErrorCode`.
   const links: object[] = [];
@@ -137,24 +166,11 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
     links.push(link);
     link = (link as { cause?: unknown }).cause;
   }
-  if (links.length === 0) return false;
-  const textOf = (link: object, ...keys: string[]): string => {
-    for (const key of keys) {
-      const value = (link as Record<string, unknown>)[key];
-      if (typeof value === 'string') return value;
-    }
-    return '';
-  };
-  const nameOf = (link: object): string => textOf(link, 'name', 'Code');
-  const ccCodeOf = (link: object): string => {
-    const code = (link as { ccErrorCode?: unknown }).ccErrorCode;
-    return typeof code === 'string' ? code : '';
-  };
-  const messageOf = (link: object): string => textOf(link, 'message', 'Message');
+  if (links.length === 0) return undefined;
   for (const link of links) {
     // Auth by the error's NAME / code only: a message names properties
     // (`AccessTokenValidity`) as freely as it names tokens.
-    if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(ccCodeOf(link))) return false;
+    if (AUTH_ERROR.test(nameOf(link)) || AUTH_ERROR.test(ccCodeOf(link))) return undefined;
     // The replay's retries are spent: a throttle, a 5xx, a network or an
     // ambiguous outcome, or a message the retry classifier keeps for IAM
     // propagation and the like, is still a reason AWS might accept it. Not
@@ -169,15 +185,24 @@ export function refusedForGood(error: unknown, lostIds: readonly string[] = []):
       // go-to-k/cdkd#7874: the retry classifier's regex half, so the two never disagree.
       DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS.some((p) => p.test(message))
     ) {
-      return false;
+      return undefined;
     }
   }
-  if (links.some((l) => ccCodeOf(l) === 'NotFound' || NOT_FOUND_NAME.test(nameOf(l)))) return true;
-  const text = links.map(messageOf).join('\n');
-  return (
-    links.some((l) => ccCodeOf(l) === 'InvalidRequest' || INVALID_NAME.test(nameOf(l))) &&
-    lostIds.some((id) => namesMovableToken(text, id))
-  );
+  return links;
+}
+
+function textOf(link: object, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = (link as Record<string, unknown>)[key];
+    if (typeof value === 'string') return value;
+  }
+  return '';
+}
+const nameOf = (link: object): string => textOf(link, 'name', 'Code');
+const messageOf = (link: object): string => textOf(link, 'message', 'Message');
+function ccCodeOf(link: object): string {
+  const code = (link as { ccErrorCode?: unknown }).ccErrorCode;
+  return typeof code === 'string' ? code : '';
 }
 /** The retry classifier's texts, less AWS's usual not-found wording. */
 const STILL_RETRYABLE_TEXT: readonly string[] = RETRYABLE_ERROR_MESSAGE_PATTERNS.filter(

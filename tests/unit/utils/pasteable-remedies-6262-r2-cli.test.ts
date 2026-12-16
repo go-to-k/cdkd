@@ -225,7 +225,7 @@ describe('rollback: render.ts', () => {
   });
 
   it('failedRollbackTail ends in the re-run command', () => {
-    const { plain, emulated } = bothWays(() => failedRollbackTail('S', 'us-east-1', []));
+    const { plain, emulated } = bothWays(() => failedRollbackTail('S', 'us-east-1', [], 1));
     expect(plain).toContain('Re-run with: cdkd rollback S');
     expect(emulated).toContain(`Re-run with: cdkd rollback S ${WITH}`);
   });

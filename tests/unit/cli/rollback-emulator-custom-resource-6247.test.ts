@@ -171,7 +171,7 @@ describe('cdkd rollback after a custom resource failed in the emulator runtime (
     const { failedRollbackTail } = await import('../../../src/cli/commands/rollback/render.js');
     noteSentToEmulatorRuntime('PutParam');
     noteCustomResourceFailure('PutParam');
-    const tail = failedRollbackTail('S', 'us-east-1', ['Stuck']);
+    const tail = failedRollbackTail('S', 'us-east-1', ['Stuck'], 1);
     const lines = tail.trimEnd().split('\n');
     expect(lines.some((l) => l.startsWith('Drop with: cdkd rollback S'))).toBe(true);
     expect(lines.at(-1)).toBe('Deploy forward with: cdkd deploy S');
