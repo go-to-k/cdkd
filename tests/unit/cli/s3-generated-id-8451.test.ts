@@ -211,3 +211,19 @@ describe('the baseline takes a generated Id only from the item S3 holds as decla
     expect(adoptGeneratedIds(baseline, aws)).toBe(baseline);
   });
 });
+
+describe('a quoted scalar in the template still takes the generated Id (go-to-k/cdkd#8430)', () => {
+  it('drift with no observed baseline is clean for `ExpirationInDays: "30"` read back as 30', async () => {
+    const template = declared('LifecycleConfiguration', 'Rules', {
+      Status: 'Enabled',
+      Prefix: 'logs/',
+      ExpirationInDays: '30',
+    });
+    const read = held('LifecycleConfiguration', 'Rules', {
+      Status: 'Enabled',
+      Prefix: 'logs/',
+      ExpirationInDays: 30,
+    });
+    expect((await drift(record(template), read)).kind).toBe('clean');
+  });
+});

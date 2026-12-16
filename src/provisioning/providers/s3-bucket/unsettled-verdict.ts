@@ -141,9 +141,12 @@ export const S3_REMOVAL_VERDICTS: ReadonlyMap<string, RemovalVerdict> = new Map<
 ]);
 
 /**
- * Object Lock declared (the top-level flag or the nested
- * `ObjectLockConfiguration.ObjectLockEnabled: Enabled`) or read on the
- * bucket: the writer then never suspends versioning.
+ * Whether the writer skips the suspend as `apply-diffs.ts` decides it: the
+ * nested `ObjectLockConfiguration.ObjectLockEnabled: Enabled` declared, or
+ * the bucket read as locked. The top-level flag alone proves nothing (it
+ * reaches S3 only at create, go-to-k/cdkd#5395): the bucket's read decides,
+ * and only a read with no Object Lock answer falls back to the flag, as the
+ * writer's failed read does.
  */
 function objectLocked(
   desired: Record<string, unknown>,
@@ -151,11 +154,10 @@ function objectLocked(
 ): boolean {
   const enabled = (config: unknown): boolean =>
     isPlainObject(config) && config['ObjectLockEnabled'] === 'Enabled';
-  return (
-    declaresBucketObjectLock(desired) ||
-    enabled(desired['ObjectLockConfiguration']) ||
-    enabled(liveProperties?.['ObjectLockConfiguration'])
-  );
+  if (enabled(desired['ObjectLockConfiguration'])) return true;
+  const live = liveProperties?.['ObjectLockConfiguration'];
+  if (isPlainObject(live)) return enabled(live);
+  return declaresBucketObjectLock(desired);
 }
 
 export function s3UnsettledValueSettled(

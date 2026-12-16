@@ -40,6 +40,26 @@ export function listMatchesWithGeneratedIds(declared: unknown, read: unknown): b
   return declared.every((item: unknown, index) => itemMatchesWithGeneratedId(item, read[index]));
 }
 
+/**
+ * {@link deepSameValue} where a scalar may be spelled as text on one side
+ * (`TransitionInDays: "30"` read back as `30`): only for choosing where an
+ * `Id` goes, since the drift comparator still judges every value (#8430).
+ */
+function sameApartFromScalarText(a: unknown, b: unknown): boolean {
+  if (deepSameValue(a, b)) return true;
+  const scalar = (v: unknown): boolean =>
+    typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+  if (scalar(a) && scalar(b)) return String(a) === String(b);
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((element: unknown, index) => sameApartFromScalarText(element, b[index]));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => Object.hasOwn(b, key) && sameApartFromScalarText(a[key], b[key]));
+}
+
 function withoutId(item: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(item)) if (key !== ID) out[key] = value;
@@ -49,7 +69,7 @@ function withoutId(item: Record<string, unknown>): Record<string, unknown> {
 /**
  * `baseline`'s items with the `Id` S3 generated filled in from `aws`, at each
  * position where the baseline item declares no `Id` and the read item is it
- * with a string `Id` ({@link itemMatchesWithGeneratedId}): only the generated
+ * with a string `Id` (a scalar spelled as text on one side included): only the generated
  * value leaves the comparison, and a rule or target whose other members
  * differ still differs. `undefined` when nothing applies.
  */
@@ -67,7 +87,8 @@ function adoptIds(baseline: unknown, aws: unknown): unknown[] | undefined {
     // deleted out of band shifts the next one here) keeps no `Id`, or
     // `drift --revert` would send another rule's, which S3 refuses as a
     // duplicate.
-    if (!itemMatchesWithGeneratedId(item, read) || taken.has(read[ID])) return;
+    if (typeof read[ID] !== 'string' || taken.has(read[ID])) return;
+    if (!sameApartFromScalarText(item, withoutId(read))) return;
     taken.add(read[ID]);
     out ??= [...baseline];
     out[index] = { ...item, [ID]: read[ID] };

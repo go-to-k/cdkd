@@ -100,6 +100,18 @@ describe('S3: a removed lifecycle or notification configuration', () => {
     const names = ['VersioningConfiguration'];
     const live = { VersioningConfiguration: { Status: 'Enabled' } };
     await expect(proof(provider, {}, live, names)).resolves.toEqual(names);
+    // The top-level flag alone proves nothing: the bucket's read decides.
+    await expect(
+      proof(provider, { ObjectLockEnabled: true }, { ...live, ObjectLockConfiguration: {} }, names)
+    ).resolves.toEqual(names);
+    await expect(
+      proof(
+        provider,
+        { ObjectLockEnabled: true },
+        { ...live, ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } },
+        names
+      )
+    ).resolves.toEqual([]);
     await expect(proof(provider, { ObjectLockEnabled: true }, live, names)).resolves.toEqual([]);
     await expect(
       proof(provider, { ObjectLockConfiguration: { ObjectLockEnabled: 'Enabled' } }, live, names)
