@@ -33,6 +33,7 @@
  * refuses it with its cause instead.
  */
 import { isDeepStrictEqual } from 'node:util';
+import { displayIdent } from '../utils/display-safe.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 
 /**
@@ -88,7 +89,7 @@ export function refuseUndeliverableReadOnlyChange(
     `Failed to update resource ${logicalId}: ${undeliverable.join(', ')} changed, ` +
       'and Cloud Control refuses to update it (the schema marks it read-only) although ' +
       'CloudFormation applies it, so it cannot be changed in place on this route. ' +
-      `To apply the value, recreate the resource with it: cdkd deploy --replace-resource ${logicalId}`,
+      `To apply the value, recreate the resource with it (--replace-resource ${displayIdent(logicalId)})`,
     resourceType,
     logicalId,
     physicalId
