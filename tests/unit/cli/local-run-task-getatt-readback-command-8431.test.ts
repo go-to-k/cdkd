@@ -245,6 +245,34 @@ describe('local run-task --from-cfn-stack read-back, through the command (#8431)
     expect(logged.join('\n')).not.toContain(SECRET);
   });
 
+  it('a Secrets entry an --env-vars override replaces is not read back', async () => {
+    const p = provider({ 'Nested.Outputs.Tok': SECRET_ARN });
+    h.provider = p;
+    h.template = template({
+      TaskA: [{ Secrets: [{ Name: 'TOK', ValueFrom: { 'Fn::GetAtt': ['Nested', 'Outputs.Tok'] } }] }],
+    });
+    const file = join(dir, 'env.json');
+    writeFileSync(file, JSON.stringify({ app: { TOK: 'local' } }));
+    expect(await run('S/TaskA', ['--env-vars', file])).toBeUndefined();
+    expect(p.reads).toEqual([]);
+  });
+
+  it('a read-back secret-capable value is never built into a task role ARN, nor quoted', async () => {
+    // Environment reads the output, so its value is in the read-back map; the
+    // task role's Fn::Sub over the same output must not resolve from it.
+    h.provider = provider({ 'Nested.Outputs.Role': SECRET });
+    h.template = template({
+      TaskA: [{ Environment: env({ R: { 'Fn::GetAtt': ['Nested', 'Outputs.Role'] } }) }],
+    });
+    (h.template['Resources'] as Record<string, { Properties: Record<string, unknown> }>)['TaskA']!
+      .Properties['TaskRoleArn'] = { 'Fn::Sub': '${Nested.Outputs.Role}' };
+    const refusal = await run('S/TaskA', ['--assume-task-role']);
+    const runOpts = h.runEcsTask.mock.calls[0]?.[1];
+    expect(
+      `${refusal ?? ''}\n${logged.join('\n')}\n${JSON.stringify(runOpts ?? {})}`
+    ).not.toContain(SECRET);
+  });
+
   it.each([
     ['a credential attribute', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, 'Key.SecretAccessKey'],
     ['a nested stack output', { 'Fn::GetAtt': ['Nested', 'Outputs.Tok'] }, 'Nested.Outputs.Tok'],

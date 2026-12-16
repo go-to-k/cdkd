@@ -95,9 +95,10 @@ export async function readBackStateAttributes<R extends object>(
 type EcsEnvOverrides = Parameters<typeof overriddenEnvKeys>[0];
 
 /**
- * `stack` with every container `Environment` entry an `--env-vars` override
- * replaces removed, so the read-back never fetches it; the same stack when no
- * override applies.
+ * `stack` with every container `Environment` entry and `Secrets` entry an
+ * `--env-vars` override replaces removed (the runner never fetches such a
+ * secret either, `ecs-task-runner.ts`), so the read-back never reads it; the
+ * same stack when no override applies.
  */
 function withoutOverriddenEnv(stack: unknown, overrides: EcsEnvOverrides): unknown {
   if (!overrides) return stack;
@@ -115,17 +116,19 @@ function withoutOverriddenEnv(stack: unknown, overrides: EcsEnvOverrides): unkno
     }
     const nextDefs = defs.map((def: unknown) => {
       const c = def as Record<string, unknown> | null;
-      if (!c || typeof c['Name'] !== 'string' || !Array.isArray(c['Environment'])) return def;
+      if (!c || typeof c['Name'] !== 'string') return def;
       const overridden = new Set(overriddenEnvKeys(overrides, c['Name']));
       if (overridden.size === 0) return def;
-      changed = true;
-      return {
-        ...c,
-        Environment: (c['Environment'] as unknown[]).filter((e) => {
-          const name = (e as { Name?: unknown } | null)?.Name;
-          return !(typeof name === 'string' && overridden.has(name));
-        }),
+      const keep = (e: unknown): boolean => {
+        const name = (e as { Name?: unknown } | null)?.Name;
+        return !(typeof name === 'string' && overridden.has(name));
       };
+      const next = { ...c };
+      for (const key of ['Environment', 'Secrets'] as const) {
+        if (Array.isArray(c[key])) next[key] = (c[key] as unknown[]).filter(keep);
+      }
+      changed = true;
+      return next;
     });
     Object.defineProperty(view, logicalId, {
       value: { ...r, Properties: { ...r.Properties, ContainerDefinitions: nextDefs } },

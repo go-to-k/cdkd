@@ -1,5 +1,6 @@
 import type { TemplateResource } from '../../types/resource.js';
 import { substituteAgainstState, type SubstitutionContext } from '../state-resolver.js';
+import { secretCapableRead } from './container.js';
 
 /**
  * Synth-time placeholder marker used in the account-id segment of an ARN
@@ -158,6 +159,10 @@ export function resolveRoleArn(
   // as the existing Ref-to-missing-resource path.
   if ('Fn::Join' in obj || 'Fn::Sub' in obj) {
     if (!subContext) return {};
+    // A `--from-cfn-stack` read-back value that is or may be a secret is never
+    // built into a role ARN: a malformed one is quoted by the AssumeRole
+    // refusal (go-to-k/cdkd#8431). Left unresolved, as any other shape.
+    if (secretCapableRead(value, subContext.resources) !== undefined) return {};
     const sub = substituteAgainstState(value, subContext);
     if (sub.kind === 'literal' && typeof sub.value === 'string' && sub.value.length > 0) {
       return { arn: sub.value };
