@@ -88,6 +88,23 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
+# Rewrite state.json through `jq "$@"`. Each step is an assignment, and the
+# result must be a non-empty state holding the same resource records, before
+# it is uploaded: a failed read or jq never replaces the state the destroy
+# below needs (an empty upload would leave the ALB, VPC and certificate behind).
+rewrite_state() { # usage: rewrite_state <jq args and filter...>
+  local before after
+  before=$(state_json) || { echo "FAIL: could not read the state to rewrite it" >&2; return 1; }
+  after=$(printf '%s' "${before}" | jq "$@") || { echo "FAIL: the state rewrite's jq failed" >&2; return 1; }
+  [ -n "${after}" ] || { echo "FAIL: the rewritten state is empty -- not uploading it" >&2; return 1; }
+  local keys_before keys_after
+  keys_before=$(printf '%s' "${before}" | jq -c '.resources | keys') || return 1
+  keys_after=$(printf '%s' "${after}" | jq -c 'if type == "object" and (.resources | type == "object") then .resources | keys else error("no resources") end') \
+    || { echo "FAIL: the rewritten state is not a state -- not uploading it" >&2; return 1; }
+  [ "${keys_after}" != "[]" ] && [ "${keys_after}" = "${keys_before}" ] \
+    || { echo "FAIL: the rewritten state lost resource records -- not uploading it" >&2; return 1; }
+  printf '%s\n' "${after}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+}
 deploy_phase() { # CDKD_TEST_UPDATE
   CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -235,8 +252,7 @@ if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
 fi
 if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
   # AWS keeps its own order whatever was sent: reverse the recorded list.
-  state_json | jq --arg id "${RULE_C_ID}" '.resources[$id].observedProperties.Conditions |= reverse' |
-    aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+  rewrite_state --arg id "${RULE_C_ID}" '.resources[$id].observedProperties.Conditions |= reverse' || exit 1
   RECORDED_FIELDS=$(recorded_fields) || exit 1
   echo "    reversed the recorded baseline: ${RECORDED_FIELDS}"
 fi
@@ -314,9 +330,8 @@ echo "==> OIDC and forward listeners compared against their templates: no phanto
 FWD_ARN=$(state_json | jq -r '.outputs.ForwardListenerArn') || exit 1
 FWD_ID=$(state_json | jq -r --arg arn "${FWD_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
 [ -n "${FWD_ID}" ] || { echo "FAIL: no forward listener record in state" >&2; exit 1; }
-state_json | jq --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
-  'del(.resources[$id].observedProperties) | del(.resources[$fwd].observedProperties)' |
-  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+rewrite_state --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
+  'del(.resources[$id].observedProperties) | del(.resources[$fwd].observedProperties)' || exit 1
 state_json | jq -e --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
   '[.resources[$id], .resources[$fwd]] | all(has("observedProperties") | not)' >/dev/null \
   || { echo "FAIL: premise (#8428): a listener still has a read-back baseline" >&2; exit 1; }
@@ -363,13 +378,12 @@ cc_read() {
 }
 LIVE_TYPES=$(cc_read "${OIDC_ARN}" | jq -c '[.DefaultActions[].Type]') || exit 1
 LIVE_TGS=$(cc_read "${WGT_ARN}" | jq -c '[.DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn]') || exit 1
-state_json | jq --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
+rewrite_state --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
   del(.resources[$id].observedProperties) | del(.resources[$wgt].observedProperties)
   | .resources[$id].provisionedBy = "cc-api" | .resources[$wgt].provisionedBy = "cc-api"
   | .resources[$id].properties.DefaultActions |= (sort_by(.Type as $t | $types | index($t)) | reverse)
   | .resources[$wgt].properties.DefaultActions[0].ForwardConfig.TargetGroups |=
-      (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' |
-  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+      (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' || exit 1
 # Premise: both records are Cloud Control's with no baseline, and each list
 # has two elements recorded in the other order than the read.
 state_json | jq -e --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '

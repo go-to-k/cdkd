@@ -315,7 +315,13 @@ function covers(template: unknown, actual: unknown, node: ScalarNode): boolean {
     // element covers its own distinct read element. An EXACT matching, never a
     // greedy one: a greedy miss would hide that a read item fits two template
     // items, and `pairListItems` would take the other one as unique.
-    const fits = template.map((child) => actual.map((element) => covers(child, element, items)));
+    const fits: boolean[][] = [];
+    for (const child of template) {
+      const row = actual.map((element) => covers(child, element, items));
+      // A template element that fits no read element ends the search.
+      if (!row.includes(true)) return false;
+      fits.push(row);
+    }
     return hasPerfectMatching(fits);
   }
   // go-to-k/cdkd#8430: a template's `"604800"` partners the read's `604800`.

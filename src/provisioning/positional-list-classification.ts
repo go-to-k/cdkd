@@ -9,8 +9,10 @@
  * - `measured-unordered`: a live read returned the list in an order other than
  *   the one sent. `registryDriftUnorderedPaths` compares it as a set.
  * - `order-significant`: AWS acts on the order. Stays positional.
- * - `measured-kept`: live reads returned the list in the order sent, through
- *   every read route, after a reordering update too. Stays positional.
+ * - `measured-kept`: live reads returned the list in the order sent (an
+ *   unsorted one), through every read route; the evidence says whether a
+ *   reordering update was read too. Stays positional, though an id- or
+ *   ARN-shaped list is still sorted by the shared id sort (`drift-normalize.ts`).
  * - `unmeasured`: not measured yet. Stays positional, so a reorder reports
  *   drift rather than being hidden.
  *
@@ -104,11 +106,13 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   'AWS::ElasticLoadBalancingV2::ListenerRule': {
     'Actions.JwtValidationConfig.AdditionalClaims[]': {
       verdict: 'measured-kept',
-      evidence: 'go-to-k/cdkd#8442: zzgroups, aaclient read as sent through both reads',
+      evidence:
+        'go-to-k/cdkd#8442: zzgroups, aaclient read as sent through both reads after a Cloud Control create; no reordering update measured',
     },
     'Actions.JwtValidationConfig.AdditionalClaims.Values[]': {
       verdict: 'measured-kept',
-      evidence: 'go-to-k/cdkd#8442: zeta, alpha, mu read as sent through both reads',
+      evidence:
+        'go-to-k/cdkd#8442: zeta, alpha, mu read as sent through both reads after a Cloud Control create; no reordering update measured',
     },
   },
   'AWS::Lambda::Function': {
