@@ -22,8 +22,19 @@ the recorded baseline and AWS hold RuleC's two conditions in different orders:
 it re-sends the conditions reversed out of band, and when AWS keeps its own
 order, reverses the recorded list in state instead. It checks that premise
 holds, that `cdkd drift` is clean and that `cdkd drift --revert` has nothing to
-do. It then destroys the stack and checks that the load balancer, VPC and state
-are gone.
+do.
+
+An HTTPS listener on port 8443 (Refs #8427, #8428), on a self-signed
+certificate the script imports into ACM, has an `authenticate-oidc` default
+action whose `ClientSecret` is write-only. The script changes its port out of
+band and checks `cdkd drift --revert` restores it, sending the template's
+secret (`ModifyListener` refuses an OIDC action without one) and printing it
+nowhere. It then drops the record's read-back baseline, checks `cdkd drift`
+compares the listener clean against its template without printing the secret,
+and reverts another port change from that baseline.
+
+It then destroys the stack and checks that the load balancer, VPC, state and
+the imported certificate are gone.
 
 Build the repository first. The maintainer runs this fixture via `/run-integ
 alb-listener-rule-update`, with `STATE_BUCKET` and `AWS_REGION` set. It

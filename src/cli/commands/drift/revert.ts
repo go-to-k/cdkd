@@ -43,6 +43,8 @@ import {
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
+import { sdkRevertWriteOnlyNames } from './write-only-gaps.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
   siblingRevertRefusal,
@@ -56,6 +58,7 @@ import {
   verifyRevertedStack,
 } from './revert-verify.js';
 import {
+  getSettledWriteOnlyPropertyPaths,
   getSnapshotTopLevelWriteOnlyProperties,
   isWriteOnlyEmulatorRegistryMissType,
   tryGetLiveTopLevelWriteOnlyProperties,
@@ -161,7 +164,23 @@ export async function runRevert(
           resourceType: o.resourceType,
           provisionedBy: record.provisionedBy,
         });
-        if (provisionedBy !== 'cc-api') return [];
+        if (provisionedBy !== 'cc-api') {
+          // go-to-k/cdkd#8427: an SDK provider's update is built from the
+          // read too, which holds no write-only value; the keys whose
+          // template value it fills where neither side holds one
+          // (`write-only-gaps.ts`). From the settled paths (the committed
+          // snapshot until a lookup settles): no lookup, and a type it lacks
+          // fills nothing, as before. Not on AWS Emulator, whose OIDC
+          // refusal (go-to-k/cdkd#8399) stands as it is.
+          if (awsEndpointOverrideActive()) return [];
+          const names = sdkRevertWriteOnlyNames(
+            record.properties,
+            o.awsProperties,
+            getSettledWriteOnlyPropertyPaths(o.resourceType)
+          );
+          if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
+          return [];
+        }
         let byType = writeOnlyLookups.get(report.region);
         if (!byType) {
           byType = new Map();

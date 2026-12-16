@@ -707,17 +707,20 @@ export function readOnlyUncomparedDriftPaths(
 }
 
 /**
- * The schema write-only paths of `resourceType` as dotted drift paths
- * (`MasterUserPassword`, `Config.Secret`), or `undefined` when the schema
- * could not be read and the committed snapshot lacks the type
- * (go-to-k/cdkd#6854, go-to-k/cdkd#8015). A Cloud Control read never returns
- * a write-only property, so on a record with no observed baseline (the
- * template's `properties` are the baseline) every declared one read as
- * removed. CloudFormation drift does not compare write-only properties
- * either. A path through a list (`*`), or naming a key a dotted path cannot
- * spell, is left out: it stays compared. Never throws.
+ * The schema write-only paths of `resourceType` as segments under
+ * `properties` (`['MasterUserPassword']`, `['DefaultActions', '*',
+ * 'AuthenticateOidcConfig', 'ClientSecret']`, `*` for every list element), or
+ * `undefined` when the schema could not be read and the committed snapshot
+ * lacks the type (go-to-k/cdkd#6854, go-to-k/cdkd#8015). No read returns a
+ * write-only value, on any route (go-to-k/cdkd#8428), so on a record with no
+ * observed baseline (the template's `properties` are the baseline) every
+ * declared one read as removed; `withoutUnreadWriteOnlyLeaves` takes them out
+ * of that baseline. CloudFormation drift does not compare write-only
+ * properties either. Never throws.
  */
-export function writeOnlyDriftPaths(resourceType: string): Promise<string[] | undefined> {
+export function writeOnlyDriftPaths(
+  resourceType: string
+): Promise<ReadonlyArray<readonly string[]> | undefined> {
   let entry = writeOnlyDriftPathsCache.get(resourceType);
   if (entry === undefined) {
     entry = lookUpWriteOnlyDriftPaths(resourceType);
@@ -730,14 +733,19 @@ export function writeOnlyDriftPaths(resourceType: string): Promise<string[] | un
  * One lookup per type for the run, an unreadable schema included: a denied
  * `cloudformation:DescribeType` is not retried for every record of the type.
  */
-const writeOnlyDriftPathsCache = new Map<string, Promise<string[] | undefined>>();
+const writeOnlyDriftPathsCache = new Map<
+  string,
+  Promise<ReadonlyArray<readonly string[]> | undefined>
+>();
 
 /** Clear {@link writeOnlyDriftPaths}'s per-type cache. Test-only helper. */
 export function clearWriteOnlyDriftPathsCache(): void {
   writeOnlyDriftPathsCache.clear();
 }
 
-async function lookUpWriteOnlyDriftPaths(resourceType: string): Promise<string[] | undefined> {
+async function lookUpWriteOnlyDriftPaths(
+  resourceType: string
+): Promise<ReadonlyArray<readonly string[]> | undefined> {
   try {
     // Only says whether the schema (or the snapshot) answered. Its names are the CONTAINING
     // top-level property of every write-only pointer (`Config` for
@@ -745,19 +753,9 @@ async function lookUpWriteOnlyDriftPaths(resourceType: string): Promise<string[]
     // writable members beside the write-only one; the paths come from the
     // pointers themselves.
     if ((await tryGetTopLevelWriteOnlyProperties(resourceType)) === undefined) return undefined;
-    const paths: string[] = [];
-    for (const segments of getSettledWriteOnlyPropertyPaths(resourceType)) {
-      if (
-        segments.length > 0 &&
-        segments.every(
-          (segment) =>
-            segment !== '' && segment !== '*' && !segment.includes('.') && !segment.endsWith('[]')
-        )
-      ) {
-        paths.push(segments.join('.'));
-      }
-    }
-    return paths;
+    return getSettledWriteOnlyPropertyPaths(resourceType).filter(
+      (segments) => segments.length > 0 && segments.every((segment) => segment !== '')
+    );
   } catch {
     return undefined;
   }

@@ -53,6 +53,7 @@ import {
 } from '../../../provisioning/sibling-owned-members.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
+import { withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   PATTERN_B_NAME_PROPERTIES,
   derivesPatternBName,
@@ -74,7 +75,7 @@ export interface ComputeDriftChangesArgs {
   resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
   readContext?: ReadCurrentStateContext;
   readOnlyPathsLookup?: Promise<readonly string[] | undefined>;
-  writeOnlyPathsLookup?: Promise<readonly string[] | undefined>;
+  writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
   /** Compare the record's `properties` even where it holds an observed baseline. */
   againstTemplate?: boolean;
@@ -302,7 +303,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // whatever an earlier capture or `--accept` recorded that AWS still holds,
   // so only a live member nothing recorded is drift (`drift-undeclared-grants.ts`).
   // After the sibling strip, so a same-stack sibling's member is on neither side.
-  const comparedBaseline = withUndeclaredGrantBaseline(
+  const grantBaseline = withUndeclaredGrantBaseline(
     absentDefaultBaseline,
     paired.aws,
     grantKeys,
@@ -321,7 +322,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // go-to-k/cdkd#6627's grant keys, compared above.
   const ownedIgnorePaths = [
     ...undeclaredUncomparedDriftKeys(resource.resourceType, resource.properties),
-    ...undeclaredGrantIgnorePaths(comparedBaseline, paired.aws, grantKeys),
+    ...undeclaredGrantIgnorePaths(grantBaseline, paired.aws, grantKeys),
   ];
   // go-to-k/cdkd#5749: a baseline value a pre-#5737 cdkd recorded by
   // mistake (an event source mapping's `Enabled: false`) is not
@@ -338,18 +339,23 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     readOnlyPathsLookup ? await readOnlyPathsLookup : undefined,
     resource.properties
   );
-  // go-to-k/cdkd#6854: a Cloud Control read never returns a write-only
-  // property, so against the template baseline a declared one read as
-  // removed. Only without an observed baseline, which never holds one.
-  const writeOnlyIgnorePaths =
-    !useObserved && writeOnlyPathsLookup ? ((await writeOnlyPathsLookup) ?? []) : [];
   const extraIgnorePaths = [
     ...observedIgnorePaths,
     ...ownedIgnorePaths,
     ...preFixIgnorePaths,
     ...readOnlyIgnorePaths,
-    ...writeOnlyIgnorePaths,
   ];
+  // go-to-k/cdkd#6854 / #8428: no read returns a write-only value, on any
+  // route, so against the template baseline a declared one read as removed
+  // (inside a list too: an OIDC action's `ClientSecret`), and `--json`
+  // printed it. Left out of the baseline wherever the read holds nothing
+  // there; only without an observed baseline, which is itself a read.
+  const writeOnlyPaths =
+    !useObserved && writeOnlyPathsLookup ? ((await writeOnlyPathsLookup) ?? []) : [];
+  const comparedBaseline =
+    writeOnlyPaths.length > 0
+      ? withoutUnreadWriteOnlyLeaves(grantBaseline, paired.aws, writeOnlyPaths)
+      : grantBaseline;
   let comparedAws = paired.aws;
   if (!useObserved && resource.provisionedBy === 'cc-api') {
     comparedAws = alignDeclaredElbv2Attributes(

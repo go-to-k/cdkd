@@ -20,9 +20,11 @@
  * A key or member AWS's read does not report differs like any other value:
  * the readback contract (`ResourceProvider.readCurrentState`) reports what the
  * provider manages, an unreadable path is the provider's `getDriftUnknownPaths`
- * (ignored by the comparison), and on a Cloud Control record the schema's
- * write-only and read-only paths are looked up and ignored, as `cdkd drift`
- * does for a record compared against its template. An absent top-level key is
+ * (ignored by the comparison), the schema's write-only positions the read
+ * holds nothing at are left out of the template side (any route,
+ * go-to-k/cdkd#8428), and on a Cloud Control record the read-only paths are
+ * looked up and ignored, as `cdkd drift` does for a record compared against
+ * its template. An absent top-level key is
  * recorded absent, so the next deploy adds it.
  *
  * NOT RECORDED, WARNED by key name (never value) instead, so a key the next
@@ -114,10 +116,10 @@ export async function reconcileImportedProperties(args: {
     // ARN means the principal was re-created, which the template's ARN fixes.
     resolvePrincipalUniqueId: async () => undefined,
     ...(args.readContext && { readContext: args.readContext }),
-    ...(cloudControl && {
-      readOnlyPathsLookup: getReadOnlyPropertyPaths(resourceType),
-      writeOnlyPathsLookup: writeOnlyDriftPaths(resourceType),
-    }),
+    ...(cloudControl && { readOnlyPathsLookup: getReadOnlyPropertyPaths(resourceType) }),
+    // go-to-k/cdkd#8428: no read returns a write-only value, on either route,
+    // so a declared one (an OIDC action's `ClientSecret`) is no difference.
+    writeOnlyPathsLookup: writeOnlyDriftPaths(resourceType),
   });
   // Record the same count drift compares even when only the list was read.
   const observed = natSecondaryReadback(resourceType, args.observed, declared);

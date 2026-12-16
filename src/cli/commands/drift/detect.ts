@@ -589,10 +589,13 @@ export async function runDriftForStack(
           !CC_API_FALLBACK_DENY_LIST[resource.resourceType])
           ? getReadOnlyPropertyPaths(resource.resourceType)
           : undefined;
-      // go-to-k/cdkd#6854: the write-only paths, only for a record compared
-      // against its template (no observed baseline). Same gate and overlap.
+      // go-to-k/cdkd#6854 / #8428: the write-only paths, only for a record
+      // compared against its template (no observed baseline), on either read
+      // route: an SDK provider's read returns no write-only value either.
+      // Same overlap; not for a deny-listed fallback.
       const writeOnlyPathsLookup =
-        readOnlyPathsLookup !== undefined && resource.observedProperties === undefined
+        (readPath === 'provider' || readOnlyPathsLookup !== undefined) &&
+        resource.observedProperties === undefined
           ? writeOnlyDriftPaths(resource.resourceType)
           : undefined;
       await withPrintingSecrets(printing, async () => {

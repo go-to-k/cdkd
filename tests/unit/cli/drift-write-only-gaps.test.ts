@@ -1,0 +1,155 @@
+/**
+ * go-to-k/cdkd#8427 / #8428: the arms of `write-only-gaps.ts` the population
+ * test (`drift-write-only-gaps-population.test.ts`) does not reach: values a
+ * read DOES return, lists that do not pair, unsendable template values.
+ */
+import { describe, expect, it } from 'vite-plus/test';
+import {
+  sdkRevertWriteOnlyNames,
+  withWriteOnlyGapsFilled,
+  withoutUnreadWriteOnlyLeaves,
+} from '../../../src/cli/commands/drift/write-only-gaps.js';
+
+const ACTIONS = ['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret'];
+const oidc = (extra: Record<string, unknown> = {}) => ({
+  Type: 'authenticate-oidc',
+  AuthenticateOidcConfig: { ClientId: 'c', SessionTimeout: 604800, ...extra },
+});
+const fixed = { Type: 'fixed-response', FixedResponseConfig: { StatusCode: '200' } };
+
+describe('withoutUnreadWriteOnlyLeaves', () => {
+  it('drops a leaf only where the read holds nothing, element by element', () => {
+    const baseline = { DefaultActions: [oidc({ ClientSecret: 's1' }), oidc({ ClientSecret: 's2' })] };
+    const read = { DefaultActions: [oidc(), oidc({ ClientSecret: 'read' })] };
+    expect(withoutUnreadWriteOnlyLeaves(baseline, read, [ACTIONS])).toEqual({
+      DefaultActions: [oidc(), oidc({ ClientSecret: 's2' })],
+    });
+  });
+
+  it('drops a leaf of an element the read lacks altogether, and a top-level key', () => {
+    const baseline = { Password: 'p', DefaultActions: [fixed, oidc({ ClientSecret: 's' })] };
+    expect(
+      withoutUnreadWriteOnlyLeaves(baseline, { DefaultActions: [fixed] }, [['Password'], ACTIONS])
+    ).toEqual({ DefaultActions: [fixed, oidc()] });
+  });
+
+  it('keeps a value the read returns, and is identity when nothing applies', () => {
+    const baseline = { Description: 'declared', Port: 1 };
+    expect(withoutUnreadWriteOnlyLeaves(baseline, { Description: 'live' }, [['Description']])).toBe(
+      baseline
+    );
+    expect(withoutUnreadWriteOnlyLeaves(baseline, {}, [['Absent', 'X'], ACTIONS])).toBe(baseline);
+  });
+});
+
+describe('sdkRevertWriteOnlyNames', () => {
+  const read = { DefaultActions: [oidc(), fixed] };
+  it('names a key the template declares a sendable value at, the read holding none', () => {
+    expect(
+      sdkRevertWriteOnlyNames({ DefaultActions: [oidc({ ClientSecret: '{{resolve:ssm-secure:p}}' }), fixed] }, read, [
+        ACTIONS,
+      ])
+    ).toEqual(['DefaultActions']);
+  });
+
+  it('never names a mask, an intrinsic, a value the read holds, or no declaration', () => {
+    const paths = [ACTIONS];
+    expect(sdkRevertWriteOnlyNames({ DefaultActions: [oidc({ ClientSecret: '***' })] }, read, paths)).toEqual([]);
+    expect(
+      sdkRevertWriteOnlyNames({ DefaultActions: [oidc({ ClientSecret: { Ref: 'P' } })] }, read, paths)
+    ).toEqual([]);
+    expect(
+      sdkRevertWriteOnlyNames(
+        { DefaultActions: [oidc({ ClientSecret: 's' })] },
+        { DefaultActions: [oidc({ ClientSecret: 'x' })] },
+        paths
+      )
+    ).toEqual([]);
+    expect(sdkRevertWriteOnlyNames({ DefaultActions: [oidc()] }, read, paths)).toEqual([]);
+    expect(sdkRevertWriteOnlyNames(undefined, read, paths)).toEqual([]);
+  });
+});
+
+describe('withWriteOnlyGapsFilled', () => {
+  const template = { DefaultActions: [oidc({ SessionTimeout: '604800', ClientSecret: 's' }), fixed] };
+
+  it("fills both sides, pairing list items by the template's other leaves, scalars by text", () => {
+    const readBag = { Port: 443, DefaultActions: [fixed, oidc()] };
+    const out = withWriteOnlyGapsFilled(readBag, structuredClone(readBag), template, ['DefaultActions'], [ACTIONS]);
+    expect(out.skipped).toEqual([]);
+    const expected = { Port: 443, DefaultActions: [fixed, oidc({ ClientSecret: 's' })] };
+    expect(out.desired).toEqual(expected);
+    expect(out.previous).toEqual(expected);
+    // Never mutates its inputs.
+    expect(readBag).toEqual({ Port: 443, DefaultActions: [fixed, oidc()] });
+  });
+
+  it('fills the desired side alone where the previous list does not pair (it drifted)', () => {
+    const desired = { DefaultActions: [oidc(), fixed] };
+    const previous = { DefaultActions: [oidc({ ClientId: 'oob' }), fixed] };
+    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS]);
+    expect(out.desired).toEqual({ DefaultActions: [oidc({ ClientSecret: 's' }), fixed] });
+    expect(out.previous).toBe(previous);
+  });
+
+  it('skips a list that does not pair one to one, leaving it as it is', () => {
+    for (const desired of [
+      { DefaultActions: [oidc()] },
+      { DefaultActions: [oidc({ ClientId: 'other' }), fixed] },
+      { DefaultActions: [oidc(), oidc()] },
+    ]) {
+      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+      expect(out.skipped).toEqual(['DefaultActions']);
+      expect(out.desired).toBe(desired);
+    }
+  });
+
+  it('never fills a mask, a surviving reference or an intrinsic', () => {
+    for (const secret of ['***', '{{resolve:secretsmanager:s}}', { 'Fn::GetAtt': ['A', 'B'] }]) {
+      const t = { DefaultActions: [oidc({ ClientSecret: secret })] };
+      const desired = { DefaultActions: [oidc()] };
+      const out = withWriteOnlyGapsFilled(desired, desired, t, ['DefaultActions'], [ACTIONS]);
+      expect(out.skipped).toEqual(['DefaultActions']);
+      expect(out.desired).toBe(desired);
+    }
+  });
+
+  it('leaves a position either side holds a value at (the read returned it, or the baseline restores one)', () => {
+    const t = { Description: 'template' };
+    const removedOutOfBand = withWriteOnlyGapsFilled({ Description: 'baseline' }, {}, t, ['Description'], [
+      ['Description'],
+    ]);
+    expect(removedOutOfBand.desired).toEqual({ Description: 'baseline' });
+    expect(removedOutOfBand.previous).toEqual({});
+    const readable = withWriteOnlyGapsFilled({}, { Description: 'live' }, t, ['Description'], [['Description']]);
+    expect(readable.desired).toEqual({});
+    expect(readable.previous).toEqual({ Description: 'live' });
+  });
+
+  it('fills a missing top-level key on both sides, never a missing nested container', () => {
+    const t = { Password: 'p', LoginProfile: { Password: 'lp' } };
+    const paths = [['Password'], ['LoginProfile', 'Password']];
+    const absent = withWriteOnlyGapsFilled({}, {}, t, ['Password', 'LoginProfile'], paths);
+    expect(absent.desired).toEqual({ Password: 'p' });
+    expect(absent.previous).toEqual({ Password: 'p' });
+    // A profile the read lacks (deleted out of band) is created with its password.
+    const recreated = withWriteOnlyGapsFilled(
+      { LoginProfile: { PasswordResetRequired: true } },
+      {},
+      t,
+      ['LoginProfile'],
+      paths
+    );
+    expect(recreated.desired).toEqual({ LoginProfile: { PasswordResetRequired: true, Password: 'lp' } });
+    expect(recreated.previous).toEqual({});
+  });
+
+  it('fills only the named keys, and is identity with none', () => {
+    const desired = { DefaultActions: [oidc(), fixed] };
+    expect(withWriteOnlyGapsFilled(desired, desired, template, [], [ACTIONS]).desired).toBe(desired);
+    expect(withWriteOnlyGapsFilled(desired, desired, template, ['Other'], [ACTIONS]).desired).toBe(desired);
+    expect(withWriteOnlyGapsFilled(desired, desired, undefined, ['DefaultActions'], [ACTIONS]).desired).toBe(
+      desired
+    );
+  });
+});

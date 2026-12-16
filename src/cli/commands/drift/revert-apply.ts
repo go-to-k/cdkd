@@ -56,6 +56,7 @@ import {
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
+import { withWriteOnlyGapsFilled } from './write-only-gaps.js';
 import {
   siblingRevertRefusal,
   stackResourceTypes,
@@ -92,6 +93,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
+  // What went out: `newProperties` with an SDK route's write-only gaps filled.
+  let sendBag = newProperties;
   try {
     // go-to-k/cdkd#5487: the deploy's convergence step. The
     // previous side is already AWS's; this refuses a name AWS is
@@ -128,17 +131,36 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         revertPrevious['GroupName'] ?? stateResource.properties?.['GroupName']
       );
     }
+    // go-to-k/cdkd#8427: an SDK route's write-only gaps, filled on both sides
+    // from the template (the Cloud Control route grafted its own already).
+    const gaps = withWriteOnlyGapsFilled(
+      newProperties,
+      revertPrevious,
+      args.writeOnlyGaps?.resolved,
+      args.writeOnlyGaps?.names ?? [],
+      args.writeOnlyGaps?.paths ?? []
+    );
+    if (gaps.skipped.length > 0) {
+      logger.warn(
+        safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not ` +
+          `send the template's write-only fields of ` +
+          safeMsg`${maskSecretsInText(gaps.skipped.join(', '), secrets)} — the recorded value there ` +
+          `is masked or did not resolve, or its list elements could not be matched to the ` +
+          `template's. AWS may refuse this update.`
+      );
+    }
+    sendBag = gaps.desired;
     // go-to-k/cdkd#7896: sent in the schema's scalar types, as a deploy sends a
     // bag: a baseline an older cdkd (or `cdkd import`) recorded as the template
     // spelled it is otherwise refused by Cloud Control and the JSON-protocol
     // SDKs. Never refused here; a key a secret served is sent as resolved.
-    let sentProperties = await convertReplayedScalars(outcome.resourceType, newProperties, [
+    let sentProperties = await convertReplayedScalars(outcome.resourceType, gaps.desired, [
       secrets,
     ]);
     // go-to-k/cdkd#8016: the previous side converted as the desired side is.
     let previousSent = await convertReplayedScalars(
       outcome.resourceType,
-      natSecondaryReadback(outcome.resourceType, revertPrevious, stateResource.properties),
+      natSecondaryReadback(outcome.resourceType, gaps.previous, stateResource.properties),
       [secrets]
     );
     if (
@@ -346,7 +368,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // succeeded revert to exit 2.
     try {
       if (updateResult?.effectiveProperties) {
-        const delta = collectNarrowedTopLevelKeys(newProperties, updateResult.effectiveProperties);
+        const delta = collectNarrowedTopLevelKeys(sendBag, updateResult.effectiveProperties);
         narrowedKeys = Object.keys(delta);
         if (narrowedKeys.length > 0) {
           // Issue #1914: the delta is the provider's echo of a bag we

@@ -1,0 +1,322 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+// go-to-k/cdkd#8427 / #8428: an SDK-routed `AWS::ElasticLoadBalancingV2::Listener`
+// with an `authenticate-oidc` default action. Its `ClientSecret` is write-only
+// (`DefaultActions.*.AuthenticateOidcConfig.ClientSecret`) and DescribeListeners
+// never returns it. Real `cdkd drift`, real ELBv2 provider, mocked ELBv2 client.
+
+const logged = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock('../../../src/utils/logger.js', () => {
+  const log = (...args: unknown[]) => {
+    logged.lines.push(args.map(String).join(' '));
+  };
+  const logger = { setLevel: vi.fn(), debug: log, info: log, warn: log, error: log };
+  return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
+});
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
+}));
+const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:oidc-AbCdEf';
+const sm = vi.hoisted(() => ({
+  send: async () => ({
+    SecretString: JSON.stringify({ cs: 'resolved-oidc-secret' }),
+    VersionId: 'v1',
+    ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:oidc-AbCdEf',
+  }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return {};
+    },
+    get iam() {
+      return { send: vi.fn() };
+    },
+    get secretsManager() {
+      return sm;
+    },
+    clientsForRegion: () => ({ secretsManager: sm }),
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
+  getAwsClients: () => ({ secretsManager: sm, clientsForRegion: () => ({ secretsManager: sm }) }),
+}));
+
+const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    destroyClient: vi.fn(),
+    getState: mockGetState,
+    listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
+    verifyBucketExists: vi.fn(async () => undefined),
+    saveState: vi.fn(async () => '"etag-2"'),
+  })),
+}));
+vi.mock('../../../src/state/lock-manager.js', () => ({
+  LockManager: vi.fn(() => ({
+    acquireLock: vi.fn(async () => true),
+    getLockInfo: vi.fn(async () => undefined),
+    releaseLock: vi.fn(async () => undefined),
+  })),
+}));
+
+const registry = vi.hoisted(() => ({ provider: undefined as unknown }));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProvider: () => registry.provider,
+    getProviderFor: () => ({ provider: registry.provider, provisionedBy: 'sdk' }),
+    shouldSkipResource: () => false,
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: vi.fn(() => ({ readCurrentState: vi.fn(async () => undefined) })),
+}));
+// The type's write-only paths: the committed snapshot, no DescribeType.
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/provisioning/write-only-properties.js')>();
+  return {
+    ...actual,
+    tryGetTopLevelWriteOnlyProperties: vi.fn(async (type: string) =>
+      actual.getSnapshotTopLevelWriteOnlyProperties(type)
+    ),
+  };
+});
+
+const live = vi.hoisted(() => ({ port: 443 }));
+const elbv2Send = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-elastic-load-balancing-v2')>()),
+  ElasticLoadBalancingV2Client: function ElasticLoadBalancingV2Client() {
+    return { send: elbv2Send, config: { region: async () => 'us-east-1' } };
+  },
+}));
+
+import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import { setAwsEndpointOverrideSource } from '../../../src/utils/aws-client-defaults.js';
+
+const ARN = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/lb/0123456789abcdef/fedcba9876543210';
+const LB = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:loadbalancer/app/lb/0123456789abcdef';
+const OIDC = {
+  Issuer: 'https://idp.example.com',
+  AuthorizationEndpoint: 'https://idp.example.com/auth',
+  TokenEndpoint: 'https://idp.example.com/token',
+  UserInfoEndpoint: 'https://idp.example.com/userinfo',
+  ClientId: 'cdkd',
+  OnUnauthenticatedRequest: 'authenticate',
+  Scope: 'openid',
+  SessionCookieName: 'AWSELBAuthSessionCookie',
+};
+/** What DescribeListeners returns: AWS defaults filled, never the secret. */
+const readActions = () => [
+  {
+    Type: 'authenticate-oidc',
+    Order: 1,
+    AuthenticateOidcConfig: { ...OIDC, SessionTimeout: 604800 },
+  },
+  { Type: 'fixed-response', Order: 2, FixedResponseConfig: { StatusCode: '200', ContentType: 'text/plain' } },
+];
+/**
+ * The template's actions, the secret declared. CDK synthesizes `SessionTimeout`
+ * as a string, which the revert's list match reads as the read's number.
+ */
+const templateActions = (secret: string, sessionTimeout: string | number) => [
+  {
+    Type: 'authenticate-oidc',
+    Order: 1,
+    AuthenticateOidcConfig: { ...OIDC, SessionTimeout: sessionTimeout, ClientSecret: secret },
+  },
+  { Type: 'fixed-response', Order: 2, FixedResponseConfig: { StatusCode: '200', ContentType: 'text/plain' } },
+];
+const templateProps = (secret: string, sessionTimeout: string | number = '604800') => ({
+  LoadBalancerArn: LB,
+  Port: 443,
+  Protocol: 'HTTP',
+  DefaultActions: templateActions(secret, sessionTimeout),
+});
+const observed = () => ({
+  LoadBalancerArn: LB,
+  Port: 443,
+  Protocol: 'HTTP',
+  Certificates: [],
+  DefaultActions: readActions(),
+  AlpnPolicy: [],
+  MutualAuthentication: {},
+  ListenerAttributes: [],
+  Tags: [],
+});
+const stack = (record: Partial<ResourceState>): { state: StackState; etag: string } => ({
+  state: {
+    version: 3,
+    stackName: 'TestStack',
+    region: 'us-east-1',
+    resources: {
+      L: { physicalId: ARN, resourceType: 'AWS::ElasticLoadBalancingV2::Listener', ...record } as ResourceState,
+    },
+    outputs: {},
+    lastModified: 0,
+  },
+  etag: '"etag-1"',
+});
+
+const LITERAL = 'literal-oidc-secret';
+const REFERENCE = `{{resolve:secretsmanager:${SECRET_ARN}:SecretString:cs::}}`;
+
+async function runDrift(args: string[]): Promise<string> {
+  const original = process.stdout.write.bind(process.stdout);
+  let out = '';
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    out += String(chunk);
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    const cmd = createDriftCommand();
+    cmd.exitOverride();
+    await cmd.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', ...args], {
+      from: 'user',
+    });
+  } catch {
+    // drift exits through the stubbed process.exit
+  } finally {
+    process.stdout.write = original;
+  }
+  return out;
+}
+const sent = (name: string) =>
+  elbv2Send.mock.calls
+    .map(([cmd]) => cmd as { constructor: { name: string }; input: Record<string, unknown> })
+    .filter((cmd) => cmd.constructor.name === name)
+    .map((cmd) => cmd.input);
+const sentSecrets = (input: Record<string, unknown> | undefined) =>
+  ((input?.['DefaultActions'] ?? []) as Array<{ AuthenticateOidcConfig?: Record<string, unknown> }>)
+    .filter((a) => a.AuthenticateOidcConfig)
+    .map((a) => a.AuthenticateOidcConfig!['ClientSecret']);
+
+let exitSpy: ReturnType<typeof vi.spyOn>;
+const exitCode = (): number | undefined => {
+  const calls = exitSpy.mock.calls;
+  return calls.length === 0 ? 0 : (calls[calls.length - 1]![0] as number | undefined);
+};
+beforeEach(() => {
+  logged.lines.length = 0;
+  live.port = 443;
+  clearWriteOnlyDriftPathsCache();
+  registry.provider = new ELBv2Provider();
+  elbv2Send.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) => {
+    switch (cmd.constructor.name) {
+      case 'DescribeListenersCommand':
+        return {
+          Listeners: [
+            {
+              ListenerArn: ARN,
+              LoadBalancerArn: LB,
+              Port: live.port,
+              Protocol: 'HTTP',
+              DefaultActions: readActions(),
+              Certificates: [],
+              AlpnPolicy: [],
+            },
+          ],
+        };
+      case 'DescribeListenerAttributesCommand':
+        return { Attributes: [] };
+      case 'DescribeTagsCommand':
+        return { TagDescriptions: [{ ResourceArn: ARN, Tags: [] }] };
+      default:
+        return {};
+    }
+  });
+  exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+    throw new Error('__exit__');
+  }) as never);
+});
+afterEach(() => {
+  exitSpy.mockRestore();
+  setAwsEndpointOverrideSource(undefined);
+});
+
+describe('drift of an OIDC listener compared against its template (go-to-k/cdkd#8428)', () => {
+  for (const [label, secret] of [
+    ['a literal', LITERAL],
+    ['a {{resolve:}} reference', REFERENCE],
+    ['a mask', '***'],
+  ] as const) {
+    it(`${label} ClientSecret with nothing changed is clean, and --json prints no secret`, async () => {
+      mockGetState.mockResolvedValue(stack({ properties: templateProps(secret, 604800) }));
+      const out = await runDrift(['--json']);
+      const [report] = JSON.parse(out) as Array<{ drifted: unknown[]; clean: Array<{ logicalId: string }> }>;
+      expect(report!.drifted).toEqual([]);
+      expect(report!.clean.map((c) => c.logicalId)).toEqual(['L']);
+      expect(exitCode()).toBe(0);
+      expect(out).not.toContain(LITERAL);
+      expect(out).not.toContain('resolved-oidc-secret');
+      expect(out).not.toContain('ClientSecret');
+    });
+  }
+
+  it('a real change beside it is still drift, printed without the template secret', async () => {
+    live.port = 8443;
+    mockGetState.mockResolvedValue(stack({ properties: templateProps(LITERAL, 604800) }));
+    const out = await runDrift(['--json']);
+    const [report] = JSON.parse(out) as Array<{ drifted: Array<{ changes: Array<{ path: string }> }> }>;
+    expect(report!.drifted.flatMap((d) => d.changes.map((c) => c.path))).toEqual(['Port']);
+    expect(out).not.toContain(LITERAL);
+  });
+});
+
+describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => {
+  for (const [label, record] of [
+    ['an observed baseline', (s: string) => ({ properties: templateProps(s), observedProperties: observed() })],
+    ['a template baseline', (s: string) => ({ properties: templateProps(s) })],
+  ] as const) {
+    it(`${label}: a port-only revert sends the template's literal secret`, async () => {
+      live.port = 8443;
+      mockGetState.mockResolvedValue(stack(record(LITERAL)));
+      const out = await runDrift(['--revert', '--yes']);
+      const [input] = sent('ModifyListenerCommand');
+      expect(input?.['Port']).toBe(443);
+      expect(sentSecrets(input)).toEqual([LITERAL]);
+      expect(out).toContain("also sends the template's write-only fields of DefaultActions");
+    });
+
+    it(`${label}: a {{resolve:}} secret is sent resolved and printed nowhere`, async () => {
+      live.port = 8443;
+      mockGetState.mockResolvedValue(stack(record(REFERENCE)));
+      const out = await runDrift(['--revert', '--yes']);
+      const [input] = sent('ModifyListenerCommand');
+      expect(sentSecrets(input)).toEqual(['resolved-oidc-secret']);
+      expect(out + logged.lines.join('\n')).not.toContain('resolved-oidc-secret');
+    });
+  }
+
+  it('a masked recorded secret is never sent: the payload stays as before', async () => {
+    live.port = 8443;
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps('***'), observedProperties: observed() })
+    );
+    const out = await runDrift(['--revert', '--yes']);
+    const [input] = sent('ModifyListenerCommand');
+    expect(sentSecrets(input)).toEqual([undefined]);
+    expect(JSON.stringify(input)).not.toContain('***');
+    expect(out).not.toContain("also sends the template's write-only fields");
+  });
+
+  it('on AWS Emulator nothing is filled: the #8399 refusal stands', async () => {
+    setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9297' }));
+    live.port = 8443;
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: observed() })
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyListenerCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('an authenticate-oidc action would be sent without its client secret');
+  });
+});

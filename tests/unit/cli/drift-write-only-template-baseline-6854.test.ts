@@ -201,7 +201,17 @@ describe('cdkd drift: declared write-only properties on a template-only Cloud Co
     expect(paths).not.toContain('Config.Secret');
   });
 
-  it('a write-only path through a list stays compared (a dotted path cannot spell it)', async () => {
+  it('a write-only path through a list is left out too (go-to-k/cdkd#8428)', async () => {
+    const { code, paths } = await runDrift();
+    expect(paths).toEqual([]);
+    expect(code).toBe(0);
+    // `--json` never prints the template's value there.
+    expect(stdout).not.toContain('plain-template-value');
+    expect(stdout).not.toContain('"Token"');
+  });
+
+  it('a list element the read does hold the write-only member of stays compared', async () => {
+    live = { Name: 'thing', Config: { Mode: 'a' }, Items: [{ Id: '1', Token: 'other' }] };
     const { paths } = await runDrift();
     expect(paths).toEqual(['Items']);
   });
@@ -232,7 +242,7 @@ describe('cdkd drift: declared write-only properties on a template-only Cloud Co
     fallback.read.mockImplementation(async () => structuredClone(live));
     live = { Name: 'thing', Config: { Mode: 'b' }, Items: [{ Id: '1' }] };
     const { paths } = await runDrift();
-    expect(paths).toEqual(['Config.Mode', 'Items']);
+    expect(paths).toEqual(['Config.Mode']);
   });
 
   it('looks the type up once per process (one drift run)', async () => {
@@ -241,10 +251,18 @@ describe('cdkd drift: declared write-only properties on a template-only Cloud Co
     expect(writeOnly.top).toHaveBeenCalledTimes(1);
   });
 
-  it('an SDK provider read is compared as before, without the lookup', async () => {
+  it("an SDK provider's own read leaves them out too (go-to-k/cdkd#8428)", async () => {
     routing.provisionedBy = 'sdk';
+    const { code, paths } = await runDrift();
+    expect(paths).toEqual([]);
+    expect(code).toBe(0);
+    expect(writeOnly.top).toHaveBeenCalledTimes(1);
+  });
+
+  it('an SDK read that returns a write-only value compares it', async () => {
+    routing.provisionedBy = 'sdk';
+    live = { Name: 'thing', Password: 'changed', Config: { Mode: 'a', Secret: 'x' }, Items: [{ Id: '1' }] };
     const { paths } = await runDrift();
-    expect(paths).toEqual(expect.arrayContaining(['Password', 'Config.Secret']));
-    expect(writeOnly.top).not.toHaveBeenCalled();
+    expect(paths).toEqual(['Config.Secret', 'Password']);
   });
 });

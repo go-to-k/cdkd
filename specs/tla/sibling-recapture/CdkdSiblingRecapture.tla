@@ -35,7 +35,7 @@
                  the read (`read` is what it read); with Name, a key the
                  earlier capture held unset, or already named, that now reads
                  set is named (undeclared-unset-recapture.ts:91, :93) and drift
-                 skips it (compare-changes.ts:142).  The update may also make
+                 skips it (compare-changes.ts:148).  The update may also make
                  AWS fill K with a default of its own when K is unset.
                  Rewrite = TRUE is this PR's first design: the baseline was
                  rewritten to the earlier unset form instead of naming K, so it

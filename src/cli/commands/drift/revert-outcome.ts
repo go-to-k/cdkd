@@ -75,6 +75,17 @@ export interface ApplyRevertUpdateArgs {
   secrets: RecordedSecretValues;
   revertBaseline: Record<string, unknown>;
   newProperties: Record<string, unknown>;
+  /**
+   * go-to-k/cdkd#8427: on an SDK route, the template's write-only values
+   * (`resolved`, the record's `properties` as the revert resolved them) to
+   * fill where neither the desired nor the previous side holds one
+   * (`withWriteOnlyGapsFilled`), for the keys the plan named.
+   */
+  writeOnlyGaps?: {
+    resolved: Record<string, unknown>;
+    names: readonly string[];
+    paths: ReadonlyArray<readonly string[]>;
+  };
 }
 
 /**
@@ -715,10 +726,12 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     // bag holds. After every pass above, which reads the
     // readback-built bag only; the values are resolved into `secrets`, which
     // masks the update's output.
+    // An SDK route fills its gaps on both sides in `applyRevertUpdate`
+    // (go-to-k/cdkd#8427), where the previous side is built.
     const writeOnly = withDeclaredWriteOnlyValues(
       maskPreserved.properties,
       resolvedDeclared,
-      args.writeOnlyResend,
+      provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
       getSettledWriteOnlyPropertyPaths(outcome.resourceType)
     );
     // go-to-k/cdkd#8183: a key the read model respells goes out as the
@@ -787,6 +800,14 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       secrets,
       revertBaseline,
       newProperties,
+      ...(provisionedBy !== 'cc-api' &&
+        args.writeOnlyResend.length > 0 && {
+          writeOnlyGaps: {
+            resolved: resolvedDeclared,
+            names: args.writeOnlyResend,
+            paths: getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+          },
+        }),
     })
   );
 }

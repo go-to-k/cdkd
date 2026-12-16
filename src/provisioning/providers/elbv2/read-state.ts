@@ -623,10 +623,10 @@ export async function attachTags(
  * sides drop them, so neither reads as drift. The comparator never walks into
  * a list, so no unknown path can name them. Identity when nothing applies.
  *
- * On AWS Emulator only. On AWS the template secret's difference keeps
- * `DefaultActions` in a revert's payload, which is what sends the secret
- * `ModifyListener` requires: folding it there would send the read-back's
- * secret-less action instead, which AWS refuses.
+ * On AWS Emulator only. On AWS a template baseline's `ClientSecret` is left
+ * out by drift's route-agnostic write-only handling (`write-only-gaps.ts`,
+ * go-to-k/cdkd#8428), and a revert fills it back into the payload from the
+ * template (go-to-k/cdkd#8427).
  */
 export function canonicalizeDriftProperties(
   this: ELBv2Provider,
