@@ -5908,6 +5908,14 @@
       ]
     },
     {
+      "type": "AWS::S3Vectors::VectorBucket",
+      "verdict": "own-object",
+      "evidence": "PutVectorBucketLogging acts on the VectorBucket its own create makes (inferred)",
+      "writes": [
+        "s3vectors:PutVectorBucketLogging"
+      ]
+    },
+    {
       "type": "AWS::SageMaker::ModelPackage",
       "verdict": "own-object",
       "evidence": "UpdateModelPackage act on the ModelPackage its own create makes (inferred)",

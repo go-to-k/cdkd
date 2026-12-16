@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-14",
+  "generatedAt": "2026-12-16",
   "createActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate","acm-pca:IssueCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:CreateCertificateAuthority","acm-pca:DescribeCertificateAuthority","acm-pca:GetCertificateAuthorityCsr","acm-pca:TagCertificateAuthority"],
@@ -421,7 +421,7 @@
     "AWS::Config::ConformancePack": ["config:DescribeConformancePackStatus","config:DescribeConformancePacks","config:ListTagsForResource","config:PutConformancePack","config:TagResource","iam:CreateServiceLinkedRole","iam:PassRole","s3:GetBucketAcl","s3:GetObject"],
     "AWS::Config::Connector": ["config:GetConnector","config:ListTagsForResource","config:PutConnector","config:TagResource","iam:CreateServiceLinkedRole"],
     "AWS::Config::DeliveryChannel": ["config:DescribeDeliveryChannels","config:PutDeliveryChannel"],
-    "AWS::Config::OrganizationConfigRule": ["config:DescribeOrganizationConfigRuleStatuses","config:DescribeOrganizationConfigRules","config:PutOrganizationConfigRule","iam:CreateServiceLinkedRole","organizations:EnableAWSServiceAccess"],
+    "AWS::Config::OrganizationConfigRule": ["config:DescribeOrganizationConfigRuleStatuses","config:DescribeOrganizationConfigRules","config:ListTagsForResource","config:PutOrganizationConfigRule","config:TagResource","iam:CreateServiceLinkedRole","organizations:EnableAWSServiceAccess"],
     "AWS::Config::OrganizationConformancePack": ["config:DescribeOrganizationConformancePackStatuses","config:DescribeOrganizationConformancePacks","config:GetOrganizationConformancePackDetailedStatus","config:ListTagsForResource","config:PutOrganizationConformancePack","config:TagResource","iam:CreateServiceLinkedRole","iam:PassRole","organizations:EnableAWSServiceAccess","organizations:ListDelegatedAdministrators","s3:GetBucketAcl","s3:GetObject"],
     "AWS::Config::RemediationConfiguration": ["config:DescribeRemediationConfigurations","config:PutRemediationConfigurations","iam:CreateServiceLinkedRole","iam:PassRole"],
     "AWS::Config::StoredQuery": ["config:GetStoredQuery","config:PutStoredQuery","config:TagResource"],
@@ -579,6 +579,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:ConfirmTransitVirtualInterface","directconnect:CreateBGPPeer","directconnect:CreateTransitVirtualInterface","directconnect:DescribeVirtualInterfaces","directconnect:TagResource","sts:AssumeRole"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:CreateAlias","ds:CreateMicrosoftAD","ds:DescribeDirectories","ds:DisableSso","ds:EnableSso","ec2:AuthorizeSecurityGroupEgress","ec2:AuthorizeSecurityGroupIngress","ec2:CreateNetworkInterface","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DescribeNetworkInterfaces","ec2:DescribeSubnets","ec2:DescribeVpcs","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
     "AWS::DirectoryService::SimpleAD": ["ds:AddTagsToResource","ds:CreateAlias","ds:CreateDirectory","ds:DescribeDirectories","ds:EnableSso","ds:ListTagsForResource","ec2:AuthorizeSecurityGroupEgress","ec2:AuthorizeSecurityGroupIngress","ec2:CreateNetworkInterface","ec2:CreateSecurityGroup","ec2:CreateTags","ec2:DescribeNetworkInterfaces","ec2:DescribeSubnets","ec2:DescribeTags","ec2:DescribeVpcs","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
+    "AWS::DocDB::DBCluster": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:GenerateDataKey","rds:AddTagsToResource","rds:CreateDBCluster","rds:DescribeDBClusterSnapshots","rds:DescribeDBClusters","rds:ListTagsForResource","rds:ModifyDBCluster","rds:RemoveTagsFromResource","rds:RestoreDBClusterFromSnapshot","rds:RestoreDBClusterToPointInTime","secretsmanager:CreateSecret","secretsmanager:TagResource"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:AddTagsToResource","rds:CreateDBClusterParameterGroup","rds:DescribeDBClusterParameterGroups","rds:DescribeDBClusterParameters","rds:ListTagsForResource","rds:ModifyDBClusterParameterGroup"],
     "AWS::DocDB::DBInstance": ["rds:AddTagsToResource","rds:CreateDBInstance","rds:DescribeDBInstances"],
     "AWS::DocDB::DBSubnetGroup": ["rds:AddTagsToResource","rds:CreateDBSubnetGroup","rds:ListTagsForResource"],
@@ -1550,7 +1551,7 @@
     "AWS::S3Tables::TableBucketPolicy": ["s3tables:GetTableBucket","s3tables:GetTableBucketPolicy","s3tables:PutTableBucketPolicy"],
     "AWS::S3Tables::TablePolicy": ["s3tables:GetTable","s3tables:GetTablePolicy","s3tables:PutTablePolicy"],
     "AWS::S3Vectors::Index": ["kms:Decrypt","kms:GenerateDataKey","s3vectors:CreateIndex","s3vectors:GetIndex","s3vectors:TagResource"],
-    "AWS::S3Vectors::VectorBucket": ["kms:GenerateDataKey","s3vectors:CreateVectorBucket","s3vectors:GetVectorBucket","s3vectors:TagResource"],
+    "AWS::S3Vectors::VectorBucket": ["kms:GenerateDataKey","s3:GetBucketLocation","s3:GetBucketObjectLockConfiguration","s3:GetEncryptionConfiguration","s3:ListBucket","s3vectors:CreateVectorBucket","s3vectors:GetVectorBucket","s3vectors:PutVectorBucketLogging","s3vectors:TagResource"],
     "AWS::S3Vectors::VectorBucketPolicy": ["s3vectors:GetVectorBucketPolicy","s3vectors:PutVectorBucketPolicy"],
     "AWS::SCN::DataIntegrationFlow": ["scn:CreateDataIntegrationFlow","scn:GetDataIntegrationFlow","scn:ListTagsForResource","scn:TagResource"],
     "AWS::SCN::Dataset": ["scn:CreateDataLakeDataset","scn:GetDataLakeDataset","scn:ListTagsForResource","scn:TagResource"],

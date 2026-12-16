@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-14",
+  "generatedAt": "2026-12-16",
   "createVerbs": {
     "AWS::ACMPCA::Certificate": ["acm-pca:Issue"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:Create"],
@@ -579,6 +579,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:Confirm","directconnect:Create","sts:Assume"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:Create","ds:Disable","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
     "AWS::DirectoryService::SimpleAD": ["ds:Create","ds:Enable","ec2:Authorize","ec2:Create","ec2:Revoke"],
+    "AWS::DocDB::DBCluster": ["kms:Create","kms:Decrypt","kms:Generate","rds:Create","rds:Modify","rds:Restore","secretsmanager:Create"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:Create","rds:Modify"],
     "AWS::DocDB::DBInstance": ["rds:Create"],
     "AWS::DocDB::DBSubnetGroup": ["rds:Create"],
@@ -1550,7 +1551,7 @@
     "AWS::S3Tables::TableBucketPolicy": ["s3tables:Put"],
     "AWS::S3Tables::TablePolicy": ["s3tables:Put"],
     "AWS::S3Vectors::Index": ["kms:Decrypt","kms:Generate","s3vectors:Create"],
-    "AWS::S3Vectors::VectorBucket": ["kms:Generate","s3vectors:Create"],
+    "AWS::S3Vectors::VectorBucket": ["kms:Generate","s3vectors:Create","s3vectors:Put"],
     "AWS::S3Vectors::VectorBucketPolicy": ["s3vectors:Put"],
     "AWS::SCN::DataIntegrationFlow": ["scn:Create"],
     "AWS::SCN::Dataset": ["scn:Create"],

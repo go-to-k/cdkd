@@ -495,6 +495,20 @@ describe('partitionCoverage', () => {
     expect(report.tier3).toEqual(['AWS::B::Gone']);
   });
 
+  it('puts a type cdkd never provisions (AWS::CDK::Metadata) in no tier', async () => {
+    const described: string[] = [];
+    const client = {
+      send: async (cmd: DescribeTypeCommand) => {
+        described.push(cmd.input.TypeName ?? '');
+        return { ProvisioningType: 'FULLY_MUTABLE' };
+      },
+    };
+    const report = await partitionCoverage(client as never, new Set(), ['AWS::CDK::Metadata', 'AWS::Foo::Mutable']);
+    expect(report.tier2).toEqual(['AWS::Foo::Mutable']);
+    expect([...report.tier1, ...report.tier3]).toEqual([]);
+    expect(described).toEqual(['AWS::Foo::Mutable']);
+  });
+
   it('every tier list is a SET — a type ListTypes returns twice appears once', async () => {
     // AWS returned `AWS::Logs::LogStream` twice across `ListTypes` pages
     // (issue #2571), and `partitionCoverage` walked `allTypes` straight into

@@ -87,7 +87,6 @@ AWS::AppSync::DataSource
 AWS::AppSync::DomainNameApiAssociation
 AWS::AppSync::FunctionConfiguration
 AWS::AppSync::GraphQLApi
-AWS::AppSync::GraphQLSchema
 AWS::AppSync::Resolver
 AWS::AppSync::SourceApiAssociation
 AWS::AppSync::Type
@@ -223,8 +222,6 @@ AWS::CloudFormation::ResourceDefaultVersion
 AWS::CloudFormation::ResourceVersion
 AWS::CloudFormation::Stack
 AWS::CloudFormation::StackSet
-AWS::CloudFormation::WaitCondition
-AWS::CloudFormation::WaitConditionHandle
 AWS::CloudFront::AnycastIpList
 AWS::CloudFront::CachePolicy
 AWS::CloudFront::CloudFrontOriginAccessIdentity
@@ -250,7 +247,6 @@ AWS::CloudTrail::Dashboard
 AWS::CloudTrail::EventDataStore
 AWS::CloudWatch::AccessGrant
 AWS::CloudWatch::AlarmMuteRule
-AWS::CloudWatch::AnomalyDetector
 AWS::CloudWatch::Domain
 AWS::CloudWatch::DomainAccessGrantForOrganization
 AWS::CloudWatch::DomainForOrganization
@@ -434,7 +430,6 @@ AWS::EC2::LocalGatewayVirtualInterface
 AWS::EC2::LocalGatewayVirtualInterfaceGroup
 AWS::EC2::NatGateway
 AWS::EC2::NetworkAcl
-AWS::EC2::NetworkAclEntry
 AWS::EC2::NetworkInsightsAccessScope
 AWS::EC2::NetworkInsightsAccessScopeAnalysis
 AWS::EC2::NetworkInsightsAnalysis
@@ -485,7 +480,6 @@ AWS::EC2::VPCPeeringConnection
 AWS::EC2::VPNConcentrator
 AWS::EC2::VPNConnection
 AWS::EC2::VPNGateway
-AWS::EC2::VPNGatewayRoutePropagation
 AWS::EC2::VerifiedAccessEndpoint
 AWS::EC2::VerifiedAccessGroup
 AWS::EC2::VerifiedAccessInstance
@@ -522,7 +516,6 @@ AWS::ElastiCache::Snapshot
 AWS::ElasticLoadBalancingProxy::CertificateAssociation
 AWS::ElasticLoadBalancingProxy::Proxy
 AWS::ElasticLoadBalancingV2::Listener
-AWS::ElasticLoadBalancingV2::ListenerCertificate
 AWS::ElasticLoadBalancingV2::ListenerRule
 AWS::ElasticLoadBalancingV2::LoadBalancer
 AWS::ElasticLoadBalancingV2::TargetGroup
@@ -551,7 +544,6 @@ AWS::FSx::Backup
 AWS::FSx::ClusterPeer
 AWS::FSx::DataRepositoryAssociation
 AWS::FSx::FileCache
-AWS::FSx::FileSystem
 AWS::FSx::SnapmirrorPolicy
 AWS::FSx::SnapmirrorRelationship
 AWS::FSx::Snapshot
@@ -603,13 +595,10 @@ AWS::HealthAgent::Domain
 AWS::HealthImaging::Datastore
 AWS::HealthLake::DataTransformationProfile
 AWS::HealthLake::FHIRDatastore
-AWS::IAM::AccessKey
 AWS::IAM::ManagedPolicy
 AWS::IAM::OIDCProvider
-AWS::IAM::Policy
 AWS::IAM::SAMLProvider
 AWS::IAM::ServiceLinkedRole
-AWS::IAM::UserToGroupAddition
 AWS::IAM::VirtualMFADevice
 AWS::IVS::AdConfiguration
 AWS::IVS::Channel
@@ -937,7 +926,6 @@ AWS::Route53::HealthCheck
 AWS::Route53::HealthCheckSource
 AWS::Route53::HostedZone
 AWS::Route53::QueryLoggingConfig
-AWS::Route53::RecordSetGroup
 AWS::Route53::TrafficPolicy
 AWS::Route53::TrafficPolicyInstance
 AWS::Route53GlobalResolver::AccessSource
@@ -1006,9 +994,7 @@ AWS::SMSVOICE::RegistrationAttachment
 AWS::SMSVOICE::VerifiedDestinationNumber
 AWS::SNS::Subscription
 AWS::SNS::Topic
-AWS::SNS::TopicPolicy
 AWS::SQS::Queue
-AWS::SQS::QueuePolicy
 AWS::SSM::Association
 AWS::SSM::CloudConnector
 AWS::SSM::DefaultHostManagementConfiguration

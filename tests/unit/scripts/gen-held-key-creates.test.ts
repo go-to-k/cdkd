@@ -304,6 +304,14 @@ describe('the Cloud Control parent-slot population (#8076, #8105)', () => {
     expect(analyzeFx(fixture, ROWS, FOREIGN, SLOTS).slots).toEqual([]);
   });
 
+  it('leaves out a type cdkd never provisions, whose create sends nothing', () => {
+    const ids = JSON.parse(IDS) as { primaryIdentifiers: Record<string, string[]> };
+    const verbs = JSON.parse(VERBS) as { createVerbs: Record<string, string[]> };
+    ids.primaryIdentifiers['AWS::CDK::Metadata'] = ['Id'];
+    verbs.createVerbs['AWS::CDK::Metadata'] = [];
+    expect(parentSlotPopulation(JSON.stringify(ids), JSON.stringify(verbs), ['AWS::B::Upsert'])).not.toContain('AWS::CDK::Metadata');
+  });
+
   it('fails on an unclassified type, and on a row naming no type of the population', () => {
     const { 'AWS::X::RoleSetting': _role, ...rest } = SLOTS;
     expect(analyzeFx(fixture, ROWS, FOREIGN, rest).slots).toEqual([

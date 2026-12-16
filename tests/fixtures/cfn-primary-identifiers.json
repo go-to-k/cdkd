@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-14",
+  "generatedAt": "2026-12-16",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -582,7 +582,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["VirtualInterfaceArn"],
     "AWS::DirectoryService::MicrosoftAD": ["DirectoryId"],
     "AWS::DirectoryService::SimpleAD": ["DirectoryId"],
-    "AWS::DocDB::DBCluster": ["Id"],
+    "AWS::DocDB::DBCluster": ["DBClusterIdentifier"],
     "AWS::DocDB::DBClusterParameterGroup": ["Name"],
     "AWS::DocDB::DBInstance": ["DBInstanceIdentifier"],
     "AWS::DocDB::DBSubnetGroup": ["DBSubnetGroupName"],

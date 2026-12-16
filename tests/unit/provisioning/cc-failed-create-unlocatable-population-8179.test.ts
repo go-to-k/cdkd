@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vite-plus/test';
 import { FAILED_CREATE_RECOVERY_TYPES } from '../../../src/provisioning/cloud-control/failed-create-recovery.js';
+import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 
 const root = resolve(__dirname, '../../..');
 const BASELINE = resolve(__dirname, 'cc-failed-create-unlocatable-baseline.txt');
@@ -39,6 +40,10 @@ function unlocatablePopulation(): string[] {
     }
   ).types;
   return Object.entries(ids)
+    // A type with no Cloud Control handlers (SDK_PROVIDER_NON_PROVISIONABLE_TYPES): routing never
+    // picks Cloud Control for it, and Cloud Control refuses its operations, so it has no handler
+    // behavior to measure.
+    .filter(([type]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type))
     .filter(([type, members]) => {
       const top = new Set((readOnly[type] ?? []).filter((p) => p.length === 1).map((p) => p[0]));
       return members.length > 0 && members.every((m) => top.has(m));

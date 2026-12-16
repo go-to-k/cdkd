@@ -62,7 +62,7 @@ import { fileURLToPath } from 'node:url';
 
 import { escapeCell } from './markdown-table.ts';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../src/provisioning/property-coverage.generated.ts';
-import { readCcRoutedTypes } from './cc-update-population.ts';
+import { NEVER_PROVISIONED, readCcRoutedTypes } from './cc-update-population.ts';
 import { CREATE_SENDS } from './held-key-create-sends.ts';
 import { sdkCreateCommands } from './sdk-create-commands.ts';
 import {
@@ -150,7 +150,7 @@ export function isOwnNamespace(type: string, namespace: string): boolean {
  * go-to-k/cdkd#8076, #8105: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify — every
  * type with no SDK provider whose primary identifier is composite, or whose create handler sends
  * no create-family verb of its OWN service (`iam:CreateServiceLinkedRole` beside `wafv2:Put*`
- * makes nothing of WAF's). A type the capture lacks, or whose actions name no namespace of its
+ * makes nothing of WAF's). A type cdkd never provisions (`NEVER_PROVISIONED`) is left out. A type the capture lacks, or whose actions name no namespace of its
  * service, is taken: fail closed.
  */
 export function parentSlotPopulation(
@@ -179,7 +179,7 @@ export function parentSlotPopulation(
     return !own.some((verb) => CREATE_FAMILY_VERBS.has(verb));
   };
   return Object.entries(ids)
-    .filter(([type]) => !sdk.has(type))
+    .filter(([type]) => !sdk.has(type) && !NEVER_PROVISIONED.has(type))
     .filter(([type, id]) => (Array.isArray(id) && id.length >= 2) || writesExisting(type))
     .map(([type]) => type)
     .sort();

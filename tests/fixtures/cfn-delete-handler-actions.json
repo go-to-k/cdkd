@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-14",
+  "generatedAt": "2026-12-16",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -579,6 +579,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["directconnect:DeleteVirtualInterface","directconnect:DescribeVirtualInterfaces"],
     "AWS::DirectoryService::MicrosoftAD": ["ds:CheckStabilizationForDelete","ds:DeleteDirectory","ds:DescribeDirectories","ec2:DeleteNetworkInterface","ec2:DeleteSecurityGroup","ec2:DeleteTags","ec2:DescribeNetworkInterfaces","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
     "AWS::DirectoryService::SimpleAD": ["ds:DeleteDirectory","ds:DescribeDirectories","ec2:DeleteNetworkInterface","ec2:DeleteSecurityGroup","ec2:DeleteTags","ec2:DescribeNetworkInterfaces","ec2:RevokeSecurityGroupEgress","ec2:RevokeSecurityGroupIngress"],
+    "AWS::DocDB::DBCluster": ["rds:CreateDBClusterSnapshot","rds:DeleteDBCluster","rds:DeleteDBClusterSnapshot","rds:DeleteDBInstance","rds:DescribeDBClusterSnapshots","rds:DescribeDBClusters"],
     "AWS::DocDB::DBClusterParameterGroup": ["rds:DeleteDBClusterParameterGroup"],
     "AWS::DocDB::DBInstance": ["rds:DeleteDBInstance","rds:DescribeDBInstances"],
     "AWS::DocDB::DBSubnetGroup": ["rds:DeleteDBSubnetGroup"],
@@ -1747,7 +1748,7 @@
     "AWS::StepFunctions::Activity": ["states:DeleteActivity","states:DescribeActivity"],
     "AWS::StepFunctions::StateMachine": ["states:DeleteStateMachine","states:DescribeStateMachine"],
     "AWS::StepFunctions::StateMachineAlias": ["states:DeleteStateMachineAlias","states:DescribeStateMachineAlias"],
-    "AWS::StepFunctions::StateMachineVersion": ["states:DeleteStateMachineVersion","states:DescribeStateMachine"],
+    "AWS::StepFunctions::StateMachineVersion": ["states:DeleteStateMachineVersion","states:DescribeStateMachine","states:ListStateMachineVersions"],
     "AWS::StorageGateway::NFSFileShare": ["logs:CreateLogDelivery","logs:DeleteLogDelivery","logs:GetLogDelivery","logs:ListLogDeliveries","logs:UpdateLogDelivery","storagegateway:DeleteFileShare","storagegateway:DescribeNFSFileShares","storagegateway:ListTagsForResource"],
     "AWS::StorageGateway::SMBFileShare": ["logs:CreateLogDelivery","logs:DeleteLogDelivery","logs:GetLogDelivery","logs:ListLogDeliveries","logs:UpdateLogDelivery","storagegateway:DeleteFileShare","storagegateway:DescribeSMBFileShares","storagegateway:ListTagsForResource"],
     "AWS::StorageGateway::Tape": ["storagegateway:DeleteTape","storagegateway:DescribeTapes","storagegateway:ListTagsForResource","storagegateway:ListTapes"],
