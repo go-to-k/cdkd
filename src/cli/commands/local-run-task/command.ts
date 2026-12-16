@@ -483,7 +483,8 @@ async function runTask(
     // re-attempts them via the active state provider when the template
     // actually references a cross-stack output.
     const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
-    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
+    // The task being run only: another task's import builds no resolver (go-to-k/cdkd#8440).
+    const taskNeeds = detectEcsImageResolutionNeeds(taskStack, task.taskDefinitionLogicalId);
     const crossStack =
       stateProvider && taskNeeds.needsCrossStackResolver
         ? prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)

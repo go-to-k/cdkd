@@ -12,7 +12,7 @@ import {
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
 } from '../intrinsic-image.js';
-import { imageRepositoryReference } from '../image-repo-pseudo.js';
+import { imageRepositoryReference, repositoryImageGap } from '../image-repo-pseudo.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -148,7 +148,13 @@ export function parseContainerImage(
   // repo and `Ref: AWS::URLSuffix`. The repository's account-id and
   // region only exist in cdkd's S3 state (set at deploy time), so this
   // shape inherently requires `--from-state` (Tier 2).
-  const joinResolved = tryResolveImageFnJoin(raw, resources, context);
+  // A `${Repo.Attr}` inside a nested `Fn::Sub` builds from the record like the
+  // `Fn::GetAtt` element cdk-local's walk derives (go-to-k/cdkd#8440).
+  const joinResolved = tryResolveImageFnJoin(
+    withRecordedSubAttributes(raw, resources, context),
+    resources,
+    context
+  );
   if (joinResolved.kind === 'resolved') {
     return classifyResolvedImage(joinResolved.uri, context?.cdkAssetContainerRepo);
   }
@@ -170,24 +176,17 @@ export function parseContainerImage(
     joinResolved.kind === 'not-applicable' ||
     (joinResolved.kind === 'unsupported-join' &&
       joinResolved.reason === 'one or more Fn::Join elements could not be resolved');
-  if (elementsUnresolved) {
-    const repo = imageRepositoryReference(raw, resources, context?.stateResources);
-    const records = context?.stateResources;
-    if (
-      repo &&
-      'Fn::Join' in (raw as object) &&
-      (!records ||
-        !Object.hasOwn(records, repo.repoLogicalId) ||
-        (repo.needsAccount && !context?.pseudoParameters?.accountId))
-    ) {
-      return sameStackEcrImage(
-        containerName,
-        taskLogicalId,
-        repo.repoLogicalId,
-        context,
-        ' via Fn::Join'
-      );
-    }
+  const isJoin = !!raw && typeof raw === 'object' && 'Fn::Join' in raw;
+  const gap =
+    elementsUnresolved && isJoin ? repositoryImageGap(raw, resources, context) : undefined;
+  if (gap) {
+    return sameStackEcrImage(
+      containerName,
+      taskLogicalId,
+      gap.repoLogicalId,
+      context,
+      ' via Fn::Join'
+    );
   }
   if (joinResolved.kind === 'unsupported-join') {
     return unresolvedImage(
@@ -329,6 +328,34 @@ function recordedRepositoryAttribute(
     return `arn:${p.partition}:ecr:${p.region}:${p.accountId}:repository/${name}`;
   }
   return undefined;
+}
+
+/**
+ * `raw` with every `${Repo.Attr}` of a nested `Fn::Sub` body replaced by
+ * {@link recordedRepositoryAttribute} when it can be built; a copy, `raw`
+ * itself when nothing changes.
+ */
+function withRecordedSubAttributes(
+  raw: unknown,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): unknown {
+  if (!raw || typeof raw !== 'object' || !context?.stateResources) return raw;
+  if (Array.isArray(raw)) return raw.map((v) => withRecordedSubAttributes(v, resources, context));
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'Fn::Sub' && typeof value === 'string') {
+      out[key] = substituteRecordedRepositoryAttributes(value, resources, context);
+    } else if (key === 'Fn::Sub' && Array.isArray(value) && typeof value[0] === 'string') {
+      out[key] = [
+        substituteRecordedRepositoryAttributes(value[0], resources, context),
+        ...value.slice(1).map((v) => withRecordedSubAttributes(v, resources, context)),
+      ];
+    } else {
+      out[key] = withRecordedSubAttributes(value, resources, context);
+    }
+  }
+  return out;
 }
 
 /** {@link recordedRepositoryAttribute} for every `${Repo.Attr}` a substitution left. */

@@ -287,6 +287,11 @@ export interface EcsImageResolutionNeeds {
   /** Any `Fn::Sub` body references an `AWS::*` pseudo parameter. */
   needsPseudoParameters: boolean;
   /**
+   * An image outside a same-stack repository reads `${AWS::AccountId}`: the
+   * only pseudo parameter an STS call answers (go-to-k/cdkd#8440).
+   */
+  needsAccountId: boolean;
+  /**
    * Any `Fn::Sub` body references an `AWS::ECR::Repository` logical ID,
    * OR any `Fn::GetAtt: [<Repo>, 'RepositoryUri' | 'Arn']` is present.
    */

@@ -1,6 +1,5 @@
 import type { LocalStateRecord } from 'cdk-local';
 import { getLogger } from '../../../utils/logger.js';
-import { safeMsg } from '../../../utils/display-safe.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
@@ -12,9 +11,14 @@ import {
   buildImageRepoPseudoParameters,
   imageRepositoryReference,
   memoizeAccountLookup,
+  repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
+import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
+import { getEmbedConfig } from 'cdk-local';
+import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import {
   AGENTCORE_RUNTIME_TYPE,
+  AgentCoreResolutionError,
   resolveAgentCoreTarget,
   type ResolvedAgentCoreRuntime,
 } from '../../../local/agentcore-resolver.js';
@@ -25,6 +29,7 @@ import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { resolveStackAccountId } from './env.js';
 
 type PseudoParameters = NonNullable<ImageResolutionContext['pseudoParameters']>;
+type ResourceRecord = NonNullable<ImageResolutionContext['stateResources']>[string];
 type AccountOptions = Pick<LocalInvokeAgentCoreOptions, 'profile' | 'fromState' | 'fromCfnStack'>;
 
 /** `invoke-agentcore`'s image context, with each repository image's own pseudo parameters. */
@@ -83,27 +88,41 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
 }
 
 /**
- * Whether `node` reads the account when substituted: `Ref AWS::AccountId`,
- * `${AWS::AccountId}` in an `Fn::Sub`, or a `Fn::GetAtt ... Arn` (an ARN an
- * attribute-less record builds from the account).
+ * Whether `node` needs the account when substituted: `Ref AWS::AccountId`,
+ * `${AWS::AccountId}` in an `Fn::Sub`, or an ARN the substitution must BUILD
+ * from the account: a `Fn::GetAtt X.Arn` / `${X.Arn}` whose record lacks the
+ * attribute (a recorded one is read as is; go-to-k/cdkd#8440). Whole tree:
+ * the env substitution reads every arm.
  */
-function readsAccount(node: unknown): boolean {
+function readsAccount(node: unknown, records: Record<string, ResourceRecord> | undefined): boolean {
   if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(readsAccount);
+  if (Array.isArray(node)) return node.some((n) => readsAccount(n, records));
   const o = node as Record<string, unknown>;
+  const builtArn = (lid: string, attr: string): boolean => {
+    if (attr !== 'Arn') return false;
+    const record = records?.[lid];
+    const recorded = record?.attributes?.['Arn'];
+    return record !== undefined && !(typeof recorded === 'string' && recorded.length > 0);
+  };
   if (o['Ref'] === 'AWS::AccountId') return true;
   const sub = o['Fn::Sub'];
   const body = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
-  if (typeof body === 'string' && body.includes('${AWS::AccountId}')) return true;
-  const getAtt = o['Fn::GetAtt'];
-  if (
-    Array.isArray(getAtt)
-      ? getAtt[1] === 'Arn'
-      : typeof getAtt === 'string' && getAtt.endsWith('.Arn')
-  ) {
-    return true;
+  if (typeof body === 'string') {
+    for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) {
+      const key = m[1]!;
+      if (key === 'AWS::AccountId') return true;
+      const dot = key.indexOf('.');
+      if (dot > 0 && builtArn(key.slice(0, dot), key.slice(dot + 1))) return true;
+    }
   }
-  return Object.values(o).some(readsAccount);
+  const getAtt = o['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string' && typeof getAtt[1] === 'string') {
+    if (builtArn(getAtt[0], getAtt[1])) return true;
+  } else if (typeof getAtt === 'string' && getAtt.indexOf('.') > 0) {
+    const dot = getAtt.indexOf('.');
+    if (builtArn(getAtt.slice(0, dot), getAtt.slice(dot + 1))) return true;
+  }
+  return Object.values(o).some((v) => readsAccount(v, records));
 }
 
 /** The runtimes `--target` names, or every runtime when it names none. */
@@ -123,7 +142,12 @@ function targetRuntimes(
  * repository `ContainerUri`, which builds with its own (go-to-k/cdkd#8440).
  * A `RoleArn` is never substituted.
  */
-export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: string): boolean {
+export function agentCoreRunNeedsAccount(
+  stack: StackInfo,
+  runtimeLogicalId?: string,
+  /** The loaded state record: a recorded ARN needs no account. */
+  records?: Record<string, ResourceRecord>
+): boolean {
   const resources = stack.template.Resources ?? {};
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
@@ -131,8 +155,8 @@ export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: st
     const artifact = imageRepositoryReference(uri, resources)
       ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
       : props['AgentRuntimeArtifact'];
-    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some(
-      readsAccount
+    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some((v) =>
+      readsAccount(v, records)
     );
   });
 }
@@ -233,8 +257,6 @@ export function resolveAgentCoreTargetWithImageContext(
   stacks: StackInfo[],
   context: AgentCoreImageContext | undefined
 ): ResolvedAgentCoreRuntime {
-  const byRepo = context?.imagePseudoParameters;
-  if (!byRepo) return resolveAgentCoreTarget(target, stacks, context);
   // Everything but the image, with the run's context; the image is a literal here.
   const probeStacks = editRuntimes(stacks, (_s, _l, props) =>
     containerConfig(props) ? withContainerUri(props, PLACEHOLDER_URI) : props
@@ -244,10 +266,31 @@ export function resolveAgentCoreTargetWithImageContext(
   const original =
     stacks[at] ?? stacks.find((s) => s.stackName === rest.stack.stackName) ?? rest.stack;
   const resources = original.template.Resources ?? {};
-  const ref = imageRepositoryReference(containerUriOf(resources[rest.logicalId]), resources);
-  if (!ref) return resolveAgentCoreTarget(target, stacks, context);
-  const { pseudoParameters: _run, ...withoutRun } = context;
-  const own = byRepo[ref.repoLogicalId];
+  const uri = containerUriOf(resources[rest.logicalId]);
+  const ref = imageRepositoryReference(uri, resources);
+  const byRepo = context?.imagePseudoParameters;
+  let imageContext: AgentCoreImageContext | undefined = context;
+  if (ref && byRepo && context) {
+    const { pseudoParameters: _run, ...withoutRun } = context;
+    const own = byRepo[ref.repoLogicalId];
+    imageContext = own ? { ...withoutRun, pseudoParameters: own } : withoutRun;
+  }
+  // A Join over a repository it cannot build names that cause, as `run-task`
+  // does, not the generic "cannot resolve" (go-to-k/cdkd#8440).
+  const gap =
+    uri && typeof uri === 'object' && 'Fn::Join' in uri
+      ? repositoryImageGap(uri, resources, imageContext)
+      : undefined;
+  if (gap) {
+    const cause =
+      gap.cause === 'no-account'
+        ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
+        : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
+    throw new AgentCoreResolutionError(
+      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${original.stackName} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via Fn::Join. ` +
+        `${cause}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
+    );
+  }
   // The image alone: the authorizer is not read under the image's context.
   const image = resolveAgentCoreTarget(
     target,
@@ -256,10 +299,11 @@ export function resolveAgentCoreTargetWithImageContext(
       const { AuthorizerConfiguration: _auth, ...noAuth } = props;
       return noAuth;
     }),
-    own ? { ...withoutRun, pseudoParameters: own } : withoutRun
+    imageContext
   );
+  const { containerUri: _placeholder, ...withoutImage } = rest;
   return {
-    ...rest,
+    ...withoutImage,
     stack: original,
     resource: resources[rest.logicalId] ?? rest.resource,
     ...(image.containerUri !== undefined && { containerUri: image.containerUri }),

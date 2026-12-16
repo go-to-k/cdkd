@@ -763,3 +763,172 @@ describe('every invoke-agentcore runtime resolution keeps the image apart', () =
     }
   });
 });
+
+describe('round 4: every image needs probe follows the resolver selection (go-to-k/cdkd#8440)', () => {
+  const CFN = SOURCES[1]!;
+  /** A provider whose record lacks the repository. */
+  const noRepo = () => ({
+    ...provider(CFN, 'us-east-1'),
+    load: vi.fn(async () => ({ region: 'us-east-1', outputs: {}, resources: {} })),
+  });
+  const external = (unselected: unknown) => ({
+    'Fn::Join': [
+      '',
+      [{ 'Fn::Select': [0, ['public.ecr.aws/x/y', unselected]] }, ':1'],
+    ],
+  });
+
+  // A `Ref: Repo` OBJECT in an unselected arm still loads the state: cdk-local's
+  // own Join walk refuses without one (`findEcrRepositoryRefInTree` reads every
+  // arm). It asks no account either way, and without a state source it is
+  // cdk-local's refusal, so that row runs with a loaded state only.
+  it.each([
+    ['${Repo}', { 'Fn::Sub': '${Repo}' }, true],
+    ['${AWS::AccountId}', { 'Fn::Sub': '${AWS::AccountId}' }, true],
+    ['Ref Repo inside a Sub variable', { 'Fn::Sub': ['${X}', { X: { Ref: 'Repo' } }] }, false],
+  ])('an unselected arm holding %s asks nothing', async (_, unselected, withoutState) => {
+    const image = external(unselected);
+    const stack = taskStack(image);
+    const needs = detectEcsImageResolutionNeeds(stack);
+    expect(needs).toMatchObject({
+      needsStateResources: !withoutState,
+      needsPseudoParameters: false,
+      needsAccountId: false,
+    });
+    for (const state of withoutState ? [undefined, noRepo()] : [noRepo()]) {
+      const { context } = await buildEcsImageResolutionContext(
+        stack,
+        state as never,
+        { ...(state && CFN.options), region: 'us-east-1' } as never
+      );
+      expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+        kind: 'public',
+        uri: 'public.ecr.aws/x/y:1',
+      });
+    }
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('control: the SELECTED arm holding ${Repo} needs the state', () => {
+    const image = { 'Fn::Join': ['', [{ 'Fn::Select': [1, ['public.ecr.aws/x/y', { 'Fn::Sub': '${Repo}' }]] }]] };
+    expect(detectEcsImageResolutionNeeds(taskStack(image)).needsStateResources).toBe(true);
+  });
+
+  it('a nested Sub reading only ${AWS::Region} asks STS nothing', async () => {
+    const image = {
+      'Fn::Join': ['', [{ 'Fn::Sub': '123456789012.dkr.ecr.${AWS::Region}.amazonaws.com/x' }, ':1']],
+    };
+    const stack = taskStack(image);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(CFN, 'us-east-1') as never, {
+      ...CFN.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: '123456789012.dkr.ecr.us-east-1.amazonaws.com/x:1',
+    });
+    expect(sts.calls).toEqual([]);
+  });
+
+  it('a Join over a nested ${Repo.RepositoryUri} and a separate Ref AWS::Region builds from the record', async () => {
+    const image = { 'Fn::Join': ['', [{ 'Fn::Sub': '${Repo.RepositoryUri}' }, ':', { Ref: 'AWS::Region' }]] };
+    const stack = taskStack(image);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(CFN, 'cn-north-1') as never, {
+      ...CFN.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: `${inRegion(CALLER, 'cn-north-1')}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}:cn-north-1`,
+    });
+  });
+
+  // Each arm of the Join refusal guard (`repositoryImageGap`), reached by an
+  // element that fails before the repository is read.
+  const CAUSES = [
+    {
+      arm: 'no-state: the repository only inside a nested Sub, no state source',
+      image: { 'Fn::Join': ['', [{ 'Fn::Sub': '${AWS::URLSuffix}/${Repo}' }]] },
+      state: undefined,
+      ecs: 'cannot resolve the repository URI without state',
+      agent: 'cannot resolve the repository URI without state',
+    },
+    {
+      arm: 'no-record: a region element before Ref Repo, the record missing',
+      image: { 'Fn::Join': ['', [{ Ref: 'AWS::URLSuffix' }, '/', { Ref: 'Repo' }]] },
+      state: noRepo,
+      ecs: 'The loaded stack state has no record of the repository',
+      agent: 'The loaded stack state has no record of the repository',
+    },
+    {
+      arm: 'no-account: an account element before Ref Repo, STS failing',
+      image: { 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.x/', { Ref: 'Repo' }]] },
+      state: () => provider(CFN, 'us-east-1'),
+      fail: true,
+      ecs: 'its URI could not be built',
+      agent: 'its URI could not be built',
+    },
+  ];
+
+  it.each(CAUSES)('run-task names the cause — $arm', async ({ image, state, fail, ecs }) => {
+    sts.fail = fail === true;
+    const stack = taskStack(image);
+    const st = state?.();
+    const { context } = await buildEcsImageResolutionContext(stack, st as never, {
+      ...(st && CFN.options),
+      region: 'us-east-1',
+    } as never);
+    const got = resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image;
+    expect(got.kind).toBe('same-stack-ecr');
+    expect(got.kind === 'same-stack-ecr' ? got.unresolvedReason : '').toContain(ecs);
+  });
+
+  it.each(CAUSES)('invoke-agentcore names the same cause — $arm', async ({ image, state, fail, agent }) => {
+    sts.fail = fail === true;
+    const stack = agentStack(image);
+    const st = state?.();
+    const context = st
+      ? (
+          await buildAgentCoreImageContext(stack, st as never, {
+            ...CFN.options,
+            region: 'us-east-1',
+          } as never)
+        ).context
+      : undefined;
+    expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(agent);
+  });
+
+  // The run's account is asked only when a substituted value must BUILD an
+  // ARN: a recorded attribute is read as is, in either spelling.
+  it.each([
+    ['Fn::GetAtt Q.Arn, recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, true, false],
+    ['${Q.Arn}, recorded', { 'Fn::Sub': '${Q.Arn}' }, true, false],
+    ['Fn::GetAtt Q.Arn, not recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, false, true],
+    ['${Q.Arn}, not recorded', { 'Fn::Sub': '${Q.Arn}' }, false, true],
+  ])('invoke-agentcore env %s', async (_, value, recorded, asks) => {
+    const stack = agentStack('public.ecr.aws/x/y:1');
+    (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+      Q: value,
+    };
+    const loaded = {
+      region: 'us-east-1',
+      outputs: {},
+      resources: {
+        Q: {
+          physicalId: 'q',
+          resourceType: 'AWS::SQS::Queue',
+          properties: {},
+          attributes: recorded ? { Arn: 'arn:aws:sqs:us-east-1:999999999999:q' } : {},
+          dependencies: [],
+        },
+      },
+    };
+    await buildAgentCoreImageContext(
+      stack,
+      { ...provider(CFN, 'us-east-1'), load: vi.fn(async () => loaded) } as never,
+      { ...CFN.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(sts.calls.length > 0).toBe(asks);
+  });
+});

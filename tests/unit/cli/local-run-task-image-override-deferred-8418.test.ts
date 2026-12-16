@@ -577,3 +577,26 @@ describe('run-task: the image is decided before any other work (go-to-k/cdkd#842
     }
   );
 });
+
+describe('run-task: only the task being run builds the cross-stack resolver (go-to-k/cdkd#8440)', () => {
+  const source = SOURCES.find((s) => s.name === '--from-cfn-stack')!;
+  const IMPORT = { Environment: [{ Name: 'X', Value: { 'Fn::ImportValue': 'Shared' } }] };
+
+  it.each([
+    ['an import only in another task builds none', false],
+    ['control: an import in the run task builds it', true],
+  ])('%s', async (_, inRunTask) => {
+    h.template = templateFor([
+      { name: 'app', image: 'public.ecr.aws/x/y:1', ...(inRunTask && { extra: IMPORT }) },
+    ]);
+    (h.template.Resources as Record<string, unknown>)['Other'] = {
+      Type: 'AWS::ECS::TaskDefinition',
+      Properties: {
+        ContainerDefinitions: [{ Name: 'o', Image: 'public.ecr.aws/x/y:1', ...IMPORT }],
+      },
+    };
+    await run(source, false);
+    const p = h.provider as { buildCrossStackResolver: { mock: { calls: unknown[] } } };
+    expect(p.buildCrossStackResolver.mock.calls.length > 0).toBe(inRunTask);
+  });
+});

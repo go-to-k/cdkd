@@ -4,6 +4,7 @@ import type { TemplateResource } from '../../types/resource.js';
 import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } from './image.js';
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
+import { walkImageIntrinsic } from '../image-intrinsic-walk.js';
 
 export function detectEcsImageResolutionNeeds(
   stack: StackInfo,
@@ -16,6 +17,7 @@ export function detectEcsImageResolutionNeeds(
       ? onlyTask
       : undefined;
   let needsPseudoParameters = false;
+  let needsAccountId = false;
   let needsStateResources = false;
   let needsEnvOrSecretSubstitution = false;
   let needsCrossStackResolver = false;
@@ -34,6 +36,7 @@ export function detectEcsImageResolutionNeeds(
       const image = co['Image'];
       const need = inspectImageForSubstitutions(image, resources);
       if (need.pseudo) needsPseudoParameters = true;
+      if (need.account) needsAccountId = true;
       if (need.state) needsStateResources = true;
       // Issue #1025: an ECR-hosted image whose repo component is not one
       // of the conventional container-assets shapes may still be a cdkd
@@ -96,6 +99,7 @@ export function detectEcsImageResolutionNeeds(
   }
   return {
     needsPseudoParameters,
+    needsAccountId,
     needsStateResources,
     needsEnvOrSecretSubstitution,
     needsCrossStackResolver,
@@ -222,117 +226,64 @@ function containerHasIntrinsicEnvOrSecret(c: Record<string, unknown>): boolean {
 function inspectImageForSubstitutions(
   image: unknown,
   resources: Record<string, TemplateResource>
-): { pseudo: boolean; state: boolean } {
-  if (!image || typeof image !== 'object') return { pseudo: false, state: false };
+): { pseudo: boolean; account: boolean; state: boolean } {
+  const none = { pseudo: false, account: false, state: false };
+  if (!image || typeof image !== 'object') return none;
   const obj = image as Record<string, unknown>;
-
-  // Fn::GetAtt direct shape against an ECR::Repository — Tier 2 only. Every
-  // shape over a same-stack repository below is too: its pseudo parameters
-  // are the repository record's own (`image-repo-pseudo.ts`, go-to-k/cdkd#8440).
-  const getAtt = obj['Fn::GetAtt'];
-  if (getAtt !== undefined) {
-    let lid: string | undefined;
-    if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
-    else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
-    if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') {
-      return { pseudo: false, state: true };
-    }
-  }
-
-  // Fn::Join body: recursively walk every element for references that
-  // would trigger Tier 1 (pseudo) / Tier 2 (state) needs. CDK 2.x
-  // synthesizes `ContainerImage.fromEcrRepository(repo)` as a Fn::Join
-  // containing nested Fn::Select / Fn::Split over the repo's Arn GetAtt
-  // plus a Ref to the repo and `Ref: AWS::URLSuffix`.
+  // The three shapes the image resolver reduces: `Fn::GetAtt`, `Fn::Join`
+  // (over its element list) and `Fn::Sub`; any other image is not substituted.
   const join = obj['Fn::Join'];
-  if (Array.isArray(join) && join.length === 2 && Array.isArray(join[1])) {
-    const scan: { pseudo: boolean; state: boolean } = { pseudo: false, state: false };
-    inspectIntrinsicNeeds(join[1], resources, scan);
-    if (scan.state) return { pseudo: false, state: true };
-    if (scan.pseudo) return scan;
-  }
-
-  // Fn::Sub body: scan every `${...}` placeholder.
-  let sub: string | undefined;
-  const subRaw = obj['Fn::Sub'];
-  if (typeof subRaw === 'string') sub = subRaw;
-  else if (Array.isArray(subRaw) && typeof subRaw[0] === 'string') sub = subRaw[0];
-  if (!sub) return { pseudo: false, state: false };
-
+  const root =
+    'Fn::GetAtt' in obj || 'Fn::Sub' in obj
+      ? obj
+      : Array.isArray(join) && join.length === 2 && Array.isArray(join[1])
+        ? join[1]
+        : undefined;
+  if (root === undefined) return none;
+  // One walk, following the resolver's own selection (`image-intrinsic-walk.ts`).
   let pseudo = false;
+  let account = false;
   let state = false;
-  const placeholderRegex = /\$\{([^}]+)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = placeholderRegex.exec(sub)) !== null) {
-    const key = m[1]!;
-    if (key.startsWith('AWS::')) {
-      pseudo = true;
-      continue;
-    }
-    const dot = key.indexOf('.');
-    const lid = dot === -1 ? key : key.slice(0, dot);
-    if (resources[lid]?.Type === 'AWS::ECR::Repository') state = true;
-  }
+  const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
+  const name = (key: string) => {
+    if (key === 'AWS::AccountId') account = true;
+    else if (key.startsWith('AWS::')) pseudo = true;
+    else if (isRepo(key.split('.')[0]!)) state = true;
+  };
+  walkImageIntrinsic(root, {
+    ref: name,
+    placeholder: name,
+    getAtt: (lid) => {
+      if (isRepo(lid)) state = true;
+    },
+  });
+  // cdk-local's `Fn::Join` walk refuses without a state record when ANY arm
+  // holds a `Ref` / `Fn::GetAtt` object to a repository, selected or not
+  // (`findEcrRepositoryRefInTree`), so that read loads the state too.
+  if (!state && root !== obj && holdsRepositoryObjectRef(root, isRepo)) state = true;
   // An image over a same-stack repository builds with that repository's own
   // pseudo parameters, asked once its record loaded (`image-repo-pseudo.ts`,
-  // go-to-k/cdkd#8440): never the run's, so it asks for none here.
-  return { pseudo: state ? false : pseudo, state };
+  // go-to-k/cdkd#8440): never the run's, so it asks for none here. Only
+  // `${AWS::AccountId}` asks for the account; a region-derived value does not.
+  return state
+    ? { pseudo: false, account: false, state }
+    : { pseudo: pseudo || account, account, state };
 }
 
-/**
- * Recursive needs probe used by `inspectImageForSubstitutions` for the
- * `Fn::Join` shape: walk every nested intrinsic and flag whether a
- * `Ref: AWS::*` pseudo parameter is reachable (Tier 1 needed) or a
- * `Ref` / `Fn::GetAtt` against an `AWS::ECR::Repository` is reachable
- * (Tier 2 needed).
- */
-function inspectIntrinsicNeeds(
-  node: unknown,
-  resources: Record<string, TemplateResource>,
-  scan: { pseudo: boolean; state: boolean }
-): void {
-  if (node === null || node === undefined) return;
-  if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') return;
-  if (Array.isArray(node)) {
-    for (const item of node) inspectIntrinsicNeeds(item, resources, scan);
-    return;
-  }
-  if (typeof node !== 'object') return;
-  const obj = node as Record<string, unknown>;
-
-  if (typeof obj['Ref'] === 'string') {
-    const target = obj['Ref'];
-    if (target.startsWith('AWS::')) scan.pseudo = true;
-    else if (resources[target]?.Type === 'AWS::ECR::Repository') scan.state = true;
-    return;
-  }
-
-  const getAtt = obj['Fn::GetAtt'];
+/** Whether any `Ref` / `Fn::GetAtt` OBJECT under `node` names a repository, in every arm. */
+function holdsRepositoryObjectRef(node: unknown, isRepo: (lid: string) => boolean): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some((n) => holdsRepositoryObjectRef(n, isRepo));
+  const o = node as Record<string, unknown>;
+  if (typeof o['Ref'] === 'string') return isRepo(o['Ref']);
+  const getAtt = o['Fn::GetAtt'];
   if (getAtt !== undefined) {
-    let lid: string | undefined;
-    if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
-    else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
-    if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') scan.state = true;
-    return;
+    const lid = Array.isArray(getAtt)
+      ? getAtt[0]
+      : typeof getAtt === 'string'
+        ? getAtt.split('.')[0]
+        : undefined;
+    return typeof lid === 'string' && isRepo(lid);
   }
-
-  // A nested `Fn::Sub` names its references inside the string body
-  // (go-to-k/cdkd#8440): `${Repo}` needs the state, `${AWS::*}` the pseudo
-  // parameters, as the top-level `Fn::Sub` shape does.
-  const sub = obj['Fn::Sub'];
-  const body = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
-  if (typeof body === 'string') {
-    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
-      const key = m[1]!;
-      if (key.startsWith('AWS::')) scan.pseudo = true;
-      else if (resources[key.split('.')[0]!]?.Type === 'AWS::ECR::Repository') scan.state = true;
-    }
-  }
-
-  // For every other intrinsic shape, descend into its arguments so a
-  // `Fn::Select` / `Fn::Split` / `Fn::Join` / `Fn::Sub` wrapper does
-  // not hide a reference deeper in the tree.
-  for (const value of Object.values(obj)) {
-    inspectIntrinsicNeeds(value, resources, scan);
-  }
+  return Object.values(o).some((v) => holdsRepositoryObjectRef(v, isRepo));
 }

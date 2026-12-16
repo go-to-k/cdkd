@@ -264,7 +264,12 @@ export async function buildEcsImageResolutionContext(
           'Pass --region, set AWS_REGION, or declare env.region on the CDK stack.'
       );
     }
-    const accountId = await accountLookup(realAwsException('STS'), region);
+    // Only `${AWS::AccountId}` (an image's, or an env / secret value's) asks
+    // STS; a region-derived value needs none (go-to-k/cdkd#8440).
+    const accountId =
+      needs.needsAccountId || wantsPseudoForEnvOrSecret
+        ? await accountLookup(realAwsException('STS'), region)
+        : undefined;
     const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
     ctx.pseudoParameters = withDeployedStackName(
       {

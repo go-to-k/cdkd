@@ -25,6 +25,7 @@
 import type { TemplateResource } from '../types/resource.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { injectiveKey } from '../state/record-keys.js';
+import { walkImageIntrinsic } from './image-intrinsic-walk.js';
 import {
   derivePseudoParametersFromRegion,
   type ImageResolutionContext,
@@ -37,24 +38,6 @@ const REPO_TYPE = 'AWS::ECR::Repository';
 /** The attributes an image builds from the account when the record lacks them. */
 const ACCOUNT_ATTRS = new Set(['RepositoryUri', 'Arn']);
 
-function getAttTarget(arg: unknown): { lid: string; attr: string } | undefined {
-  if (Array.isArray(arg) && typeof arg[0] === 'string' && typeof arg[1] === 'string') {
-    return { lid: arg[0], attr: arg[1] };
-  }
-  if (typeof arg === 'string') {
-    const dot = arg.indexOf('.');
-    if (dot > 0) return { lid: arg.slice(0, dot), attr: arg.slice(dot + 1) };
-  }
-  return undefined;
-}
-
-function subBody(image: Record<string, unknown>): string | undefined {
-  const sub = image['Fn::Sub'];
-  if (typeof sub === 'string') return sub;
-  if (Array.isArray(sub) && typeof sub[0] === 'string') return sub[0];
-  return undefined;
-}
-
 function recordedAttr(record: StateResources[string] | undefined, attr: string): boolean {
   const v = record?.attributes?.[attr];
   return typeof v === 'string' && v.length > 0;
@@ -62,9 +45,10 @@ function recordedAttr(record: StateResources[string] | undefined, attr: string):
 
 /**
  * The same-stack repository an image references and whether building it asks
- * for the account, or `undefined` when the image references none. Walks the
- * three shapes the resolvers build: `Fn::GetAtt`, `Fn::Sub`, and `Fn::Join`
- * (any depth, as cdk-local's walk does).
+ * for the account, or `undefined` when the image references none. Reads the
+ * three shapes the resolvers build (`Fn::GetAtt`, `Fn::Sub`, `Fn::Join` at any
+ * depth, a nested `Fn::Sub` included) through the shared walk, which skips
+ * an arm the resolver never selects (`image-intrinsic-walk.ts`).
  */
 export function imageRepositoryReference(
   image: unknown,
@@ -73,59 +57,64 @@ export function imageRepositoryReference(
 ): { repoLogicalId: string; needsAccount: boolean } | undefined {
   if (!image || typeof image !== 'object' || Array.isArray(image)) return undefined;
   const obj = image as Record<string, unknown>;
+  const join = obj['Fn::Join'];
+  const root =
+    'Fn::GetAtt' in obj || 'Fn::Sub' in obj ? obj : join !== undefined ? join : undefined;
+  if (root === undefined) return undefined;
   const isRepo = (lid: string) => resources[lid]?.Type === REPO_TYPE;
   const attrNeedsAccount = (lid: string, attr: string) =>
     ACCOUNT_ATTRS.has(attr) && !recordedAttr(stateResources?.[lid], attr);
+  let repo: string | undefined;
+  let needsAccount = false;
+  const name = (key: string) => {
+    if (key === 'AWS::AccountId') {
+      needsAccount = true;
+      return;
+    }
+    const dot = key.indexOf('.');
+    const lid = dot === -1 ? key : key.slice(0, dot);
+    if (!isRepo(lid)) return;
+    repo ??= lid;
+    if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) needsAccount = true;
+  };
+  walkImageIntrinsic(root, {
+    ref: name,
+    placeholder: name,
+    getAtt: (lid, attr) => {
+      if (!isRepo(lid)) return;
+      repo ??= lid;
+      if (attrNeedsAccount(lid, attr)) needsAccount = true;
+    },
+  });
+  return repo === undefined ? undefined : { repoLogicalId: repo, needsAccount };
+}
 
-  if ('Fn::GetAtt' in obj) {
-    const t = getAttTarget(obj['Fn::GetAtt']);
-    return t && isRepo(t.lid)
-      ? { repoLogicalId: t.lid, needsAccount: attrNeedsAccount(t.lid, t.attr) }
-      : undefined;
-  }
-  const scan = { repo: undefined as string | undefined, needsAccount: false };
-  const scanSub = (body: string): void => {
-    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
-      const key = m[1]!;
-      if (key === 'AWS::AccountId') scan.needsAccount = true;
-      const dot = key.indexOf('.');
-      const lid = dot === -1 ? key : key.slice(0, dot);
-      if (!isRepo(lid)) continue;
-      scan.repo ??= lid;
-      if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) scan.needsAccount = true;
-    }
-  };
-  // A `Fn::Join` element can be any intrinsic, a nested `Fn::Sub` included.
-  const walk = (node: unknown): void => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) return node.forEach(walk);
-    const o = node as Record<string, unknown>;
-    if (typeof o['Ref'] === 'string') {
-      if (o['Ref'] === 'AWS::AccountId') scan.needsAccount = true;
-      else if (isRepo(o['Ref'])) scan.repo ??= o['Ref'];
-      return;
-    }
-    if ('Fn::GetAtt' in o) {
-      const t = getAttTarget(o['Fn::GetAtt']);
-      if (t && isRepo(t.lid)) {
-        scan.repo ??= t.lid;
-        if (attrNeedsAccount(t.lid, t.attr)) scan.needsAccount = true;
-      }
-      return;
-    }
-    const body = subBody(o);
-    if (body !== undefined) scanSub(body);
-    Object.values(o).forEach(walk);
-  };
-  const sub = subBody(obj);
-  if (sub !== undefined) {
-    scanSub(sub);
-    walk(obj['Fn::Sub']);
-  } else if ('Fn::Join' in obj) walk(obj['Fn::Join']);
-  else return undefined;
-  return scan.repo === undefined
-    ? undefined
-    : { repoLogicalId: scan.repo, needsAccount: scan.needsAccount };
+/**
+ * Why a same-stack repository image that did not reduce cannot be built
+ * (go-to-k/cdkd#8440), or `undefined` when its repository is not the cause:
+ * - `no-state`: no state record loaded at all;
+ * - `no-record`: a state loaded without the repository's record;
+ * - `no-account`: the record is there, the image needs the account, and none
+ *   was resolved (STS failed).
+ * Shared by `run-task` and `invoke-agentcore`, so a `Fn::Join` whose account
+ * element precedes the repository names the same cause on both.
+ */
+export function repositoryImageGap(
+  image: unknown,
+  resources: Record<string, TemplateResource>,
+  context: Pick<ImageResolutionContext, 'stateResources' | 'pseudoParameters'> | undefined
+): { repoLogicalId: string; cause: 'no-state' | 'no-record' | 'no-account' } | undefined {
+  const records = context?.stateResources;
+  const ref = imageRepositoryReference(image, resources, records);
+  if (!ref) return undefined;
+  const at = (cause: 'no-state' | 'no-record' | 'no-account') => ({
+    repoLogicalId: ref.repoLogicalId,
+    cause,
+  });
+  if (!records) return at('no-state');
+  if (!Object.hasOwn(records, ref.repoLogicalId)) return at('no-record');
+  if (ref.needsAccount && !context?.pseudoParameters?.accountId) return at('no-account');
+  return undefined;
 }
 
 /**
