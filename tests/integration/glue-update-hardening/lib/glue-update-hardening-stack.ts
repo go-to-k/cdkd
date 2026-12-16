@@ -3,6 +3,7 @@ import { Construct } from 'constructs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as glue from 'aws-cdk-lib/aws-glue';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as logs from 'aws-cdk-lib/aws-logs';
 
@@ -90,6 +91,10 @@ const CRAWLER_CONFIGURATION =
  *     CDKD_TEST_UPDATE flips only their Description, which every cdkd update
  *     of either refused before the fix (no `ViewUpdateAction`; registry-derived
  *     Columns re-sent beside `SchemaReference`).
+ * 19. A connection holding an authentication configuration (issue #8439):
+ *     the read now maps it, so a `drift --revert` of an out-of-band
+ *     Description change re-sends the block, which AWS refused to update
+ *     without.
  *
  * All resources are idle (no schedule; ON_DEMAND / EVENT triggers, and nothing
  * sends the event) until verify.sh's one crawl before the destroy, so deploy +
@@ -471,6 +476,31 @@ export class GlueUpdateHardeningStack extends cdk.Stack {
       },
     });
     viewTable.addDependency(skewedTable);
+
+    // 19. go-to-k/cdkd#8439: a MYSQL connection authenticating through a
+    //     secret. Its own secret, not `basicAuthenticationCredentials`: Glue
+    //     stores those in a secret it creates and leaves behind on delete.
+    //     Secrets Manager generates the value, so no credential is in the
+    //     template (the connection is never validated against a database).
+    const authSecret = new secretsmanager.Secret(this, 'AuthConnectionSecret', {
+      // Run-scoped names (verify.sh's cleanup deletes them by name).
+      secretName: `${this.stackName.toLowerCase()}-auth-${run}`,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    new glue.CfnConnection(this, 'AuthConnection', {
+      catalogId: this.account,
+      connectionInput: {
+        name: `${this.stackName.toLowerCase()}-auth-${run}`,
+        connectionType: 'MYSQL',
+        description: 'auth connection',
+        connectionProperties: { HOST: 'cdkd-integ.invalid', PORT: '3306', DATABASE: 'cdkd' },
+        validateCredentials: false,
+        authenticationConfiguration: {
+          authenticationType: 'BASIC',
+          secretArn: authSecret.secretArn,
+        },
+      },
+    });
 
     // `CreateTableDefaultPermissions` on its own database. CDKD_TEST_UPDATE
     // flips the granted permission set so the UPDATE path is covered with a

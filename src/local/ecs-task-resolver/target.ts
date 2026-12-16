@@ -107,6 +107,29 @@ export function resolveEcsTaskTarget(
   return extractTaskDefinitionProperties(stack, logicalId, resource, context);
 }
 
+/**
+ * The logical id of the task definition `target` names inside `stack` (the
+ * stack the CLI already picked for it), by the same rules as
+ * {@link resolveEcsTaskTarget}; `undefined` when it names none or is
+ * ambiguous. Pure: it scopes which task's images ask for an account
+ * (go-to-k/cdkd#8440).
+ */
+export function ecsTaskLogicalIdInStack(target: string, stack: StackInfo): string | undefined {
+  let parsed: ParsedEcsTarget;
+  try {
+    parsed = parseEcsTarget(target);
+  } catch {
+    return undefined;
+  }
+  const resources = stack.template.Resources ?? {};
+  const isTask = (l: string) => resources[l]?.Type === 'AWS::ECS::TaskDefinition';
+  if (!parsed.isPath) return isTask(parsed.pathOrId) ? parsed.pathOrId : undefined;
+  const hits = resolveCdkPathToLogicalIds(parsed.pathOrId, buildCdkPathIndex(stack.template))
+    .map((r) => r.logicalId)
+    .filter(isTask);
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
 function pickStack(parsed: ParsedEcsTarget, stacks: StackInfo[], target: string): StackInfo {
   // A path-form target's stack is the LONGEST display-path prefix, not the
   // first segment, which is the Stage id for a Stage stack

@@ -735,6 +735,50 @@ describe('resolveEcsTaskTarget', () => {
     }
   });
 
+  // A --from-cfn-stack record carries no attributes: the URI is built from the
+  // repository name, account and region, on the GetAtt and the Fn::Sub shape alike.
+  const attributeLessRecord = (): Record<string, ResourceState> => ({
+    MyRepo: {
+      physicalId: 'deployed-repo-name',
+      resourceType: 'AWS::ECR::Repository',
+      properties: {},
+      attributes: {},
+      dependencies: [],
+    },
+  });
+  const pseudo = { accountId: '123456789012', region: 'us-east-1', partition: 'aws', urlSuffix: 'amazonaws.com' };
+  it.each([
+    ['Fn::GetAtt', { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] }, '123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name'],
+    ['Fn::Sub', { 'Fn::Sub': '${MyRepo.RepositoryUri}:v1' }, '123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name:v1'],
+  ])('builds the %s RepositoryUri from an attribute-less record', (_, image, uri) => {
+    const stack = buildStack('S1', {
+      MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
+      TD: makeTaskDef({ image }),
+    });
+    const r = resolveEcsTaskTarget('TD', [stack], {
+      stateResources: attributeLessRecord(),
+      pseudoParameters: pseudo,
+      // The record's own set: only it builds an attribute (go-to-k/cdkd#8440).
+      imagePseudoParameters: { MyRepo: pseudo },
+    });
+    const img = r.containers[0]!.image;
+    expect(img.kind).toBe('ecr');
+    if (img.kind === 'ecr') expect(img.uri).toBe(uri);
+  });
+
+  it('names the unresolved account / region, never a missing state flag, when the URI cannot be built', () => {
+    const stack = buildStack('S1', {
+      MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
+      TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
+    });
+    const r = resolveEcsTaskTarget('TD', [stack], { stateResources: attributeLessRecord() });
+    const img = r.containers[0]!.image;
+    expect(img.kind).toBe('same-stack-ecr');
+    const reason = img.kind === 'same-stack-ecr' ? img.unresolvedReason : '';
+    expect(reason).toContain('its URI could not be built');
+    expect(reason).not.toContain('without state');
+  });
+
   it('classifies a us-iso RepositoryUri from state as ECR (issue #1758, second site)', () => {
     // The SECOND classification site (`classifyResolvedImage`, reached via the
     // Fn::GetAtt / Fn::Join state route) carried its own copy of the hardcoded
@@ -1101,8 +1145,9 @@ describe('resolveEcsTaskTarget', () => {
         TD: makeTaskDef({ image: makeFromEcrRepositoryJoin('MyEcrRepo') }),
       });
       const needs = detectEcsImageResolutionNeeds(stack);
-      // URLSuffix triggers Tier 1; Repository Ref + GetAtt trigger Tier 2.
-      expect(needs.needsPseudoParameters).toBe(true);
+      // Repository Ref + GetAtt trigger Tier 2. Its URLSuffix is the
+      // repository record's own (go-to-k/cdkd#8440), so no run-wide Tier 1.
+      expect(needs.needsPseudoParameters).toBe(false);
       expect(needs.needsStateResources).toBe(true);
     });
   });
@@ -1161,7 +1206,8 @@ describe('detectEcsImageResolutionNeeds', () => {
     expect(needs.needsPseudoParameters).toBe(true);
     expect(needs.needsStateResources).toBe(false);
   });
-  it('flags Fn::Sub with same-stack ECR Repo as Tier 1 + Tier 2', () => {
+  // Its pseudo parameters are the repository record's own (go-to-k/cdkd#8440).
+  it('flags Fn::Sub with same-stack ECR Repo as Tier 2 only', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({
@@ -1169,9 +1215,11 @@ describe('detectEcsImageResolutionNeeds', () => {
       }),
     });
     const needs = detectEcsImageResolutionNeeds(stack);
-    expect(needs.needsPseudoParameters).toBe(true);
+    expect(needs.needsPseudoParameters).toBe(false);
     expect(needs.needsStateResources).toBe(true);
   });
+  // An attribute-less record builds the URI from the record's own region and
+  // side, asked once it loads (go-to-k/cdkd#8440): no run-wide Tier 1.
   it('flags Fn::GetAtt against an ECR Repository as Tier 2 only', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },

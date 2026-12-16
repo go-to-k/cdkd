@@ -69,12 +69,17 @@ export interface ParsedEcrUri {
   accountId: string;
   region: string;
   repository: string;
-  tag: string;
+  /** The tag; `latest` for an untagged reference (go-to-k/cdkd#8440), absent for a digest. */
+  tag?: string;
+  /** The `@<algorithm>:<hex>` digest, when the reference pins one. */
+  digest?: string;
   /**
    * The input URI with its HOST lower-cased and its repository path + tag
    * untouched — the ONE spelling every docker-facing consumer must use
    * (issue [#1801](https://github.com/go-to-k/cdkd/issues/1801)). See
    * {@link canonicalizeImageUriHost} for why only the host may be folded.
+   * An untagged reference carries `:latest` here, the tag Docker and ECS
+   * default it to, so the cache check and the pull name the same image.
    */
   canonicalUri: string;
 }
@@ -152,19 +157,37 @@ export function parseEcrUri(imageUri: string): ParsedEcrUri | undefined {
   const host = parseEcrRegistryHost(canonicalUri);
   if (!host) return undefined;
   // The host carries no `/`, so the first one is the repository separator.
-  const m = /^([^:]+):(.+)$/.exec(canonicalUri.slice(canonicalUri.indexOf('/') + 1));
-  if (!m) return undefined;
-  return {
+  // `<repo>:<tag>`, `<repo>@<digest>` (`<repo>:<tag>@<digest>` too: the digest
+  // pins the image), or a bare `<repo>`, which Docker and ECS read as
+  // `<repo>:latest` (go-to-k/cdkd#8440). An ECR repository name holds no `:`
+  // or `@`, so the last `:` after the last `/` is the tag separator.
+  const path = canonicalUri.slice(canonicalUri.indexOf('/') + 1);
+  const at = path.indexOf('@');
+  const named = at === -1 ? path : path.slice(0, at);
+  const digest = at === -1 ? undefined : path.slice(at + 1);
+  const colon = named.lastIndexOf(':');
+  const repository = colon === -1 ? named : named.slice(0, colon);
+  const tag = colon === -1 ? undefined : named.slice(colon + 1);
+  if (repository.length === 0 || tag === '' || digest === '') return undefined;
+  if (digest !== undefined && !/^[a-z0-9]+(?:[.+_-][a-z0-9]+)*:[A-Fa-f0-9]{32,}$/.test(digest)) {
+    return undefined;
+  }
+  const region = canonicalizeRegion(host.region);
+  const base = {
     accountId: host.accountId,
     // Belt-and-braces: `canonicalUri` already lower-cased the host the region
     // was captured from, so this is a no-op today. It stays because the region
     // seeds the ECR client AND the `docker login` endpoint, and a raw-cased one
     // there is the exact login/pull mismatch this module was fixed for.
-    region: canonicalizeRegion(host.region),
-    repository: m[1]!,
-    tag: m[2]!,
-    canonicalUri,
+    region,
+    repository,
   };
+  if (digest !== undefined) {
+    return { ...base, ...(tag !== undefined && { tag }), digest, canonicalUri };
+  }
+  return tag !== undefined
+    ? { ...base, tag, canonicalUri }
+    : { ...base, tag: 'latest', canonicalUri: `${canonicalUri}:latest` };
 }
 
 export interface EcrPullOptions {

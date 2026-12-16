@@ -302,7 +302,7 @@ globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d7
 globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
-glue-update-hardening	2026-12-16T10:45:41Z	PASS	332	verify.sh	PR8433 head d52eb8b5b; us-east-1: destroy 0 errors, 0 orphans
+glue-update-hardening	2026-12-16T15:22:56Z	PASS	428	verify.sh	rc ok, orph clean, #8439 assertion 19
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-12-13T15:29:01Z	PASS	180	verify.sh	us-east-1; #8236 PR #8239
@@ -398,7 +398,7 @@ local-invoke-aws-emulator-mixed-cfn	2026-12-16T08:27:30Z	PASS	352	verify.sh	rc o
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
 local-invoke-container	2026-11-13T07:02:34Z	PASS	40	verify.sh	rc ok, docker sweep clean (#6192)
 local-invoke-dotnet	2026-11-05T06:48:54Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
-local-invoke-from-cfn-stack	2026-12-16T10:08:41Z	PASS	596	verify.sh	rc ok, destroy 0 errors, AWS and Docker orph clean; #8431 steps 6b/9c/9d at df3cca7f4
+local-invoke-from-cfn-stack	2026-12-16T16:12:42Z	PASS	591	verify.sh	rc ok, cdk destroy clean, AWS and Docker orph clean; 9e at 9cb515827
 local-invoke-from-cfn-stack-multi-stack	2026-12-16T08:13:59Z	PASS	115	verify.sh	rc ok, orph clean; cdk-local 0.173.1 bump
 local-invoke-from-state	2026-11-29T11:12:56Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-java	2026-11-05T06:48:29Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
@@ -411,7 +411,7 @@ local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep cl
 local-run-task	2026-12-16T08:55:31Z	PASS	60	verify.sh	rc ok, docker clean; [9/9] #8422 at 9e649388e
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
-local-run-task-from-state	2026-12-16T06:04:15Z	PASS	354	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8418 10c/10d at 1e911ab88
+local-run-task-from-state	2026-12-16T16:12:42Z	PASS	276	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; 10c/10d at 9cb515827
 local-run-task-multi-container	2026-12-14T09:39:34Z	PASS	24	verify.sh	rc ok, Docker clean, active Docker context and volumes and failed handoff cleanup
 local-run-task-wait	2026-12-16T06:58:07Z	PASS	110	verify.sh	rc ok, Docker clean, five arms at rebased head 5660fcadb
 local-start-agentcore	2026-12-16T08:13:59Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
