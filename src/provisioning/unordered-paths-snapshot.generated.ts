@@ -1551,6 +1551,13 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ['AWS::DirectConnect::TransitVirtualInterface', ['BgpPeers[]', 'Tags[]']],
   ['AWS::DirectoryService::MicrosoftAD', ['DnsIpAddresses[]', 'VpcSettings.SubnetIds[]']],
   ['AWS::DirectoryService::SimpleAD', ['DnsIpAddresses[]', 'Tags[]', 'VpcSettings.SubnetIds[]']],
+  [
+    'AWS::DLM::LifecyclePolicy',
+    [
+      'CrossRegionCopyConfiguration.Destinations[]',
+      'PolicyDetails.CrossRegionCopyConfiguration.Destinations[]',
+    ],
+  ],
   ['AWS::DMS::DataMigration', ['SourceDataSettings[]', 'Tags[]']],
   ['AWS::DMS::DataProvider', ['Tags[]']],
   ['AWS::DMS::EventSubscription', ['Tags[]']],
@@ -4056,6 +4063,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
     'AWS::SageMaker::Cluster',
     [
       'InstanceGroups.AutoPatchConfig.DeploymentConfig.AutoRollbackConfiguration[]',
+      'InstanceGroups.DeploymentConfig.AutoRollbackConfiguration[]',
       'InstanceGroups.InstanceStorageConfigs[]',
       'InstanceGroups.KubernetesConfig.Taints[]',
       'InstanceGroups.OnStartDeepHealthChecks[]',

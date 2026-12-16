@@ -13,6 +13,7 @@ AWS::BedrockAgentCore::Harness.Memory ManagedMemoryConfiguration.Arn
 AWS::Config::ConfigRule.Compliance Type
 AWS::CustomerProfiles::Domain.DataStore Readiness
 AWS::CustomerProfiles::Domain.RuleBasedMatching Status
+AWS::DLM::LifecyclePolicy.PolicyDetails CrossRegionCopyConfiguration CrossRegionCopyConfiguration.CopyInterval CrossRegionCopyConfiguration.CopyInterval.Interval CrossRegionCopyConfiguration.CopyInterval.IntervalUnit CrossRegionCopyConfiguration.Destinations CrossRegionCopyConfiguration.Destinations.*.TargetRegion
 AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn
 AWS::DataSync::LocationFSxWindows.CmkSecretConfig SecretArn
 AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn
@@ -59,7 +60,6 @@ AWS::Redshift::Cluster.Endpoint Address Port
 AWS::RedshiftServerless::Workgroup.Workgroup BaseCapacity ConfigParameters CreationDate Endpoint.Address Endpoint.Port Endpoint.VpcEndpoints.*.NetworkInterfaces.*.AvailabilityZone Endpoint.VpcEndpoints.*.NetworkInterfaces.*.NetworkInterfaceId Endpoint.VpcEndpoints.*.NetworkInterfaces.*.PrivateIpAddress Endpoint.VpcEndpoints.*.NetworkInterfaces.*.SubnetId Endpoint.VpcEndpoints.*.VpcEndpointId Endpoint.VpcEndpoints.*.VpcId EnhancedVpcRouting MaxCapacity NamespaceName PubliclyAccessible SecurityGroupIds Status SubnetIds TrackName WorkgroupArn WorkgroupId WorkgroupName
 AWS::S3::Bucket.MetadataTableConfiguration S3TablesDestination.TableArn S3TablesDestination.TableNamespace
 AWS::S3Files::FileSystem.SynchronizationConfiguration LatestVersionNumber
-AWS::SageMaker::Cluster.InstanceGroups *.AutoPatchConfig.PatchSchedule.NextPatchDate *.CurrentCount
 AWS::SageMaker::Cluster.RestrictedInstanceGroups *.CurrentCount
 AWS::SageMaker::ModelCard.CreatedBy DomainId UserProfileArn UserProfileName
 AWS::SageMaker::ModelCard.LastModifiedBy DomainId UserProfileArn UserProfileName

@@ -3100,7 +3100,7 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::SageMaker::App', []],
   ['AWS::SageMaker::AppImageConfig', []],
   ['AWS::SageMaker::Artifact', []],
-  ['AWS::SageMaker::Cluster', []],
+  ['AWS::SageMaker::Cluster', [['InstanceGroups', '*', 'DeploymentConfig']]],
   ['AWS::SageMaker::ClusterSchedulerConfig', []],
   ['AWS::SageMaker::CodeRepository', []],
   ['AWS::SageMaker::ComputeQuota', []],

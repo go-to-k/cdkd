@@ -62,7 +62,7 @@ type Evidence = `#${number}` | typeof UNMEASURED_NESTED | typeof REQUIRED_MEMBER
 export const MAX_NESTED_UNMEASURED = 7;
 
 /** Exactly the number of `REQUIRED_MEMBERS_ONLY` rows below; moved only with a derived row. */
-export const MAX_NESTED_REQUIRED_ONLY = 174;
+export const MAX_NESTED_REQUIRED_ONLY = 175;
 
 /** This file, as a failure message names it. */
 export const NESTED_REMOVAL_LEDGER_FILE = 'tests/unit/provisioning/sdk-wire-nested-removals.ts';
@@ -483,6 +483,9 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'PolicyDetails.Actions.*.CrossRegionCopy.*': '#7683',
     'PolicyDetails.Actions.*.CrossRegionCopy.*.EncryptionConfiguration': '#7683',
     'PolicyDetails.Actions.*.CrossRegionCopy.*.RetainRule': REQUIRED_MEMBERS_ONLY,
+    'PolicyDetails.CrossRegionCopyConfiguration': '#8460',
+    'PolicyDetails.CrossRegionCopyConfiguration.CopyInterval': REQUIRED_MEMBERS_ONLY,
+    'PolicyDetails.CrossRegionCopyConfiguration.Destinations.*': '#8460',
     'PolicyDetails.CrossRegionCopyTargets.*': '#7683',
     'PolicyDetails.EventSource': '#7683',
     'PolicyDetails.EventSource.Parameters': '#7683',

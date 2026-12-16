@@ -234,6 +234,8 @@ function withoutReplacedBaseline(record: ResourceState): ResourceState {
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
+    lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
     ...rest
   } = record;

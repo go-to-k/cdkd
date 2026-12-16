@@ -58,6 +58,7 @@ import {
   withoutUndeclaredNoBoundary,
 } from '../../../analyzer/drift-undeclared-grants.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
+import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 
 /** What {@link applyRevertUpdate} reads from {@link revertDriftedOutcome}'s scope. */
 export interface ApplyRevertUpdateArgs {
@@ -280,6 +281,16 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           record: stateResource,
           producerRegions: revertProducerRegions,
         }
+      );
+    }
+    // go-to-k/cdkd#8456: a block the baseline's read never captured is the
+    // live one, as detection compared it (`late-read-paths.ts`).
+    if (stateResource.observedProperties !== undefined) {
+      desiredProperties = withLateReadPathsHealed(
+        stateResource,
+        provider,
+        desiredProperties,
+        outcome.awsProperties
       );
     }
   } catch (err) {

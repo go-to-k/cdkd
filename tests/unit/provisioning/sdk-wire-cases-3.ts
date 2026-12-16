@@ -476,6 +476,10 @@ export const CASES_3: TypeCase[] = [
             RetainInterval: 9,
             ExtendDeletion: true,
             CrossRegionCopyTargets: [{ TargetRegion: 'us-west-2' }],
+            CrossRegionCopyConfiguration: {
+              CopyInterval: { Interval: 6, IntervalUnit: 'HOURS' },
+              Destinations: [{ TargetRegion: 'eu-west-1' }],
+            },
             Exclusions: {
               ExcludeBootVolumes: true,
               ExcludeVolumeTypes: ['gp2'],

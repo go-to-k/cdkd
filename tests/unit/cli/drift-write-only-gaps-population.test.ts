@@ -135,8 +135,11 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
   'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
-  // The AWS read API returns the member, but cdkd's read does not map it yet:
-  // a Glue view (go-to-k/cdkd#8457, not round-trippable for ATHENA).
+  // go-to-k/cdkd#8457: a Glue view. The read returns `SubObjects` and a SPARK
+  // representation's SQL; the provider's canonicalizeDriftProperties leaves
+  // any other representation's SQL (stored rewritten) and every
+  // `ValidationConnection` (never read) out of both sides, and a revert never
+  // sends them: it keeps an unchanged view and refuses a changed one.
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',

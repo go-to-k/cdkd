@@ -42,9 +42,12 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8389: -8 DocDB cluster keys the refreshed schema made write-only (cc-api), -1 its SDK
 // ManageMasterUserPassword (no longer a read-back key), +1 OrganizationConfigRule Tags
 // (needs AWS Organizations, which this account has no access to).
-const BASELINE_PAIRS = 12171;
+// #8460: +4 cc-api keys a schema refresh added beside unmeasured siblings (DLM
+// LifecyclePolicy CrossRegionCopyConfiguration and create-only PolicyClass, RDS
+// DBCluster EnableInternetAccessGateway and EnableVPCNetworking).
+const BASELINE_PAIRS = 12175;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'e08f91f8b02dbb631c3d0ae48d41fa4ffcfd4ea528eeb7a9b6f6f3e1d59ddf60';
+const BASELINE_DIGEST = 'af715f70dfcc9e5e5c682aec0bb5c21ca8e092bfaaf2ee60c13d939373755264';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

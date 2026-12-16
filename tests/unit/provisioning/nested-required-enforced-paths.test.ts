@@ -271,9 +271,9 @@ describe('combinator and orphan paths: refused only where measured (#7953)', () 
       }
     }
     expect(wrong).toEqual([]);
-    // The 5 #7950, 7 #8330 and 7 #8389 paths, and unmeasured orphans on an enforced type
+    // The 5 #7950, 7 #8330, 7 #8389 and 34 #8460 paths, and unmeasured orphans on an enforced type
     // (DynamoDB's DeprecatedKeySchema) so the whole-type arm is exercised.
-    expect(counts.measured).toBe(19);
+    expect(counts.measured).toBe(53);
     expect(counts.unmeasured).toBeGreaterThan(0);
     expect(counts.unmeasuredOnEnforcedType).toBeGreaterThan(0);
   });

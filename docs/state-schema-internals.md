@@ -2731,6 +2731,7 @@ interface ResourceState {
   observedProperties?: Record<string, unknown> // AWS-current snapshot at deploy time (drift baseline)
   ccReadModelOmittedKeys?: string[]           // optional, no bump: keys cdkd's own create/update sent that the Cloud Control read right after lacked (issue #8171)
   ccUnsetKeysAtCapture?: string[]             // optional, no bump: keys a capture's read lacked and the template did not declare (registry snapshot on Cloud Control, the SDK provider's getDriftReadbackKeys otherwise); drift compares one AWS later sets (issues #8224, #8234)
+  lateReadPathsUnsetAtCapture?: string[] // optional, no bump: the provider's late-read paths (blocks its read returns since a later release) a capture's read, or an --accept, found unset; drift compares a baseline lacking an unlisted one with the live block (issue #8456)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata

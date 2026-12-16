@@ -505,7 +505,7 @@
     "AWS::DAX::Cluster": [["ClusterEndpointEncryptionType"],["ClusterName"],["IAMRoleARN"],["NetworkType"],["NodeType"],["SSESpecification"],["SubnetGroupName"]],
     "AWS::DAX::ParameterGroup": [["Description"],["ParameterGroupName"]],
     "AWS::DAX::SubnetGroup": [["SubnetGroupName"]],
-    "AWS::DLM::LifecyclePolicy": [],
+    "AWS::DLM::LifecyclePolicy": [["PolicyClass"]],
     "AWS::DMS::Certificate": [["CertificateIdentifier"],["CertificatePem"],["CertificateWallet"]],
     "AWS::DMS::DataMigration": [],
     "AWS::DMS::DataProvider": [],

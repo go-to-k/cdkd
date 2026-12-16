@@ -76,6 +76,22 @@ const shortName = (type: string): string => type.split('::')[2] ?? '';
 const SCALAR = new Set(['string', 'number', 'integer', 'boolean', 'json', 'date-time']);
 const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
 const CHILD_SUFFIX = /(Associations?|Attachment|Configuration|Config|Addition|Specification)$/;
+/**
+ * Writers no spec signal shows: a service acting for the child rewrites the
+ * parent's member. Each is a candidate like any other, open until reviewed.
+ */
+const KNOWN_WRITERS: ReadonlyArray<{ child: string; parent: string; path: string; why: string }> = [
+  {
+    child: 'AWS::Glue::TableOptimizer',
+    parent: 'AWS::Glue::Table',
+    path: 'TableInput.Parameters',
+    // go-to-k/cdkd#8457: the read records every live parameter.
+    why: "an optimizer commits new Iceberg metadata, rewriting the table's metadata_location parameter",
+  },
+];
+
+/** Members that place a resource rather than configure it, beside its own primary identifier. */
+const SCOPE_KEYS = new Set(['CatalogId', 'Region', 'AccountId']);
 
 /** A parent struct C's members may fill: its property path (`[]` an array item) and member names. */
 interface Shape {
@@ -183,6 +199,13 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
       const parentPaths: string[] = [];
       for (const shape of shapes(p)) {
         const overlap = own.filter((k) => shape.names.has(k));
+        // go-to-k/cdkd#8457: a struct matched only by the child's own primary
+        // identifier (and its catalog, region or account) is a reference that
+        // NAMES the child (a Glue table's `TargetTable` beside a database's
+        // `CatalogId` / `DatabaseName`), not configuration the child sets.
+        if (overlap.every((k) => SCOPE_KEYS.has(k) || (child.primaryIdentifier ?? []).includes(k))) {
+          continue;
+        }
         if (overlap.length >= 2 && overlap.length * 2 >= shape.names.size) {
           signals.push(`shape:${shape.path}`);
           parentPaths.push(shape.path);
@@ -208,6 +231,19 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
       }
       if (signals.length > 0) out.set(`${c} ${p}`, { signals, parentPaths: [...new Set(parentPaths)] });
     }
+  }
+  for (const w of KNOWN_WRITERS) {
+    // A renamed type must fail loudly: skipping would let a regenerated
+    // baseline drop the writer without a review.
+    if (!byType.has(w.child) || !byType.has(w.parent)) {
+      throw new Error(`KNOWN_WRITERS names a type the spec lacks: ${w.child} -> ${w.parent}`);
+    }
+    const id = `${w.child} ${w.parent}`;
+    const prev = out.get(id) ?? { signals: [], parentPaths: [] };
+    out.set(id, {
+      signals: [...prev.signals, `known:${w.path}`],
+      parentPaths: [...new Set([...prev.parentPaths, w.path])],
+    });
   }
   return out;
 }

@@ -50,6 +50,8 @@ import {
   logCatalogScopedDeleteSkip,
 } from './ids-catalog.js';
 import { parameterKeySet } from './job.js';
+import { isValidatedViewWithoutSpark, viewRevertPlan } from './view-definition.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 // ─── AWS::Glue::Table ─────────────────────────────────────────────
 
@@ -380,6 +382,23 @@ export async function updateTable(
   // wrapper below would re-label. The build + merge stay inside so a
   // malformed template (`Parameters: null`) still surfaces as a
   // `ProvisioningError` rather than a raw `TypeError`.
+  // go-to-k/cdkd#8457: a revert leaves an unchanged view alone, and refuses
+  // before any write a view it cannot put back from a read.
+  const viewPlan =
+    context?.desiredFromAwsReadback === true
+      ? viewRevertPlan(tableInput, previousProperties?.['TableInput'])
+      : undefined;
+  if (viewPlan?.kind === 'refuse') {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Glue Table ${logicalId}: drift --revert not sent: ${viewPlan.why}`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
+
   const live = await this.readLiveTableState(
     logicalId,
     resourceType,
@@ -398,12 +417,21 @@ export async function updateTable(
       (previousProperties?.['TableInput'] as Record<string, unknown> | undefined)?.['Parameters'],
       live.parameters
     );
-    this.preserveAwsManagedStorageDescriptor(
-      builtTableInput,
-      tableInput,
-      previousProperties?.['TableInput'],
-      live.storageDescriptor
-    );
+    if (viewPlan?.kind === 'keep-live-view') {
+      // Neither is sent, so UpdateTable keeps both as they are (measured).
+      delete builtTableInput.ViewDefinition;
+      delete builtTableInput.StorageDescriptor;
+    } else if (!isValidatedViewWithoutSpark(builtTableInput.ViewDefinition)) {
+      // go-to-k/cdkd#8457: a validated view without a SPARK representation (an
+      // ATHENA one) refuses a StorageDescriptor (measured), so none is carried
+      // from AWS into it.
+      this.preserveAwsManagedStorageDescriptor(
+        builtTableInput,
+        tableInput,
+        previousProperties?.['TableInput'],
+        live.storageDescriptor
+      );
+    }
 
     await this.getClient().send(
       new UpdateTableCommand({

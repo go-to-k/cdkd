@@ -95,6 +95,9 @@ const CRAWLER_CONFIGURATION =
  *     the read now maps it, so a `drift --revert` of an out-of-band
  *     Description change re-sends the block, which AWS refused to update
  *     without.
+ * 20. The same view (issue #8457): the read now maps its definition, so a
+ *     `drift --revert` of an out-of-band Description change re-sends the
+ *     view beside its storage descriptor, which AWS refused without it.
  *
  * All resources are idle (no schedule; ON_DEMAND / EVENT triggers, and nothing
  * sends the event) until verify.sh's one crawl before the destroy, so deploy +

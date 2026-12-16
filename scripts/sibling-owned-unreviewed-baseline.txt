@@ -16,7 +16,6 @@ AWS::ApiGateway::Deployment AWS::ApiGateway::ApiKey
 AWS::ApiGateway::Deployment AWS::ApiGateway::Stage
 AWS::ApiGateway::DomainNameV2 AWS::ApiGateway::DomainName
 AWS::ApiGateway::GatewayResponse AWS::ApiGateway::Method
-AWS::ApiGateway::Stage AWS::ApiGateway::ApiKey
 AWS::ApiGateway::Stage AWS::ApiGateway::Deployment
 AWS::ApiGatewayV2::ApiGatewayManagedOverrides AWS::ApiGatewayV2::RoutingRule
 AWS::ApiGatewayV2::ApiMapping AWS::ApiGatewayV2::ApiGatewayManagedOverrides
@@ -75,7 +74,6 @@ AWS::CloudWatch::LogAlarm AWS::CloudWatch::Alarm
 AWS::CloudWatch::LogAlarm AWS::CloudWatch::CompositeAlarm
 AWS::CodeArtifact::Repository AWS::CodeArtifact::Domain
 AWS::CodeDeploy::DeploymentGroup AWS::AutoScaling::AutoScalingGroup
-AWS::CodePipeline::CustomActionType AWS::CodePipeline::Pipeline
 AWS::Cognito::UserPool AWS::IAM::Role
 AWS::Cognito::UserPoolRegionalConfigurationAttachment AWS::Cognito::UserPool
 AWS::Cognito::UserPoolUser AWS::Cognito::UserPool
@@ -125,7 +123,6 @@ AWS::EC2::Instance AWS::EC2::Volume
 AWS::EC2::Instance AWS::IAM::InstanceProfile
 AWS::EC2::NetworkInsightsPath AWS::EC2::NetworkInsightsAccessScope
 AWS::EC2::NetworkInterface AWS::EC2::EC2Fleet
-AWS::EC2::NetworkPerformanceMetricSubscription AWS::EC2::NetworkInsightsAccessScope
 AWS::EC2::Route AWS::EC2::GatewayRouteTableAssociation
 AWS::EC2::Route AWS::EC2::TransitGateway
 AWS::EC2::Snapshot AWS::EC2::Volume
@@ -191,17 +188,8 @@ AWS::GameLift::GameServerGroup AWS::GameLift::ContainerFleet
 AWS::GameLift::GameServerGroup AWS::GameLift::Fleet
 AWS::GameLift::MatchmakingConfiguration AWS::GameLift::GameSessionQueue
 AWS::Glue::Database AWS::Glue::Catalog
-AWS::Glue::Database AWS::Glue::MLTransform
-AWS::Glue::Database AWS::Glue::Table
 AWS::Glue::Job AWS::Glue::Trigger
-AWS::Glue::Partition AWS::Glue::DataQualityRuleset
-AWS::Glue::Partition AWS::Glue::MLTransform
-AWS::Glue::Partition AWS::Glue::Table
-AWS::Glue::SchemaVersionMetadata AWS::Glue::ConnectionType
 AWS::Glue::Table AWS::Glue::Catalog
-AWS::Glue::Table AWS::Glue::MLTransform
-AWS::Glue::TableOptimizer AWS::Glue::DataQualityRuleset
-AWS::Glue::TableOptimizer AWS::Glue::MLTransform
 AWS::Glue::TableOptimizer AWS::Glue::Table
 AWS::Glue::Trigger AWS::Glue::Crawler
 AWS::IAM::User AWS::IAM::Group
@@ -250,8 +238,6 @@ AWS::MediaConnect::FlowVpcInterface AWS::MediaConnect::SourceEndpoint
 AWS::MediaPackageV2::Channel AWS::MediaPackageV2::ChannelGroup
 AWS::MediaTailor::Channel AWS::MediaTailor::ChannelPolicy
 AWS::MediaTailor::Program AWS::MediaTailor::Channel
-AWS::MediaTailor::VodSource AWS::MediaTailor::Channel
-AWS::MediaTailor::VodSource AWS::MediaTailor::Program
 AWS::MemoryDB::Cluster AWS::MemoryDB::MultiRegionCluster
 AWS::MemoryDB::Cluster AWS::MemoryDB::Snapshot
 AWS::MemoryDB::Snapshot AWS::MemoryDB::Cluster
@@ -322,7 +308,6 @@ AWS::SMSVOICE::NotifyConfiguration AWS::SMSVOICE::Pool
 AWS::SNS::Subscription AWS::SQS::Queue
 AWS::SSM::Association AWS::SSM::MaintenanceWindowTask
 AWS::SSMContacts::Contact AWS::SSMContacts::Plan
-AWS::SageMaker::App AWS::SageMaker::ModelCard
 AWS::SageMaker::Device AWS::SageMaker::DeviceFleet
 AWS::SageMaker::Endpoint AWS::SageMaker::EndpointConfig
 AWS::SageMaker::EndpointConfig AWS::SageMaker::DataQualityJobDefinition
@@ -347,11 +332,9 @@ AWS::SageMaker::NotebookInstance AWS::SageMaker::ModelQualityJobDefinition
 AWS::SageMaker::NotebookInstance AWS::SageMaker::MonitoringSchedule
 AWS::SageMaker::NotebookInstance AWS::SageMaker::ProcessingJob
 AWS::SageMaker::Space AWS::SageMaker::Domain
-AWS::SageMaker::UserProfile AWS::SageMaker::ModelCard
 AWS::Scheduler::Schedule AWS::Lambda::Function
 AWS::SecurityHub::PolicyAssociation AWS::SecurityHub::ConfigurationPolicy
 AWS::SecurityHub::SecurityControl AWS::SecurityHub::ConfigurationPolicy
-AWS::SecurityLake::AwsLogSource AWS::SecurityLake::Subscriber
 AWS::ServiceCatalog::TagOption AWS::ServiceCatalog::CloudFormationProvisionedProduct
 AWS::ServiceCatalog::TagOption AWS::ServiceCatalog::ServiceAction
 AWS::Timestream::ScheduledQuery AWS::S3::Bucket

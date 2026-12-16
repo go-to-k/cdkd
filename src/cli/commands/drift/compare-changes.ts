@@ -39,6 +39,7 @@ import {
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
+import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import {
@@ -155,7 +156,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // left alone and still reported. No AWS call unless a unique id is
   // actually present.
   const normalized = await canonicalizePrincipalUniqueIds(
-    comparisonBaseline,
+    // go-to-k/cdkd#8456: a baseline captured before the read returned a
+    // block compares that block with the live one (`late-read-paths.ts`).
+    useObserved
+      ? withLateReadPathsHealed(resource, provider, comparisonBaseline, aws)
+      : comparisonBaseline,
     aws,
     resolvePrincipalUniqueId
   );

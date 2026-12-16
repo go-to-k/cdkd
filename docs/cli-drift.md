@@ -85,6 +85,13 @@ internet gateway, NAT gateway, route table, network ACL or Elastic IP, which
 the list includes from this version. How `--revert` handles such a property is in
 [cdkd drift: accept and revert in detail](cli-drift-accept-revert.md#a-property-that-was-not-set-at-deploy-time).
 
+A release can also start reading a block the read used to leave out, such as a
+Glue view's `ViewDefinition` or a Glue connection's
+`AuthenticationConfiguration`. A snapshot taken before that compares the block
+with what AWS holds now, so it is not reported as added. A change to the block
+is caught once the snapshot is taken again: on the next deploy that changes the
+resource, or at once with `cdkd state refresh-observed`.
+
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the
 properties from your template, so it only catches changes to properties you
