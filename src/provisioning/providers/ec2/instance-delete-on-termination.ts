@@ -5,6 +5,8 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refusedBeforeApplying } from './instance-support.js';
+import { projectInstanceEbsBag } from './instance-drift-ebs.js';
+import type { EC2Client } from '@aws-sdk/client-ec2';
 
 /** One `ModifyInstanceAttribute` BlockDeviceMappings entry. */
 export interface DeleteOnTerminationFlip {
@@ -62,17 +64,19 @@ export function pairBlockDeviceMappings(
 /**
  * go-to-k/cdkd#8452: `cdkd drift --revert`'s counterpart of
  * `blockDeviceMappingsDifferOnlyInDeleteOnTermination`, which compares two
- * templates by position. Here `read` is the instance read (DescribeInstances'
- * order, every member DescribeVolumes fills) and `desired` the drift baseline
- * (a template's order and declared members, or an observed capture). True
- * when every mapping pairs by device ({@link pairBlockDeviceMappings}) and
- * every member the DESIRED side declares, `Ebs.DeleteOnTermination` aside,
- * equals the read's. A member only the read holds is not compared: the
- * baseline leaves it to AWS (go-to-k/cdkd#8444), and this is a gate only:
- * {@link planDeleteOnTerminationFlips} still sends only a flag the desired
- * side declares. A desired mapping with no `Ebs` that the read cannot hold
- * (`NoDevice`, `VirtualName`; go-to-k/cdkd#8438) needs no partner; any other
- * unpaired mapping, on either side, is a difference.
+ * templates by position. `read` is the instance read AS THE DRIFT COMPARISON
+ * SEES IT: `projectInstanceEbsRead` (go-to-k/cdkd#8444) has dropped each
+ * member the baseline leaves to AWS while it holds the launch's value, so
+ * what remains is the read's real difference from a launch of `desired`.
+ * `desired` is the drift baseline (a template's order and declared members,
+ * or an observed capture). True when every mapping pairs by device
+ * ({@link pairBlockDeviceMappings}) and the two agree in every member on
+ * either side but `Ebs.DeleteOnTermination`: a member the read keeps and the
+ * baseline lacks (a volume replaced out of band with another size, type or
+ * snapshot) is a difference, so no flag is sent for that volume. A desired
+ * mapping with no `Ebs` that the read cannot hold (`NoDevice`,
+ * `VirtualName`; go-to-k/cdkd#8438) needs no partner; any other unpaired
+ * mapping, on either side, is a difference.
  */
 export function revertMappingsDifferOnlyInDeleteOnTermination(
   read: unknown,
@@ -83,25 +87,46 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
   const paired = new Set<unknown>();
   const unreported = (m: Bag): boolean =>
     m['Ebs'] == null && (m['NoDevice'] != null || m['VirtualName'] != null);
+  const sameBut = (a: Bag, b: Bag, skip: string): boolean =>
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+      (key) => key === skip || sameValue(a[key], b[key])
+    );
   const matches = desired.every((want, i) => {
     const have = partners[i];
     if (!isBag(want)) return false;
     if (have === undefined) return unreported(want);
     if (!isBag(have)) return false;
     paired.add(have);
-    if ((want['Ebs'] == null) !== (have['Ebs'] == null)) return false;
-    return Object.entries(want).every(([key, value]) => {
-      if (value === undefined) return true;
-      if (key !== 'Ebs') return sameValue(value, have[key]);
-      const haveEbs = ebsOf(have);
-      if (!isBag(value) || haveEbs === undefined) return false;
-      return Object.entries(value).every(
-        ([member, v]) =>
-          member === 'DeleteOnTermination' || v === undefined || sameValue(v, haveEbs[member])
-      );
-    });
+    if (!sameBut(want, have, 'Ebs')) return false;
+    if (want['Ebs'] == null && have['Ebs'] == null) return true;
+    const wantEbs = ebsOf(want);
+    const haveEbs = ebsOf(have);
+    return (
+      wantEbs !== undefined &&
+      haveEbs !== undefined &&
+      sameBut(wantEbs, haveEbs, 'DeleteOnTermination')
+    );
   });
   return matches && read.every((m) => paired.has(m));
+}
+
+/**
+ * go-to-k/cdkd#8452: on a drift revert of a `BlockDeviceMappings`
+ * difference, the read's mappings as the drift comparison sees them
+ * ({@link revertMappingsDifferOnlyInDeleteOnTermination}); `undefined`
+ * elsewhere. The baseline stands in for the template (`update()` is not
+ * handed it), so a member drops only while it holds the launch's value.
+ */
+export async function revertComparedMappings(
+  provider: { ec2Client: EC2Client; logger: { debug(message: string): void } },
+  desired: Record<string, unknown>,
+  read: Record<string, unknown>,
+  context: UpdateContext | undefined
+): Promise<unknown> {
+  if (context?.desiredFromAwsReadback !== true) return undefined;
+  if (context.changedProperties?.has('BlockDeviceMappings') === false) return undefined;
+  const io = { ec2: () => provider.ec2Client, debug: (m: string) => provider.logger.debug(m) };
+  return (await projectInstanceEbsBag(io, desired, read, undefined))['BlockDeviceMappings'];
 }
 
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)

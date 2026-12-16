@@ -90,6 +90,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REVERT_DIR=""
 SDC_RESTORE_ID="" # set while /dev/sdc's DeleteOnTermination may be flipped (#8444)
 SDB_RESTORE_ID="" # set while Reordered's /dev/sdb DeleteOnTermination may be flipped (#8452)
+UNARMED_VOLS=()   # volumes whose DeleteOnTermination a phase may have left false
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -109,6 +110,12 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
+  # A flip the restore above could not undo leaves its volume behind the
+  # terminated instance: delete it once it detaches.
+  for vol in "${UNARMED_VOLS[@]}"; do
+    aws ec2 wait volume-available --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 &&
+      aws ec2 delete-volume --region "${REGION}" --volume-id "${vol}" >/dev/null 2>&1
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
@@ -171,6 +178,17 @@ echo "    both volumes attached on /dev/sdf"
 
 # cdkd colours its report; compare against the plain text.
 strip_ansi() { sed $'s/\x1b\\[[0-9;]*m//g'; }
+
+# Rewrite the state file through a jq filter. Nothing is uploaded unless the
+# read and the filter both succeeded with a non-empty result.
+rewrite_state() { # usage: rewrite_state <jq args...>
+  local before after
+  before="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)" \
+    || { echo "FAIL: could not read ${STATE_KEY}" >&2; exit 1; }
+  after="$(jq "$@" <<<"${before}")" && [ -n "${after}" ] \
+    || { echo "FAIL: could not rewrite ${STATE_KEY}" >&2; exit 1; }
+  printf '%s\n' "${after}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+}
 
 drift_clean() { # usage: drift_clean <phase label>
   local out rc=0
@@ -281,9 +299,7 @@ sdb_dot() {
 # The baseline's mappings become the template's (sparse, /dev/sdb first);
 # every other property keeps its read-back baseline, so this record's
 # BlockDeviceMappings is the only drift the revert below acts on.
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings = .resources[$r].properties.BlockDeviceMappings' |
-  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+rewrite_state --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings = .resources[$r].properties.BlockDeviceMappings'
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
   jq -e --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings
     | map(.DeviceName) == ["/dev/sdb", "/dev/xvda"]
@@ -297,6 +313,8 @@ if [ "${READ_ORDER}" != "/dev/xvda	/dev/sdb" ]; then
 fi
 drift_clean "Phase 5a premise"
 [ "$(sdb_dot)" = "True" ] || { echo "FAIL: premise (#8452): /dev/sdb did not launch with DeleteOnTermination=true: $(sdb_dot)" >&2; exit 1; }
+UNARMED_VOLS+=("$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdb'].Ebs.VolumeId | [0]" --output text)")
 SDB_RESTORE_ID="${REORDERED_ID}"
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":false}}]'
@@ -340,10 +358,8 @@ SUPPRESSED_LID="$(instance_lid "${SUPPRESSED_ID}")"
 SIZEONLY_ID="$(output_of SizeOnlyInstanceId)"
 SIZEONLY_LID="$(instance_lid "${SIZEONLY_ID}")"
 [ -n "${SIZEONLY_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${SIZEONLY_ID}" >&2; exit 1; }
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
-  jq --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" --arg z "${SIZEONLY_LID}" \
-    'del(.resources[$d].observedProperties) | del(.resources[$s].observedProperties) | del(.resources[$z].observedProperties)' |
-  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+rewrite_state --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" --arg z "${SIZEONLY_LID}" \
+  'del(.resources[$d].observedProperties) | del(.resources[$s].observedProperties) | del(.resources[$z].observedProperties)'
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
   jq -e --arg d "${DECLARED_LID}" --arg s "${SUPPRESSED_LID}" --arg z "${SIZEONLY_LID}" '([.resources[$d], .resources[$s]]
     | all((has("observedProperties") | not)
@@ -389,6 +405,8 @@ sdc_dot() {
 [ "$(sdc_dot)" = "True" ] || { echo "FAIL: premise (#8444): /dev/sdc did not launch with DeleteOnTermination=true: $(sdc_dot)" >&2; exit 1; }
 SIZEONLY_VOLS="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${SIZEONLY_ID}" \
   --query 'Reservations[0].Instances[0].BlockDeviceMappings[].Ebs.VolumeId' --output text)"
+UNARMED_VOLS+=("$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${SIZEONLY_ID}" \
+  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdc'].Ebs.VolumeId | [0]" --output text)")
 SDC_RESTORE_ID="${SIZEONLY_ID}"
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SIZEONLY_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":false}}]'
@@ -527,5 +545,7 @@ else
   echo "SKIP: Phase 7 requires the us-east-1 Multi-AZ EBS pair (#8310)"
 fi
 
+rm -f "${REVERT_DIR}"/revert-ids-* "${REVERT_DIR}"/revert.log
+rmdir "${REVERT_DIR}"
 trap - EXIT INT TERM
 echo "PASS: ec2-instance-volume-attachment-drift"

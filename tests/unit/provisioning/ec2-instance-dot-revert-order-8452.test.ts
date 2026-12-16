@@ -39,6 +39,7 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import {
   pairBlockDeviceMappings,
+  revertComparedMappings,
   revertMappingsDifferOnlyInDeleteOnTermination,
 } from '../../../src/provisioning/providers/ec2/instance-delete-on-termination.js';
 import { instanceBlockDeviceMappingsChangeReplaces } from '../../../src/analyzer/replacement-rules/predicates.js';
@@ -75,14 +76,38 @@ function readMapping(device: string, dot: boolean): Bag {
   return { DeviceName: device, Ebs: { DeleteOnTermination: dot, ...READ_MEMBERS[device] } };
 }
 
-function plan(provider: EC2Provider, desired: unknown[], read: unknown[], context: unknown = REVERT) {
+/** The AL2023-shaped AMI: a gp3 8 GiB root at /dev/xvda. */
+function amiOnly(): void {
+  mockSend.mockImplementation((command: unknown) =>
+    Promise.resolve(
+      command instanceof DescribeImagesCommand
+        ? {
+            Images: [
+              {
+                ImageId: AMI,
+                BlockDeviceMappings: [
+                  { DeviceName: '/dev/xvda', Ebs: { VolumeType: 'gp3', VolumeSize: 8, SnapshotId: 'snap-0aaaaaaaaaaaaaaaa' } },
+                ],
+              },
+            ],
+          }
+        : {}
+    )
+  );
+}
+
+/** `update()`'s plan: the revert gate reads the read as the drift comparison projects it. */
+async function plan(provider: EC2Provider, desired: unknown[], read: unknown[], context: unknown = REVERT) {
+  const after = { ImageId: AMI, BlockDeviceMappings: desired };
+  const before = { ImageId: AMI, BlockDeviceMappings: read };
   return provider.planInstanceMemberUpdates(
     'Inst',
     'i-1',
     TYPE,
-    { ImageId: AMI, BlockDeviceMappings: desired },
-    { ImageId: AMI, BlockDeviceMappings: read },
-    context as never
+    after,
+    before,
+    context as never,
+    await revertComparedMappings(provider, after, before, context as never)
   ).deleteOnTermination;
 }
 
@@ -90,91 +115,92 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
   let provider: EC2Provider;
   beforeEach(() => {
     mockSend.mockReset();
+    amiOnly();
     provider = new EC2Provider();
   });
 
-  it('reverts a flag when the template lists its devices in another order than the read', () => {
+  it('reverts a flag when the template lists its devices in another order than the read', async () => {
     // Every member the read holds is declared, /dev/sdb before the root.
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { ...READ_MEMBERS['/dev/sdb'], DeleteOnTermination: true } },
       { DeviceName: '/dev/xvda', Ebs: { ...READ_MEMBERS['/dev/xvda'], DeleteOnTermination: true } },
     ];
     const read = [readMapping('/dev/xvda', true), readMapping('/dev/sdb', false)];
-    expect(plan(provider, desired, read)).toEqual([
+    expect(await plan(provider, desired, read)).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: true },
     ]);
   });
 
-  it('disarms a declared false on a sparse template baseline flipped to true out of band', () => {
+  it('disarms a declared false on a sparse template baseline flipped to true out of band', async () => {
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: false } },
     ];
     const read = [readMapping('/dev/sdb', true)];
-    expect(plan(provider, desired, read)).toEqual([
+    expect(await plan(provider, desired, read)).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: false },
     ]);
   });
 
-  it('accepts CloudFormation stringly scalars on the declared side', () => {
+  it('accepts CloudFormation stringly scalars on the declared side', async () => {
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { VolumeSize: '1', Encrypted: 'false', DeleteOnTermination: 'false' } },
     ];
-    expect(plan(provider, desired, [readMapping('/dev/sdb', true)])).toEqual([
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', true)])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: false },
     ]);
   });
 
-  it('never sends a flag the baseline does not declare, whatever the read holds', () => {
+  it('never sends a flag the baseline does not declare, whatever the read holds', async () => {
     const desired = [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1 } }];
-    expect(plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
-    expect(plan(provider, desired, [readMapping('/dev/sdb', true)])).toBeUndefined();
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', true)])).toBeUndefined();
   });
 
-  it('sends nothing when a declared member other than the flag differs', () => {
+  it('sends nothing when a declared member other than the flag differs', async () => {
     const desired = [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 5, DeleteOnTermination: true } }];
-    expect(plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
   });
 
-  it('sends nothing when a declared member is absent from the read', () => {
+  it('sends nothing when a declared member is absent from the read', async () => {
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { KmsKeyId: 'alias/aws/ebs', DeleteOnTermination: true } },
     ];
-    expect(plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', false)])).toBeUndefined();
   });
 
-  it('sends nothing when a device pairs with none on the other side', () => {
-    const sdb = { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } };
+  it('sends nothing when a device pairs with none on the other side', async () => {
+    // A new volume's size has no launch value, so /dev/sdb declares it.
+    const sdb = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: true } };
+    expect(await plan(provider, [sdb], [readMapping('/dev/sdb', false)])).toEqual([
+      { DeviceName: '/dev/sdb', DeleteOnTermination: true },
+    ]);
     // A declared EBS device the read lacks.
-    expect(
-      plan(provider, [sdb, { DeviceName: '/dev/sdc', Ebs: { DeleteOnTermination: true } }], [
+    expect(await plan(provider, [sdb, { DeviceName: '/dev/sdc', Ebs: { DeleteOnTermination: true } }], [
         readMapping('/dev/sdb', false),
       ])
     ).toBeUndefined();
     // A read device the baseline lacks.
-    expect(
-      plan(provider, [sdb], [readMapping('/dev/sdb', false), readMapping('/dev/sdc', true)])
+    expect(await plan(provider, [sdb], [readMapping('/dev/sdb', false), readMapping('/dev/sdc', true)])
     ).toBeUndefined();
   });
 
-  it('a declared NoDevice mapping the read never reports needs no partner (go-to-k/cdkd#8438)', () => {
+  it('a declared NoDevice mapping the read never reports needs no partner (go-to-k/cdkd#8438)', async () => {
     const desired = [
       { DeviceName: '/dev/sdd', NoDevice: {} },
-      { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: true } },
     ];
-    expect(plan(provider, desired, [readMapping('/dev/sdb', false)])).toEqual([
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', false)])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: true },
     ]);
     // ...but a live volume at its device is a difference.
-    expect(
-      plan(provider, desired, [readMapping('/dev/sdb', false), { DeviceName: '/dev/sdd', Ebs: { DeleteOnTermination: true } }])
+    expect(await plan(provider, desired, [readMapping('/dev/sdb', false), { DeviceName: '/dev/sdd', Ebs: { DeleteOnTermination: true } }])
     ).toBeUndefined();
   });
 
-  it('compares the mapping members beside Ebs, and Ebs presence, too', () => {
+  it('compares the mapping members beside Ebs, and Ebs presence, too', async () => {
     const read = [readMapping('/dev/sdb', false)];
     // A declared VirtualName the read does not hold.
-    expect(
-      plan(provider, [{ DeviceName: '/dev/sdb', VirtualName: 'ephemeral0', Ebs: { DeleteOnTermination: true } }], read)
+    expect(await plan(provider, [{ DeviceName: '/dev/sdb', VirtualName: 'ephemeral0', Ebs: { VolumeSize: 1, DeleteOnTermination: true } }], read)
     ).toBeUndefined();
     // A bare declared device beside a live volume, and the read's flag not declared.
     expect(revertMappingsDifferOnlyInDeleteOnTermination(read, [{ DeviceName: '/dev/sdb' }])).toBe(false);
@@ -190,23 +216,44 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     ).toBe(false);
   });
 
-  it('falls back to position when a device name repeats', () => {
+  it('sends nothing for a volume replaced out of band (a member the read keeps that the baseline lacks)', async () => {
+    // An observed capture holding only the flag (a volume read that failed at
+    // capture), and a 100 GiB gp3 volume there now: neither its size nor its
+    // type is a launch value, so no flag is sent for it.
+    const sparse = [{ DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } }];
+    const replaced = {
+      DeviceName: '/dev/sdb',
+      Ebs: { DeleteOnTermination: false, VolumeType: 'gp3', VolumeSize: 100, Iops: 3000, Throughput: 125, Encrypted: false, SnapshotId: '' },
+    };
+    expect(await plan(provider, sparse, [replaced])).toBeUndefined();
+    // A template baseline, the same size and type, but restored from another snapshot.
+    const declared = [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: true } }];
+    const restored = { DeviceName: '/dev/sdb', Ebs: { ...READ_MEMBERS['/dev/sdb'], SnapshotId: 'snap-0bbbbbbbbbbbbbbbb', DeleteOnTermination: false } };
+    expect(await plan(provider, declared, [restored])).toBeUndefined();
+    // The same volume as launched: the flag is sent.
+    expect(await plan(provider, declared, [readMapping('/dev/sdb', false)])).toEqual([
+      { DeviceName: '/dev/sdb', DeleteOnTermination: true },
+    ]);
+  });
+
+  it('falls back to position when a device name repeats', async () => {
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
       { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: false } },
     ];
-    const read = [readMapping('/dev/sdb', false), readMapping('/dev/sdb', false)];
+    const flag = { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: false } };
+    const read = [flag, { ...flag }];
     expect(pairBlockDeviceMappings(desired, read)).toEqual(read);
     expect(revertMappingsDifferOnlyInDeleteOnTermination(read, desired)).toBe(true);
   });
 
-  it('a deploy (template against template) still pairs by position and replaces on a reorder', () => {
+  it('a deploy (template against template) still pairs by position and replaces on a reorder', async () => {
     const a = { DeviceName: '/dev/xvda', Ebs: { VolumeSize: 8, DeleteOnTermination: true } };
     const b = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: false } };
     const bFlipped = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: true } };
     expect(instanceBlockDeviceMappingsChangeReplaces([a, b], [bFlipped, a])).toBe(true);
-    expect(plan(provider, [bFlipped, a], [a, b], {})).toBeUndefined();
-    expect(plan(provider, [a, bFlipped], [a, b], {})).toEqual([
+    expect(await plan(provider, [bFlipped, a], [a, b], {})).toBeUndefined();
+    expect(await plan(provider, [a, bFlipped], [a, b], {})).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: true },
     ]);
   });
@@ -273,7 +320,7 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
       resolvePrincipalUniqueId: async () => undefined,
     });
     expect(changes.map((c) => c.path)).toEqual(['BlockDeviceMappings']);
-    expect(plan(provider, properties.BlockDeviceMappings, aws['BlockDeviceMappings'] as unknown[])).toEqual([
+    expect(await plan(provider, properties.BlockDeviceMappings, aws['BlockDeviceMappings'] as unknown[])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: false },
     ]);
     // Once the flag is back, the out-of-order template compares clean.

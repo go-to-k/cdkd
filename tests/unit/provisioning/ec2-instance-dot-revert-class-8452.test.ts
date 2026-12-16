@@ -1,8 +1,23 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 
+const AMI = 'ami-0123456789abcdef0';
+
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => {
-    const client = { send: vi.fn(), config: { region: () => Promise.resolve('us-east-1') } };
+    // DescribeImages: an AL2023-shaped AMI, a gp3 8 GiB root at /dev/xvda.
+    const send = vi.fn(() =>
+      Promise.resolve({
+        Images: [
+          {
+            ImageId: 'ami-0123456789abcdef0',
+            BlockDeviceMappings: [
+              { DeviceName: '/dev/xvda', Ebs: { VolumeType: 'gp3', VolumeSize: 8, SnapshotId: 'snap-0aaaaaaaaaaaaaaaa' } },
+            ],
+          },
+        ],
+      })
+    );
+    const client = { send, config: { region: () => Promise.resolve('us-east-1') } };
     return { ec2: client, cloudControl: client };
   },
 }));
@@ -29,15 +44,18 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { revertComparedMappings } from '../../../src/provisioning/providers/ec2/instance-delete-on-termination.js';
 
 /**
  * go-to-k/cdkd#8452, the class: a `cdkd drift --revert` of an instance's
  * `Ebs.DeleteOnTermination` against a baseline in ANY device order and with
- * ANY subset of the read's members declared. Over every order of three
- * devices × every declared/live flag combination × rotating member subsets,
- * the plan sends exactly the declared flags that differ from the read, and
- * nothing for an undeclared one; a declared member changed out of band sends
- * nothing at all.
+ * ANY subset of the read's members declared, through `update()`'s gate on
+ * the read as the drift comparison projects it. Over every order of three
+ * devices × every declared/live flag combination × rotating member subsets:
+ * while each mapping declares every member the launch did not derive
+ * (`REQUIRED`), the plan sends exactly the declared flags that differ from
+ * the read, never an undeclared one; otherwise, and whenever a declared
+ * member changed out of band, it sends nothing at all.
  */
 
 type Bag = Record<string, unknown>;
@@ -46,7 +64,13 @@ const DEVICES = ['/dev/xvda', '/dev/sdb', '/dev/sdc'] as const;
 const READ: Record<string, Bag> = {
   '/dev/xvda': { VolumeType: 'gp3', VolumeSize: 8, Iops: 3000, Throughput: 125, Encrypted: false, SnapshotId: 'snap-0aaaaaaaaaaaaaaaa' },
   '/dev/sdb': { VolumeType: 'gp2', VolumeSize: 1, Iops: 100, Encrypted: false, SnapshotId: '' },
-  '/dev/sdc': { VolumeType: 'io2', VolumeSize: 4, Iops: 200, Encrypted: true, KmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k', SnapshotId: '' },
+  '/dev/sdc': { VolumeType: 'gp3', VolumeSize: 2, Iops: 3000, Throughput: 125, Encrypted: true, KmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k', SnapshotId: '' },
+};
+/** The members of each volume with no launch value: a new volume's size, a non-gp2 type. */
+const REQUIRED: Record<string, readonly string[]> = {
+  '/dev/xvda': [],
+  '/dev/sdb': ['VolumeSize'],
+  '/dev/sdc': ['VolumeType', 'VolumeSize'],
 };
 const MEMBER_SUBSETS: ReadonlyArray<readonly string[]> = [
   [],
@@ -71,54 +95,72 @@ function product<T>(choices: readonly T[], n: number): T[][] {
 
 const provider = new EC2Provider();
 
-function revertPlan(desired: unknown[], read: unknown[]) {
+async function revertPlan(desired: unknown[], read: unknown[]) {
+  const after = { ImageId: AMI, BlockDeviceMappings: desired };
+  const before = { ImageId: AMI, BlockDeviceMappings: read };
+  const context = { desiredFromAwsReadback: true } as never;
   return (
     provider.planInstanceMemberUpdates(
       'Inst',
       'i-1',
       'AWS::EC2::Instance',
-      { BlockDeviceMappings: desired },
-      { BlockDeviceMappings: read },
-      { desiredFromAwsReadback: true } as never
+      after,
+      before,
+      context,
+      await revertComparedMappings(provider, after, before, context)
     ).deleteOnTermination ?? []
   );
 }
 
 describe('drift --revert DeleteOnTermination over the order × declaration space (go-to-k/cdkd#8452)', () => {
-  it('sends exactly the declared flags that differ, never an undeclared one', () => {
+  it('sends exactly the declared flags that differ, never an undeclared one', async () => {
     let cases = 0;
     let flipCases = 0;
     let reordered = 0;
+    let incomplete = 0;
     for (const order of permutations(DEVICES)) {
       for (const declared of product(DECLARED, 3)) {
-        for (const live of product(LIVE, 3)) {
+        for (const [live, withRequired] of product(LIVE, 3).flatMap((l) => [
+          [l, true] as const,
+          [l, false] as const,
+        ])) {
           const at = (device: string) => DEVICES.indexOf(device as (typeof DEVICES)[number]);
           const read = DEVICES.map((d, i) => ({ DeviceName: d, Ebs: { DeleteOnTermination: live[i], ...READ[d] } }));
           const desired = order.map((d, pos) => {
             const i = at(d);
-            const members = MEMBER_SUBSETS[(cases + pos) % MEMBER_SUBSETS.length]!;
+            const rotated = MEMBER_SUBSETS[(cases + pos) % MEMBER_SUBSETS.length]!;
+            const members = withRequired ? [...new Set([...rotated, ...REQUIRED[d]!])] : rotated;
             const ebs: Bag = Object.fromEntries(members.filter((m) => m in READ[d]!).map((m) => [m, READ[d]![m]]));
             if (declared[i] !== undefined) ebs['DeleteOnTermination'] = declared[i];
             return { DeviceName: d, Ebs: ebs };
           });
-          const expected = order
-            .filter((d) => declared[at(d)] !== undefined && declared[at(d)] !== live[at(d)])
-            .map((d) => ({ DeviceName: d, DeleteOnTermination: declared[at(d)] }));
-          const flips = revertPlan(desired, read);
+          // A volume whose read keeps a member the baseline lacks is not the
+          // launched one: the whole mapping list differs beyond the flag.
+          const complete = desired.every((m) =>
+            REQUIRED[m.DeviceName]!.every((member) => member in m.Ebs)
+          );
+          const expected = complete
+            ? order
+                .filter((d) => declared[at(d)] !== undefined && declared[at(d)] !== live[at(d)])
+                .map((d) => ({ DeviceName: d, DeleteOnTermination: declared[at(d)] }))
+            : [];
+          const flips = await revertPlan(desired, read);
           expect(flips, JSON.stringify({ order, declared, live })).toEqual(expected);
           for (const f of flips) expect(declared[at(f.DeviceName)]).toBe(f.DeleteOnTermination);
           cases++;
+          if (!complete) incomplete++;
           if (expected.length > 0) flipCases++;
           if (order.join() !== DEVICES.join() && expected.length > 0) reordered++;
         }
       }
     }
-    expect(cases).toBe(6 * 27 * 8);
-    expect(flipCases).toBe(912);
-    expect(reordered).toBe(760);
-  });
+    expect(cases).toBe(6 * 27 * 8 * 2);
+    expect(incomplete).toBe(1080);
+    expect(flipCases).toBe(1063);
+    expect(reordered).toBe(881);
+});
 
-  it('a declared member changed out of band sends nothing, in any order', () => {
+  it('a declared member changed out of band sends nothing, in any order', async () => {
     let cases = 0;
     for (const order of permutations(DEVICES)) {
       for (const changed of DEVICES) {
@@ -129,7 +171,7 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
             if (d === changed) ebs[member] = member === 'Encrypted' ? !READ[d]![member] : `${String(READ[d]![member])}x`;
             return { DeviceName: d, Ebs: ebs };
           });
-          expect(revertPlan(desired, read), `${order.join()} ${changed} ${member}`).toEqual([]);
+          expect(await revertPlan(desired, read), `${order.join()} ${changed} ${member}`).toEqual([]);
           cases++;
         }
       }
