@@ -56,6 +56,13 @@ import {
   notFoundInCatalog,
 } from './ids-catalog.js';
 import { CONNECTION_KEYS } from './readback-keys.js';
+import {
+  authenticationConfigurationAsCfn,
+  connectionRevertRefusal,
+  withoutConnectionCredentials,
+  withoutEmptyPhysicalRequirements,
+} from './readback-blocks.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function connectionWrapMaskedError(
@@ -204,7 +211,14 @@ export async function connectionUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Connection ${logicalId}: ${v(physicalId)}`);
-  const connectionInput = properties['ConnectionInput'] as Record<string, unknown> | undefined;
+  // go-to-k/cdkd#8439: a revert never replays a template credential (no read
+  // returns one): the read's `SecretArn` keeps the one AWS stores. Nor does it
+  // send the read's empty physical-requirements placeholder, which AWS refuses.
+  const sentProperties =
+    context?.desiredFromAwsReadback === true
+      ? withoutEmptyPhysicalRequirements(withoutConnectionCredentials(properties))
+      : properties;
+  const connectionInput = sentProperties['ConnectionInput'] as Record<string, unknown> | undefined;
   if (!connectionInput) {
     throw new ProvisioningError(
       `ConnectionInput is required for Glue Connection update ${logicalId}`,
@@ -241,6 +255,24 @@ export async function connectionUpdate(
     debug: log.debug,
     mask: log.mask,
   });
+  // go-to-k/cdkd#8439: a revert that AWS would refuse, or that would need a
+  // credential no read returns, is refused before any write.
+  if (context?.desiredFromAwsReadback === true) {
+    const refusal = connectionRevertRefusal(
+      connectionInput,
+      previousProperties?.['ConnectionInput']
+    );
+    if (refusal !== undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Glue Connection ${logicalId}: drift --revert not sent: ${refusal}`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      );
+    }
+  }
   // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call,
   // so a half-applied update never untags on the strength of it.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
@@ -423,6 +455,9 @@ export async function connectionReadCurrentState(
       ? pickDefined(conn.PhysicalConnectionRequirements as Record<string, unknown>)
       : {},
   };
+  // go-to-k/cdkd#8439: `UpdateConnection` refuses a connection holding one without it.
+  const auth = authenticationConfigurationAsCfn(conn.AuthenticationConfiguration);
+  if (auth !== undefined) ci['AuthenticationConfiguration'] = auth;
   const name = conn.Name ?? physicalId;
   return withRecordedCatalogId(
     {
@@ -514,5 +549,8 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
+  /** go-to-k/cdkd#8439: the authentication block's credential members, in no read. */
+  canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
+    withoutConnectionCredentials(properties),
   refuseCreate: connectionCreatePreflight,
 };

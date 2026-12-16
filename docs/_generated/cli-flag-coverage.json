@@ -4007,6 +4007,7 @@
     "--configuration-token",
     "--connect-instance-id",
     "--connection-arn",
+    "--connection-input",
     "--connection-name",
     "--consumer-name",
     "--container-host",

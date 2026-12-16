@@ -14022,6 +14022,7 @@
         "final-snapshot-delete-parameters",
         "full-stack-demo",
         "global-cluster-and-force-options",
+        "glue-update-hardening",
         "iam-access-key",
         "import-secret-observed",
         "lambda-esm-documentdb",
@@ -14109,6 +14110,9 @@
         "global-cluster-and-force-options": [
           "l1",
           "literal"
+        ],
+        "glue-update-hardening": [
+          "l2"
         ],
         "iam-access-key": [
           "l2"
