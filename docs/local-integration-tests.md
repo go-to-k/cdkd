@@ -204,7 +204,7 @@ values a deploy decides:
 | --- | --- | --- | --- |
 | A literal, or a string built from literals | Passed as it is | Passed as it is | Passed as it is |
 | `Ref` of a resource | Dropped with a warning naming the variable | The deployed value | The deployed value |
-| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Only where the command can read it back; otherwise dropped with a warning |
+| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Read back from the deployed resource; dropped with a warning naming the cause when that read fails |
 | An SSM-typed parameter, such as `valueForStringParameter` | Dropped with a warning naming the variable | The parameter's value | The parameter's value |
 
 Synthesize with the same CDK context (`-c`) as the shared stack's deploy, or
