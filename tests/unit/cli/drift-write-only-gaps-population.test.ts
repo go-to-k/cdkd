@@ -116,19 +116,30 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Lambda::Function SnapStart.ApplyOn',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
   'AWS::S3::Bucket ReplicationConfiguration.Rules.*.Prefix',
-  // The read returns the member, mapped in the CloudFormation shape (go-to-k/cdkd#8439).
-  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
-  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
-  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
-  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
-  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
-  'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
-  'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
   // A legacy spelling the read reports in its current one (a peer group's id, the plural / object lifecycle forms): declared unreadable it would be filled beside that one.
   'AWS::EC2::SecurityGroup SecurityGroupIngress.*.SourceSecurityGroupName',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
   'AWS::S3::Bucket LifecycleConfiguration.Rules.*.Transition',
+  // go-to-k/cdkd#8439: the read returns the block (type, secret ARN, KMS key);
+  // its credential members are in no read and the provider's
+  // canonicalizeDriftProperties leaves them out of both sides, never filled:
+  // a revert keeps the credential AWS stores rather than replaying one.
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.AuthenticationType',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.KmsKeyArn',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
+  'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
+  // The AWS read API returns the member, but cdkd's read does not map it yet:
+  // a Glue view (go-to-k/cdkd#8457, not round-trippable for ATHENA) and a
+  // Firehose Snowflake destination (go-to-k/cdkd#8458).
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
+  'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
+  'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
   // Unhandled by design on the SDK provider (`unhandledByDesign`): a resource declaring the container is routed through Cloud Control, whose schema lookup covers it.
   'AWS::ApiGatewayV2::Api BodyS3Location.Bucket',
   'AWS::ApiGatewayV2::Api BodyS3Location.Etag',

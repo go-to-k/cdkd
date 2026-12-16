@@ -38,7 +38,6 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
-import { viewDefinitionAsCfn } from './readback-blocks.js';
 
 /**
  * The live table state the two merges need: its current `Parameters` (for
@@ -373,9 +372,6 @@ export async function readTable(
   if (table.TargetTable) {
     tableInput['TargetTable'] = table.TargetTable as unknown as Record<string, unknown>;
   }
-  // go-to-k/cdkd#8439: a multi-dialect view, in the input shape `UpdateTable` takes.
-  const viewDefinition = viewDefinitionAsCfn(table.ViewDefinition);
-  if (viewDefinition !== undefined) tableInput['ViewDefinition'] = viewDefinition;
 
   // CFn schema accepts BOTH nested `TableInput.Name` AND top-level
   // `Name` (see #613 B-bucket fix in createTable). Surface both so

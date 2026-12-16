@@ -1,27 +1,24 @@
 /**
- * go-to-k/cdkd#8439: two `UpdateTable` / `UpdateConnection` containers whose
- * read used to leave a block out, mapped here in the CloudFormation shape:
- *
- * - `TableInput.ViewDefinition` (a multi-dialect view), from
- *   `GetTable.Table.ViewDefinition`;
- * - `ConnectionInput.AuthenticationConfiguration`, from
- *   `GetConnection.Connection.AuthenticationConfiguration`.
- *
- * Without them a revert of any other drift sent the container without the
- * block, which AWS refused (measured us-east-1, 2026-12-16: an `UpdateTable`
- * of a view with `StorageDescriptor` but no `ViewDefinition`, an
- * `UpdateConnection` of a connection holding one with none), drift never saw
- * a change to the block, and a template baseline reported it removed on every
+ * go-to-k/cdkd#8439: a Glue connection's `ConnectionInput.AuthenticationConfiguration`,
+ * which `GetConnection` returns and the read used to leave out. Without it a
+ * revert of any other drift sent `UpdateConnection` without the block, which
+ * AWS refuses on a connection holding one ("ConnectionInput.Authentication
+ * Configuration is required.", measured us-east-1, 2026-12-16), drift never
+ * saw a change to it, and a template baseline reported it removed on every
  * run.
  *
- * Each mapper keeps only the CloudFormation members the read returns, by name,
+ * The mapper keeps only the CloudFormation members the read returns, by name,
  * so a member AWS adds to the response later (or a credential) is never
- * carried into a baseline or a revert. The credential members a connection
- * takes (`BasicAuthenticationCredentials`, `CustomAuthenticationCredentials`,
- * OAuth2 `AuthorizationCodeProperties` / `OAuth2Credentials`) are not in the
- * read's model: they are the provider's drift-unknown paths
- * ({@link CONNECTION_UNREADABLE_AUTH_PATHS}), so a revert fills the template's
- * value back in (`write-only-gaps.ts`).
+ * carried into a baseline or a revert.
+ *
+ * The credential members a connection takes (`BasicAuthenticationCredentials`,
+ * `CustomAuthenticationCredentials`, OAuth2 `AuthorizationCodeProperties` /
+ * `OAuth2Credentials`) are in no read: Glue stores them in a secret and
+ * returns its `SecretArn`. They are left out of both drift comparison sides
+ * ({@link withoutConnectionCredentials}) and never sent back: a revert sends
+ * the read's `SecretArn`, which keeps the credential AWS stores (measured for
+ * BASIC), and never replays a template credential, which may no longer be the
+ * one behind that secret, or a single-use OAuth2 authorization code.
  */
 import { asRecord } from './shared.js';
 
@@ -38,73 +35,89 @@ function pick(value: unknown, keys: readonly string[]): Bag | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-const VIEW_REPRESENTATION_KEYS = [
-  'Dialect',
-  'DialectVersion',
-  'ViewOriginalText',
-  'ViewExpandedText',
-  'ValidationConnection',
-] as const;
-
-/**
- * `GetTable`'s `ViewDefinition` as CloudFormation's `ViewDefinitionInput`:
- * `Definer`, `IsProtected`, `SubObjects` and each representation's five
- * members. Measured on a SPARK view (us-east-1, 2026-12-16): every one comes
- * back, `IsProtected` as `true` when not declared; an ATHENA representation's
- * `ValidationConnection` was echoed in the table's requested change.
- * Read-only members (`IsManaged`, `ViewVersionId`, a representation's
- * `IsStale`, ...) are left out: `UpdateTable` takes the input shape.
- * `undefined` when the table holds no view, or an empty block.
- */
-export function viewDefinitionAsCfn(value: unknown): Bag | undefined {
-  if (asRecord(value) === undefined) return undefined;
-  const view: Bag = pick(value, ['Definer', 'IsProtected', 'SubObjects']) ?? {};
-  const reps = asRecord(value)?.['Representations'];
-  if (Array.isArray(reps)) {
-    view['Representations'] = reps.map((rep) => pick(rep, VIEW_REPRESENTATION_KEYS) ?? {});
-  }
-  // An empty block is no view: sent back, it would be an empty `ViewDefinition`.
-  return Object.keys(view).length > 0 ? view : undefined;
-}
-
 /**
  * `GetConnection`'s `AuthenticationConfiguration` as CloudFormation's
  * `AuthenticationConfigurationInput`: `AuthenticationType`, `SecretArn`,
- * `KmsKeyArn` and `OAuth2Properties` without its credential members. A
- * template declaring `BasicAuthenticationCredentials` reads back the
- * `SecretArn` of the secret Glue made for them (measured on a MYSQL
- * connection, us-east-1, 2026-12-16). `CredentialBrokerProperties` is no
- * CloudFormation member. `undefined` when the connection holds none, or one
- * without an `AuthenticationType`.
+ * `KmsKeyArn` and `OAuth2Properties` without its credential members, its
+ * `OAuth2ClientApplication` read whether or not a sibling is set. A template
+ * declaring `BasicAuthenticationCredentials` reads back the `SecretArn` of the
+ * secret Glue made for them (measured on a MYSQL connection, us-east-1,
+ * 2026-12-16). `CredentialBrokerProperties` is no CloudFormation member.
+ * `undefined` when the connection holds none, or one without an
+ * `AuthenticationType` (the block's one required member: sent back whole, a
+ * block without it is one `UpdateConnection` refuses).
  */
 export function authenticationConfigurationAsCfn(value: unknown): Bag | undefined {
   const auth = pick(value, ['AuthenticationType', 'SecretArn', 'KmsKeyArn']);
-  // `AuthenticationType` is the block's one required member: a block without
-  // it, sent back whole, is one `UpdateConnection` refuses.
   if (auth === undefined || auth['AuthenticationType'] === undefined) return undefined;
-  const oauth = pick(asRecord(value)?.['OAuth2Properties'], [
-    'OAuth2GrantType',
-    'TokenUrl',
-    'TokenUrlParametersMap',
+  const oauthIn = asRecord(asRecord(value)?.['OAuth2Properties']);
+  const oauth: Bag = pick(oauthIn, ['OAuth2GrantType', 'TokenUrl', 'TokenUrlParametersMap']) ?? {};
+  const app = pick(oauthIn?.['OAuth2ClientApplication'], [
+    'AWSManagedClientApplicationReference',
+    'UserManagedClientApplicationClientId',
   ]);
-  if (oauth !== undefined) {
-    const app = pick(asRecord(asRecord(value)?.['OAuth2Properties'])?.['OAuth2ClientApplication'], [
-      'AWSManagedClientApplicationReference',
-      'UserManagedClientApplicationClientId',
-    ]);
-    if (app !== undefined) oauth['OAuth2ClientApplication'] = app;
-    auth['OAuth2Properties'] = oauth;
-  }
+  if (app !== undefined) oauth['OAuth2ClientApplication'] = app;
+  if (Object.keys(oauth).length > 0) auth['OAuth2Properties'] = oauth;
   return auth;
 }
 
+const CREDENTIAL_MEMBERS = ['BasicAuthenticationCredentials', 'CustomAuthenticationCredentials'];
+const OAUTH2_CREDENTIAL_MEMBERS = ['AuthorizationCodeProperties', 'OAuth2Credentials'];
+
 /**
- * The credential members of a connection's `AuthenticationConfiguration`,
- * which `GetConnection` never returns (no member of its response model).
+ * The provider's `canonicalizeDriftProperties` for `AWS::Glue::Connection`:
+ * `properties` without the authentication block's credential members, which
+ * no read returns. Applied to both comparison sides, so a declared
+ * credential is never reported removed; not a drift-unknown path, so a
+ * revert never fills one back in. Returns the input by identity when it holds
+ * none; never mutates it.
  */
-export const CONNECTION_UNREADABLE_AUTH_PATHS = [
-  'ConnectionInput.AuthenticationConfiguration.BasicAuthenticationCredentials',
-  'ConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials',
-  'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties',
-  'ConnectionInput.AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials',
-] as const;
+export function withoutConnectionCredentials(properties: Bag): Bag {
+  const input = asRecord(properties['ConnectionInput']);
+  const auth = asRecord(input?.['AuthenticationConfiguration']);
+  if (input === undefined || auth === undefined) return properties;
+  const oauth = asRecord(auth['OAuth2Properties']);
+  const holds =
+    CREDENTIAL_MEMBERS.some((key) => key in auth) ||
+    (oauth !== undefined && OAUTH2_CREDENTIAL_MEMBERS.some((key) => key in oauth));
+  if (!holds) return properties;
+  const nextAuth: Bag = { ...auth };
+  for (const key of CREDENTIAL_MEMBERS) delete nextAuth[key];
+  if (oauth !== undefined) {
+    const nextOauth: Bag = { ...oauth };
+    for (const key of OAUTH2_CREDENTIAL_MEMBERS) delete nextOauth[key];
+    nextAuth['OAuth2Properties'] = nextOauth;
+  }
+  return { ...properties, ConnectionInput: { ...input, AuthenticationConfiguration: nextAuth } };
+}
+
+/**
+ * Why a `drift --revert` must not send this connection's `ConnectionInput`
+ * (`desired`, built from the read and the baseline) over the live one
+ * (`previous`, the read), or `undefined` when it may. Refused before any write,
+ * as AWS would refuse it anyway or cdkd cannot vouch for it:
+ *
+ * - the live connection holds an authentication block the desired input
+ *   lacks: a baseline recorded before cdkd read the block (#8456), and AWS
+ *   refuses an update without it;
+ * - its `AuthenticationType` is not `BASIC`: re-sending an OAuth2 or custom
+ *   block without the credentials no read returns is measured for no type
+ *   but BASIC, and replaying a template credential is never done.
+ */
+export function connectionRevertRefusal(desired: unknown, previous: unknown): string | undefined {
+  const desiredAuth = asRecord(asRecord(desired)?.['AuthenticationConfiguration']);
+  const liveAuth = asRecord(asRecord(previous)?.['AuthenticationConfiguration']);
+  if (desiredAuth === undefined) {
+    return liveAuth === undefined
+      ? undefined
+      : `the update would omit the connection's AuthenticationConfiguration, which AWS refuses: ` +
+          `its drift baseline was recorded before cdkd read that block. Record the live block with ` +
+          `'cdkd drift --accept' or 'cdkd state refresh-observed', or apply the template with 'cdkd deploy'`;
+  }
+  const type = desiredAuth['AuthenticationType'];
+  return type === 'BASIC'
+    ? undefined
+    : `cdkd re-sends a connection's AuthenticationConfiguration only for BASIC authentication ` +
+        `(this one is ${typeof type === 'string' ? type : 'of no readable type'}): its credentials ` +
+        `sit in a secret no read returns. Apply the template with 'cdkd deploy'`;
+}

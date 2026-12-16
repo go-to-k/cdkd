@@ -1,19 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8439: `GetTable` returns a multi-dialect view's
-// `ViewDefinition` and `GetConnection` a connection's
-// `AuthenticationConfiguration`, and the SDK reads now map both. Real
-// `cdkd drift`, real Glue providers, a mocked Glue client answering as AWS
-// did (us-east-1, 2026-12-16, throwaway view / MYSQL connections):
-// - an `UpdateTable` of a view without `ViewDefinition` but with
-//   `StorageDescriptor` is refused ("Updating the storage descriptor of a Glue
-//   view is not supported."), with `ViewDefinition` and no `ViewUpdateAction`
-//   too; with both and `ADD_OR_REPLACE` it is taken;
-// - an `UpdateConnection` of a connection holding an authentication
-//   configuration without one is refused ("ConnectionInput.Authentication
-//   Configuration is required."); one sending the read's type and secret ARN,
-//   with or without the template's basic credentials beside it, is taken.
+// go-to-k/cdkd#8439: `GetConnection` returns a connection's
+// `AuthenticationConfiguration`, and the SDK read now maps it. Real
+// `cdkd drift`, real Glue connection provider, a mocked Glue client answering
+// as AWS did (us-east-1, 2026-12-16, throwaway MYSQL connections): an
+// `UpdateConnection` of a connection holding an authentication configuration
+// without one is refused ("ConnectionInput.AuthenticationConfiguration is
+// required."); one sending the read's type and secret ARN is taken. The
+// credentials no read returns are never compared and never sent back.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -108,88 +103,20 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   },
 }));
 
+
 import { InvalidInputException } from '@aws-sdk/client-glue';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
-import { GlueConnectionProvider, GlueProvider } from '../../../src/provisioning/providers/glue-provider.js';
+import { GlueConnectionProvider } from '../../../src/provisioning/providers/glue-provider.js';
 
-const DEFINER = 'arn:aws:iam::000000000000:role/view-definer';
-const SQL = 'SELECT 1 AS c';
-const COLUMNS = [{ Name: 'c', Type: 'int' }];
 const GLUE_SECRET = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:glue!000000000000-conn-AbCdEf';
 const OWN_SECRET = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:conn-creds-AbCdEf';
 const PASSWORD = 'template-basic-password-8439';
 const MYSQL = { HOST: 'db.example.com', PORT: '3306', DATABASE: 'app' };
 
-type Rep = Record<string, unknown>;
-const live = vi.hoisted(() => ({
-  description: undefined as string | undefined,
-  reps: [] as Array<Record<string, unknown>>,
-  version: 0,
-  conn: {} as Record<string, unknown>,
-  hideValidation: false,
-}));
+const live = vi.hoisted(() => ({ conn: {} as Record<string, unknown> }));
 
 const fail = (message: string) => new InvalidInputException({ message, $metadata: {} });
-
-function getTable(): Record<string, unknown> {
-  return {
-    Table: {
-      Name: 'v',
-      DatabaseName: 'db',
-      ...(live.description !== undefined && { Description: live.description }),
-      Retention: 0,
-      StorageDescriptor: {
-        Columns: structuredClone(COLUMNS),
-        Compressed: false,
-        NumberOfBuckets: 0,
-        SerdeInfo: {},
-        SortColumns: [],
-        StoredAsSubDirectories: false,
-      },
-      TableType: 'VIRTUAL_VIEW',
-      IsRegisteredWithLakeFormation: true,
-      CatalogId: '000000000000',
-      VersionId: String(live.version),
-      ViewDefinition: {
-        IsProtected: true,
-        IsManaged: false,
-        Definer: DEFINER,
-        ViewVersionId: 0,
-        SubObjects: [],
-        SubObjectVersionIds: [],
-        // A read that never returns `ValidationConnection` (unmeasured on a stored view).
-        Representations: live.reps.map((r) => {
-          const { ValidationConnection: _v, ...rest } = r;
-          return { ...(live.hideValidation ? rest : r), IsStale: false };
-        }),
-      },
-      IsMultiDialectView: true,
-      IsMaterializedView: false,
-    },
-  };
-}
-
-function updateTable(input: Record<string, unknown>): Record<string, unknown> {
-  const ti = input['TableInput'] as Record<string, unknown>;
-  const vd = ti['ViewDefinition'] as { Representations?: Rep[] } | undefined;
-  if (vd === undefined && ti['StorageDescriptor'] !== undefined) {
-    throw fail('Updating the storage descriptor of a Glue view is not supported.');
-  }
-  if (vd !== undefined && input['ViewUpdateAction'] === undefined) {
-    throw fail('View update action must be one of: [ADD, REPLACE, ADD_OR_REPLACE, DROP]');
-  }
-  if (vd !== undefined && ti['StorageDescriptor'] === undefined) {
-    throw fail('Storage Descriptor and columns must be provided with View Definition!');
-  }
-  for (const r of vd?.Representations ?? []) {
-    if ('IsStale' in r) throw fail('Unknown member IsStale');
-  }
-  live.description = ti['Description'] as string | undefined;
-  if (vd?.Representations) live.reps = structuredClone(vd.Representations);
-  live.version += 1;
-  return {};
-}
 
 function updateConnection(input: Record<string, unknown>): Record<string, unknown> {
   const ci = input['ConnectionInput'] as Record<string, unknown>;
@@ -203,7 +130,10 @@ function updateConnection(input: Record<string, unknown>): Record<string, unknow
     Description: ci['Description'],
     ConnectionProperties: ci['ConnectionProperties'],
     // Basic credentials without a secret ARN: AWS kept the type alone (measured).
-    AuthenticationConfiguration: basic !== undefined && rest['SecretArn'] === undefined ? { AuthenticationType: rest['AuthenticationType'] } : rest,
+    AuthenticationConfiguration:
+      basic !== undefined && rest['SecretArn'] === undefined
+        ? { AuthenticationType: rest['AuthenticationType'] }
+        : rest,
   };
   return {};
 }
@@ -251,24 +181,41 @@ const lastSaved = (): { state: StackState; etag: string } => {
   return { state: structuredClone(calls[calls.length - 1]![2] as StackState), etag: '"etag-2"' };
 };
 
-const record = (type: string, physicalId: string, extra: Partial<ResourceState>) => ({
+
+const base = { Name: 'conn', ConnectionType: 'MYSQL', Description: 'conn', ConnectionProperties: { ...MYSQL } };
+const withAuth = (auth: Record<string, unknown>) => ({ ConnectionInput: { ...base, AuthenticationConfiguration: auth } });
+const secretProps = () => withAuth({ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET });
+const basicProps = () =>
+  withAuth({ AuthenticationType: 'BASIC', BasicAuthenticationCredentials: { Username: 'app', Password: PASSWORD } });
+const observedOf = (auth: Record<string, unknown> | undefined) => ({
+  ConnectionInput: {
+    ...base,
+    MatchCriteria: [],
+    SparkProperties: {},
+    AthenaProperties: {},
+    PythonProperties: {},
+    PhysicalConnectionRequirements: {},
+    ...(auth !== undefined && { AuthenticationConfiguration: auth }),
+  },
+  Tags: [],
+});
+const conn = (properties: Record<string, unknown>, extra: Partial<ResourceState> = {}) => ({
   state: {
     version: 3,
     stackName: 'TestStack',
     region: 'us-east-1',
-    resources: { R: { physicalId, resourceType: type, ...extra } as ResourceState },
+    resources: {
+      R: { physicalId: 'conn', resourceType: 'AWS::Glue::Connection', properties, ...extra } as ResourceState,
+    },
     outputs: {},
     lastModified: 0,
   } as StackState,
   etag: '"etag-1"',
 });
 
+
 beforeEach(() => {
   logged.lines.length = 0;
-  live.description = 'view';
-  live.reps = [{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL }];
-  live.version = 0;
-  live.hideValidation = false;
   live.conn = {
     Name: 'conn',
     ConnectionType: 'MYSQL',
@@ -278,14 +225,11 @@ beforeEach(() => {
     ConnectionSchemaVersion: 2,
   };
   clearWriteOnlyDriftPathsCache();
+  registry.provider = new GlueConnectionProvider();
   saved.mockReset().mockResolvedValue('"etag-2"');
   glueSend.mockReset().mockImplementation(
     async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       switch (cmd.constructor.name) {
-        case 'GetTableCommand':
-          return getTable();
-        case 'UpdateTableCommand':
-          return updateTable(cmd.input);
         case 'GetConnectionCommand':
           return { Connection: structuredClone(live.conn) };
         case 'UpdateConnectionCommand':
@@ -305,226 +249,12 @@ afterEach(() => {
   exitSpy.mockRestore();
 });
 
-describe('AWS::Glue::Table multi-dialect view (go-to-k/cdkd#8439)', () => {
-  const tableProps = () => ({
-    DatabaseName: 'db',
-    TableInput: {
-      Name: 'v',
-      Description: 'view',
-      TableType: 'VIRTUAL_VIEW',
-      StorageDescriptor: { Columns: structuredClone(COLUMNS) },
-      ViewDefinition: {
-        Definer: DEFINER,
-        Representations: [{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL }],
-      },
-    },
-  });
-  /** What the read reports for the view as deployed. */
-  const observedNow = () => ({
-    DatabaseName: 'db',
-    Name: 'v',
-    TableInput: {
-      Name: 'v',
-      Description: 'view',
-      Retention: 0,
-      TableType: 'VIRTUAL_VIEW',
-      PartitionKeys: [],
-      Parameters: {},
-      StorageDescriptor: (getTable()['Table'] as Record<string, unknown>)['StorageDescriptor'],
-      ViewDefinition: {
-        IsProtected: true,
-        Definer: DEFINER,
-        SubObjects: [],
-        Representations: [{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL }],
-      },
-    },
-  });
-  const table = (extra: Partial<ResourceState>) =>
-    record('AWS::Glue::Table', 'db|v', { properties: tableProps(), ...extra });
-
-  beforeEach(() => {
-    registry.provider = new GlueProvider();
-  });
-
-  for (const [label, extra] of [
-    ['a template baseline', {}],
-    ['an observed baseline', { observedProperties: observedNow() }],
-  ] as const) {
-    it(`${label}: nothing changed is clean`, async () => {
-      mockGetState.mockResolvedValue(table(extra));
-      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
-      expect(exitCode()).toBe(0);
-    });
-
-    it(`${label}: the view's SQL changed out of band is drift`, async () => {
-      live.reps = [{ ...live.reps[0], ViewOriginalText: 'SELECT 2 AS c', ViewExpandedText: 'SELECT 2 AS c' }];
-      mockGetState.mockResolvedValue(table(extra));
-      expect(driftedPaths(await runDrift(['--json']))).toEqual([
-        'TableInput.ViewDefinition.Representations',
-      ]);
-    });
-
-    it(`${label}: a Description-only revert sends the view back with ADD_OR_REPLACE`, async () => {
-      live.description = 'changed';
-      mockGetState.mockResolvedValue(table(extra));
-      await runDrift(['--revert', '--yes']);
-      const [input] = sent('UpdateTableCommand');
-      expect(input?.['ViewUpdateAction']).toBe('ADD_OR_REPLACE');
-      const vd = (input?.['TableInput'] as Record<string, unknown>)['ViewDefinition'];
-      expect(vd).toEqual(expect.objectContaining({ Definer: DEFINER }));
-      expect(live.description).toBe('view');
-      expect(exitCode()).toBe(0);
-      expect(logged.lines.join('\n')).toContain('1 reverted');
-    });
-
-    it(`${label}: a revert of the view's SQL sends the recorded SQL back`, async () => {
-      live.reps = [{ ...live.reps[0], ViewOriginalText: 'SELECT 2 AS c', ViewExpandedText: 'SELECT 2 AS c' }];
-      mockGetState.mockResolvedValue(table(extra));
-      await runDrift(['--revert', '--yes']);
-      expect(live.reps).toEqual([{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL }]);
-      expect(exitCode()).toBe(0);
-    });
-  }
-});
-
-describe('a baseline captured before the read mapped the block (go-to-k/cdkd#8439 residue)', () => {
-  // Not completed: such a baseline reports the block as added until a deploy
-  // re-captures it, `cdkd state refresh-observed`, or `drift --accept`.
-  it('AWS::Glue::Table reports TableInput.ViewDefinition added, and --accept records it whole', async () => {
-    registry.provider = new GlueProvider();
-    mockGetState.mockResolvedValue(
-      record('AWS::Glue::Table', 'db|v', {
-        properties: {
-          DatabaseName: 'db',
-          TableInput: {
-            Name: 'v',
-            Description: 'view',
-            TableType: 'VIRTUAL_VIEW',
-            StorageDescriptor: { Columns: structuredClone(COLUMNS) },
-            ViewDefinition: {
-              Definer: DEFINER,
-              Representations: [
-                { Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL },
-              ],
-            },
-          },
-        },
-        observedProperties: {
-          DatabaseName: 'db',
-          Name: 'v',
-          TableInput: {
-            Name: 'v',
-            Description: 'view',
-            Retention: 0,
-            TableType: 'VIRTUAL_VIEW',
-            PartitionKeys: [],
-            Parameters: {},
-            StorageDescriptor: (getTable()['Table'] as Record<string, unknown>)['StorageDescriptor'],
-          },
-        },
-      })
-    );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['TableInput.ViewDefinition']);
-    await runDrift(['--accept', '--yes']);
-    mockGetState.mockResolvedValue(lastSaved());
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
-  });
-
-  it('AWS::Glue::Connection reports the authentication block added, and --accept records it whole', async () => {
-    registry.provider = new GlueConnectionProvider();
-    const base = { Name: 'conn', ConnectionType: 'MYSQL', Description: 'conn', ConnectionProperties: { ...MYSQL } };
-    mockGetState.mockResolvedValue(
-      record('AWS::Glue::Connection', 'conn', {
-        properties: {
-          ConnectionInput: {
-            ...base,
-            AuthenticationConfiguration: { AuthenticationType: 'BASIC', SecretArn: OWN_SECRET },
-          },
-        },
-        observedProperties: {
-          ConnectionInput: {
-            ...base,
-            MatchCriteria: [],
-            SparkProperties: {},
-            AthenaProperties: {},
-            PythonProperties: {},
-            PhysicalConnectionRequirements: {},
-          },
-          Tags: [],
-        },
-      })
-    );
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.AuthenticationConfiguration']);
-    await runDrift(['--accept', '--yes']);
-    mockGetState.mockResolvedValue(lastSaved());
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
-  });
-});
-
-describe('AWS::Glue::Table: a representation whose ValidationConnection the read lacks', () => {
-  const athena = { Dialect: 'ATHENA', DialectVersion: '3', ViewOriginalText: SQL, ValidationConnection: 'val-conn' };
-  const props = () => ({
-    DatabaseName: 'db',
-    TableInput: {
-      Name: 'v',
-      Description: 'view',
-      TableType: 'VIRTUAL_VIEW',
-      StorageDescriptor: { Columns: structuredClone(COLUMNS) },
-      ViewDefinition: { Definer: DEFINER, Representations: [athena] },
-    },
-  });
-
-  beforeEach(() => {
-    registry.provider = new GlueProvider();
-    live.reps = [{ ...athena }];
-    live.hideValidation = true;
-  });
-
-  it('compares clean, and a Description-only revert sends the template\'s ValidationConnection back', async () => {
-    mockGetState.mockResolvedValue(record('AWS::Glue::Table', 'db|v', { properties: props() }));
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
-    live.description = 'changed';
-    await runDrift(['--revert', '--yes']);
-    const [input] = sent('UpdateTableCommand');
-    const vd = (input?.['TableInput'] as Record<string, unknown>)['ViewDefinition'] as { Representations: Rep[] };
-    expect(vd.Representations).toEqual([athena]);
-    expect(exitCode()).toBe(0);
-  });
-});
+const sentAuth = () =>
+  sent('UpdateConnectionCommand').map(
+    (input) => (input['ConnectionInput'] as Record<string, unknown>)['AuthenticationConfiguration']
+  );
 
 describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)', () => {
-  const base = { Name: 'conn', ConnectionType: 'MYSQL', Description: 'conn', ConnectionProperties: { ...MYSQL } };
-  const secretProps = () => ({
-    ConnectionInput: { ...base, AuthenticationConfiguration: { AuthenticationType: 'BASIC', SecretArn: OWN_SECRET } },
-  });
-  const basicProps = () => ({
-    ConnectionInput: {
-      ...base,
-      AuthenticationConfiguration: {
-        AuthenticationType: 'BASIC',
-        BasicAuthenticationCredentials: { Username: 'app', Password: PASSWORD },
-      },
-    },
-  });
-  const observedOf = (auth: Record<string, unknown> | undefined) => ({
-    ConnectionInput: {
-      ...base,
-      MatchCriteria: [],
-      SparkProperties: {},
-      AthenaProperties: {},
-      PythonProperties: {},
-      PhysicalConnectionRequirements: {},
-      ...(auth !== undefined && { AuthenticationConfiguration: auth }),
-    },
-    Tags: [],
-  });
-  const conn = (properties: Record<string, unknown>, extra: Partial<ResourceState> = {}) =>
-    record('AWS::Glue::Connection', 'conn', { properties, ...extra });
-
-  beforeEach(() => {
-    registry.provider = new GlueConnectionProvider();
-  });
-
   for (const [label, extra] of [
     ['a template baseline', {}],
     ['an observed baseline', { observedProperties: observedOf({ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET }) }],
@@ -554,17 +284,13 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
       live.conn['Description'] = 'changed';
       mockGetState.mockResolvedValue(conn(secretProps(), extra));
       await runDrift(['--revert', '--yes']);
-      const [input] = sent('UpdateConnectionCommand');
-      expect((input?.['ConnectionInput'] as Record<string, unknown>)['AuthenticationConfiguration']).toEqual({
-        AuthenticationType: 'BASIC',
-        SecretArn: OWN_SECRET,
-      });
+      expect(sentAuth()).toEqual([{ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET }]);
       expect(live.conn['Description']).toBe('conn');
       expect(exitCode()).toBe(0);
     });
   }
 
-  describe('a template declaring basic credentials (AWS stores them in a secret it creates)', () => {
+  describe('a template declaring basic credentials (Glue stores them in a secret it creates)', () => {
     beforeEach(() => {
       live.conn['AuthenticationConfiguration'] = { AuthenticationType: 'BASIC', SecretArn: GLUE_SECRET };
     });
@@ -580,20 +306,69 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
         expect(out).not.toContain(PASSWORD);
       });
 
-      it(`${label}: a Description-only revert sends the read's secret and the template's credentials, printing neither password`, async () => {
+      it(`${label}: a Description-only revert sends the read's secret and never the template's credential`, async () => {
         live.conn['Description'] = 'changed';
         mockGetState.mockResolvedValue(conn(basicProps(), extra));
         const out = await runDrift(['--revert', '--yes']);
-        const [input] = sent('UpdateConnectionCommand');
-        const auth = (input?.['ConnectionInput'] as Record<string, unknown>)['AuthenticationConfiguration'];
-        expect(auth).toEqual({
-          AuthenticationType: 'BASIC',
-          SecretArn: GLUE_SECRET,
-          BasicAuthenticationCredentials: { Username: 'app', Password: PASSWORD },
-        });
-        expect(out + logged.lines.join('\n')).not.toContain(PASSWORD);
+        expect(sentAuth()).toEqual([{ AuthenticationType: 'BASIC', SecretArn: GLUE_SECRET }]);
+        expect(JSON.stringify(sent('UpdateConnectionCommand')) + out + logged.lines.join('\n')).not.toContain(PASSWORD);
+        expect(live.conn['Description']).toBe('conn');
         expect(exitCode()).toBe(0);
       });
     }
+
+    it('after --accept of a swapped secret, a revert still sends no template credential', async () => {
+      live.conn['AuthenticationConfiguration'] = { AuthenticationType: 'BASIC', SecretArn: OWN_SECRET };
+      mockGetState.mockResolvedValue(
+        conn(basicProps(), { observedProperties: observedOf({ AuthenticationType: 'BASIC', SecretArn: GLUE_SECRET }) })
+      );
+      await runDrift(['--accept', '--yes']);
+      live.conn['Description'] = 'changed';
+      mockGetState.mockResolvedValue(lastSaved());
+      await runDrift(['--revert', '--yes']);
+      expect(sentAuth()).toEqual([{ AuthenticationType: 'BASIC', SecretArn: OWN_SECRET }]);
+      expect(JSON.stringify(sent('UpdateConnectionCommand'))).not.toContain(PASSWORD);
+    });
+  });
+
+  it('an OAuth2 connection: a revert is refused before any write, naming cdkd deploy', async () => {
+    const oauth = {
+      AuthenticationType: 'OAUTH2',
+      SecretArn: GLUE_SECRET,
+      OAuth2Properties: {
+        OAuth2GrantType: 'AUTHORIZATION_CODE',
+        TokenUrl: 'https://idp.example.com/token',
+        OAuth2ClientApplication: { UserManagedClientApplicationClientId: 'client' },
+      },
+    };
+    live.conn['AuthenticationConfiguration'] = structuredClone(oauth);
+    live.conn['Description'] = 'changed';
+    const props = withAuth({
+      ...oauth,
+      OAuth2Properties: {
+        ...oauth.OAuth2Properties,
+        AuthorizationCodeProperties: { AuthorizationCode: 'single-use-code', RedirectUri: 'https://app/cb' },
+      },
+    });
+    delete (props.ConnectionInput.AuthenticationConfiguration as Record<string, unknown>)['SecretArn'];
+    mockGetState.mockResolvedValue(conn(props));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.Description']);
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateConnectionCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain("only for BASIC authentication");
+    expect(logged.lines.join('\n')).toContain("'cdkd deploy'");
+    expect(exitCode()).not.toBe(0);
+  });
+
+  it('a baseline recorded before the read mapped the block: reported added; a revert is refused before any write, --accept clears it', async () => {
+    mockGetState.mockResolvedValue(conn(secretProps(), { observedProperties: observedOf(undefined) }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['ConnectionInput.AuthenticationConfiguration']);
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateConnectionCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('before cdkd read that block');
+    expect(exitCode()).not.toBe(0);
+    await runDrift(['--accept', '--yes']);
+    mockGetState.mockResolvedValue(lastSaved());
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 });

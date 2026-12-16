@@ -312,49 +312,6 @@ export function mapRedshiftDescriptionToCfn(
 }
 
 /**
- * go-to-k/cdkd#8439: `SnowflakeDestinationDescription` as CloudFormation's
- * `SnowflakeDestinationConfiguration`. The description reuses the input's
- * member names; its `S3DestinationDescription` becomes `S3Configuration`.
- * Mapped member by member, so nothing AWS adds to the description later is
- * carried into a baseline. `PrivateKey` and `KeyPassphrase` are not in the
- * description at all: they stay drift-unknown (`getDriftUnknownPaths`).
- * A template declaring this block routes the stream through Cloud Control
- * (`sdkUnwired`), so this read serves a stream switched to Snowflake out of
- * band, which drift then reports instead of only the destination it lost.
- */
-export function mapSnowflakeDescriptionToCfn(
-  desc: Record<string, unknown>
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of [
-    'AccountUrl',
-    'User',
-    'Database',
-    'Schema',
-    'Table',
-    'SnowflakeRoleConfiguration',
-    'DataLoadingOption',
-    'MetaDataColumnName',
-    'ContentColumnName',
-    'SnowflakeVpcConfiguration',
-    'CloudWatchLoggingOptions',
-    'ProcessingConfiguration',
-    'RoleARN',
-    'RetryOptions',
-    'S3BackupMode',
-    'SecretsManagerConfiguration',
-    'BufferingHints',
-  ]) {
-    const v = pickDefinedDeep(desc[k]);
-    if (v !== undefined) out[k] = v;
-  }
-  if (isPlainRecord(desc['S3DestinationDescription'])) {
-    out['S3Configuration'] = mapS3DescriptionToCfn(desc['S3DestinationDescription']);
-  }
-  return out;
-}
-
-/**
  * CloudFormation reads `MSKSourceConfiguration.ReadFromTimestamp` as a string
  * of epoch MILLISECONDS (go-to-k/cdkd#5636, measured through Cloud Control:
  * `1761955200` reached Firehose as 1970-01-21T09:25:55.200Z, and

@@ -58,8 +58,10 @@ import {
 import { CONNECTION_KEYS } from './readback-keys.js';
 import {
   authenticationConfigurationAsCfn,
-  CONNECTION_UNREADABLE_AUTH_PATHS,
+  connectionRevertRefusal,
+  withoutConnectionCredentials,
 } from './readback-blocks.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function connectionWrapMaskedError(
@@ -208,7 +210,13 @@ export async function connectionUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Connection ${logicalId}: ${v(physicalId)}`);
-  const connectionInput = properties['ConnectionInput'] as Record<string, unknown> | undefined;
+  // go-to-k/cdkd#8439: a revert never replays a template credential (no read
+  // returns one): the read's `SecretArn` keeps the one AWS stores.
+  const sentProperties =
+    context?.desiredFromAwsReadback === true
+      ? withoutConnectionCredentials(properties)
+      : properties;
+  const connectionInput = sentProperties['ConnectionInput'] as Record<string, unknown> | undefined;
   if (!connectionInput) {
     throw new ProvisioningError(
       `ConnectionInput is required for Glue Connection update ${logicalId}`,
@@ -245,6 +253,24 @@ export async function connectionUpdate(
     debug: log.debug,
     mask: log.mask,
   });
+  // go-to-k/cdkd#8439: a revert that AWS would refuse, or that would need a
+  // credential no read returns, is refused before any write.
+  if (context?.desiredFromAwsReadback === true) {
+    const refusal = connectionRevertRefusal(
+      connectionInput,
+      previousProperties?.['ConnectionInput']
+    );
+    if (refusal !== undefined) {
+      throw markNonRetryable(
+        new ProvisioningError(
+          `Glue Connection ${logicalId}: drift --revert not sent: ${refusal}`,
+          resourceType,
+          logicalId,
+          physicalId
+        )
+      );
+    }
+  }
   // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call,
   // so a half-applied update never untags on the strength of it.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
@@ -381,18 +407,12 @@ export async function connectionGetAttribute(
 
 /**
  * go-to-k/cdkd#8427 / #8428: the two create-time validation flags, which
- * `GetConnection` never returns (they are `ConnectionInput` members only), and
- * (go-to-k/cdkd#8439) the authentication configuration's credential members,
- * which its response model lacks. Left out of both comparison sides; a revert
- * fills them back into the `ConnectionInput` that `UpdateConnection` replaces
- * whole.
+ * `GetConnection` never returns (they are `ConnectionInput` members only). Left
+ * out of both comparison sides; a revert fills them back into the
+ * `ConnectionInput` that `UpdateConnection` replaces whole.
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
-  return [
-    'ConnectionInput.ValidateCredentials',
-    'ConnectionInput.ValidateForComputeEnvironments',
-    ...CONNECTION_UNREADABLE_AUTH_PATHS,
-  ];
+  return ['ConnectionInput.ValidateCredentials', 'ConnectionInput.ValidateForComputeEnvironments'];
 }
 
 export async function connectionReadCurrentState(
@@ -527,5 +547,8 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
+  /** go-to-k/cdkd#8439: the authentication block's credential members, in no read. */
+  canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
+    withoutConnectionCredentials(properties),
   refuseCreate: connectionCreatePreflight,
 };

@@ -737,8 +737,7 @@ describe('GlueProvider read-update round-trip', () => {
   });
 
   it('AWS::Glue::Table — getDriftUnknownPaths excludes OpenTableFormatInput (create-only, no clean readback)', () => {
-    // go-to-k/cdkd#8439: a view representation's `ValidationConnection` too.
-    expect(provider.getDriftUnknownPaths('AWS::Glue::Table')).toEqual(['OpenTableFormatInput', 'TableInput.ViewDefinition.Representations.*.ValidationConnection']);
+    expect(provider.getDriftUnknownPaths('AWS::Glue::Table')).toEqual(['OpenTableFormatInput']);
     // The Database answer is PER RESOURCE since issue #1807 and is exercised in
     // `glue-database-input-members.test.ts`. With no properties bag the type
     // cannot be shown to declare `CreateTableDefaultPermissions`, and AWS always

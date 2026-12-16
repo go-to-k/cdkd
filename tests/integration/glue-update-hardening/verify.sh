@@ -459,13 +459,14 @@ assert_all_tag_sets() { # usage: assert_all_tag_sets <want tag map JSON> <phase 
 assert_all_tag_sets "${BASE_TAGS}" 'create'
 # go-to-k/cdkd#2762 routing guard: a Connection declaring Tags used to
 # auto-route to Cloud Control, which would satisfy the tag read too.
-CONNECTION_ROUTE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r \
+# Each connection on its own (Assertion 19 adds the second, #8439).
+CONNECTION_ROUTES=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --quiet | jq -r \
   '[.resources[] | select(.resourceType == "AWS::Glue::Connection") | .provisionedBy // "sdk"] | join(" ")')
-if [ "${CONNECTION_ROUTE}" != "sdk" ]; then
-  echo "FAIL: the Glue Connection's routing layer is '${CONNECTION_ROUTE}', expected 'sdk'" >&2
+if [ "${CONNECTION_ROUTES}" != "sdk sdk" ]; then
+  echo "FAIL: the Glue Connections' routing layers are '${CONNECTION_ROUTES}', expected 'sdk' for each of the two" >&2
   exit 1
 fi
-echo "    OK: the Glue Connection is provisioned by the SDK provider"
+echo "    OK: both Glue Connections are provisioned by the SDK provider"
 
 # --- Assertion 3: Crawler DynamoDB scan tuning reached AWS (#1391) -----
 # The SDK `DynamoDBTarget` spells the scan tuning `scanAll` / `scanRate`
@@ -767,45 +768,29 @@ else
   exit 1
 fi
 
-# --- Assertion 19: drift --revert keeps the view and the authentication (#8439)
-# The SDK read left out the view's `ViewDefinition` and the connection's
-# `AuthenticationConfiguration`, so a revert of any other drift sent
-# `UpdateTable` / `UpdateConnection` without them, and AWS refused both
-# ("Updating the storage descriptor of a Glue view is not supported.";
-# "ConnectionInput.AuthenticationConfiguration is required."). Change each
-# Description out of band; the revert must put it back, blocks intact.
-echo "==> Assertion 19: drift --revert of out-of-band Description changes on the view and the auth connection (issue #8439)"
+# --- Assertion 19: drift --revert keeps a connection's authentication (#8439)
+# The SDK read left out the connection's `AuthenticationConfiguration`, so a
+# revert of any other drift sent `UpdateConnection` without it, and AWS
+# refused it ("ConnectionInput.AuthenticationConfiguration is required.").
+# Change its Description out of band; the revert must put it back, the
+# authentication block intact.
+echo "==> Assertion 19: drift --revert of an out-of-band Description change on the auth connection (issue #8439)"
 # The revert runs over the whole stack, so drift elsewhere would fail it for
 # another reason.
 if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
-  echo "FAIL: the stack is not drift-clean before the out-of-band changes (output above); the issue #8439 arm needs a clean baseline" >&2
+  echo "FAIL: the stack is not drift-clean before the out-of-band change (output above); the issue #8439 arm needs a clean baseline" >&2
   exit 1
 fi
-view_blocks() { # the view's definition, read-only members dropped, key-sorted
-  aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
-    --region "${REGION}" --output json \
-    | jq -cS '.Table.ViewDefinition | {IsProtected, Definer, SubObjects,
-              Representations: [.Representations[] | del(.IsStale)]}'
-}
 auth_block() {
   aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" --output json \
     | jq -cS '.Connection.AuthenticationConfiguration'
 }
-VIEW_BEFORE=$(view_blocks) || exit 1
 AUTH_BEFORE=$(auth_block) || exit 1
 if [ "$(jq -r '.SecretArn // empty' <<<"${AUTH_BEFORE}")" = "" ]; then
   echo "FAIL: connection ${AUTH_CONNECTION_NAME} holds no SecretArn (${AUTH_BEFORE}); the issue #8439 arm would be vacuous" >&2
   exit 1
 fi
-OOB_TABLE_INPUT=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
-  --region "${REGION}" --output json \
-  | jq -c '.Table | {Name, Description: "changed out of band", TableType, StorageDescriptor,
-           ViewDefinition: {IsProtected: .ViewDefinition.IsProtected, Definer: .ViewDefinition.Definer,
-             SubObjects: .ViewDefinition.SubObjects,
-             Representations: [.ViewDefinition.Representations[] | del(.IsStale)]}}') || exit 1
-aws glue update-table --database-name "${TABLE_DB_NAME}" --region "${REGION}" \
-  --view-update-action ADD_OR_REPLACE --table-input "${OOB_TABLE_INPUT}" >/dev/null
 OOB_CONNECTION_INPUT=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
   --output json \
   | jq -c '.Connection | {Name, ConnectionType, ConnectionProperties,
@@ -814,36 +799,31 @@ OOB_CONNECTION_INPUT=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" 
              SecretArn: .AuthenticationConfiguration.SecretArn}}') || exit 1
 aws glue update-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
   --connection-input "${OOB_CONNECTION_INPUT}" >/dev/null
-OOB_VIEW_DESC=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
-  --region "${REGION}" --query 'Table.Description' --output text)
 OOB_AUTH_DESC=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
   --query 'Connection.Description' --output text)
-if [ "${OOB_VIEW_DESC}" != "changed out of band" ] || [ "${OOB_AUTH_DESC}" != "changed out of band" ]; then
-  echo "FAIL: an out-of-band Description change did not take (view '${OOB_VIEW_DESC}', connection '${OOB_AUTH_DESC}'); the issue #8439 arm would be vacuous" >&2
+if [ "${OOB_AUTH_DESC}" != "changed out of band" ]; then
+  echo "FAIL: the out-of-band Description change did not take (read '${OOB_AUTH_DESC}'); the issue #8439 arm would be vacuous" >&2
   exit 1
 fi
 REVERT_RC=0
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" || REVERT_RC=$?
-VIEW_DESC=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
-  --region "${REGION}" --query 'Table.Description' --output text)
 AUTH_DESC=$(aws glue get-connection --name "${AUTH_CONNECTION_NAME}" --region "${REGION}" \
   --query 'Connection.Description' --output text)
-if [ "${VIEW_DESC}" != "view initial" ] || [ "${AUTH_DESC}" != "auth connection" ]; then
-  echo "FAIL: drift --revert left view Description '${VIEW_DESC}' (want 'view initial') and connection Description '${AUTH_DESC}' (want 'auth connection'), rc=${REVERT_RC} (issue #8439)" >&2
+if [ "${AUTH_DESC}" != "auth connection" ]; then
+  echo "FAIL: drift --revert left connection Description '${AUTH_DESC}' (want 'auth connection'), rc=${REVERT_RC} (issue #8439)" >&2
   exit 1
 fi
-VIEW_AFTER=$(view_blocks) || exit 1
 AUTH_AFTER=$(auth_block) || exit 1
-if [ "${VIEW_AFTER}" != "${VIEW_BEFORE}" ] || [ "${AUTH_AFTER}" != "${AUTH_BEFORE}" ]; then
-  echo "FAIL: drift --revert changed a block: view ${VIEW_BEFORE} -> ${VIEW_AFTER}, authentication ${AUTH_BEFORE} -> ${AUTH_AFTER} (issue #8439)" >&2
+if [ "${AUTH_AFTER}" != "${AUTH_BEFORE}" ]; then
+  echo "FAIL: drift --revert changed the authentication block: ${AUTH_BEFORE} -> ${AUTH_AFTER} (issue #8439)" >&2
   exit 1
 fi
 if [ "${REVERT_RC}" != "0" ]; then
-  echo "FAIL: drift --revert restored both Descriptions but exited ${REVERT_RC} (output above)" >&2
+  echo "FAIL: drift --revert restored the Description but exited ${REVERT_RC} (output above)" >&2
   exit 1
 fi
-echo "    OK: drift --revert restored both Descriptions, view definition and authentication unchanged, exit 0 (issue #8439)"
+echo "    OK: drift --revert restored the Description, authentication unchanged, exit 0 (issue #8439)"
 
 # --- Phase 2: UPDATE --------------------------------------------------
 # Always exercise the update path (the whole point of "update hardening") by

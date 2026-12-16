@@ -92,9 +92,9 @@ const CRAWLER_CONFIGURATION =
  *     of either refused before the fix (no `ViewUpdateAction`; registry-derived
  *     Columns re-sent beside `SchemaReference`).
  * 19. A connection holding an authentication configuration (issue #8439):
- *     the read now maps it and the view's `ViewDefinition`, so a
- *     `drift --revert` of an out-of-band Description change re-sends both
- *     blocks, which AWS refused to update without.
+ *     the read now maps it, so a `drift --revert` of an out-of-band
+ *     Description change re-sends the block, which AWS refused to update
+ *     without.
  *
  * All resources are idle (no schedule; ON_DEMAND / EVENT triggers, and nothing
  * sends the event) until verify.sh's one crawl before the destroy, so deploy +

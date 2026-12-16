@@ -4689,7 +4689,6 @@
     "--version-number",
     "--version-stage",
     "--versioning-configuration",
-    "--view-update-action",
     "--visibility-config",
     "--visibility-timeout",
     "--volume-id",

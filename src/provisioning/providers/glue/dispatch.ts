@@ -262,15 +262,7 @@ export function glueGetDriftUnknownPaths(
   properties?: Record<string, unknown>
 ): string[] {
   if (resourceType === 'AWS::Glue::Table') {
-    // go-to-k/cdkd#8439: a representation's `ValidationConnection` is mapped
-    // when `GetTable` returns it, but a stored view's read of it is unmeasured
-    // (only a create's requested-change echo showed it). Declared, a revert
-    // whose read lacks it fills the template's value back in rather than
-    // sending the representation without it under `ADD_OR_REPLACE`.
-    return [
-      'OpenTableFormatInput',
-      'TableInput.ViewDefinition.Representations.*.ValidationConnection',
-    ];
+    return ['OpenTableFormatInput'];
   }
   if (resourceType === 'AWS::Glue::Database') {
     // The usual default is to COMPARE when the bag is absent or unreadable —
