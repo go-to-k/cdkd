@@ -107,6 +107,11 @@ cd "${TEST_DIR}"
 CDKD="node ${LOCAL_DIST}"
 # shellcheck source=../local-task-cleanup.sh
 . ../local-task-cleanup.sh
+# Step F's producer seeds a plaintext secret value into its real-AWS state
+# record: sweep the state VERSIONS too (issue #2096).
+. ../s3-versions.sh
+P8409_PREFIX="$(s3_stack_prefix "${P8409}" "${REGION}")"
+INDEX_KEY_8409="cdkd/_index/${REGION}/exports.json"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-emu-mixed-cfn.XXXXXX")"
 LOG="${WORK}/invoke.log"
@@ -157,6 +162,9 @@ cleanup_body() { (
     CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
     purge_secret "${SECRET_8409}"
   fi
+  # NONCURRENT only on every exit; the success path sweeps everything and asserts.
+  s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${P8409_PREFIX}" noncurrent
+  s3_purge_key_versions "cdkd-state-${ACCOUNT:-}" "${INDEX_KEY_8409}" noncurrent
   if [ "${REAL_CFN}" = 1 ]; then
     echo "[verify] cleanup: delete CloudFormation stack ${STACK} (real AWS)"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}"
@@ -412,6 +420,11 @@ stop_fixture_task || fail "could not stop the step F task"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
 REAL_PRODUCER_8409=0
 purge_secret "${SECRET_8409}"
+# The producer's state versions held the seeded value: sweep them and assert.
+# The shared exports index keeps its CURRENT object; its noncurrent versions go.
+s3_purge_prefix_versions "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" all || true
+s3_purge_key_versions "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent || true
+s3_assert_versions_swept "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" "step F producer state teardown"
 
 echo "[verify] step 6: destroy the shared stack and confirm nothing is left in real AWS"
 node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
