@@ -209,12 +209,12 @@ export function notUpdatableRemedy(input: {
     );
   }
   // go-to-k/cdkd#8484: cdkd's own conditional rule keeps every changed
-  // property in place (as CloudFormation applies it), so "CloudFormation
-  // replaces" and "no replacement rule" would both be false here.
+  // property in place (some rules deliberately differ from CloudFormation),
+  // so "CloudFormation replaces" and "no replacement rule" would both be false.
   if (inPlaceByRule(input, properties)) {
     const url = inPlaceRefusalIssueUrl(input.resourceType, properties);
     return (
-      safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}, which CloudFormation applies in place without replacing the resource, so cdkd did not replace it.` +
+      safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}, which cdkd's replacement rule for it applies in place rather than replacing the resource, so cdkd did not replace it.` +
       how.replace(
         ' To replace it in this deploy, as CloudFormation does: ',
         ' To replace it in this deploy instead: '

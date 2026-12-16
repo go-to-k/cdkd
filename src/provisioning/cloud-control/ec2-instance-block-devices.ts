@@ -64,6 +64,8 @@ export async function withInstanceDeleteOnTerminationOps(
     !Array.isArray(before) ||
     !blockDeviceMappingsDifferOnlyInDeleteOnTermination(before, after)
   ) {
+    // The diff replaces for such a change, so only a normalization mismatch
+    // lands here; the template list goes out as before this step.
     return patch;
   }
   const rest = patch.filter((op) => !touchesMappings(op));

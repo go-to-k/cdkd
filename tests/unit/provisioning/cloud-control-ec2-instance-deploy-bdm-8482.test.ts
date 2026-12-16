@@ -236,5 +236,10 @@ describe('a Cloud Control instance deploy sends only the DeleteOnTermination the
     const desired = { ...readModel(true, true), Tags: [{ Key: 'Phase', Value: 'b' }] };
     await provider.update('Armed', 'i-1', TYPE, desired, read, { desiredFromAwsReadback: true } as never);
     expect(mappingsOp(patches()[0]!)).toBeDefined();
+    // The blank volume's read-back `SnapshotId: ""` stays in the list: the
+    // #8078 pass removes nothing under it (removing one is NotUpdatable).
+    expect(patches()[0]!.filter((o) => o.op === 'remove')).toEqual([]);
+    const sdb = (mappingsOp(patches()[0]!)!.value as Bag[]).find((m) => m['DeviceName'] === '/dev/sdb')!;
+    expect((sdb['Ebs'] as Bag)['SnapshotId']).toBe('');
   });
 });
