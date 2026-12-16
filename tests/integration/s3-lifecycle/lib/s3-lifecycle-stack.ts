@@ -332,13 +332,15 @@ export class S3LifecycleStack extends cdk.Stack {
     // The scalar `Event`: CFn declares the event as the SCALAR `Event` while
     // the SDK member is the LIST `Events`, and `readNotification` must emit the
     // CFn spelling back.
+    // No `Id`: the CFn `TopicConfiguration` has none, and cdkd refuses an
+    // undeclared nested member pre-flight as CloudFormation does (#7947).
     aliasBucket.addPropertyOverride('NotificationConfiguration.TopicConfigurations', [
-      { Id: 'alias-topic', Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
+      { Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
     ]);
-    // `Days`: the applier reads `t['TransitionInDays'] ?? t['Days']`, while
-    // `readLifecycle` emits `TransitionInDays`. The day count CHANGES in UPDATE
-    // mode so phase 2 exercises the update-path fold rather than re-reading a
-    // persisted phase-1 value.
+    // `TransitionInDays`, the CFn spelling: the SDK alias `Days` the applier
+    // also reads is not a CFn `Transition` member, so it is refused pre-flight
+    // since #7947. The day count CHANGES in UPDATE mode so phase 2 exercises the
+    // update path rather than re-reading a persisted phase-1 value.
     // Issue #1751: a CFn STRING boolean. CloudFormation is stringly typed and
     // cdkd is not, so `Enabled: 'false'` is a legitimate hand-written /
     // imported declaration — the wire must send the COERCED boolean and the
@@ -368,7 +370,7 @@ export class S3LifecycleStack extends cdk.Stack {
         Id: 'alias-transitions',
         Status: 'Enabled',
         Prefix: 'alias/',
-        Transitions: [{ Days: update ? 60 : 90, StorageClass: 'GLACIER' }],
+        Transitions: [{ TransitionInDays: update ? 60 : 90, StorageClass: 'GLACIER' }],
       },
     ]);
   }

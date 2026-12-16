@@ -1389,7 +1389,8 @@ alias_state() { # $1 = jq filter applied to the resource entry
 assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
   local phase="$1" expect_days="$2"
 
-  # --- the WIRE: the tolerated spellings still reach AWS unchanged ---
+  # --- the WIRE: the declared spellings reach AWS (the SDK alias `Days` is
+  # refused pre-flight since #7947, so the transition declares TransitionInDays) ---
   local wire_days wire_topic wire_events
   wire_days="$(LC "${ALIAS_BUCKET}" "Rules[?ID=='alias-transitions'].Transitions[0].Days | [0]")"
   if [ "${wire_days}" != "${expect_days}" ]; then
@@ -1462,7 +1463,7 @@ assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
     exit 1
   fi
 
-  echo "    [${phase}] #1748: tolerated spellings reach the wire, the record + readback carry the emitted ones"
+  echo "    [${phase}] #1748: the scalar Event reaches the wire, the record + readback carry the emitted spellings"
   echo "    [${phase}] #1751: a CFn string 'false' is sent coerced and recorded coerced"
 }
 
