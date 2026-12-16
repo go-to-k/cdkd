@@ -102,6 +102,14 @@ export function resolveEcsConsumerRegion(
   );
 }
 
+/** What {@link buildEcsImageResolutionContext} returns. */
+export interface EcsImageResolutionResult {
+  context?: EcsImageResolutionContext;
+  stateRecordRegion?: string;
+  /** The run's account lookup, for the per-container image pass (go-to-k/cdkd#8440). */
+  accountLookup?: RunTaskAccountLookup;
+}
+
 /**
  * Build the substitution context the ECS task resolver consumes (issue
  * #264), plus the region of the state record it loaded (if any — issue #1836;
@@ -131,12 +139,7 @@ export async function buildEcsImageResolutionContext(
   options: LocalRunTaskOptions,
   /** The run's target, scoping the `--from-cfn-stack` attribute read-back. */
   target?: string
-): Promise<{
-  context?: EcsImageResolutionContext;
-  stateRecordRegion?: string;
-  /** The run's account lookup, for the per-container image pass (go-to-k/cdkd#8440). */
-  accountLookup?: RunTaskAccountLookup;
-}> {
+): Promise<EcsImageResolutionResult> {
   const logger = getLogger();
   if (!candidate) return {};
 
