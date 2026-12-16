@@ -13,10 +13,10 @@ let everything else through:
 
 ```bash
 # CI check: exit 1 if a change would lose a resource
-cdkd diff --all --fail-on=destructive
+cdkd diff --fail-on=destructive
 
 # deploy, but ask first if a change would lose one
-cdkd deploy MyStack --require-approval=destructive
+cdkd deploy --require-approval=destructive
 ```
 
 Both use the same rule for what counts as destructive, so a change the diff
@@ -61,7 +61,7 @@ destructive changes, and exits `1` if any remain after applying
 [`--allow-change`](#allow-change-let-an-expected-change-through) rules:
 
 ```console
-$ cdkd diff --all --fail-on=destructive
+$ cdkd diff --fail-on=destructive
 ...
 ❌  Found 2 destructive change(s) (--fail-on=destructive):
   MyStack: AWS::S3::Bucket MyStack/MyBucket MyBucketF68F3FF0 will be replaced
