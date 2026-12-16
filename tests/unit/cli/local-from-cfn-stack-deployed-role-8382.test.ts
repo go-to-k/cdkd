@@ -359,3 +359,61 @@ describe("the state record's provenance reaches the role lookups (#8382)", () =>
     expect(bundles.get('S')?.state.realSideLogicalIds).toEqual(['Fn']);
   });
 });
+
+/**
+ * go-to-k/cdkd#8382 with go-to-k/cdkd#8374: under `--from-state` in mixed mode,
+ * cdk-local merges cdkd's real and emulator copies and marks which records came
+ * from real AWS (`realSideLogicalIds`). With IAM excepted, the bare flag reads
+ * the REAL role again, and never the emulator copy's.
+ */
+describe('AWS Emulator mixed mode, IAM excepted, merged --from-state records (#8382, #8374)', () => {
+  const REAL_ARN = 'arn:aws:iam::111111111111:role/S-FnRole-real';
+  const EMU_ARN = 'arn:aws:iam::000000000000:role/S-FnRole-emu';
+  const side = (arn: string, physical: string) => ({
+    label: '--from-state',
+    load: vi.fn(async () => ({
+      region: 'us-east-1',
+      outputs: {},
+      resources: {
+        Fn: {
+          physicalId: physical,
+          resourceType: 'AWS::Lambda::Function',
+          properties: { Role: { 'Fn::GetAtt': ['FnRole', 'Arn'] } },
+        },
+        FnRole: {
+          physicalId: physical + '-role',
+          resourceType: 'AWS::IAM::Role',
+          properties: {},
+          attributes: { Arn: arn },
+        },
+      },
+    })),
+    buildCrossStackResolver: vi.fn(async () => undefined),
+    dispose: vi.fn(),
+  });
+
+  it('the bare --assume-role resolves the real role off the real record', async () => {
+    setActiveWorkloadAwsWiring(mixedWiring(['DYNAMODB', 'IAM']));
+    const { createMixedModeStateProvider } = await import('cdk-local/internal');
+    stateSource.createLocalStateProvider.mockReturnValue(
+      createMixedModeStateProvider({
+        real: side(REAL_ARN, 'S-Fn-real') as never,
+        emulator: side(EMU_ARN, 'S-Fn-emu') as never,
+        realServices: ['DYNAMODB', 'IAM'],
+      })
+    );
+    const out = await resolveInvokeTemplateEnv(
+      {
+        logicalId: 'Fn',
+        resource: { Type: 'AWS::Lambda::Function', Properties: {} },
+        stack: { stackName: 'S', displayName: 'S', region: 'us-east-1', template: { Resources: {} } },
+      } as never,
+      { fromState: true, statePrefix: 'cdkd', assumeRole: true } as never
+    );
+    expect(out.stateForRoleHint?.realSideLogicalIds).toContain('FnRole');
+    expect(resolveBareAssumeRoleFromState(out.stateForRoleHint!, 'Fn', out.deployedRoleArn)).toBe(
+      REAL_ARN
+    );
+    expect(text(warn)).not.toContain('mixed mode');
+  });
+});
