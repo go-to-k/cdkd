@@ -21,6 +21,7 @@
  * one behind that secret, or a single-use OAuth2 authorization code.
  */
 import { asRecord } from './shared.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 type Bag = Record<string, unknown>;
 
@@ -112,12 +113,14 @@ export function connectionRevertRefusal(desired: unknown, previous: unknown): st
       ? undefined
       : `the update would omit the connection's AuthenticationConfiguration, which AWS refuses: ` +
           `its drift baseline was recorded before cdkd read that block. Record the live block with ` +
-          `'cdkd drift --accept' or 'cdkd state refresh-observed', or apply the template with 'cdkd deploy'`;
+          `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} or ` +
+          `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}, or apply the template with ` +
+          `${proseQuoted(cdkdRemedy('cdkd deploy'))}`;
   }
   const type = desiredAuth['AuthenticationType'];
   return type === 'BASIC'
     ? undefined
     : `cdkd re-sends a connection's AuthenticationConfiguration only for BASIC authentication ` +
         `(this one is ${typeof type === 'string' ? type : 'of no readable type'}): its credentials ` +
-        `sit in a secret no read returns. Apply the template with 'cdkd deploy'`;
+        `sit in a secret no read returns. Apply the template with ${proseQuoted(cdkdRemedy('cdkd deploy'))}`;
 }
