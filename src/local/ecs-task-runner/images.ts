@@ -69,6 +69,7 @@ async function prepareOneImage(
   const image: ResolvedEcsImage = container.image;
   switch (image.kind) {
     case 'same-stack-ecr':
+    case 'unresolved':
       // No URI to pull. The CLI refuses this before any resource exists
       // (`assertEcsTaskImagesResolvable`); this covers a direct runner caller.
       throw new EcsTaskRunnerError(image.unresolvedReason);

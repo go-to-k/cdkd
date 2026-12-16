@@ -6,7 +6,10 @@ import {
   runImageOverrideBuilds,
 } from 'cdk-local/internal';
 import { CdkdError } from '../../../utils/error-handler.js';
-import type { ResolvedEcsTask } from '../../../local/ecs-task-resolver.js';
+import {
+  assertEcsTaskImagesResolvable,
+  type ResolvedEcsTask,
+} from '../../../local/ecs-task-resolver.js';
 import type { LocalRunTaskOptions } from './types.js';
 
 /** The outcome of {@link resolveRunTaskImageOverride}. */
@@ -122,6 +125,14 @@ export async function resolveRunTaskImageOverride(args: {
     ...(cwd !== undefined ? { cwd } : {}),
   });
   enforceImageOverrideOrphans(rawFlags, overrides);
+
+  // An image that cannot be resolved and that no override replaces refuses
+  // with its own message here, before `--strict-overrides` would replace it
+  // with the generic one and before any build runs (go-to-k/cdkd#8418).
+  assertEcsTaskImagesResolvable(
+    task,
+    new Set(overrides.has(target) && essential !== undefined ? [essential.name] : [])
+  );
 
   const uncovered = pinnedTargets.filter((t) => !overrides.has(t));
   if (options.strictOverrides === true && uncovered.length > 0) {

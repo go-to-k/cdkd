@@ -525,14 +525,27 @@ describe('runEcsTask — image preparation (G1)', () => {
     expect(images.some((a) => a.includes('cdkl-override-x:local'))).toBe(true);
   });
 
-  it('same-stack-ecr image kind with no override → refuses with its reason before any docker run', async () => {
-    const c = makeContainer({
-      image: { kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: 'needs state: Repo' },
-    });
+  it.each([
+    ['same-stack-ecr', { kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: 'needs state: Repo' }],
+    // go-to-k/cdkd#8418: any other image the resolver deferred.
+    ['unresolved', { kind: 'unresolved', unresolvedReason: 'needs state: Repo' }],
+  ] as const)('%s image kind with no override → refuses with its reason before any docker run', async (_k, image) => {
+    const c = makeContainer({ image });
     await expect(
       runEcsTask(makeTask({ containers: [c] }), baseOptions(), createEcsRunState())
     ).rejects.toThrow('needs state: Repo');
     expect(dockerRunCalls()).toHaveLength(0);
+  });
+
+  it('an unresolved image an override covers is never pulled', async () => {
+    captured.responder = happyDockerResponder();
+    const c = makeContainer({ image: { kind: 'unresolved', unresolvedReason: 'needs state: Repo' } });
+    await runEcsTask(
+      makeTask({ containers: [c] }),
+      { ...baseOptions(), imageOverrideByContainer: new Map([[c.name, 'cdkl-override-x:local']]) },
+      createEcsRunState()
+    );
+    expect(dockerRunCalls().some((call) => call.args.includes('cdkl-override-x:local'))).toBe(true);
   });
 
   it('ecr image kind → routes through pullEcrImage and propagates region', async () => {
