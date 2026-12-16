@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **342**
+- Types: **343**
 - clean: **260**
-- refuses: **31**
+- refuses: **32**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **8**
@@ -24,11 +24,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1860**
-- Measured: **334**
+- Measured: **335**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1177**
+- Not yet measured (baseline): **1176**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -565,9 +565,10 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::ElastiCache::ParameterGroup | clean | Properties.maxmemory-policy (ModifyCacheParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::ElastiCache::ReplicationGroup | clean | ReplicationGroupDescription (ModifyReplicationGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::ElasticLoadBalancing::LoadBalancer | clean | CrossZone (ModifyLoadBalancerAttributes) |  | #7213 | 2026-11-29 |  |
-| AWS::ElasticLoadBalancingV2::Listener | clean | Port (ModifyListener) |  | #8310 | 2026-12-15 |  |
+| AWS::ElasticLoadBalancingV2::Listener | clean | Port (ModifyListener) | Shared with AWS::ElasticLoadBalancingV2::LoadBalancer | #8310 | 2026-12-15 | Also updated and reverted routing.http.response.server.enabled (ModifyListenerAttributes, #8332). The original handler accepted all 11 attributes. The shared fix now sends only changed keys. |
 | AWS::ElasticLoadBalancingV2::ListenerRule | refuses | Actions with path / host Conditions untouched (ModifyRule) | `elbv2-listener-rule-patch` | #6663 | 2026-11-20 | Read model carries Values and PathPatternConfig for the same condition |
-| AWS::ElasticLoadBalancingV2::TargetGroup | clean | HealthCheckPath (ModifyTargetGroup) |  | #8310 | 2026-12-15 |  |
+| AWS::ElasticLoadBalancingV2::LoadBalancer | refuses | LoadBalancerAttributes idle_timeout.timeout_seconds (ModifyLoadBalancerAttributes) | `elbv2-attributes-patch` | #8332 | 2026-12-16 | Updating the timeout from 80 to 90 seconds succeeded. Reverting one change sent all 23 attributes and exceeded the limit of 20. Sending the changed key restored the full attribute map without replacing the load balancer. |
+| AWS::ElasticLoadBalancingV2::TargetGroup | clean | HealthCheckPath (ModifyTargetGroup) | Shared with AWS::ElasticLoadBalancingV2::LoadBalancer | #8310 | 2026-12-15 | Also updated and reverted deregistration_delay.timeout_seconds (ModifyTargetGroupAttributes, #8332). The original handler accepted all 14 attributes. The shared fix now sends only changed keys. |
 | AWS::ElasticLoadBalancingV2::TrustStore | clean | CaCertificatesBundleS3Key (ModifyTrustStore) |  | #7213 | 2026-11-29 | the key is write-only, so the revert is vacuous |
 | AWS::ElasticLoadBalancingV2::TrustStoreRevocation | no-mutable-property | none: every property is createOnly or readOnly |  | #7213 | 2026-11-29 |  |
 | AWS::Elasticsearch::Domain | clean | AdvancedOptions['rest.action.multi.allow_explicit_index'] (UpdateElasticsearchDomainConfig) |  | #7891 | 2026-12-09 | Elasticsearch 7.10 t3.small; the read model carries neither override_main_response_version nor AIMLOptions, unlike AWS::OpenSearchService::Domain |

@@ -37,6 +37,7 @@ export type CcUpdateFix =
   | 'cc-read-back-exclusive-keys'
   | 'cc-read-back-respelled-strings'
   | 'guardduty-detector-patch'
+  | 'elbv2-attributes-patch'
   | 'elbv2-listener-rule-patch'
   | 'rds-option-group-patch';
 
@@ -47,6 +48,7 @@ export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
   'cc-read-back-exclusive-keys': 'cc-read-back-exclusive-keys.ts',
   'cc-read-back-respelled-strings': 'cc-read-back-respelled-strings.ts',
   'guardduty-detector-patch': 'guardduty-detector-patch.ts',
+  'elbv2-attributes-patch': 'elbv2-attributes-patch.ts',
   'elbv2-listener-rule-patch': 'elbv2-listener-rule-patch.ts',
   'rds-option-group-patch': 'rds-option-group-patch.ts',
 };
@@ -57,6 +59,8 @@ export interface CcUpdateMeasurement {
   readonly probe: string;
   readonly result: 'clean' | 'refuses' | 'no-mutable-property' | 'not-measured' | 'excluded';
   readonly fix?: CcUpdateFix;
+  /** For a clean control probe, the refusing type that needs the shared fix. */
+  readonly sharesFixWith?: string;
   /** Why a `refuses` row needs no helper. */
   readonly exemption?: string;
   /**
@@ -1414,6 +1418,8 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 8310,
     measured: '2026-12-15',
+    sharesFixWith: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    note: 'Also updated and reverted routing.http.response.server.enabled (ModifyListenerAttributes, #8332). The original handler accepted all 11 attributes. The shared fix now sends only changed keys.',
   },
   {
     type: 'AWS::ElasticLoadBalancingV2::ListenerRule',
@@ -1425,11 +1431,22 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     note: 'Read model carries Values and PathPatternConfig for the same condition',
   },
   {
+    type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    probe: 'LoadBalancerAttributes idle_timeout.timeout_seconds (ModifyLoadBalancerAttributes)',
+    result: 'refuses',
+    fix: 'elbv2-attributes-patch',
+    issue: 8332,
+    measured: '2026-12-16',
+    note: 'Updating the timeout from 80 to 90 seconds succeeded. Reverting one change sent all 23 attributes and exceeded the limit of 20. Sending the changed key restored the full attribute map without replacing the load balancer.',
+  },
+  {
     type: 'AWS::ElasticLoadBalancingV2::TargetGroup',
     probe: 'HealthCheckPath (ModifyTargetGroup)',
     result: 'clean',
     issue: 8310,
     measured: '2026-12-15',
+    sharesFixWith: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    note: 'Also updated and reverted deregistration_delay.timeout_seconds (ModifyTargetGroupAttributes, #8332). The original handler accepted all 14 attributes. The shared fix now sends only changed keys.',
   },
   {
     type: 'AWS::ElasticLoadBalancingV2::TrustStore',

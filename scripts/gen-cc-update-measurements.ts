@@ -14,7 +14,7 @@
  *   (c) a row whose `fix` module does not REGISTER the type (the parsed table
  *       keys / `*_TYPE` constants; a commented-out key does not count);
  *   (d) a type a helper module registers that lacks a `refuses` row with that
- *       fix (the reverse direction);
+ *       fix or a clean control linked to that refusal (the reverse direction);
  *   (e) a duplicate type;
  *   (f) zero rows, or a helper module with zero parsed types (a parse that
  *       silently found nothing would make (c) and (d) pass vacuously);
@@ -438,6 +438,14 @@ export function findProblems(
         problems.push(`${row.type}: refuses with both a fix and an exemption — keep one`);
       }
     }
+    if (row.sharesFixWith !== undefined) {
+      const sibling = rows.find((r) => r.type === row.sharesFixWith);
+      if (row.result !== 'clean' || !isMeasured(row) || row.fix || row.exemption ||
+          sibling?.result !== 'refuses' || !isMeasured(sibling) || !sibling.fix ||
+          !parseHelperTypes(sibling.fix, helperTexts[sibling.fix] ?? '').includes(row.type)) {
+        problems.push(`${row.type}: a clean control must share a helper with a measured refusal (${row.sharesFixWith})`);
+      }
+    }
     if (row.fix) {
       const text = helperTexts[row.fix];
       if (text === undefined) {
@@ -454,6 +462,10 @@ export function findProblems(
     }
     for (const type of types) {
       const row = rows.find((r) => r.type === type);
+      // The refusal must be in this very helper. A clean probe alone
+      // cannot justify registering any type, including the control itself.
+      if (row?.result === 'clean' && row.sharesFixWith &&
+          rows.some((r) => r.type === row.sharesFixWith && r.result === 'refuses' && r.fix === fix)) continue;
       if (!row || row.result !== 'refuses' || row.fix !== fix) {
         problems.push(
           `${type}: registered in ${CC_UPDATE_FIX_MODULES[fix]} but has no 'refuses' row with fix '${fix}'`
@@ -567,7 +579,7 @@ export function renderMarkdown(report: CcUpdateReport): string {
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const r of report.rows) {
-    const fix = r.fix ? `\`${r.fix}\`` : (r.exemption ?? '');
+    const fix = r.sharesFixWith ? `Shared with ${r.sharesFixWith}` : r.fix ? `\`${r.fix}\`` : (r.exemption ?? '');
     lines.push(
       `| ${escapeCell(r.type)} | ${r.result} | ${escapeCell(r.probe)} | ${escapeCell(fix)} | ` +
         `#${r.issue} | ${r.measured} | ${escapeCell(r.note ?? '')} |`

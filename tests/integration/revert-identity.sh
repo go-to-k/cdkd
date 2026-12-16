@@ -234,6 +234,8 @@ _revert_identity_probe() {
       cls=gen-id; val="$(_revert_identity_aws batch describe-compute-environments --region "${region}" --compute-environments "${pid}" --query "computeEnvironments[?status!='DELETING' && status!='DELETED'].computeEnvironmentArn | [0]")" || rc=$? ;;
     AWS::GuardDuty::Detector)
       cls=gen-id; val="$(_revert_identity_aws guardduty get-detector --region "${region}" --detector-id "${pid}" --query 'CreatedAt')" || rc=$? ;;
+    AWS::ElasticLoadBalancingV2::Listener)
+      cls=gen-id; val="$(_revert_identity_aws elbv2 describe-listeners --region "${region}" --listener-arns "${pid}" --query 'Listeners[0].ListenerArn')" || rc=$? ;;
     AWS::ElasticLoadBalancingV2::TargetGroup)
       cls=gen-id; val="$(_revert_identity_aws elbv2 describe-target-groups --region "${region}" --target-group-arns "${pid}" --query 'TargetGroups[0].TargetGroupArn')" || rc=$? ;;
     AWS::KMS::Key)

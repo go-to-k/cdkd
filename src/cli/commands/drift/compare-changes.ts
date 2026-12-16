@@ -36,7 +36,12 @@ import {
   readOnlyUncomparedDriftPaths,
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
-import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
+import {
+  deepEqualUnordered,
+  withAbsentDefaultKeys,
+  driftAbsentMeansDefaultKeys,
+} from './revert-payload.js';
+import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import {
@@ -345,7 +350,18 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     ...readOnlyIgnorePaths,
     ...writeOnlyIgnorePaths,
   ];
-  return calculateResourceDrift(comparedBaseline, paired.aws, {
+  let comparedAws = paired.aws;
+  if (!useObserved && resource.provisionedBy === 'cc-api') {
+    comparedAws = alignDeclaredElbv2Attributes(
+      resource.resourceType,
+      comparedBaseline,
+      comparedAws
+    );
+    if (resource.resourceType === 'AWS::ElasticLoadBalancingV2::Listener') {
+      comparedAws = alignListenerForwarding(comparedBaseline, comparedAws);
+    }
+  }
+  return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
     unorderedPaths,
@@ -396,4 +412,29 @@ export function canonicalizeDerivedPatternBName(
   for (const [key, value] of Object.entries(baseline)) out[key] = value;
   out[property] = live;
   return out;
+}
+
+// GetResource expands a single listener target to a second, equivalent
+// representation (#8332). Only absorb the complete measured expansion.
+// In particular, never discard a second target or a stickiness change.
+function alignListenerForwarding(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const actions = baseline['DefaultActions'];
+  if (!Array.isArray(actions) || actions.length !== 1) return aws;
+  const target = actions[0]?.TargetGroupArn;
+  if (typeof target !== 'string' || target === '') return aws;
+  const action = { Type: 'forward', TargetGroupArn: target };
+  if (!deepEqualUnordered(actions, [action])) return aws;
+  const expanded = {
+    ...action,
+    ForwardConfig: {
+      TargetGroups: [{ TargetGroupArn: target, Weight: 1 }],
+      TargetGroupStickinessConfig: { Enabled: false },
+    },
+  };
+  return deepEqualUnordered(aws['DefaultActions'], [expanded])
+    ? { ...aws, DefaultActions: actions }
+    : aws;
 }

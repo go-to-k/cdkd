@@ -4142,6 +4142,7 @@
         "batch",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-rds-omissions",
         "cc-to-sdk-reroute-common-types",
@@ -4227,6 +4228,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-elbv2-attributes": [
+          "l1"
         ],
         "cc-final-snapshot-handlers": [
           "l2"
@@ -4521,6 +4525,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-nat-secondary-count",
@@ -4681,6 +4686,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-elbv2-attributes": [
+          "l1"
         ],
         "cc-final-snapshot-handlers": [
           "l2"
@@ -5575,6 +5583,7 @@
         "bedrock-agentcore",
         "bench-cdk-sample",
         "cache-streaming",
+        "cc-elbv2-attributes",
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-nat-secondary-count",
@@ -5747,6 +5756,9 @@
         ],
         "cache-streaming": [
           "l2"
+        ],
+        "cc-elbv2-attributes": [
+          "l1"
         ],
         "cc-final-snapshot-handlers": [
           "l2"
@@ -7310,6 +7322,7 @@
       "resourceType": "AWS::ElasticLoadBalancingV2::Listener",
       "integs": [
         "alb",
+        "cc-elbv2-attributes",
         "deletion-ordering-complex",
         "foreign-holder-creates",
         "generated-name-lifecycle",
@@ -7322,6 +7335,10 @@
       ],
       "signals": {
         "alb": [
+          "literal"
+        ],
+        "cc-elbv2-attributes": [
+          "l1",
           "literal"
         ],
         "deletion-ordering-complex": [
@@ -7373,6 +7390,7 @@
         "alb-advanced",
         "alb-listener-rule-update",
         "apigw-vpclink-integration-target",
+        "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types-4",
         "deletion-ordering-complex",
         "drift-revert-vpc",
@@ -7406,6 +7424,10 @@
         ],
         "apigw-vpclink-integration-target": [
           "l2"
+        ],
+        "cc-elbv2-attributes": [
+          "l1",
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
@@ -7482,6 +7504,7 @@
       "resourceType": "AWS::ElasticLoadBalancingV2::TargetGroup",
       "integs": [
         "alb",
+        "cc-elbv2-attributes",
         "cc-to-sdk-reroute-common-types",
         "deletion-ordering-complex",
         "drift-revert-arrays",
@@ -7498,6 +7521,10 @@
       ],
       "signals": {
         "alb": [
+          "l1",
+          "literal"
+        ],
+        "cc-elbv2-attributes": [
           "l1",
           "literal"
         ],

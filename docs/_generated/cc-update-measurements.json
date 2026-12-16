@@ -1,8 +1,8 @@
 {
   "summary": {
-    "types": 342,
+    "types": 343,
     "clean": 260,
-    "refuses": 31,
+    "refuses": 32,
     "no-mutable-property": 43,
     "not-measured": 0,
     "excluded": 8
@@ -1344,7 +1344,9 @@
       "probe": "Port (ModifyListener)",
       "result": "clean",
       "issue": 8310,
-      "measured": "2026-12-15"
+      "measured": "2026-12-15",
+      "sharesFixWith": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "note": "Also updated and reverted routing.http.response.server.enabled (ModifyListenerAttributes, #8332). The original handler accepted all 11 attributes. The shared fix now sends only changed keys."
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::ListenerRule",
@@ -1356,11 +1358,22 @@
       "note": "Read model carries Values and PathPatternConfig for the same condition"
     },
     {
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "probe": "LoadBalancerAttributes idle_timeout.timeout_seconds (ModifyLoadBalancerAttributes)",
+      "result": "refuses",
+      "fix": "elbv2-attributes-patch",
+      "issue": 8332,
+      "measured": "2026-12-16",
+      "note": "Updating the timeout from 80 to 90 seconds succeeded. Reverting one change sent all 23 attributes and exceeded the limit of 20. Sending the changed key restored the full attribute map without replacing the load balancer."
+    },
+    {
       "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
       "probe": "HealthCheckPath (ModifyTargetGroup)",
       "result": "clean",
       "issue": 8310,
-      "measured": "2026-12-15"
+      "measured": "2026-12-15",
+      "sharesFixWith": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "note": "Also updated and reverted deregistration_delay.timeout_seconds (ModifyTargetGroupAttributes, #8332). The original handler accepted all 14 attributes. The shared fix now sends only changed keys."
     },
     {
       "type": "AWS::ElasticLoadBalancingV2::TrustStore",
@@ -2501,7 +2514,7 @@
   ],
   "population": {
     "types": 1860,
-    "measured": 334,
+    "measured": 335,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2846,6 +2859,6 @@
       "AWS::WorkspacesInstances::WorkspaceInstance"
     ],
     "notYetMeasured": [],
-    "unmeasuredBaseline": 1177
+    "unmeasuredBaseline": 1176
   }
 }
