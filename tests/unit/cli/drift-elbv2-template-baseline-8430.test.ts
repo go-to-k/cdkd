@@ -264,6 +264,39 @@ describe('Cloud Control-routed listener rule against its template (go-to-k/cdkd#
     await expect(drift(declared, read('evil.example.com'))).resolves.toEqual(['Actions']);
   });
 
+  it("is clean for a Cloud Control-read listener, whose read spells the default SessionTimeout as a string", async () => {
+    // Measured: GetResource of an AWS::ElasticLoadBalancingV2::Listener returns `"604800"`.
+    const declared = [{ Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ...ENDPOINTS } }];
+    const read = [
+      {
+        Order: 1,
+        Type: 'authenticate-oidc',
+        AuthenticateOidcConfig: {
+          ...ENDPOINTS,
+          ...FILLED,
+          SessionTimeout: '604800',
+          UseExistingClientSecret: false,
+          AuthenticationRequestExtraParams: {},
+        },
+      },
+    ];
+    const changes = await computeDriftChanges({
+      resource: {
+        resourceType: LISTENER,
+        physicalId: ARN,
+        properties: { DefaultActions: declared },
+        attributes: {},
+        provisionedBy: 'cc-api',
+      } as unknown as ResourceState,
+      logicalId: 'L',
+      provider: ccProvider,
+      comparisonBaseline: { DefaultActions: declared },
+      aws: { DefaultActions: read },
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(changes).toEqual([]);
+  });
+
   it('is clean for an OIDC action Cloud Control reads with its flag and empty extra params', async () => {
     const declared = [
       { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: 3600 } },

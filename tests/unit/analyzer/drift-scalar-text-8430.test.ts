@@ -81,6 +81,11 @@ describe('a scalar spelled in two types (go-to-k/cdkd#8430)', () => {
     }
   });
 
+  it('a scalar where the schema has a container stays strict', () => {
+    const tree: ScalarTypeTree = { P: { A: 's' } };
+    expect(calculateResourceDrift({ P: '1' }, { P: 1 }, { sentScalarTypes: tree })).toHaveLength(1);
+  });
+
   it('a free-form document under a typed property stays strict (a Pass state Result)', () => {
     const definition = (result: unknown) => ({ Definition: { States: { P: { Type: 'Pass', Result: result } } } });
     const tree: ScalarTypeTree = { DefinitionString: 's' };
