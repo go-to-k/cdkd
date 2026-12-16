@@ -40,8 +40,9 @@ function unlocatablePopulation(): string[] {
     }
   ).types;
   return Object.entries(ids)
-    // A type whose Cloud Control route is closed is never routed to Cloud Control (no cc-api
-    // record can exist), so no CreateResource of it can fail.
+    // A type with no Cloud Control handlers (SDK_PROVIDER_NON_PROVISIONABLE_TYPES): routing never
+    // picks Cloud Control for it, and Cloud Control refuses its operations, so it has no handler
+    // behavior to measure.
     .filter(([type]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(type))
     .filter(([type, members]) => {
       const top = new Set((readOnly[type] ?? []).filter((p) => p.length === 1).map((p) => p[0]));

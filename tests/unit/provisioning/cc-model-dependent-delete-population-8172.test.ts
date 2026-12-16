@@ -43,8 +43,9 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
-// A type whose Cloud Control route is closed (no handlers in the registry) is never routed to
-// Cloud Control (no cc-api record can exist): its SDK provider deletes it.
+// A type with no Cloud Control handlers (SDK_PROVIDER_NON_PROVISIONABLE_TYPES): routing never
+// picks Cloud Control for it, and Cloud Control refuses its operations, so it has no handler
+// behavior to measure.
 const population = new Map(
   [...modelDependentDeletePopulation(capture)].filter(([t]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
 );
