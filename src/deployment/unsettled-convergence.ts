@@ -320,6 +320,8 @@ export async function unsettledAfterUpdate(
           unorderedPaths,
           resourceType: args.resourceType,
           declaredProperties: desired,
+          // go-to-k/cdkd#8430: the desired bag is what the update sent.
+          stateIsSent: true,
         }
       );
       if (drift.length > 0) kept.push(name);

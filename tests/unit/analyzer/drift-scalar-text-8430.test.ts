@@ -7,8 +7,10 @@ import { projectOntoDeclared } from '../../../src/provisioning/drift-declared-pr
  * go-to-k/cdkd#8430: the comparator's scalar rule, over the input space
  * rather than the one instance: every pair of these scalars, at every
  * position a property can hold one (top level, nested object, list element,
- * object inside an unordered list element), compares equal exactly when the
- * two are one value or a string and a non-string of identical text.
+ * object inside an unordered list element), compares equal against a SENT
+ * side (a template, a revert payload) exactly when the two are one value or a
+ * string and a non-string of identical text, and read against read only when
+ * they are one value (#6852).
  */
 const SCALARS: readonly (string | number | boolean)[] = [
   '604800',
@@ -56,8 +58,11 @@ describe('a scalar spelled in two types (go-to-k/cdkd#8430)', () => {
 
   it.each(POSITIONS)('at %s, drift is reported exactly when the values differ', (_label, at, unordered) => {
     for (const [a, b] of pairs) {
-      const drifts = calculateResourceDrift(at(a), at(b), { unorderedPaths: unordered });
-      expect({ a, b, drifted: drifts.length > 0 }).toEqual({ a, b, drifted: !oneValue(a, b) });
+      const sent = calculateResourceDrift(at(a), at(b), { unorderedPaths: unordered, stateIsSent: true });
+      expect({ a, b, drifted: sent.length > 0 }).toEqual({ a, b, drifted: !oneValue(a, b) });
+      // Read against read (#6852): strict, a type difference alone is drift.
+      const read = calculateResourceDrift(at(a), at(b), { unorderedPaths: unordered });
+      expect({ a, b, drifted: read.length > 0 }).toEqual({ a, b, drifted: a !== b });
     }
   });
 
@@ -73,11 +78,13 @@ describe('a scalar spelled in two types (go-to-k/cdkd#8430)', () => {
   });
 
   it('pairs an unordered list by one text, whichever side spells it as a string', () => {
-    const template = { P: [{ K: 'a', T: '3600' }, { K: 'a', T: '60' }] };
-    const read = { P: [{ K: 'a', T: 60 }, { K: 'a', T: 3600 }] };
-    expect(calculateResourceDrift(template, read, { unorderedPaths: ['P'] })).toEqual([]);
-    expect(
-      calculateResourceDrift(template, { P: [{ K: 'a', T: 60 }, { K: 'a', T: 7200 }] }, { unorderedPaths: ['P'] })
-    ).toHaveLength(1);
+    // Keyed by type, the read's `3600` would sort before `"5"` (a digit sorts
+    // after a quote) while the template's `"3600"` sorts after it: the two
+    // sides would pair the wrong elements.
+    const template = { P: [{ T: '3600' }, { T: '5' }] };
+    const read = { P: [{ T: '5' }, { T: 3600 }] };
+    const opts = { unorderedPaths: ['P'], stateIsSent: true };
+    expect(calculateResourceDrift(template, read, opts)).toEqual([]);
+    expect(calculateResourceDrift(template, { P: [{ T: '5' }, { T: 7200 }] }, opts)).toHaveLength(1);
   });
 });

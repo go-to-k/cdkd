@@ -370,6 +370,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
+    // go-to-k/cdkd#8430: a template's `"604800"` is the read's `604800`.
+    stateIsSent: !useObserved,
     unorderedPaths,
     // go-to-k/cdkd#6622: a key added out of band inside a verbatim-echo
     // document is drift on the template-only baseline too.

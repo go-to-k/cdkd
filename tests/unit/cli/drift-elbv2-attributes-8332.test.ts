@@ -217,10 +217,13 @@ describe('Cloud Control listener forwarding defaults (#8332)', () => {
     expect((await compare(resource, read())).kind).toBe('clean');
     const properties = { DefaultActions: [{ ...action, Order: 1 }] };
     expect((await compare({ ...resource, properties }, read())).kind).toBe('drifted');
+    // go-to-k/cdkd#8430: the expansion is a measured filled default of every
+    // route and baseline (`drift-array-element-members.ts`), DescribeListeners'
+    // included.
     expect(
       (await compare({ ...resource, observedProperties: resource.properties }, read())).kind
-    ).toBe('drifted');
-    expect((await compare({ ...resource, provisionedBy: 'sdk' }, read())).kind).toBe('drifted');
+    ).toBe('clean');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, read())).kind).toBe('clean');
     const result = await reconcileImportedProperties({
       logicalId: 'Listener',
       resource,

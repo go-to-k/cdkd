@@ -96,6 +96,8 @@ export function sentDiffPaths(
       unionWalkPaths: verbatimEchoDriftKeys(resourceType),
       resourceType,
       declaredProperties: recordedProperties,
+      // go-to-k/cdkd#8430: what the revert sent, typed by the API on write.
+      stateIsSent: true,
     }
   )
     .map((change) => change.path)

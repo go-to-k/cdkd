@@ -16,6 +16,8 @@ vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => (
 
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { withDeclaredWriteOnlyValues } from '../../../src/cli/commands/drift/revert-write-only.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -279,5 +281,49 @@ describe('the Cloud Control revert pairs a template action whose SessionTimeout 
     const [action] = out.properties['Actions'] as Array<{ AuthenticateOidcConfig: Record<string, unknown> }>;
     expect(action!.AuthenticateOidcConfig['ClientSecret']).toBe('literal-oidc-secret');
     expect(action!.AuthenticateOidcConfig['Scope']).toBe('openid');
+  });
+});
+
+describe('a sent string SessionTimeout against the read number, on the other sent-side comparisons (go-to-k/cdkd#8430)', () => {
+  const sentActions = (timeout: string) => [
+    {
+      Type: 'authenticate-oidc',
+      Order: 1,
+      AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: timeout },
+    },
+  ];
+  const readActions = [
+    { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ...ENDPOINTS, ...FILLED, SessionTimeout: 3600 } },
+  ];
+
+  it('revert verification reads the payload as applied, and a differing text as not', () => {
+    const verify = (timeout: string) =>
+      sentDiffPaths(
+        { DefaultActions: sentActions(timeout) },
+        { DefaultActions: readActions },
+        ['DefaultActions'],
+        new ELBv2Provider(),
+        LISTENER,
+        { DefaultActions: sentActions(timeout) }
+      );
+    expect(verify('3600')).toEqual([]);
+    expect(verify('7200')).toEqual(['DefaultActions']);
+  });
+
+  it("a deploy's settle proof reads the update as settled, and a differing text as not", async () => {
+    const settled = (timeout: string) =>
+      unsettledAfterUpdate({
+        provider: {
+          readCurrentState: async () => ({ DefaultActions: readActions }),
+        } as unknown as ResourceProvider,
+        logicalId: 'L',
+        physicalId: ARN,
+        resourceType: LISTENER,
+        recordedProperties: {},
+        names: new Set(['DefaultActions']),
+        desired: { DefaultActions: sentActions(timeout) },
+      });
+    await expect(settled('3600')).resolves.toEqual([]);
+    await expect(settled('7200')).resolves.toEqual(['DefaultActions']);
   });
 });
