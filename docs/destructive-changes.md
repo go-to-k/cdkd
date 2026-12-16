@@ -126,27 +126,35 @@ Both commands take the same selectors:
 
 ```bash
 # CI check: a replaced API Gateway deployment does not fail it
-cdkd diff --all --fail-on=destructive --allow-change 'destructive=AWS::ApiGateway::Deployment'
+cdkd diff --fail-on=destructive --allow-change 'AWS::ApiGateway::Deployment'
 
 # deploy: ask about every destructive change except under MyStack/Cache
-cdkd deploy MyStack --require-approval=destructive --allow-change 'destructive=MyStack/Cache/**'
+cdkd deploy --require-approval=destructive --allow-change 'MyStack/Cache/**'
+
+# deploy: a replacement caused only by renaming the queue does not ask
+cdkd deploy --require-approval=destructive --allow-change 'MyStack/MyQueue#QueueName'
+
+# CI check: any change fails it except a Lambda code update
+cdkd diff --fail-on=any-change --allow-change 'AWS::Lambda::Function#Code'
 ```
 
 | Selector | Destructive changes it allows |
 | --- | --- |
-| `destructive=AWS::ApiGateway::Deployment` | Replacement, removal or orphaning of that resource type. |
-| `destructive=MyStack/Cache/**` | Destructive changes under that construct path. |
-| `destructive=MyStack/MyQueue#QueueName` | A replacement caused only by a `QueueName` change; a removal still counts. |
+| `AWS::ApiGateway::Deployment` | Replacement, removal or orphaning of that resource type. |
+| `MyStack/Cache/**` | Destructive changes under that construct path. |
+| `MyStack/MyQueue#QueueName` | A replacement caused only by a `QueueName` change; a removal still counts. |
 
-A selector with no `CHECKS=` prefix applies to all three checks, including
-`any-change` and `broadening`; prefix it with `destructive=` so it allows
-nothing else. A property rule must cover every property that forces the
+A selector applies only to the check the command runs, so a CLI selector needs
+no prefix. A property rule must cover every property that forces the
 replacement. When a resource's type changes, a type rule must match both the
 old and the new type. Logical IDs are unsupported: use the construct path or
 the resource type.
 
 Repeat the option for more selectors, or set defaults in `cdk.json`. CLI
-values replace the whole `allowChange` list from the file:
+values replace the whole `allowChange` list from the file. The file's list
+serves every check, so prefix a rule with `destructive=` there: a rule with no
+`CHECKS=` prefix also allows changes under `--fail-on=any-change` and
+`--fail-on=broadening`.
 
 ```json
 {
