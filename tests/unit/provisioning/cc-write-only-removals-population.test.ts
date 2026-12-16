@@ -638,13 +638,14 @@ describe('swapKeyDeclared (#8081)', () => {
     for (const value of [false, 'false', '***', '', undefined, null, ref, conditional, true, 'True']) {
       const enabled = value === true || value === 'True';
       expect(swapKeyDeclared({ [flag]: value }, flag)).toBe(enabled);
-      for (const raw of [value, ref, conditional]) {
+      for (const raw of [value, ref, conditional, { 'Fn::GetAtt': ['Parameter', 'Value'] }]) {
+        const pending = typeof raw === 'object' && raw !== null && 'Fn::GetAtt' in raw;
         const change: ResourceChange = {
           logicalId: 'R', resourceType: type, changeType: 'UPDATE',
           desiredProperties: { [flag]: raw },
           propertyChanges: [
             { path: key, oldValue: '***', newValue: undefined, requiresReplacement: false },
-            { path: flag, oldValue: undefined, newValue: value, requiresReplacement: false },
+            { path: flag, oldValue: undefined, newValue: value, requiresReplacement: false, newValueKnownAfterDeploy: pending },
           ],
         };
         const refused = findCcWriteOnlyRemovalRefusals({
@@ -652,7 +653,7 @@ describe('swapKeyDeclared (#8081)', () => {
           stateResources: { R: { resourceType: type, physicalId: 'id', properties: { [key]: '***' } } as ResourceState },
           routesToCloudControl: () => true,
         });
-        expect(refused.some((item) => item.property === key)).toBe(!enabled);
+        expect(refused.some((item) => item.property === key)).toBe(!enabled || pending);
       }
     }
   });
@@ -667,11 +668,21 @@ describe('swapKeyDeclared (#8081)', () => {
       propertyChanges: Object.entries(previous).map(([path, oldValue]) =>
         ({ path, oldValue, newValue: undefined, requiresReplacement: false })),
     };
-    expect(findCcWriteOnlyRemovalRefusals({
+    const check = () => findCcWriteOnlyRemovalRefusals({
       changes: new Map([['R', change]]),
       stateResources: { R: { resourceType: type, physicalId: 'id', properties: previous } as ResourceState },
       routesToCloudControl: () => true,
-    })).toEqual([]);
+    });
+    expect(check()).toEqual([]);
+    change.currentProperties = previous;
+    desiredProperties['RestoreTime'] = { 'Fn::If': ['AtTime', '2026-12-10', { Ref: 'AWS::NoValue' }] };
+    expect(check()).toEqual([]);
+    const first = change.propertyChanges![0]!;
+    for (const pending of ['newValueKnownAfterDeploy', 'inPlacePropagated', 'replacementPropagated', 'maskedExpressionChanged'] as const) {
+      first[pending] = true;
+      expect(check().map((r) => r.property)).toContain('UseLatestRestorableTime');
+      delete first[pending];
+    }
   });
 
   it('names a real top-level property in every measured row condition', () => {

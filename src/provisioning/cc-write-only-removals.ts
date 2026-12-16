@@ -697,11 +697,25 @@ function siblingDeclared(
 ): boolean {
   const desired = change.desiredProperties;
   const top = sibling.split('.')[0]!;
-  const raw = desired?.[top];
-  if (desired !== undefined && !(raw && typeof raw === 'object' && isIntrinsicShaped(raw)))
-    return swapKeyDeclared(desired, sibling, kind);
   const pc = change.propertyChanges?.find((row) => row.path === top);
-  if (!pc && desired !== undefined) return swapKeyDeclared(desired, sibling, kind);
+  // A changing producer may still expose its old value. That proves
+  // neither a replacement input nor that a conflicting input is gone.
+  if (
+    pc?.newValueKnownAfterDeploy ||
+    pc?.inPlacePropagated ||
+    pc?.replacementPropagated ||
+    pc?.maskedExpressionChanged
+  )
+    return kind === 'present';
+  const raw = desired?.[top];
+  // A full comparison with no row kept the recorded value, including an
+  // absent restore option behind a condition that stayed false.
+  const compared = pc !== undefined || change.currentProperties !== undefined;
+  if (
+    desired !== undefined &&
+    !(compared && raw && typeof raw === 'object' && isIntrinsicShaped(raw))
+  )
+    return swapKeyDeclared(desired, sibling, kind);
   const value = pc !== undefined ? pc.newValue : record.properties?.[top];
   return swapKeyDeclared({ [top]: value }, sibling, kind);
 }
