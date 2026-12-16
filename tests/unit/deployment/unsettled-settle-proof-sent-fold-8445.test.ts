@@ -139,14 +139,26 @@ describe('settle proof over the sent-value fold (go-to-k/cdkd#8445)', () => {
     bags.map((bag, index) => ({ label: `${type} #${index}`, type, bag }))
   );
 
+  // `live` is the fold's output: each fold's contract is the read's spelling
+  // (the S3 cases below, and the s3-lifecycle integ, check real read shapes).
   it.each(cases)('$label: each folded name is settled once AWS holds what was sent', async ({ type, bag }) => {
     const { names, sent } = folded(type, bag);
     // A sample that folds nothing proves nothing.
     expect(names.length).toBeGreaterThan(0);
     await expect(proof(type, bag, sent, names)).resolves.toEqual([]);
-    // A dropped name AWS holds anyway was never sent: no update can settle it.
-    const held = { ...sent, ...Object.fromEntries(names.map((n) => [n, bag[n]])) };
-    await expect(proof(type, bag, held, names.filter((n) => !Object.hasOwn(sent, n)))).resolves.toEqual([]);
+  });
+
+  const droppingCases = cases.filter(({ type, bag }) => folded(type, bag).dropped.length > 0);
+
+  it.each(droppingCases)('$label: a dropped name is treated like an omitted one', async ({ type, bag }) => {
+    const { dropped, sent } = folded(type, bag);
+    // AWS holds the declared value anyway; the writer never sent it.
+    const held = { ...sent, ...Object.fromEntries(dropped.map((n) => [n, bag[n]])) };
+    await expect(proof(type, bag, held, dropped)).resolves.toEqual([]);
+  });
+
+  it('has a sample whose fold drops a declared name', () => {
+    expect(droppingCases.length).toBeGreaterThan(0);
   });
 
   it.each(cases)('$label: a folded name AWS does not hold stays unsettled', async ({ type, bag }) => {

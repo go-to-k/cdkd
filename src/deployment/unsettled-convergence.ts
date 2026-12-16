@@ -346,7 +346,7 @@ export async function unsettledAfterUpdate(
     // lifecycle rule's `false` marker is never sent; a Kinesis `ALL` metric
     // is sent expanded), folded over the WHOLE bag, since a fold may read
     // siblings. The read already holds that spelling, so it is left as read.
-    // A name the fold drops was never sent, so no update can settle it.
+    // A name the fold drops is treated like one the template omits.
     const sentDesired = sentFold(provider, args.resourceType, desired);
     const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
@@ -373,7 +373,7 @@ export async function unsettledAfterUpdate(
           ignorePaths,
           unorderedPaths,
           resourceType: args.resourceType,
-          declaredProperties: desired,
+          declaredProperties: sentDesired,
           // go-to-k/cdkd#8430: the desired bag is what the update sent.
           sentScalarTypes,
         }
