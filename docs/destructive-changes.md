@@ -129,7 +129,7 @@ Both commands take the same selectors:
 cdkd diff --fail-on=destructive --allow-change 'AWS::ApiGateway::Deployment'
 
 # deploy: ask about every destructive change except under MyStack/Cache
-cdkd deploy MyStack --require-approval=destructive --allow-change 'MyStack/Cache/**'
+cdkd deploy --require-approval=destructive --allow-change 'MyStack/Cache/**'
 ```
 
 | Selector | Destructive changes it allows |
