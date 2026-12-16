@@ -21,6 +21,8 @@
 #   6. issue #606: cdkd local invoke --from-cfn-stack — assert TABLE_NAME is
 #      the deployed table name, STATIC_VALUE passes through, and (#8377)
 #      TABLE_ARN, an Fn::GetAtt, is read back from the deployed function.
+#   6b. issue #8431: under --verbose, TABLE_ARN is read from the deployed
+#      table through Cloud Control, and not filled from the deployed function.
 #   7. issue #3240: the same invoke under a NO-permission --role-arn, with the
 #      caller's credentials as a static env triple — assert TABLE_NAME and
 #      TABLE_ARN still resolve (the stack and the function are read as the
@@ -30,6 +32,11 @@
 #   9. issue #8382: bare --assume-role under --from-cfn-stack resolves the
 #      deployed role — local invoke from GetFunctionConfiguration, local
 #      invoke-agentcore from GetAgentRuntime.
+#   9c. issue #8431: local invoke-agentcore --from-cfn-stack — the runtime's
+#      TABLE_ARN, an Fn::GetAtt no deployed configuration holds, is read back
+#      from the deployed table through Cloud Control.
+#   9d. issue #8431: local run-task --from-cfn-stack — the container's
+#      TABLE_ARN, the same Fn::GetAtt, is read back the same way.
 #  10. cdk destroy --force (NOT cdkd destroy — the fixture lives in CFn), then
 #      assert every resource the run created is gone.
 #
@@ -105,6 +112,9 @@ docker version --format '{{.Server.Version}}' >/dev/null
 
 echo "[verify] step 1c: pulling ${IMAGE} (one-time, ~600MB if not cached)"
 docker pull "${IMAGE}"
+# Issue #8431: the EchoTask container's image, for `local run-task --no-pull`.
+TASK_IMAGE="public.ecr.aws/docker/library/busybox:1.36"
+docker pull "${TASK_IMAGE}"
 
 # Gate the cleanup trap on a "we created the stack" sentinel. Without
 # this guard, the EXIT trap would fire on the pre-flight orphan scan's
@@ -205,13 +215,16 @@ stack_output() {
 }
 HANDLER_ROLE_ARN=$(stack_output HandlerRoleArn)
 AGENT_ROLE_ARN=$(stack_output AgentRoleArn)
+TASK_ROLE_ARN=$(stack_output EchoTaskRoleArn)
+TASK_DEF_ARN=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
+  --query 'StackResources[?ResourceType==`AWS::ECS::TaskDefinition`].PhysicalResourceId | [0]' --output text)
 DEPLOYED_FUNCTION=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::Lambda::Function`].PhysicalResourceId | [0]' --output text)
 RUNTIME_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::BedrockAgentCore::Runtime`].PhysicalResourceId | [0]' --output text)
 REST_API_ID=$(aws cloudformation describe-stack-resources --stack-name "${STACK}" --region "${REGION}" \
   --query 'StackResources[?ResourceType==`AWS::ApiGateway::RestApi`].PhysicalResourceId | [0]' --output text)
-for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID; do
+for v in HANDLER_ROLE_ARN AGENT_ROLE_ARN TASK_ROLE_ARN TASK_DEF_ARN DEPLOYED_FUNCTION RUNTIME_ID REST_API_ID; do
   case "${!v}" in ''|None) echo "[verify] FAIL: could not read ${v} from the deployed stack"; exit 1 ;; esac
 done
 echo "[verify]   handler role: ${HANDLER_ROLE_ARN}; agent role: ${AGENT_ROLE_ARN}; runtime: ${RUNTIME_ID}"
@@ -282,6 +295,28 @@ grep -q '"staticValue":"always-the-same"' <<<"${RESULT_FROM_CFN}" || {
   echo "[verify] FAIL: STATIC_VALUE regressed under --from-cfn-stack, got: ${RESULT_FROM_CFN}"
   exit 1
 }
+
+echo "[verify] step 6b: TABLE_ARN came from the Cloud Control read-back, not the deployed-env fallback (issue #8431)"
+READBACK_ERR="$(mktemp)"
+# The values were asserted in step 6; this run only reads the log, which the
+# read-back writes before any container starts, so a cold-RIE invoke failure
+# (step 6 retries for it) does not decide this step.
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+${CLI} local invoke "${STACK}/EchoTableHandler" --from-cfn-stack --no-pull --verbose \
+  >/dev/null 2>"${READBACK_ERR}" || true
+if ! grep -qE "read .*AWS::DynamoDB::Table.* through Cloud Control" "${READBACK_ERR}"; then
+  echo "[verify] FAIL (#8431): no Cloud Control read of the table in the --verbose log; stderr tail:"
+  tail -20 "${READBACK_ERR}"
+  rm -f "${READBACK_ERR}"
+  exit 1
+fi
+if grep -qF "filled env var TABLE_ARN from deployed function config" "${READBACK_ERR}"; then
+  echo "[verify] FAIL (#8431): TABLE_ARN was filled from the deployed function, not read back"
+  rm -f "${READBACK_ERR}"
+  exit 1
+fi
+rm -f "${READBACK_ERR}"
+echo "[verify] step 6b ok"
 
 echo "[verify] step 7: --from-cfn-stack under a no-permission --role-arn reads the stack as the CALLER (issue #3240)"
 # The role has no permissions. Before #3240 the --from-cfn-stack reader ran as
@@ -466,6 +501,42 @@ fi
 rm -f "${ROLE_ERR}"
 echo "[verify] step 9b ok"
 
+echo "[verify] step 9c: local invoke-agentcore --from-cfn-stack — expect TABLE_ARN read back from the deployed table (issue #8431)"
+AGENT_ERR="$(mktemp)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+AGENT_OUT=$(${CLI} local invoke-agentcore "${STACK}/EchoAgent" --from-cfn-stack --no-pull \
+  2>"${AGENT_ERR}") || {
+  echo "[verify] FAIL (#8431): local invoke-agentcore exited non-zero; stderr tail:"
+  tail -20 "${AGENT_ERR}"
+  rm -f "${AGENT_ERR}"
+  exit 1
+}
+RESULT_AGENT=$(grep '"env":' <<<"${AGENT_OUT}" | tail -1 || true)
+echo "[verify]   response: ${RESULT_AGENT}"
+if ! grep -q "\"TABLE_ARN\":\"${DEPLOYED_TABLE_ARN}\"" <<<"${RESULT_AGENT}"; then
+  echo "[verify] FAIL (#8431): expected TABLE_ARN=${DEPLOYED_TABLE_ARN} from local invoke-agentcore, got: ${RESULT_AGENT}; stderr tail:"
+  tail -20 "${AGENT_ERR}"
+  rm -f "${AGENT_ERR}"
+  exit 1
+fi
+rm -f "${AGENT_ERR}"
+echo "[verify] step 9c ok"
+
+echo "[verify] step 9d: local run-task --from-cfn-stack — expect the container's TABLE_ARN read back (issue #8431)"
+# shellcheck disable=SC2086 # CLI is "node <path>", split on purpose
+RUN_OUT="$(${CLI} local run-task "${STACK}/EchoTask" --from-cfn-stack --no-pull \
+  --container-host 127.0.0.1 2>&1)" || {
+  echo "[verify] FAIL (#8431): local run-task exited non-zero:"
+  echo "${RUN_OUT}" | tail -30
+  exit 1
+}
+echo "${RUN_OUT}" | tail -8 | sed 's/^/[verify]   /'
+if ! grep -qF "ECHO_TASK TABLE_ARN=${DEPLOYED_TABLE_ARN}" <<<"${RUN_OUT}"; then
+  echo "[verify] FAIL (#8431): expected 'ECHO_TASK TABLE_ARN=${DEPLOYED_TABLE_ARN}' from local run-task"
+  exit 1
+fi
+echo "[verify] step 9d ok"
+
 echo "[verify] step 10: cdk destroy --force"
 cdk destroy "${STACK}" --force --region "${REGION}" \
   --no-version-reporting --no-asset-metadata --no-path-metadata
@@ -498,7 +569,13 @@ for _ in $(seq 1 24); do
 done
 assert_gone "AgentCore runtime ${RUNTIME_ID} still exists after destroy" \
   aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" --region "${REGION}"
-for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${ROLE_ARN}"; do
+TASK_DEF_STATUS=$(aws ecs describe-task-definition --task-definition "${TASK_DEF_ARN}" --region "${REGION}" \
+  --query 'taskDefinition.status' --output text)
+if [ "${TASK_DEF_STATUS}" = "ACTIVE" ]; then
+  echo "[verify] FAIL: task definition ${TASK_DEF_ARN##*/} is still ACTIVE after destroy"
+  exit 1
+fi
+for ROLE in "${HANDLER_ROLE_ARN}" "${AGENT_ROLE_ARN}" "${TASK_ROLE_ARN}" "${ROLE_ARN}"; do
   assert_gone "IAM role ${ROLE##*/} still exists after destroy" aws iam get-role --role-name "${ROLE##*/}"
 done
 # A list that comes back empty is gone; a failed list fails the run (set -e).
@@ -512,4 +589,4 @@ if [ -n "${LEFT_LOGS}" ]; then
 fi
 
 echo ""
-echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME, read TABLE_ARN back from the deployed function, and resolved both deployed roles for a bare --assume-role."
+echo "[verify] All checks passed: --from-cfn-stack substituted TABLE_NAME, read TABLE_ARN back from the deployed function and (run-task, invoke-agentcore) from the deployed table, and resolved both deployed roles for a bare --assume-role."

@@ -242,7 +242,10 @@ export async function buildContainerSpec(args: {
   // Keys filled from the deployed function's env: already plaintext.
   const deployedFilledKeys = new Set<string>();
   if (stateBundle) {
-    const context: SubstitutionContext = { resources: stateBundle.state.resources };
+    // With the `--from-cfn-stack` attribute read-back (go-to-k/cdkd#8431).
+    const context: SubstitutionContext = {
+      resources: stateBundle.envResources ?? stateBundle.state.resources,
+    };
     if (stateBundle.pseudoParameters) {
       context.pseudoParameters = stateBundle.pseudoParameters;
     }

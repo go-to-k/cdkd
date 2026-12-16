@@ -309,10 +309,12 @@ values, so `--from-cfn-stack` resolves less than `--from-state` does:
 | --- | --- |
 | `Ref` | Resolved from the stack's resource listing. |
 | `Fn::ImportValue` | Resolved from the account's exports. |
-| Any other intrinsic in the invoked function's own variables (`Fn::GetAtt`, `Fn::GetStackOutput`, `Fn::If`, `Fn::Select`, ...) | Read back from the deployed function's configuration, and passed to the container without appearing on the `docker run` command line. |
+| `Fn::GetAtt` of an attribute that cannot hold a credential | Read from the deployed resource through Cloud Control, as [Value resolution in local execution](local-emulation-value-resolution.md#what-each-flag-can-resolve) describes. |
+| Any other intrinsic in the invoked function's own variables (an `Fn::GetAtt` the read above left unresolved, `Fn::GetStackOutput`, `Fn::If`, `Fn::Select`, ...) | Read back from the deployed function's configuration, and passed to the container without appearing on the `docker run` command line. |
 | A variable the deployed function does not have | Dropped with a warning. Override it with `--env-vars`. |
 
-The third row works because CloudFormation resolved every intrinsic when it
+Reading the deployed function's configuration works because CloudFormation
+resolved every intrinsic when it
 deployed the function. The deployed function's configuration already holds
 the final values, and cdkd reads them from there. It holds what the LAST
 deploy put there, so redeploy after changing a variable. Every value read

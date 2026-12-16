@@ -173,13 +173,23 @@ container's `Command`, `EntryPoint` or health-check command. Under
 the record came from.
 
 `cdkd local run-task`, `invoke`, `start-api` and `invoke-agentcore` read an
-attribute back this way only for the parameters a parent stack passes to a
-nested stack. An `Fn::GetAtt` in their own environment variables is not read
-from the deployed resource.
+attribute back the same way, with the same permissions, for the values they
+substitute: an ECS container's `Environment`, `Secrets` `ValueFrom`,
+`Command`, `EntryPoint` and health-check command in `run-task`, a function's
+or runtime's environment variables in the other three, and an AgentCore
+runtime's `fromS3` bucket name. A variable an `--env-vars` override replaces
+is not read. `invoke`, `start-api` and `invoke-agentcore` never read back an
+attribute that can hold a credential: in `invoke` and `start-api` such a
+variable comes from the deployed function's configuration instead, as
+described below, and in `invoke-agentcore` it is dropped with a warning.
+`run-task` reads one in an `Environment` value and passes it as an ECS
+container's attribute is passed above; it never reads one in `Command`,
+`EntryPoint` or a health-check command, where it is refused. A container image and a volume's `Host.SourcePath` are not read
+back in any command.
 
 Under `--from-cfn-stack`,
-where a command reads a function's own unresolved variables back from its
-deployed configuration, the read uses your own credentials, never the
+where a command reads a function's own variables that are still unresolved
+after the attribute read-back from its deployed configuration, the read uses your own credentials, never the
 `--role-arn` role, and needs `lambda:GetFunctionConfiguration`. The values are
 what the last deploy put there, and every one reaches the container without
 appearing on the `docker run` command line, since nothing shows which are

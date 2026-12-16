@@ -292,7 +292,12 @@ resource needs a deployed stack to resolve it, which is what the state flags,
 [Local Execution](local-emulation.md) explains where values come from. The rules are the same ones
 [`cdkd local invoke`](local-invoke.md) applies to a Lambda function. Under
 either state flag, that includes keeping a secret another stack exports off
-the `docker run` command line.
+the `docker run` command line. Under `--from-cfn-stack`, an `Fn::GetAtt` the
+stack listing does not carry is read from the deployed resource, as
+[Value resolution in local execution](local-emulation-value-resolution.md#what-each-flag-can-resolve)
+describes. Unlike `local invoke`, there is no deployed configuration to fall
+back on, so an attribute that can hold a credential, or one the read cannot
+reach, is dropped with a warning; pass it with `--env-vars`.
 
 A state flag also resolves the image. When the runtime's `ContainerUri`
 refers to an ECR repository in the same stack, cdkd uses the deployed image

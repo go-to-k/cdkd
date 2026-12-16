@@ -379,7 +379,7 @@ the flags. On this command they resolve the following:
 | Reference | Result |
 | --- | --- |
 | `Ref`, `Fn::Sub`, `Fn::Join`, pseudo parameters | Resolved under either flag. |
-| `Fn::GetAtt` | Resolved under `--from-state`. Dropped with a warning under `--from-cfn-stack`. |
+| `Fn::GetAtt` | Resolved under `--from-state`. Under `--from-cfn-stack`, read from the deployed resource through Cloud Control, as [Value resolution in local execution](local-emulation-value-resolution.md#what-each-flag-can-resolve) describes; dropped with a warning naming the cause when the read fails. |
 | `Fn::ImportValue`, `Fn::GetStackOutput` | Resolved from the active state source, also when nested inside `Fn::Join`, `Fn::Sub` or `Fn::Select`. With neither flag, a warning names both. |
 | `{{resolve:...}}` in `Environment` | Looked up before any container starts. |
 | `{{resolve:...}}` in `Command`, `EntryPoint` or a health-check command | Refused. Move it to `Environment` or `Secrets`. |
@@ -387,6 +387,7 @@ the flags. On this command they resolve the following:
 | A `Ref` (or a `${Id}` of `Fn::Sub`) to an `AWS::AppSync::ApiKey`, or its `Arn`, both holding the key, in `Command`, `EntryPoint` or a health-check command | Refused. Move it to `Environment` or `Secrets`. |
 | A secret attribute or such a `Ref` in `Environment` | Resolved, and kept off the `docker run` command line. |
 | Any secret above as a `Secrets` `ValueFrom` (a nested stack output only when its stack records it as a secret) | Dropped with a warning naming the resource, not the value. |
+| Under `--from-cfn-stack`, a custom resource attribute or a nested stack output (`Outputs.<Name>`) read from the deployed resource, which may be a secret | In `Environment`, resolved and kept off the `docker run` command line. In `Command`, `EntryPoint` or a health-check command, or a volume's `Host.SourcePath`, refused. As a `Secrets` `ValueFrom`, used only when it resolves to a Secrets Manager or SSM parameter ARN; otherwise dropped with a warning that does not show the value. |
 | Any such secret in a volume's `Host.SourcePath` | Refused. |
 
 Where the table says a value is dropped or warned about, an element of

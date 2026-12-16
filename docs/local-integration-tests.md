@@ -337,7 +337,7 @@ The test's identity needs only reads:
 | A secret, with `SECRETS_MANAGER` marked | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
 | A `{{resolve:ssm:...}}` reference, with `SSM` marked | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
 | An SSM-typed template parameter, with `SSM` marked | `ssm:GetParameters` |
-| Reading a shared stack deployed with `cdk deploy` (`--from-cfn-stack`) | `cloudformation:ListStackResources` and `cloudformation:DescribeStacks` on the stack |
+| Reading a shared stack deployed with `cdk deploy` (`--from-cfn-stack`) | `cloudformation:ListStackResources` and `cloudformation:DescribeStacks` on the stack; for an `Fn::GetAtt` the listing does not carry, `cloudformation:DescribeType`, `cloudformation:GetResource` and the permissions the type's Cloud Control read handler requires (for an SQS queue, `sqs:GetQueueAttributes` and `sqs:ListQueueTags`) |
 
 The handler's calls to a service you do not mark go to the emulator, so they
 need no permission in real AWS. The account lookup, `sts:GetCallerIdentity`,

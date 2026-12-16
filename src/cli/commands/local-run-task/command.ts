@@ -386,7 +386,8 @@ async function runTask(
     const { context: imageContext, stateRecordRegion } = await buildEcsImageResolutionContext(
       candidate,
       stateProvider,
-      options
+      options,
+      target
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
     // Registered before the override selection below: its boot prompt can wait

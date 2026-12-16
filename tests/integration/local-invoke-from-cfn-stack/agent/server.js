@@ -1,6 +1,6 @@
 // Minimal AgentCore Runtime container, copied from local-invoke-agentcore-from-state.
 // The #8382 arm only needs it to start and answer: it checks which role a bare
-// --assume-role resolved under --from-cfn-stack.
+// --assume-role resolved under --from-cfn-stack; the #8431 arm reads TABLE_ARN.
 const http = require('node:http');
 
 const server = http.createServer((req, res) => {
@@ -29,6 +29,7 @@ const server = http.createServer((req, res) => {
             BUCKET_NAME: process.env.BUCKET_NAME ?? 'unset',
             BUCKET_ARN: process.env.BUCKET_ARN ?? 'unset',
             STATIC_VALUE: process.env.STATIC_VALUE ?? 'unset',
+            TABLE_ARN: process.env.TABLE_ARN ?? 'unset',
           },
         })
       );

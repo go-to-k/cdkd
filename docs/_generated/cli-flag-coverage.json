@@ -3253,6 +3253,7 @@
         "local-invoke",
         "local-invoke-agentcore-from-state",
         "local-invoke-container",
+        "local-invoke-from-cfn-stack",
         "local-invoke-from-state",
         "local-start-alb-from-state",
         "local-start-cloudfront-from-state",

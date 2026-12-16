@@ -57,6 +57,30 @@ export function isSecretValuedAttribute(
 }
 
 /**
+ * Whether an `Fn::GetAtt` of `attribute` on `resourceType` is or may be a
+ * secret when nothing recorded says otherwise: a credential by name
+ * ({@link isSensitiveAttributeName}) or by type ({@link isSecretValuedAttribute}),
+ * any attribute of a custom resource (its handler decides what it returns), or
+ * any `Outputs.<Name>` of a nested stack (a child's secret passed up). The rule
+ * cdk-local's ECS resolver applies to every value (`isSecretCapableGetAtt`,
+ * not exported from `cdk-local/internal`); its parity is pinned in
+ * `tests/unit/local/secret-capable-getatt-parity.test.ts` (go-to-k/cdkd#8431).
+ */
+export function isSecretCapableGetAtt(
+  resourceType: string | undefined,
+  attribute: string
+): boolean {
+  return (
+    isSensitiveAttributeName(attribute) ||
+    isSecretValuedAttribute(resourceType, attribute) ||
+    (typeof resourceType === 'string' &&
+      (resourceType.startsWith('Custom::') ||
+        resourceType === 'AWS::CloudFormation::CustomResource')) ||
+    (resourceType === 'AWS::CloudFormation::Stack' && attribute.startsWith('Outputs.'))
+  );
+}
+
+/**
  * Whether ONE string leaf of a recorded attribute, named by its index-free
  * dotted path, is a credential per the same table: the leaf IS a credential
  * path or sits under one. Unlike {@link isSecretValuedAttribute} a container
