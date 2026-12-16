@@ -225,5 +225,5 @@ See [Detect and Fix Drift](drift.md).
 - [Orphan Instead of Destroy](orphan-vs-destroy.md): the cleanup commands compared
 - [Choose a Wait Mode](wait-modes.md): choosing what "done" means for the deploy job
 - [CLI Reference](cli-reference.md): every command and the exit codes
-- [Run Integration Tests with cdkd local](local-integration-tests.md): testing
+- [Integration-Test Your App's Code with cdkd local](local-integration-tests.md): testing
   handlers in AWS Emulator with a shared stack's secrets, in CI

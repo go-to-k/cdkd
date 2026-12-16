@@ -943,7 +943,7 @@ the paths cdkd refuses to use and the ones it accepts with a warning.
 - [Deploy safety](cli-deploy-safety.md): what cdkd refuses to read out of a
   cloud assembly on the deploy path
 - [State Store](state-management.md): what `--from-state` reads
-- [Run Integration Tests with cdkd local](local-integration-tests.md): using
+- [Integration-Test Your App's Code with cdkd local](local-integration-tests.md): using
   mixed mode and `--from-state` as a test setup, in CI or an AWS Lambda
   MicroVM
 - [Getting Started](getting-started.md): installing cdkd and deploying a first

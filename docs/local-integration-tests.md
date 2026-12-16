@@ -1,16 +1,46 @@
 ---
-title: Run Integration Tests with cdkd local
-description: "Test your handlers in AWS Emulator with the values and secrets of your shared development stack, resolved at run time: no .env file, no secret values in your repository or CI, in GitHub Actions or an AWS Lambda MicroVM."
+title: Integration-Test Your App's Code with cdkd local
+description: "Test the code your CDK app runs, such as Lambda functions and ECS tasks, against a copy of its stack in AWS Emulator, with the secrets of your shared development stack resolved at run time: no .env file, no secret values in your repository or CI."
 ---
 
-# Run Integration Tests with cdkd local
+# Integration-Test Your App's Code with cdkd local
 
-An integration test runs your handler against real services: the table it
-writes to, the secret it reads. With `cdkd local` the test deploys a copy of
-your stack into [AWS Emulator](aws-emulator.md), runs the handler against
+This page is about testing your application code: the code your CDK app
+runs, such as Lambda functions, APIs and ECS tasks. It is not about testing
+the CDK app's infrastructure or how cdkd deploys it.
+
+An integration test runs that code against real services: the table a
+function writes to, the secret it reads. With `cdkd local` the test deploys a
+copy of your stack into [AWS Emulator](aws-emulator.md), runs the code against
 that copy, and takes the values the emulator cannot provide, such as a real
 API key in Secrets Manager, from the development stack your team already
 deployed.
+
+Each `cdkd local` command runs one kind of code:
+
+| Code under test | Run it with |
+| --- | --- |
+| A Lambda function, invoked once | [`cdkd local invoke`](local-invoke.md) |
+| An API Gateway API or Function URL and its Lambda functions | [`cdkd local start-api`](local-start-api.md) |
+| An ECS task that runs and exits | [`cdkd local run-task`](local-run-task.md) |
+| An ECS service | [`cdkd local start-service`](local-start-service.md) |
+| An Application Load Balancer and the services behind it | [`cdkd local start-alb`](local-start-alb.md) |
+| A CloudFront distribution and its origins | [`cdkd local start-cloudfront`](local-start-cloudfront.md) |
+| A Bedrock AgentCore Runtime, invoked once | [`cdkd local invoke-agentcore`](local-invoke-agentcore.md) |
+| A Bedrock AgentCore Runtime, kept running | [`cdkd local start-agentcore`](local-start-agentcore.md) |
+| A Lambda Web Function | [`cdkd local start-web-function`](local-start-web-function.md) |
+| A Lambda MicroVM | [`cdkd local start-microvm`](local-start-microvm.md) |
+
+The examples below use `cdkd local invoke`. Every command in the table takes
+the same `--from-state`, `--aws-emulator` and `--env-vars` flags. What the
+`--env-vars` file can set differs by command; each command's page has its
+shape.
+
+> [!NOTE]
+> A stack with a Docker image asset cannot be deployed into AWS Emulator.
+> Keep container-image functions and ECS tasks in a stack you do not deploy
+> there: `cdkd local` builds their images on your machine. See
+> [A Docker image asset is refused](aws-emulator.md#a-docker-image-asset-is-refused).
 
 ```bash
 # deploy a test copy of the stack into AWS Emulator
