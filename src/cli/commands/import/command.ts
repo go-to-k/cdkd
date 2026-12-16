@@ -246,6 +246,14 @@ export async function importCommand(
     const regionClients = targetClients ?? awsClients;
     const providerRegistry = new ProviderRegistry();
     registerAllProviders(providerRegistry, providerClasses);
+    // Merged with the deprecated alias, as a deploy merges them.
+    const preferSdkRoute = [
+      ...(options.preferSdkRoute ?? []),
+      ...(options.allowUnsupportedProperties ?? []),
+    ];
+    if (preferSdkRoute.length) {
+      providerRegistry.allowUnsupportedProperties(preferSdkRoute);
+    }
 
     // Issue #1002 PR 2 — when the target region is in cdkd-assets mode,
     // rewrite the template's asset references BEFORE anything reads it

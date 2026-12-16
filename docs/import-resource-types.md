@@ -271,6 +271,19 @@ The state record of a resource imported this way says `provisionedBy: cc-api`,
 as it would after a deploy. Later deploys, drift checks and destroys therefore
 keep using Cloud Control for it.
 
+A type with its own import code takes the same route when its template
+declares a property that code leaves to Cloud Control, as a deploy of that
+template does: a Firehose stream with a `SnowflakeDestinationConfiguration`,
+for example. cdkd still finds such a resource without a flag, the way the
+type's own code finds it, then reads it through Cloud Control by that id and
+records `provisionedBy: cc-api`. When Cloud Control identifies the type
+differently, the row fails and names the identifier to pass with `--resource`.
+A resource whose state record says `cc-api` is re-imported through Cloud
+Control in the same way, since a deploy keeps it there. Pass the same
+`--prefer-sdk-route` entries you deploy with to import such a resource through
+its SDK provider instead. An `--resource` id must then be the Cloud Control
+identifier: an `AWS::EC2::EIP` declaring `Address` takes `<PublicIp>|<AllocationId>`.
+
 ### Ids made of several fields
 
 Cloud Control identifies some types by several fields joined with `|`. The

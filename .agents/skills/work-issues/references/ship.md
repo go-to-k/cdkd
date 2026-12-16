@@ -16,8 +16,9 @@ Ship from a SECOND sibling on the PR's branch while that tree holds a follow-up
 or another PR's branch (gates read the CWD, #8230)
 (`git -C <MAIN_CHECKOUT> worktree add .claude/worktrees/<name> <branch>`,
 then `mise trust` in it: untrusted, markgate lists no scope and `tla-sync-gate`
-refuses, #8149), running BOTH the integ and the merge there. No fix brief goes to a lane whose
-tree runs an integ: queue it until `verify.sh rc=` prints. A `src/**` fix
+refuses, #8149), running BOTH the integ and the merge there. An integ starts in a
+lane's tree only once that lane reports STOPPED, and no fix brief goes to it
+until `verify.sh rc=` prints (#8391). A `src/**` fix
 round DURING an integ edits a `--detach` sibling, never the integ's tree, not
 even commit-without-push (the marker hashes that tree's delta, not the sha its
 `dist/` ran, #6475), pushes

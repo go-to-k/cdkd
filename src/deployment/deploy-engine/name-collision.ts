@@ -10,6 +10,7 @@ import {
   looksLikeCdkdGeneratedName,
 } from '../../provisioning/resource-name.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
+import { importRouteFor } from '../../provisioning/provider-registry/import-route.js';
 import type { ChangeType } from '../../types/state.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -216,7 +217,8 @@ export function orphanedNameCollisionAdvice(
   providerRegistry: ProviderRegistry,
   changeType: ChangeType,
   logicalId: string,
-  error: unknown
+  error: unknown,
+  properties?: Record<string, unknown>
 ): string | undefined {
   if (changeType !== 'CREATE') return undefined;
   if (!(error instanceof ProvisioningError)) return undefined;
@@ -311,11 +313,12 @@ export function orphanedNameCollisionAdvice(
   // where they started. Naming a remedy whose precondition the code never
   // checks is the defect class issue
   // [#2610](https://github.com/go-to-k/cdkd/issues/2610) swept, so the
-  // precondition is checked here. `getProvider` is the right call, and a
-  // `getProviderFor` given properties or a recorded layer would be wrong:
-  // `cdkd import` routes on the type alone (`getProviderFor({ resourceType })`,
-  // which is what `getProvider` returns), so this predicts exactly what that
-  // command will do.
+  // precondition is checked here, through the route `cdkd import` takes for
+  // this template (`importRouteFor`, go-to-k/cdkd#8468): a property the
+  // type's SDK provider leaves to Cloud Control imports through Cloud
+  // Control, which adopts the `--resource` id the command below passes, so
+  // this predicts what that command will do. `properties` is the template
+  // side of the failed create.
   //
   // The `catch` is unreachable for the type that got us here, and is kept
   // rather than removed: `provisionResource` already called `getProvider`
@@ -327,7 +330,10 @@ export function orphanedNameCollisionAdvice(
   // nothing can drive it.
   let canImport: boolean;
   try {
-    canImport = typeof providerRegistry.getProvider(error.resourceType).import === 'function';
+    canImport =
+      typeof importRouteFor(providerRegistry, error.resourceType, properties ?? {}, {
+        quiet: true,
+      }).provider.import === 'function';
   } catch {
     canImport = false;
   }
@@ -379,13 +385,16 @@ export function orphanedNameCollisionAdvice(
   const adopt = pasteableCommand('cdkd import', [
     { value: stackName, hole: 'stack' },
     { flag: '--resource', value: `${logicalId}=${physicalId}`, hole: 'logicalId=physicalId' },
+    // go-to-k/cdkd#8468: the deploy's `--prefer-sdk-route` entries, so the
+    // import routes and records the resource as `canImport` above judged it.
+    ...preferSdkRouteArgs(providerRegistry),
   ]);
   const holeNote =
     adopt.withheld.length === 0
       ? ''
       : ` The command below prints a quoted hole in place of a value cdkd will not name on a ` +
-        `command line; replace it whole, quotes included, with your stack name or ` +
-        `'<logicalId>=<name>', shell-quoted.`;
+        `command line; replace it whole, quotes included, with your stack name, ` +
+        `'<logicalId>=<name>' or your --prefer-sdk-route entries, shell-quoted.`;
   return (
     `${diagnosis} To recover, adopt it back into state instead of re-creating it, with the ` +
     `command below (a selective import merges into existing state and needs no --force while ` +
@@ -394,6 +403,16 @@ export function orphanedNameCollisionAdvice(
     `the same stack deployed in another region derives the same name. ${deleteArm}` +
     `${holeNote}\nAdopt with: ${adopt.command}`
   );
+}
+
+/** `--prefer-sdk-route <entries>` from the deploy's registry, or nothing. */
+function preferSdkRouteArgs(
+  providerRegistry: ProviderRegistry
+): Array<{ flag: string; value: string; hole: string }> {
+  const entries = [...(providerRegistry.getAllowedUnsupportedProperties?.() ?? [])];
+  return entries.length === 0
+    ? []
+    : [{ flag: '--prefer-sdk-route', value: entries.join(','), hole: 'entries' }];
 }
 
 /**

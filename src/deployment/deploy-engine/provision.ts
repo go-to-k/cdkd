@@ -507,7 +507,8 @@ export async function provisionResource(
       engine.providerRegistry,
       change.changeType,
       logicalId,
-      error
+      error,
+      change.desiredProperties
     );
     if (orphanAdvice) {
       engine.logger.error(maskForResource(engine.secretsRun, logicalId, orphanAdvice));

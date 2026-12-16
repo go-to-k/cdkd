@@ -31,20 +31,23 @@
   matches found"), leaves a bare `vp test run`. Quote globs, join the list onto
   ONE line (a newline inside `bash -c` starts a new command), and guard it:
   `FILES=$(grep -rl ... | tr '\n' ' ')`, then
-  `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`.
+  `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`. Over 20
+  files goes `rx -- vp test run <files>`, never local (#8391).
 - **An IN-PLACE run ends with its lane branch still reading as unmerged**, since a
   squash-merged branch stays ahead of `origin/main`. Removing that worktree is
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
   only by LEAVING the lane branch (§9's IN-PLACE arm).
 - **AWS credentials expiring mid-run PAUSE the run**: ask the maintainer to run
   `aws-relogin` (never `aws login` or written credentials) and arm a background
-  until-loop on the probe below to resume. Expiry may refuse only Cloud Control
-  and SSM instance associations, not STS/EC2/S3/Logs: on a token or caller-credential
+  until-loop on the probe below to resume. Expiry, or an `aws login` session past ~12 h, may refuse only Cloud Control,
+  SSM instance associations and calls a service forwards (an ACM-certificate ELB
+  listener: bare `AccessDenied`, CloudTrail shows ACM's KMS `CreateGrant`),
+  not STS/EC2/S3/Logs: on a token or caller-credential
   refusal run `aws cloudcontrol list-resources --type-name
   AWS::EC2::PlacementGroup --region us-east-1` first (#7132 run). The PARENT
   runs it before DISPATCHING any AWS lane and before its OWN first CC
-  measurement — `sts get-caller-identity` passes on expiry (all 7 #7683
-  batch-9 lanes died; #8105 too). A lane brief carries it before
+  measurement — `sts get-caller-identity` passes on expiry (#7683 batch 9,
+  #8105). A lane brief carries it before
   EACH phase, and a stop on "security token invalid" (#7538).
 - **A usage-limit interruption need not end the run: leave a one-shot checkpoint
   at the reset time**, scheduled when the limit is ANNOUNCED.
