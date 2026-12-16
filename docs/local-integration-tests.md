@@ -348,16 +348,24 @@ needs no permission either.
 In mixed mode, a container that keeps a `"real-aws"` exception gets your real
 credentials. A container with no exception gets only the emulator's keys.
 
+For `cdkd local run-task`:
+
 | cdkd run with | The container gets |
 | --- | --- |
-| `--profile <name>`, on your machine | The access-key variables, plus a credentials file and `AWS_PROFILE=<name>` |
+| `--profile <name>`, on your machine | The access-key variables, plus a credentials file named by `AWS_SHARED_CREDENTIALS_FILE` that holds profile `<name>`; no `AWS_PROFILE` |
 | No `--profile`, such as an IAM role in CI | The access-key variables only: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials |
 
+A container that takes a real task role through `--assume-task-role` gets the
+role's keys and no credentials file.
+
 So read credentials with the SDK's default chain in the app, not a fixed
-profile such as `fromNodeProviderChain({ profile })`: the default chain works
-in both rows. Pass `--profile` on your machine from the same setting the app
-uses locally, such as the environment variable holding your development
-profile name, and omit it in CI so the role's credentials are used.
+profile such as `fromNodeProviderChain({ profile })`: the default chain uses
+the access-key variables in both rows. Code that names a profile explicitly
+works only in the first row. Pass `--profile` on your machine from the same
+setting the app uses locally, such as the environment variable holding your
+development profile name, and omit it in CI so the role's credentials are
+used. A Lambda function run with `--profile` gets that profile instead; see
+[`cdkd local invoke`](local-invoke.md).
 
 A CI step that unsets the `AWS_*` variables before running cdkd also removes
 an IAM role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`,
