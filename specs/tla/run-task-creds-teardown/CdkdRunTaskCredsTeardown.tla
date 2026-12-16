@@ -14,21 +14,21 @@
      src/cli/commands/local-profile-credentials-file.ts
 
    Code map (command.ts unless named):
-     Begin    :581-582 (Guard: `if (cleanupPromise || state.closing) return;`
+     Begin    :586-587 (Guard: `if (cleanupPromise || state.closing) return;`
               before `channelsInFlight = resolveTaskCredentialChannels(...)`)
      Mkdir    local-profile-credentials-file.ts:175 (`mkdtemp`, then the write)
-     Resolve  :598 (`channels = await channelsInFlight`); with SkipStart =
+     Resolve  :603 (`channels = await channelsInFlight`); with SkipStart =
               "early" (e2961c05c..19ef07023) a start check followed it here
-     Prepare  :610 and :617, the awaits between the resolution and the start
+     Prepare  :615 and :622, the awaits between the resolution and the start
               (the host-gateway probe, `--image-override`'s build)
-     Start    :643 (SkipStart = "late": the check with no await before the
-              runner), then :646 `runEcsTask`
-     Signal   :474 (`void cleanup().then(() => process.exit(...))`)
-     Finish   :703 (the `finally`'s `await cleanup()`)
-     Dispose  :212 (Await: `channels ?? await channelsInFlight`; off:
+     Start    :648 (SkipStart = "late": the check with no await before the
+              runner), then :651 `runEcsTask`
+     Signal   :479 (`void cleanup().then(() => process.exit(...))`)
+     Finish   :708 (the `finally`'s `await cleanup()`)
+     Dispose  :213 (Await: `channels ?? await channelsInFlight`; off:
               `channels` only)
-     Exit     the `process.exit` at :474 once the teardown's later awaits
-              (to :258, `flushStdio`) return: the body may still run first
+     Exit     the `process.exit` at :479 once the teardown's later awaits
+              (to :259, `flushStdio`) return: the body may still run first
 
    Configs: R is the code now. R-prefix is the code before the review rounds
    (no fix). R-guard-prefix is e2961c05c (Await, the early start check, no
