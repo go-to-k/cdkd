@@ -89,29 +89,38 @@ function ebsMappings(list: unknown): unknown {
 }
 
 /**
- * The record of the reads whose `BlockDeviceMappings` are `mappings`, or
- * `undefined` when cdkd holds no such read, or when two of them found
- * different volumes or images (the mappings carry no volume id, so they
- * cannot tell which read `update()` was handed). A record of any other read
- * proves nothing about the volumes `mappings` describes. Compared on each EBS
- * mapping's device and `Ebs` (scalars as text): the revert hands `update()` a
- * copy of the read whose scalar types and write-only leaves beside `Ebs`
- * (`NoDevice`, `VirtualName`) it may have changed.
+ * What the drift read the user confirmed proves, or `undefined` when it
+ * proves nothing. That read is the instance's OLDEST read in this process
+ * (`cdkd drift --revert` reads it before the prompt); a later read (the
+ * settle step re-reads an instance with unsettled names, and may hand
+ * `update()` its mappings instead) never stands in for it.
+ *
+ * `undefined` when no read returned `mappings` (compared on each EBS
+ * mapping's device and `Ebs`, scalars as text: the revert hands `update()` a
+ * copy of a read whose scalar types and write-only leaves beside `Ebs` it may
+ * have changed), or when any read reports another image than the oldest.
+ * Otherwise the oldest read, with only the devices at which EVERY read of the
+ * instance found the same volume, whatever mappings each returned: a volume
+ * swapped after the drift read for one differing only in a member the
+ * comparison drops (`Encrypted`, `KmsKeyId`) is not proved by the read that
+ * found it.
  */
 export function detectedVolumesFor(
   physicalId: string,
   mappings: unknown
 ): DetectedInstanceVolumes | undefined {
+  const reads = detected.get(physicalId) ?? [];
+  const oldest = reads[0];
+  if (oldest === undefined) return undefined;
   const wanted = ebsMappings(mappings);
-  const matching = (detected.get(physicalId) ?? []).filter((r) =>
-    isDeepStrictEqual(ebsMappings(r.mappings), wanted)
+  if (!reads.some((r) => isDeepStrictEqual(ebsMappings(r.mappings), wanted))) return undefined;
+  if (!reads.every((r) => r.imageId === oldest.imageId)) return undefined;
+  const volumes = new Map(
+    [...oldest.volumes].filter(([device, ids]) =>
+      reads.every((r) => isDeepStrictEqual(r.volumes.get(device), ids))
+    )
   );
-  const first = matching[0];
-  if (first === undefined) return undefined;
-  const agree = matching.every(
-    (r) => r.imageId === first.imageId && isDeepStrictEqual(r.volumes, first.volumes)
-  );
-  return agree ? first : undefined;
+  return { ...oldest, volumes };
 }
 
 /**

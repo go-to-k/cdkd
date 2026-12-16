@@ -67,6 +67,16 @@ const VOLUMES: Record<string, Bag> = {
   'vol-data': { VolumeType: 'gp2', Size: 1, Iops: 100, Encrypted: false, SnapshotId: '' },
   'vol-swap': { VolumeType: 'gp2', Size: 1, Iops: 100, Encrypted: false, SnapshotId: '' },
   'vol-root2': { VolumeType: 'gp3', Size: 8, Iops: 3000, Throughput: 125, Encrypted: false, SnapshotId: 'snap-0aaaaaaaaaaaaaaaa' },
+  // Differs from vol-root only in members the comparison drops (fixed at creation).
+  'vol-enc': {
+    VolumeType: 'gp3',
+    Size: 8,
+    Iops: 3000,
+    Throughput: 125,
+    Encrypted: true,
+    KmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k',
+    SnapshotId: 'snap-0aaaaaaaaaaaaaaaa',
+  },
 };
 
 /** What AWS holds now: the image, and the volume at each device with its flag. */
@@ -352,12 +362,42 @@ describe('drift --revert arms DeleteOnTermination only on volume identity (go-to
       revertRecordedImageId: AMI,
     } as never);
     expect(modifies()).toEqual([]);
-    expect(result.withheld?.[0]?.reason).toContain('no record of which volume');
+    expect(result.withheld?.[0]?.reason).toContain('found no single volume at /dev/xvda');
     // Reads that agree still prove it.
     forgetDetectedInstanceVolumes();
     const again = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
     await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
     expect(detectedVolumesFor('i-1', again['BlockDeviceMappings'])?.volumes.get('/dev/xvda')).toEqual(['vol-root2']);
+  });
+
+  it('a later read with other mappings never proves the volume it found (an unsettled BlockDeviceMappings re-read)', async () => {
+    const desired = template(true, true);
+    // The drift read the user confirms: vol-root at /dev/xvda.
+    await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    // During the prompt vol-root is swapped for vol-enc, differing only in
+    // Encrypted / KmsKeyId; the settle step re-reads and hands update() the
+    // re-read's mappings, which only that re-read returned.
+    live = { ...live, at: { ...live.at, '/dev/xvda': { volume: 'vol-enc', dot: false } } };
+    const reread = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    const result = await provider.update('Inst', 'i-1', TYPE, desired, reread, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+      revertTemplateProperties: { BlockDeviceMappings: desired['BlockDeviceMappings'] },
+      revertRecordedImageId: AMI,
+    } as never);
+    expect(modifies()).toEqual([]);
+    expect(result.withheld?.[0]?.reason).toContain('found no single volume at /dev/xvda');
+    // The device whose volume every read agrees on is still proved.
+    expect(detectedVolumesFor('i-1', reread['BlockDeviceMappings'])?.volumes.get('/dev/sdb')).toEqual(['vol-data']);
+    expect(detectedVolumesFor('i-1', reread['BlockDeviceMappings'])?.volumes.has('/dev/xvda')).toBe(false);
+  });
+
+  it('a later read on another image proves nothing, whatever its mappings', async () => {
+    const desired = template(true, true);
+    const read = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    live = { ...live, image: OTHER_AMI };
+    await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    expect(detectedVolumesFor('i-1', read['BlockDeviceMappings'])).toBeUndefined();
   });
 
   it('an instance read more often than the record keeps is never proved again', async () => {

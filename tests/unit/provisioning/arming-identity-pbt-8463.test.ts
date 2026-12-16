@@ -6,7 +6,9 @@
  * when it runs. Volumes are swapped and the root replaced from another AMI
  * (which changes the instance's image) out of band before the drift read,
  * while the confirmation prompt waits, and between a failed write and its
- * retry, with or without another read of the instance after the prompt.
+ * retry, with or without another read of the instance after the prompt
+ * (whose mappings `update()` may be handed), swaps included that differ only
+ * in members the comparison drops.
  * Whatever the schedule, a volume is armed only if it is the one the
  * drift read found at that device, on the recorded image. The window between
  * the re-read and the write is the model's `Window` assumption and is not
@@ -64,7 +66,8 @@ const send = vi.hoisted(() =>
     }
     if (command instanceof DV) {
       const ids = (command.input.VolumeIds ?? []) as string[];
-      // Every volume is identical in every member the read compares.
+      // Every volume is identical in every member the comparison keeps; an
+      // `enc` swap differs only in Encrypted / KmsKeyId, which it drops.
       return {
         Volumes: ids.map((VolumeId) => ({
           VolumeId,
@@ -72,7 +75,8 @@ const send = vi.hoisted(() =>
           Size: 8,
           Iops: 3000,
           Throughput: 125,
-          Encrypted: false,
+          Encrypted: VolumeId.startsWith('vol-enc'),
+          ...(VolumeId.startsWith('vol-enc') && { KmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/k' }),
           SnapshotId: 'snap-0aaaaaaaaaaaaaaaa',
         })),
       };
@@ -127,12 +131,12 @@ import { forgetDetectedInstanceVolumes } from '../../../src/provisioning/provide
 type When = 'beforeRead' | 'duringPrompt' | 'beforeRetry';
 interface Event {
   when: When;
-  kind: 'swap' | 'root';
+  kind: 'swap' | 'enc' | 'root';
   device: (typeof DEVICES)[number];
 }
 
 function apply(event: Event): void {
-  const volume = `vol-${++ec2.next}`;
+  const volume = `vol-${event.kind === 'enc' ? 'enc' : ''}${++ec2.next}`;
   if (event.kind === 'root') {
     ec2.at.set('/dev/xvda', volume);
     ec2.image = OTHER_AMI;
@@ -164,14 +168,15 @@ describe('drift --revert arms only the volume the drift read found (property twi
         fc.array(
           fc.record({
             when: fc.constantFrom<When>('beforeRead', 'duringPrompt', 'beforeRetry'),
-            kind: fc.constantFrom<'swap' | 'root'>('swap', 'root'),
+            kind: fc.constantFrom<'swap' | 'enc' | 'root'>('swap', 'enc', 'root'),
             device: fc.constantFrom(...DEVICES),
           }),
           { maxLength: 3 }
         ),
         fc.boolean(),
         fc.boolean(),
-        async (events, retry, reread) => {
+        fc.boolean(),
+        async (events, retry, reread, settleHands) => {
           forgetDetectedInstanceVolumes();
           ec2.image = AMI;
           ec2.next = 2;
@@ -195,14 +200,20 @@ describe('drift --revert arms only the volume the drift read found (property twi
           // Another read of the instance in the same process after the prompt
           // (the revert's settle step re-reads an instance with unsettled
           // names): it must never vouch for a swapped volume.
-          if (reread) await provider.readCurrentState('i-1', 'Inst', 'AWS::EC2::Instance', DESIRED);
+          // With `settleHands`, update() is handed that re-read's mappings, as
+          // the settle step substitutes an unsettled BlockDeviceMappings.
+          let handed = read;
+          if (reread) {
+            const again = (await provider.readCurrentState('i-1', 'Inst', 'AWS::EC2::Instance', DESIRED)) as Record<string, unknown>;
+            if (settleHands) handed = again;
+          }
           const context = {
             desiredFromAwsReadback: true,
             changedProperties: new Set(['BlockDeviceMappings']),
             revertTemplateProperties: { BlockDeviceMappings: DESIRED.BlockDeviceMappings },
             revertRecordedImageId: AMI,
           } as never;
-          const attempt = () => provider.update('Inst', 'i-1', 'AWS::EC2::Instance', DESIRED, read, context);
+          const attempt = () => provider.update('Inst', 'i-1', 'AWS::EC2::Instance', DESIRED, handed, context);
           if (retry) {
             // The first write fails when one is sent (nothing is sent when
             // the plan withheld every flip); `withRetry` then re-runs update().
@@ -212,7 +223,7 @@ describe('drift --revert arms only the volume the drift read found (property twi
           const result = await attempt();
 
           for (const a of ec2.armed) {
-            expect(a.volume, JSON.stringify({ events, retry, reread })).toBe(detected.get(a.device));
+            expect(a.volume, JSON.stringify({ events, retry, reread, settleHands })).toBe(detected.get(a.device));
             expect(a.image).toBe(AMI);
           }
           if (ec2.armed.length > 0) armedRuns++;
