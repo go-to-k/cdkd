@@ -50,6 +50,7 @@ export class CcUpdateReadBackDefaultsStack extends cdk.Stack {
       });
       new autoscaling.CfnAutoScalingGroup(this, subject, {
         minSize: '0', desiredCapacity: '0', maxSize: update ? '2' : '1',
+        skipZonalShiftValidation: update ? undefined : false,
         launchTemplate: { launchTemplateId: launch.ref, version: '1' },
         vpcZoneIdentifier: [subnet.ref],
       });
