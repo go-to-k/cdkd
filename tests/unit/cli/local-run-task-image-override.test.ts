@@ -262,6 +262,71 @@ describe('localRunTaskCommand — same-stack ECR images (go-to-k/cdkd#5768)', ()
     expect(h.runEcsTask).not.toHaveBeenCalled();
   });
 
+  /** Run in a terminal (the boot prompt possible); the refusal text, or `undefined`. */
+  async function runInTerminal(args: string[]): Promise<string | undefined> {
+    const stdinTty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const cmd = createLocalRunTaskCommand();
+      cmd.exitOverride();
+      await cmd.parseAsync(['S/TD', ...args], { from: 'user' });
+      return exit.mock.calls.some((c) => c[0] === 1) ? errSpy.mock.calls.flat().join('\n') : undefined;
+    } finally {
+      exit.mockRestore();
+      errSpy.mockRestore();
+      if (stdinTty) Object.defineProperty(process.stdin, 'isTTY', stdinTty);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+      if (stdoutTty) Object.defineProperty(process.stdout, 'isTTY', stdoutTty);
+      else delete (process.stdout as { isTTY?: boolean }).isTTY;
+    }
+  }
+  const sidecar = {
+    name: 'sidecar',
+    essential: false,
+    environment: {},
+    image: { kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: SAME_STACK_REASON },
+  };
+
+  it('in a terminal with nothing to override, an unresolvable sidecar refuses before STS (go-to-k/cdkd#8422)', async () => {
+    h.task = makeTask(
+      { kind: 'cdk-asset' },
+      {
+        containers: [
+          { name: 'app', essential: true, environment: {}, image: { kind: 'cdk-asset' } },
+          sidecar,
+        ],
+      }
+    );
+    h.stsSend.mockResolvedValue({
+      Credentials: { AccessKeyId: 'a', SecretAccessKey: 'b', SessionToken: 'c' },
+    });
+    const refusal = await runInTerminal(['--assume-task-role', 'arn:aws:iam::123456789012:role/r']);
+    expect(refusal).toMatch(/references same-stack ECR repository 'Repo'/);
+    expect(h.stsSend).not.toHaveBeenCalled();
+    expect(h.runEcsTask).not.toHaveBeenCalled();
+  });
+
+  it('in a terminal, an unresolvable sidecar refuses before the boot prompt asks about app (go-to-k/cdkd#8422)', async () => {
+    h.task = makeTask(
+      { kind: 'public', uri: 'nginx' },
+      {
+        containers: [
+          { name: 'app', essential: true, environment: {}, image: { kind: 'public', uri: 'nginx' } },
+          sidecar,
+        ],
+      }
+    );
+    const refusal = await runInTerminal([]);
+    expect(refusal).toMatch(/references same-stack ECR repository 'Repo'/);
+    // The prompt can only cover app: asking it first would be a question with no answer that runs.
+    expect(h.resolveImageOverridesArgs).toEqual([]);
+    expect(h.runEcsTask).not.toHaveBeenCalled();
+  });
+
   it('asks the engine for the boot prompt, switched off by --no-interactive-overrides', async () => {
     h.task = makeTask({ kind: 'public', uri: 'nginx' });
     await run([]);

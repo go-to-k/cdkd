@@ -489,9 +489,45 @@ describe('run-task: the image is decided before any other work (go-to-k/cdkd#842
     expect(UNRESOLVABLE.length).toBeGreaterThanOrEqual(7);
   });
 
+  const STS_EXCEPTED = { app: { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws', AWS_ENDPOINT_URL_STS: 'real-aws' } };
+  /** The flags that make app except STS in mixed mode (the role plan reads the --env-vars file). */
+  const stsFlags = (source: (typeof SOURCES)[number]): string[] => {
+    if (!source.routing) return [];
+    const file = join(dir, 'env-sts.json');
+    writeFileSync(file, JSON.stringify(STS_EXCEPTED));
+    return ['--env-vars', file];
+  };
+  /** In mixed mode the role is assumed only for a container excepting STS: app does here. */
+  const withSts = (source: (typeof SOURCES)[number]): (typeof SOURCES)[number] =>
+    source.routing
+      ? {
+          ...source,
+          routing: {
+            ...MIXED_ROUTING,
+            envOverrides: STS_EXCEPTED,
+          },
+        }
+      : source;
+
+  it.each(SOURCES.map((s) => [s.name, s] as const))(
+    '%s: control - with every image resolvable, the role IS assumed (the check below can see it)',
+    async (_n, source) => {
+      h.template = templateFor(
+        [
+          { name: 'app', image: fromEcrRepositoryJoin('Repo') },
+          { name: 'sidecar', image: 'public.ecr.aws/docker/library/busybox:latest', essential: false },
+        ],
+        { TaskRoleArn: ROLE }
+      );
+      await run(withSts(source), true, ['--assume-task-role', ROLE, ...stsFlags(source)]);
+      expect(assumeRoleCalls().length).toBeGreaterThan(0);
+    }
+  );
+
   it.each(SIDECAR_CASES.map((c) => [c.shape.name, c.source.name, c] as const))(
     'sidecar %s / %s, app overridden, --assume-task-role',
-    async (_s, _src, { shape, source }) => {
+    async (_s, _src, { shape, source: plain }) => {
+      const source = withSts(plain);
       h.template = templateFor(
         [
           { name: 'app', image: fromEcrRepositoryJoin('Repo') },
@@ -505,7 +541,7 @@ describe('run-task: the image is decided before any other work (go-to-k/cdkd#842
         ],
         { TaskRoleArn: ROLE }
       );
-      const refusal = await run(source, true, ['--assume-task-role', ROLE]);
+      const refusal = await run(source, true, ['--assume-task-role', ROLE, ...stsFlags(plain)]);
       const expected = source.provider ? shape.error.state : shape.error.noState;
       expect(refusal).toMatch(expected!);
       expect(refusal).not.toMatch(/Container 'app'/);

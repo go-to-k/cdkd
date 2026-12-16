@@ -74,9 +74,11 @@ export interface RunTaskImageOverrideSelection {
  * The SELECTION half of `--image-override` for `cdkd local run-task`
  * (go-to-k/cdkd#5768), over cdk-local's override engine: the boot prompt, the
  * orphan check, the image assertion and `--strict-overrides`. It runs right
- * after the task is resolved, before any state read, cross-stack lookup, STS
- * call or credentials file (go-to-k/cdkd#8422), so a run certain to be
- * refused is refused first, with the image's own message. The build half is
+ * after the task is resolved: before the per-container and cross-stack reads,
+ * the `--assume-task-role` STS call and the credentials file
+ * (go-to-k/cdkd#8422), so a run certain to be refused is refused first, with
+ * the image's own message. Resolving the task itself may already have read the
+ * state record and the caller identity: the images need them. The build half is
  * {@link buildRunTaskImageOverride}.
  *
  * A task definition has exactly ONE override target, its representative
@@ -134,6 +136,11 @@ export async function selectRunTaskImageOverride(args: {
     assertEcsTaskImagesResolvable(task);
     return { target, essential, pinned, uncovered: [] };
   }
+
+  // Every image the override cannot reach (all but the representative
+  // container's) must resolve on its own: refuse now, before the boot prompt
+  // asks a question no answer to which could make the run start.
+  assertEcsTaskImagesResolvable(task, new Set(essential !== undefined ? [essential.name] : []));
 
   const overrides = await resolveImageOverrides({
     rawFlags,

@@ -28,6 +28,7 @@ SHIM_DIR=""
 FILL_DIR=""
 T7_HOME=""
 CA_DIR=""
+REFUSE_DIR=""
 TASK_PID=""
 
 cleanup() {
@@ -41,6 +42,7 @@ cleanup() {
   [[ -n "${FILL_DIR:-}" ]] && rm -rf "${FILL_DIR}" || true
   [[ -n "${T7_HOME:-}" ]] && rm -rf "${T7_HOME}" || true
   [[ -n "${CA_DIR:-}" ]] && rm -rf "${CA_DIR}" || true
+  [[ -n "${REFUSE_DIR:-}" ]] && rm -rf "${REFUSE_DIR}" || true
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT

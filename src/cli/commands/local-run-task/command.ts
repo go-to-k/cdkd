@@ -433,10 +433,12 @@ async function runTask(
     removeSignalHandlers = onShutdownSignals(onShutdownSignal);
 
     // `--image-override` SELECTION (the boot prompt, the orphan check, the image
-    // assertion, `--strict-overrides`) runs before any state read, cross-stack
-    // lookup, `--assume-task-role` STS call or credentials file: an image that
-    // cannot be resolved and that no override replaces, on any container,
-    // refuses here with its own message (go-to-k/cdkd#5768, #8418, #8422).
+    // assertion, `--strict-overrides`) runs before the per-container and
+    // cross-stack reads, the `--assume-task-role` STS call and the credentials
+    // file: an image that cannot be resolved and that no override replaces, on
+    // any container, refuses here with its own message (go-to-k/cdkd#5768,
+    // #8418, #8422). Resolving the task above may already have read the state
+    // record and the caller identity, which the images need.
     // The `docker build` stays below, after the credential checks.
     const imageOverrideSelection = await selectRunTaskImageOverride({
       task,
