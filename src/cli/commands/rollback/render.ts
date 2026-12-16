@@ -78,7 +78,7 @@ export function failedRollbackTail(
   stackName: string,
   region: string,
   failedOrphanIds: readonly string[],
-  totalFailures = 0
+  totalFailures: number
 ): string {
   const emulatorFailures = customResourcesFailedWithoutApp();
   const drop = dropFailedHint(stackName, region, failedOrphanIds);
@@ -86,9 +86,9 @@ export function failedRollbackTail(
   // same way on every re-run, so its ways out are named. The re-run stays
   // only while some other failure may still clear.
   // Read once: the records are this run's, so the tail consumes them.
-  const refused = revertsRefusedAsInvalid(stackName);
-  const permanent = refused.length + keptForRefusedReaders(stackName).length;
-  forgetRevertRefusals(stackName);
+  const refused = revertsRefusedAsInvalid(stackName, region);
+  const permanent = refused.length + keptForRefusedReaders(stackName, region).length;
+  forgetRevertRefusals(stackName, region);
   if (emulatorFailures.length === 0 && refused.length > 0) {
     const wayOut = refusedRevertsWayOut(stackName, refused);
     return permanent >= totalFailures

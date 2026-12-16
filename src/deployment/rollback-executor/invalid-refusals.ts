@@ -1,23 +1,30 @@
 /**
  * go-to-k/cdkd#8470: the reverts AWS refused as an invalid request in this
- * process, per stack, so the messages that would advise re-running the
- * rollback name the ways out instead: a re-run sends the same request, and a
- * refusal such as Amazon Keyspaces' "Drop column is not supported" never
+ * process, per stack and region, so the messages that would advise re-running
+ * the rollback name the ways out instead: a re-run sends the same request, and
+ * a refusal such as Amazon Keyspaces' "Drop column is not supported" never
  * clears. Advice only: what the rollback does is unchanged. The twin of
  * `src/local/custom-resource-runtime-gate.ts`'s record (#6247).
  */
 import { refusedAsInvalidRequest } from './replay-completed-settle.js';
+import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import type { RollbackExecutorContext } from './types.js';
 
-/** Per stack: the ops whose revert AWS refused as invalid. */
+/** Per stack and region: the ops whose revert AWS refused as invalid. */
 const refused = new Map<string, Set<string>>();
-/** Per stack: the created resources kept only for those ops. */
+/** Per stack and region: the created resources kept only for those ops. */
 const keptForRefused = new Map<string, Set<string>>();
 
-function entry(map: Map<string, Set<string>>, stackName: string): Set<string> {
-  let ids = map.get(stackName);
+// State is keyed by stack AND region: two same-named stacks deploy at once.
+const keyOf = (stackName: string, region: string): string => `${stackName}\0${region}`;
+
+function entry(map: Map<string, Set<string>>, key: string): Set<string> {
+  let ids = map.get(key);
   if (ids === undefined) {
     ids = new Set();
-    map.set(stackName, ids);
+    map.set(key, ids);
   }
   return ids;
 }
@@ -28,35 +35,91 @@ function entry(map: Map<string, Set<string>>, stackName: string): Set<string> {
  */
 export function noteRevertFailure(
   stackName: string,
+  region: string,
   logicalId: string,
   refusedAsInvalid: boolean
 ): void {
-  if (refusedAsInvalid) entry(refused, stackName).add(logicalId);
-  else refused.get(stackName)?.delete(logicalId);
+  const key = keyOf(stackName, region);
+  if (refusedAsInvalid) entry(refused, key).add(logicalId);
+  else refused.get(key)?.delete(logicalId);
 }
 
 /** {@link noteRevertFailure} for the error a revert threw. */
-export function noteRevertError(stackName: string, logicalId: string, error: unknown): void {
-  noteRevertFailure(stackName, logicalId, refusedAsInvalidRequest(error));
+export function noteRevertError(
+  stackName: string,
+  region: string,
+  logicalId: string,
+  error: unknown
+): void {
+  noteRevertFailure(stackName, region, logicalId, refusedAsInvalidRequest(error));
 }
 
-/** The ops of `stackName` whose revert AWS refused as invalid, in order. */
-export function revertsRefusedAsInvalid(stackName: string): readonly string[] {
-  return [...(refused.get(stackName) ?? [])];
+/** The ops of the stack whose revert AWS refused as invalid, in order. */
+export function revertsRefusedAsInvalid(stackName: string, region: string): readonly string[] {
+  return [...(refused.get(keyOf(stackName, region)) ?? [])];
 }
 
 /** Record that created `logicalId` was kept only for refused readers. */
-export function noteKeptForRefusedReaders(stackName: string, logicalId: string): void {
-  entry(keptForRefused, stackName).add(logicalId);
+export function noteKeptForRefusedReaders(
+  stackName: string,
+  region: string,
+  logicalId: string
+): void {
+  entry(keptForRefused, keyOf(stackName, region)).add(logicalId);
 }
 
-/** The created resources of `stackName` kept only for refused readers. */
-export function keptForRefusedReaders(stackName: string): readonly string[] {
-  return [...(keptForRefused.get(stackName) ?? [])];
+/** The created resources of the stack kept only for refused readers. */
+export function keptForRefusedReaders(stackName: string, region: string): readonly string[] {
+  return [...(keptForRefused.get(keyOf(stackName, region)) ?? [])];
 }
 
-/** Forget `stackName`'s records: each rollback run starts clean. */
-export function forgetRevertRefusals(stackName: string): void {
-  refused.delete(stackName);
-  keptForRefused.delete(stackName);
+/** Forget the stack's records: each rollback run starts clean. */
+export function forgetRevertRefusals(stackName: string, region: string): void {
+  refused.delete(keyOf(stackName, region));
+  keptForRefused.delete(keyOf(stackName, region));
+}
+
+/**
+ * Which of `holders` (readers still using a copy the rollback would delete)
+ * AWS refused as invalid, and whether that is all of them. When it is, the
+ * copy is recorded as kept only for them.
+ */
+export function refusedHolders(
+  stackName: string,
+  region: string,
+  holders: readonly string[],
+  keptLogicalId: string
+): { readonly refused: readonly string[]; readonly onlyRefused: boolean } {
+  const refusedIds = new Set(revertsRefusedAsInvalid(stackName, region));
+  const ids = holders.filter((id) => refusedIds.has(id));
+  const onlyRefused = holders.length > 0 && ids.length === holders.length;
+  if (onlyRefused) noteKeptForRefusedReaders(stackName, region, keptLogicalId);
+  return { refused: ids, onlyRefused };
+}
+
+/**
+ * The ways out when AWS refused `refusedIds`' revert as an invalid request,
+ * for the resource they keep: a re-run sends the same request, so it names a
+ * deploy forward, or `--orphan` (which keeps the resource for them, #8469).
+ * Inside a nested child's revert no `--orphan` reaches the op, so only the
+ * top-level deploy is named. The ids are named here; the one pasteable
+ * `--orphan` command a refusal carries is `orphanRemedy`'s, and
+ * `cdkd rollback` prints its own at the end.
+ */
+export function refusedReadersWayOut(
+  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
+  refusedIds: readonly string[],
+  onlyRefused: boolean
+): string {
+  const them = refusedIds.length === 1 ? 'it' : 'them';
+  const head =
+    safeMsg` AWS refused the revert of ${refusedIds.map(shownLogicalId).join(', ')} as an invalid request, ` +
+    `which a re-run sends again${onlyRefused ? ', so re-running the rollback cannot delete it' : ''}: ` +
+    safeMsg`fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}`;
+  if (ctx.nestedChildRevert === true) return `${head} of the top-level stack.`;
+  return (
+    `${head}, or leave ${them} as the deploy made ${them} with --orphan on ` +
+    `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))}, ` +
+    `which keeps this resource for ${them}.`
+  );
 }

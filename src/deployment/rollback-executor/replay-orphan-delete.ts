@@ -18,13 +18,12 @@ import {
   shownLogicalId,
   rerunRollbackPhrase,
 } from './messages.js';
-import { noteKeptForRefusedReaders, revertsRefusedAsInvalid } from './invalid-refusals.js';
+import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { ReplayOpScope } from './replay-scope.js';
-import type { RollbackExecutorContext } from './types.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
@@ -255,10 +254,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     const one = holders.length === 1;
     // go-to-k/cdkd#8470: a reader AWS refused as an invalid request gets the
     // same request on a re-run, so the ways out are named, not the re-run.
-    const refusedIds = new Set(revertsRefusedAsInvalid(stackName));
-    const refused = holders.filter((id) => refusedIds.has(id));
-    const onlyRefused = refused.length === holders.length;
-    if (onlyRefused) noteKeptForRefusedReaders(stackName, op.logicalId);
+    const { refused, onlyRefused } = refusedHolders(stackName, ctx.region, holders, op.logicalId);
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not deleting created ${shownLogicalId(op.logicalId)} yet: ` +
@@ -430,31 +426,4 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
   });
   return;
-}
-
-/**
- * go-to-k/cdkd#8470: the ways out when AWS refused `refused`'s revert as an
- * invalid request, for the created resource they keep: a re-run sends the
- * same request, so it names a deploy forward, or `--orphan` (which keeps the
- * created resource for them, #8469). Inside a nested child's revert no
- * `--orphan` reaches the op, so only the top-level deploy is named.
- */
-function refusedReadersWayOut(
-  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
-  refused: readonly string[],
-  onlyRefused: boolean
-): string {
-  const them = refused.length === 1 ? 'it' : 'them';
-  const head =
-    safeMsg` AWS refused the revert of ${refused.map(shownLogicalId).join(', ')} as an invalid request, ` +
-    `which a re-run sends again${onlyRefused ? ', so re-running the rollback cannot delete it' : ''}: ` +
-    safeMsg`fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}`;
-  if (ctx.nestedChildRevert === true) return `${head} of the top-level stack.`;
-  // The ids are named above; the one pasteable `--orphan` command a refusal
-  // carries is `orphanRemedy`'s, and `cdkd rollback` prints it at the end.
-  return (
-    `${head}, or leave ${them} as the deploy made ${them} with ` +
-    `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} --orphan, ` +
-    `which keeps this resource for ${them}.`
-  );
 }

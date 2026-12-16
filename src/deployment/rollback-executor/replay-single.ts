@@ -249,7 +249,7 @@ export async function replaySingle(
     }
   } catch (rollbackError) {
     if (onFailure?.(rollbackError) === true) return;
-    refusedAsInvalid = action === 'revert' && refusedAsInvalidRequest(rollbackError);
+    refusedAsInvalid = refusedAsInvalidRequest(rollbackError);
     // Best-effort: warn and continue with remaining rollbacks.
     //
     // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`
@@ -274,7 +274,8 @@ export async function replaySingle(
     });
   } finally {
     // go-to-k/cdkd#8470: a revert that failed otherwise, or succeeded, clears it.
-    if (action === 'revert') noteRevertFailure(stackName, op.logicalId, refusedAsInvalid);
+    if (action === 'revert')
+      noteRevertFailure(stackName, ctx.region, op.logicalId, refusedAsInvalid);
     inlinePolicyWriters.noteOutcome(
       op,
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore

@@ -105,12 +105,15 @@ function link(name: string | undefined, code: string | undefined, message: strin
 
 describe('refusedForGood after the #8470 split', () => {
   it('matches the pre-split implementation over the enumerated space', () => {
-    const counts = { true: 0, false: 0 };
+    // A floor per verdict class: the NotFound arm, the invalid-plus-lost-id arm, false.
+    const counts = { notFound: 0, invalidLost: 0, false: 0 };
     const diffs: string[] = [];
     const check = (error: unknown, lost: readonly string[], label: string): void => {
       const want = before(error, lost);
       const got = refusedForGood(error, lost);
-      counts[String(want) as 'true' | 'false']++;
+      if (!want) counts.false++;
+      else if (before(error, [])) counts.notFound++;
+      else counts.invalidLost++;
       if (want !== got) diffs.push(`${label} lost=${lost.join(',')}: before=${want} after=${got}`);
     };
     for (const name of NAMES)
@@ -122,14 +125,19 @@ describe('refusedForGood after the #8470 split', () => {
               check(single, lost, `${name}/${code}/${message}/${status}`);
               // As an SDK provider throws it: a wrapper with AWS's error as `cause`.
               check({ name: 'ProvisioningError', message: 'Failed to update R', cause: single }, lost, `wrapped ${name}/${code}`);
+              // The `Code` / `Message` spelling some SDK errors carry.
+              const capital: Record<string, unknown> = { ...(code !== undefined && { ccErrorCode: code }) };
+              if (name !== undefined) capital['Code'] = name;
+              if (message !== undefined) capital['Message'] = message;
+              check(capital, lost, `capital ${name}/${code}/${message}`);
             }
     const cyclic: Record<string, unknown> = { name: 'InvalidRequestException', message: 'x-lost-0000000001' };
     cyclic['cause'] = cyclic;
     check(cyclic, ['x-lost-0000000001'], 'cyclic');
     for (const v of [null, undefined, 'InvalidRequest', 42]) check(v, ['x-lost-0000000001'], String(v));
     expect(diffs).toEqual([]);
-    // A floor per verdict class: the space reaches both answers.
-    expect(counts.true).toBeGreaterThan(50);
+    expect(counts.notFound).toBeGreaterThan(50);
+    expect(counts.invalidLost).toBeGreaterThan(20);
     expect(counts.false).toBeGreaterThan(500);
   });
 });

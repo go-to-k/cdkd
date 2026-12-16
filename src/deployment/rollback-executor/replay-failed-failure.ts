@@ -31,7 +31,8 @@ export function recordFailedOpRevertFailure(
   ctx.logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask));
   result.failures++;
   // go-to-k/cdkd#8470: as `replaySingle`'s catch, for the final message.
-  if (action === 'revert-failed-update') noteRevertError(stackName, op.logicalId, revertError);
+  if (action === 'revert-failed-update')
+    noteRevertError(stackName, ctx.region, op.logicalId, revertError);
   const failedRoute = createRollbackRoute ?? op.provisionedBy;
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_FAILED',

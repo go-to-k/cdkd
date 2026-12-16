@@ -97,7 +97,7 @@ export async function rollbackFailedDeploy(
   // failures and zero skips — gates the post-save journal deletion below.
   let autoRollbackClean = false;
   // go-to-k/cdkd#8470: the refused reverts its messages name are this rollback's.
-  forgetRevertRefusals(stackName);
+  forgetRevertRefusals(stackName, engine.stackRegion);
   // Whether this attempt's `auto-rollback-started` segment was written: the
   // settle below pops the NEWEST segment, which without one is an OLDER
   // attempt's revert record (go-to-k/cdkd#4356 review). The nested settle is
