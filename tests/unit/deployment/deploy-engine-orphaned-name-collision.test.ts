@@ -69,6 +69,8 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
   let providerHasImport: boolean;
   /** The create's template side; a `CcOnly` key routes it to Cloud Control. */
   let desired: Record<string, unknown>;
+  /** The deploy's `--prefer-sdk-route` entries. */
+  let preferSdkRoute: string[];
 
   // `logicalId` is a parameter, not the closed-over `LOGICAL`, because
   // `isNameCollisionErrorFrom` is ANCHORED on it (issue go-to-k/cdkd#3208): a
@@ -92,6 +94,7 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
     vi.clearAllMocks();
     providerHasImport = true;
     desired = { Source: 'arn:b' };
+    preferSdkRoute = [];
     createError = collisionError(`${STACK}-${LOGICAL}`);
     provider = {
       create: vi.fn().mockImplementation(async () => {
@@ -124,6 +127,7 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
             : { provider: providerForRegistry(), provisionedBy: 'sdk' as const }
         ),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
+      getAllowedUnsupportedProperties: () => new Set(preferSdkRoute),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     };
@@ -560,6 +564,19 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
     expect(advice).not.toContain('implements no import');
     expect(advice!.split('\n').at(-1)).toBe(
       `Adopt with: cdkd import ${STACK} --resource '${LOGICAL}=${STACK}-${LOGICAL}'`
+    );
+  });
+
+  it("carries the deploy's --prefer-sdk-route into the advised import", async () => {
+    // go-to-k/cdkd#8468: without it the import routes the template to Cloud
+    // Control and records a sticky cc-api the flag then cannot move.
+    preferSdkRoute = ['AWS::Pipes::Pipe:CcOnly'];
+    desired = { Source: 'arn:b', CcOnly: 'x' };
+    const advice = adviceIn(await attempt());
+
+    expect(advice!.split('\n').at(-1)).toBe(
+      `Adopt with: cdkd import ${STACK} --resource '${LOGICAL}=${STACK}-${LOGICAL}' ` +
+        `--prefer-sdk-route AWS::Pipes::Pipe:CcOnly`
     );
   });
 

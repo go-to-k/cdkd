@@ -385,6 +385,9 @@ export function orphanedNameCollisionAdvice(
   const adopt = pasteableCommand('cdkd import', [
     { value: stackName, hole: 'stack' },
     { flag: '--resource', value: `${logicalId}=${physicalId}`, hole: 'logicalId=physicalId' },
+    // go-to-k/cdkd#8468: the deploy's `--prefer-sdk-route` entries, so the
+    // import routes and records the resource as `canImport` above judged it.
+    ...preferSdkRouteArgs(providerRegistry),
   ]);
   const holeNote =
     adopt.withheld.length === 0
@@ -400,6 +403,16 @@ export function orphanedNameCollisionAdvice(
     `the same stack deployed in another region derives the same name. ${deleteArm}` +
     `${holeNote}\nAdopt with: ${adopt.command}`
   );
+}
+
+/** `--prefer-sdk-route <entries>` from the deploy's registry, or nothing. */
+function preferSdkRouteArgs(
+  providerRegistry: ProviderRegistry
+): Array<{ flag: string; value: string; hole: string }> {
+  const entries = [...(providerRegistry.getAllowedUnsupportedProperties?.() ?? [])];
+  return entries.length === 0
+    ? []
+    : [{ flag: '--prefer-sdk-route', value: entries.join(','), hole: 'entries' }];
 }
 
 /**

@@ -17,8 +17,10 @@ import type {
  * far as the deploy's resolved bag can be known before any read: at every
  * depth, `AWS::NoValue` removes its key or list element, and an `Fn::If` on a
  * condition `conditions` decides takes its selected branch. An `Fn::If` on a
- * condition it does not decide (one reading a parameter) stays, and counts as
- * present. `previous` is the existing record on a re-import: its properties
+ * condition it does not decide (one reading a parameter, or a nested child's
+ * parent-fed one) is the union of its two resolved branches: whatever either
+ * branch declares counts as present, so a member under either routes as it
+ * does on a deploy selecting that branch. `previous` is the existing record on a re-import: its properties
  * are the baseline a deploy routes an unrecognized key against (#3713), and a
  * `cc-api` record keeps a deploy on Cloud Control (the sticky rule).
  *
@@ -65,6 +67,32 @@ export function importRouteFor(
 
 const NO_VALUE: unique symbol = Symbol('AWS::NoValue');
 
+function isPlainBag(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  return !(keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::')));
+}
+
+/** Both branches of an undecided `Fn::If`: objects merged key by key, lists joined. */
+function union(a: unknown, b: unknown): unknown {
+  if (a === NO_VALUE) return b;
+  if (b === NO_VALUE) return a;
+  if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
+  if (isPlainBag(a) && isPlainBag(b)) {
+    const merged: Record<string, unknown> = Object.fromEntries(Object.entries(a));
+    for (const [key, value] of Object.entries(b)) {
+      Object.defineProperty(merged, key, {
+        value: Object.hasOwn(merged, key) ? union(merged[key], value) : value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return merged;
+  }
+  return a;
+}
+
 function resolveDecided(
   value: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined
@@ -88,7 +116,8 @@ function resolveDecided(
     ) {
       return resolveDecided(conditions[args[0]] ? args[1] : args[2], conditions);
     }
-    return value;
+    if (!Array.isArray(args) || args.length !== 3 || typeof args[0] !== 'string') return value;
+    return union(resolveDecided(args[1], conditions), resolveDecided(args[2], conditions));
   }
   if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return value;
   // `Object.fromEntries` defines own keys, so a template key `__proto__` stays a key.

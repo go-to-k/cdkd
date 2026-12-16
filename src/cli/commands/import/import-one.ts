@@ -176,6 +176,22 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       );
       return { logicalId, resourceType: resource.Type, outcome: 'failed', reason };
     }
+    if (
+      !result &&
+      override !== undefined &&
+      route.provisionedBy === 'cc-api' &&
+      providerRegistry.getProvider(resource.Type) !== provider
+    ) {
+      // A `--resource` or CloudFormation id on a type whose own import code a
+      // deploy of this template bypasses: the id may be one that code takes
+      // but Cloud Control does not, so the row names Cloud Control's.
+      return {
+        logicalId,
+        resourceType: resource.Type,
+        outcome: 'skipped-not-found',
+        reason: await ccIdentifierRefusal(logicalId, resource.Type, routeCause(route), 'that id'),
+      };
+    }
     if (!result) return notFoundRow(logicalId, resource.Type);
     return {
       logicalId,
@@ -238,7 +254,8 @@ function notFoundRow(logicalId: string, resourceType: string): ImportRow {
 async function ccIdentifierRefusal(
   logicalId: string,
   resourceType: string,
-  cause: string
+  cause: string,
+  byWhat = "the id the type's SDK provider found it by"
 ): Promise<string> {
   const fields = await getPrimaryIdentifierFields(resourceType);
   const identifier =
@@ -246,8 +263,7 @@ async function ccIdentifierRefusal(
       ? 'its Cloud Control identifier'
       : safeMsg`its Cloud Control identifier (${fields.join('|')})`;
   return (
-    `${cause}; Cloud ` +
-    `Control could not read the resource the SDK provider found by that provider's id — pass ` +
+    `${cause}; Cloud Control found nothing by ${byWhat} — pass ` +
     `--resource ${remedyLogicalId(logicalId)}=${commandHole('physicalId')} with ${identifier} ` +
     'to adopt it'
   );

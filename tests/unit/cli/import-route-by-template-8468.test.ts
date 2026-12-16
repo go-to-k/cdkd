@@ -201,7 +201,7 @@ async function expectAsDeploy(type: string, bag: Bag, conditions: Record<string,
     // remedy before any read. The mocked Cloud Control reads every id, so the
     // could-not-read refusal is never right here.
     expect(row.reason, label).toMatch(/--resource/);
-    expect(row.reason, label).not.toMatch(/could not read/);
+    expect(row.reason, label).not.toMatch(/found nothing by/);
     expect(ccSend, label).not.toHaveBeenCalled();
     return;
   }
@@ -234,6 +234,43 @@ describe('cdkd import records the route a deploy of the template takes (#8468)',
       for (const stub of stubs.values()) stub.mockClear();
       await expectAsDeploy(type, bag, conditions);
     }
+  });
+});
+
+describe('an Fn::If on a condition import cannot decide (#8468)', () => {
+  // A parameter-reading condition, or a nested child's parent-fed one: the
+  // route takes what either branch declares, so a block a deploy selecting
+  // either branch sends to Cloud Control is imported there.
+  const undecided = SDK_TYPES.flatMap((type) =>
+    bagsOf(type)
+      .filter(({ conditions }) => conditions['C'] === true)
+      .map(({ bag }) => [type, bag] as const)
+  );
+
+  it('has rows, a nested block among them', () => {
+    expect(undecided.length).toBeGreaterThanOrEqual(20);
+    expect(undecided.map(([type]) => type)).toContain('AWS::Route53::HostedZone');
+  });
+
+  it.each(undecided)('%s %j', async (type, bag) => {
+    const either =
+      ccRoutes(type, resolved(bag, { C: true })) || ccRoutes(type, resolved(bag, { C: false }));
+    const row = await run(type, bag);
+    if (row.outcome === 'imported') {
+      expect(row.provisionedBy).toBe(either ? 'cc-api' : 'sdk');
+    } else {
+      expect(either).toBe(true);
+    }
+  });
+
+  it('routes a hosted zone block behind an undecided Fn::If to Cloud Control', async () => {
+    const row = await run('AWS::Route53::HostedZone', {
+      Name: 'example.com',
+      HostedZoneConfig: {
+        'Fn::If': ['P', { Comment: 'c', HostedZoneTier: 'x' }, { Ref: 'AWS::NoValue' }],
+      },
+    });
+    expect(row.provisionedBy).toBe('cc-api');
   });
 });
 
@@ -311,6 +348,18 @@ describe('a Firehose stream with a Snowflake destination (#8468)', () => {
 });
 
 describe('a re-import, and the deploy opt-out (#8468)', () => {
+  it('names the Cloud Control identifier when a --resource id is not one', async () => {
+    ccSend.mockRejectedValue(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }));
+    const row = await run(
+      'AWS::Logs::LogGroup',
+      { LogGroupName: 'g', ResourcePolicyDocument: {} },
+      { override: 'arn:aws:logs:us-east-1:000000000000:log-group:g' }
+    );
+    expect(row.outcome).toBe('skipped-not-found');
+    expect(row.reason).toContain('Cloud Control found nothing by that id');
+    expect(row.reason).toContain('(LogGroupName)');
+  });
+
   const TYPE = 'AWS::Logs::LogGroup';
 
   it('keeps a cc-api record on Cloud Control, found the SDK way, as a deploy keeps it', async () => {
