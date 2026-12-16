@@ -130,6 +130,9 @@ cdkd diff --fail-on=destructive --allow-change 'AWS::ApiGateway::Deployment'
 
 # deploy: ask about every destructive change except under MyStack/Cache
 cdkd deploy --require-approval=destructive --allow-change 'MyStack/Cache/**'
+
+# deploy: a replacement caused only by renaming the queue does not ask
+cdkd deploy --require-approval=destructive --allow-change 'MyStack/MyQueue#QueueName'
 ```
 
 | Selector | Destructive changes it allows |
