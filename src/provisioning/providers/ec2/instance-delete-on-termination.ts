@@ -109,11 +109,9 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
  * go-to-k/cdkd#7905: the `ModifyInstanceAttribute` flips a
  * `BlockDeviceMappings[].Ebs.DeleteOnTermination`-only change of an
  * `AWS::EC2::Instance` sends. Only called once
- * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` holds (on a drift
- * revert, {@link revertMappingsDifferOnlyInDeleteOnTermination}), so both
- * lists name the same devices; each mapping is paired with its recorded one
- * by {@link pairBlockDeviceMappings}, never by position alone (a template's
- * order is not the read's, go-to-k/cdkd#8452). Any other change replaces the
+ * `blockDeviceMappingsDifferOnlyInDeleteOnTermination` (a drift revert's
+ * {@link revertMappingsDifferOnlyInDeleteOnTermination}) holds, pairing by
+ * device ({@link pairBlockDeviceMappings}). Any other change replaces the
  * instance (go-to-k/cdkd#5446), and the new one is launched with the
  * create path's `DeleteOnTermination: true` default for an omitted member.
  *
