@@ -38,7 +38,7 @@ async function observeAbandonment(setupMs: number, resourceTimeoutMs?: number, o
 it('KeepRequest: a stalled create returns its pending request to the journal before the outer deadline', async () => {
   await fc.assert(
     fc.asyncProperty(fc.integer({ min: 0, max: 20_000 }), fc.constantFrom(undefined, 900_000), fc.constantFrom('CREATE' as const, 'UPDATE' as const), observeAbandonment),
-    { seed: 8385, numRuns: 12, examples: [[20_000, undefined, 'CREATE'], [20_000, 900_000, 'UPDATE']] }
+    { seed: 8385, numRuns: 12, examples: [[20_000, undefined, 'CREATE'], [20_000, 900_000, 'CREATE'], [20_000, 900_000, 'UPDATE']] }
   );
 });
 

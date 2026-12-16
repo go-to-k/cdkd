@@ -748,7 +748,9 @@ describe('DeployEngine - a write-only removal through Cloud Control (#8081)', ()
     const { engine } = makeEngine(p, backend({ R: record(type, before) }));
     await engine.deploy(STACK, template(type, base));
     expect(p['update']).toHaveBeenCalledTimes(1);
-    expect(classifyCcRemovals(type, base, before, undefined, [], true).keep).toEqual([]);
+    const rollback = classifyCcRemovals(type, base, before, undefined, [], true);
+    expect(rollback.keep).toEqual([]);
+    expect(rollback.secret).toEqual([]);
   });
 
   it.each([

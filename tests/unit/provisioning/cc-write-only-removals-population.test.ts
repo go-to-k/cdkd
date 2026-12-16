@@ -344,6 +344,34 @@ describe('Cloud Control write-only removal population (#8081)', () => {
     }
   });
 
+  it.each([
+    ['false', false, false],
+    [undefined, false, true],
+    ['false', true, true],
+  ] as const)('checks a resolved trust store source %j (pending: %s)', (value, pending, refused) => {
+    const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
+    const version = 'CaCertificatesBundleS3ObjectVersion';
+    const key = 'CaCertificatesBundleS3Key';
+    const previous = { CaCertificatesBundleS3Bucket: 'bucket', [key]: 'before.pem', [version]: 'old' };
+    const change: ResourceChange = {
+      logicalId: 'R', resourceType: type, changeType: 'UPDATE', currentProperties: previous,
+      desiredProperties: {
+        CaCertificatesBundleS3Bucket: 'bucket',
+        [key]: { 'Fn::If': ['Keep', 'false', { Ref: 'AWS::NoValue' }] },
+      },
+      propertyChanges: [
+        { path: version, oldValue: 'old', newValue: undefined, requiresReplacement: false },
+        { path: key, oldValue: 'before.pem', newValue: value, requiresReplacement: false, newValueKnownAfterDeploy: pending },
+      ],
+    };
+    const rows = findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: { resourceType: type, physicalId: 'p', properties: previous } as ResourceState },
+      routesToCloudControl: () => true,
+    });
+    expect(rows.some((row) => row.property === version)).toBe(refused);
+  });
+
   it('reapplies the latest CA bundle only with both source fields on the desired side (#8310)', () => {
     const type = 'AWS::ElasticLoadBalancingV2::TrustStore';
     const property = 'CaCertificatesBundleS3ObjectVersion';
