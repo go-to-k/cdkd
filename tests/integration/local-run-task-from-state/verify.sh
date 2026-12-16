@@ -11,14 +11,11 @@
 # tiny image to it, and running the task whose `Image` is a `Fn::Sub`
 # reference to that repository's deployed physical id.
 #
-# Critical design decision (see lib/local-run-task-from-state-stack.ts):
-# the synthesized `Image` is shaped as the 1-arg `Fn::Sub` form, NOT
-# `Fn::Join`. CDK 2.x's `ContainerImage.fromEcrRepository(repo)`
-# synthesizes a `Fn::Join` with nested `Fn::Select` / `Fn::Split` /
-# `Fn::GetAtt`, which the Tier 2 resolver does NOT yet handle (issue
-# #271). The fixture uses `CfnTaskDefinition` directly with an explicit
-# `cdk.Fn.sub(...)` so the round-trip exercises the actually-supported
-# `Fn::Sub` path.
+# The main task's `Image` is the 1-arg `Fn::Sub` form (see
+# lib/local-run-task-from-state-stack.ts: `CfnTaskDefinition` with an explicit
+# `cdk.Fn.sub(...)`). The `Fn::Join` shape CDK 2.x's
+# `ContainerImage.fromEcrRepository(repo)` synthesizes is exercised by step 4b
+# and, for a repository the state lacks, by steps 10c/10d.
 #
 # Steps:
 #   1. install + build cdkd (root) + install fixture deps + docker pull

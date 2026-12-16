@@ -735,6 +735,34 @@ describe('resolveEcsTaskTarget', () => {
     }
   });
 
+  it('builds the RepositoryUri from the physical id when the record carries no attribute', () => {
+    const stack = buildStack('S1', {
+      MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
+      TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
+    });
+    const stateResources: Record<string, ResourceState> = {
+      MyRepo: {
+        physicalId: 'deployed-repo-name',
+        resourceType: 'AWS::ECR::Repository',
+        properties: {},
+        attributes: {},
+        dependencies: [],
+      },
+    };
+    const pseudoParameters = {
+      accountId: '123456789012',
+      region: 'us-east-1',
+      partition: 'aws',
+      urlSuffix: 'amazonaws.com',
+    };
+    const r = resolveEcsTaskTarget('TD', [stack], { stateResources, pseudoParameters });
+    const img = r.containers[0]!.image;
+    expect(img.kind).toBe('ecr');
+    if (img.kind === 'ecr') {
+      expect(img.uri).toBe('123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name');
+    }
+  });
+
   it('classifies a us-iso RepositoryUri from state as ECR (issue #1758, second site)', () => {
     // The SECOND classification site (`classifyResolvedImage`, reached via the
     // Fn::GetAtt / Fn::Join state route) carried its own copy of the hardcoded

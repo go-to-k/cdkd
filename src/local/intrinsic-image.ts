@@ -8,7 +8,7 @@
  * `ImageResolutionContext` is re-exported as a type. See cdk-local's
  * `src/local/intrinsic-image.ts`.
  *
- * Two of the three symbols are bare re-exports. `derivePseudoParametersFromRegion`
+ * Every symbol but one is a bare re-export. `derivePseudoParametersFromRegion`
  * is NOT: it is wrapped, for the reason below.
  */
 
