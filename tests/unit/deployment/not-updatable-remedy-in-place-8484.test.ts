@@ -40,9 +40,9 @@ const remedy = (desired: Record<string, unknown>, changed: string[]): string =>
   });
 
 describe('NotUpdatable remedy for a change cdkd keeps in place (go-to-k/cdkd#8484)', () => {
-  it('a DeleteOnTermination-only change: cdkd's rule applies it in place', () => {
+  it("a DeleteOnTermination-only change: cdkd's rule applies it in place", () => {
     const text = remedy({ BlockDeviceMappings: mappings(false) }, ['BlockDeviceMappings']);
-    expect(text).toContain('which cdkd's replacement rule for it applies in place rather than replacing the resource, so cdkd did not replace it');
+    expect(text).toContain("which cdkd's replacement rule for it applies in place rather than replacing the resource, so cdkd did not replace it");
     expect(text).not.toContain('CloudFormation replaces');
     expect(text).not.toContain('no replacement rule');
     expect(text).toContain('To replace it in this deploy instead:');
