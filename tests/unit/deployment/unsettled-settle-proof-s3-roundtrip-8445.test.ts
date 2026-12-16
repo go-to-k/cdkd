@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach } from 'vite-plus/test';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
+import { declaredLifecycle } from '../../../src/provisioning/providers/s3-bucket/lifecycle-baseline.js';
 import { AwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -242,5 +243,20 @@ describe('settle proof over the real S3 writer and reader (go-to-k/cdkd#8445)', 
     const lossy = LOSSY[0]![1];
     await roundTrip(provider, lossy);
     await expect(proof(noVerdict(provider), lossy, await read(provider, names), names)).resolves.toEqual(names);
+  });
+});
+
+describe('the post-write capture target for a lossy rule (go-to-k/cdkd#8445)', () => {
+  // The fold now leaves these rules as declared. The capture must not wait
+  // for, nor record, a shape the writer never sent: no settle target at all.
+  it.each([
+    ['ExpirationInDays: 0', rule({ ExpirationInDays: 0, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } })],
+    ['a day count and a date', rule({ ExpirationInDays: 30, ExpirationDate: '2030-01-01T00:00:00.000Z' })],
+  ])('%s has no settle target', (_label, r) => {
+    expect(declaredLifecycle({ LifecycleConfiguration: { Rules: [r] } })).toBeUndefined();
+  });
+
+  it('a rule the writer sends as declared keeps one', () => {
+    expect(declaredLifecycle(lifecycle(rule({ ExpirationInDays: 30 })))?.kind).toBe('present');
   });
 });
