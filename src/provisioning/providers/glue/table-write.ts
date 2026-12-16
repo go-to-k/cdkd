@@ -50,7 +50,7 @@ import {
   logCatalogScopedDeleteSkip,
 } from './ids-catalog.js';
 import { parameterKeySet } from './job.js';
-import { isValidatedViewWithoutSpark, viewRevertRefusal } from './view-definition.js';
+import { isValidatedViewWithoutSpark, viewRevertPlan } from './view-definition.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 // ─── AWS::Glue::Table ─────────────────────────────────────────────
@@ -382,21 +382,21 @@ export async function updateTable(
   // wrapper below would re-label. The build + merge stay inside so a
   // malformed template (`Parameters: null`) still surfaces as a
   // `ProvisioningError` rather than a raw `TypeError`.
-  // go-to-k/cdkd#8457: a revert whose view lacks the SQL the read cannot
-  // return (and the template could not supply) is refused before any write.
-  const fromReadback = context?.desiredFromAwsReadback === true;
-  if (fromReadback) {
-    const refusal = viewRevertRefusal(tableInput['ViewDefinition']);
-    if (refusal !== undefined) {
-      throw markNonRetryable(
-        new ProvisioningError(
-          `Glue Table ${logicalId}: drift --revert not sent: ${refusal}`,
-          resourceType,
-          logicalId,
-          physicalId
-        )
-      );
-    }
+  // go-to-k/cdkd#8457: a revert leaves an unchanged view alone, and refuses
+  // before any write a view it cannot put back from a read.
+  const viewPlan =
+    context?.desiredFromAwsReadback === true
+      ? viewRevertPlan(tableInput, previousProperties?.['TableInput'])
+      : undefined;
+  if (viewPlan?.kind === 'refuse') {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `Glue Table ${logicalId}: drift --revert not sent: ${viewPlan.reason}`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
   }
 
   const live = await this.readLiveTableState(
@@ -417,22 +417,20 @@ export async function updateTable(
       (previousProperties?.['TableInput'] as Record<string, unknown> | undefined)?.['Parameters'],
       live.parameters
     );
-    // go-to-k/cdkd#8457: a validated view without a SPARK representation (an
-    // ATHENA one) takes neither a StorageDescriptor nor SubObjects, which the
-    // read reports (measured): none is carried from AWS, and a revert, whose
-    // bag is that read, sends neither.
-    const validatedOnly = isValidatedViewWithoutSpark(builtTableInput.ViewDefinition);
-    if (!validatedOnly) {
+    if (viewPlan?.kind === 'keep-live-view') {
+      // Neither is sent, so UpdateTable keeps both as they are (measured).
+      delete builtTableInput.ViewDefinition;
+      delete builtTableInput.StorageDescriptor;
+    } else if (!isValidatedViewWithoutSpark(builtTableInput.ViewDefinition)) {
+      // go-to-k/cdkd#8457: a validated view without a SPARK representation (an
+      // ATHENA one) refuses a StorageDescriptor (measured), so none is carried
+      // from AWS into it.
       this.preserveAwsManagedStorageDescriptor(
         builtTableInput,
         tableInput,
         previousProperties?.['TableInput'],
         live.storageDescriptor
       );
-    } else if (fromReadback) {
-      delete builtTableInput.StorageDescriptor;
-      const { SubObjects: _derived, ...view } = builtTableInput.ViewDefinition!;
-      builtTableInput.ViewDefinition = view;
     }
 
     await this.getClient().send(

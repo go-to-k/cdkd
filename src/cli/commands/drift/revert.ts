@@ -180,11 +180,7 @@ export async function runRevert(
             o.awsProperties,
             sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(o.resourceType),
-              [
-                ...(provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? []),
-                // go-to-k/cdkd#8457: members read for some list elements only.
-                ...(provider.getDriftRevertFillPaths?.(o.resourceType) ?? []),
-              ],
+              provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? [],
               provider.getDriftSendOnlyPaths?.(o.resourceType) ?? []
             ),
             record.observedProperties ?? record.properties ?? {}

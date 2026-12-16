@@ -38,11 +38,7 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
-import {
-  VIEW_REVERT_FILL_PATHS,
-  canonicalizeViewDefinitionForDrift,
-  viewDefinitionAsCfn,
-} from './view-definition.js';
+import { canonicalizeViewDefinitionForDrift, viewDefinitionAsCfn } from './view-definition.js';
 
 /**
  * The live table state the two merges need: its current `Parameters` (for
@@ -572,9 +568,6 @@ export const tableReadMethods = {
     resourceType === 'AWS::Glue::Table'
       ? canonicalizeViewDefinitionForDrift(properties)
       : properties,
-  /** go-to-k/cdkd#8457: the view SQL and connections a revert sends from the template. */
-  getDriftRevertFillPaths: (resourceType: string): readonly string[] =>
-    resourceType === 'AWS::Glue::Table' ? VIEW_REVERT_FILL_PATHS : [],
   /** go-to-k/cdkd#8456: the view definition, read since #8457. */
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],

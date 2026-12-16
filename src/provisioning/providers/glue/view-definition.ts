@@ -21,8 +21,8 @@
  * So the read keeps a SPARK representation's text and only `Dialect` /
  * `DialectVersion` of any other (REDSHIFT is unmeasured), drift compares
  * through {@link canonicalizeViewDefinitionForDrift} on both sides, and a
- * revert sends the template's text and connection where the read holds none
- * ({@link VIEW_REVERT_FILL_PATHS}, filled by `drift --revert`).
+ * revert leaves an unchanged view alone and refuses to rewrite one it cannot
+ * read back ({@link viewRevertPlan}).
  */
 import { asRecord } from './shared.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -64,18 +64,6 @@ export function viewDefinitionAsCfn(value: unknown): Bag | undefined {
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
-
-/**
- * The representation members `drift --revert` puts back from the template
- * where neither the desired nor the previous bag holds one: the SQL of a
- * representation the read does not return it for, and every
- * `ValidationConnection`. The provider's `getDriftRevertFillPaths`.
- */
-export const VIEW_REVERT_FILL_PATHS: readonly string[] = [
-  'TableInput.ViewDefinition.Representations.*.ViewOriginalText',
-  'TableInput.ViewDefinition.Representations.*.ViewExpandedText',
-  'TableInput.ViewDefinition.Representations.*.ValidationConnection',
-];
 
 /** A representation as drift compares it: no connection, and no SQL but a SPARK one's. */
 function comparableRepresentation(rep: Bag): Bag {
@@ -151,30 +139,88 @@ export function isValidatedViewWithoutSpark(view: unknown): boolean {
   );
 }
 
+/** What a `drift --revert` sends for a table's view ({@link viewRevertPlan}). */
+export type ViewRevertPlan =
+  | { kind: 'send' }
+  | { kind: 'keep-live-view' }
+  | { kind: 'refuse'; reason: string };
+
+/** `value` serialized with its object keys sorted, for an equality test. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  const record = asRecord(value);
+  if (record === undefined) return JSON.stringify(value) ?? 'undefined';
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+    .join(',')}}`;
+}
+/** `value` as drift compares it. */
+const comparableView = (value: unknown): string =>
+  stableJson(
+    (
+      canonicalizeViewDefinitionForDrift({ TableInput: { ViewDefinition: value } })[
+        'TableInput'
+      ] as Bag
+    )['ViewDefinition']
+  );
+const sameJson = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);
+
 /**
- * Why a `drift --revert` must not send this `ViewDefinition` (`view`, the
- * desired one: the read with the template's text filled in), or `undefined`
- * when it may: a representation with no `ViewOriginalText` to send. The read
- * returns no usable SQL for it, and the template held none the revert could
- * send (a masked or unresolved value, or no representation of that dialect),
- * so `UpdateTable` would get the view without its SQL. Refused before any
- * write.
+ * How a `drift --revert` (desired `TableInput` built from the read and the
+ * baseline, `previous` the read) treats the live view. `UpdateTable` keeps a
+ * view's definition and storage descriptor when the update carries neither
+ * (measured), and the read cannot return an ATHENA representation's SQL in a
+ * form AWS takes back, so:
+ * - no live view: `send`, as for any table;
+ * - the view the baseline records, unchanged: `keep-live-view`, the update
+ *   sends neither the view nor its storage descriptor, so a revert of other
+ *   drift never rewrites the view (nor its SQL, which may have changed since
+ *   detection);
+ * - a changed view of SPARK representations only, whose SQL the read returns:
+ *   `send` (the read's form, measured to be taken);
+ * - otherwise `refuse`, before any write: a view with another dialect cannot
+ *   be put back from a read, a baseline without a view cannot remove the live
+ *   one, and a storage descriptor changes only with the view.
  */
-export function viewRevertRefusal(view: unknown): string | undefined {
-  const reps = asRecord(view)?.['Representations'];
-  if (!Array.isArray(reps)) return undefined;
-  for (const item of reps) {
-    const rep = asRecord(item) ?? {};
-    const sql = rep['ViewOriginalText'];
-    if (typeof sql === 'string' && sql !== '') continue;
-    const dialect = typeof rep['Dialect'] === 'string' ? rep['Dialect'] : 'unnamed';
-    return (
-      `the view's ${dialect} representation has no ViewOriginalText to send: GetTable returns ` +
-      `that SQL in a form UpdateTable refuses, so cdkd sends the template's, and this record ` +
-      `holds none it can send. Record the live view with ` +
-      `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}, or change it through the template ` +
-      `and ${proseQuoted(cdkdRemedy('cdkd deploy'))}`
-    );
+export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertPlan {
+  const live = asRecord(previous)?.['ViewDefinition'];
+  if (live === undefined) return { kind: 'send' };
+  const want = asRecord(desired)?.['ViewDefinition'];
+  const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
+  const deploy = proseQuoted(cdkdRemedy('cdkd deploy'));
+  if (want === undefined) {
+    return {
+      kind: 'refuse',
+      reason:
+        `the live table is a view the drift baseline records no ViewDefinition for, and ` +
+        `UpdateTable cannot turn a view back into a table. Record the live view with ${accept}`,
+    };
   }
-  return undefined;
+  if (comparableView(want) === comparableView(live)) {
+    if (
+      sameJson(asRecord(desired)?.['StorageDescriptor'], asRecord(previous)?.['StorageDescriptor'])
+    ) {
+      return { kind: 'keep-live-view' };
+    }
+    return {
+      kind: 'refuse',
+      reason:
+        `a view's StorageDescriptor changes only with its ViewDefinition, which did not drift. ` +
+        `Record the live value with ${accept}, or apply the template with ${deploy}`,
+    };
+  }
+  const reps = asRecord(want)?.['Representations'];
+  const sparkOnly =
+    Array.isArray(reps) &&
+    reps.length > 0 &&
+    reps.every((rep) => asRecord(rep)?.['Dialect'] === ROUND_TRIP_DIALECT);
+  if (sparkOnly) return { kind: 'send' };
+  return {
+    kind: 'refuse',
+    reason:
+      `the view holds a representation other than SPARK, whose SQL GetTable returns in a ` +
+      `form UpdateTable refuses, so cdkd cannot put its definition back. Record the live view ` +
+      `with ${accept}, or apply the template with ${deploy}`,
+  };
 }

@@ -403,7 +403,7 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
   });
 
   // go-to-k/cdkd#8456: a capture stamps the late-read paths its read returned.
-  const STAMP = { lateReadPathsAtCapture: ['ConnectionInput.AuthenticationConfiguration'] };
+  const STAMP = { lateReadPathsUnsetAtCapture: ['ConnectionInput.AuthenticationConfiguration'] };
 
   it('a baseline captured before the read mapped the block: clean, and a Description-only revert keeps it', async () => {
     mockGetState.mockResolvedValue(conn(secretProps(), { observedProperties: observedOf(undefined) }));

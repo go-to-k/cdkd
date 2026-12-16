@@ -803,13 +803,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   // `withCurrentResourceSecrets`: two providers read that store's absence as
   // "this is drift --revert".
   // go-to-k/cdkd#8427: what the provider's read never returns.
-  // go-to-k/cdkd#8457: and the members its read returns for some list
-  // elements only, filled from the template where neither side holds one.
-  const unknown = [
-    ...(provider.getDriftUnknownPaths?.(outcome.resourceType, stateResource.properties ?? {}) ??
-      []),
-    ...(provider.getDriftRevertFillPaths?.(outcome.resourceType) ?? []),
-  ];
+  const unknown =
+    provider.getDriftUnknownPaths?.(outcome.resourceType, stateResource.properties ?? {}) ?? [];
   await withPrintingSecrets(secrets, () =>
     applyRevertUpdate({
       stackTypes: args.stackTypes,

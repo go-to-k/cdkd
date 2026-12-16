@@ -1,18 +1,15 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { loadProviderRegistries } from '../_provider-registries.js';
-import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
   lateReadPathsOf,
   withLateReadPathsHealed,
 } from '../../../src/provisioning/late-read-paths.js';
 
 /**
- * Every SDK provider's `getDriftLateReadPaths` (go-to-k/cdkd#8456) and
- * `getDriftRevertFillPaths` (go-to-k/cdkd#8457) declaration is one the
- * mechanisms act on: a late-read path is dotted (no `*`, which the heal never
- * crosses) under a key the provider's read reports, and heals a baseline
- * captured without it; a fill path is a schema write-only path of the type,
- * the only ones `drift --revert` fills (`sdkRevertFillPaths`).
+ * Every SDK provider's `getDriftLateReadPaths` (go-to-k/cdkd#8456) declaration
+ * is one the mechanism acts on: a dotted path (no `*`, which the heal never
+ * crosses) under a key the provider's read reports, healing a baseline
+ * captured without it and leaving a stamped one as recorded.
  */
 const { realAws } = loadProviderRegistries();
 const sdkTypes = realAws.getRegisteredTypes().filter((t) => t.startsWith('AWS::'));
@@ -20,7 +17,7 @@ const sdkTypes = realAws.getRegisteredTypes().filter((t) => t.startsWith('AWS::'
 const setAt = (path: string[], value: unknown): Record<string, unknown> =>
   path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
 
-describe('drift late-read and revert-fill path declarations', () => {
+describe('drift late-read path declarations', () => {
   it('each late-read path roots in a read-back key and heals a baseline captured without it', () => {
     const declared: string[] = [];
     for (const type of sdkTypes) {
@@ -35,7 +32,7 @@ describe('drift late-read and revert-fill path declarations', () => {
         const aws = setAt(segments, { live: true });
         const legacy = setAt(segments.slice(0, -1), {});
         expect(withLateReadPathsHealed({ resourceType: type }, provider, legacy, aws)).toStrictEqual(aws);
-        const stamped = { resourceType: type, lateReadPathsAtCapture: [path] };
+        const stamped = { resourceType: type, lateReadPathsUnsetAtCapture: [path] };
         expect(withLateReadPathsHealed(stamped, provider, legacy, aws)).toBe(legacy);
       }
     }
@@ -45,18 +42,5 @@ describe('drift late-read and revert-fill path declarations', () => {
         'AWS::Glue::Connection ConnectionInput.AuthenticationConfiguration',
       ])
     );
-  });
-
-  it('each revert-fill path is a schema write-only path of its type', () => {
-    const declared: string[] = [];
-    for (const type of sdkTypes) {
-      const paths = realAws.getProvider(type).getDriftRevertFillPaths?.(type) ?? [];
-      const writeOnly = new Set((WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((p) => p.join('.')));
-      for (const path of paths) {
-        declared.push(`${type} ${path}`);
-        expect(writeOnly.has(path), `${type} ${path}`).toBe(true);
-      }
-    }
-    expect(declared.length).toBeGreaterThanOrEqual(3);
   });
 });

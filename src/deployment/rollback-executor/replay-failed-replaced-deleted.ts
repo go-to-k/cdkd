@@ -292,7 +292,7 @@ export async function recreateFailedReplacedDeleted(s: ReplacedDeletedScope): Pr
     // go-to-k/cdkd#8224: the unset keys of the dropped baseline's read.
     ccUnsetKeysAtCapture: _staleUnsetKeys,
     // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
-    lateReadPathsAtCapture: _staleLateReadPaths,
+    lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
     undeclaredWrittenKeys: _staleWrittenKeys,
     ...prevRecord

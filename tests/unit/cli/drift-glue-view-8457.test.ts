@@ -117,9 +117,10 @@ type Bag = Record<string, unknown>;
 const DEFINER = 'arn:aws:iam::000000000000:role/definer';
 const BASE_ARN = 'arn:aws:glue:us-east-1:000000000000:table/db/base';
 const SQL = 'select id from db.base';
+const ATHENA_SQL = 'SELECT id FROM db.base';
 const CONNECTION = 'athena-validation';
 const SPARK = { Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL };
-const ATHENA = { Dialect: 'ATHENA', DialectVersion: '3', ViewOriginalText: SQL, ValidationConnection: CONNECTION };
+const ATHENA = { Dialect: 'ATHENA', DialectVersion: '3', ViewOriginalText: ATHENA_SQL, ValidationConnection: CONNECTION };
 const COLUMNS = { Columns: [{ Name: 'id', Type: 'bigint' }] };
 
 const fail = (message: string) => new InvalidInputException({ message, $metadata: {} });
@@ -191,6 +192,9 @@ function updateTable(request: Bag): Bag {
   }
   if (reps.some((r) => typeof r['ViewOriginalText'] !== 'string' || String(r['ViewOriginalText']).startsWith('/*'))) {
     throw fail('View Original Text is invalid.');
+  }
+  if (reps.some((r) => r['Dialect'] === 'ATHENA' && r['ValidationConnection'] === undefined)) {
+    throw fail('An ATHENA representation needs a validation connection.');
   }
   const hasSpark = reps.some((r) => r['Dialect'] === 'SPARK');
   const validated = reps.some((r) => r['ValidationConnection'] !== undefined);
@@ -277,7 +281,7 @@ async function capture(properties: Bag): Promise<Partial<ResourceState>> {
   return {
     observedProperties: record.observedProperties,
     ...(record.ccUnsetKeysAtCapture && { ccUnsetKeysAtCapture: record.ccUnsetKeysAtCapture }),
-    ...(record.lateReadPathsAtCapture && { lateReadPathsAtCapture: record.lateReadPathsAtCapture }),
+    ...(record.lateReadPathsUnsetAtCapture && { lateReadPathsUnsetAtCapture: record.lateReadPathsUnsetAtCapture }),
   };
 }
 
@@ -343,7 +347,7 @@ describe('AWS::Glue::Table view definition (go-to-k/cdkd#8457)', () => {
           expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
         });
 
-        it(`${baseline} baseline: a Description-only revert keeps the view, sending a form AWS takes`, async () => {
+        it(`${baseline} baseline: a Description-only revert leaves the view alone`, async () => {
           const rec = await record();
           const before = structuredClone(live.table['ViewDefinition']);
           live.table['Description'] = 'changed';
@@ -353,17 +357,8 @@ describe('AWS::Glue::Table view definition (go-to-k/cdkd#8457)', () => {
           expect(live.table['ViewDefinition']).toEqual(before);
           expect(exitCode()).toBe(0);
           const [input] = sentInput();
-          const sentView = input!['ViewDefinition'] as Bag;
-          // The template's SQL and connection for each non-SPARK representation.
-          for (const rep of sentView['Representations'] as Bag[]) {
-            if (rep['Dialect'] === 'ATHENA') {
-              expect(rep).toMatchObject({ ViewOriginalText: SQL, ValidationConnection: CONNECTION });
-              expect(rep['ViewExpandedText']).toBeUndefined();
-            }
-          }
-          const sparkless = !reps.some((r) => r.Dialect === 'SPARK');
-          expect(input!['StorageDescriptor'] === undefined).toBe(sparkless);
-          expect(sentView['SubObjects'] === undefined).toBe(sparkless);
+          expect(input!['ViewDefinition']).toBeUndefined();
+          expect(input!['StorageDescriptor']).toBeUndefined();
         });
       }
     });
@@ -394,15 +389,15 @@ describe('AWS::Glue::Table view definition (go-to-k/cdkd#8457)', () => {
     expect(exitCode()).toBe(0);
   });
 
-  it('a revert whose template cannot supply an ATHENA representation SQL is refused before any write', async () => {
-    storeView(template([ATHENA]).TableInput as Bag);
-    const props = template([{ ...ATHENA, ViewOriginalText: { 'Fn::Sub': 'select ${Col} from db.base' } }]);
-    const rec = view(props, await capture(template([ATHENA])));
-    live.table['Description'] = 'changed';
+  it('a changed view holding an ATHENA representation is drift, and its revert is refused before any write', async () => {
+    storeView(template([ATHENA, SPARK]).TableInput as Bag);
+    const rec = view(template([ATHENA, SPARK]), await capture(template([ATHENA, SPARK])));
+    (live.table['ViewDefinition'] as Bag)['Definer'] = 'arn:aws:iam::000000000000:role/other';
     mockGetState.mockResolvedValue(rec);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['TableInput.ViewDefinition.Definer']);
     await runDrift(['--revert', '--yes']);
     expect(sent('UpdateTableCommand')).toEqual([]);
-    expect(logged.lines.join('\n')).toContain('ATHENA representation has no ViewOriginalText to send');
+    expect(logged.lines.join('\n')).toContain('a representation other than SPARK');
     expect(logged.lines.join('\n')).toContain("'cdkd drift --accept'");
     expect(exitCode()).not.toBe(0);
   });
@@ -415,13 +410,17 @@ describe('a view baseline captured before the read returned ViewDefinition (go-t
     delete (observed['TableInput'] as Bag)['ViewDefinition'];
     return {
       observedProperties: observed,
-      ...(stamped && { lateReadPathsAtCapture: captured.lateReadPathsAtCapture }),
+      ...(stamped && { lateReadPathsUnsetAtCapture: captured.lateReadPathsUnsetAtCapture }),
     };
   };
 
-  it('a capture stamps the path its read returned', async () => {
+  it('a capture of a view lists nothing unset; one of a plain table lists the view path', async () => {
     storeView(template([ATHENA]).TableInput as Bag);
-    expect((await capture(template([ATHENA]))).lateReadPathsAtCapture).toEqual(['TableInput.ViewDefinition']);
+    expect((await capture(template([ATHENA]))).lateReadPathsUnsetAtCapture).toBeUndefined();
+    live.table = { DatabaseName: 'db', VersionId: '1', Name: 'v', Description: 'view', TableType: 'EXTERNAL_TABLE' };
+    expect((await capture({ DatabaseName: 'db', TableInput: { Name: 'v' } })).lateReadPathsUnsetAtCapture).toEqual([
+      'TableInput.ViewDefinition',
+    ]);
   });
 
   it('unstamped: clean, and a Description-only revert keeps the live view', async () => {
@@ -433,17 +432,30 @@ describe('a view baseline captured before the read returned ViewDefinition (go-t
     exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
     expect(live.table['Description']).toBe('view');
-    expect(((sentInput()[0]!['ViewDefinition'] as Bag)['Representations'] as Bag[])[0]).toMatchObject({
-      ViewOriginalText: SQL,
-      ValidationConnection: CONNECTION,
-    });
+    expect(sentInput()[0]!['ViewDefinition']).toBeUndefined();
     expect(exitCode()).toBe(0);
   });
 
-  it('stamped: a view the capture did not see is reported added', async () => {
+  it('a view added out of band after a capture that read the table unset: reported added, its revert refused', async () => {
+    live.table = { DatabaseName: 'db', VersionId: '1', Name: 'v', Description: 'view', TableType: 'VIRTUAL_VIEW' };
+    const plain = { DatabaseName: 'db', TableInput: { Name: 'v', Description: 'view', TableType: 'VIRTUAL_VIEW' } };
+    const rec = view(plain, await capture(plain));
     storeView(template([ATHENA]).TableInput as Bag);
-    mockGetState.mockResolvedValue(view(template([ATHENA]), await legacy(template([ATHENA]), true)));
-    expect(driftedPaths(await runDrift(['--json']))).toEqual(['TableInput.ViewDefinition']);
+    mockGetState.mockResolvedValue(rec);
+    expect(driftedPaths(await runDrift(['--json']))).toContain('TableInput.ViewDefinition');
+    live.table['Description'] = 'changed';
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateTableCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('records no ViewDefinition');
+    expect(exitCode()).not.toBe(0);
+  });
+
+  it('--accept seeding a baseline from a full read lists the unset paths it read', async () => {
+    live.table = { DatabaseName: 'db', VersionId: '1', Name: 'v', Description: 'changed', TableType: 'EXTERNAL_TABLE' };
+    mockGetState.mockResolvedValue(view({ DatabaseName: 'db', TableInput: { Name: 'v', Description: 'view' } }));
+    await runDrift(['--accept', '--yes']);
+    expect(lastSaved().state.resources['V']!.lateReadPathsUnsetAtCapture).toEqual(['TableInput.ViewDefinition']);
   });
 
   it('--accept of other drift leaves the record unstamped, and it stays clean', async () => {
@@ -452,7 +464,7 @@ describe('a view baseline captured before the read returned ViewDefinition (go-t
     live.table['Description'] = 'changed';
     await runDrift(['--accept', '--yes']);
     const next = lastSaved();
-    expect(next.state.resources['V']!.lateReadPathsAtCapture).toBeUndefined();
+    expect(next.state.resources['V']!.lateReadPathsUnsetAtCapture).toBeUndefined();
     mockGetState.mockResolvedValue(next);
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });

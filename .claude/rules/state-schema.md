@@ -48,12 +48,12 @@ interface StateOutputReadEntry { sourceStack: string /* REDACTED */; sourceRegio
 interface ResourceState {
   physicalId: string;
   resourceType: string;
-  properties: Record<string, unknown>; // resolved values cdkd SENT (a narrowed or dropped property is absent)
+  properties: Record<string, unknown>; // resolved values cdkd SENT (narrowed or dropped = absent)
   observedProperties?: Record<string, unknown>; // v3+: AWS-current snapshot (drift baseline)
   ccReadModelOmittedKeys?: string[]; // no bump: sent keys CC's read lacked; capture or same-value rollback keep (#8171, #8184)
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
-  lateReadPathsAtCapture?: string[]; // no bump: late-read paths the capture read (#8456)
+  lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   attributes?: Record<string, unknown>; // for Fn::GetAtt resolution
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
   dependencies?: string[]; // for deletion order

@@ -33,9 +33,10 @@ import {
   canonicalizeViewDefinitionForDrift,
   isValidatedViewWithoutSpark,
   viewDefinitionAsCfn,
-  viewRevertRefusal,
+  viewRevertPlan,
 } from '../../../src/provisioning/providers/glue/view-definition.js';
 import {
+  stampAcceptedLateReadPaths,
   stampLateReadPaths,
   withLateReadPathsHealed,
 } from '../../../src/provisioning/late-read-paths.js';
@@ -149,14 +150,12 @@ describe('canonicalizeViewDefinitionForDrift (go-to-k/cdkd#8457)', () => {
     const template = bag({ Representations: [ATHENA] });
     expect(provider.canonicalizeDriftProperties!('AWS::Glue::Table', template)).not.toBe(template);
     expect(provider.canonicalizeDriftProperties!('AWS::Glue::Database', template)).toBe(template);
-    expect(provider.getDriftRevertFillPaths!('AWS::Glue::Table')).toContain(
-      'TableInput.ViewDefinition.Representations.*.ViewOriginalText'
-    );
-    expect(provider.getDriftRevertFillPaths!('AWS::Glue::Database')).toEqual([]);
+    expect(provider.getDriftLateReadPaths!('AWS::Glue::Table')).toEqual(['TableInput.ViewDefinition']);
+    expect(provider.getDriftLateReadPaths!('AWS::Glue::Database')).toEqual([]);
   });
 });
 
-describe('isValidatedViewWithoutSpark / viewRevertRefusal (go-to-k/cdkd#8457)', () => {
+describe('isValidatedViewWithoutSpark (go-to-k/cdkd#8457)', () => {
   it('a validated view without SPARK only', () => {
     expect(isValidatedViewWithoutSpark({ Representations: [ATHENA] })).toBe(true);
     expect(isValidatedViewWithoutSpark({ Representations: [ATHENA, SPARK] })).toBe(false);
@@ -164,23 +163,53 @@ describe('isValidatedViewWithoutSpark / viewRevertRefusal (go-to-k/cdkd#8457)', 
     expect(isValidatedViewWithoutSpark({ Representations: [] })).toBe(false);
     expect(isValidatedViewWithoutSpark(undefined)).toBe(false);
   });
+});
 
-  it('refuses a representation without SQL, naming its dialect', () => {
-    expect(viewRevertRefusal({ Representations: [SPARK, ATHENA] })).toBeUndefined();
-    expect(viewRevertRefusal(undefined)).toBeUndefined();
-    expect(viewRevertRefusal({ Representations: [SPARK, { Dialect: 'ATHENA', DialectVersion: '3' }] })).toContain(
-      'ATHENA representation has no ViewOriginalText'
-    );
-    expect(viewRevertRefusal({ Representations: [{ ...SPARK, ViewOriginalText: '' }] })).toContain('SPARK');
+describe('viewRevertPlan (go-to-k/cdkd#8457)', () => {
+  const SD = { Columns: [{ Name: 'id', Type: 'bigint' }] };
+  const read = (reps: unknown[], extra: Record<string, unknown> = {}) => ({
+    Name: 'v',
+    StorageDescriptor: SD,
+    ViewDefinition: { Definer: DEFINER, IsProtected: true, Representations: reps },
+    ...extra,
+  });
+
+  it('sends a table that is no view, as before', () => {
+    expect(viewRevertPlan({ Name: 't' }, { Name: 't' })).toEqual({ kind: 'send' });
+  });
+
+  it('keeps an unchanged view, whatever its dialects or key order', () => {
+    for (const reps of [[SPARK], [{ Dialect: 'ATHENA', DialectVersion: '3' }], [SPARK, { Dialect: 'ATHENA', DialectVersion: '3' }]]) {
+      const live = read(reps);
+      const reordered = { ...live, ViewDefinition: { Representations: [...reps].reverse(), IsProtected: true, Definer: DEFINER } };
+      expect(viewRevertPlan(reordered, live)).toEqual({ kind: 'keep-live-view' });
+    }
+  });
+
+  it('sends a changed SPARK-only view; refuses a changed view holding another dialect', () => {
+    expect(viewRevertPlan(read([{ ...SPARK, ViewOriginalText: 'select 1' }]), read([SPARK]))).toEqual({ kind: 'send' });
+    const athena = { Dialect: 'ATHENA', DialectVersion: '3' };
+    const plan = viewRevertPlan(read([athena], { ViewDefinition: { Definer: DEFINER, IsProtected: false, Representations: [athena] } }), read([athena]));
+    expect(plan.kind).toBe('refuse');
+    expect(plan.kind === 'refuse' && plan.reason).toContain('other than SPARK');
+    expect(plan.kind === 'refuse' && plan.reason).toContain("'cdkd drift --accept'");
+  });
+
+  it('refuses a baseline without the live view, and a storage descriptor changed without the view', () => {
+    const live = read([SPARK]);
+    const { ViewDefinition: _v, ...noView } = live;
+    expect(viewRevertPlan(noView, live)).toMatchObject({ kind: 'refuse' });
+    expect(viewRevertPlan({ ...live, StorageDescriptor: { Columns: [] } }, live)).toMatchObject({ kind: 'refuse' });
   });
 });
 
-describe('a template-path update of a view (go-to-k/cdkd#8457)', () => {
+describe('a view update (go-to-k/cdkd#8457)', () => {
   const LIVE_SD = { Columns: [{ Name: 'id', Type: 'bigint' }], Compressed: false, NumberOfBuckets: 0 };
 
   async function updateRequest(
     tableInput: Record<string, unknown>,
-    context?: Record<string, unknown>
+    context?: Record<string, unknown>,
+    previous: Record<string, unknown> = tableInput
   ): Promise<Record<string, unknown>> {
     mockSend.mockReset().mockImplementation(async (command: unknown) =>
       command instanceof GetTableCommand
@@ -192,65 +221,65 @@ describe('a template-path update of a view (go-to-k/cdkd#8457)', () => {
       'db|v',
       'AWS::Glue::Table',
       { DatabaseName: 'db', TableInput: tableInput },
-      { DatabaseName: 'db', TableInput: tableInput },
+      { DatabaseName: 'db', TableInput: previous },
       context
     );
     const call = mockSend.mock.calls.find((c) => c[0] instanceof UpdateTableCommand);
-    return (call![0].input as Record<string, unknown>)['TableInput'] as Record<string, unknown>;
+    return call![0].input as Record<string, unknown>;
   }
+  const tableInputOf = (input: Record<string, unknown>) => input['TableInput'] as Record<string, unknown>;
 
-  it('an ATHENA-only validated view carries no live StorageDescriptor (AWS refuses one)', async () => {
-    const sent = await updateRequest({
-      Name: 'v',
-      Description: 'd',
-      ViewDefinition: { Definer: DEFINER, Representations: [ATHENA] },
-    });
+  it('a deploy of an ATHENA-only validated view carries no live StorageDescriptor (AWS refuses one)', async () => {
+    const sent = tableInputOf(
+      await updateRequest({
+        Name: 'v',
+        Description: 'd',
+        ViewDefinition: { Definer: DEFINER, Representations: [ATHENA] },
+      })
+    );
     expect(sent['StorageDescriptor']).toBeUndefined();
     expect(sent['ViewDefinition']).toStrictEqual({ Definer: DEFINER, Representations: [ATHENA] });
   });
 
-  it('a view with a SPARK representation still carries the live members', async () => {
-    const sent = await updateRequest({
-      Name: 'v',
-      StorageDescriptor: { Columns: LIVE_SD.Columns },
-      ViewDefinition: { Definer: DEFINER, Representations: [ATHENA, SPARK] },
-    });
-    expect(sent['StorageDescriptor']).toStrictEqual(LIVE_SD);
-  });
-
-  it('a revert of an ATHENA-only view sends neither the read StorageDescriptor nor SubObjects', async () => {
-    const sent = await updateRequest(
-      {
+  it('a deploy of a view with a SPARK representation still carries the live members', async () => {
+    const sent = tableInputOf(
+      await updateRequest({
         Name: 'v',
-        StorageDescriptor: LIVE_SD,
-        ViewDefinition: { Definer: DEFINER, IsProtected: true, SubObjects: ['s'], Representations: [ATHENA] },
-      },
-      { desiredFromAwsReadback: true }
-    );
-    expect(sent['StorageDescriptor']).toBeUndefined();
-    expect(sent['ViewDefinition']).toStrictEqual({ Definer: DEFINER, IsProtected: true, Representations: [ATHENA] });
-  });
-
-  it('a revert keeps both on a view with a SPARK representation', async () => {
-    const sent = await updateRequest(
-      {
-        Name: 'v',
-        StorageDescriptor: LIVE_SD,
-        ViewDefinition: { Definer: DEFINER, SubObjects: ['s'], Representations: [SPARK, ATHENA] },
-      },
-      { desiredFromAwsReadback: true }
+        StorageDescriptor: { Columns: LIVE_SD.Columns },
+        ViewDefinition: { Definer: DEFINER, Representations: [ATHENA, SPARK] },
+      })
     );
     expect(sent['StorageDescriptor']).toStrictEqual(LIVE_SD);
-    expect((sent['ViewDefinition'] as Record<string, unknown>)['SubObjects']).toEqual(['s']);
   });
 
-  it('a revert of a representation without SQL is refused before any call; a deploy is not', async () => {
-    const view = { Name: 'v', ViewDefinition: { Representations: [{ Dialect: 'ATHENA', DialectVersion: '3' }] } };
-    await expect(updateRequest(view, { desiredFromAwsReadback: true })).rejects.toThrow(
+  it('a revert of other drift on an unchanged view sends neither the view nor its storage descriptor', async () => {
+    const view = { Definer: DEFINER, IsProtected: true, SubObjects: ['s'], Representations: [{ Dialect: 'ATHENA', DialectVersion: '3' }] };
+    const live = { Name: 'v', Description: 'live', StorageDescriptor: LIVE_SD, ViewDefinition: view };
+    const input = await updateRequest({ ...live, Description: 'recorded' }, { desiredFromAwsReadback: true }, live);
+    expect(tableInputOf(input)['ViewDefinition']).toBeUndefined();
+    expect(tableInputOf(input)['StorageDescriptor']).toBeUndefined();
+    expect(tableInputOf(input)['Description']).toBe('recorded');
+    expect(input['ViewUpdateAction']).toBeUndefined();
+  });
+
+  it('a revert of a changed SPARK view sends the view with its storage descriptor', async () => {
+    const live = { Name: 'v', StorageDescriptor: LIVE_SD, ViewDefinition: { Definer: DEFINER, SubObjects: [], Representations: [SPARK] } };
+    const desired = { ...live, ViewDefinition: { ...live.ViewDefinition, Representations: [{ ...SPARK, ViewOriginalText: 'select 1' }] } };
+    const input = await updateRequest(desired, { desiredFromAwsReadback: true }, live);
+    expect(tableInputOf(input)['ViewDefinition']).toStrictEqual(desired.ViewDefinition);
+    expect(tableInputOf(input)['StorageDescriptor']).toStrictEqual(LIVE_SD);
+    expect(input['ViewUpdateAction']).toBe('ADD_OR_REPLACE');
+  });
+
+  it('a revert of a changed ATHENA view is refused before any call; the same deploy is not', async () => {
+    const athena = { Dialect: 'ATHENA', DialectVersion: '3' };
+    const live = { Name: 'v', ViewDefinition: { Definer: DEFINER, IsProtected: true, Representations: [athena] } };
+    const desired = { ...live, ViewDefinition: { ...live.ViewDefinition, Definer: 'arn:aws:iam::123456789012:role/other' } };
+    await expect(updateRequest(desired, { desiredFromAwsReadback: true }, live)).rejects.toThrow(
       'drift --revert not sent'
     );
     expect(mockSend).not.toHaveBeenCalled();
-    await expect(updateRequest(view)).resolves.toBeDefined();
+    await expect(updateRequest(desired, undefined, live)).resolves.toBeDefined();
   });
 });
 
@@ -264,10 +293,39 @@ describe('late-read paths (go-to-k/cdkd#8456)', () => {
       observedProperties: aws,
     };
     stampLateReadPaths(record, provider, 'sdk');
-    expect(record.lateReadPathsAtCapture).toEqual(['TableInput.ViewDefinition']);
+    // The read returned the view: nothing is unset.
+    expect(record.lateReadPathsUnsetAtCapture).toBeUndefined();
+    record.observedProperties = { TableInput: { Name: 't' } };
+    stampLateReadPaths(record, provider, 'sdk');
+    expect(record.lateReadPathsUnsetAtCapture).toEqual(['TableInput.ViewDefinition']);
     stampLateReadPaths(record, provider, 'cc-api');
-    expect(record.lateReadPathsAtCapture).toBeUndefined();
-    stampLateReadPaths({ ...record, observedProperties: undefined }, provider, 'sdk');
+    expect(record.lateReadPathsUnsetAtCapture).toBeUndefined();
+    const unread: Parameters<typeof stampLateReadPaths>[0] = {
+      resourceType: 'AWS::Glue::Table',
+      lateReadPathsUnsetAtCapture: ['TableInput.ViewDefinition'],
+    };
+    stampLateReadPaths(unread, provider, 'sdk');
+    expect(unread.lateReadPathsUnsetAtCapture).toBeUndefined();
+  });
+
+  it('--accept lists a path its seeded or accepted baseline lacks, and drops one it holds', () => {
+    const lacking = { TableInput: { Name: 't' } };
+    const seeded: Parameters<typeof stampAcceptedLateReadPaths>[0] = { resourceType: 'T', observedProperties: lacking };
+    stampAcceptedLateReadPaths(seeded, provider, true, []);
+    expect(seeded.lateReadPathsUnsetAtCapture).toEqual(['TableInput.ViewDefinition']);
+    const other: Parameters<typeof stampAcceptedLateReadPaths>[0] = { resourceType: 'T', observedProperties: lacking };
+    stampAcceptedLateReadPaths(other, provider, false, ['TableInput.Description']);
+    expect(other.lateReadPathsUnsetAtCapture).toBeUndefined();
+    const removal: Parameters<typeof stampAcceptedLateReadPaths>[0] = { resourceType: 'T', observedProperties: lacking };
+    stampAcceptedLateReadPaths(removal, provider, false, ['TableInput.ViewDefinition']);
+    expect(removal.lateReadPathsUnsetAtCapture).toEqual(['TableInput.ViewDefinition']);
+    const added: Parameters<typeof stampAcceptedLateReadPaths>[0] = {
+      resourceType: 'T',
+      observedProperties: aws,
+      lateReadPathsUnsetAtCapture: ['TableInput.ViewDefinition'],
+    };
+    stampAcceptedLateReadPaths(added, provider, false, ['TableInput.ViewDefinition']);
+    expect(added.lateReadPathsUnsetAtCapture).toBeUndefined();
   });
 
   it('an unstamped baseline lacking the block takes the live one; a stamped one does not', () => {
@@ -275,7 +333,7 @@ describe('late-read paths (go-to-k/cdkd#8456)', () => {
     const healed = withLateReadPathsHealed({ resourceType: 'AWS::Glue::Table' }, provider, baseline, aws);
     expect(healed).toStrictEqual(aws);
     expect(baseline).toStrictEqual({ TableInput: { Name: 'v' } });
-    const stamped = { resourceType: 'AWS::Glue::Table', lateReadPathsAtCapture: ['TableInput.ViewDefinition'] };
+    const stamped = { resourceType: 'AWS::Glue::Table', lateReadPathsUnsetAtCapture: ['TableInput.ViewDefinition'] };
     expect(withLateReadPathsHealed(stamped, provider, baseline, aws)).toBe(baseline);
   });
 

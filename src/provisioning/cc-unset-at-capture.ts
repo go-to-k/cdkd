@@ -99,7 +99,7 @@ export function readbackKeysOf(
  * Control route can overrule), from `provider`'s declared readback keys
  * otherwise (go-to-k/cdkd#8234), removed when neither applies (a type
  * the snapshot lacks, a provider declaring none), so a list never outlives
- * the read it describes. Also stamps `lateReadPathsAtCapture`
+ * the read it describes. Also stamps `lateReadPathsUnsetAtCapture`
  * (`late-read-paths.ts`). Mutates `record`.
  */
 export function stampCcUnsetKeysAtCapture(
@@ -110,7 +110,7 @@ export function stampCcUnsetKeysAtCapture(
     | 'observedProperties'
     | 'properties'
     | 'ccUnsetKeysAtCapture'
-    | 'lateReadPathsAtCapture'
+    | 'lateReadPathsUnsetAtCapture'
   >,
   provider?: Pick<ResourceProvider, 'getDriftReadbackKeys' | 'getDriftLateReadPaths'>,
   routedTo: ResourceState['provisionedBy'] = record.provisionedBy

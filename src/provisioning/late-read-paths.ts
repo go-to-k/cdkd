@@ -12,15 +12,18 @@
  * alone cannot tell it from one captured after the change on a resource that
  * held no block then: the same absence.
  *
- * So the capture records the proof: {@link stampLateReadPaths} lists, on each
- * full capture, the provider's declared late-read paths
- * (`getDriftLateReadPaths`) its read returned. A record without the list was
- * captured before; {@link withLateReadPathsHealed} compares it with the live
- * value at each such path its baseline lacks. A block that was there all along
- * is then not reported, at the cost that a change to it before the next
- * capture is not either: the older read never captured it to compare with.
- * Comparison only: nothing writes the healed value to state, and the next
- * capture (any update, `cdkd state refresh-observed`) stamps the record.
+ * So the capture records the proof, the way `ccUnsetKeysAtCapture` records
+ * an unset top-level key: {@link stampLateReadPaths} lists, on each full
+ * capture, the provider's declared late-read paths (`getDriftLateReadPaths`)
+ * its read found UNSET. A baseline lacking a path the list does not name was
+ * captured by a read that never looked: {@link withLateReadPathsHealed}
+ * compares it with the live value there, so a block that was there all along
+ * is not reported, at the cost that a change to it before the next capture is
+ * not either. A listed path stays compared, so a block added out of band is
+ * reported. An older binary that carries the list over its own capture does
+ * not break this: its read leaves every late-read path unset, and the list
+ * names only paths unset at a capture that read them. Comparison only:
+ * nothing writes the healed value to state.
  */
 import type { ResourceState } from '../types/state.js';
 import type { ResourceProvider } from '../types/resource.js';
@@ -42,40 +45,91 @@ export function lateReadPathsOf(
     : [];
 }
 
+/** Whether `bag` holds a value at the dotted `path`. */
+function holdsValueAt(bag: unknown, path: string): boolean {
+  let node: unknown = bag;
+  for (const segment of path.split('.')) {
+    if (!isBag(node) || !hasOwnKey(node, segment)) return false;
+    node = node[segment];
+  }
+  return node !== undefined && node !== null;
+}
+
 /**
- * Stamp {@link ResourceState.lateReadPathsAtCapture} on a record whose
+ * Stamp {@link ResourceState.lateReadPathsUnsetAtCapture} on a record whose
  * `observedProperties` a full read just replaced: the paths `provider`
- * declares, when the read was its own (`routedTo` not `cc-api`); removed
- * otherwise, so a list never outlives the read it describes. Mutates `record`.
+ * declares that the read left unset, when the read was its own (`routedTo` not
+ * `cc-api`); removed when there are none, so a list never outlives the read it
+ * describes. Mutates `record`.
  */
 export function stampLateReadPaths(
-  record: Pick<ResourceState, 'resourceType' | 'observedProperties' | 'lateReadPathsAtCapture'>,
+  record: Pick<
+    ResourceState,
+    'resourceType' | 'observedProperties' | 'lateReadPathsUnsetAtCapture'
+  >,
   provider: Pick<ResourceProvider, 'getDriftLateReadPaths'> | undefined,
   routedTo: ResourceState['provisionedBy']
 ): void {
+  const observed = record.observedProperties;
   const paths =
-    record.observedProperties === undefined || routedTo === 'cc-api'
+    observed === undefined || routedTo === 'cc-api'
       ? []
-      : lateReadPathsOf(provider, record.resourceType);
-  if (paths.length === 0) delete record.lateReadPathsAtCapture;
-  else record.lateReadPathsAtCapture = [...new Set(paths)].sort();
+      : lateReadPathsOf(provider, record.resourceType).filter((p) => !holdsValueAt(observed, p));
+  if (paths.length === 0) delete record.lateReadPathsUnsetAtCapture;
+  else record.lateReadPathsUnsetAtCapture = [...new Set(paths)].sort();
+}
+
+/**
+ * `cdkd drift --accept`'s update of the list on the record it wrote, whose
+ * baseline (`record.observedProperties`) now holds what AWS does at each
+ * accepted path: a declared path the baseline holds a value at leaves the
+ * list; one it lacks joins it when the baseline was seeded from a full read
+ * (`seeded`) or an accepted change sits at, under or above it (an accepted
+ * removal). Any other entry is kept. Mutates `record`.
+ */
+export function stampAcceptedLateReadPaths(
+  record: Pick<
+    ResourceState,
+    'resourceType' | 'observedProperties' | 'lateReadPathsUnsetAtCapture'
+  >,
+  provider: Pick<ResourceProvider, 'getDriftLateReadPaths'> | undefined,
+  seeded: boolean,
+  acceptedPaths: readonly string[]
+): void {
+  const listed = new Set(
+    Array.isArray(record.lateReadPathsUnsetAtCapture)
+      ? record.lateReadPathsUnsetAtCapture.filter((p) => typeof p === 'string')
+      : []
+  );
+  for (const path of lateReadPathsOf(provider, record.resourceType)) {
+    if (holdsValueAt(record.observedProperties, path)) {
+      listed.delete(path);
+    } else if (
+      seeded ||
+      acceptedPaths.some((a) => a === path || a.startsWith(`${path}.`) || path.startsWith(`${a}.`))
+    ) {
+      listed.add(path);
+    }
+  }
+  if (listed.size > 0) record.lateReadPathsUnsetAtCapture = [...listed].sort();
+  else delete record.lateReadPathsUnsetAtCapture;
 }
 
 /**
  * `baseline` (an observed baseline) with the live value (`aws`) at each path
- * `provider` declares a late read that `record`'s capture did not stamp, where
- * the baseline's container holds nothing there and `aws` a value. A path the
- * stamp lists compares as recorded; an unreadable stamp lists none. Returns
+ * `provider` declares a late read that `record`'s list does not name, where
+ * the baseline's container holds nothing there and `aws` a value. A listed
+ * path compares as recorded; an unreadable list names none. Returns
  * `baseline` by identity when nothing applies; never mutates it.
  */
 export function withLateReadPathsHealed(
-  record: Pick<ResourceState, 'resourceType' | 'lateReadPathsAtCapture'>,
+  record: Pick<ResourceState, 'resourceType' | 'lateReadPathsUnsetAtCapture'>,
   provider: Pick<ResourceProvider, 'getDriftLateReadPaths'> | undefined,
   baseline: Bag,
   aws: Bag
 ): Bag {
-  const stamped = Array.isArray(record.lateReadPathsAtCapture)
-    ? new Set(record.lateReadPathsAtCapture.filter((p) => typeof p === 'string'))
+  const stamped = Array.isArray(record.lateReadPathsUnsetAtCapture)
+    ? new Set(record.lateReadPathsUnsetAtCapture.filter((p) => typeof p === 'string'))
     : new Set<string>();
   let out = baseline;
   for (const path of lateReadPathsOf(provider, record.resourceType)) {
