@@ -130,6 +130,12 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
         ['Top'],
       ])
     ).toEqual([['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret']]);
+    expect(
+      sdkRevertFillPaths('AWS::S3::Bucket', [
+        ['LifecycleConfiguration', 'Rules', '*', 'Transition'],
+        ['MetadataConfiguration', 'JournalTableConfiguration', 'EncryptionConfiguration'],
+      ])
+    ).toEqual([['MetadataConfiguration', 'JournalTableConfiguration', 'EncryptionConfiguration']]);
   });
 
   it('names only live rows in the respelled-path table: an SDK type and a snapshot write-only path', () => {
