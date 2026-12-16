@@ -93,7 +93,7 @@ assert_task_removed() {
   }
 }
 
-echo "==> [1/8] Starting task via --detach --json with a disposable profile"
+echo "==> [1/9] Starting task via --detach --json with a disposable profile"
 PROFILE_DIR=$(mktemp -d -t cdkd-task-profile-XXXXXX)
 cat > "${PROFILE_DIR}/input" <<'PROFILE'
 [fixture]
@@ -125,7 +125,7 @@ CREDENTIALS=("${TMPDIR:-/tmp}"/cdkd-profile-creds-"${TASK_ID}"-*/credentials)
 NETWORK=$(docker network ls --filter "label=io.cdkd.task-id=${TASK_ID}" --format '{{.Name}}')
 [[ "${NETWORK}" == "${TASK_CLUSTER}-task-"* ]] || { echo "FAIL: missing task network"; exit 1; }
 
-echo "==> [2/8] Curling http://127.0.0.1:18080/"
+echo "==> [2/9] Curling http://127.0.0.1:18080/"
 # Give nginx ~5s to listen.
 sleep 5
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
@@ -162,7 +162,7 @@ echo "==> Teardown clean: 0 containers (incl. exited)"
 # releases it right after the ^C (capped at 60s), so the ^C lands inside it
 # deterministically; only cdkd's node process is signalled, so the shim's run
 # completes either way and the check reads what cdkd left.
-echo "==> [3/8] ^C during the task container's docker run leaves no container"
+echo "==> [3/9] ^C during the task container's docker run leaves no container"
 SHIM_DIR=$(mktemp -d -t cdkd-docker-shim-XXXX)
 TASK_LOG="${SHIM_DIR}/task.log"
 cat > "${SHIM_DIR}/docker-shim" <<'SHIM'
@@ -259,7 +259,7 @@ echo "    [^C during docker run] OK (container removed, exit 130)"
 # Node's default terminate skipped the teardown and left the task container, its
 # sidecar and the per-task network behind; the network's subnet then refused the
 # next run. Only cdkd's node process is signalled, by its exact PID.
-echo "==> [4/8] SIGTERM during a running task leaves no container or network"
+echo "==> [4/9] SIGTERM during a running task leaves no container or network"
 TERM_LOG="${SHIM_DIR}/term.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --no-pull --container-host 127.0.0.1 \
   </dev/null >"${TERM_LOG}" 2>&1 &
@@ -321,7 +321,7 @@ echo "    [SIGTERM] OK (${BEFORE_CONTAINERS} container(s) and ${BEFORE_NETWORKS}
 # own environment reaches the container, and travels the way a secret does:
 # a value-less `-e KEY` on the `docker run` argv, the value in the spawn env. A
 # `CDK_DOCKER` shim records every argv; the assertion reads what was spawned.
-echo "==> [5/8] --env-vars \${NAME} fills from the environment, off the docker run argv"
+echo "==> [5/9] --env-vars \${NAME} fills from the environment, off the docker run argv"
 FILL_DIR=$(mktemp -d -t cdkd-env-vars-fill-XXXX)
 ENV_FILE="${FILL_DIR}/env-vars.json"
 ARGV_LOG="${FILL_DIR}/argv.log"
@@ -392,7 +392,7 @@ if grep -q '^run ' "${ARGV_LOG}"; then
 fi
 echo "    [\${NAME} --env-vars] OK (value in the container, not on the argv; unset refused)"
 
-echo "==> [6/8] --keep-running leaves an exited task listed until stop-task"
+echo "==> [6/9] --keep-running leaves an exited task listed until stop-task"
 KEEP_LOG="${SHIM_DIR}/keep.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --keep-running \
   --no-pull --container-host 127.0.0.1 </dev/null >"${KEEP_LOG}" 2>&1 &
@@ -438,7 +438,7 @@ FIXTURE_TASK_ID=""
 # this stage's own, so a record another run left for the same target (or one
 # from another Docker engine) is neither stopped nor in the way; DOCKER_CONFIG
 # keeps the Docker context the rest of the fixture uses.
-echo "==> [7/8] a live detached task refuses the next run; stop-task <target> clears it"
+echo "==> [7/9] a live detached task refuses the next run; stop-task <target> clears it"
 REFUSE_LOG="${SHIM_DIR}/refuse.log"
 T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
 CDKD_OUTER="${CDKD}"
@@ -506,7 +506,7 @@ echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task <target> 
 # them, so the mount source was gone and the container could not restart. The
 # task record now owns the dir until stop-task. Same stage HOME as test 7, so
 # the record read below is this run's own.
-echo "==> [8/8] --ca-bundle files a detached task mounts outlive cdkd until stop-task"
+echo "==> [8/9] --ca-bundle files a detached task mounts outlive cdkd until stop-task"
 CDKD=t7_cdkd
 CA_DIR=$(mktemp -d -t cdkd-8401-ca-XXXX)
 node -e "process.stdout.write(require('tls').rootCertificates[0])" > "${CA_DIR}/ca.pem"
@@ -556,5 +556,33 @@ assert_task_removed "${WIRING_ID}" detach
 rm -rf "${CA_DIR}"
 CDKD="${CDKD_OUTER}"
 echo "    [--ca-bundle wiring files] OK (kept in ${WIRING_DIR##*/} until stop-task; container restarted)"
+
+echo "==> [9/9] an image no override covers refuses before --assume-task-role's STS call"
+# go-to-k/cdkd#8422: --image-override covers RefuseTask's representative
+# container (app) only; sidecar's same-stack image cannot be addressed. The run
+# must refuse sidecar BEFORE assuming the task role: the role below does not
+# exist, so a run that got as far as STS fails on it instead.
+REFUSE_DIR=$(mktemp -d -t cdkd-8422-XXXX)
+printf 'FROM scratch\n' > "${REFUSE_DIR}/Dockerfile"
+REFUSE_8422_LOG="${REFUSE_DIR}/run.log"
+if ${CDKD} local run-task CdkdLocalRunTaskFixture/RefuseTask --cluster "${TASK_CLUSTER}" --no-pull \
+  --no-interactive-overrides --image-override "CdkdLocalRunTaskFixture/RefuseTask=${REFUSE_DIR}/Dockerfile" \
+  --assume-task-role arn:aws:iam::000000000000:role/cdkd-8422-no-such-role </dev/null >"${REFUSE_8422_LOG}" 2>&1; then
+  echo "FAIL: run-task started although sidecar's image cannot be resolved. Log:"
+  cat "${REFUSE_8422_LOG}"
+  exit 1
+fi
+grep -q "Container 'sidecar'.*same-stack ECR repository" "${REFUSE_8422_LOG}" || {
+  echo "FAIL: the refusal does not name sidecar's same-stack image (go-to-k/cdkd#8422). Log:"
+  cat "${REFUSE_8422_LOG}"
+  exit 1
+}
+if grep -qiE "AssumeRole|cdkd-8422-no-such-role" "${REFUSE_8422_LOG}"; then
+  echo "FAIL: the task role was assumed before the image refusal (go-to-k/cdkd#8422). Log:"
+  cat "${REFUSE_8422_LOG}"
+  exit 1
+fi
+rm -rf "${REFUSE_DIR}"
+echo "    [image refused first] OK (sidecar refused before STS)"
 
 echo "==> All local-run-task tests passed"
