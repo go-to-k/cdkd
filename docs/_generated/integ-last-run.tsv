@@ -411,8 +411,7 @@ local-invoke-stage	2026-11-05T07:06:46Z	PASS	24	verify.sh	rc ok, docker sweep cl
 local-run-task	2026-12-16T04:56:23Z	PASS	50	verify.sh	rc ok, Docker clean, stop-task by target and run-task subnet preflight
 local-run-task-awsvpc	2026-12-14T09:23:30Z	PASS	17	verify.sh	rc ok, Docker clean, awsvpc warning and bridge fallback verified
 local-run-task-cdkd-assets	2026-12-14T09:24:12Z	PASS	14	verify.sh	rc ok, Docker clean, local custom-qualifier asset built and run
-local-run-task-from-state	2026-12-16T04:51:46Z	PASS	329	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS orph clean; #8404 4c-xregion at c762fce42
-local-run-task-from-state	2026-12-16T05:45:13Z	PASS	323	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8418 10c/10d at 37c653264
+local-run-task-from-state	2026-12-16T06:04:15Z	PASS	354	verify.sh	rc ok, 19 deleted, 0 destroy errors, AWS and Docker orph clean; #8418 10c/10d at 1e911ab88
 local-run-task-multi-container	2026-12-14T09:39:34Z	PASS	24	verify.sh	rc ok, Docker clean, active Docker context and volumes and failed handoff cleanup
 local-start-agentcore	2026-11-17T16:51:17Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS resources (PR #6506)
 local-start-alb	2026-11-24T10:34:52Z	PASS	25	verify.sh	rc ok, docker clean; #6911 cdk-local 0.169.3 single-value --lb-port
