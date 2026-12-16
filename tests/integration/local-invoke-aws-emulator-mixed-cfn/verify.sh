@@ -18,6 +18,12 @@
 #   D. shared `cdkd deploy`, test copy `cdk deploy`, `--from-state`.
 #   C. shared `cdkd deploy`, test copy `cdkd deploy --aws-emulator`,
 #      `--from-state`.
+#   F. `cdkd local run-task --from-state` (go-to-k/cdkd#8409): a producer
+#      stack exports a `{{resolve:secretsmanager:...}}` reference to a secret
+#      holding a different value on each side; a never-deployed consumer task
+#      imports it into two containers, and only `app`'s own --env-vars section
+#      excepts SECRETS_MANAGER. `app` must print the real value, `side` the
+#      emulator's.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -68,6 +74,11 @@ export AWS_REGION="${REGION}"
 CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(4).toString('hex')")"
 export CDKD_TEST_RUN_ID
 STACK="CdkdLocalEmuMixedCfnFixture-${CDKD_TEST_RUN_ID}"
+# Step F (go-to-k/cdkd#8409); the names match bin/app.ts.
+P8409="CdkdEmuMixed8409Producer-${CDKD_TEST_RUN_ID}"
+C8409="CdkdEmuMixed8409Consumer-${CDKD_TEST_RUN_ID}"
+SECRET_8409="cdkd-emu-mixed-8409-${CDKD_TEST_RUN_ID}"
+FAMILY_8409="cdkd-emu-mixed-8409-${CDKD_TEST_RUN_ID}"
 EMU_IMAGE="${CDKD_AWS_EMULATOR_IMAGE:-aws-emulator}"
 # Not the emulator's default 9297, so a developer's own emulator keeps running.
 PORT="${CDKD_AWS_EMULATOR_PORT:-9374}"
@@ -92,6 +103,16 @@ LOCAL_DIST="$(cd "${TEST_DIR}/../../../dist" && pwd)/cli.js"
 export PATH="${TEST_DIR}/node_modules/.bin:${PATH}"
 cd "${TEST_DIR}"
 
+# Step F's detached run-task: a unique --cluster and its stop / sweep helpers.
+CDKD="node ${LOCAL_DIST}"
+# shellcheck source=../local-task-cleanup.sh
+. ../local-task-cleanup.sh
+# Step F's producer seeds a plaintext secret value into its real-AWS state
+# record: sweep the state VERSIONS too (issue #2096).
+. ../s3-versions.sh
+P8409_PREFIX="$(s3_stack_prefix "${P8409}" "${REGION}")"
+INDEX_KEY_8409="cdkd/_index/${REGION}/exports.json"
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-emu-mixed-cfn.XXXXXX")"
 LOG="${WORK}/invoke.log"
 
@@ -111,6 +132,8 @@ WE_STARTED_EMULATOR=0
 REAL_CFN=0
 REAL_CDKD=0
 REAL_SECRETS=()
+REAL_PRODUCER_8409=0
+OWNS_8409_STATE=0
 CLEANED_UP=0
 
 # Purge a real secret: a destroy only schedules its deletion.
@@ -134,6 +157,16 @@ cleanup_body() { (
     echo "[verify] cleanup: cdkd destroy ${STACK} (real AWS)"
     node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
   fi
+  cleanup_fixture_task
+  if [ "${REAL_PRODUCER_8409}" = 1 ]; then
+    echo "[verify] cleanup: cdkd destroy ${P8409} (real AWS)"
+    CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
+    purge_secret "${SECRET_8409}"
+  fi
+  # NONCURRENT only on every exit, and only once this run owns the prefix; the
+  # success path sweeps everything and asserts.
+  [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${P8409_PREFIX}" noncurrent
+  [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_key_versions "cdkd-state-${ACCOUNT:-}" "${INDEX_KEY_8409}" noncurrent
   if [ "${REAL_CFN}" = 1 ]; then
     echo "[verify] cleanup: delete CloudFormation stack ${STACK} (real AWS)"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}"
@@ -349,6 +382,69 @@ OUT="$(invoke --from-state)"
 check_arm "${OUT}" "${REAL_CDKD_SECRET}" "${EMU_TABLE}" "${REAL_CDKD_TABLE}"
 expect_log "AWS Emulator copy read as deployed by --from-state."
 
+echo "[verify] step F: local run-task, a cross-stack {{resolve:}} token per container (go-to-k/cdkd#8409)"
+# The producer on both sides, each side's secret holding its own value. Owned
+# only once its names are proven absent: cleanup removes nothing else.
+if PROBE="$(aws secretsmanager describe-secret --secret-id "${SECRET_8409}" --region "${REGION}" 2>&1 >/dev/null)"; then
+  fail "secret ${SECRET_8409} already exists; delete it first"
+fi
+case "${PROBE}" in
+  *ResourceNotFoundException*) ;;
+  *) fail "could not prove secret ${SECRET_8409} absent: ${PROBE}" ;;
+esac
+if PROBE="$(aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${P8409_PREFIX}state.json" 2>&1 >/dev/null)"; then
+  fail "cdkd state of ${P8409} already exists; destroy it first"
+fi
+case "${PROBE}" in
+  *"(404)"* | *"Not Found"*) ;;
+  *) fail "could not prove cdkd state of ${P8409} absent: ${PROBE}" ;;
+esac
+OWNS_8409_STATE=1
+REAL_PRODUCER_8409=1
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${P8409}" --region "${REGION}"
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${P8409}" --aws-emulator="${EMU}"
+# Premise: the two copies answer differently, so the value names the side.
+REAL_8409="$(aws secretsmanager get-secret-value --secret-id "${SECRET_8409}" --region "${REGION}" \
+  --query SecretString --output text | jq -r .password)"
+EMU_8409="$(emu aws secretsmanager get-secret-value --secret-id "${SECRET_8409}" --region "${REGION}" \
+  --query SecretString --output text | jq -r .password)"
+[ "${REAL_8409}" = "side-real-${CDKD_TEST_RUN_ID}" ] || fail "real producer secret holds '${REAL_8409}'"
+[ "${EMU_8409}" = "side-emulator-${CDKD_TEST_RUN_ID}" ] || fail "emulator producer secret holds '${EMU_8409}'"
+# Only app's own section excepts Secrets Manager; Parameters excepts nothing.
+printf '{"app":{"AWS_ENDPOINT_URL_SECRETS_MANAGER":"real-aws"}}' >"${WORK}/env-8409.json"
+docker pull -q public.ecr.aws/docker/library/busybox:1.36 >/dev/null
+CDKD_INTEG_8409=1 node "${LOCAL_DIST}" local run-task "${C8409}/Task" --from-state \
+  --aws-emulator="${EMU}" --env-vars "${WORK}/env-8409.json" --region "${REGION}" \
+  --cluster "${TASK_CLUSTER}" --detach --no-pull --no-interactive-overrides >"${LOG}" 2>&1 \
+  || fail "local run-task ${C8409}/Task exited non-zero"
+sleep 3
+# usage: task_output <container> -- the container's printed line.
+task_output() {
+  local id
+  id="$(docker ps -a --filter "name=^/cdkd-local-${FAMILY_8409}-$1-[0-9a-f]+$" --format '{{.ID}}' | head -n 1)"
+  [ -n "${id}" ] || fail "no container for $1"
+  docker logs "${id}" 2>&1
+}
+APP_OUT="$(task_output app)"
+SIDE_OUT="$(task_output side)"
+echo "[verify]   app: ${APP_OUT}"
+echo "[verify]   side: ${SIDE_OUT}"
+# The container that excepts Secrets Manager read the token on real AWS.
+grep -qxF "APP_IMPORTED=${REAL_8409}" <<<"${APP_OUT}" \
+  || fail "app did not get the real secret: its own real-aws exception was ignored (go-to-k/cdkd#8409)"
+# The one that does not read it in the emulator.
+grep -qxF "SIDE_IMPORTED=${EMU_8409}" <<<"${SIDE_OUT}" || fail "side did not get the emulator's secret"
+stop_fixture_task || fail "could not stop the step F task"
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
+REAL_PRODUCER_8409=0
+purge_secret "${SECRET_8409}"
+# The producer's state versions held the seeded value: sweep them and assert.
+# The shared exports index keeps its CURRENT object; its noncurrent versions go.
+s3_purge_prefix_versions "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" all || true
+s3_purge_key_versions "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent || true
+s3_assert_versions_swept "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" "step F producer state teardown"
+s3_assert_key_versions_swept "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent "step F exports index teardown"
+
 echo "[verify] step 6: destroy the shared stack and confirm nothing is left in real AWS"
 node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
 REAL_CDKD=0
@@ -366,7 +462,9 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${STATE_KEY}"
 assert_gone "CloudFormation stack ${STACK} still exists" \
   aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
-for arn in "${REAL_SECRETS[@]}"; do
+assert_gone "state file of ${P8409} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "cdkd/${P8409}/${REGION}/state.json"
+for arn in "${REAL_SECRETS[@]}" "${SECRET_8409}"; do
   PURGED=0
   for _ in $(seq 1 30); do
     if gone_probe aws secretsmanager describe-secret --secret-id "${arn}" --region "${REGION}"; then
