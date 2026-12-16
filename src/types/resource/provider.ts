@@ -445,7 +445,8 @@ export interface ResourceProvider {
 
   /**
    * go-to-k/cdkd#8453: the item names a kept REMOVED `name` still reads back
-   * with, recorded as its `unsettledItems` for {@link readUnsettled}.
+   * with, recorded as its `unsettledItems` for {@link readUnsettled}. Only
+   * names the record, template or earlier attempts name: the next one is deleted.
    */
   unsettledHeldItems?(
     resourceType: string,

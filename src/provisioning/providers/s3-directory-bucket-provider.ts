@@ -205,7 +205,10 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     if (resourceType !== 'AWS::S3Express::DirectoryBucket') return undefined;
     if (name !== 'MetricsConfigurations' && name !== 'InventoryConfigurations') return undefined;
     if (!Array.isArray(live)) return undefined;
-    return live.map(itemId).filter((id): id is string => id !== undefined);
+    // `live` is `readUnsettled`'s, already narrowed to Ids cdkd recorded or attempted.
+    return live
+      .map(itemId)
+      .filter((id): id is string => id !== undefined && isUsableAttemptedName(id));
   }
 
   /** go-to-k/cdkd#8453: a removed configuration settles only once the read shows it gone. */
