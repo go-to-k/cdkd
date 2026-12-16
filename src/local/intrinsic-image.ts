@@ -16,6 +16,7 @@ import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { derivePseudoParametersFromRegion as derivePseudoParametersFromRegionUpstream } from 'cdk-local/internal';
 
 export {
+  formatSameStackRepoGap,
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
   type ImageResolutionContext,

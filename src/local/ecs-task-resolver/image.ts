@@ -7,7 +7,11 @@ import {
   parseEcrRegistryHost,
 } from '../../utils/ecr-uri.js';
 import { getLogger } from '../../utils/logger.js';
-import { substituteImagePlaceholders, tryResolveImageFnJoin } from '../intrinsic-image.js';
+import {
+  formatSameStackRepoGap,
+  substituteImagePlaceholders,
+  tryResolveImageFnJoin,
+} from '../intrinsic-image.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -133,7 +137,7 @@ export function parseContainerImage(
     return classifyResolvedImage(getAttImage.uri, context?.cdkAssetContainerRepo);
   }
   if (getAttImage?.kind === 'needs-state') {
-    return sameStackEcrImage(containerName, taskLogicalId, getAttImage.repoLogicalId);
+    return sameStackEcrImage(containerName, taskLogicalId, getAttImage.repoLogicalId, context);
   }
 
   // Issue #271: CDK 2.x synthesizes `ContainerImage.fromEcrRepository(repo)`
@@ -151,6 +155,7 @@ export function parseContainerImage(
       containerName,
       taskLogicalId,
       joinResolved.repoLogicalId,
+      context,
       ' via Fn::Join'
     );
   }
@@ -195,7 +200,7 @@ export function parseContainerImage(
   if (substituted.includes('${')) {
     const unresolvedRepoRef = findUnresolvedEcrRepositoryRef(substituted, resources);
     if (unresolvedRepoRef) {
-      return sameStackEcrImage(containerName, taskLogicalId, unresolvedRepoRef);
+      return sameStackEcrImage(containerName, taskLogicalId, unresolvedRepoRef, context);
     }
     if (substituted.includes('AWS::')) {
       return unresolvedImage(
@@ -297,15 +302,22 @@ function sameStackEcrImage(
   containerName: string,
   taskLogicalId: string,
   repoLogicalId: string,
+  context: EcsImageResolutionContext | undefined,
   via = ''
 ): ResolvedEcsImage {
+  // A state that loaded without the repository's record is a different cause
+  // from no state at all (go-to-k/cdk-local#1067): name it, in cdk-local's words.
+  const cause =
+    context?.stateResources && !Object.hasOwn(context.stateResources, repoLogicalId)
+      ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}; or `
+      : 'cdkd local run-task cannot resolve the repository URI without state — ' +
+        'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ';
   return {
     kind: 'same-stack-ecr',
     repoLogicalId,
     unresolvedReason:
       `Container '${containerName}' in task '${taskLogicalId}' references same-stack ECR repository '${repoLogicalId}'${via}. ` +
-      'cdkd local run-task cannot resolve the repository URI without state — ' +
-      'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ' +
+      cause +
       'build via ContainerImage.fromAsset, pin a public image, or pass --image-override to build it from a local Dockerfile.',
   };
 }
