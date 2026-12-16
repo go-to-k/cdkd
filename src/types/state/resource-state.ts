@@ -135,9 +135,11 @@ export interface ResourceState {
    * writer dropping the baseline drops it; every other writer leaves it. A
    * baseline lacking a path it does not list was captured by a read that never
    * looked, and is compared there with the live value
-   * (`src/provisioning/late-read-paths.ts`). Paths only. No schema bump: an
-   * older binary's own capture leaves every such path unset, so a list it
-   * carries over still names only paths a reading capture found unset.
+   * (`src/provisioning/late-read-paths.ts`). Paths only. No schema bump. Its
+   * limit: an older binary carries the list over its own capture, so a block
+   * that older binary's deploy adds (a table it makes a view) is reported added
+   * where the list names the path, and its revert is refused, until
+   * `cdkd drift --accept` or a capture by this binary records it.
    */
   lateReadPathsUnsetAtCapture?: string[];
 

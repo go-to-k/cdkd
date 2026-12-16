@@ -20,10 +20,11 @@
  * compares it with the live value there, so a block that was there all along
  * is not reported, at the cost that a change to it before the next capture is
  * not either. A listed path stays compared, so a block added out of band is
- * reported. An older binary that carries the list over its own capture does
- * not break this: its read leaves every late-read path unset, and the list
- * names only paths unset at a capture that read them. Comparison only:
- * nothing writes the healed value to state.
+ * reported. The limit: an older binary carries the list over its own
+ * capture, so a block that binary's deploy adds where the list names the
+ * path is reported added (and its revert refused) until `cdkd drift --accept`
+ * or a capture by a reading binary records it. Comparison only: nothing writes
+ * the healed value to state.
  */
 import type { ResourceState } from '../types/state.js';
 import type { ResourceProvider } from '../types/resource.js';

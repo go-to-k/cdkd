@@ -76,6 +76,9 @@ const shortName = (type: string): string => type.split('::')[2] ?? '';
 const SCALAR = new Set(['string', 'number', 'integer', 'boolean', 'json', 'date-time']);
 const REFERENCE_SUFFIX = /^(Ids?|Names?|Arns?|ARNs?|Identifiers?)?$/;
 const CHILD_SUFFIX = /(Associations?|Attachment|Configuration|Config|Addition|Specification)$/;
+/** A property that names a resource rather than configuring one: an id, a name, an ARN, a catalog id or region. */
+const isIdentifier = (key: string): boolean =>
+  /^(CatalogId|Region|AccountId)$/.test(key) || /(Ids?|Names?|Arns?|ARNs?|Identifiers?)$/.test(key);
 
 /** A parent struct C's members may fill: its property path (`[]` an array item) and member names. */
 interface Shape {
@@ -183,6 +186,11 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
       const parentPaths: string[] = [];
       for (const shape of shapes(p)) {
         const overlap = own.filter((k) => shape.names.has(k));
+        // go-to-k/cdkd#8457: a struct matched only by identifiers is a
+        // reference that NAMES the child (a Glue table's `TargetTable` beside
+        // a database's `CatalogId` / `DatabaseName`), not configuration the
+        // child sets.
+        if (overlap.every(isIdentifier)) continue;
         if (overlap.length >= 2 && overlap.length * 2 >= shape.names.size) {
           signals.push(`shape:${shape.path}`);
           parentPaths.push(shape.path);

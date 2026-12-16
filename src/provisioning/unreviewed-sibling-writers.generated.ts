@@ -44,13 +44,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::ApiGateway::ApiKey',
-    [
-      { child: 'AWS::ApiGateway::Deployment', keys: ['StageKeys'] },
-      { child: 'AWS::ApiGateway::Stage', keys: ['StageKeys'] },
-    ],
-  ],
-  [
     'AWS::ApiGateway::Deployment',
     [{ child: 'AWS::ApiGateway::Stage', keys: ['StageDescription', 'StageName'] }],
   ],
@@ -448,10 +441,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
         keys: ['EnvironmentBlueprintIdentifier', 'UserParameters'],
       },
     ],
-  ],
-  [
-    'AWS::DataZone::PolicyGrant',
-    [{ child: 'AWS::DataZone::ProjectMembership', keys: ['Principal'] }],
   ],
   [
     'AWS::DataZone::Project',
@@ -887,30 +876,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::Glue::SchemaVersionMetadata', keys: ['RestConfiguration'] }],
   ],
   ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
-  [
-    'AWS::Glue::DataQualityRuleset',
-    [
-      { child: 'AWS::Glue::Partition', keys: ['TargetTable'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['TargetTable'] },
-    ],
-  ],
-  [
-    'AWS::Glue::MLTransform',
-    [
-      { child: 'AWS::Glue::Database', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::Partition', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::Table', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['InputRecordTables'] },
-    ],
-  ],
-  [
-    'AWS::Glue::Table',
-    [
-      { child: 'AWS::Glue::Database', keys: ['TableInput'] },
-      { child: 'AWS::Glue::Partition', keys: ['TableInput'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] },
-    ],
-  ],
   ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
   [
     'AWS::IAM::Group',
@@ -1032,13 +997,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::LakeFormation::Tag', keys: ['Resource'] },
     ],
   ],
-  [
-    'AWS::LakeFormation::TagAssociation',
-    [
-      { child: 'AWS::LakeFormation::DataCellsFilter', keys: ['Resource'] },
-      { child: 'AWS::LakeFormation::Tag', keys: ['LFTags'] },
-    ],
-  ],
+  ['AWS::LakeFormation::TagAssociation', [{ child: 'AWS::LakeFormation::Tag', keys: ['LFTags'] }]],
   [
     'AWS::Lambda::Function',
     [
@@ -1083,10 +1042,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
-    'AWS::MediaConnect::DestinationEndpoint',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
-  ],
-  [
     'AWS::MediaConnect::Flow',
     [
       { child: 'AWS::MediaConnect::FlowMediaStream', keys: ['MediaStreams'] },
@@ -1102,31 +1057,12 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::MediaConnect::BridgeSource', keys: ['GatewayBridgeSource'] }],
   ],
   [
-    'AWS::MediaConnect::RouterNetworkInterface',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
-  ],
-  [
-    'AWS::MediaConnect::SourceEndpoint',
-    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
-  ],
-  [
     'AWS::MediaPackageV2::ChannelGroup',
     [{ child: 'AWS::MediaPackageV2::Channel', keys: ['ChannelGroupName'] }],
   ],
   [
-    'AWS::MediaTailor::Channel',
-    [
-      { child: 'AWS::MediaTailor::Program', keys: ['FillerSlate'] },
-      { child: 'AWS::MediaTailor::VodSource', keys: ['FillerSlate'] },
-    ],
-  ],
-  [
     'AWS::MediaTailor::ChannelPolicy',
     [{ child: 'AWS::MediaTailor::Channel', keys: ['ChannelName'] }],
-  ],
-  [
-    'AWS::MediaTailor::Program',
-    [{ child: 'AWS::MediaTailor::VodSource', keys: ['AdBreaks', 'AudienceMedia'] }],
   ],
   [
     'AWS::MemoryDB::Cluster',
@@ -1215,7 +1151,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   [
     'AWS::PCS::Cluster',
     [
-      { child: 'AWS::PCS::ComputeNodeGroup', keys: ['Networking', 'SlurmConfiguration'] },
+      { child: 'AWS::PCS::ComputeNodeGroup', keys: ['SlurmConfiguration'] },
       { child: 'AWS::PCS::Queue', keys: ['SlurmConfiguration'] },
     ],
   ],
@@ -1466,11 +1402,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ],
   [
     'AWS::SageMaker::ModelCard',
-    [
-      { child: 'AWS::SageMaker::App', keys: ['CreatedBy', 'LastModifiedBy'] },
-      { child: 'AWS::SageMaker::ModelPackage', keys: ['Content', 'SecurityConfig'] },
-      { child: 'AWS::SageMaker::UserProfile', keys: ['CreatedBy', 'LastModifiedBy'] },
-    ],
+    [{ child: 'AWS::SageMaker::ModelPackage', keys: ['Content', 'SecurityConfig'] }],
   ],
   [
     'AWS::SageMaker::ModelExplainabilityJobDefinition',

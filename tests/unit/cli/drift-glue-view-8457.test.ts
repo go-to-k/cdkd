@@ -364,6 +364,22 @@ describe('AWS::Glue::Table view definition (go-to-k/cdkd#8457)', () => {
     });
   }
 
+  it('a Glue database in the same stack is no sibling writer of the view (the revert is sent)', async () => {
+    storeView(template([SPARK]).TableInput as Bag);
+    const rec = view(template([SPARK]), await capture(template([SPARK])));
+    rec.state.resources['Db'] = {
+      physicalId: 'db',
+      resourceType: 'AWS::Glue::Database',
+      properties: { CatalogId: '000000000000', DatabaseInput: { Name: 'db' } },
+    } as ResourceState;
+    live.table['Description'] = 'changed';
+    mockGetState.mockResolvedValue(rec);
+    await runDrift(['--revert', '--yes']);
+    expect(logged.lines.join('\n')).not.toContain('possible sibling writer');
+    expect(sentInput()).toHaveLength(1);
+    expect(live.table['Description']).toBe('view');
+  });
+
   it('a SPARK view whose SQL changed out of band is drift, and the revert sends the recorded SQL back', async () => {
     storeView(template([SPARK]).TableInput as Bag);
     const rec = view(template([SPARK]), await capture(template([SPARK])));

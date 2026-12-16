@@ -90,7 +90,7 @@ Glue view's `ViewDefinition` or a Glue connection's
 `AuthenticationConfiguration`. A snapshot taken before that compares the block
 with what AWS holds now, so it is not reported as added. A change to the block
 is caught once the snapshot is taken again: on the next deploy that changes the
-resource, or by `cdkd state refresh-observed`.
+resource, or at once with `cdkd state refresh-observed`.
 
 Some resources have no snapshot, for example one deployed with
 `--no-capture-observed-state`. For those, drift compares against the
