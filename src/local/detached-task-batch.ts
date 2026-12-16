@@ -92,7 +92,7 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
       try {
         await removeTaskResources(record);
         forgetTask(record.taskId);
-        logger.info(`Stopped task ${describe(record)}.`);
+        logger.info(safeMsg`Stopped task ${describe(record)}.`);
       } catch (err) {
         // The cleanup error is multi-line and already names the retry command.
         failures.push(`Task ${describe(record)}: ${(err as Error).message}`);
@@ -101,7 +101,7 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
     for (const record of otherEngine) {
       // `--all` means every task on THIS engine; `--target` names the task.
       if ('all' in selector) {
-        logger.info(`Skipped task ${describe(record)}: recorded on another Docker engine.`);
+        logger.info(safeMsg`Skipped task ${describe(record)}: recorded on another Docker engine.`);
       } else {
         failures.push(
           `Task ${describe(record)} belongs to another Docker engine. Switch to the original Docker context and retry.`
@@ -110,7 +110,7 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
     }
     for (const { id, error } of unreadable) {
       if ('all' in selector) failures.push(`Task ${id}: ${error}`);
-      else logger.warn(`Skipping unreadable task record ${id}: ${error}`);
+      else logger.warn(safeMsg`Skipping unreadable task record ${id}: ${error}`);
     }
     if (!stop.length && !failures.length) {
       logger.info(

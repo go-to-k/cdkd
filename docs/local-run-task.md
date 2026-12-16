@@ -180,7 +180,7 @@ therefore answers at `127.0.0.1:8080` once its container is up.
 **Two tasks at once.** The subnet is fixed, so only one `run-task` can run at
 a time. When the first one is a recorded `--detach` or `--keep-running` task
 whose network still exists, the second refuses before synthesis and names that
-task (see [`--detach` and `--keep-running`](#--detach-and---keep-running)).
+task (see [Lifecycle and teardown](#lifecycle-and-teardown)).
 Otherwise it fails at `docker network create` with a message naming the subnet
 in use. `start-service` shares one network across all the services
 in a run, so it is not affected.

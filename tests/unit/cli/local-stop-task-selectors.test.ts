@@ -44,14 +44,13 @@ describe('cdkd local stop-task selectors', () => {
     await stop(['--all']);
     expect(stopTasks).toHaveBeenCalledExactlyOnceWith({ all: true });
   });
-  it.each([[[]], [[id, '--all']], [[id, '--target', 'A']], [['--all', '--target', 'A']]])(
-    'refuses %j before touching any task',
-    async (args) => {
-      await expect(stop(args)).rejects.toThrow(
-        'Pass exactly one of a task ID, --target <target> or --all.'
-      );
-      expect(stopTask).not.toHaveBeenCalled();
-      expect(stopTasks).not.toHaveBeenCalled();
-    }
-  );
+  it('refuses anything but exactly one selector before touching any task', async () => {
+    const message = 'Pass exactly one of a task ID, --target <target> or --all.';
+    await expect(stop([])).rejects.toThrow(message);
+    await expect(stop([id, '--all'])).rejects.toThrow(message);
+    await expect(stop([id, '--target', 'A'])).rejects.toThrow(message);
+    await expect(stop(['--all', '--target', 'A'])).rejects.toThrow(message);
+    expect(stopTask).not.toHaveBeenCalled();
+    expect(stopTasks).not.toHaveBeenCalled();
+  });
 });
