@@ -105,9 +105,9 @@ ids() {
 # Compare every reported value, including keys outside the template, by key.
 attributes() {
   local alb targets listener
-  alb="$(aws elbv2 describe-load-balancer-attributes --load-balancer-arn "${ALB}" --region "${REGION}" --output json)"
-  targets="$(aws elbv2 describe-target-group-attributes --target-group-arn "${TARGETS}" --region "${REGION}" --output json)"
-  listener="$(aws elbv2 describe-listener-attributes --listener-arn "${LISTENER}" --region "${REGION}" --output json)"
+  alb="$(aws elbv2 describe-load-balancer-attributes --load-balancer-arn "${ALB}" --region "${REGION}" --output json)" || return 1
+  targets="$(aws elbv2 describe-target-group-attributes --target-group-arn "${TARGETS}" --region "${REGION}" --output json)" || return 1
+  listener="$(aws elbv2 describe-listener-attributes --listener-arn "${LISTENER}" --region "${REGION}" --output json)" || return 1
   jq -cs 'map(.Attributes | map({key:.Key,value:.Value}) | from_entries)' <<<"${alb}
 ${targets}
 ${listener}" | jq -Sc .

@@ -1,3 +1,4 @@
+import type { UpdateLiveModel } from './cloud-control/update-live-read.js';
 import type { JsonPatchOp } from './json-patch-generator.js';
 
 const LOAD_BALANCER_TYPE = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
@@ -38,24 +39,27 @@ function attributes(list: unknown): Map<string, string> | undefined {
  * for one timeout change, limit 20, #8332). Keep the full desired model for
  * verification and narrow only an unambiguous wire operation.
  */
-export function withChangedElbv2Attributes(
+export async function withChangedElbv2Attributes(
   resourceType: string,
   patch: JsonPatchOp[],
-  previous: Record<string, unknown>
-): JsonPatchOp[] {
+  model: Pick<UpdateLiveModel, 'readRequired'>
+): Promise<JsonPatchOp[]> {
   const path = attributePaths.get(resourceType);
   if (!path) return patch;
   const index = patch.findIndex((op) => op.path === path);
   if (index < 0) return patch;
   const op = patch[index]!;
   if (op.op !== 'add' && op.op !== 'replace') return patch;
-  const live = attributes(previous[path.slice(1)]);
   const desired = attributes(op.value);
-  if (!live || !desired) return patch;
+  if (!desired?.size) return patch;
+  // The drift snapshot can be stale by the first send or a late-apply
+  // retry. Each attempt shares the existing GetResource with other corrections.
+  const current = await model.readRequired('compare the current ELBv2 attributes', true);
+  const live = attributes(current?.[path.slice(1)]);
+  if (!live) return patch;
   const changed = Array.from(desired, ([Key, Value]) => ({ Key, Value })).filter(
     ({ Key, Value }) => live.get(Key) !== Value
   );
-  // Also preserves an explicit empty list.
   if (changed.length === desired.size) return patch;
   if (changed.length === 0) return patch.filter((_, i) => i !== index);
   return patch.map((item, i) => (i === index ? { ...item, value: changed } : item));

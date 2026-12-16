@@ -427,7 +427,7 @@ export async function updateInIdLogScope(
 
     // ELBv2 merges by key. Replaying every default can exceed the request limit (#8332).
     if (context?.desiredFromAwsReadback === true) {
-      patch = withChangedElbv2Attributes(resourceType, patch, cleanPreviousProperties);
+      patch = await withChangedElbv2Attributes(resourceType, patch, live);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 

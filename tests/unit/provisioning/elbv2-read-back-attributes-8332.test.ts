@@ -49,11 +49,11 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
   const current = { [bag]: [drifted, ...siblings] };
   const desired = { [bag]: [...siblings, wanted] };
 
-  async function capture(revert: boolean): Promise<JsonPatchOp[]> {
+  async function capture(revert: boolean, latest = current, unsettled = false): Promise<JsonPatchOp[]> {
     const sent: JsonPatchOp[] = [];
     mockCcSend.mockReset().mockImplementation((command: unknown) => {
       if (command instanceof GetResourceCommand) {
-        return Promise.resolve({ ResourceDescription: { Properties: JSON.stringify(current) } });
+        return Promise.resolve({ ResourceDescription: { Properties: JSON.stringify(latest) } });
       }
       if (command instanceof UpdateResourceCommand) {
         sent.push(...JSON.parse(command.input.PatchDocument as string));
@@ -68,7 +68,7 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
         type,
         desired,
         current,
-        revert ? { desiredFromAwsReadback: true } : undefined
+        revert ? { desiredFromAwsReadback: true, unsettledProperties: unsettled ? new Set([bag]) : undefined } : undefined
       )
     ).rejects.toThrow('stop after UpdateResource');
     return sent;
@@ -78,6 +78,15 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
     const original = structuredClone({ current, desired });
     expect(await capture(true)).toEqual([{ op: 'add', path: '/' + bag, value: [wanted] }]);
     expect({ current, desired }).toEqual(original);
+  });
+
+  it.each([true, false])('uses the shared live read even when the drift snapshot is older (unsettled: %s)', async (unsettled) => {
+    const changed = { ...siblings[0]!, Value: 'true' };
+    const latest = { [bag]: [wanted, changed, ...siblings.slice(1)] };
+    expect(await capture(true, latest, unsettled)).toEqual([
+      { op: 'add', path: '/' + bag, value: [siblings[0]] },
+    ]);
+    expect(mockCcSend.mock.calls.filter(([cmd]) => cmd instanceof GetResourceCommand)).toHaveLength(1);
   });
 
   it('does not send an empty patch when only an unowned attribute differs', async () => {
@@ -99,6 +108,9 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
 });
 
 describe('read-back attribute patch boundaries', () => {
+  function narrow(type: string, patch: JsonPatchOp[], model: Record<string, unknown>) {
+    return withChangedElbv2Attributes(type, patch, { readRequired: async () => model });
+  }
   const lb = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
   const path = '/LoadBalancerAttributes';
   const key = { Key: 'known', Value: 'true' };
@@ -107,19 +119,31 @@ describe('read-back attribute patch boundaries', () => {
   const op: JsonPatchOp = { op: 'add', path, value: [key] };
   const live = { LoadBalancerAttributes: [extra, key] };
 
-  it('does not send an empty list for an unchanged or live-only value', () => {
-    expect(withChangedElbv2Attributes(lb, [op, tag], live)).toEqual([tag]);
-    expect(withChangedElbv2Attributes(lb, [op], live)).toEqual([]);
+  it('does not send an empty list for an unchanged or live-only value', async () => {
+    expect(await narrow(lb, [op, tag], live)).toEqual([tag]);
+    expect(await narrow(lb, [op], live)).toEqual([]);
   });
 
-  it('sends absent and changed keys in desired order, including an empty string', () => {
+  it('sends absent and changed keys in desired order, including an empty string', async () => {
     const missing = { Key: 'absent', Value: 'false' };
     const changed = { ...extra, Value: '' };
     const attr = { ...op, value: [missing, key, changed] };
-    expect(withChangedElbv2Attributes(lb, [tag, attr], live)).toEqual([
+    expect(await narrow(lb, [tag, attr], live)).toEqual([
       tag,
       { ...op, value: [missing, changed] },
     ]);
+  });
+
+  it('preserves replace and never reads to narrow an unrelated or empty operation', async () => {
+    const replace: JsonPatchOp = { ...op, op: 'replace', value: [key, { ...extra, Value: 'true' }] };
+    expect(await narrow(lb, [replace], live)).toEqual([{ ...replace, value: [{ ...extra, Value: 'true' }] }]);
+    const readRequired = vi.fn().mockRejectedValue(new Error('no model'));
+    for (const patch of [[tag], [{ ...op, value: [] }], [{ op: 'remove' as const, path }]]) {
+      expect(await withChangedElbv2Attributes(lb, patch, { readRequired })).toBe(patch);
+    }
+    expect(readRequired).not.toHaveBeenCalled();
+    await expect(withChangedElbv2Attributes(lb, [op], { readRequired })).rejects.toThrow('no model');
+    expect(readRequired).toHaveBeenCalledWith(expect.any(String), true);
   });
 
   it.each([
@@ -129,22 +153,22 @@ describe('read-back attribute patch boundaries', () => {
     [{ ...extra, unknown: 'field' }],
     [key, key],
     [['bad']],
-  ])('preserves a malformed list on either side (case %#)', (...bad) => {
+  ])('preserves a malformed list on either side (case %#)', async (...bad) => {
     const invalid = [key, ...bad];
     const invalidOp = { ...op, value: invalid };
-    expect(withChangedElbv2Attributes(lb, [invalidOp], live)).toEqual([invalidOp]);
-    expect(withChangedElbv2Attributes(lb, [op], { LoadBalancerAttributes: invalid })).toEqual([op]);
+    expect(await narrow(lb, [invalidOp], live)).toEqual([invalidOp]);
+    expect(await narrow(lb, [op], { LoadBalancerAttributes: invalid })).toEqual([op]);
   });
 
-  it('leaves unrelated paths and types, remove operations and explicit clears alone', () => {
+  it('leaves unrelated paths and types, remove operations and explicit clears alone', async () => {
     const rest: JsonPatchOp[] = [tag, { ...op, path: '/ListenerAttributes' }];
-    expect(withChangedElbv2Attributes(lb, rest, live)).toBe(rest);
-    expect(withChangedElbv2Attributes('AWS::Other::Type', [op], live)).toEqual([op]);
+    expect(await narrow(lb, rest, live)).toBe(rest);
+    expect(await narrow('AWS::Other::Type', [op], live)).toEqual([op]);
     for (const item of [
       { ...op, value: [] },
       { op: 'remove' as const, path },
     ]) {
-      expect(withChangedElbv2Attributes(lb, [item], live)).toEqual([item]);
+      expect(await narrow(lb, [item], live)).toEqual([item]);
     }
   });
 });
