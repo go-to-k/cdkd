@@ -144,8 +144,7 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
   'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
-  // The AWS read API returns the member, but cdkd's read does not map it yet:
-  // a Firehose Snowflake destination (go-to-k/cdkd#8458).
+  // go-to-k/cdkd#8458: the Snowflake description returns it, and the read maps it.
   'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
   // Unhandled by design on the SDK provider (`unhandledByDesign`): a resource declaring the container is routed through Cloud Control, whose schema lookup covers it.
   'AWS::ApiGatewayV2::Api BodyS3Location.Bucket',
