@@ -8,7 +8,7 @@ reviewers passed; #3906). Grant it its turn only once that round AND its
 delta reviews are CLEAN, since every fix round voids an integ started beside
 them (#5337). Run `/run-integ` and `gh pr merge` yourself FROM THAT LANE'S
 WORKTREE — never the lane agent: integs of lanes on DIFFERENT fixtures run in
-parallel (each from its own tree's `dist/` and marker). The
+parallel (each from its own tree's `dist/` and marker), merges one at a time. The
 auto-mode classifier can refuse the PARENT's calls too: any refused call goes
 to `AskUserQuestion`, never a reworded retry (#4059); only
 `/run-integ` step 9's one retry (marker set or ledger push) is exempt.
@@ -185,8 +185,8 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
 gh pr view <n> -R <owner>/<repo> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
 gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 # -R on every gh call below too: "Could not resolve to a PullRequest" is no permissions error
-# A SIBLING repo's merge (cdk-local): from ITS tree, no -R, first try. cdkd's gates
-# read -R as cdkd's; a retry without it reads as evasion
+# SIBLING repo: merge from ITS tree, no -R, first try (cdkd gates
+# read -R as cdkd; a retry without it reads as evasion)
 ```
 
 - **Read the merge state before you watch CI** — at `CONFLICTING` CI never
@@ -244,8 +244,8 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   `--delete-branch` prints `fatal: 'main' is already used by worktree ...` over
   a SUCCESS.
 - **A lane that fixes a full-suite flake merges FIRST**, and the others rebase
-  onto it. A RED check may be a peer's just-merged content: rebase,
-  re-run. A GREEN one may predate a peer's new ratchet or changed behaviour (no
+  onto it. A RED check may be a peer's just-merged content: fetch,
+  rebase, re-run. A GREEN one may predate a peer's new ratchet or behaviour (no
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
   locally, regenerate, require `git status --porcelain` empty, `vp test run` the
   PR's test files (and, over a schema refresh, those reading its snapshots,

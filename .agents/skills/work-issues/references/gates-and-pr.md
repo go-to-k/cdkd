@@ -19,7 +19,7 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 
 - **Run the SKILL, not a hand-rolled command list** —
   step 1 adds `vp check --fix` and `vp run check`, where Prettier lives. A
-  cdk-local lane runs cdk-local's `/check` (`test:hooks` too, cdk-local#1067).
+  cdk-local lane runs ITS `.agents/skills/check/SKILL.md` (cdk-local#1067).
 - **`vp check --fix` WRITES** the WORKING TREE while `git commit` commits the
   INDEX: run `git add -u` after it, checking the SECOND column of
   `git status --porcelain` (`^ M` misses `MM`).
