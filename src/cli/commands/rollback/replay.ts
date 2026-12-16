@@ -953,7 +953,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     if (totalFailures > 0) {
       throw new PartialFailureError(
         `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          failedRollbackTail(stackName, region, failedOrphanIds)
+          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures)
       );
     }
     if (totalWarnings > 0) {

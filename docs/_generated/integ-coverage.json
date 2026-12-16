@@ -9354,6 +9354,7 @@
         "pipes-input-template-removal",
         "propagation-races-2",
         "rds-dbinstance-backfill",
+        "rollback-invalid-refusal",
         "s3-directory-bucket",
         "s3-replication-and-filter",
         "s3-vectors",
@@ -9435,6 +9436,10 @@
         ],
         "rds-dbinstance-backfill": [
           "l2"
+        ],
+        "rollback-invalid-refusal": [
+          "l1",
+          "literal"
         ],
         "s3-directory-bucket": [
           "l2"
@@ -12627,6 +12632,7 @@
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
+        "rollback-invalid-refusal",
         "rollback-lost-copy-settle",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
@@ -13050,6 +13056,10 @@
         "rollback-inplace-revert-order": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "rollback-invalid-refusal": [
+          "l1",
           "literal"
         ],
         "rollback-lost-copy-settle": [

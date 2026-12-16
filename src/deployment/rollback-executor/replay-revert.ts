@@ -46,6 +46,7 @@ import {
   refusalPhysicalId,
   describedPhysicalIdPointer,
 } from './messages.js';
+import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { journaledPreviousState } from './revision-readers.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
@@ -264,6 +265,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     // by a re-run, so the remedy names the flags, not the re-run.
     const orphaned = new Set(readers?.settledOrphaned ?? []);
     const leftByOrphan = holders.filter((id) => orphaned.has(id));
+    // go-to-k/cdkd#8470: as `replayDelete`'s keep, for a reader AWS refused as invalid.
+    const { refused, onlyRefused } = refusedHolders(stackName, ctx.region, holders, op.logicalId);
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -277,8 +280,11 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               safeMsg`${leftByOrphan.map(shownLogicalId).join(', ')} ` +
               `${leftByOrphan.length === 1 ? 'was' : 'were'} left in place by --orphan, which a re-run keeps doing: ` +
               safeMsg`re-run with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
-            : `State and the rollback journal keep the new resource; re-running ` +
-              `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`),
+            : onlyRefused
+              ? `State and the rollback journal keep the new resource.`
+              : `State and the rollback journal keep the new resource; re-running ` +
+                `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+          (refused.length > 0 ? refusedReadersWayOut(ctx, refused, onlyRefused) : ''),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );

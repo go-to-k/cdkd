@@ -43,6 +43,7 @@ import { deletedOutsideReadDeps } from '../rollback/deleted-outside-read.js';
 import type { DeployRun } from './run.js';
 import { movedOutputs } from '../../rollback-executor/revision-readers.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { forgetRevertRefusals } from '../../rollback-executor/invalid-refusals.js';
 import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
@@ -95,6 +96,8 @@ export async function rollbackFailedDeploy(
   // Set true when an automatic rollback replayed with zero per-op
   // failures and zero skips — gates the post-save journal deletion below.
   let autoRollbackClean = false;
+  // go-to-k/cdkd#8470: the refused reverts its messages name are this rollback's.
+  forgetRevertRefusals(stackName, engine.stackRegion);
   // Whether this attempt's `auto-rollback-started` segment was written: the
   // settle below pops the NEWEST segment, which without one is an OLDER
   // attempt's revert record (go-to-k/cdkd#4356 review). The nested settle is

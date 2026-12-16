@@ -322,7 +322,11 @@ Exit `2` covers three outcomes. They differ in whether running the rollback
 again helps:
 
 - **An operation failed, or the run was interrupted.** The journal is kept, so
-  run the rollback again.
+  run the rollback again. When AWS refused a revert as an invalid request
+  (Amazon Keyspaces cannot drop a column, for one), a re-run sends the same
+  request: the message names the two ways out instead, a `cdkd deploy` of the
+  version you want to keep, or `--orphan` for that resource, which keeps any
+  resource the rollback created that it still uses.
 - **An operation was skipped with a warning.** Its segment is removed from the
   journal, because a re-run would skip it again. A
   `ROLLBACK_RESOURCE_SKIPPED` event records it.
