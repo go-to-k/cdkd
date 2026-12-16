@@ -233,7 +233,11 @@ export function deriveCandidates(spec: SpecDb): Map<string, Candidate> {
     }
   }
   for (const w of KNOWN_WRITERS) {
-    if (!byType.has(w.child) || !byType.has(w.parent)) continue;
+    // A renamed type must fail loudly: skipping would let a regenerated
+    // baseline drop the writer without a review.
+    if (!byType.has(w.child) || !byType.has(w.parent)) {
+      throw new Error(`KNOWN_WRITERS names a type the spec lacks: ${w.child} -> ${w.parent}`);
+    }
     const id = `${w.child} ${w.parent}`;
     const prev = out.get(id) ?? { signals: [], parentPaths: [] };
     out.set(id, {
