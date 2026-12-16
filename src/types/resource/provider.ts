@@ -448,6 +448,20 @@ export interface ResourceProvider {
     liveProperties?: Record<string, unknown>
   ): boolean | undefined;
 
+  /**
+   * go-to-k/cdkd#8453: the item names (an S3 Express metrics or inventory
+   * `Id`) a REMOVED `name` still reads back with, when the proof keeps it
+   * unsettled. They are recorded as the name's attempted items
+   * (`unsettledItems`) and handed to {@link readUnsettled} next time, so a
+   * record no longer declaring them still converges them. Absent or
+   * `undefined`: none.
+   */
+  unsettledHeldItems?(
+    resourceType: string,
+    name: string,
+    live: unknown
+  ): readonly string[] | undefined;
+
   unsettledInTransition?(
     physicalId: string,
     logicalId: string,

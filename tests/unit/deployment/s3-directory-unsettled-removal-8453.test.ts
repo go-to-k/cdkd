@@ -5,7 +5,12 @@
  * reports is classified.
  */
 import { describe, it, expect } from 'vite-plus/test';
-import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
+import {
+  unsettledAfterUpdate,
+  withUnprovenUnsettled,
+} from '../../../src/deployment/unsettled-convergence.js';
+import { unsettledContextOf } from '../../../src/state/unsettled-properties.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { S3DirectoryBucketProvider } from '../../../src/provisioning/providers/s3-directory-bucket-provider.js';
 import { DIRECTORY_BUCKET_REMOVAL_VERDICTS } from '../../../src/provisioning/providers/s3-directory-bucket/unsettled-verdict.js';
 import { AwsClients, setAwsClients } from '../../../src/utils/aws-clients.js';
@@ -121,5 +126,59 @@ describe('AWS::S3Express::DirectoryBucket removal verdicts', () => {
     expect(new S3DirectoryBucketProvider().unsettledValueSettled(TYPE, 'SomeNewKey', {}, { X: 1 })).toBe(
       false
     );
+  });
+
+  it('a removed metrics configuration whose first read lags stays unsettled across the next deploy', async () => {
+    const live = provider(true);
+    (live as unknown as { readTags: () => Promise<unknown[]> }).readTags = async () => [];
+    const names = new Set(['MetricsConfigurations']);
+    const previous = { BucketName: 'b--x-s3', MetricsConfigurations: [{ Id: 'm' }] };
+    // Deploy N: the template removed the metrics; the update deleted `m`,
+    // the read still shows it. The rebuilt record declares no metrics.
+    const rebuilt = { physicalId: 'b--x-s3', resourceType: TYPE, properties: { BucketName: 'b--x-s3' } } as ResourceState;
+    const recordN = await withUnprovenUnsettled(
+      rebuilt,
+      {
+        provider: live,
+        logicalId: 'B',
+        physicalId: 'b--x-s3',
+        resourceType: TYPE,
+        recordedProperties: previous,
+        names,
+        desired: { BucketName: 'b--x-s3' },
+      },
+      () => {}
+    );
+    expect(recordN.unsettledProperties).toEqual(['MetricsConfigurations']);
+    expect(recordN.unsettledItems).toEqual({ MetricsConfigurations: ['m'] });
+    // Deploy N+1: the record no longer declares `m`; its attempted items still
+    // name it, so the convergence read keeps it and the proof keeps the name.
+    const { unsettledItems } = unsettledContextOf(recordN);
+    const read = await live.readUnsettled(
+      'b--x-s3',
+      'B',
+      TYPE,
+      names,
+      recordN.properties,
+      { BucketName: 'b--x-s3' },
+      unsettledItems
+    );
+    expect(read).toEqual({ MetricsConfigurations: [{ Id: 'm' }] });
+    await expect(
+      unsettledAfterUpdate({
+        provider: live,
+        logicalId: 'B',
+        physicalId: 'b--x-s3',
+        resourceType: TYPE,
+        recordedProperties: recordN.properties ?? {},
+        names,
+        desired: { BucketName: 'b--x-s3' },
+        attemptedItems: unsettledItems,
+      })
+    ).resolves.toEqual(['MetricsConfigurations']);
+    // Without the attempted items the record names nothing, and the read hides `m`.
+    await expect(
+      live.readUnsettled('b--x-s3', 'B', TYPE, names, recordN.properties, { BucketName: 'b--x-s3' })
+    ).resolves.toEqual({ MetricsConfigurations: [] });
   });
 });
