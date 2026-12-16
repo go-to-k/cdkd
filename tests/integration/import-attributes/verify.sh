@@ -26,11 +26,13 @@
 # every assertion below names, and nothing here depends on the SSM claim.)
 #
 # Phases:
-#   1. `cdkd deploy` the stack (creates the managed policy on AWS).
+#   1. `cdkd deploy` the stack (creates the managed policy on AWS, and the
+#      go-to-k/cdkd#8468 log group through Cloud Control).
 #   2. Capture the policy ARN and confirm it exists on AWS.
 #   3. `cdkd state orphan` — drops the cdkd state record WITHOUT deleting the
 #      AWS resource, leaving a live-but-unmanaged policy to re-adopt.
-#   4. `cdkd import --resource Policy=<arn> --yes` — re-adopts it. The ARN
+#   4. `cdkd import --resource Policy=<arn> --auto --yes` — re-adopts it;
+#      `--auto` finds the log group by its name with no id. The ARN
 #      override lands in `input.knownPhysicalId`, which
 #      `resolveExplicitPhysicalId` returns first, so the provider takes the
 #      `explicit.startsWith('arn:')` branch (GetPolicy verify -> populated
@@ -38,6 +40,7 @@
 #   5. Assert the state row exists with the right physical id.
 #   6. THE KEY ASSERTION: `attributes` is non-empty AND
 #      `attributes.PolicyArn` equals the policy ARN.
+#   6b. go-to-k/cdkd#8468: the log group's row is `<name> cc-api`.
 #   7. `cdkd destroy --force`, then assert the policy is really gone from AWS
 #      and the state file is cleared.
 #

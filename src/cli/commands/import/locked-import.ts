@@ -377,7 +377,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         }),
         overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
         conditions: routeConditions,
-        previousProperties: existingState?.resources?.[logicalId]?.properties,
+        previous: existingState?.resources?.[logicalId],
       });
       const removed = deployedOnlyResource.get(logicalId);
       return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;

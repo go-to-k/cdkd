@@ -278,6 +278,11 @@ for example. cdkd still finds such a resource without a flag, the way the
 type's own code finds it, then reads it through Cloud Control by that id and
 records `provisionedBy: cc-api`. When Cloud Control identifies the type
 differently, the row fails and names the identifier to pass with `--resource`.
+A resource whose state record says `cc-api` is re-imported through Cloud
+Control in the same way, since a deploy keeps it there. Pass the same
+`--prefer-sdk-route` entries you deploy with to import such a resource through
+its SDK provider instead. An `--resource` id must then be the Cloud Control
+identifier: an `AWS::EC2::EIP` declaring `Address` takes `<PublicIp>|<AllocationId>`.
 
 ### Ids made of several fields
 

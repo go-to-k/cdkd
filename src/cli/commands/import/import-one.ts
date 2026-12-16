@@ -112,7 +112,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     // a deploy of it routes (go-to-k/cdkd#8468; `importRouteFor`).
     const route = importRouteFor(providerRegistry, resource.Type, properties, {
       conditions: task.conditions,
-      previousProperties: task.previousProperties,
+      previous: task.previous,
     });
     const provider = route.provider;
     if (!provider.import) {
@@ -135,13 +135,15 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       ...(cloudFormationDeployedProperties !== undefined && { cloudFormationDeployedProperties }),
     };
     // go-to-k/cdkd#8468: Cloud Control finds a resource only by a known id, so
-    // a template its SDK provider leaves to Cloud Control is found the way the
-    // SDK route finds it (its name property, CloudFormation, its tags), then
-    // read and recorded through Cloud Control by that id.
-    const autoRouted = override === undefined && route.ccRouteReason !== undefined;
+    // a resource whose deploy takes Cloud Control on a type with an SDK
+    // provider (its template, or a `cc-api` record it replaces) is found the
+    // way the SDK route finds it (its name property, CloudFormation, its
+    // tags), then read and recorded through Cloud Control by that id.
+    const sdkProvider = providerRegistry.getProvider(resource.Type);
+    const bridged =
+      override === undefined && route.provisionedBy === 'cc-api' && sdkProvider !== provider;
     let ccInput = input;
-    if (autoRouted) {
-      const sdkProvider = providerRegistry.getProvider(resource.Type);
+    if (bridged) {
       const found =
         sdkProvider.import === undefined
           ? null
@@ -150,18 +152,23 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       readBag = printingBagWith(found.physicalId);
       ccInput = { ...input, knownPhysicalId: found.physicalId };
     }
-    const result: ResourceImportResult | null = await withPrintingSecrets(readBag, () =>
-      provider.import!(ccInput)
-    );
-    if (!result && autoRouted) {
+    let result: ResourceImportResult | null;
+    try {
+      result = await withPrintingSecrets(readBag, () => provider.import!(ccInput));
+    } catch (error) {
+      if (!bridged) throw error;
+      // Named, so a refusal the SDK route never met (a Cloud Control grant)
+      // says which read failed; masked by the catch below.
+      throw new Error(
+        `${routeCause(route)}, and the Cloud Control read failed: ${describeAwsFailure(error).detail}`,
+        { cause: error }
+      );
+    }
+    if (!result && bridged) {
       // The SDK provider found the resource, and Cloud Control could not read
       // it by that id: the two identify this type differently. Refused rather
       // than recorded `sdk`, which is not the layer a deploy manages it on.
-      const reason = await ccIdentifierRefusal(
-        logicalId,
-        resource.Type,
-        route.ccRouteReason!.properties
-      );
+      const reason = await ccIdentifierRefusal(logicalId, resource.Type, routeCause(route));
       logger.error(
         safeMsg`Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
       );
@@ -229,7 +236,7 @@ function notFoundRow(logicalId: string, resourceType: string): ImportRow {
 async function ccIdentifierRefusal(
   logicalId: string,
   resourceType: string,
-  ccProperties: readonly string[]
+  cause: string
 ): Promise<string> {
   const fields = await getPrimaryIdentifierFields(resourceType);
   const identifier =
@@ -237,12 +244,19 @@ async function ccIdentifierRefusal(
       ? 'its Cloud Control identifier'
       : safeMsg`its Cloud Control identifier (${fields.join('|')})`;
   return (
-    safeMsg`the template declares ${ccProperties.join(', ')}, which the type's SDK provider ` +
-    `leaves to Cloud Control, so a deploy manages this resource through Cloud Control; Cloud ` +
+    `${cause}; Cloud ` +
     `Control could not read the resource the SDK provider found by that provider's id — pass ` +
     `--resource ${remedyLogicalId(logicalId)}=${commandHole('physicalId')} with ${identifier} ` +
     'to adopt it'
   );
+}
+
+/** Why a deploy manages a resource through Cloud Control, as an import row says it. */
+function routeCause(route: { ccRouteReason?: { properties: string[] } }): string {
+  return route.ccRouteReason === undefined
+    ? 'its state record is on Cloud Control, where a deploy keeps it'
+    : safeMsg`the template declares ${route.ccRouteReason.properties.join(', ')}, which the ` +
+        `type's SDK provider leaves to Cloud Control, so a deploy manages this resource through Cloud Control`;
 }
 
 /**

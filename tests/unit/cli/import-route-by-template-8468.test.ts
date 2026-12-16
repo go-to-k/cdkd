@@ -32,7 +32,9 @@ import {
   registerAllProviders,
 } from '../../../src/provisioning/register-providers.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
+import { SDK_UNMODELLED_NESTED_PATHS } from '../../../src/provisioning/sdk-unmodelled-nested-paths.js';
 import { importOne } from '../../../src/cli/commands/import/import-one.js';
+import { importRouteFor } from '../../../src/provisioning/provider-registry/import-route.js';
 import type { ImportRow } from '../../../src/cli/commands/import/types.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -76,45 +78,61 @@ beforeEach(() => {
 
 type Bag = Record<string, unknown>;
 
-/** The deploy's resolved bag: a key resolving to `AWS::NoValue` is absent. */
+/** The deploy's resolved bag: at any depth, a value resolving to `AWS::NoValue` is absent. */
 function resolved(bag: Bag, conditions: Record<string, boolean>): Bag {
   const pick = (value: unknown): unknown => {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(pick).filter((v) => v !== undefined);
     const v = value as Record<string, unknown>;
     if (v['Ref'] === 'AWS::NoValue') return undefined;
     const args = v['Fn::If'] as [string, unknown, unknown] | undefined;
-    if (args !== undefined && Object.hasOwn(conditions, args[0])) {
-      return pick(conditions[args[0]] ? args[1] : args[2]);
+    if (args !== undefined) {
+      return Object.hasOwn(conditions, args[0]) ? pick(conditions[args[0]] ? args[1] : args[2]) : value;
     }
-    return value;
+    return Object.fromEntries(
+      Object.entries(v)
+        .map(([key, inner]) => [key, pick(inner)] as const)
+        .filter(([, inner]) => inner !== undefined)
+    );
   };
-  return Object.fromEntries(
-    Object.entries(bag)
-      .map(([key, value]) => [key, pick(value)] as const)
-      .filter(([, value]) => value !== undefined)
-  );
+  return pick(bag) as Bag;
 }
 
-/** What a fresh deploy of the bag records, or the type's route when it refuses. */
+/** What a fresh deploy of the bag records, or the type's route when it refuses as unroutable. */
 function deployRoute(type: string, bag: Bag) {
   try {
     return registry.getProviderFor({ resourceType: type, properties: bag, quiet: true });
-  } catch {
+  } catch (error) {
+    if (registry.ccRouteUnavailableReason(type) === undefined) throw error;
     return registry.getProviderFor({ resourceType: type, quiet: true });
   }
+}
+
+/** `{a: {b: leaf}}` for the dotted path `a.b`. */
+function nestedAt(path: string, leaf: unknown): Bag {
+  return path
+    .split('.')
+    .reverse()
+    .reduce<unknown>((inner, key) => ({ [key]: inner }), leaf) as Bag;
 }
 
 const run = (
   type: string,
   properties: Bag,
-  extra: { override?: string; conditions?: Record<string, boolean> } = {}
+  extra: {
+    override?: string;
+    conditions?: Record<string, boolean>;
+    previous?: { properties?: Bag; provisionedBy?: 'sdk' | 'cc-api' };
+    registry?: ProviderRegistry;
+  } = {}
 ): Promise<ImportRow> =>
   importOne({
     logicalId: 'R',
     resource: { Type: type, Properties: properties },
     stackName: 'S',
     region: 'us-east-1',
-    providerRegistry: registry,
+    providerRegistry: extra.registry ?? registry,
+    ...(extra.previous !== undefined && { previous: extra.previous }),
     override: extra.override,
     overrides: new Map(),
     ...(extra.conditions !== undefined && { conditions: extra.conditions }),
@@ -137,6 +155,21 @@ function bagsOf(type: string): Array<{ bag: Bag; conditions: Record<string, bool
     const behindIf = { [key]: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'x'] } };
     out.push({ bag: behindIf, conditions: { C: true } });
     out.push({ bag: behindIf, conditions: { C: false } });
+  }
+  // A nested member the SDK provider does not send routes too (#6690): the
+  // member, the member as `AWS::NoValue`, and its block behind a decided `Fn::If`.
+  for (const path of SDK_UNMODELLED_NESTED_PATHS[type] ?? []) {
+    const [top, ...rest] = path.split('.');
+    out.push({ bag: nestedAt(path, 'x'), conditions: {} });
+    out.push({ bag: nestedAt(path, { Ref: 'AWS::NoValue' }), conditions: {} });
+    if (rest.length === 0) continue;
+    const block = nestedAt(rest.join('.'), 'x');
+    const behindIf = { [top!]: { 'Fn::If': ['C', block, { Ref: 'AWS::NoValue' }] } };
+    out.push({ bag: behindIf, conditions: { C: true } });
+    out.push({ bag: behindIf, conditions: { C: false } });
+    const memberIf = nestedAt(path, { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'x'] });
+    out.push({ bag: memberIf, conditions: { C: true } });
+    out.push({ bag: memberIf, conditions: { C: false } });
   }
   return out;
 }
@@ -192,6 +225,7 @@ describe('cdkd import records the route a deploy of the template takes (#8468)',
     const toCc = SDK_TYPES.filter((type) => bagsOf(type).length > 2);
     expect(toCc.length).toBeGreaterThanOrEqual(20);
     expect(toCc).toContain('AWS::KinesisFirehose::DeliveryStream');
+    expect(toCc).toContain('AWS::Route53::HostedZone');
   });
 
   it.each(SDK_TYPES)('%s', async (type) => {
@@ -276,7 +310,58 @@ describe('a Firehose stream with a Snowflake destination (#8468)', () => {
   });
 });
 
+describe('a re-import, and the deploy opt-out (#8468)', () => {
+  const TYPE = 'AWS::Logs::LogGroup';
+
+  it('keeps a cc-api record on Cloud Control, found the SDK way, as a deploy keeps it', async () => {
+    const row = await run(
+      TYPE,
+      { LogGroupName: 'g' },
+      { previous: { properties: { LogGroupName: 'g', ResourcePolicyDocument: {} }, provisionedBy: 'cc-api' } }
+    );
+    expect(sdkImports.get(TYPE)).toHaveBeenCalledTimes(1);
+    expect(row).toMatchObject({ outcome: 'imported', physicalId: FOUND, provisionedBy: 'cc-api' });
+  });
+
+  it('names the record as the cause when Cloud Control cannot read the found id', async () => {
+    ccSend.mockRejectedValue(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }));
+    const row = await run(TYPE, { LogGroupName: 'g' }, { previous: { provisionedBy: 'cc-api' } });
+    expect(row.outcome).toBe('failed');
+    expect(row.reason).toContain('its state record is on Cloud Control');
+  });
+
+  it('says which read failed when Cloud Control refuses what the SDK route never asked', async () => {
+    ccSend.mockRejectedValue(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }));
+    const row = await run(TYPE, { LogGroupName: 'g', ResourcePolicyDocument: {} });
+    expect(row.outcome).toBe('failed');
+    expect(row.reason).toContain('the Cloud Control read failed');
+    expect(row.reason).toContain('ResourcePolicyDocument');
+  });
+
+  it('imports through the SDK provider under --prefer-sdk-route, as a deploy routes it', async () => {
+    const preferring = new ProviderRegistry();
+    registerAllProviders(preferring, classes);
+    preferring.allowUnsupportedProperties([`${TYPE}:ResourcePolicyDocument`]);
+    const stub = vi.fn(async () => ({ physicalId: 'g', attributes: {} }));
+    preferring.getProvider(TYPE).import = stub as unknown as ResourceProvider['import'];
+    const row = await run(TYPE, { LogGroupName: 'g', ResourcePolicyDocument: {} }, { registry: preferring });
+    expect(row).toMatchObject({ outcome: 'imported', provisionedBy: 'sdk' });
+    expect(ccSend).not.toHaveBeenCalled();
+  });
+});
+
 describe('a template no route can manage (#8468)', () => {
+  it('throws any other routing refusal rather than recording the type route', () => {
+    const refusing = {
+      getProviderFor: vi.fn((input: { properties?: Bag }) => {
+        if (input.properties !== undefined) throw new Error('some other refusal');
+        return { provider: {} as ResourceProvider, provisionedBy: 'sdk' as const };
+      }),
+      ccRouteUnavailableReason: () => undefined,
+    };
+    expect(() => importRouteFor(refusing, 'AWS::S3::Bucket', {})).toThrow('some other refusal');
+  });
+
   it('keeps a nested stack with SDK-unwired keys unsupported, not failed', async () => {
     const row = await run('AWS::CloudFormation::Stack', {
       TemplateURL: 'https://example.com/t.json',

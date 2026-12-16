@@ -1,4 +1,5 @@
 import { stackTagsOption } from '../options/stack-tags.js';
+import { preferSdkRouteOption } from '../options/provisioning-route.js';
 import { Command } from 'commander';
 import {
   appOptions,
@@ -149,6 +150,9 @@ export function createImportCommand(): Command {
     .addOption(useCdkBootstrapAssetsOption)
     // go-to-k/cdkd#6909: record the tags a deploy with the same flag applies.
     .addOption(stackTagsOption)
+    // go-to-k/cdkd#8468: import routes by the template as a deploy does, so the
+    // deploy's opt-out keeps the same resource on its SDK provider here.
+    .addOption(preferSdkRouteOption)
     .action(withErrorHandling(importCommand));
 
   // Re-use the same option set as `deploy` / `destroy` for parity.

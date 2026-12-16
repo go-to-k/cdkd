@@ -309,8 +309,11 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
     hasProvider: mockHasProvider,
     getProvider: mockGetProvider,
     getProviderFor: mockGetProviderFor,
+    ccRouteUnavailableReason: () => undefined,
+    allowUnsupportedProperties: mockAllowUnsupportedProperties,
   })),
 }));
+const mockAllowUnsupportedProperties = vi.hoisted(() => vi.fn());
 
 // readline confirmation prompt — scriptable via readlineQuestion.mockResolvedValue.
 const readlineQuestion = vi.hoisted(() => vi.fn<(p: string) => Promise<string>>());
@@ -2553,8 +2556,19 @@ describe('cdkd import', () => {
         ]),
       });
 
+      // go-to-k/cdkd#8468: the child's existing record is the route's baseline.
+      const childRecord = { physicalId: 'b', resourceType: 'AWS::S3::Bucket', properties: { Was: 'x' }, attributes: {}, dependencies: [], provisionedBy: 'cc-api' };
+      mockGetState.mockImplementation(async (name: string) =>
+        name === 'P~Child'
+          ? { state: { version: 2, stackName: 'P~Child', region: 'us-east-1', resources: { Bucket: childRecord }, outputs: {}, lastModified: 0 }, etag: '"e"' }
+          : null
+      );
+
       await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
+      expect(mockGetProviderFor).toHaveBeenCalledWith(
+        expect.objectContaining({ resourceType: 'AWS::S3::Bucket', previousProperties: { Was: 'x' }, provisionedBy: 'cc-api' })
+      );
       type Saved = [string, string, { resources: Record<string, { provisionedBy?: string }> }];
       const saved = (name: string) =>
         (mockSaveState.mock.calls as unknown as Saved[]).find((c) => c[0] === name)?.[2];
@@ -2679,8 +2693,30 @@ describe('cdkd import', () => {
         resourceType: 'AWS::KinesisFirehose::DeliveryStream',
         properties: { DeliveryStreamName: 's' },
         previousProperties: prior,
+        provisionedBy: 'sdk',
       })
     );
+  });
+
+  it('routes with the deploy opt-out under --prefer-sdk-route (go-to-k/cdkd#8468)', async () => {
+    mockSynthesize.mockResolvedValue({
+      stacks: [stackInfo('S', template({ B: { Type: 'AWS::S3::Bucket', Properties: {} } }))],
+    });
+    mockHasProvider.mockReturnValue(true);
+    const sdkProvider = { import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) };
+    mockGetProvider.mockReturnValue(sdkProvider);
+    mockGetProviderFor.mockImplementation(() => ({ provider: sdkProvider, provisionedBy: 'sdk' }));
+
+    await runImport([
+      'import',
+      '--app',
+      'x',
+      '--yes',
+      '--prefer-sdk-route',
+      'AWS::S3::Bucket:AccessControl',
+    ]);
+
+    expect(mockAllowUnsupportedProperties).toHaveBeenCalledWith(['AWS::S3::Bucket:AccessControl']);
   });
 
   // Issue #2161: the NESTED-child acquire (import.ts:1936) has its own

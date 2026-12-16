@@ -54,6 +54,12 @@ export interface ImportOptions {
    * asset-storage rewrite) for this invocation. See design §4.2.
    */
   useCdkBootstrapAssets?: boolean;
+  /**
+   * `--prefer-sdk-route` (go-to-k/cdkd#8468): the `<Type>:<Property>` entries a
+   * deploy keeps on the SDK provider, so the import routes and records them
+   * the same way. Routing only.
+   */
+  preferSdkRoute?: string[];
 }
 
 /**
@@ -184,8 +190,17 @@ export interface ImportTask {
    * `AWS::NoValue` for the route (go-to-k/cdkd#8468, `importRouteFor`).
    */
   conditions?: Readonly<Record<string, boolean>> | undefined;
-  /** The existing record's properties on a re-import, the deploy's routing baseline. */
-  previousProperties?: Record<string, unknown> | undefined;
+  /**
+   * The existing record on a re-import, as a deploy routes against it: its
+   * properties are the baseline for an unrecognized key, and a `cc-api` one
+   * keeps the deploy on Cloud Control (go-to-k/cdkd#8468).
+   */
+  previous?:
+    | {
+        properties?: Record<string, unknown> | undefined;
+        provisionedBy?: 'sdk' | 'cc-api' | undefined;
+      }
+    | undefined;
 }
 
 /** Per-filter counts from {@link mergeCfnDerivedOverrides}. */

@@ -1,53 +1,100 @@
-import { resolvesToNoValue } from '../top-level-required.js';
-import type { ProviderRegistry, ProviderRoutingDecision } from '../provider-registry.js';
+import type {
+  ProviderRegistry,
+  ProviderRoutingDecision,
+  ProvisionedBy,
+} from '../provider-registry.js';
 
 /**
  * The route `cdkd import` reads and records a resource through: the one a
- * fresh deploy of the same template takes (go-to-k/cdkd#8468). A template
- * declaring a property the type's SDK provider leaves to Cloud Control (a
- * Firehose `SnowflakeDestinationConfiguration`) is recorded `cc-api`, as its
- * deploy records it; routing on the type alone recorded `sdk`, and `cdkd drift`
- * then read the resource through a provider that does not carry the property.
+ * deploy of the same template takes (go-to-k/cdkd#8468). A template declaring
+ * a property the type's SDK provider leaves to Cloud Control (a Firehose
+ * `SnowflakeDestinationConfiguration`, a Route 53 `HostedZoneConfig.HostedZoneTier`)
+ * is recorded `cc-api`, as its deploy records it; routing on the type alone
+ * recorded `sdk`, and `cdkd drift` then read the resource through a provider
+ * that does not carry the property.
  *
- * `properties` is the bag the provider's `import` receives. A top-level key
- * whose value resolves to `AWS::NoValue` under `conditions` is absent, as the
- * deploy's resolved bag has it; an `Fn::If` on a condition `conditions` does
- * not decide (one reading a parameter) counts as present. `previousProperties`
- * is the existing record's bag on a re-import, the baseline a deploy routes an
- * unrecognized key against (#3713).
+ * `properties` is the bag the provider's `import` receives, resolved here as
+ * far as the deploy's resolved bag can be known before any read: at every
+ * depth, `AWS::NoValue` removes its key or list element, and an `Fn::If` on a
+ * condition `conditions` decides takes its selected branch. An `Fn::If` on a
+ * condition it does not decide (one reading a parameter) stays, and counts as
+ * present. `previous` is the existing record on a re-import: its properties
+ * are the baseline a deploy routes an unrecognized key against (#3713), and a
+ * `cc-api` record keeps a deploy on Cloud Control (the sticky rule).
  *
  * A template no route can manage (a property only Cloud Control takes, on a
  * type Cloud Control cannot provision, or a nested stack's) is routed by its
  * type alone: the deploy refuses it with its own remedy, and the type's SDK
- * provider is the only layer that could record it.
+ * provider is the only layer that could record it. Any other refusal is
+ * thrown.
  *
  * Shared with the deploy's name-collision advice (`name-collision.ts`), whose
  * `cdkd import` command must name a resource this route can import.
  */
 export function importRouteFor(
-  registry: Pick<ProviderRegistry, 'getProviderFor'>,
+  registry: Pick<ProviderRegistry, 'getProviderFor' | 'ccRouteUnavailableReason'>,
   resourceType: string,
   properties: Record<string, unknown>,
   options: {
     conditions?: Readonly<Record<string, boolean>> | undefined;
-    previousProperties?: Record<string, unknown> | undefined;
+    previous?:
+      | {
+          properties?: Record<string, unknown> | undefined;
+          provisionedBy?: ProvisionedBy | undefined;
+        }
+      | undefined;
     quiet?: boolean;
   } = {}
 ): ProviderRoutingDecision {
-  const present = Object.fromEntries(
-    Object.entries(properties).filter(([, value]) => !resolvesToNoValue(value, options.conditions))
-  );
+  const resolved = resolveDecided(properties, options.conditions);
   const quiet = options.quiet === true;
+  const previous = options.previous;
   try {
     return registry.getProviderFor({
       resourceType,
-      properties: present,
-      ...(options.previousProperties !== undefined && {
-        previousProperties: options.previousProperties,
-      }),
+      properties: resolved === NO_VALUE ? {} : (resolved as Record<string, unknown>),
+      ...(previous?.properties !== undefined && { previousProperties: previous.properties }),
+      ...(previous?.provisionedBy !== undefined && { provisionedBy: previous.provisionedBy }),
       quiet,
     });
-  } catch {
+  } catch (error) {
+    if (registry.ccRouteUnavailableReason(resourceType) === undefined) throw error;
     return registry.getProviderFor({ resourceType, quiet });
   }
+}
+
+const NO_VALUE: unique symbol = Symbol('AWS::NoValue');
+
+function resolveDecided(
+  value: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveDecided(item, conditions)).filter((v) => v !== NO_VALUE);
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length === 1 && keys[0] === 'Ref' && obj['Ref'] === 'AWS::NoValue') return NO_VALUE;
+  if (keys.length === 1 && keys[0] === 'Fn::If') {
+    const args = obj['Fn::If'];
+    if (
+      Array.isArray(args) &&
+      args.length === 3 &&
+      typeof args[0] === 'string' &&
+      conditions !== undefined &&
+      Object.hasOwn(conditions, args[0]) &&
+      typeof conditions[args[0]] === 'boolean'
+    ) {
+      return resolveDecided(conditions[args[0]] ? args[1] : args[2], conditions);
+    }
+    return value;
+  }
+  if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return value;
+  // `Object.fromEntries` defines own keys, so a template key `__proto__` stays a key.
+  return Object.fromEntries(
+    keys
+      .map((key) => [key, resolveDecided(obj[key], conditions)] as const)
+      .filter(([, v]) => v !== NO_VALUE)
+  );
 }
