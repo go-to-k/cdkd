@@ -7,6 +7,7 @@ import {
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { refusedBeforeApplying } from './instance-support.js';
 import { declaresLaunchTemplate, projectInstanceEbsRead } from './instance-drift-ebs.js';
 import type { EC2Client } from '@aws-sdk/client-ec2';
@@ -147,7 +148,7 @@ export async function revertComparedMappings(
   };
   if (!live.every(described)) {
     provider.logger.warn(
-      safeMsg`${logicalId} (AWS::EC2::Instance): drift --revert could not read the volume details of every BlockDeviceMappings device (a volume was gone when it was described), so no Ebs.DeleteOnTermination is changed. Run cdkd drift --revert again.`
+      safeMsg`${logicalId} (AWS::EC2::Instance): drift --revert could not read the volume details of every BlockDeviceMappings device (a volume was gone when it was described), so no Ebs.DeleteOnTermination is changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} again.`
     );
     return false;
   }
@@ -205,7 +206,7 @@ export function withholdUnprovenArming(
     ? "the instance's mappings do not match the recorded ones member for member and in order"
     : 'the recorded mappings name a device twice or not at all';
   site.warn(
-    safeMsg`${site.logicalId} (${site.resourceType}): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${withheld.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run cdkd drift --accept.`
+    safeMsg`${site.logicalId} (${site.resourceType}): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${withheld.join(', ')}: ${why}, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}.`
   );
   return flips.filter((f) => !f.DeleteOnTermination);
 }
