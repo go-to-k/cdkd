@@ -133,6 +133,7 @@ REAL_CFN=0
 REAL_CDKD=0
 REAL_SECRETS=()
 REAL_PRODUCER_8409=0
+OWNS_8409_STATE=0
 CLEANED_UP=0
 
 # Purge a real secret: a destroy only schedules its deletion.
@@ -162,9 +163,10 @@ cleanup_body() { (
     CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${P8409}" --force --region "${REGION}"
     purge_secret "${SECRET_8409}"
   fi
-  # NONCURRENT only on every exit; the success path sweeps everything and asserts.
-  s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${P8409_PREFIX}" noncurrent
-  s3_purge_key_versions "cdkd-state-${ACCOUNT:-}" "${INDEX_KEY_8409}" noncurrent
+  # NONCURRENT only on every exit, and only once this run owns the prefix; the
+  # success path sweeps everything and asserts.
+  [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_prefix_versions "cdkd-state-${ACCOUNT:-}" "${P8409_PREFIX}" noncurrent
+  [ "${OWNS_8409_STATE}" = 1 ] && s3_purge_key_versions "cdkd-state-${ACCOUNT:-}" "${INDEX_KEY_8409}" noncurrent
   if [ "${REAL_CFN}" = 1 ]; then
     echo "[verify] cleanup: delete CloudFormation stack ${STACK} (real AWS)"
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}"
@@ -381,7 +383,23 @@ check_arm "${OUT}" "${REAL_CDKD_SECRET}" "${EMU_TABLE}" "${REAL_CDKD_TABLE}"
 expect_log "AWS Emulator copy read as deployed by --from-state."
 
 echo "[verify] step F: local run-task, a cross-stack {{resolve:}} token per container (go-to-k/cdkd#8409)"
-# The producer on both sides, each side's secret holding its own value.
+# The producer on both sides, each side's secret holding its own value. Owned
+# only once its names are proven absent: cleanup removes nothing else.
+if PROBE="$(aws secretsmanager describe-secret --secret-id "${SECRET_8409}" --region "${REGION}" 2>&1 >/dev/null)"; then
+  fail "secret ${SECRET_8409} already exists; delete it first"
+fi
+case "${PROBE}" in
+  *ResourceNotFoundException*) ;;
+  *) fail "could not prove secret ${SECRET_8409} absent: ${PROBE}" ;;
+esac
+if PROBE="$(aws s3api head-object --bucket "${STATE_BUCKET_REAL}" --key "${P8409_PREFIX}state.json" 2>&1 >/dev/null)"; then
+  fail "cdkd state of ${P8409} already exists; destroy it first"
+fi
+case "${PROBE}" in
+  *"(404)"* | *"Not Found"*) ;;
+  *) fail "could not prove cdkd state of ${P8409} absent: ${PROBE}" ;;
+esac
+OWNS_8409_STATE=1
 REAL_PRODUCER_8409=1
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${P8409}" --region "${REGION}"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${P8409}" --aws-emulator="${EMU}"
@@ -425,6 +443,7 @@ purge_secret "${SECRET_8409}"
 s3_purge_prefix_versions "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" all || true
 s3_purge_key_versions "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent || true
 s3_assert_versions_swept "${STATE_BUCKET_REAL}" "${P8409_PREFIX}" "step F producer state teardown"
+s3_assert_key_versions_swept "${STATE_BUCKET_REAL}" "${INDEX_KEY_8409}" noncurrent "step F exports index teardown"
 
 echo "[verify] step 6: destroy the shared stack and confirm nothing is left in real AWS"
 node "${LOCAL_DIST}" destroy "${STACK}" --force --region "${REGION}"
