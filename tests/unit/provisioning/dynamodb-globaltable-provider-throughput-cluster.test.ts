@@ -1378,7 +1378,10 @@ describe('DynamoDB GlobalTable throughput cluster', () => {
       // honest stopgap, not the fix: it trades phantom drift for NO drift
       // detection on any GSI.
       expect(
-        provider.getDriftUnknownPaths(RESOURCE_TYPE).filter((p) => p.includes('Secondary'))
+        provider
+          .getDriftUnknownPaths(RESOURCE_TYPE)
+          // go-to-k/cdkd#8428: one write-only member of each index, not the list.
+          .filter((p) => p.includes('Secondary') && !p.endsWith('.SeedCapacity'))
       ).toEqual([]);
     });
   });

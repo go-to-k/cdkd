@@ -10,6 +10,9 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../../../src/cli/commands/drift/write-only-gaps.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import type { ResourceState } from '../../../src/types/state.js';
 
 const ACTIONS = ['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret'];
 const oidc = (extra: Record<string, unknown> = {}) => ({
@@ -271,5 +274,49 @@ describe('sentDiffPaths with an unknown list path (go-to-k/cdkd#8428)', () => {
         {}
       )
     ).not.toEqual([]);
+  });
+});
+
+describe('an SDK provider declaring a write-only member its read never returns (go-to-k/cdkd#8428)', () => {
+  const TYPE = 'AWS::DynamoDB::GlobalTable';
+  const scaling = (extra: Record<string, unknown> = {}) => ({
+    BillingMode: 'PROVISIONED',
+    WriteProvisionedThroughputSettings: {
+      WriteCapacityAutoScalingSettings: {
+        MinCapacity: 1,
+        MaxCapacity: 5,
+        TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+        ...extra,
+      },
+    },
+  });
+  const drift = (baseline: Record<string, unknown>, aws: Record<string, unknown>) =>
+    computeDriftChanges({
+      resource: {
+        resourceType: TYPE,
+        physicalId: 't',
+        properties: baseline,
+        attributes: {},
+      } as unknown as ResourceState,
+      logicalId: 'T',
+      // The provider's own declaration; its other hooks build AWS clients.
+      provider: {
+        getDriftUnknownPaths: (t: string, p?: Record<string, unknown>) =>
+          new DynamoDBGlobalTableProvider().getDriftUnknownPaths(t, p),
+      } as never,
+      comparisonBaseline: baseline,
+      aws,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+
+  it('a declared SeedCapacity is no drift against a read without it', async () => {
+    await expect(drift(scaling({ SeedCapacity: 3 }), scaling())).resolves.toEqual([]);
+  });
+
+  it("the block's readable capacity stays compared", async () => {
+    const changes = await drift(scaling({ SeedCapacity: 3 }), scaling({ MinCapacity: 2 }));
+    expect(changes.map((c) => c.path)).toEqual([
+      'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.MinCapacity',
+    ]);
   });
 });

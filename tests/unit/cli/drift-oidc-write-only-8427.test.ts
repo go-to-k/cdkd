@@ -360,6 +360,30 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     });
   }
 
+  it('a template declaring UseExistingClientSecret: false beside the secret still sends it (send-only flag, never read)', async () => {
+    live.port = 8443;
+    const props = templateProps(LITERAL);
+    (props.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)[
+      'UseExistingClientSecret'
+    ] = false;
+    mockGetState.mockResolvedValue(stack({ properties: props, observedProperties: observed() }));
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('ModifyListenerCommand');
+    expect(sentSecrets(input)).toEqual([LITERAL]);
+    expectReverted();
+  });
+
+  it('a template baseline declaring UseExistingClientSecret: false compares clean', async () => {
+    const props = templateProps(LITERAL, 604800);
+    (props.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)[
+      'UseExistingClientSecret'
+    ] = false;
+    mockGetState.mockResolvedValue(stack({ properties: props }));
+    const out = await runDrift(['--json']);
+    const [report] = JSON.parse(out) as Array<{ drifted: unknown[] }>;
+    expect(report!.drifted).toEqual([]);
+  });
+
   it('the update sees the secret on its previous side too, so a diffing provider reads no change there', async () => {
     live.port = 8443;
     const provider = registry.provider as ELBv2Provider;

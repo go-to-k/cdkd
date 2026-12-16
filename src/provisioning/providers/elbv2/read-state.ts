@@ -391,8 +391,16 @@ export async function attachRegisteredTargets(
   }
 }
 
-/** The OIDC client secret's position, a schema write-only path (go-to-k/cdkd#8428). */
-const LISTENER_OIDC_CLIENT_SECRET_PATH = 'DefaultActions.*.AuthenticateOidcConfig.ClientSecret';
+/**
+ * What DescribeListeners never returns of an OIDC default action
+ * (go-to-k/cdkd#8427, #8428): the write-only client secret, and the send-only
+ * `UseExistingClientSecret`, which a template may declare (`false` beside the
+ * secret, or `true` instead of it).
+ */
+const LISTENER_OIDC_UNREAD_PATHS: readonly string[] = [
+  'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+  'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
+];
 
 /**
  * `Targets` is scoped PER RESOURCE (issue
@@ -427,9 +435,10 @@ export function getDriftUnknownPaths(
     case 'AWS::ElasticLoadBalancingV2::Listener':
       // go-to-k/cdkd#8427 / #8428: DescribeListeners never returns an OIDC
       // action's write-only client secret (cdkd strips the one AWS Emulator
-      // returns). Left out of both comparison sides, and a revert fills the
-      // template's value back into the action it sends (`write-only-gaps.ts`).
-      return [LISTENER_OIDC_CLIENT_SECRET_PATH];
+      // returns) nor its send-only `UseExistingClientSecret`. Left out of both
+      // comparison sides; a revert fills the secret back into the action it
+      // sends (`write-only-gaps.ts`).
+      return [...LISTENER_OIDC_UNREAD_PATHS];
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
       if (
         properties !== undefined &&

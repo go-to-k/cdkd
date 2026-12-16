@@ -1290,6 +1290,7 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       // go-to-k/cdkd#8428: a listener's OIDC client secret, through its list.
       expect(provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([
         'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+        'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
       ]);
     });
   });
@@ -1329,7 +1330,10 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
       ]);
       expect(
         provider.getDriftUnknownPaths('AWS::ElasticLoadBalancingV2::Listener', { Port: 443 })
-      ).toEqual(['DefaultActions.*.AuthenticateOidcConfig.ClientSecret']);
+      ).toEqual([
+        'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
+        'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
+      ]);
     });
   });
 

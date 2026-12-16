@@ -315,7 +315,10 @@ state_json | jq --arg id "${OIDC_ID}" 'del(.resources[$id].observedProperties)
   aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
 state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id] | has("observedProperties") | not' >/dev/null \
   || { echo "FAIL: premise (#8428): the OIDC listener still has a read-back baseline" >&2; exit 1; }
-DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
+DRIFT_RC=0
+DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
+# Clean is exit 0; any other code is drift or an error, never this arm's pass.
+[ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the template-baseline OIDC listener (#8428): $(drifted_ids)" >&2; exit 1; }
 if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
   echo "FAIL: drift --json printed the OIDC client secret (#8428)" >&2
   exit 1

@@ -1068,7 +1068,10 @@ describe('GlueProvider AWS::Glue::Database — TargetDatabase / FederatedDatabas
     });
 
     it('leaves the Table entry untouched', () => {
-      expect(provider.getDriftUnknownPaths('AWS::Glue::Table')).toEqual(['OpenTableFormatInput']);
+      expect(provider.getDriftUnknownPaths('AWS::Glue::Table')).toEqual([
+        'OpenTableFormatInput',
+        'TableInput.ViewDefinition',
+      ]);
     });
   });
 

@@ -711,12 +711,13 @@ export function readOnlyUncomparedDriftPaths(
  * `properties` (`['MasterUserPassword']`, `['DefaultActions', '*',
  * 'AuthenticateOidcConfig', 'ClientSecret']`, `*` for every list element), or
  * `undefined` when the schema could not be read and the committed snapshot
- * lacks the type (go-to-k/cdkd#6854, go-to-k/cdkd#8015). No read returns a
- * write-only value, on any route (go-to-k/cdkd#8428), so on a record with no
+ * lacks the type (go-to-k/cdkd#6854, go-to-k/cdkd#8015). A Cloud Control read
+ * never returns a write-only value, so on a Cloud Control record with no
  * observed baseline (the template's `properties` are the baseline) every
  * declared one read as removed; `withoutUnreadWriteOnlyLeaves` takes them out
- * of that baseline. CloudFormation drift does not compare write-only
- * properties either. Never throws.
+ * of that baseline, list paths included (go-to-k/cdkd#8428). An SDK read is
+ * the provider's to declare (`getDriftUnknownPaths`). CloudFormation drift
+ * does not compare write-only properties either. Never throws.
  */
 export function writeOnlyDriftPaths(
   resourceType: string

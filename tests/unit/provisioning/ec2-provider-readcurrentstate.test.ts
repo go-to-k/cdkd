@@ -2669,7 +2669,7 @@ describe('EC2Provider.readCurrentState', () => {
       // reports no `Licenses` for a licensed instance (measured), so
       // LicenseSpecifications is readable only through License Manager.
       // Everything else the Instance reverse-mapper emits IS faithful, so the
-      // list stays exactly these seven.
+      // list stays exactly these seven, plus two mapping members.
       expect(provider.getDriftUnknownPaths('AWS::EC2::Instance')).toEqual([
         'NetworkInterfaces',
         'PropagateTagsToVolumeOnCreation',
@@ -2678,6 +2678,9 @@ describe('EC2Provider.readCurrentState', () => {
         'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
+        // go-to-k/cdkd#8428: two mapping members DescribeInstances never reports.
+        'BlockDeviceMappings.*.NoDevice',
+        'BlockDeviceMappings.*.VirtualName',
       ]);
     });
   });

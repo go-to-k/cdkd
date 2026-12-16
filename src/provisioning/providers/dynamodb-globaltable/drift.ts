@@ -64,12 +64,22 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
  *  - A `WarmThroughput` that was not sent: AWS's value is its own, and only a
  *    usable declaration is read back.
  */
+const GLOBAL_TABLE_SEED_CAPACITY_PATHS: readonly string[] = [
+  'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+  'GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+  'Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+  'Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+];
+
 export function getDriftUnknownPaths(
   this: DynamoDBGlobalTableProvider,
   _resourceType: string,
   properties?: Record<string, unknown>
 ): string[] {
-  const paths = ['TableType'];
+  // go-to-k/cdkd#8428: an auto-scaling block's write-only `SeedCapacity`,
+  // which no read returns (`read-support.ts`); the block's other members are
+  // read and stay compared.
+  const paths = ['TableType', ...GLOBAL_TABLE_SEED_CAPACITY_PATHS];
   // An absent or empty bag says nothing recorded, not that a key is absent
   // (the `getDriftUnknownPaths` contract): compare by default.
   if (properties === undefined || Object.keys(properties).length === 0) return paths;

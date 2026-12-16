@@ -86,6 +86,8 @@ export interface ApplyRevertUpdateArgs {
     resolved: Record<string, unknown>;
     names: readonly string[];
     paths: ReadonlyArray<readonly string[]>;
+    /** The provider's other unknown paths, which the fill's match ignores. */
+    unreadable: ReadonlyArray<readonly string[]>;
   };
 }
 
@@ -786,6 +788,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   // the secret-NAME bag `revert.ts` binds (#3869). NOT
   // `withCurrentResourceSecrets`: two providers read that store's absence as
   // "this is drift --revert".
+  // go-to-k/cdkd#8427: what the provider's read never returns.
+  const unknown =
+    provider.getDriftUnknownPaths?.(outcome.resourceType, stateResource.properties ?? {}) ?? [];
   await withPrintingSecrets(secrets, () =>
     applyRevertUpdate({
       stackTypes: args.stackTypes,
@@ -808,11 +813,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
             names: args.writeOnlyResend,
             paths: sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(outcome.resourceType),
-              provider.getDriftUnknownPaths?.(
-                outcome.resourceType,
-                stateResource.properties ?? {}
-              ) ?? []
+              unknown
             ),
+            unreadable: unknown.map((p) => p.split('.')),
           },
         }),
     })

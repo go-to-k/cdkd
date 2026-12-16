@@ -834,6 +834,20 @@ export class GlueConnectionProvider implements ResourceProvider {
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return connectionReadCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
   }
+  /**
+   * go-to-k/cdkd#8427 / #8428: what `GetConnection`'s read never builds
+   * (`glue/connection.ts`): the write-only authentication block and the two
+   * create-time validation flags. Left out of both comparison sides, and a
+   * revert fills the template's values back into the `ConnectionInput` that
+   * `UpdateConnection` replaces whole.
+   */
+  getDriftUnknownPaths(_resourceType: string): string[] {
+    return [
+      'ConnectionInput.AuthenticationConfiguration',
+      'ConnectionInput.ValidateCredentials',
+      'ConnectionInput.ValidateForComputeEnvironments',
+    ];
+  }
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return connectionImport.call(this, input);
   }

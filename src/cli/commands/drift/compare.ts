@@ -62,8 +62,9 @@ interface CompareDriftReadbackArgs {
   readOnlyPathsLookup?: Promise<readonly string[] | undefined>;
   /**
    * The type's schema write-only paths (`writeOnlyDriftPaths`), started
-   * beside any read of a record with no observed baseline
-   * (go-to-k/cdkd#6854, go-to-k/cdkd#8428); absent otherwise.
+   * beside a Cloud Control read of a record with no observed baseline
+   * (go-to-k/cdkd#6854, list paths too since go-to-k/cdkd#8428); absent
+   * otherwise, an SDK read's being its provider's unknown paths.
    */
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   /**

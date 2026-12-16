@@ -179,17 +179,24 @@ export interface WriteOnlyGapsResult {
  * template item ({@link pairItems}), and `previous`'s by the same template
  * item; an item with no unique partner is left as it is, `skipped` when a
  * template item holding a value there partners no `desired` item.
- * Never mutates its inputs; identity when nothing was filled.
+ * `unreadable` are the provider's other unknown paths, ignored by the match
+ * like the filled ones. Never mutates its inputs; identity when nothing was
+ * filled.
  */
 export function withWriteOnlyGapsFilled(
   desired: Record<string, unknown>,
   previous: Record<string, unknown>,
   resolved: Record<string, unknown> | undefined,
   names: readonly string[],
-  paths: Paths
+  paths: Paths,
+  unreadable: Paths = []
 ): WriteOnlyGapsResult {
   const skipped: string[] = [];
   if (names.length === 0 || !isPlainRecord(resolved)) return { desired, previous, skipped };
+  // What a match ignores: the filled positions, and every other position the
+  // provider declares its read never returns (a send-only flag such as
+  // `UseExistingClientSecret`, declared or not in the template).
+  const ignored = [...paths, ...unreadable];
   let pair: Filled = { d: desired, p: previous, skipped: false };
   for (const path of paths) {
     if (path.length === 0 || !names.includes(path[0]!)) continue;
@@ -198,7 +205,7 @@ export function withWriteOnlyGapsFilled(
       pair.p,
       resolved,
       path,
-      paths.filter((p) => p[0] === path[0])
+      ignored.filter((p) => p[0] === path[0])
     );
     if (result.skipped && !skipped.includes(path[0]!)) skipped.push(path[0]!);
     pair = { d: result.d, p: result.p, skipped: false };

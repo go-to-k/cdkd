@@ -136,7 +136,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       revertPrevious,
       args.writeOnlyGaps?.resolved,
       args.writeOnlyGaps?.names ?? [],
-      args.writeOnlyGaps?.paths ?? []
+      args.writeOnlyGaps?.paths ?? [],
+      args.writeOnlyGaps?.unreadable ?? []
     );
     if (gaps.skipped.length > 0) {
       logger.warn(

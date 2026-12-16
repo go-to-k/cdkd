@@ -338,7 +338,9 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
       expect(paths).not.toContain('GlobalSecondaryIndexes');
       // The per-index member stays comparable; only the table-level block is
       // unknown, and only while no usable one is declared (go-to-k/cdkd#2762).
-      expect(paths.some((p) => p.includes('GlobalSecondaryIndexes'))).toBe(false);
+      // A `*` path names one member of every index (go-to-k/cdkd#8428: the
+      // write-only `SeedCapacity`), never the list.
+      expect(paths.some((p) => p.includes('GlobalSecondaryIndexes') && !p.endsWith('.SeedCapacity'))).toBe(false);
     });
   });
 

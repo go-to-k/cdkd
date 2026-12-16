@@ -2071,7 +2071,8 @@ describe('the drift hooks', () => {
   const provider = new DynamoDBGlobalTableProvider();
 
   it('declares what no AWS read answers', () => {
-    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE, BASE)).toEqual([
+    const seed = (p: string) => p.endsWith('.SeedCapacity'); // go-to-k/cdkd#8428
+    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE, BASE).filter((p) => !seed(p))).toEqual([
       'TableType',
       'ReadProvisionedThroughputSettings',
       'WarmThroughput',
@@ -2081,7 +2082,7 @@ describe('the drift hooks', () => {
         ...BASE,
         BillingMode: 'PROVISIONED',
         WarmThroughput: { ReadUnitsPerSecond: 13000 },
-      })
+      }).filter((p) => !seed(p))
     ).toEqual(['TableType']);
   });
 
@@ -2374,8 +2375,10 @@ describe('the second review round', () => {
 
   it('compares by default on an empty bag', () => {
     const provider = new DynamoDBGlobalTableProvider();
-    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE, {})).toEqual(['TableType']);
-    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE)).toEqual(['TableType']);
+    // go-to-k/cdkd#8428: plus the write-only `SeedCapacity` members, always.
+    const seed = (p: string) => p.endsWith('.SeedCapacity');
+    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE, {}).filter((p) => !seed(p))).toEqual(['TableType']);
+    expect(provider.getDriftUnknownPaths(RESOURCE_TYPE).filter((p) => !seed(p))).toEqual(['TableType']);
   });
 
   it('masks a short table name in the vector wait label and its timeout', async () => {
