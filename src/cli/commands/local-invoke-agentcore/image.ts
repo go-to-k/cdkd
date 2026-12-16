@@ -46,8 +46,9 @@ import {
 import { platformToArchitecture } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
-import { realAwsException } from '../../../local/local-aws-wiring.js';
+import { realAwsException, stateRecordProvenance } from '../../../local/local-aws-wiring.js';
 import {
+  agentCoreFallsBackToRunPseudo,
   agentCoreImagePseudoParameters,
   agentCoreRunNeedsAccount,
   createAgentCoreAccountLookup,
@@ -531,6 +532,10 @@ export async function buildAgentCoreImageContext(
 
   if (loaded) {
     context.stateResources = loaded.resources;
+    // Which records came from real AWS, in mixed mode, for the image's side
+    // check only (cdkd's own field: cdk-local's role reading is unchanged).
+    const { realSideLogicalIds } = stateRecordProvenance(loaded);
+    if (realSideLogicalIds !== undefined) context.imageRealSideLogicalIds = realSideLogicalIds;
     // A same-stack repository image builds from the record's own region and
     // side, never the run's (go-to-k/cdkd#8440).
     context.imagePseudoParameters = await agentCoreImagePseudoParameters(
@@ -540,6 +545,19 @@ export async function buildAgentCoreImageContext(
       lookup,
       runtimeLogicalId
     );
+    // A ContainerUri its repository's set cannot build falls back to the
+    // run's own set: give that set the run side's account, as main's always
+    // had (go-to-k/cdkd#8440).
+    if (
+      !context.pseudoParameters.accountId &&
+      agentCoreFallsBackToRunPseudo(candidate, runtimeLogicalId, context)
+    ) {
+      context.pseudoParameters = withDeployedStackName(
+        derivePseudoParametersFromRegion(region, await lookup(realAwsException('STS'), region)),
+        options,
+        candidate.stackName
+      );
+    }
     if (stateProvider.resolveTemplateSsmParameters) {
       const ssm = await stateProvider.resolveTemplateSsmParameters(candidate.template);
       if (Object.keys(ssm.values).length > 0) context.stateParameters = ssm.values;

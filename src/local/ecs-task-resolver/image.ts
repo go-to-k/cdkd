@@ -12,8 +12,13 @@ import {
   substituteImagePlaceholders,
   tryResolveImageFnJoin,
 } from '../intrinsic-image.js';
-import { ownImagePseudoParameters, repositoryImageGap } from '../image-repo-pseudo.js';
-import { isMultiKeyImage } from '../image-intrinsic-walk.js';
+import {
+  imageRepositoryReference,
+  ownImagePseudoParameters,
+  repositoryImageGap,
+} from '../image-repo-pseudo.js';
+import { imageRecordOnRunSide } from '../local-aws-wiring.js';
+import { isRecognizedImage } from '../image-intrinsic-walk.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -130,9 +135,10 @@ export function parseContainerImage(
   baseContext?: EcsImageResolutionContext
 ): ResolvedEcsImage {
   const context = imageResolutionContext(raw, resources, baseContext);
-  // A multi-key image object (invalid CloudFormation) is resolved as before
+  // An image the PR's machinery does not read fully (`isRecognizedImage`: a
+  // multi-key object, a plain string holding `${`) is resolved as before
   // go-to-k/cdkd#8440: no attribute is built from a repository record.
-  const derive = !isMultiKeyImage(raw);
+  const derive = isRecognizedImage(raw);
   // Tier 2: handle `Fn::GetAtt: [<Repo>, 'RepositoryUri']` directly — it
   // produces a complete `<acct>.dkr.ecr.<region>.amazonaws.com/<name>` URI
   // we can match against the ECR regex below. The tag is whatever the
@@ -298,7 +304,21 @@ function imageResolutionContext(
   context: EcsImageResolutionContext | undefined
 ): EcsImageResolutionContext | undefined {
   const own = ownImagePseudoParameters(raw, resources, 'run-task', context);
-  return own && context ? { ...context, pseudoParameters: own } : context;
+  if (own && context) return { ...context, pseudoParameters: own };
+  // A record read on the OTHER side (mixed mode) never builds with the run's
+  // set: its account is the other side's (go-to-k/cdkd#8440).
+  const ref = imageRepositoryReference(raw, resources, 'run-task', context?.stateResources);
+  if (
+    context &&
+    ref &&
+    context.stateResources &&
+    Object.hasOwn(context.stateResources, ref.repoLogicalId) &&
+    !imageRecordOnRunSide(ref.repoLogicalId, context.stateRealSideLogicalIds)
+  ) {
+    const { pseudoParameters: _otherSide, ...rest } = context;
+    return rest;
+  }
+  return context;
 }
 
 /**

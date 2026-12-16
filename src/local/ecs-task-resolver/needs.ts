@@ -28,18 +28,15 @@ export function detectEcsImageResolutionNeeds(
   // every task, legacy image needs (`legacy-image-needs.ts`), and any pseudo
   // parameter asking STS, so every image resolves exactly as before
   // go-to-k/cdkd#8440 (a multi-key object, a plain string holding `${`).
-  const legacy = !taskImages(resources, undefined).every(isRecognizedImage);
+  const legacy = !taskImages(resources).every(isRecognizedImage);
   return scanNeeds(resources, legacy ? undefined : only, legacy);
 }
 
-/** Every container `Image` of the task definitions scanned (`only`, or all). */
-function taskImages(
-  resources: Record<string, TemplateResource>,
-  only: string | undefined
-): unknown[] {
+/** Every container `Image` of the stack's task definitions. */
+function taskImages(resources: Record<string, TemplateResource>): unknown[] {
   const images: unknown[] = [];
-  for (const [lid, res] of Object.entries(resources)) {
-    if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
+  for (const res of Object.values(resources)) {
+    if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
     const defs = res.Properties?.['ContainerDefinitions'];
     if (!Array.isArray(defs)) continue;
     for (const c of defs) {
@@ -49,6 +46,13 @@ function taskImages(
   return images;
 }
 
+/**
+ * `only` scopes the IMAGE needs (state, pseudo parameters, account) to the
+ * task being run (go-to-k/cdkd#8440). Every other field (the asset-repo
+ * marker, env / secret substitution, the cross-stack resolver, the task-role
+ * state) is computed over every task, as origin/main computed it: the marker
+ * read in particular classifies the run task's own images.
+ */
 function scanNeeds(
   resources: Record<string, TemplateResource>,
   only: string | undefined,
@@ -63,7 +67,8 @@ function scanNeeds(
   let needsTaskRoleState = false;
 
   for (const [lid, res] of Object.entries(resources)) {
-    if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
+    if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
+    const imagesCount = only === undefined || lid === only;
     const props = res.Properties ?? {};
     const containers = Array.isArray(props['ContainerDefinitions'])
       ? props['ContainerDefinitions']
@@ -72,9 +77,11 @@ function scanNeeds(
       if (!c || typeof c !== 'object') continue;
       const co = c as Record<string, unknown>;
       const image = co['Image'];
-      const need = legacy
-        ? { ...legacyImageNeeds(image, resources), account: false }
-        : inspectImageForSubstitutions(image, resources);
+      const need = !imagesCount
+        ? { pseudo: false, account: false, state: false }
+        : legacy
+          ? { ...legacyImageNeeds(image, resources), account: false }
+          : inspectImageForSubstitutions(image, resources);
       if (need.pseudo) needsPseudoParameters = true;
       if (need.account) needsAccountId = true;
       if (need.state) needsStateResources = true;

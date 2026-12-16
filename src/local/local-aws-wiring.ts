@@ -583,3 +583,17 @@ export function imageRecordIsRealSide(
   if (!mixedModeActive()) return realAwsException('STS');
   return stateRecordIsVerifiedReal({ realSideLogicalIds }, repoLogicalId);
 }
+
+/**
+ * Whether `repoLogicalId`'s record was read on the side the run's own STS
+ * answers (always outside mixed mode). When it is not, the run's pseudo set
+ * names the OTHER side's account and must never build that repository's URI
+ * (go-to-k/cdkd#8440).
+ */
+export function imageRecordOnRunSide(
+  repoLogicalId: string,
+  realSideLogicalIds: readonly string[] | undefined
+): boolean {
+  if (!mixedModeActive()) return true;
+  return imageRecordIsRealSide(repoLogicalId, realSideLogicalIds) === realAwsException('STS');
+}

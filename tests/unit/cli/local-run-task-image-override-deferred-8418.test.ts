@@ -578,14 +578,16 @@ describe('run-task: the image is decided before any other work (go-to-k/cdkd#842
   );
 });
 
-describe('run-task: only the task being run builds the cross-stack resolver (go-to-k/cdkd#8440)', () => {
+// The cross-stack need is computed over every task, as origin/main computed it
+// (go-to-k/cdkd#8440 scopes only the image needs to the task being run).
+describe('run-task: the cross-stack resolver need covers every task, as on main (go-to-k/cdkd#8440)', () => {
   const source = SOURCES.find((s) => s.name === '--from-cfn-stack')!;
   const IMPORT = { Environment: [{ Name: 'X', Value: { 'Fn::ImportValue': 'Shared' } }] };
 
   it.each([
-    ['an import only in another task builds none', false],
-    ['control: an import in the run task builds it', true],
-  ])('%s', async (_, inRunTask) => {
+    ['an import only in another task builds it', false],
+    ['an import in the run task builds it', true],
+  ])('%s', async (_, inRunTask: boolean) => {
     h.template = templateFor([
       { name: 'app', image: 'public.ecr.aws/x/y:1', ...(inRunTask && { extra: IMPORT }) },
     ]);
@@ -597,6 +599,6 @@ describe('run-task: only the task being run builds the cross-stack resolver (go-
     };
     await run(source, false);
     const p = h.provider as { buildCrossStackResolver: { mock: { calls: unknown[] } } };
-    expect(p.buildCrossStackResolver.mock.calls.length > 0).toBe(inRunTask);
+    expect(p.buildCrossStackResolver.mock.calls.length).toBeGreaterThan(0);
   });
 });

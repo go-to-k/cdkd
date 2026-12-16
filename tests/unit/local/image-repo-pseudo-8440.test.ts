@@ -49,12 +49,15 @@ const sts = vi.hoisted(() => ({
   calls: [] as Array<{ region?: string; realAws: boolean }>,
   fail: false,
   failRegions: [] as string[],
+  failReal: false,
 }));
 vi.mock('@aws-sdk/client-sts', () => ({
   STSClient: vi.fn((cfg: { __realAws: boolean; __caller: boolean; region?: string }) => ({
     send: async () => {
       sts.calls.push({ region: cfg.region, realAws: cfg.__realAws });
-      if (sts.fail || sts.failRegions.includes(cfg.region ?? '')) throw new Error('ExpiredToken');
+      if (sts.fail || sts.failRegions.includes(cfg.region ?? '') || (sts.failReal && cfg.__realAws)) {
+        throw new Error('ExpiredToken');
+      }
       const w = wiring.current as { mode?: string; mixed?: unknown } | undefined;
       const base =
         w?.mode === 'emulator' || (w?.mixed && !cfg.__realAws)
@@ -313,6 +316,7 @@ afterEach(() => {
   sts.calls = [];
   sts.fail = false;
   sts.failRegions = [];
+  sts.failReal = false;
   vi.restoreAllMocks();
 });
 
@@ -1448,4 +1452,95 @@ describe("an image keeps the run's pseudo set unless its own does strictly bette
       uri: `${CALLER}.dkr.ecr.us-east-1.amazonaws.com/${REPO}:v2`,
     });
   });
+});
+
+describe('the needs read an image the new way only when it is a recognized form (go-to-k/cdkd#8440)', () => {
+  // `${AWS::AccountId}...${Repo}`: the new needs leave the pseudo set to the
+  // repository (pseudo false); origin/main's ask for it (pseudo true).
+  const REPO_PSEUDO = { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2' };
+  const twoContainers = (other: unknown) =>
+    stackWith({
+      Task: {
+        Type: 'AWS::ECS::TaskDefinition',
+        Properties: {
+          ContainerDefinitions: [
+            { Name: 'a', Image: REPO_PSEUDO },
+            other === undefined ? { Name: 'b' } : { Name: 'b', Image: other },
+          ],
+        },
+      },
+    });
+
+  it.each([
+    ['Fn::If', { 'Fn::If': ['Cond', 'public.ecr.aws/x/y:1', 'public.ecr.aws/x/z:1'] }],
+    ['Fn::Select', { 'Fn::Select': [0, ['public.ecr.aws/x/y:1']] }],
+    ['Fn::ImportValue', { 'Fn::ImportValue': 'SharedImage' }],
+  ])('a one-key %s image routes the whole set to the legacy needs', (_, other) => {
+    expect(detectEcsImageResolutionNeeds(twoContainers(other)).needsPseudoParameters).toBe(true);
+  });
+
+  it('a container without an Image keeps the new needs', () => {
+    expect(detectEcsImageResolutionNeeds(twoContainers(undefined)).needsPseudoParameters).toBe(false);
+  });
+});
+
+describe('mixed mode: a record on the other side never builds with the run side account (go-to-k/cdkd#8440)', () => {
+  const IMAGE = { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2' };
+  const REAL_RECORD = SOURCES[3]!; // realSideLogicalIds: ['Repo']
+
+  it('run-task: the real-side STS fails, so the image is not built with the emulator account', async () => {
+    wiring.current = { mixed: {} };
+    sts.failReal = true;
+    const stack = taskStack(IMAGE, [{ Name: 'A', Value: { Ref: 'AWS::AccountId' } }]);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(REAL_RECORD, 'us-east-1') as never, {
+      ...REAL_RECORD.options,
+      region: 'us-east-1',
+    } as never);
+    const img = resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image;
+    expect(img.kind).not.toBe('ecr');
+    expect(JSON.stringify(img)).not.toContain(EMULATOR);
+  });
+
+  it('invoke-agentcore: the real-side STS fails, so the ContainerUri keeps its account placeholder', async () => {
+    wiring.current = { mixed: {} };
+    sts.failReal = true;
+    const stack = agentStack(IMAGE);
+    (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+      A: { Ref: 'AWS::AccountId' },
+    };
+    const { context } = await buildAgentCoreImageContext(
+      stack,
+      provider(REAL_RECORD, 'us-east-1') as never,
+      { ...REAL_RECORD.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    const uri = resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri;
+    expect(uri).not.toContain(EMULATOR);
+    expect(uri).toContain('${AWS::AccountId}');
+  });
+
+  it.each(['run-task', 'invoke-agentcore'])(
+    '%s: no fallback asks the run side for an account it must not use',
+    async (command) => {
+      wiring.current = { mixed: {} };
+      sts.failReal = true;
+      if (command === 'run-task') {
+        const stack = taskStack(IMAGE);
+        await buildEcsImageResolutionContext(stack, provider(REAL_RECORD, 'us-east-1') as never, {
+          ...REAL_RECORD.options,
+          region: 'us-east-1',
+        } as never);
+      } else {
+        await buildAgentCoreImageContext(
+          agentStack(IMAGE),
+          provider(REAL_RECORD, 'us-east-1') as never,
+          { ...REAL_RECORD.options, region: 'us-east-1' } as never,
+          'Agent'
+        );
+      }
+      // Only the record side (real AWS) is asked.
+      expect(sts.calls.length).toBeGreaterThan(0);
+      expect(sts.calls.every((c) => c.realAws)).toBe(true);
+    }
+  );
 });

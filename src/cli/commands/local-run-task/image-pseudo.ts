@@ -2,9 +2,15 @@ import { getLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
-import { imageRecordIsRealSide, realAwsException } from '../../../local/local-aws-wiring.js';
+import {
+  imageRecordIsRealSide,
+  imageRecordOnRunSide,
+  realAwsException,
+} from '../../../local/local-aws-wiring.js';
 import {
   buildImageRepoPseudoParameters,
+  imageRepositoryReference,
+  ownImagePseudoParameters,
   memoizeAccountLookup,
   templateTaskImages,
 } from '../../../local/image-repo-pseudo.js';
@@ -13,6 +19,7 @@ import {
   type EcsImageResolutionContext,
 } from '../../../local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
+import { legacyImageNeeds } from '../../../local/ecs-task-resolver/legacy-image-needs.js';
 import { withDeployedStackName } from '../local-state-source.js';
 import type { LocalRunTaskOptions } from './types.js';
 import { resolveStackAccountId } from './stack-account.js';
@@ -82,5 +89,32 @@ export async function imagePseudoParametersForTask(args: {
     lookupAccount: args.lookup,
     stackName: withDeployedStackName(undefined, options, candidate.stackName).stackName,
     consumer: 'run-task',
+  });
+}
+
+/**
+ * Whether an image of the task being run falls back to the run's own pseudo
+ * set (its repository's set cannot build it: `ownImagePseudoParameters`) where
+ * origin/main would have built that set (`legacyImageNeeds`): the caller then
+ * builds it exactly as main did, the account included (go-to-k/cdkd#8440).
+ */
+export function runTaskFallsBackToRunPseudo(
+  candidate: StackInfo,
+  target: string | undefined,
+  context: EcsImageResolutionContext
+): boolean {
+  const resources = candidate.template.Resources ?? {};
+  const images = templateTaskImages(
+    resources,
+    target === undefined ? undefined : ecsTaskLogicalIdInStack(target, candidate)
+  );
+  return images.some((image) => {
+    const ref = imageRepositoryReference(image, resources, 'run-task', context.stateResources);
+    return (
+      ref !== undefined &&
+      imageRecordOnRunSide(ref.repoLogicalId, context.stateRealSideLogicalIds) &&
+      ownImagePseudoParameters(image, resources, 'run-task', context) === undefined &&
+      legacyImageNeeds(image, resources).pseudo
+    );
   });
 }

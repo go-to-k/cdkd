@@ -26,6 +26,7 @@ import { withDeployedStackName } from '../local-state-source.js';
 import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
 import { readEnvOverridesFile } from './env-overrides.js';
 import {
+  runTaskFallsBackToRunPseudo,
   createRunTaskAccountLookup,
   imagePseudoParametersForTask,
   type RunTaskAccountLookup,
@@ -252,7 +253,10 @@ export async function buildEcsImageResolutionContext(
   // that splices ${AWS::Partition} / ${AWS::Region} / ${AWS::AccountId}
   // around a Ref to the parameter. Issue #291.
   const wantsPseudoForEnvOrSecret = !!stateProvider && needs.needsEnvOrSecretSubstitution;
-  if (needs.needsPseudoParameters || wantsPseudoForEnvOrSecret) {
+  // The run's own pseudo set, as origin/main built it: region chain, partition
+  // and suffix, and (when asked) the run side's account through the shared
+  // memoized lookup.
+  const buildRunPseudo = async (withAccount: boolean): Promise<void> => {
     // An env-agnostic stack has no synth region; the state record's region is
     // where it was deployed (go-to-k/cdkd#6325), so the load runs first.
     const region = canonicalizeRegion(
@@ -264,12 +268,9 @@ export async function buildEcsImageResolutionContext(
           'Pass --region, set AWS_REGION, or declare env.region on the CDK stack.'
       );
     }
-    // Only `${AWS::AccountId}` (an image's, or an env / secret value's) asks
-    // STS; a region-derived value needs none (go-to-k/cdkd#8440).
-    const accountId =
-      needs.needsAccountId || wantsPseudoForEnvOrSecret
-        ? await accountLookup(realAwsException('STS'), region)
-        : undefined;
+    const accountId = withAccount
+      ? await accountLookup(realAwsException('STS'), region)
+      : undefined;
     const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
     ctx.pseudoParameters = withDeployedStackName(
       {
@@ -283,6 +284,11 @@ export async function buildEcsImageResolutionContext(
       options,
       candidate.stackName
     );
+  };
+  if (needs.needsPseudoParameters || wantsPseudoForEnvOrSecret) {
+    // Only `${AWS::AccountId}` (an image's, or an env / secret value's) asks
+    // STS; a region-derived value needs none (go-to-k/cdkd#8440).
+    await buildRunPseudo(needs.needsAccountId || wantsPseudoForEnvOrSecret);
   }
 
   // A same-stack repository image builds from the record's own region and
@@ -299,6 +305,12 @@ export async function buildEcsImageResolutionContext(
       lookup: accountLookup,
       runPseudo: ctx.pseudoParameters,
     });
+    // An image whose repository set cannot build it falls back to the run's
+    // own set (`ownImagePseudoParameters`); build that set exactly as main did
+    // when main would have needed it, the account included (go-to-k/cdkd#8440).
+    if (!ctx.pseudoParameters?.accountId && runTaskFallsBackToRunPseudo(candidate, target, ctx)) {
+      await buildRunPseudo(true);
+    }
   }
 
   // Issue #1025: a container Image targets an ECR repo whose name does not

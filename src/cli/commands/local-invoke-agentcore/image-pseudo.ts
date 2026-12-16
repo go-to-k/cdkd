@@ -4,6 +4,7 @@ import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
   imageRecordIsRealSide,
+  imageRecordOnRunSide,
   realAwsException,
   stateRecordProvenance,
 } from '../../../local/local-aws-wiring.js';
@@ -37,6 +38,8 @@ type AccountOptions = Pick<LocalInvokeAgentCoreOptions, 'profile' | 'fromState' 
 export type AgentCoreImageContext = ImageResolutionContext & {
   /** See `EcsImageResolutionContext.imagePseudoParameters` (go-to-k/cdkd#8440). */
   imagePseudoParameters?: Record<string, PseudoParameters>;
+  /** The record's real-side logical ids, for the image side check only. */
+  imageRealSideLogicalIds?: readonly string[];
 };
 
 /** `${AWS::AccountId}` per (side, partition), one STS call and one warning per pair. */
@@ -247,8 +250,25 @@ export function resolveAgentCoreTargetWithImageContext(
   // The repository's own pseudo parameters only when they do strictly better
   // than the run's (`ownImagePseudoParameters`); otherwise main's flow.
   const own = ownImagePseudoParameters(uri, resources, 'invoke-agentcore', context);
-  const imageContext: AgentCoreImageContext | undefined =
+  let imageContext: AgentCoreImageContext | undefined =
     own && context ? { ...context, pseudoParameters: own } : context;
+  // A record read on the OTHER side (mixed mode) never builds with the run's
+  // set: its account is the other side's (go-to-k/cdkd#8440).
+  const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore', context?.stateResources);
+  if (
+    !own &&
+    context &&
+    ref &&
+    context.stateResources &&
+    Object.hasOwn(context.stateResources, ref.repoLogicalId) &&
+    !imageRecordOnRunSide(
+      ref.repoLogicalId,
+      stateRecordProvenance(context).realSideLogicalIds ?? context.imageRealSideLogicalIds
+    )
+  ) {
+    const { pseudoParameters: _otherSide, ...rest } = context;
+    imageContext = rest;
+  }
   // The image alone: the authorizer is not read under the image's context.
   // Attempted first; only a Join that did not reduce is named by its cause,
   // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
@@ -294,4 +314,32 @@ export function resolveAgentCoreTargetWithImageContext(
     resource: resources[rest.logicalId] ?? rest.resource,
     ...(image.containerUri !== undefined && { containerUri: image.containerUri }),
   };
+}
+
+/**
+ * Whether the target runtime's ContainerUri references a same-stack repository
+ * whose own pseudo set cannot build it (`ownImagePseudoParameters`): the image
+ * then resolves with the run's own set, which must carry the account main's
+ * always carried (go-to-k/cdkd#8440).
+ */
+export function agentCoreFallsBackToRunPseudo(
+  candidate: StackInfo,
+  runtimeLogicalId: string | undefined,
+  context: AgentCoreImageContext
+): boolean {
+  const resources = candidate.template.Resources ?? {};
+  return targetRuntimes(resources, runtimeLogicalId).some((r) => {
+    const uri = containerUriOf(r);
+    const ref = imageRepositoryReference(
+      uri,
+      resources,
+      'invoke-agentcore',
+      context.stateResources
+    );
+    return (
+      ref !== undefined &&
+      imageRecordOnRunSide(ref.repoLogicalId, context.imageRealSideLogicalIds) &&
+      ownImagePseudoParameters(uri, resources, 'invoke-agentcore', context) === undefined
+    );
+  });
 }
