@@ -12,7 +12,11 @@ import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates
  * comparison would report every volume as drifted), and the bag `update()`
  * receives is a transformed copy of the read, so the evidence is kept here,
  * per instance id, beside the exact mappings it describes. `update()` uses it
- * only while those mappings are the ones it was handed.
+ * only while those mappings are the ones it was handed, and only while every
+ * read of the instance in this process that returned those mappings found the
+ * same volumes: a later read (the revert's settle step re-reads an instance
+ * with unsettled names) of a volume swapped for an identical one never
+ * stands in for the drift read.
  */
 export interface DetectedInstanceVolumes {
   /** `DescribeInstances`' `ImageId` at that read. */
@@ -23,7 +27,14 @@ export interface DetectedInstanceVolumes {
   readonly mappings: unknown;
 }
 
-const detected = new Map<string, DetectedInstanceVolumes>();
+/**
+ * Every read of each instance in this process, oldest first. Bounded by
+ * {@link MAX_READS_PER_INSTANCE} per instance id; a dropped read can only
+ * make a later lookup fail closed, never vouch for another volume, since every
+ * kept read that matches must agree.
+ */
+const detected = new Map<string, DetectedInstanceVolumes[]>();
+const MAX_READS_PER_INSTANCE = 32;
 
 function volumesByDevice(instance: Instance): Map<string, string[]> {
   const volumes = new Map<string, string[]>();
@@ -34,17 +45,19 @@ function volumesByDevice(instance: Instance): Map<string, string[]> {
   return volumes;
 }
 
-/** Record what an instance read found; replaces the instance's previous record. */
+/** Record what an instance read found, beside the instance's earlier reads. */
 export function recordDetectedInstanceVolumes(
   physicalId: string,
   instance: Instance,
   mappings: unknown
 ): void {
-  detected.set(physicalId, {
+  const reads = detected.get(physicalId) ?? [];
+  reads.push({
     imageId: instance.ImageId,
     volumes: volumesByDevice(instance),
     mappings: structuredClone(mappings),
   });
+  detected.set(physicalId, reads.slice(-MAX_READS_PER_INSTANCE));
 }
 
 /** Test seam: forget every recorded read. */
@@ -68,9 +81,11 @@ function ebsMappings(list: unknown): unknown {
 }
 
 /**
- * The record of the read whose `BlockDeviceMappings` are `mappings`, or
- * `undefined` when cdkd holds no such read: a record of any other read proves
- * nothing about the volumes `mappings` describes. Compared on each EBS
+ * The record of the reads whose `BlockDeviceMappings` are `mappings`, or
+ * `undefined` when cdkd holds no such read, or when two of them found
+ * different volumes or images (the mappings carry no volume id, so they
+ * cannot tell which read `update()` was handed). A record of any other read
+ * proves nothing about the volumes `mappings` describes. Compared on each EBS
  * mapping's device and `Ebs` (scalars as text): the revert hands `update()` a
  * copy of the read whose scalar types and write-only leaves beside `Ebs`
  * (`NoDevice`, `VirtualName`) it may have changed.
@@ -79,9 +94,16 @@ export function detectedVolumesFor(
   physicalId: string,
   mappings: unknown
 ): DetectedInstanceVolumes | undefined {
-  const entry = detected.get(physicalId);
-  if (entry === undefined) return undefined;
-  return isDeepStrictEqual(ebsMappings(entry.mappings), ebsMappings(mappings)) ? entry : undefined;
+  const wanted = ebsMappings(mappings);
+  const matching = (detected.get(physicalId) ?? []).filter((r) =>
+    isDeepStrictEqual(ebsMappings(r.mappings), wanted)
+  );
+  const first = matching[0];
+  if (first === undefined) return undefined;
+  const agree = matching.every(
+    (r) => r.imageId === first.imageId && isDeepStrictEqual(r.volumes, first.volumes)
+  );
+  return agree ? first : undefined;
 }
 
 /**

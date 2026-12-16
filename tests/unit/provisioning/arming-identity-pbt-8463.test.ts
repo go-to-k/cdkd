@@ -6,7 +6,8 @@
  * when it runs. Volumes are swapped and the root replaced from another AMI
  * (which changes the instance's image) out of band before the drift read,
  * while the confirmation prompt waits, and between a failed write and its
- * retry. Whatever the schedule, a volume is armed only if it is the one the
+ * retry, with or without another read of the instance after the prompt.
+ * Whatever the schedule, a volume is armed only if it is the one the
  * drift read found at that device, on the recorded image. The window between
  * the re-read and the write is the model's `Window` assumption and is not
  * driven here.
@@ -169,7 +170,9 @@ describe('drift --revert arms only the volume the drift read found (property twi
           { maxLength: 3 }
         ),
         fc.boolean(),
-        async (events, retry) => {
+        fc.boolean(),
+        async (events, retry, reread) => {
+          forgetDetectedInstanceVolumes();
           ec2.image = AMI;
           ec2.next = 2;
           ec2.at = new Map([
@@ -189,6 +192,10 @@ describe('drift --revert arms only the volume the drift read found (property twi
           const read = (await provider.readCurrentState('i-1', 'Inst', 'AWS::EC2::Instance', DESIRED)) as Record<string, unknown>;
           const detected = new Map(ec2.at);
           at('duringPrompt');
+          // Another read of the instance in the same process after the prompt
+          // (the revert's settle step re-reads an instance with unsettled
+          // names): it must never vouch for a swapped volume.
+          if (reread) await provider.readCurrentState('i-1', 'Inst', 'AWS::EC2::Instance', DESIRED);
           const context = {
             desiredFromAwsReadback: true,
             changedProperties: new Set(['BlockDeviceMappings']),
@@ -205,7 +212,7 @@ describe('drift --revert arms only the volume the drift read found (property twi
           const result = await attempt();
 
           for (const a of ec2.armed) {
-            expect(a.volume, JSON.stringify({ events, retry })).toBe(detected.get(a.device));
+            expect(a.volume, JSON.stringify({ events, retry, reread })).toBe(detected.get(a.device));
             expect(a.image).toBe(AMI);
           }
           if (ec2.armed.length > 0) armedRuns++;

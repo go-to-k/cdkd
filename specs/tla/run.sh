@@ -115,7 +115,7 @@ BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-l
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
 # arming-identity/CdkdArmingIdentity.tla (#8463; A-window: the assumption off).
 CI_CONFIGS="$CI_CONFIGS arming-identity/A"
-BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected"
+BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-reread-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected"
 
 module_for() {
   case "$1" in

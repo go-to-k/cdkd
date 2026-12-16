@@ -350,9 +350,6 @@ async function readInstanceDetails(
     blockMappings.some(isDeclared) || declaresOnlyUnreportedDevices(properties)
       ? blockMappings.filter(isDeclared)
       : blockMappings;
-  // go-to-k/cdkd#8463: which volume this read described at each device, for a
-  // later `drift --revert` that sets a DeleteOnTermination to true.
-  recordDetectedInstanceVolumes(physicalId, instance, result['BlockDeviceMappings']);
 
   // Volumes (go-to-k/cdkd#5630): read for a bag that declares them, as the
   // live attachments of the declared volume ids, in the declared order. A
@@ -472,6 +469,10 @@ async function readInstanceDetails(
     if (!isNamedError(err, CREDIT_SPECIFICATION_NOT_APPLICABLE)) throw err;
   }
 
+  // go-to-k/cdkd#8463: which volume this read described at each device, for a
+  // later `drift --revert` that sets a DeleteOnTermination to true. Recorded
+  // once the read is complete: a read that throws records nothing.
+  recordDetectedInstanceVolumes(physicalId, instance, result['BlockDeviceMappings']);
   return result;
 }
 

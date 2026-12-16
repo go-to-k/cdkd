@@ -725,10 +725,9 @@ async function revalidatedDeleteOnTermination(
     safeMsg`the instance changed after the drift read (${reasons.join('; ')})`
   );
   this.logger.warn(safeMsg`${logicalId} (${resourceType}): ${withheld}`);
-  plan.deleteOnTerminationWithheld =
-    plan.deleteOnTerminationWithheld === undefined
-      ? withheld
-      : `${plan.deleteOnTerminationWithheld} ${withheld}`;
+  // A plan with a proof withheld nothing earlier (`withholdUnprovenArming`
+  // proves every `true` or none), so this is the plan's only reason.
+  plan.deleteOnTerminationWithheld = withheld;
   return flips.filter((f) => !dropped.includes(f));
 }
 

@@ -41,6 +41,7 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
 import {
   detectedVolumesFor,
   forgetDetectedInstanceVolumes,
+  recordDetectedInstanceVolumes,
   recordedInstanceImageId,
 } from '../../../src/provisioning/providers/ec2/instance-volume-identity.js';
 
@@ -75,8 +76,8 @@ interface Live {
 }
 
 let live: Live;
-/** Each DescribeInstances answers the next queued state, then `live`. */
-let queued: Live[];
+/** Each DescribeInstances answers the next queued state (`null`: no instance), then `live`. */
+let queued: Array<Live | null>;
 let modifyFails: number;
 
 function instanceOf(state: Live): Bag {
@@ -95,8 +96,8 @@ function instanceOf(state: Live): Bag {
 function install(): void {
   mockSend.mockImplementation((command: unknown) => {
     if (command instanceof DescribeInstancesCommand) {
-      const state = queued.shift() ?? live;
-      return Promise.resolve({ Reservations: [{ Instances: [instanceOf(state)] }] });
+      const state = queued.length > 0 ? queued.shift()! : live;
+      return Promise.resolve({ Reservations: state === null ? [] : [{ Instances: [instanceOf(state)] }] });
     }
     if (command instanceof DescribeVolumesCommand) {
       const ids = (command.input.VolumeIds ?? []) as string[];
@@ -271,6 +272,92 @@ describe('drift --revert arms DeleteOnTermination only on volume identity (go-to
     expect(result.withheld).toBeUndefined();
     expect(modifies()).toEqual([]);
     expect(unrecorded.withheld?.[0]?.reason).toContain('no record of which volume');
+  });
+
+  it('a device still holding its volume is armed beside one whose volume was swapped', async () => {
+    live = {
+      image: AMI,
+      at: { '/dev/xvda': { volume: 'vol-root', dot: false }, '/dev/sdb': { volume: 'vol-data', dot: false } },
+    };
+    queued = [live, { ...live, at: { ...live.at, '/dev/sdb': { volume: 'vol-swap', dot: false } } }];
+    const result = await revert(provider, template(true, true));
+    expect(modifies()).toEqual([[{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }]]);
+    expect(result.withheld?.[0]?.reason).toContain('not set to true on /dev/sdb');
+    expect(result.withheld?.[0]?.reason).toContain('/dev/sdb now holds vol-swap, not vol-data');
+  });
+
+  it('an instance the write-time read does not return arms nothing', async () => {
+    queued = [live, null];
+    const result = await revert(provider, template(true, true));
+    expect(modifies()).toEqual([]);
+    expect(result.withheld?.[0]?.reason).toContain('DescribeInstances did not return the instance');
+  });
+
+  it('a drift read that found no volume at the device proves nothing there', async () => {
+    const desired = template(true, true);
+    const read = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    // The same mappings, recorded from a read listing no volume at /dev/xvda.
+    forgetDetectedInstanceVolumes();
+    recordDetectedInstanceVolumes(
+      'i-1',
+      { ImageId: AMI, BlockDeviceMappings: [{ DeviceName: '/dev/sdb', Ebs: { VolumeId: 'vol-data' } }] },
+      read['BlockDeviceMappings']
+    );
+    const result = await provider.update('Inst', 'i-1', TYPE, desired, read, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+      revertTemplateProperties: { BlockDeviceMappings: desired['BlockDeviceMappings'] },
+      revertRecordedImageId: AMI,
+    } as never);
+    expect(modifies()).toEqual([]);
+    expect(result.withheld?.[0]?.reason).toContain('found no single volume at /dev/xvda');
+  });
+
+  it('a record of the same mappings on another image proves nothing', async () => {
+    const desired = template(true, true);
+    const read = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    forgetDetectedInstanceVolumes();
+    recordDetectedInstanceVolumes(
+      'i-1',
+      {
+        ImageId: OTHER_AMI,
+        BlockDeviceMappings: [
+          { DeviceName: '/dev/xvda', Ebs: { VolumeId: 'vol-root' } },
+          { DeviceName: '/dev/sdb', Ebs: { VolumeId: 'vol-data' } },
+        ],
+      },
+      read['BlockDeviceMappings']
+    );
+    const result = await provider.update('Inst', 'i-1', TYPE, desired, read, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+      revertTemplateProperties: { BlockDeviceMappings: desired['BlockDeviceMappings'] },
+      revertRecordedImageId: AMI,
+    } as never);
+    expect(modifies()).toEqual([]);
+    expect(result.withheld?.[0]?.reason).toContain('no record of which volume');
+  });
+
+  it('a later read of the instance never vouches for a volume swapped after the drift read', async () => {
+    const desired = template(true, true);
+    const read = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    // Swapped for an identical volume while the prompt waits, then read again
+    // in the same process (the settle step re-reads unsettled names).
+    live = { ...live, at: { ...live.at, '/dev/xvda': { volume: 'vol-root2', dot: false } } };
+    await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    const result = await provider.update('Inst', 'i-1', TYPE, desired, read, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+      revertTemplateProperties: { BlockDeviceMappings: desired['BlockDeviceMappings'] },
+      revertRecordedImageId: AMI,
+    } as never);
+    expect(modifies()).toEqual([]);
+    expect(result.withheld?.[0]?.reason).toContain('no record of which volume');
+    // Reads that agree still prove it.
+    forgetDetectedInstanceVolumes();
+    const again = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    expect(detectedVolumesFor('i-1', again['BlockDeviceMappings'])?.volumes.get('/dev/xvda')).toEqual(['vol-root2']);
   });
 
   it('a deploy sends its flips as before, with no identity read', async () => {

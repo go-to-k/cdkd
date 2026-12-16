@@ -21,10 +21,16 @@
      Read      read-instance-state.ts: `cdkd drift` reads the instance and
                `recordDetectedInstanceVolumes` records the volume at each
                device and the image (`detected`, `readImage`)
-     Plan      instance-delete-on-termination.ts `withholdUnprovenArming`:
-               after the confirmation prompt, arming is planned only when
-               the read's image is the recorded one and the read recorded
-               the device's volume
+     ReRead    read-instance-state.ts again, after the prompt (the revert's
+               settle step re-reads an instance with unsettled names): one
+               more record (`reread`). Every volume here is identical in the
+               members the mappings carry, so both records match the mappings
+               `update()` got
+     Plan      instance-delete-on-termination.ts `withholdUnprovenArming` with
+               instance-volume-identity.ts `detectedVolumesFor`: arming is
+               planned only when the read's image is the recorded one and,
+               with `Agree`, every matching record found the same volume (the
+               proved volume, `proof`); without it the latest record wins
      Write     instance-apply.ts `revalidatedDeleteOnTermination`: with
                `Revalidate`, `revalidateArming` re-reads the instance and the
                write goes out only while the planned volume is still at the
@@ -40,17 +46,19 @@
    Images: 0 is the recorded one; a root replacement moves to 1. *)
 EXTENDS Naturals
 
-CONSTANTS Revalidate, Window, Swaps
+CONSTANTS Revalidate, Agree, Window, Swaps
 
-VARIABLES atDevice, image, swaps, detected, readImage, phase, armed, armedImage
+VARIABLES atDevice, image, swaps, detected, readImage, reread, proof, phase, armed, armedImage
 
-vars == <<atDevice, image, swaps, detected, readImage, phase, armed, armedImage>>
+vars == <<atDevice, image, swaps, detected, readImage, reread, proof, phase, armed, armedImage>>
+
+Cdkd == <<detected, readImage, reread, proof, phase, armed, armedImage>>
 
 NONE == 99
 
 Init ==
   /\ atDevice = 0 /\ image = 0 /\ swaps = 0
-  /\ detected = NONE /\ readImage = NONE
+  /\ detected = NONE /\ readImage = NONE /\ reread = NONE /\ proof = NONE
   /\ phase = "read" /\ armed = NONE /\ armedImage = NONE
 
 (* Out of band, while cdkd is anywhere but inside the re-read/write step. *)
@@ -59,51 +67,60 @@ CanSwap == swaps < Swaps /\ phase # "done" /\ (Window \/ phase # "window")
 Swap ==
   /\ CanSwap
   /\ atDevice' = swaps + 1 /\ swaps' = swaps + 1
-  /\ UNCHANGED <<image, detected, readImage, phase, armed, armedImage>>
+  /\ UNCHANGED <<image>> /\ UNCHANGED Cdkd
 
 ReplaceRoot ==
   /\ CanSwap
   /\ atDevice' = swaps + 1 /\ swaps' = swaps + 1 /\ image' = 1
-  /\ UNCHANGED <<detected, readImage, phase, armed, armedImage>>
+  /\ UNCHANGED Cdkd
 
 Read ==
   /\ phase = "read"
   /\ detected' = atDevice /\ readImage' = image /\ phase' = "prompt"
-  /\ UNCHANGED <<atDevice, image, swaps, armed, armedImage>>
+  /\ UNCHANGED <<atDevice, image, swaps, reread, proof, armed, armedImage>>
 
-(* The user confirms what the read showed; the plan withholds or goes on. *)
+ReRead ==
+  /\ phase = "prompt" /\ reread = NONE
+  /\ reread' = atDevice
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, proof, phase, armed, armedImage>>
+
+(* The user confirmed what the read showed; the plan withholds or goes on. *)
 Plan ==
   /\ phase = "prompt"
-  /\ phase' = IF readImage # 0 THEN "done" ELSE "check"
-  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+  /\ IF readImage # 0 \/ (Agree /\ reread # NONE /\ reread # detected)
+       THEN phase' = "done" /\ proof' = proof
+       ELSE /\ phase' = "check"
+            /\ proof' = IF ~Agree /\ reread # NONE THEN reread ELSE detected
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, reread, armed, armedImage>>
 
-(* The re-read: withhold on a changed volume or image. *)
+(* The write-time re-read: withhold on a changed volume or image. *)
 Check ==
   /\ phase = "check"
-  /\ phase' = IF Revalidate /\ (atDevice # detected \/ image # 0) THEN "done" ELSE "window"
-  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+  /\ phase' = IF Revalidate /\ (atDevice # proof \/ image # 0) THEN "done" ELSE "window"
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, reread, proof, armed, armedImage>>
 
 (* `ModifyInstanceAttribute` by device name: whatever is attached now. *)
 Write ==
   /\ phase = "window"
   /\ armed' = atDevice /\ armedImage' = image /\ phase' = "done"
-  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage>>
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, reread, proof>>
 
 (* A failed write: `withRetry` re-runs `update()` from the plan. *)
 FailWrite ==
   /\ phase = "window"
   /\ phase' = "prompt"
-  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, reread, proof, armed, armedImage>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == Swap \/ ReplaceRoot \/ Read \/ Plan \/ Check \/ Write \/ FailWrite \/ Done
+Next == Swap \/ ReplaceRoot \/ Read \/ ReRead \/ Plan \/ Check \/ Write \/ FailWrite \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ atDevice \in 0..Swaps /\ image \in 0..1 /\ swaps \in 0..Swaps
   /\ detected \in (0..Swaps) \cup {NONE} /\ readImage \in {0, 1, NONE}
+  /\ reread \in (0..Swaps) \cup {NONE} /\ proof \in (0..Swaps) \cup {NONE}
   /\ phase \in {"read", "prompt", "check", "window", "done"}
   /\ armed \in (0..Swaps) \cup {NONE} /\ armedImage \in {0, 1, NONE}
 
