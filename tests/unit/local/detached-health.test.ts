@@ -406,6 +406,7 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
   });
   it.each([
     ['the check is disabled as a string', { HealthCheckEnabled: 'false' }, /disabled/],
+    ['the check is disabled as a capitalised string', { HealthCheckEnabled: 'False' }, /disabled/],
     ['the check protocol is not probed', { HealthCheckProtocol: 'GENEVE' }, /over GENEVE/],
     ['the matcher is not a code list', { Matcher: { HttpCode: 'ok' } }, /Matcher ok is not an HTTP code list/],
     ['the path has a space', { HealthCheckPath: '/a b' }, /not a plain URL path/],

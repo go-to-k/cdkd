@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { safeMsg, terminalSafe } from '../utils/display-safe.js';
 import { describeDockerFailure, getDockerCmd } from '../utils/docker-cmd.js';
 import { getLogger } from '../utils/logger.js';
+import { coerceCfnBoolean } from '../provisioning/config-shape.js';
 import type { ResolvedEcsContainer, ResolvedEcsTask } from './ecs-task-resolver.js';
 import { readContainerState, type ContainerState } from './ecs-task-runner/containers.js';
 
@@ -118,7 +119,8 @@ function probeFor(
 ): { probe: TargetGroupProbe } | { reason: string } {
   const tg = c.targetGroup;
   const props = resources[tg]!.Properties ?? {};
-  if (props['HealthCheckEnabled'] === false || props['HealthCheckEnabled'] === 'false') {
+  // CloudFormation reads a boolean string in any case (go-to-k/cdkd#8038).
+  if (coerceCfnBoolean(props['HealthCheckEnabled']) === false) {
     return { reason: `target group ${tg} has its health check disabled` };
   }
   if (props['ProtocolVersion'] === 'GRPC') {
