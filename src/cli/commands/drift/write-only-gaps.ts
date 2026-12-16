@@ -137,15 +137,13 @@ export function sdkRevertWriteOnlyNames(
   baseline: Record<string, unknown> = {}
 ): string[] {
   if (!isPlainRecord(properties)) return [];
+  const blocked = blockedContainers(properties, paths, sendable);
   const names: string[] = [];
   for (const path of paths) {
     const name = path[0];
     if (name === undefined || names.includes(name)) continue;
     // Filled together or not at all (withWriteOnlyGapsFilled, go-to-k/cdkd#8454).
-    const unsendableSibling = paths.some(
-      (p) => p[0] === name && !p.includes('*') && !valuesAt(properties, p).every(sendable)
-    );
-    if (unsendableSibling) continue;
+    if (blocked.has(containerOf(path))) continue;
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
@@ -222,16 +220,14 @@ export function withWriteOnlyGapsFilled(
   // unresolved reference) would otherwise leave its siblings sent without it:
   // a Lambda `Code` uploading `S3Bucket` and `S3Key` without the declared
   // `S3ObjectVersion` deploys whatever version is latest.
-  const partial = names.filter((name) =>
-    paths.some(
-      (p) =>
-        p[0] === name && !p.includes('*') && valuesAt(resolved, p).some((value) => !wireSafe(value))
-    )
-  );
-  skipped.push(...partial);
+  const blocked = blockedContainers(resolved, paths, wireSafe);
   let pair: Filled = { d: desired, p: previous, skipped: false };
   for (const path of paths) {
-    if (path.length === 0 || !names.includes(path[0]!) || partial.includes(path[0]!)) continue;
+    if (path.length === 0 || !names.includes(path[0]!)) continue;
+    if (blocked.has(containerOf(path))) {
+      if (!skipped.includes(path[0]!)) skipped.push(path[0]!);
+      continue;
+    }
     const result = fill(
       pair.d,
       pair.p,
@@ -426,6 +422,29 @@ function valuesAt(node: unknown, path: readonly string[]): unknown[] {
   }
   if (!isPlainRecord(node) || !hasOwnKey(node, segment!)) return [];
   return valuesAt(node[segment!], rest);
+}
+
+/** The dotted object holding a path's leaf; `undefined` for a list path (paired per item). */
+function containerOf(path: readonly string[]): string | undefined {
+  return path.includes('*') ? undefined : path.slice(0, -1).join('.');
+}
+
+/**
+ * The objects (outside lists) holding a write-only member `bag` declares a
+ * value at that is not `ok`: their write-only members are filled together or
+ * not at all (go-to-k/cdkd#8454).
+ */
+function blockedContainers(
+  bag: Record<string, unknown>,
+  paths: Paths,
+  ok: (value: unknown) => boolean
+): Set<string | undefined> {
+  const blocked = new Set<string | undefined>();
+  for (const p of paths) {
+    const container = containerOf(p);
+    if (container !== undefined && !valuesAt(bag, p).every(ok)) blocked.add(container);
+  }
+  return blocked;
 }
 
 /** No redaction mask, no intrinsic object; a dynamic reference resolves at the revert. */

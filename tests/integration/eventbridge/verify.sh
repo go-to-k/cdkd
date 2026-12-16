@@ -59,6 +59,8 @@ FOREIGN_RULE="cdkd-foreign-rule-6479"
 # (issue #8454); cleanup deletes it only once this run created it.
 SOURCE_KEY_ALIAS="alias/cdkd-test-source-key-8454-$$-${RANDOM}"
 SOURCE_KEY_ALIAS_CREATED=0
+# Set once Phase 1.1 invokes the function, which makes Lambda create its log group.
+SOURCE_KEY_INVOKED=0
 OOB_DIR=""
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
@@ -83,8 +85,10 @@ cleanup() {
   fi
   # Fixed name: a leftover would collide with the next run's CreateFunction.
   aws lambda delete-function --function-name "${SOURCE_KEY_FN}" --region "${REGION}" >/dev/null 2>&1 || true
-  # Phase 1.1 invokes it, and Lambda creates this log group outside the stack.
-  aws logs delete-log-group --log-group-name "/aws/lambda/${SOURCE_KEY_FN}" --region "${REGION}" >/dev/null 2>&1 || true
+  # Phase 1.1's invoke made Lambda create this log group outside the stack.
+  if [ "${SOURCE_KEY_INVOKED}" = "1" ]; then
+    aws logs delete-log-group --log-group-name "/aws/lambda/${SOURCE_KEY_FN}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -231,6 +235,7 @@ if [ "${REVERT_RC}" != "0" ]; then
 fi
 assert_source_key "drift --revert of a swapped key"
 # The revert uploaded the template's inline code, not the out-of-band one.
+SOURCE_KEY_INVOKED=1
 aws lambda invoke --function-name "${SOURCE_KEY_FN}" --region "${REGION}" \
   "${OOB_DIR}/invoke.json" >/dev/null
 if [ "$(cat "${OOB_DIR}/invoke.json")" != '"v1"' ]; then

@@ -397,3 +397,23 @@ describe('an object whose write-only members are filled together (go-to-k/cdkd#8
     expect(sdkRevertWriteOnlyNames(template('***'), read, paths)).toEqual([]);
   });
 });
+
+describe('the together-or-not rule is per holding object (go-to-k/cdkd#8454)', () => {
+  const paths = [
+    ['Instances', 'Master', 'Secret'],
+    ['Instances', 'Core', 'Secret'],
+  ];
+  const read = { Instances: { Master: { Size: 1 }, Core: { Size: 2 } } };
+  const template = {
+    Instances: { Master: { Size: 1, Secret: '***' }, Core: { Size: 2, Secret: 'core-secret' } },
+  };
+
+  it('a masked member blocks only its own object; a sibling object still fills', () => {
+    expect(sdkRevertWriteOnlyNames(template, read, paths)).toEqual(['Instances']);
+    const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template, ['Instances'], paths);
+    expect(filled.desired).toEqual({
+      Instances: { Master: { Size: 1 }, Core: { Size: 2, Secret: 'core-secret' } },
+    });
+    expect(filled.skipped).toEqual(['Instances']);
+  });
+});
