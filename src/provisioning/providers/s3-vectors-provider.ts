@@ -56,6 +56,8 @@ import { reportCreatedResource } from '../created-resource-sink.js';
 import {
   applyVectorBucketLoggingUpdate,
   checkDesiredVectorBucketLogging,
+  clearVectorBucketLoggingWrite,
+  noteVectorBucketLoggingWrite,
   readVectorBucketLoggingInto,
   vectorBucketLoggingStatus,
 } from './s3-vectors/logging.js';
@@ -325,6 +327,7 @@ export class S3VectorsProvider implements ResourceProvider {
     // removal turns logging off, as CloudFormation does (s3-vectors/logging.ts).
     const effectiveProperties = await applyVectorBucketLoggingUpdate(
       this.getClient(),
+      this.providerRegion ?? '',
       physicalId,
       desiredLogging,
       properties,
@@ -531,7 +534,9 @@ export class S3VectorsProvider implements ResourceProvider {
       reportCreatedResource(logicalId, resourceType, vectorBucketName);
 
       // PR #8389: CreateVectorBucket has no logging member, and logging is off
-      // on a new bucket, so only a declared configuration is sent.
+      // on a new bucket, so only a declared configuration is sent. Either way
+      // this create decided the logging, noted for the capture after it.
+      clearVectorBucketLoggingWrite(this.providerRegion ?? '', vectorBucketName);
       if (logging !== undefined) {
         await this.getClient().send(
           new PutVectorBucketLoggingCommand({
@@ -540,6 +545,7 @@ export class S3VectorsProvider implements ResourceProvider {
           })
         );
       }
+      noteVectorBucketLoggingWrite(this.providerRegion ?? '', vectorBucketName, logging);
 
       this.logger.debug(`Successfully created S3 VectorBucket ${logicalId}: ${vectorBucketName}`);
 
@@ -813,7 +819,7 @@ export class S3VectorsProvider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     _resourceType: string,
-    properties?: Record<string, unknown>,
+    _properties?: Record<string, unknown>,
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     let resp;
@@ -885,12 +891,12 @@ export class S3VectorsProvider implements ResourceProvider {
         `S3Vectors GetVectorBucket(${physicalId}) returned no vectorBucketArn; skipping Tags readback`
       );
     }
-    // PR #8389: no extra call on the capture right after cdkd's own write.
+    // PR #8389: no extra call on the capture right after a logging write.
     await readVectorBucketLoggingInto(
       result,
       this.getClient(),
+      this.providerRegion ?? '',
       physicalId,
-      properties,
       context,
       (error) => this.isNotFoundError(error),
       (message) => this.logger.debug(message)

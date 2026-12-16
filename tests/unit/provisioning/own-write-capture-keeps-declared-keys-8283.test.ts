@@ -83,6 +83,7 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   'src/provisioning/providers/s3-bucket-policy-own-write.ts': ['AWS::S3::BucketPolicy'],
   'src/provisioning/providers/s3-bucket-policy-provider.ts': ['AWS::S3::BucketPolicy'],
   'src/provisioning/providers/s3-bucket/read-state.ts': ['AWS::S3::Bucket'],
+  'src/provisioning/providers/s3-vectors/logging.ts': ['AWS::S3Vectors::VectorBucket'],
   'src/provisioning/providers/secretsmanager-secret/read-state.ts': [
     'AWS::SecretsManager::Secret',
   ],

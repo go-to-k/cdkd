@@ -33,6 +33,7 @@ import {
   PutVectorBucketLoggingCommand,
 } from '@aws-sdk/client-s3vectors';
 import { S3VectorsProvider } from '../../../src/provisioning/providers/s3-vectors-provider.js';
+import { resetVectorBucketLoggingWritesForTests } from '../../../src/provisioning/providers/s3-vectors/logging.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
 import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
@@ -62,6 +63,13 @@ const SDK_LOGGING = {
     targetBucket: 'log-bucket',
     targetPrefix: 'vlogs/',
     targetObjectKeyFormat: { partitionedPrefix: { partitionDateSource: 'EventTime' } },
+  },
+};
+const SDK_LOGGING_2 = {
+  loggingEnabled: {
+    targetBucket: 'log-bucket',
+    targetPrefix: 'other/',
+    targetObjectKeyFormat: { partitionedPrefix: { partitionDateSource: 'DeliveryTime' } },
   },
 };
 const LOGGING_2 = {
@@ -105,6 +113,7 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
 
   beforeEach(() => {
     provider = new S3VectorsProvider();
+    resetVectorBucketLoggingWritesForTests();
     arm();
   });
 
@@ -379,42 +388,84 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
     const loggingReads = () =>
       mockSend.mock.calls.filter(([c]) => c instanceof GetVectorBucketLoggingCommand).length;
 
-    it('on the capture after its own write, takes a declared configuration without a read', async () => {
+    const capture = (properties: Record<string, unknown>) =>
+      provider.readCurrentState(NAME, 'VB', TYPE, properties, {
+        afterOwnWrite: true,
+      }) as Promise<Record<string, unknown>>;
+
+    it('after a create that sent logging, the capture takes it without a read', async () => {
+      await provider.create('VB', TYPE, { VectorBucketName: NAME, LoggingConfiguration: LOGGING });
       arm({});
-      const state = (await provider.readCurrentState(
-        NAME,
-        'VB',
-        TYPE,
-        { VectorBucketName: NAME, LoggingConfiguration: LOGGING },
-        { afterOwnWrite: true }
-      )) as Record<string, unknown>;
+      const state = await capture({ VectorBucketName: NAME, LoggingConfiguration: LOGGING });
       expect(loggingReads()).toBe(0);
       expect(state['LoggingConfiguration']).toEqual(LOGGING);
     });
 
-    it('on the capture after its own write, an absent configuration is off without a read', async () => {
+    it('after a create without logging (a new bucket starts off), no read and no key', async () => {
+      await provider.create('VB', TYPE, { VectorBucketName: NAME });
       arm(SDK_LOGGING);
-      const state = await provider.readCurrentState(NAME, 'VB', TYPE, { VectorBucketName: NAME }, {
-        afterOwnWrite: true,
-      });
+      const state = await capture({ VectorBucketName: NAME });
       expect(loggingReads()).toBe(0);
       expect(state).not.toHaveProperty('LoggingConfiguration');
     });
 
-    it('on the capture after its own write, an unusable (skipped) configuration is read from AWS', async () => {
+    it('after an update that sent logging (change, or the removal), no read', async () => {
+      const base = { VectorBucketName: NAME };
+      await provider.update('VB', NAME, TYPE, { ...base, LoggingConfiguration: LOGGING_2 }, {
+        ...base,
+        LoggingConfiguration: LOGGING,
+      });
+      arm({});
+      expect((await capture({ ...base, LoggingConfiguration: LOGGING_2 }))['LoggingConfiguration']).toEqual(
+        LOGGING_2
+      );
+      await provider.update('VB', NAME, TYPE, base, { ...base, LoggingConfiguration: LOGGING_2 });
       arm(SDK_LOGGING);
-      const state = (await provider.readCurrentState(
-        NAME,
-        'VB',
-        TYPE,
-        { VectorBucketName: NAME, LoggingConfiguration: 'logs' },
-        { afterOwnWrite: true }
-      )) as Record<string, unknown>;
+      expect(await capture(base)).not.toHaveProperty('LoggingConfiguration');
+      expect(loggingReads()).toBe(0);
+    });
+
+    it('after an update that sent NO logging call (tags only), the capture reads AWS', async () => {
+      const base = { VectorBucketName: NAME, LoggingConfiguration: LOGGING };
+      await provider.update('VB', NAME, TYPE, { ...base, Tags: [{ Key: 'k', Value: 'v' }] }, base);
+      expect(putInputs()).toEqual([]);
+      // AWS holds another configuration (changed out of band): the baseline keeps it.
+      arm(SDK_LOGGING_2);
+      const state = await capture({ ...base, Tags: [{ Key: 'k', Value: 'v' }] });
+      expect(loggingReads()).toBe(1);
+      expect(state['LoggingConfiguration']).toEqual(LOGGING_2);
+    });
+
+    it("a note an earlier failed update left behind is cleared by the next update's own decision", async () => {
+      const base = { VectorBucketName: NAME };
+      // The logging Put lands, then the tag call fails: no capture runs.
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (command instanceof GetVectorBucketCommand) {
+          return { vectorBucket: { vectorBucketName: NAME, vectorBucketArn: ARN } };
+        }
+        if ((command as object).constructor.name === 'TagResourceCommand') throw new Error('denied');
+        return {};
+      });
+      await expect(
+        provider.update('VB', NAME, TYPE, { ...base, LoggingConfiguration: LOGGING, Tags: [{ Key: 'k', Value: 'v' }] }, base)
+      ).rejects.toThrow();
+      // The next update sends no logging call; its capture must read, not take the stale note.
+      arm(SDK_LOGGING_2);
+      await provider.update('VB', NAME, TYPE, { ...base, LoggingConfiguration: LOGGING }, { ...base, LoggingConfiguration: LOGGING });
+      const state = await capture({ ...base, LoggingConfiguration: LOGGING });
+      expect(loggingReads()).toBe(1);
+      expect(state['LoggingConfiguration']).toEqual(LOGGING_2);
+    });
+
+    it('with no write noted at all, the own-write capture reads AWS', async () => {
+      arm(SDK_LOGGING);
+      const state = await capture({ VectorBucketName: NAME, LoggingConfiguration: LOGGING });
       expect(loggingReads()).toBe(1);
       expect(state['LoggingConfiguration']).toEqual(LOGGING);
     });
 
-    it('every other read (drift, import) reads AWS even with a declared configuration', async () => {
+    it('every other read (drift, import) reads AWS, even right after a write', async () => {
+      await provider.create('VB', TYPE, { VectorBucketName: NAME, LoggingConfiguration: LOGGING });
       arm({});
       const state = await provider.readCurrentState(NAME, 'VB', TYPE, {
         VectorBucketName: NAME,
@@ -455,6 +506,46 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
       const send = buildRevertNewProperties(changes, observed, aws, { absentMeansDefault: split.reset });
       return { changes, split, send };
     }
+
+    it('an accepted out-of-band configuration survives a tags-only update: no drift, nothing reverted', async () => {
+      // `drift --accept` put the live logging into the baseline; the template
+      // declares none. A later deploy changes only the tags.
+      const properties = { VectorBucketName: NAME };
+      await provider.update('VB', NAME, TYPE, { ...properties, Tags: [{ Key: 'k', Value: 'v' }] }, properties);
+      expect(putInputs()).toEqual([]);
+      arm(SDK_LOGGING);
+      const captured = (await provider.readCurrentState(
+        NAME,
+        'VB',
+        TYPE,
+        { ...properties, Tags: [{ Key: 'k', Value: 'v' }] },
+        { afterOwnWrite: true }
+      )) as Record<string, unknown>;
+      expect(captured['LoggingConfiguration']).toEqual(LOGGING);
+      // The next drift: AWS still holds the accepted configuration.
+      const resource: ResourceState = {
+        physicalId: NAME,
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        properties: { ...properties, Tags: [{ Key: 'k', Value: 'v' }] },
+        observedProperties: captured,
+      };
+      stampCcUnsetKeysAtCapture(resource, provider);
+      expect(resource.ccUnsetKeysAtCapture ?? []).not.toContain('LoggingConfiguration');
+      const changes = await computeDriftChanges({
+        resource,
+        logicalId: 'VB',
+        provider,
+        comparisonBaseline: captured,
+        aws: captured,
+        resolvePrincipalUniqueId: async () => undefined,
+      });
+      expect(changes).toEqual([]);
+      expect(unsetKeyRevertSplit(TYPE, resource, changes, captured, { ccRead: false, provider })).toEqual({
+        reset: [],
+        refused: [],
+      });
+    });
 
     it('reports the drift, resets the key, and update() turns logging off', async () => {
       const observed = { VectorBucketName: NAME, Tags: [] };

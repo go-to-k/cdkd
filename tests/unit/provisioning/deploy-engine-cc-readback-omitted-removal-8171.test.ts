@@ -606,4 +606,24 @@ describe('a generated sample of the population through both entry points (#8171)
     }
     expect(missed).toEqual([]);
   });
+
+  it('skips a key holding a nested create-only path: its removal is a replacement, refused as one', async () => {
+    // The excluded shape, pinned so the skip cannot hide a regression: a
+    // stateful type's key holding only nested create-only paths.
+    const type = 'AWS::MSK::Channel';
+    const property = 'S3DestinationConfiguration';
+    expect(holdsCreateOnly(type).has(property)).toBe(true);
+    expect(fixed('cfn-registry-create-only-paths.json', type).has(property)).toBe(false);
+    expect(rows.some((r) => r.type === type && r.property === property)).toBe(false);
+    const rec = record(type, { [property]: VALUE }, { observedProperties: {}, ccReadModelOmittedKeys: [property] });
+    const p = provider();
+    let code: string | undefined;
+    try {
+      await makeEngine(p, backend({ R: rec })).deploy(STACK, template(type, {}));
+    } catch (error) {
+      code = (error as { code?: string }).code;
+    }
+    expect(code).toBe('STATEFUL_REPLACE_BLOCKED');
+    expect(p['update']!.mock.calls.length).toBe(0);
+  });
 });
