@@ -369,7 +369,7 @@ the flags. On this command they resolve the following:
 | Reference | Result |
 | --- | --- |
 | `Ref`, `Fn::Sub`, `Fn::Join`, pseudo parameters | Resolved under either flag. |
-| `Fn::GetAtt` | Resolved under `--from-state`. Dropped with a warning under `--from-cfn-stack`. |
+| `Fn::GetAtt` | Resolved under `--from-state`. Under `--from-cfn-stack`, read from the deployed resource through Cloud Control, as [Value resolution in local execution](local-emulation-value-resolution.md#what-each-flag-can-resolve) describes; dropped with a warning naming the cause when the read fails. |
 | `Fn::ImportValue`, `Fn::GetStackOutput` | Resolved from the active state source, also when nested inside `Fn::Join`, `Fn::Sub` or `Fn::Select`. With neither flag, a warning names both. |
 | `{{resolve:...}}` in `Environment` | Looked up before any container starts. |
 | `{{resolve:...}}` in `Command`, `EntryPoint` or a health-check command | Refused. Move it to `Environment` or `Secrets`. |

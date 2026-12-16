@@ -336,8 +336,8 @@ from a copy read from cdkd's state, which records the attributes. From a copy
 read from CloudFormation, `cdkd local start-service`, `start-alb`,
 `start-web-function`, `start-microvm`, `start-agentcore` and
 `start-cloudfront` read it from the deployed resource on the side the record
-came from. `local run-task`, `invoke`, `start-api` and `invoke-agentcore` do
-not read it back: it is dropped with a warning, so set it with `--env-vars`.
+came from, and so do `local run-task`, `invoke`, `start-api` and
+`invoke-agentcore`.
 
 When a copy is missing, a warning says so:
 

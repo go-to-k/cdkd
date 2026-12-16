@@ -1,0 +1,133 @@
+import type { LocalStateProvider } from 'cdk-local';
+import {
+  ecsTargetTaskDefinitions,
+  prefetchEcsStateAttributes,
+  prefetchStateAttributes,
+  sharedEcsPrefetchScope,
+  type EcsPrefetchScope,
+} from 'cdk-local/internal';
+import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
+
+/**
+ * The `--from-cfn-stack` attribute read-back for cdkd's own `local` commands
+ * (go-to-k/cdkd#8431), over cdk-local's `prefetchStateAttributes`.
+ *
+ * A CloudFormation stack listing carries physical ids, not attribute values,
+ * so an `Fn::GetAtt` the record does not capture (`QUEUE_ARN: Fn::GetAtt
+ * <Queue>.Arn`) would drop. The CFn provider reads it from the deployed
+ * resource through Cloud Control `GetResource` (as the caller); cdkd's S3
+ * `--from-state` provider has no `resolveAttribute`, so there the read-back is
+ * a no-op and the record is returned unchanged.
+ *
+ * The contract every caller keeps:
+ * - after `load()` and before `dispose()`, on the SAME provider (in AWS
+ *   Emulator mixed mode the workload's own, which owns the record);
+ * - the returned map is a copy: substitute only the values passed against it,
+ *   and keep the loaded map for any other reader (start-api's authorizers);
+ * - pass only the values actually substituted (an `--env-vars` override is
+ *   never read back);
+ * - before the deployed-env fallback, which then fills only what is still
+ *   unresolved;
+ * - a failed read leaves the attribute absent, and the substitution's
+ *   unresolved reason then names the read-back failure.
+ */
+
+/**
+ * A state provider of either declaration: cdk-local's `LocalStateProvider`
+ * declares `resolveAttribute`, cdkd's own interface (the S3 `--from-state`
+ * provider, which has none) does not, so it is looked up at run time.
+ */
+type StateProviderLike = object;
+
+/** The read-back method of `provider`, bound, or `undefined` when it has none. */
+function readBackOf(
+  provider: StateProviderLike | undefined
+): Pick<LocalStateProvider, 'resolveAttribute'> | undefined {
+  const p = provider as Partial<Pick<LocalStateProvider, 'resolveAttribute'>> | undefined;
+  return typeof p?.resolveAttribute === 'function'
+    ? { resolveAttribute: p.resolveAttribute.bind(provider) }
+    : undefined;
+}
+
+/** cdk-local's resource map, which cdkd's loaded records satisfy. */
+type StateResources = Parameters<typeof prefetchStateAttributes>[1];
+
+/**
+ * An attribute a Lambda / AgentCore env (or a name) never reads back: one that
+ * holds a credential by its type ({@link isSecretValuedAttribute}) or its name
+ * ({@link isSensitiveAttributeName}). Such a value would land on the
+ * `docker run` argv as `-e KEY=<secret>`; left unread it stays unresolved, and
+ * the deployed-env fallback (`local invoke` / `start-api`) fills it value-less
+ * as before. `local run-task` reads every key instead: its container resolver
+ * classifies a secret read itself (value-less `-e KEY`, refused on the argv).
+ */
+export function isSecretAttributeRead(resourceType: string, attribute: string): boolean {
+  return isSecretValuedAttribute(resourceType, attribute) || isSensitiveAttributeName(attribute);
+}
+
+/**
+ * Read back the uncaptured, non-secret `Fn::GetAtt` attributes `values` read,
+ * returning the resource map to substitute THOSE values against. The same map
+ * when nothing was read (no `resolveAttribute`, no such attribute).
+ */
+export async function readBackStateAttributes<R extends object>(
+  provider: StateProviderLike | undefined,
+  resources: R,
+  values: readonly unknown[]
+): Promise<R> {
+  const readBack = readBackOf(provider);
+  if (!readBack || values.length === 0) return resources;
+  return (await prefetchStateAttributes(
+    readBack,
+    resources as unknown as StateResources,
+    values,
+    isSecretAttributeRead
+  )) as unknown as R;
+}
+
+/**
+ * The ECS form for `local run-task`: every `Environment` value, `Secrets`
+ * `ValueFrom` and non-secret `Command` / `EntryPoint` / `HealthCheck.Command`
+ * element of the scoped task definitions and containers. A secret attribute in
+ * `Environment` IS read: cdkd's container resolver passes it value-less, and
+ * refuses one in an argv element or a `ValueFrom` (`secretAttributeRead` /
+ * `secretValueFromReason`), against the read-back map.
+ *
+ * `target` limits the read to its task definitions (`ecsTargetTaskDefinitions`);
+ * `containers` to the named containers (a mixed-mode group's own record), and
+ * `shared` to every container but those routed apart (the base record's
+ * share, cdk-local's `sharedEcsPrefetchScope`).
+ */
+export async function readBackEcsTaskAttributes<R extends object>(
+  provider: StateProviderLike | undefined,
+  resources: R,
+  stack: unknown,
+  scope: { target: string | undefined; containers?: readonly string[]; shared?: boolean }
+): Promise<R> {
+  const readBack = readBackOf(provider);
+  if (!readBack) return resources;
+  const cdkLocalStack = stack as Parameters<typeof prefetchEcsStateAttributes>[2];
+  const prefetchScope: EcsPrefetchScope = scope.shared
+    ? sharedEcsPrefetchScope(cdkLocalStack, scope.target)
+    : {
+        taskDefinitions: ecsTargetTaskDefinitions(scope.target, cdkLocalStack),
+        ...(scope.containers && {
+          container: (name: string) => scope.containers!.includes(name),
+        }),
+      };
+  return (await prefetchEcsStateAttributes(
+    readBack as LocalStateProvider,
+    resources as unknown as StateResources,
+    cdkLocalStack,
+    prefetchScope
+  )) as unknown as R;
+}
+
+/** {@link readBackStateAttributes} over the values of an env map (none when absent). */
+export function readBackEnvAttributes<R extends object>(
+  provider: StateProviderLike | undefined,
+  resources: R,
+  env: Readonly<Record<string, unknown>> | undefined
+): Promise<R> {
+  return readBackStateAttributes(provider, resources, env ? Object.values(env) : []);
+}

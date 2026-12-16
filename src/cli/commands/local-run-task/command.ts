@@ -378,7 +378,8 @@ async function runTask(
     const { context: imageContext, stateRecordRegion } = await buildEcsImageResolutionContext(
       candidate,
       stateProvider,
-      options
+      options,
+      target
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
     // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`

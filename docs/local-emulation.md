@@ -707,9 +707,9 @@ The handler's calls follow the same split: `GetSecretValue` reaches real AWS,
 cdkd's state, which records the attributes. From a copy read from
 CloudFormation, `start-service`, `start-alb`, `start-web-function`,
 `start-microvm`, `start-agentcore` and `start-cloudfront` read it from the
-deployed resource on the side the record came from; `run-task`, `invoke`,
-`start-api` and `invoke-agentcore` drop it with a warning, so set it with
-`--env-vars`.
+deployed resource on the side the record came from, and so do `run-task`,
+`invoke`, `start-api` and `invoke-agentcore`, each with the provider of the
+workload whose record it substitutes.
 
 When one side has no copy, the names of its resources cannot be resolved, and
 a warning names the side and why; the excepted resources then keep the

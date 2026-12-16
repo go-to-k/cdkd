@@ -293,10 +293,11 @@ Three things are specific to this command:
 - Under `--from-state`, cross-stack references (`Fn::ImportValue`,
   `Fn::GetStackOutput`) are dropped. With `--watch`, state is read again on
   every reload.
-- Under `--from-cfn-stack`, `Ref` and `Fn::ImportValue` are resolved. A
-  Lambda's other intrinsic variables (`Fn::GetAtt` and the rest) are read back
-  from the deployed function's configuration and kept off the `docker run`
-  command line, as for
+- Under `--from-cfn-stack`, `Ref` and `Fn::ImportValue` are resolved, and an
+  `Fn::GetAtt` in a Lambda's variables is read from the deployed resource. The
+  Lambda's other intrinsic variables (a credential-holding `Fn::GetAtt`, an
+  attribute that read missed, and the rest) are read back from the deployed
+  function's configuration and kept off the `docker run` command line, as for
   [`local invoke`](local-invoke.md#what-from-cfn-stack-recovers). A variable
   the deployed function lacks is dropped with a warning.
 

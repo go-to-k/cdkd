@@ -43,6 +43,7 @@ import {
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { type ResolvedAgentCoreRuntime } from '../../../local/agentcore-resolver.js';
 import { resolveEnvVars } from '../../../local/env-resolver.js';
+import { readBackEnvAttributes } from '../../../local/state-attribute-readback.js';
 import { type SubstitutionContext } from '../../../local/state-resolver.js';
 import { substituteEnvVarsJudgedAsync } from '../../../local/cross-stack-watch.js';
 import {
@@ -144,7 +145,13 @@ async function buildContainerEnvWith(
 
   if (stateProvider && loaded) {
     const subContext: SubstitutionContext = {
-      resources: imageContext?.stateResources ?? loaded.resources,
+      // An `Fn::GetAtt` the `--from-cfn-stack` record does not carry, read back
+      // from the deployed resource for this env only (go-to-k/cdkd#8431).
+      resources: await readBackEnvAttributes(
+        stateProvider,
+        imageContext?.stateResources ?? loaded.resources,
+        templateEnv
+      ),
       consumerRegion: loaded.region,
       // A cross-stack value carrying a token is resolved at the boundary,
       // against the PRODUCER's region; the key then lands in `sensitiveKeys`.

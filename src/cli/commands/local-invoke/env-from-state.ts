@@ -39,6 +39,7 @@ import {
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { fillFromDeployedFunctionEnv, physicalIdOfType } from '../../../local/deployed-env-fill.js';
+import { readBackEnvAttributes } from '../../../local/state-attribute-readback.js';
 import { classifyExecutionRoleArnFromState } from './execution-role.js';
 import type { LocalStateProvider } from 'cdk-local';
 import {
@@ -196,7 +197,11 @@ async function resolveInvokeTemplateEnvWith(
           lambda.logicalId
         );
         const subContext: SubstitutionContext = {
-          resources: loaded.resources,
+          // An `Fn::GetAtt` the `--from-cfn-stack` record does not carry, read
+          // back from the deployed resource BEFORE the deployed-env fallback
+          // below (go-to-k/cdkd#8431). Only the env this function substitutes:
+          // `--env-vars`-overridden keys are already out of `templateEnv`.
+          resources: await readBackEnvAttributes(stateProvider, loaded.resources, templateEnv),
           consumerRegion: loaded.region,
           // A cross-stack value carrying a token is resolved at the boundary,
           // against the PRODUCER's region, which cdk-local passes in. The key

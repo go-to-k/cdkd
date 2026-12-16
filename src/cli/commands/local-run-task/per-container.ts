@@ -15,6 +15,7 @@ import {
   stateSsmParametersForImageContext,
 } from './image-context.js';
 import type { LocalRunTaskOptions } from './types.js';
+import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
 
 type EcsTask = ReturnType<typeof resolveEcsTaskTarget>;
 type ImageContext = Parameters<typeof resolveEcsTaskTarget>[2];
@@ -148,7 +149,14 @@ export async function applyPerContainerNames(
       delete ownContext.stateParameters;
       delete ownContext.stateSensitiveParameters;
       if (loaded) {
-        ownContext.stateResources = loaded.resources;
+        // This group's uncaptured `Fn::GetAtt`, read back by ITS provider, the
+        // side that owns the record (go-to-k/cdkd#8431).
+        ownContext.stateResources = await readBackEcsTaskAttributes(
+          provider,
+          loaded.resources,
+          candidate,
+          { target, containers: names }
+        );
         Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
       } else {
         delete ownContext.stateResources;
