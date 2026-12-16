@@ -83,7 +83,6 @@ import { mixedModeEmulatorOverride } from '../../../src/local/local-aws-wiring.j
 import {
   EMULATOR_FROM_STATE_LABEL,
   REAL_FROM_STATE_LABEL,
-  resetEmulatorCopySources,
   stateMissReason,
 } from '../../../src/local/mixed-mode-state.js';
 import { StateError } from '../../../src/utils/error-handler/base-errors.js';
@@ -163,7 +162,6 @@ beforeEach(() => {
   ssm.configs.length = 0;
   emuCfn.holds = false;
   emuCfn.asked = [];
-  resetEmulatorCopySources();
   loader.inFlight = 0;
   loader.maxInFlight = 0;
   warn.mockReset();

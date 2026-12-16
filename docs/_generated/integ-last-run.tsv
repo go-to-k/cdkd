@@ -389,7 +389,7 @@ local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph cl
 local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
 local-invoke-agentcore	2026-11-13T05:08:51Z	PASS	105	verify.sh	rc ok, #6160
 local-invoke-agentcore-from-state	2026-11-29T13:00:21Z	PASS	358	verify.sh	rc ok, orph clean; #7208 full sweep
-local-invoke-aws-emulator-mixed-cfn	2026-12-15T18:42:49Z	PASS	261	verify.sh	rc ok, orph clean, docker clean; A/B/E/D/C arms, per-run stack name; linked cdk-local d164a7d (v0.172.0)
+local-invoke-aws-emulator-mixed-cfn	2026-12-16T00:53:52Z	PASS	250	verify.sh	rc ok, orph clean, docker clean; A/B/E/D/C arms; installed cdk-local 0.172.0
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
 local-invoke-container	2026-11-13T07:02:34Z	PASS	40	verify.sh	rc ok, docker sweep clean (#6192)
 local-invoke-dotnet	2026-11-05T06:48:54Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed

@@ -117,11 +117,6 @@ export function settleEmulatorCopySource(
   emulatorCopySources.set(stackName, served ? 'cloudformation' : 'absent');
 }
 
-/** Test hook: forget every {@link emulatorCopySource} answer. */
-export function resetEmulatorCopySources(): void {
-  emulatorCopySources.clear();
-}
-
 /**
  * The reason a miss reports: the loader's TERMINAL warning (the one ending
  * "Falling back."), not an earlier informational one such as a case-variant
