@@ -3,8 +3,11 @@
  * `Fn::Join` / `Fn::Sub`, or one beside another key) is invalid
  * CloudFormation CDK never synthesizes. It engages none of the PR's
  * repository-record machinery and resolves exactly as before the PR: each
- * shape's outcome (kind, URI, STS calls) is the one origin/main produced,
- * measured by running this same file against an origin/main extract.
+ * shape's outcome (kind, URI, STS calls) is the one origin/main produced.
+ *
+ * The {@link MAIN} table is that record: this file's cases were run on an
+ * origin/main extract at 0c3d76080 (cdk-local 0.174.0 from its lockfile), each
+ * outcome string captured, and pasted here unchanged.
  */
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -120,9 +123,6 @@ afterEach(() => {
   sts.calls = 0;
 });
 
-const RECORD = process.env['CDKD_8440_RECORD'];
-const recorded: Record<string, string> = {};
-
 describe('a multi-key image object resolves as on origin/main (go-to-k/cdkd#8440)', () => {
   const CASES = Object.entries(SHAPES).flatMap(([shape, image]) =>
     Object.entries(SOURCES).flatMap(([source, opts]) => [
@@ -131,17 +131,11 @@ describe('a multi-key image object resolves as on origin/main (go-to-k/cdkd#8440
     ])
   );
   it.each(CASES)('%s', async (name, run) => {
-    const got = await run();
-    if (RECORD) {
-      recorded[name] = got;
-      (await import('node:fs')).writeFileSync(RECORD, JSON.stringify(recorded, null, 2));
-      return;
-    }
-    expect(got).toBe(MAIN[name]);
+    expect(await run()).toBe(MAIN[name]);
   });
 });
 
-/** origin/main's outcomes, recorded by running this file there with CDKD_8440_RECORD. */
+/** origin/main's outcomes at 0c3d76080 (see the header). */
 const MAIN: Record<string, string> = {
   "run-task | Sub beside a non-intrinsic key | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
   "invoke-agentcore | Sub beside a non-intrinsic key | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
