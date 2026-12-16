@@ -1270,3 +1270,47 @@ describe('round 7: a property map is walked value by value (go-to-k/cdkd#8440)',
     expect(sts.calls).toHaveLength(0);
   });
 });
+
+describe('round 8: authorizer and artifact structures are walked value by value (go-to-k/cdkd#8440)', () => {
+  const ACCOUNT_SUB = { 'Fn::Sub': '${AWS::AccountId}-x' };
+  type Where = 'authorizer' | 'artifact';
+  /** Place `structure` inside the runtime's authorizer or artifact. */
+  function stackWithStructure(where: Where, structure: Record<string, unknown>): StackInfo {
+    const stack = agentStack('public.ecr.aws/x/y:1');
+    const props = stack.template.Resources!['Agent']!.Properties as Record<string, unknown>;
+    if (where === 'authorizer') {
+      props['AuthorizerConfiguration'] = {
+        CustomJWTAuthorizer: { DiscoveryUrl: 'https://idp.example.com/x', ...structure },
+      };
+    } else {
+      props['AgentRuntimeArtifact'] = {
+        ...(props['AgentRuntimeArtifact'] as Record<string, unknown>),
+        ...structure,
+      };
+    }
+    return stack;
+  }
+
+  it.each<[string, Where, Record<string, unknown>]>([
+    // 1: a key NAMED `Ref` beside a value reading the account.
+    ['a key named Ref beside an account read', 'artifact', { Ref: 'literal', Extra: ACCOUNT_SUB }],
+    ['a key named Ref beside an account read', 'authorizer', { Ref: 'literal', Extra: ACCOUNT_SUB }],
+    // 2: a field that IS a `Ref AWS::AccountId` intrinsic.
+    ['a Ref AWS::AccountId field', 'artifact', { Extra: { Ref: 'AWS::AccountId' } }],
+    ['a Ref AWS::AccountId field', 'authorizer', { AllowedClients: [{ Ref: 'AWS::AccountId' }] }],
+    // 3: a multi-key map whose first key is `Ref` / `Fn::Sub` is no intrinsic.
+    ['a multi-key map led by Ref', 'artifact', { Extra: { Ref: 'literal', Inner: ACCOUNT_SUB } }],
+    ['a multi-key map led by Ref', 'authorizer', { Extra: { Ref: 'literal', Inner: ACCOUNT_SUB } }],
+    ['a multi-key map led by Fn::Sub', 'artifact', { Extra: { 'Fn::Sub': 'lit', Inner: ACCOUNT_SUB } }],
+    ['a multi-key map led by Fn::Sub', 'authorizer', { Extra: { 'Fn::Sub': 'lit', Inner: ACCOUNT_SUB } }],
+  ])('invoke-agentcore: %s in the %s asks the account once', async (_, where, structure) => {
+    const stack = stackWithStructure(where, structure);
+    await buildAgentCoreImageContext(
+      stack,
+      provider(SOURCES[1]!, 'us-east-1') as never,
+      { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(sts.calls).toHaveLength(1);
+  });
+});
