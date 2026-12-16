@@ -29,6 +29,47 @@ type Paths = ReadonlyArray<readonly string[]>;
 const present = (value: unknown): boolean => value !== undefined && value !== null;
 
 /**
+ * Write-only paths an SDK provider's read DOES return, under another key: a
+ * CloudFormation legacy spelling whose value the read reports in the current
+ * one. Filling the template's legacy member into a container the read built
+ * would send both spellings. Dotted, `*` for a list element.
+ */
+const SDK_READ_RESPELLED_WRITE_ONLY_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  // The read reports `SourceSecurityGroupId`.
+  ['AWS::EC2::SecurityGroup', new Set(['SecurityGroupIngress.*.SourceSecurityGroupName'])],
+  [
+    'AWS::S3::Bucket',
+    new Set([
+      // The read reports `Expiration` / `NoncurrentVersionExpiration` /
+      // `NoncurrentVersionTransitions` / `Transitions`, and a replication
+      // rule's prefix as its `Filter` when it has one.
+      'LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
+      'LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
+      'LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
+      'LifecycleConfiguration.Rules.*.Transition',
+      'ReplicationConfiguration.Rules.*.Prefix',
+    ]),
+  ],
+]);
+
+/** {@link SDK_READ_RESPELLED_WRITE_ONLY_PATHS}, for its staleness test. */
+export function sdkReadRespelledWriteOnlyPaths(): ReadonlyMap<string, ReadonlySet<string>> {
+  return SDK_READ_RESPELLED_WRITE_ONLY_PATHS;
+}
+
+/**
+ * The write-only paths an SDK-routed revert fills ({@link withWriteOnlyGapsFilled}):
+ * NESTED ones, a member of a container the provider may resend whole, minus
+ * those the read reports under another key. A top-level write-only key the
+ * read lacks was never sent by a revert, and is not now: the class is a
+ * container sent without its member (go-to-k/cdkd#8427).
+ */
+export function sdkRevertFillPaths(resourceType: string, paths: Paths): Paths {
+  const respelled = SDK_READ_RESPELLED_WRITE_ONLY_PATHS.get(resourceType);
+  return paths.filter((path) => path.length > 1 && !respelled?.has(path.join('.')));
+}
+
+/**
  * `baseline` without each write-only leaf whose position `aws` holds no value
  * at: a read cannot report one, so the baseline's value there is neither a
  * difference nor something to print. A list pairs element `i` with `aws`'s
@@ -129,8 +170,10 @@ export interface WriteOnlyGapsResult {
  * position either bag holds a value at is left alone: the read returned it,
  * or the baseline restores one.
  *
- * A container `desired` lacks is never created, beyond a missing top-level
- * key; `previous` is filled only where it holds the container too. A `*`
+ * `paths` are the caller's choice ({@link sdkRevertFillPaths}); a path of
+ * one segment fills a top-level key both sides lack. A container `desired`
+ * lacks is never created below the top level; `previous` is filled only
+ * where it holds the container too. A `*`
  * pairs `desired`'s items with the template's ({@link pairItems}), then
  * `previous`'s; an unmatched `desired` list is left as it is (`skipped`).
  * Never mutates its inputs; identity when nothing was filled.

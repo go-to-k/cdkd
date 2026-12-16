@@ -43,7 +43,7 @@ import {
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { shownLogicalId } from '../../../deployment/rollback-executor/messages.js';
 import { revertWriteOnlyResendNames } from './revert-write-only.js';
-import { sdkRevertWriteOnlyNames } from './write-only-gaps.js';
+import { sdkRevertFillPaths, sdkRevertWriteOnlyNames } from './write-only-gaps.js';
 import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { lookupDriftedCreateOnlyPaths } from './revert-create-only.js';
 import {
@@ -176,7 +176,7 @@ export async function runRevert(
           const names = sdkRevertWriteOnlyNames(
             record.properties,
             o.awsProperties,
-            getSettledWriteOnlyPropertyPaths(o.resourceType)
+            sdkRevertFillPaths(o.resourceType, getSettledWriteOnlyPropertyPaths(o.resourceType))
           );
           if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
           return [];

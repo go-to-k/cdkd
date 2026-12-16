@@ -36,6 +36,7 @@ import {
   withRespelledDocumentsDeclared,
 } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
+import { sdkRevertFillPaths } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
@@ -805,7 +806,10 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           writeOnlyGaps: {
             resolved: resolvedDeclared,
             names: args.writeOnlyResend,
-            paths: getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+            paths: sdkRevertFillPaths(
+              outcome.resourceType,
+              getSettledWriteOnlyPropertyPaths(outcome.resourceType)
+            ),
           },
         }),
     })
