@@ -86,7 +86,10 @@ import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-igno
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-removals.js';
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
-import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
+import {
+  changedCfnAppliedReadOnlyPaths,
+  dropDeclaredReadOnlyPaths,
+} from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import {
   applyClearedSiblings,
@@ -288,6 +291,24 @@ export async function updateInIdLogScope(
     // go-to-k/cdkd#8048: a declared read-only value leaves both sides, as
     // CloudFormation ignores it; see the helper. One cached DescribeType per type.
     const declaredReadOnly = await getReadOnlyPropertyPaths(resourceType);
+    // go-to-k/cdkd#8460: except a read-only path CloudFormation applies, which
+    // Cloud Control refuses to patch: refuse the change rather than drop it.
+    const undeliverable = changedCfnAppliedReadOnlyPaths(
+      resourceType,
+      cleanPreviousProperties,
+      cleanProperties
+    );
+    if (undeliverable.length > 0) {
+      throw new ProvisioningError(
+        `Failed to update resource ${logicalId}: ${undeliverable.join(', ')} changed, ` +
+          'and Cloud Control refuses to update it (the schema marks it read-only) although ' +
+          'CloudFormation applies it. Deploy the change through the SDK provider: remove the ' +
+          'template keys that route this resource to Cloud Control, or replace the resource',
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
     if (dropDeclaredReadOnlyPaths([cleanPreviousProperties, cleanProperties], declaredReadOnly)) {
       patch = gen(cleanPreviousProperties);
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };

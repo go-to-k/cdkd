@@ -24,7 +24,48 @@
  * declare it in is a different case: the whole-object carry in
  * `cc-nested-create-only-patch.ts` (go-to-k/cdkd#6553) completes such an op
  * from the live model.
+ *
+ * The premise fails for a path in {@link CFN_APPLIED_READ_ONLY_PATHS}: one the
+ * schema marks read-only that CloudFormation was MEASURED to apply. Dropping a
+ * change there would report "no changes" while AWS keeps the old value, and
+ * Cloud Control refuses every patch that names it, so neither route delivers
+ * it. {@link changedCfnAppliedReadOnlyPaths} names such a change so the update
+ * refuses it with its cause instead.
  */
+import { isDeepStrictEqual } from 'node:util';
+
+/**
+ * Read-only paths (dotted, by type) that CloudFormation APPLIES when a
+ * template changes them.
+ *
+ * `AWS::DLM::LifecyclePolicy` `PolicyDetails.CrossRegionCopyConfiguration`
+ * (go-to-k/cdkd#8460, us-east-1): on a custom policy, a CloudFormation stack
+ * update that removed `CopyInterval`, emptied a destination or dropped
+ * `Destinations` read back exactly what it declared, as `UpdateLifecyclePolicy`
+ * with the whole `PolicyDetails` does (what the SDK provider sends). Cloud
+ * Control's `UpdateResource` refused every patch naming the path, a whole
+ * `PolicyDetails` replace included (`Invalid patch update: readOnlyProperties
+ * [...] cannot be updated`).
+ */
+export const CFN_APPLIED_READ_ONLY_PATHS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['AWS::DLM::LifecyclePolicy', ['PolicyDetails.CrossRegionCopyConfiguration']],
+]);
+
+/**
+ * The {@link CFN_APPLIED_READ_ONLY_PATHS} of `resourceType` whose value differs
+ * between `previous` and `desired`: a change the Cloud Control route cannot
+ * deliver and must not drop.
+ */
+export function changedCfnAppliedReadOnlyPaths(
+  resourceType: string,
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>
+): string[] {
+  return (CFN_APPLIED_READ_ONLY_PATHS.get(resourceType) ?? []).filter((path) => {
+    const at = path.split('.');
+    return !isDeepStrictEqual(valueAt(previous, at), valueAt(desired, at));
+  });
+}
 
 /**
  * Drop every dotted read-only path in `readOnlyPaths` from each bag, in place
