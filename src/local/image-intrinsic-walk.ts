@@ -44,7 +44,7 @@ function staticIndex(raw: unknown): number | undefined {
  * `invoke-agentcore`), handing it to `substituteImagePlaceholders` (~3479),
  * which never reads the variable map. The TOP-LEVEL image is read by key
  * whatever its other keys (`tryResolveImageFnJoin` ~3293, `resolveImageUri`):
- * a caller hands the walk that one intrinsic ({@link imageIntrinsicRoot}).
+ * a caller hands the walk those intrinsics ({@link imageIntrinsicRoots}).
  *
  * It answers the STATE need, which must mirror the resolver: over-asking it
  * refuses a run. The ACCOUNT need does not use it ({@link mentionsAccountId}).
@@ -107,37 +107,80 @@ export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor):
 export type ImageConsumer = 'run-task' | 'invoke-agentcore';
 
 /**
- * The one intrinsic a TOP-LEVEL image is read as, whatever its other keys, in
- * the order its consumer's resolver tries them:
- * - `run-task` (`parseContainerImage`, `ecs-task-resolver/image.ts`): a
- *   `Fn::GetAtt` only when it names a repository's `RepositoryUri` / `Arn`
- *   (`tryResolveImageGetAtt`, any other is skipped), then `Fn::Join`
- *   (cdk-local `tryResolveImageFnJoin` ~3293), then the `Fn::Sub` template;
- * - `invoke-agentcore` (cdk-local `resolveImageUri` ~5152-5168): the
- *   `Fn::Sub` template first, then `Fn::Join`; a `Fn::GetAtt` is never read.
+ * The intrinsics a TOP-LEVEL image may be read as, whatever its other keys,
+ * in the order its consumer's resolver tries them, each one included only
+ * while the resolver can still fall through to the next:
+ * - `run-task` (`parseContainerImage`, `ecs-task-resolver/image.ts`, the same
+ *   order as cdk-local's ~8968-8975): a `Fn::GetAtt` naming a repository's
+ *   `RepositoryUri` or `Arn` (`tryResolveImageGetAtt`; any other is
+ *   skipped); then a
+ *   `Fn::Join`, which falls through only as `not-applicable`: an element
+ *   unresolved and no `Ref` / `Fn::GetAtt` object to a repository in it
+ *   (cdk-local `tryResolveImageFnJoin` ~3315; a malformed Join, or one of
+ *   literal elements only, is final);
+ *   then the `Fn::Sub` template (`extractImageString` ~9078-9080).
+ * - `invoke-agentcore` (cdk-local `resolveImageUri` ~5152-5168): a non-empty
+ *   `Fn::Sub` template, else `Fn::Join`; a `Fn::GetAtt` is never read.
  */
-export function imageIntrinsicRoot(
+export function imageIntrinsicRoots(
   image: unknown,
   consumer: ImageConsumer,
   resources: Record<string, { Type?: string }>
-): Record<string, unknown> | undefined {
-  if (!image || typeof image !== 'object' || Array.isArray(image)) return undefined;
+): Array<Record<string, unknown>> {
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return [];
   const obj = image as Record<string, unknown>;
   const sub = obj['Fn::Sub'];
   const hasSub =
-    consumer === 'invoke-agentcore'
-      ? (typeof sub === 'string' && sub.length > 0) ||
-        (Array.isArray(sub) && typeof sub[0] === 'string')
-      : 'Fn::Sub' in obj;
+    (typeof sub === 'string' && sub.length > 0) ||
+    (Array.isArray(sub) && typeof sub[0] === 'string');
   if (consumer === 'invoke-agentcore') {
-    if (hasSub) return { 'Fn::Sub': sub };
-    return 'Fn::Join' in obj ? { 'Fn::Join': obj['Fn::Join'] } : undefined;
+    if (hasSub) return [{ 'Fn::Sub': sub }];
+    return 'Fn::Join' in obj ? [{ 'Fn::Join': obj['Fn::Join'] }] : [];
   }
-  if ('Fn::GetAtt' in obj && repositoryGetAtt(obj['Fn::GetAtt'], resources)) {
-    return { 'Fn::GetAtt': obj['Fn::GetAtt'] };
+  const roots: Array<Record<string, unknown>> = [];
+  // A repository `Fn::GetAtt` is final for the needs: an `Arn` the resolver
+  // cannot build falls through to an image the same unresolved repository
+  // record and account would have to serve, so nothing more is asked.
+  if (repositoryGetAtt(obj['Fn::GetAtt'], resources)) return [{ 'Fn::GetAtt': obj['Fn::GetAtt'] }];
+  if ('Fn::Join' in obj) {
+    const join = obj['Fn::Join'];
+    roots.push({ 'Fn::Join': join });
+    const wellFormed = Array.isArray(join) && join.length === 2 && Array.isArray(join[1]);
+    // Final unless an element may fail to resolve (only an intrinsic can).
+    const literalElements =
+      wellFormed && (join[1] as unknown[]).every((e) => e === null || typeof e !== 'object');
+    if (!wellFormed || literalElements || holdsRepositoryObjectRef(join, resources)) return roots;
   }
-  if ('Fn::Join' in obj) return { 'Fn::Join': obj['Fn::Join'] };
-  return hasSub ? { 'Fn::Sub': sub } : undefined;
+  if (hasSub) roots.push({ 'Fn::Sub': sub });
+  return roots;
+}
+
+/**
+ * Whether any `Ref` / `Fn::GetAtt` OBJECT under `node` names a repository, in
+ * every arm: cdk-local's `findEcrRepositoryRefInTree`, which makes a Join
+ * final (never `not-applicable`) and refuses it without a state record.
+ */
+export function holdsRepositoryObjectRef(
+  node: unknown,
+  resources: Record<string, { Type?: string }>
+): boolean {
+  const isRepo = (lid: unknown) =>
+    typeof lid === 'string' && resources[lid]?.Type === 'AWS::ECR::Repository';
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some((n) => holdsRepositoryObjectRef(n, resources));
+  const o = node as Record<string, unknown>;
+  if (typeof o['Ref'] === 'string') return isRepo(o['Ref']);
+  const getAtt = o['Fn::GetAtt'];
+  if (getAtt !== undefined) {
+    return isRepo(
+      Array.isArray(getAtt)
+        ? getAtt[0]
+        : typeof getAtt === 'string'
+          ? getAtt.split('.')[0]
+          : undefined
+    );
+  }
+  return Object.values(o).some((v) => holdsRepositoryObjectRef(v, resources));
 }
 
 /** `tryResolveImageGetAtt`'s filter: a repository's `RepositoryUri` or `Arn`. */
@@ -149,11 +192,8 @@ function repositoryGetAtt(arg: unknown, resources: Record<string, { Type?: strin
     lid = arg.slice(0, arg.indexOf('.'));
     attr = arg.slice(arg.indexOf('.') + 1);
   }
-  return (
-    typeof lid === 'string' &&
-    resources[lid]?.Type === 'AWS::ECR::Repository' &&
-    (attr === 'RepositoryUri' || attr === 'Arn')
-  );
+  if (typeof lid !== 'string' || resources[lid]?.Type !== 'AWS::ECR::Repository') return false;
+  return attr === 'RepositoryUri' || attr === 'Arn';
 }
 
 /**

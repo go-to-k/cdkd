@@ -799,9 +799,11 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
   // own Join walk refuses without one (`findEcrRepositoryRefInTree` reads every
   // arm); without a state source it is cdk-local's refusal, so that row runs
   // with a loaded state only. The ACCOUNT need over-approximates: an unselected
-  // `${AWS::AccountId}` costs one STS call per run that main did NOT make (main
-  // asked STS only for a selected pseudo parameter); a deliberate cost, never
-  // a lost value.
+  // `Fn::Sub` naming `${AWS::AccountId}` costs one STS call per run that main
+  // did NOT make. Main's Join probe (origin/main `needs.ts` `inspectIntrinsicNeeds`
+  // ~275-308) walked every arm for a `Ref: AWS::*` OBJECT (so an unselected
+  // `Ref: AWS::AccountId` cost main one call too) but read no `Fn::Sub` string
+  // inside a Join. A deliberate cost, never a lost value.
   it.each([
     ['${Repo}', { 'Fn::Sub': '${Repo}' }, true, false],
     ['${AWS::AccountId}', { 'Fn::Sub': '${AWS::AccountId}' }, true, true],
@@ -1513,5 +1515,86 @@ describe('a multi-key top-level image is read in its own command order (go-to-k/
     expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
       uri: `123456789012.dkr.ecr.cn-north-1.amazonaws.com/${REPO}`,
     });
+  });
+
+  const CHINA = () => provider(SOURCES[1]!, 'cn-north-1');
+  const CHINA_OPTS = { ...SOURCES[1]!.options, region: 'us-east-1' };
+  const CHINA_URI = `${inRegion(CALLER, 'cn-north-1')}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}`;
+
+  it('run-task: the winning Fn::Sub alone is read beside a non-repository Fn::GetAtt', async () => {
+    const stack = taskStack({ 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Sub': '${Repo.RepositoryUri}:v1' });
+    (stack.template.Resources as Record<string, unknown>)['Bucket'] = { Type: 'AWS::S3::Bucket' };
+    expect(detectEcsImageResolutionNeeds(stack).needsStateResources).toBe(true);
+    const { context } = await buildEcsImageResolutionContext(stack, CHINA() as never, CHINA_OPTS as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      uri: `${CHINA_URI}:v1`,
+    });
+  });
+
+  it('run-task: a repository Fn::GetAtt wins over an image Fn::Join', async () => {
+    const stack = taskStack({
+      'Fn::GetAtt': ['Repo', 'RepositoryUri'],
+      'Fn::Join': ['', ['public.ecr.aws/x/y:1']],
+    });
+    const { context } = await buildEcsImageResolutionContext(stack, CHINA() as never, CHINA_OPTS as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: CHINA_URI,
+    });
+  });
+
+  // cdk-local reads an `Fn::Sub` only when it is a non-empty string or a
+  // `[string, map]` (`resolveImageUri`); otherwise the Join wins, read alone.
+  it.each([
+    ['an empty-string Fn::Sub', ''],
+    ['a non-string Fn::Sub', 42],
+  ])('invoke-agentcore: a repository Fn::Join wins over %s and builds from the record', async (_, sub) => {
+    const join = SHAPES.find((s) => s.name === 'fromEcrRepository Fn::Join')!.image as Record<string, unknown>;
+    const stack = agentStack({ 'Fn::Sub': sub, ...join });
+    const { context } = await buildAgentCoreImageContext(stack, CHINA() as never, CHINA_OPTS as never, 'Agent');
+    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+      `${CHINA_URI}:latest`
+    );
+  });
+
+  // A run-task Join that is `not-applicable` (an element unresolved, no
+  // repository object in it) falls through to the Fn::Sub, as on main.
+  const NOT_APPLICABLE_JOIN = { 'Fn::Join': ['', [{ 'Fn::If': ['Cond', 'a', 'b'] }]] };
+  it.each(
+    [SOURCES[0]!, SOURCES[1]!].flatMap((source) => [
+      [
+        'an account-dependent Fn::Sub',
+        source,
+        { ...NOT_APPLICABLE_JOIN, 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1' },
+        { kind: 'ecr', uri: `${source.account}.dkr.ecr.us-east-1.amazonaws.com/x:1` },
+      ] as const,
+      [
+        'a ${Repo} Fn::Sub',
+        source,
+        { ...NOT_APPLICABLE_JOIN, 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' },
+        { kind: 'public', uri: `public.ecr.aws/org/${REPO}:1` },
+      ] as const,
+    ])
+  )('run-task: a not-applicable Fn::Join falls through to %s (%s)', async (_, source, image, want) => {
+    const stack = taskStack(image);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(source, 'us-east-1') as never, {
+      ...source.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject(want);
+  });
+
+  // A Join holding a repository OBJECT is final (cdk-local never reports it
+  // `not-applicable`), so the Fn::Sub beside it asks nothing.
+  it('run-task: a Fn::Sub beside a Join holding Ref Repo asks no account', async () => {
+    const stack = taskStack({
+      'Fn::Join': ['', [{ 'Fn::If': ['Cond', 'a', 'b'] }, { Ref: 'Repo' }]],
+      'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1',
+    });
+    await buildEcsImageResolutionContext(stack, provider(SOURCES[1]!, 'us-east-1') as never, {
+      ...SOURCES[1]!.options,
+      region: 'us-east-1',
+    } as never);
+    expect(sts.calls).toEqual([]);
   });
 });

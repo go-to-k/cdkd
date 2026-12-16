@@ -27,7 +27,7 @@ import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { injectiveKey } from '../state/record-keys.js';
 import {
   type ImageConsumer,
-  imageIntrinsicRoot,
+  imageIntrinsicRoots,
   mentionsAccountId,
   walkImageIntrinsic,
 } from './image-intrinsic-walk.js';
@@ -61,36 +61,46 @@ export function imageRepositoryReference(
   consumer: ImageConsumer,
   stateResources?: StateResources
 ): { repoLogicalId: string; needsAccount: boolean } | undefined {
-  const root = imageIntrinsicRoot(image, consumer, resources);
-  if (root === undefined) return undefined;
+  const roots = imageIntrinsicRoots(image, consumer, resources);
   const isRepo = (lid: string) => resources[lid]?.Type === REPO_TYPE;
   const attrNeedsAccount = (lid: string, attr: string) =>
     ACCOUNT_ATTRS.has(attr) && !recordedAttr(stateResources?.[lid], attr);
   let repo: string | undefined;
   let needsAccount = false;
-  const name = (key: string) => {
-    if (key === 'AWS::AccountId') {
-      needsAccount = true;
-      return;
-    }
-    const dot = key.indexOf('.');
-    const lid = dot === -1 ? key : key.slice(0, dot);
-    if (!isRepo(lid)) return;
-    repo ??= lid;
-    if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) needsAccount = true;
-  };
-  walkImageIntrinsic(root, {
-    ref: name,
-    placeholder: name,
-    getAtt: (lid, attr) => {
+  // The first candidate the resolver may read that names a repository.
+  for (const root of roots) {
+    let found: string | undefined;
+    let account = false;
+    const name = (key: string) => {
+      if (key === 'AWS::AccountId') {
+        account = true;
+        return;
+      }
+      const dot = key.indexOf('.');
+      const lid = dot === -1 ? key : key.slice(0, dot);
       if (!isRepo(lid)) return;
-      repo ??= lid;
-      if (attrNeedsAccount(lid, attr)) needsAccount = true;
-    },
-  });
-  // The account need over-approximates (`mentionsAccountId`): a missing
-  // account breaks the image, an extra STS call only costs time.
-  if (mentionsAccountId(root)) needsAccount = true;
+      found ??= lid;
+      if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) account = true;
+    };
+    walkImageIntrinsic(root, {
+      ref: name,
+      placeholder: name,
+      getAtt: (lid, attr) => {
+        if (!isRepo(lid)) return;
+        found ??= lid;
+        if (attrNeedsAccount(lid, attr)) account = true;
+      },
+    });
+    if (found !== undefined) {
+      repo = found;
+      needsAccount = account;
+      break;
+    }
+  }
+  // The account need over-approximates (`mentionsAccountId`) over every
+  // candidate: a missing account breaks the image, an extra STS call only
+  // costs time.
+  if (mentionsAccountId(roots)) needsAccount = true;
   return repo === undefined ? undefined : { repoLogicalId: repo, needsAccount };
 }
 
@@ -144,7 +154,7 @@ export async function buildImageRepoPseudoParameters(args: {
   lookupAccount: (realAws: boolean, region: string) => Promise<string | undefined>;
   /** `${AWS::StackName}`, as the run's pseudo parameters carry it. */
   stackName?: string | undefined;
-  /** Which command resolves these images (`imageIntrinsicRoot`). */
+  /** Which command resolves these images (`imageIntrinsicRoots`). */
   consumer: ImageConsumer;
 }): Promise<Record<string, PseudoParameters>> {
   const needs = new Map<string, boolean>();

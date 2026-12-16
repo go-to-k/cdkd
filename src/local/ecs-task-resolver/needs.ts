@@ -4,7 +4,11 @@ import type { TemplateResource } from '../../types/resource.js';
 import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } from './image.js';
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
-import { imageIntrinsicRoot, mentionsAccountId } from '../image-intrinsic-walk.js';
+import {
+  holdsRepositoryObjectRef,
+  imageIntrinsicRoots,
+  mentionsAccountId,
+} from '../image-intrinsic-walk.js';
 import { imageRepositoryReference } from '../image-repo-pseudo.js';
 
 export function detectEcsImageResolutionNeeds(
@@ -229,28 +233,28 @@ function inspectImageForSubstitutions(
   resources: Record<string, TemplateResource>
 ): { pseudo: boolean; account: boolean; state: boolean } {
   const none = { pseudo: false, account: false, state: false };
-  // The one intrinsic the resolver reads the image as, whatever its other
-  // keys: `Fn::GetAtt`, `Fn::Join` or `Fn::Sub` (`imageIntrinsicRoot`).
-  const root = imageIntrinsicRoot(image, 'run-task', resources);
-  if (root === undefined) return none;
+  // The intrinsics the resolver may read the image as, whatever its other
+  // keys, in its fall-through order (`imageIntrinsicRoots`).
+  const roots = imageIntrinsicRoots(image, 'run-task', resources);
+  if (roots.length === 0) return none;
   // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
   // builds its pseudo parameters from (go-to-k/cdkd#8440).
   const selected = imageRepositoryReference(image, resources, 'run-task') !== undefined;
-  const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
   // The STATE need mirrors the image resolver (over-asking it refuses runs):
-  // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY Join
-  // arm, which cdk-local's Join walk refuses without a state record
-  // (`findEcrRepositoryRefInTree`).
-  const state = selected || ('Fn::Join' in root && holdsRepositoryObjectRef(root, isRepo));
+  // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY arm of
+  // a candidate Join, which cdk-local's Join walk refuses without a state
+  // record (`findEcrRepositoryRefInTree`).
+  const state =
+    selected || roots.some((r) => 'Fn::Join' in r && holdsRepositoryObjectRef(r, resources));
   // The pseudo and account needs over-approximate (go-to-k/cdkd#8440): a
   // missing value breaks the image, an extra read only costs time. Any
-  // `AWS::*` pseudo parameter named anywhere needs the run's pseudo
-  // parameters (free, no AWS call); `AWS::AccountId` named anywhere asks STS
-  // (`mentionsAccountId`). A SELECTED repository builds with its own
+  // `AWS::*` pseudo parameter named anywhere in a candidate needs the run's
+  // pseudo parameters (free, no AWS call); `AWS::AccountId` named anywhere
+  // asks STS (`mentionsAccountId`). A SELECTED repository builds with its own
   // (`image-repo-pseudo.ts`), never the run's.
   if (selected) return { pseudo: false, account: false, state };
-  const account = mentionsAccountId(root);
-  return { pseudo: account || mentionsPseudoParameter(root), account, state };
+  const account = mentionsAccountId(roots);
+  return { pseudo: account || mentionsPseudoParameter(roots), account, state };
 }
 
 /** Whether `node` names any `AWS::*` pseudo parameter anywhere (a `Ref` or a `${AWS::...}`). */
@@ -263,22 +267,4 @@ function mentionsPseudoParameter(node: unknown): boolean {
       (key === 'Ref' && typeof value === 'string' && value.startsWith('AWS::')) ||
       mentionsPseudoParameter(value)
   );
-}
-
-/** Whether any `Ref` / `Fn::GetAtt` OBJECT under `node` names a repository, in every arm. */
-function holdsRepositoryObjectRef(node: unknown, isRepo: (lid: string) => boolean): boolean {
-  if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some((n) => holdsRepositoryObjectRef(n, isRepo));
-  const o = node as Record<string, unknown>;
-  if (typeof o['Ref'] === 'string') return isRepo(o['Ref']);
-  const getAtt = o['Fn::GetAtt'];
-  if (getAtt !== undefined) {
-    const lid = Array.isArray(getAtt)
-      ? getAtt[0]
-      : typeof getAtt === 'string'
-        ? getAtt.split('.')[0]
-        : undefined;
-    return typeof lid === 'string' && isRepo(lid);
-  }
-  return Object.values(o).some((v) => holdsRepositoryObjectRef(v, isRepo));
 }
