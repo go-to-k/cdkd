@@ -179,7 +179,7 @@ export function createLocalStartApiCommand(): Command {
           'in Lambda env vars with the deployed physical IDs / exports. ' +
           'Use for CDK apps deployed via the upstream CDK CLI (`cdk deploy`). ' +
           'Bare form uses the cdkd stack name per routed stack; pass an explicit value when a single CFn stack should serve every routed stack. ' +
-          'Mutually exclusive with --from-state. An Fn::GetAtt that ListStackResources does not return is read back through Cloud Control (cloudformation:DescribeType, cloudformation:GetResource and the read permissions of the type) or, failing that, filled from the deployed function configuration; see https://cdkd.dev/local-emulation-value-resolution/.'
+          'Mutually exclusive with --from-state. An Fn::GetAtt that ListStackResources does not return can be read back from the deployed resource; see https://cdkd.dev/local-emulation-value-resolution/ for the permissions it needs and when a value is still dropped.'
       )
     )
     .addOption(
