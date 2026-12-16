@@ -345,7 +345,21 @@ export function dropEmptyTransitionLists(rule: Record<string, unknown>): Record<
  *
  * @returns `rule` BY IDENTITY when nothing expiration-shaped is declared.
  */
-export function foldLifecycleExpiration(rule: Record<string, unknown>): Record<string, unknown> {
+const EXPIRATION_SPELLINGS = ['ExpirationInDays', 'ExpirationDate', 'Expiration'] as const;
+
+/**
+ * go-to-k/cdkd#8445: how a fold treats a member the wire DROPS (a falsy or
+ * second spelling): `'visible'` leaves the rule as declared, so the
+ * comparisons that judge the template (diff, record, settle proof) keep
+ * showing it; `'sent'` folds it away, describing only what went on the wire,
+ * for the post-write capture that waits for exactly that.
+ */
+export type LifecycleFoldMode = 'visible' | 'sent';
+
+export function foldLifecycleExpiration(
+  rule: Record<string, unknown>,
+  mode: LifecycleFoldMode = 'visible'
+): Record<string, unknown> {
   const declaredMarker = rule['ExpiredObjectDeleteMarker'];
   const ruleLevelMarker = coerceCfnBoolean(declaredMarker);
   if (declaredMarker !== undefined && ruleLevelMarker === undefined) return rule;
@@ -355,6 +369,15 @@ export function foldLifecycleExpiration(rule: Record<string, unknown>): Record<s
     rule['Expiration'] === undefined &&
     declaredMarker === undefined
   ) {
+    return rule;
+  }
+
+  // go-to-k/cdkd#8445: the wire's `||` keeps only the first TRUTHY spelling,
+  // so a falsy one (`ExpirationInDays: 0`) or a second one is DROPPED, not
+  // respelled. Left alone, so the difference stays visible. A `null` declares
+  // nothing and is dropped as before.
+  const spellings = EXPIRATION_SPELLINGS.filter((key) => rule[key] != null);
+  if (mode === 'visible' && (spellings.length > 1 || spellings.some((key) => !rule[key]))) {
     return rule;
   }
 
@@ -423,14 +446,16 @@ export function foldLifecycleExpiration(rule: Record<string, unknown>): Record<s
  * choice. The OBJECT wins because it is the only one that can express
  * `NewerNoncurrentVersions`, so folding towards it is lossless in both
  * directions; and it is also what the wire already prefers when both are
- * declared, which is why a rule carrying both simply DROPS the scalar here.
+ * declared, which is why a rule carrying both DROPS the scalar here when it
+ * names the object's days, or in `'sent'` mode (go-to-k/cdkd#8445).
  *
  * `coerceCfnNumber`, not `typeof === 'number'`: it is the predicate the wire
  * runs, and the wire sends the COERCED number, so a hand-written `"365"` is
  * recorded as `365` — exactly what AWS reports back.
  */
 export function foldNoncurrentVersionExpiration(
-  rule: Record<string, unknown>
+  rule: Record<string, unknown>,
+  mode: LifecycleFoldMode = 'visible'
 ): Record<string, unknown> {
   const legacy = rule['NoncurrentVersionExpirationInDays'];
   if (legacy === undefined) return rule;
@@ -441,7 +466,13 @@ export function foldNoncurrentVersionExpiration(
   if (declaredObject !== undefined && !isPlainObject(declaredObject)) return rule;
   const out = { ...rule };
   delete out['NoncurrentVersionExpirationInDays'];
-  if (isPlainObject(declaredObject)) return out;
+  // go-to-k/cdkd#8445: the object wins on the wire, so a scalar naming OTHER
+  // days is dropped, not respelled: left alone, so it stays visible.
+  if (isPlainObject(declaredObject)) {
+    const days = coerceCfnNumber(legacy);
+    const same = days !== undefined && days === coerceCfnNumber(declaredObject['NoncurrentDays']);
+    return mode === 'sent' || same ? out : rule;
+  }
   const days = coerceCfnNumber(legacy);
   // Unreadable scalar: the wire sends NO NoncurrentVersionExpiration at all and
   // nothing warns, so the difference is the user's only signal.
@@ -554,7 +585,10 @@ export function foldLifecycleScope(
  *
  * @returns `config` BY IDENTITY when the declared bag IS what goes on the wire.
  */
-export function effectiveLifecycleConfiguration(config: unknown): unknown {
+export function effectiveLifecycleConfiguration(
+  config: unknown,
+  mode: LifecycleFoldMode = 'visible'
+): unknown {
   if (!isPlainObject(config)) return config;
   const rules = config['Rules'];
   if (!Array.isArray(rules)) return config;
@@ -576,7 +610,7 @@ export function effectiveLifecycleConfiguration(config: unknown): unknown {
   if (objectRules.some(lifecycleRuleRefused)) return config;
   const useFilterForm = lifecycleUsesFilterForm(objectRules);
   return canonicalizeItemList(config, 'Rules', (rule) =>
-    effectiveLifecycleRule(rule, useFilterForm)
+    effectiveLifecycleRule(rule, useFilterForm, mode)
   );
 }
 
@@ -605,15 +639,16 @@ export function effectiveLifecycleConfiguration(config: unknown): unknown {
  */
 export function effectiveLifecycleRule(
   rule: Record<string, unknown>,
-  useFilterForm: boolean
+  useFilterForm: boolean,
+  mode: LifecycleFoldMode = 'visible'
 ): Record<string, unknown> {
   let out = foldLegacySingularTransitions(rule);
   out = canonicalizeItemList(out, 'Transitions', (t) =>
     foldTransitionDate(foldToleratedAliases(t, TRANSITION_ALIASES))
   );
   out = dropEmptyTransitionLists(out);
-  out = foldLifecycleExpiration(out);
-  out = foldNoncurrentVersionExpiration(out);
+  out = foldLifecycleExpiration(out, mode);
+  out = foldNoncurrentVersionExpiration(out, mode);
   out = foldLifecycleScope(out, useFilterForm);
   // `Status` is a defaulted-but-SENT member (`readConfigString(rule, 'Status',
   // 'Enabled', ...)`), and AWS reports it back on every rule — so a rule that

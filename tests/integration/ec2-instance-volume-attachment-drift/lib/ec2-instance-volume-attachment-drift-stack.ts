@@ -101,6 +101,20 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'SuppressedInstanceId', { value: suppressed.instanceId });
 
+    // go-to-k/cdkd#8444: `ebs(size)` alone leaves the volume type, IOPS,
+    // throughput, encryption, snapshot and DeleteOnTermination to AWS: the
+    // root takes the AMI's, the new /dev/sdc the RunInstances defaults.
+    const sizeOnly = new ec2.Instance(this, 'SizeOnly', {
+      vpc,
+      instanceType,
+      machineImage,
+      blockDevices: [
+        { deviceName: '/dev/xvda', volume: ec2.BlockDeviceVolume.ebs(8) },
+        { deviceName: '/dev/sdc', volume: ec2.BlockDeviceVolume.ebs(1) },
+      ],
+    });
+    new cdk.CfnOutput(this, 'SizeOnlyInstanceId', { value: sizeOnly.instanceId });
+
     for (const [name, instance] of [
       ['Plain', plain],
       ['Declared', declared],

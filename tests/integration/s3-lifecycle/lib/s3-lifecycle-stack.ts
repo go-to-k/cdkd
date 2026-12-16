@@ -198,6 +198,9 @@ export class S3LifecycleStack extends cdk.Stack {
             transition: { storageClass: 'GLACIER', transitionInDays: 90 },
             noncurrentVersionTransition: { storageClass: 'GLACIER', transitionInDays: 30 },
             noncurrentVersionExpirationInDays: 365,
+            // go-to-k/cdkd#8445: a `false` marker the writer never sends.
+            // Phase 2f's settle proof must read it as equal to its absence.
+            expiredObjectDeleteMarker: false,
           },
           {
             id: 'legacy-delete-marker',
@@ -227,7 +230,8 @@ export class S3LifecycleStack extends cdk.Stack {
     // delivery ON, on a LIVE bucket, with no warning anywhere.
     //
     // A template-path deploy REFUSES the value on create AND, since issue
-    // #3740, on update too (only the rollback revert arms and
+    // #3740, on update too (since #7896 the scalar pre-flight refuses a string
+    // like 'yes' first) (only the rollback revert arms and
     // `cdkd drift --revert` still warn and SKIP the whole notification
     // configuration). So phase 1 deploys a usable `false`, and phase 2b
     // (`CDKD_TEST_EB_MALFORMED=true`, on top of the phase-2 template) replaces
@@ -286,18 +290,17 @@ export class S3LifecycleStack extends cdk.Stack {
     // `readCurrentState` emits only the CFn one, so a record written in the
     // tolerated spelling can never match the readback.
     //
-    // Raw `addPropertyOverride` on purpose for `Transitions[].Days` and the
-    // string `Enabled: 'false'`: `CfnBucket`'s typed props declare
-    // `transitionInDays` and a boolean `enabled` only, so those spellings are
-    // unreachable through the construct API. A hand-written / imported /
-    // `cdkd import --migrate-from-cloudformation` template carries them. The
-    // topic item is plain CFn shape and uses the override only to sit beside
-    // them.
+    // Raw `addPropertyOverride` on purpose for the string `Enabled: 'false'`:
+    // `CfnBucket`'s typed props declare a boolean `enabled` only. A
+    // hand-written / imported / `cdkd import --migrate-from-cloudformation`
+    // template carries it. The topic and transition items are plain CFn shape
+    // and use the override only to sit beside it.
     //
-    // Only spellings the nested-required pre-flight does NOT refuse belong
-    // here. `TopicArn` (for the required `Topic`) and `NoncurrentDays` (for the
+    // Only spellings the nested pre-flights do NOT refuse belong here.
+    // `TopicArn` (for the required `Topic`) and `NoncurrentDays` (for the
     // required `TransitionInDays`) are refused before any AWS call, and the
-    // provider no longer reads them (issue #3585).
+    // provider no longer reads them (issue #3585); the SDK alias `Days` and a
+    // topic `Id` are not CFn members and are refused too (#7947).
     const topic = new sns.Topic(this, 'NotifyTopic', {
       topicName: `cdkd-lifecycle-notify-${cdk.Stack.of(this).account}`,
     });
@@ -329,13 +332,15 @@ export class S3LifecycleStack extends cdk.Stack {
     // The scalar `Event`: CFn declares the event as the SCALAR `Event` while
     // the SDK member is the LIST `Events`, and `readNotification` must emit the
     // CFn spelling back.
+    // No `Id`: the CFn `TopicConfiguration` has none, and cdkd refuses an
+    // undeclared nested member pre-flight as CloudFormation does (#7947).
     aliasBucket.addPropertyOverride('NotificationConfiguration.TopicConfigurations', [
-      { Id: 'alias-topic', Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
+      { Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
     ]);
-    // `Days`: the applier reads `t['TransitionInDays'] ?? t['Days']`, while
-    // `readLifecycle` emits `TransitionInDays`. The day count CHANGES in UPDATE
-    // mode so phase 2 exercises the update-path fold rather than re-reading a
-    // persisted phase-1 value.
+    // `TransitionInDays`, the CFn spelling: the SDK alias `Days` the applier
+    // also reads is not a CFn `Transition` member, so it is refused pre-flight
+    // since #7947. The day count CHANGES in UPDATE mode so phase 2 exercises the
+    // update path rather than re-reading a persisted phase-1 value.
     // Issue #1751: a CFn STRING boolean. CloudFormation is stringly typed and
     // cdkd is not, so `Enabled: 'false'` is a legitimate hand-written /
     // imported declaration — the wire must send the COERCED boolean and the
@@ -365,7 +370,7 @@ export class S3LifecycleStack extends cdk.Stack {
         Id: 'alias-transitions',
         Status: 'Enabled',
         Prefix: 'alias/',
-        Transitions: [{ Days: update ? 60 : 90, StorageClass: 'GLACIER' }],
+        Transitions: [{ TransitionInDays: update ? 60 : 90, StorageClass: 'GLACIER' }],
       },
     ]);
   }
