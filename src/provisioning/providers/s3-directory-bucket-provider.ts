@@ -195,12 +195,6 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
     return out;
   }
 
-  /**
-   * The two `Id`-keyed lists are SETS: S3 names each item by its `Id` and
-   * documents no order for `ListBucketMetricsConfigurations` /
-   * `ListBucketInventoryConfigurations`, and an inventory's `OptionalFields`
-   * is a set of field names. `LifecycleConfiguration.Rules` stays ordered.
-   */
   /** go-to-k/cdkd#8453: a removed configuration settles only once the read shows it gone. */
   unsettledValueSettled(
     resourceType: string,
@@ -213,6 +207,12 @@ export class S3DirectoryBucketProvider implements ResourceProvider {
       : undefined;
   }
 
+  /**
+   * The two `Id`-keyed lists are SETS: S3 names each item by its `Id` and
+   * documents no order for `ListBucketMetricsConfigurations` /
+   * `ListBucketInventoryConfigurations`, and an inventory's `OptionalFields`
+   * is a set of field names. `LifecycleConfiguration.Rules` stays ordered.
+   */
   getDriftUnorderedPaths(resourceType: string): string[] {
     if (resourceType !== 'AWS::S3Express::DirectoryBucket') return [];
     return ['MetricsConfigurations', 'InventoryConfigurations'];
