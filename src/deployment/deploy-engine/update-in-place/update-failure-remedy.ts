@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
@@ -95,7 +96,7 @@ export function inPlaceRefusalIssueUrl(
 
 let rules: ReplacementRulesRegistry | undefined;
 
-/** Every changed property has a conditional rule that judged this change in place. */
+/** Every changed property differs and has a conditional rule that judged the change in place. */
 function inPlaceByRule(
   input: {
     resourceType: string;
@@ -110,8 +111,10 @@ function inPlaceByRule(
     oldProperties: input.record.properties,
     newProperties: input.desiredProperties,
   };
+  // Both sides read and differing: a verdict over absent values judges nothing.
   return properties.every(
     (p) =>
+      !isDeepStrictEqual(input.record.properties[p], input.desiredProperties![p]) &&
       rules!.conditionalReplacementVerdict(
         input.resourceType,
         p,
