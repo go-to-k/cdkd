@@ -329,7 +329,9 @@ export async function loadStateForRoutedStacks(
       // it: only the CFn provider implements `resolveDeployedFunctionEnv`
       // (`--from-state` records carry attributes, so `Fn::GetAtt` resolves
       // statically). One read per reachable Lambda of THIS record whose env
-      // is intrinsic-valued (go-to-k/cdkd#8377).
+      // still has a key unresolved after the attribute read-back above: a
+      // credential attribute it skips, or a read that failed (go-to-k/cdkd#8377,
+      // go-to-k/cdkd#8431).
       // Under finch without the opt-in, a filled value would reach finch's own
       // argv: nothing is read, and `buildContainerSpec` warns which keys drop.
       if (provider.resolveDeployedFunctionEnv && deployedEnvWithheldByFinch()) {

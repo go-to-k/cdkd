@@ -4,7 +4,11 @@ import type { TemplateResource } from '../../types/resource.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
 import { secretPhysicalIdSegment } from '../../provisioning/secret-physical-id.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
-import { isSecretValuedAttribute, isSensitiveAttributeName } from '../../utils/stringify.js';
+import {
+  isSecretCapableGetAtt,
+  isSecretValuedAttribute,
+  isSensitiveAttributeName,
+} from '../../utils/stringify.js';
 import { substituteAgainstState, type SubstitutionContext } from '../state-resolver.js';
 import { parseContainerImage } from './image.js';
 import { isCrossStackIntrinsic } from './needs.js';
@@ -131,6 +135,15 @@ export function parseContainerDefinition(
         }
         const sub = substituteAgainstState(valueFromRaw, subContext);
         if (sub.kind === 'literal' && typeof sub.value === 'string' && sub.value.length > 0) {
+          const capable = secretCapableValueFromReason(
+            valueFromRaw,
+            subContext.resources,
+            sub.value
+          );
+          if (capable !== undefined) {
+            droppedSecretKeys.push({ key: sName, reason: capable });
+            continue;
+          }
           secrets.push({ name: sName, valueFrom: sub.value });
           continue;
         }
@@ -355,6 +368,46 @@ export function secretAttributeRead(
   );
 }
 
+/** A Secrets Manager secret or SSM parameter ARN, as cdk-local spells it. */
+export const SECRET_POINTER_ARN =
+  /^arn:aws(?:-[a-z]+)*:(?:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@!-]+(?::[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*)?|ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9/_.-]+)$/;
+
+/**
+ * The first `Fn::GetAtt` `value` reads that is or may be a secret by
+ * cdk-local's rule ({@link isSecretCapableGetAtt}), named `LogicalId.Attribute`
+ * (never the value), or `undefined` (go-to-k/cdkd#8431).
+ */
+export function secretCapableRead(
+  value: unknown,
+  stateResources: SubstitutionContext['resources']
+): string | undefined {
+  for (const [logicalId, attribute] of getAttReads(value)) {
+    const record = Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId] : undefined;
+    if (isSecretCapableGetAtt(record?.resourceType, attribute)) return `${logicalId}.${attribute}`;
+  }
+  return undefined;
+}
+
+/**
+ * Why a resolved `Secrets[].ValueFrom` built from a value that is or may be a
+ * secret ({@link secretCapableRead}) is not used: only a well-formed Secrets
+ * Manager or SSM parameter ARN names a secret rather than holding one, as
+ * cdk-local's `sensitiveValueFromReason` rules (go-to-k/cdkd#8431). The value
+ * is never quoted.
+ */
+export function secretCapableValueFromReason(
+  valueFrom: unknown,
+  stateResources: SubstitutionContext['resources'],
+  resolved: string
+): string | undefined {
+  const read = secretCapableRead(valueFrom, stateResources);
+  if (read === undefined || SECRET_POINTER_ARN.test(resolved)) return undefined;
+  return (
+    `ValueFrom reads ${read}, which is or may be a secret, and did not resolve to a Secrets Manager ` +
+    'or SSM parameter ARN, so it is not used (the value is not shown)'
+  );
+}
+
 /**
  * Why a `Secrets[].ValueFrom` must not be resolved: one reading a secret from
  * state ({@link secretValueRead}) would resolve to that
@@ -426,6 +479,11 @@ function secretRead(
     if (
       ((options.byName || record?.resourceType !== 'AWS::CloudFormation::Stack') &&
         isSensitiveAttributeName(attribute)) ||
+      // cdk-local's rule for a value nothing recorded vouches for: a custom
+      // resource attribute or a nested stack output may be a secret too
+      // (go-to-k/cdkd#8431). A NAME or PATH (`ValueFrom`, `Host.SourcePath`)
+      // applies it through its own check, which accepts a secret's ARN.
+      (options.byName && isSecretCapableGetAtt(record?.resourceType, attribute)) ||
       isSecretValuedAttribute(record?.resourceType, attribute) ||
       stored === SECRET_MASK ||
       (record?.resourceType === 'AWS::CloudFormation::Stack' &&

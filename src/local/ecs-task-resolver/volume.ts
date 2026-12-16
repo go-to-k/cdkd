@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { EcsTaskResolutionError } from 'cdk-local/internal';
 import { substituteAgainstState, type SubstitutionContext } from '../state-resolver.js';
-import { secretValueRead } from './container.js';
+import { secretCapableRead, secretValueRead } from './container.js';
 import { pickString } from './pick.js';
 import type { ResolvedEcsVolume } from './types.js';
 
@@ -120,7 +120,10 @@ function resolveVolumeSourcePath(
   // The path goes on the `docker run` argv as `-v <path>:<containerPath>`,
   // so a secret read from state is refused as an argv element is
   // (go-to-k/cdkd#6330).
-  const secret = secretValueRead(raw, subContext.resources);
+  // cdk-local's rule too (go-to-k/cdkd#8431): a custom resource attribute or a
+  // nested stack output may be a secret, and a path is never a secret's ARN.
+  const secret =
+    secretValueRead(raw, subContext.resources) ?? secretCapableRead(raw, subContext.resources);
   if (secret !== undefined) {
     throw new EcsTaskResolutionError(
       `Task '${taskLogicalId}' Volumes[${idx}] '${volumeName}' Host.SourcePath reads ${secret}, which holds a secret; ` +

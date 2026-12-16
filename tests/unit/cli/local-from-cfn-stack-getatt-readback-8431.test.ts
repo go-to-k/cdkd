@@ -294,11 +294,15 @@ async function runTask(
   return { env: c.environment, offArgv: [...(c.resolvedDynamicReferenceKeys ?? [])] };
 }
 
+/**
+ * Per command: whether a credential attribute is read back, and whether the
+ * variable then reaches the container (value-less) or is dropped.
+ */
 const ENTRY_POINTS = [
-  ['local invoke', invoke, true],
-  ['local start-api', startApi, true],
-  ['local invoke-agentcore', invokeAgentCore, true],
-  ['local run-task', runTask, false],
+  ['local invoke', invoke, { reads: false, delivered: true }],
+  ['local start-api', startApi, { reads: false, delivered: true }],
+  ['local invoke-agentcore', invokeAgentCore, { reads: false, delivered: false }],
+  ['local run-task', runTask, { reads: true, delivered: true }],
 ] as const;
 
 describe('every entry point reads an uncaptured Fn::GetAtt back (#8431)', () => {
@@ -322,21 +326,20 @@ describe('every entry point reads an uncaptured Fn::GetAtt back (#8431)', () => 
 
   it.each(ENTRY_POINTS)(
     '%s: a credential attribute never reaches the docker argv',
-    async (_n, run, skipsSecrets) => {
+    async (_n, run, expected) => {
       const p = provider({ attrs: { 'Key.SecretAccessKey': SECRET }, deployedEnv: { KEY: SECRET } });
       const out = await run(p, { KEY: GETATT_SECRET });
-      if (skipsSecrets) {
-        // Never read back; `invoke` / `start-api` fill it from the deployed
-        // function (value-less), `invoke-agentcore` drops it.
-        expect(p.reads).toEqual([]);
-      } else {
-        // run-task reads it and its resolver passes it value-less.
-        expect(p.reads.map((r) => r.read[3])).toEqual(['SecretAccessKey']);
-      }
-      if (out.env['KEY'] !== undefined) {
+      // `invoke` / `start-api` fill it from the deployed function, value-less;
+      // `invoke-agentcore` has no such fallback and drops it; run-task reads it
+      // and its resolver passes it value-less.
+      expect(p.reads.map((r) => r.read[3])).toEqual(expected.reads ? ['SecretAccessKey'] : []);
+      if (expected.delivered) {
         expect(out.env['KEY']).toBe(SECRET);
         expect(out.offArgv).toContain('KEY');
+      } else {
+        expect(out.env).not.toHaveProperty('KEY');
       }
+      expect(warnings.join('\n')).not.toContain(SECRET);
     }
   );
 
@@ -420,12 +423,12 @@ describe('local run-task mixed mode reads on the workload provider (#8431)', () 
       override: { endpoint: 'https://127.0.0.1:9381' },
       envOverrides: { real: { AWS_ENDPOINT_URL_SQS: 'real-aws' } },
     });
+    // Distinct attributes, so each provider's reads name its own containers'.
     const s = taskStack([
       { name: 'real', env: { QUEUE_ARN: GETATT_QUEUE } },
-      { name: 'emu', env: { QUEUE_ARN: GETATT_QUEUE } },
+      { name: 'emu', env: { QUEUE_NAME: { 'Fn::GetAtt': ['Queue', 'QueueName'] } } },
     ]);
-    const emuArn = 'arn:aws:sqs:us-east-1:000000000000:S-Queue-emu';
-    const base = provider({ attrs: { 'Queue.Arn': emuArn } });
+    const base = provider({ attrs: { 'Queue.QueueName': 'S-Queue-emu' } });
     const own = provider({ attrs: { 'Queue.Arn': QUEUE_ARN } });
     stateSource.createLocalStateProvider.mockReturnValue(own);
 
@@ -435,11 +438,11 @@ describe('local run-task mixed mode reads on the workload provider (#8431)', () 
     const task = resolveEcsTaskTarget('Task', [s], context);
     await applyPerContainerNames(task, 'Task', [s], s as never, { fromCfnStack: true } as never, context);
 
-    const env = Object.fromEntries(task.containers.map((c) => [c.name, c.environment['QUEUE_ARN']]));
-    expect(env).toEqual({ real: QUEUE_ARN, emu: emuArn });
-    // One read each, every one before that provider's dispose.
-    expect(base.reads.map((r) => r.disposed)).toEqual([false]);
-    expect(own.reads.map((r) => r.disposed)).toEqual([false]);
+    const env = Object.fromEntries(task.containers.map((c) => [c.name, c.environment]));
+    expect(env).toEqual({ real: { QUEUE_ARN }, emu: { QUEUE_NAME: 'S-Queue-emu' } });
+    // Each provider reads only its own containers' attribute, before its dispose.
+    expect(base.reads.map((r) => [r.read[3], r.disposed])).toEqual([['QueueName', false]]);
+    expect(own.reads.map((r) => [r.read[3], r.disposed])).toEqual([['Arn', false]]);
     expect(own.dispose).toHaveBeenCalledTimes(1);
   });
 });

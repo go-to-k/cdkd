@@ -24,6 +24,7 @@ import {
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { withDeployedStackName } from '../local-state-source.js';
 import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
+import { readEnvOverridesFile } from './env-overrides.js';
 
 /**
  * A stack's SSM-typed parameter values in the image context's keys
@@ -181,6 +182,7 @@ export async function buildEcsImageResolutionContext(
         ? await readBackEcsTaskAttributes(stateProvider, loaded.resources, candidate, {
             target,
             shared: true,
+            envOverrides: () => readEnvOverridesFile(options.envVars),
           })
         : loaded.resources;
       // Which records came from real AWS, in mixed mode (go-to-k/cdkd#8382).

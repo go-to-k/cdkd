@@ -182,8 +182,9 @@ is not read. `invoke`, `start-api` and `invoke-agentcore` never read back an
 attribute that can hold a credential: in `invoke` and `start-api` such a
 variable comes from the deployed function's configuration instead, as
 described below, and in `invoke-agentcore` it is dropped with a warning.
-`run-task` reads it, and passes it as an ECS container's attribute is
-passed above. A container image and a volume's `Host.SourcePath` are not read
+`run-task` reads one in an `Environment` value and passes it as an ECS
+container's attribute is passed above; it never reads one in `Command`,
+`EntryPoint` or a health-check command, where it is refused. A container image and a volume's `Host.SourcePath` are not read
 back in any command.
 
 Under `--from-cfn-stack`,

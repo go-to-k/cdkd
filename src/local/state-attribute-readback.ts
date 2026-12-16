@@ -7,6 +7,7 @@ import {
   type EcsPrefetchScope,
 } from 'cdk-local/internal';
 import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stringify.js';
+import { overriddenEnvKeys } from './ecs-task-runner/docker-run-args.js';
 
 /**
  * The `--from-cfn-stack` attribute read-back for cdkd's own `local` commands
@@ -24,8 +25,9 @@ import { isSecretValuedAttribute, isSensitiveAttributeName } from '../utils/stri
  *   Emulator mixed mode the workload's own, which owns the record);
  * - the returned map is a copy: substitute only the values passed against it,
  *   and keep the loaded map for any other reader (start-api's authorizers);
- * - pass only the values actually substituted (an `--env-vars` override is
- *   never read back);
+ * - pass only the values actually substituted: a key an `--env-vars` override
+ *   replaces is never read back (for `run-task`, its `Parameters` and the
+ *   container's own section, a `null` clear included);
  * - before the deployed-env fallback, which then fills only what is still
  *   unresolved;
  * - a failed read leaves the attribute absent, and the substitution's
@@ -58,8 +60,9 @@ type StateResources = Parameters<typeof prefetchStateAttributes>[1];
  * ({@link isSensitiveAttributeName}). Such a value would land on the
  * `docker run` argv as `-e KEY=<secret>`; left unread it stays unresolved, and
  * the deployed-env fallback (`local invoke` / `start-api`) fills it value-less
- * as before. `local run-task` reads every key instead: its container resolver
- * classifies a secret read itself (value-less `-e KEY`, refused on the argv).
+ * as before. `local run-task` reads its `Environment` keys instead (its
+ * container resolver passes a secret value-less) and skips a secret-capable
+ * argv element as cdk-local does.
  */
 export function isSecretAttributeRead(resourceType: string, attribute: string): boolean {
   return isSecretValuedAttribute(resourceType, attribute) || isSensitiveAttributeName(attribute);
@@ -85,13 +88,59 @@ export async function readBackStateAttributes<R extends object>(
   )) as unknown as R;
 }
 
+/** `run-task`'s `--env-vars` file: `Parameters` plus one section per container. */
+type EcsEnvOverrides = Parameters<typeof overriddenEnvKeys>[0];
+
+/**
+ * `stack` with every container `Environment` entry an `--env-vars` override
+ * replaces removed, so the read-back never fetches it; the same stack when no
+ * override applies.
+ */
+function withoutOverriddenEnv(stack: unknown, overrides: EcsEnvOverrides): unknown {
+  if (!overrides) return stack;
+  const s = stack as { template?: { Resources?: Record<string, unknown> } };
+  const resources = s.template?.Resources;
+  if (!resources) return stack;
+  let changed = false;
+  const view: Record<string, unknown> = {};
+  for (const [logicalId, resource] of Object.entries(resources)) {
+    const r = resource as { Type?: unknown; Properties?: Record<string, unknown> } | undefined;
+    const defs = r?.Properties?.['ContainerDefinitions'];
+    if (r?.Type !== 'AWS::ECS::TaskDefinition' || !Array.isArray(defs)) {
+      Object.defineProperty(view, logicalId, { value: resource, enumerable: true });
+      continue;
+    }
+    const nextDefs = defs.map((def: unknown) => {
+      const c = def as Record<string, unknown> | null;
+      if (!c || typeof c['Name'] !== 'string' || !Array.isArray(c['Environment'])) return def;
+      const overridden = new Set(overriddenEnvKeys(overrides, c['Name']));
+      if (overridden.size === 0) return def;
+      changed = true;
+      return {
+        ...c,
+        Environment: (c['Environment'] as unknown[]).filter((e) => {
+          const name = (e as { Name?: unknown } | null)?.Name;
+          return !(typeof name === 'string' && overridden.has(name));
+        }),
+      };
+    });
+    Object.defineProperty(view, logicalId, {
+      value: { ...r, Properties: { ...r.Properties, ContainerDefinitions: nextDefs } },
+      enumerable: true,
+    });
+  }
+  return changed ? { ...s, template: { ...s.template, Resources: view } } : stack;
+}
+
 /**
  * The ECS form for `local run-task`: every `Environment` value, `Secrets`
  * `ValueFrom` and non-secret `Command` / `EntryPoint` / `HealthCheck.Command`
- * element of the scoped task definitions and containers. A secret attribute in
- * `Environment` IS read: cdkd's container resolver passes it value-less, and
- * refuses one in an argv element or a `ValueFrom` (`secretAttributeRead` /
- * `secretValueFromReason`), against the read-back map.
+ * element of the scoped task definitions and containers, minus the
+ * `Environment` keys `envOverrides()` replaces (read only when a read-back can
+ * happen). A secret attribute in `Environment` IS read: cdkd's container
+ * resolver passes it value-less. One in an argv element, a `ValueFrom` (unless
+ * it resolves to a secret's ARN) or a `Host.SourcePath` is refused
+ * (`secretAttributeRead`, `secretCapableValueFromReason`, `secretCapableRead`).
  *
  * `target` limits the read to its task definitions (`ecsTargetTaskDefinitions`);
  * `containers` to the named containers (a mixed-mode group's own record), and
@@ -102,11 +151,18 @@ export async function readBackEcsTaskAttributes<R extends object>(
   provider: StateProviderLike | undefined,
   resources: R,
   stack: unknown,
-  scope: { target: string | undefined; containers?: readonly string[]; shared?: boolean }
+  scope: {
+    target: string | undefined;
+    containers?: readonly string[];
+    shared?: boolean;
+    envOverrides?: () => EcsEnvOverrides;
+  }
 ): Promise<R> {
   const readBack = readBackOf(provider);
   if (!readBack) return resources;
-  const cdkLocalStack = stack as Parameters<typeof prefetchEcsStateAttributes>[2];
+  const cdkLocalStack = withoutOverriddenEnv(stack, scope.envOverrides?.()) as Parameters<
+    typeof prefetchEcsStateAttributes
+  >[2];
   const prefetchScope: EcsPrefetchScope = scope.shared
     ? sharedEcsPrefetchScope(cdkLocalStack, scope.target)
     : {

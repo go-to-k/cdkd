@@ -16,6 +16,7 @@ import {
 } from './image-context.js';
 import type { LocalRunTaskOptions } from './types.js';
 import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
+import { readEnvOverridesFile } from './env-overrides.js';
 
 type EcsTask = ReturnType<typeof resolveEcsTaskTarget>;
 type ImageContext = Parameters<typeof resolveEcsTaskTarget>[2];
@@ -155,7 +156,7 @@ export async function applyPerContainerNames(
           provider,
           loaded.resources,
           candidate,
-          { target, containers: names }
+          { target, containers: names, envOverrides: () => readEnvOverridesFile(options.envVars) }
         );
         Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
       } else {
