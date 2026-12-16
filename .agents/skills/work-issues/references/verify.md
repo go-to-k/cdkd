@@ -92,6 +92,9 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   literal, so grep its error code and API call, in fixtures the PR never edits
   too (#5268). Run each fixture named before merge, whatever the change's own
   tier: no vitest run executes them, so one stays red on `main` (#5046).
+  Before an AWS run, a fixture whose newest PASS in
+  `docs/_generated/integ-last-run.tsv` predates a pre-flight merged on its path
+  has each phase read offline against `main`'s pre-flights (#8391).
 - **Any diff with no `src/**` change** (docs, toolchain, CI, hooks, skills,
   tests, config) → exempt from the tiers above, never from `/verify-pr` step 9;
   never judge a CI job safe for your diff by its NAME. Both arms

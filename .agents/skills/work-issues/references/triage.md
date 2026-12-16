@@ -92,7 +92,8 @@ The contested cross-cutting files:
 `scripts/check-provider-update-context.ts` and
 `tests/unit/scripts/provider-update-context.test.ts` (the checker's
 `OMITS_UPDATE_CONTEXT` and the test's expected `declaring` list move when a
-provider gains `context?: UpdateContext`).
+provider gains `context?: UpdateContext`), and any population test or count pin
+every fix of the class edits (`tests/unit/**/*population*.test.ts`, #8391).
 **At most one lane of THIS run per cross-cutting file** — map each candidate to
 its file first.
 
