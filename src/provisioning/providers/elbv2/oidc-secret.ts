@@ -67,8 +67,8 @@ export function oidcWithoutSecret(action: unknown): boolean {
 /**
  * Refuses (non-retryable), before any write, a state-borne create or update
  * (a rollback replay, `drift --revert`) on AWS Emulator that would send an
- * `authenticate-oidc` action without its `ClientSecret`: no read returns the
- * secret, and the emulator accepts the call while leaving the secret empty,
+ * `authenticate-oidc` action without its `ClientSecret`: cdkd records no read
+ * of the secret, and the emulator accepts the call while leaving it empty,
  * so cdkd cannot prove the write keeps it (`specs/tla/rule-revert`). `noun`
  * names the resource in the advice (`rule`, `listener`); a non-list
  * `actions` sends nothing to refuse.
