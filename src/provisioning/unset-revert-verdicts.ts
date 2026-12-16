@@ -79,6 +79,18 @@ export const UNSET_REVERT_VERDICTS: Readonly<
   ]),
   sdk: new Map<string, Readonly<Record<string, UnsetRevertVerdict>>>([
     ['AWS::S3::Bucket', { VersioningConfiguration: S3_VERSIONING }],
+    [
+      'AWS::KinesisFirehose::DeliveryStream',
+      {
+        SnowflakeDestinationConfiguration: {
+          verdict: 'irreversible',
+          reason:
+            'Firehose refuses a destination-type change to or from Snowflake, so the destination the stream was recorded with cannot be put back in place',
+          measuredOn: '2026-12-17',
+          evidence: '#8458',
+        },
+      },
+    ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],
     ['AWS::Lambda::Function', { ReservedConcurrentExecutions: BY_OPERATION }],

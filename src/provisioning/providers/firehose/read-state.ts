@@ -21,6 +21,7 @@ import {
   mapIcebergDescriptionToCfn,
   mapHttpEndpointDescriptionToCfn,
 } from './describe-to-cfn.js';
+import { SNOWFLAKE_KEY, mapSnowflakeDescriptionToCfn } from './snowflake.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
@@ -101,7 +102,8 @@ export async function unsettledInTransition(
  * `S3Configuration` (go-to-k/cdkd#7734), and `VpcConfigurationDescription` →
  * `VpcConfiguration` without its AWS-managed read-only `VpcId`. `Iceberg` goes through
  * `mapIcebergDescriptionToCfn`, which restores CloudFormation's spellings
- * of three renamed members. Write-only fields AWS strips
+ * of three renamed members, and `Snowflake` through
+ * `mapSnowflakeDescriptionToCfn` (go-to-k/cdkd#8458). Write-only fields AWS strips
  * from descriptions (`RedshiftDestinationConfiguration.Password`,
  * `HttpEndpointDestinationConfiguration.EndpointConfiguration.AccessKey`)
  * stay drift-unknown via `getDriftUnknownPaths` — no AWS API recovers them.
@@ -222,6 +224,11 @@ export async function readCurrentState(
   } else if (dest?.HttpEndpointDestinationDescription) {
     result['HttpEndpointDestinationConfiguration'] = mapHttpEndpointDescriptionToCfn(
       dest.HttpEndpointDestinationDescription as unknown as Record<string, unknown>
+    );
+  } else if (dest?.SnowflakeDestinationDescription) {
+    // go-to-k/cdkd#8458: never a credential (`firehose/snowflake.ts`).
+    result[SNOWFLAKE_KEY] = mapSnowflakeDescriptionToCfn(
+      dest.SnowflakeDestinationDescription as unknown as Record<string, unknown>
     );
   }
 

@@ -35,6 +35,10 @@
 #  9e. For each of the two: out of band, its S3 backup prefix moves;
 #      `cdkd drift` exits 1 naming <Destination>.S3Configuration.Prefix,
 #      `--revert -y` restores the declared prefix, and `cdkd drift` exits 0.
+#  9f. go-to-k/cdkd#8458: out of band, `Legacy` is deleted and re-created
+#      under its name with a Snowflake destination (placeholder account);
+#      `cdkd drift` exits 1 naming SnowflakeDestinationConfiguration and
+#      prints no key; `--revert -y` exits 2 and writes nothing.
 #  10. Destroy + gone-probes.
 #
 # Required env vars:
@@ -86,6 +90,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 REVERT_DIR=""
+SF_DIR=""
 
 # We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -94,6 +99,7 @@ cleanup() {
   echo "==> Cleanup: destroying any leftover stack + state"
   set +eu
   rm -f "${DRIFT_LOG:-}"
+  rm -rf "${SF_DIR:-/nonexistent}"
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -432,6 +438,80 @@ for row in "${SPLUNK_STREAM}:SplunkDestinationDescription:splunk-destination-upd
   expect_drift_rc 0 "Phase 9e (${cfn_key}) drift after --revert"
   echo "    ok: Phase 9e (${cfn_key}): prefix drift reported under S3Configuration and reverted"
 done
+
+# --- Phase 9f: a Snowflake destination appears (go-to-k/cdkd#8458) -----------
+# Firehose refuses a destination-type change to or from Snowflake, so the
+# block appears only on a same-named stream re-created out of band. A
+# placeholder Snowflake account is enough for CreateDeliveryStream to take the
+# stream and go ACTIVE (measured 2026-12-17); nothing is delivered. Pre-fix the
+# read has no Snowflake branch and the key is not declared read back, so the
+# capture never lists it and drift names only the lost destination.
+echo "==> Phase 9f: Legacy re-created out of band with a Snowflake destination"
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
+if ! jq -e --arg id "${LEGACY_ID}" \
+  '.resources[$id].ccUnsetKeysAtCapture // [] | index("SnowflakeDestinationConfiguration")' \
+  <<<"${STATE_JSON}" >/dev/null; then
+  echo "FAIL: Phase 9f: Legacy's capture does not list SnowflakeDestinationConfiguration as unset (go-to-k/cdkd#8458)" >&2
+  exit 1
+fi
+read -r SF_ROLE SF_BUCKET <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
+  --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.Destinations[0].S3DestinationDescription.[RoleARN,BucketARN]' \
+  --output text)"
+aws firehose delete-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" >/dev/null
+for _ in $(seq 1 60); do
+  gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" && break
+  sleep 5
+done
+gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" ||
+  { echo "FAIL: Phase 9f: ${LEGACY_STREAM} is still there 300 s after its delete" >&2; exit 1; }
+SF_DIR="$(mktemp -d)"
+openssl genrsa 2048 2>/dev/null | openssl pkcs8 -topk8 -nocrypt 2>/dev/null | grep -v -- '-----' | tr -d '\n' >"${SF_DIR}/key"
+SF_KEY_PROBE="$(cut -c 40-80 "${SF_DIR}/key")"
+jq -n --rawfile key "${SF_DIR}/key" --arg role "${SF_ROLE}" --arg bucket "${SF_BUCKET}" '{
+  AccountUrl: "https://cdkd8458.us-east-1.snowflakecomputing.com", PrivateKey: $key,
+  User: "cdkd", Database: "CDKD", Schema: "PUBLIC", Table: "T1", RoleARN: $role,
+  DataLoadingOption: "JSON_MAPPING", S3BackupMode: "FailedDataOnly",
+  S3Configuration: { RoleARN: $role, BucketARN: $bucket, Prefix: "snowflake/" } }' >"${SF_DIR}/sf.json"
+rm -f "${SF_DIR}/key"
+aws firehose create-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --delivery-stream-type DirectPut --snowflake-destination-configuration "file://${SF_DIR}/sf.json" >/dev/null
+rm -rf "${SF_DIR}"
+for _ in $(seq 1 60); do
+  [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+    --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)" = ACTIVE ] && break
+  sleep 5
+done
+SF_STATUS="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)"
+if [ "${SF_STATUS}" != ACTIVE ]; then
+  echo "FAIL: Phase 9f: the re-created ${LEGACY_STREAM} is ${SF_STATUS} after 300 s, want ACTIVE" >&2
+  exit 1
+fi
+SF_VERSION="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.VersionId' --output text)"
+run_drift
+expect_drift_rc 1 "Phase 9f drift after the Snowflake re-create"
+grep -qF "SnowflakeDestinationConfiguration" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9f: drift does not name SnowflakeDestinationConfiguration (go-to-k/cdkd#8458)" >&2; exit 1; }
+if grep -qF -e "${SF_KEY_PROBE}" -e "PrivateKey" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 9f: drift printed the Snowflake private key" >&2
+  exit 1
+fi
+run_drift --revert -y
+expect_drift_rc 2 "Phase 9f drift --revert (a switch from Snowflake is no in-place update)"
+grep -qF "could not revert" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9f: the revert does not say it could not revert Legacy" >&2; exit 1; }
+if grep -qF -e "${SF_KEY_PROBE}" -e "PrivateKey" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 9f: drift --revert printed the Snowflake private key" >&2
+  exit 1
+fi
+if [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.VersionId' --output text)" != "${SF_VERSION}" ]; then
+  echo "FAIL: Phase 9f: the refused revert wrote to the stream (VersionId moved)" >&2
+  exit 1
+fi
+echo "    ok: Phase 9f: the Snowflake destination is drift, printed without its key, and its revert writes nothing"
 
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

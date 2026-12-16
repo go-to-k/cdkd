@@ -50,6 +50,10 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     why: 'UpdateRestApi patch operations',
   },
   'AWS::S3::Bucket.VersioningConfiguration': { kind: 'partial', why: 'irreversible: nothing is sent' },
+  'AWS::KinesisFirehose::DeliveryStream.SnowflakeDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
   'AWS::S3Vectors::VectorBucket.LoggingConfiguration': {
     kind: 'partial',
     why: 'PutVectorBucketLogging writes the logging status alone',
