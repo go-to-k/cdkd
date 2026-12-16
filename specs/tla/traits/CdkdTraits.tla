@@ -43,8 +43,8 @@
      fwd      create P, C, F (create.ts:354 engine.withRetry)        CrBudget
      rb       automatic rollback of completed CREATEs, dependents first
               (plan.ts:222 sortRollbackCreates), best-effort continue
-              (replay-single.ts:259); each delete retried by
-              deleteWithRollbackRetry (replay-orphan-delete.ts:383,
+              (replay-single.ts:263); each delete retried by
+              deleteWithRollbackRetry (replay-orphan-delete.ts:394,
               replay-retry.ts:475, budget replay-retry.ts:435)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
      destroy  delete F, C, P (delete-resource.ts:395 maxAttempts 3); a failed
@@ -289,7 +289,7 @@ Apply(o) ==
                    /\ tm' = [tm EXCEPT ![r] = IF async THEN Bound ELSE 0]
               ELSE UNCHANGED <<aws, tm>>
          /\ pc' = pc
-         \* rollback / destroy drop the record (replay-orphan-delete.ts:404);
+         \* rollback / destroy drop the record (replay-orphan-delete.ts:415);
          \* the deploy arms keep P's record until the re-create records the new
          \* one; the rollback's reversal drops it once the delete returns
          \* (replay-reverse-replacement/recreate.ts:165).
