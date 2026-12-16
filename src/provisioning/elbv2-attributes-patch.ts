@@ -73,3 +73,24 @@ export async function withChangedElbv2Attributes(
   if (changed.length === 0) return patch.filter((_, i) => i !== index);
   return patch.map((item, i) => (i === index ? { ...item, value: changed } : item));
 }
+
+/**
+ * For a Cloud Control read against a template, compare only declared keys.
+ * On a mismatch keep the complete AWS list. Import and --accept need the
+ * whole observed value, or the next comparison with that snapshot would drift.
+ */
+export function alignDeclaredElbv2Attributes(
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const key = attributePaths.get(resourceType)?.slice(1);
+  if (!key || !Object.hasOwn(baseline, key) || !Object.hasOwn(aws, key)) return aws;
+  const declared = attributes(baseline[key]);
+  const live = attributes(aws[key]);
+  if (!declared || !live) return aws;
+  for (const [name, value] of declared) {
+    if (live.get(name) !== value) return aws;
+  }
+  return { ...aws, [key]: baseline[key] };
+}

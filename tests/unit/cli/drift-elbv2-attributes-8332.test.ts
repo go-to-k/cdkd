@@ -7,6 +7,7 @@ import type {
 } from '../../../src/cli/commands/drift/revert.js';
 import { revertDriftedOutcome } from '../../../src/cli/commands/drift/revert-outcome.js';
 import { DriftSecretResolvers } from '../../../src/cli/commands/drift/secret-resolution.js';
+import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
 import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -114,23 +115,78 @@ describe.each([
   const aws = { [name]: [{ ...wanted, Value: '80' }, extra] };
   const late = { [name]: [aws[name]![0], { ...extra, Value: 'true' }] };
 
-  it.each([true, false])('retains only baseline keys even after a second read (observed: %s)', async (observed) => {
-    const baseline = observed ? { [name]: [wanted, extra] } : properties;
-    const { desired, previous } = await revert({
-      resourceType: type, physicalId: 'arn', provisionedBy: 'cc-api', properties,
-      ...(observed && { observedProperties: baseline }),
-    }, aws);
-    expect(previous).toEqual(aws);
-    expect(desired[name]).toEqual(baseline[name]);
-    const patch = new JsonPatchGenerator().generatePatch(previous, desired);
-    for (const model of [late, undefined]) {
-      const wire = await withChangedElbv2Attributes(type, patch, { readRequired: async () => model });
-      expect(wire).toEqual([{ path: '/' + name, op: 'add', value: baseline[name] }]);
+  it('compares only declared keys without an observation', async () => {
+    const resource = {
+      resourceType: type,
+      physicalId: 'arn',
+      provisionedBy: 'cc-api',
+      properties,
+    } as const;
+    const live = { [name]: [extra, wanted] };
+    expect((await compare(resource, live)).kind).toBe('clean');
+    const mismatch = await compare(resource, aws);
+    if (mismatch.kind !== 'drifted') throw new Error(mismatch.kind);
+    expect(mismatch.changes[0]?.awsValue).toHaveLength(2);
+    expect(mismatch.changes[0]?.awsValue).toEqual(expect.arrayContaining(aws[name]!));
+    expect((await compare(resource, { [name]: [extra] })).kind).toBe('drifted');
+    expect((await compare(resource, { [name]: [wanted, wanted] })).kind).toBe('drifted');
+    expect((await compare({ ...resource, observedProperties: properties }, live)).kind).toBe(
+      'drifted'
+    );
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, live)).kind).toBe('drifted');
+  });
+
+  it.each([true, false])(
+    'retains only baseline keys even after a second read (observed: %s)',
+    async (observed) => {
+      const baseline = observed ? { [name]: [wanted, extra] } : properties;
+      const { desired, previous } = await revert(
+        {
+          resourceType: type,
+          physicalId: 'arn',
+          provisionedBy: 'cc-api',
+          properties,
+          ...(observed && { observedProperties: baseline }),
+        },
+        aws
+      );
+      expect(previous).toEqual(aws);
+      expect(desired[name]).toEqual(baseline[name]);
+      const patch = new JsonPatchGenerator().generatePatch(previous, desired);
+      for (const model of [late, undefined]) {
+        const wire = await withChangedElbv2Attributes(type, patch, {
+          readRequired: async () => model,
+        });
+        expect(wire).toEqual([{ path: '/' + name, op: 'add', value: baseline[name] }]);
+      }
     }
+  );
+
+  it('records a pending import only for a mismatched declaration', async () => {
+    const read = (observed: Bag) =>
+      reconcileImportedProperties({
+        logicalId: 'Resource',
+        resource: {
+          resourceType: type,
+          physicalId: 'arn',
+          provisionedBy: 'cc-api',
+          properties,
+          observedProperties: observed,
+        },
+        provider: {} as ResourceProvider,
+        observed,
+      });
+    expect((await read({ [name]: [extra, wanted] })).recorded).toEqual([]);
+    const pending = await read(aws);
+    expect(pending.recorded).toEqual([name]);
+    expect(pending.properties).toEqual(aws);
   });
 
   it('leaves the SDK overlay unchanged', async () => {
-    const { desired } = await revert({ resourceType: type, physicalId: 'arn', provisionedBy: 'sdk', properties }, aws);
+    const { desired } = await revert(
+      { resourceType: type, physicalId: 'arn', provisionedBy: 'sdk', properties },
+      aws
+    );
     expect(desired[name]).toEqual(expect.arrayContaining([wanted, extra]));
   });
 });

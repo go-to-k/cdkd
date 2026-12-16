@@ -37,6 +37,7 @@ import {
   stripDerivedEchoMembers,
 } from './baseline-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
+import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
 import {
@@ -345,7 +346,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     ...readOnlyIgnorePaths,
     ...writeOnlyIgnorePaths,
   ];
-  return calculateResourceDrift(comparedBaseline, paired.aws, {
+  const comparedAws =
+    !useObserved && resource.provisionedBy === 'cc-api'
+      ? alignDeclaredElbv2Attributes(resource.resourceType, comparedBaseline, paired.aws)
+      : paired.aws;
+  return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
     unorderedPaths,
