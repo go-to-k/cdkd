@@ -110,7 +110,7 @@ async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
     client = await site.ec2();
   } catch (err) {
     site.debug(
-      safeMsg`${site.logicalId}: no EC2 client for the arming re-read: ${err instanceof Error ? err.message : String(err)}`
+      safeMsg`${site.logicalId}: no EC2 client for the arming re-read: ${err instanceof Error ? err.message : typeof err}`
     );
     return withhold(
       site,
