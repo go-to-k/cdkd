@@ -258,7 +258,7 @@ emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
-eventbridge	2026-12-06T02:49:37Z	PASS	190	verify.sh	rc ok, orph clean; #7788 final run
+eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1 #8454 ok
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-archive	2026-12-13T20:00:08Z	PASS	147	verify.sh	rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep

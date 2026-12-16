@@ -242,8 +242,7 @@ describe('LambdaFunctionProvider.readCurrentState', () => {
   // image swaps on container Lambdas. Surface `Code.ImageUri` when AWS
   // reports it; the ZIP-side sub-paths stay declared via
   // `getDriftUnknownPaths` (`Code.S3Bucket` / `Code.S3Key` /
-  // `Code.S3ObjectVersion` / `Code.S3ObjectStorageMode` / `Code.ZipFile` /
-  // `Code.SourceKMSKeyArn`).
+  // `Code.S3ObjectVersion` / `Code.S3ObjectStorageMode` / `Code.ZipFile`).
   it('surfaces Code.ImageUri for container Lambdas (PackageType=Image)', async () => {
     mockSend.mockResolvedValueOnce({
       Configuration: {
@@ -309,7 +308,6 @@ describe('LambdaFunctionProvider.readCurrentState', () => {
       // has no member to read it back -- a state value would drift forever.
       'Code.S3ObjectStorageMode',
       'Code.ZipFile',
-      'Code.SourceKMSKeyArn',
       'PublishToLatestPublished',
     ]);
   });
