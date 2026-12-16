@@ -204,7 +204,7 @@ values a deploy decides:
 | --- | --- | --- | --- |
 | A literal, or a string built from literals | Passed as it is | Passed as it is | Passed as it is |
 | `Ref` of a resource | Dropped with a warning naming the variable | The deployed value | The deployed value |
-| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Read back from the deployed resource; dropped with a warning naming the cause when that read fails |
+| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Read back from the deployed resource; if still unresolved, filled from a Lambda's deployed environment or dropped with a warning naming the cause |
 | An SSM-typed parameter, such as `valueForStringParameter` | Dropped with a warning naming the variable | The parameter's value | The parameter's value |
 
 Synthesize with the same CDK context (`-c`) as the shared stack's deploy, or
@@ -303,13 +303,14 @@ npm run test:integration   # sends HTTP requests to the task's published port
 | Health source | Used when |
 | --- | --- |
 | The containers' `HealthCheck` | An essential container defines one. |
-| The ALB target group's health check | No essential container defines one, and an ECS service in the stack puts the task behind a target group. |
+| The load balancer target group's health check | No essential container defines one, and an ECS service in the stack puts the task behind an ALB or NLB target group. |
 | None | Neither exists: `--detach` returns once the containers start. |
 
-If a container reports unhealthy, an essential container exits, or
-`--wait-timeout` passes, `run-task` exits non-zero, names the container and
-keeps the task for inspection. `--no-wait` returns as soon as the containers
-start. `stop-task <target>` stops every recorded task of that target; see
+If an essential container reports unhealthy or exits, or `--wait-timeout`
+passes, `run-task` exits non-zero, names the container and keeps the task for
+inspection. `--no-wait` returns as soon as the containers start.
+`stop-task <target>` stops every recorded task of that target started on the
+same Docker engine; see
 [List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 ## What reaches real AWS
