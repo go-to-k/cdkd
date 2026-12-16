@@ -19,6 +19,7 @@ import { withDeclaredWriteOnlyValues } from '../../../src/cli/commands/drift/rev
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
 import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -409,8 +410,8 @@ describe('a sent string SessionTimeout against the read number, on the other sen
     ];
     const settled = (clientId: string) =>
       unsettledAfterUpdate({
-        // Cloud Control: no unknown paths of its own.
-        provider: {
+        // Cloud Control (no unknown paths of its own), its read stubbed.
+        provider: Object.assign(Object.create(CloudControlProvider.prototype), {
           readCurrentState: async () => ({
             Actions: [
               {
@@ -420,7 +421,7 @@ describe('a sent string SessionTimeout against the read number, on the other sen
               },
             ],
           }),
-        } as unknown as ResourceProvider,
+        }) as ResourceProvider,
         logicalId: 'R',
         physicalId: ARN,
         resourceType: RULE_TYPE,
@@ -430,6 +431,26 @@ describe('a sent string SessionTimeout against the read number, on the other sen
       });
     await expect(settled('probe')).resolves.toEqual([]);
     await expect(settled('other')).resolves.toEqual(['Actions']);
+  });
+
+  it('an SDK read that returns a schema write-only member keeps its absence unsettled', async () => {
+    // S3 reads `ExpiredObjectDeleteMarker` (schema write-only): AWS lacking it is not settled.
+    const lifecycle = (rule: Record<string, unknown>) => ({ Rules: [{ Id: 'r', Status: 'Enabled', ...rule }] });
+    const kept = await unsettledAfterUpdate({
+      provider: { readCurrentState: async () => ({ LifecycleConfiguration: lifecycle({ AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }) }) } as unknown as ResourceProvider,
+      logicalId: 'B',
+      physicalId: 'bucket',
+      resourceType: 'AWS::S3::Bucket',
+      recordedProperties: {},
+      names: new Set(['LifecycleConfiguration']),
+      desired: {
+        LifecycleConfiguration: lifecycle({
+          AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+          ExpiredObjectDeleteMarker: true,
+        }),
+      },
+    });
+    expect(kept).toEqual(['LifecycleConfiguration']);
   });
 
   it("a deploy's settle proof reads the update as settled, and a differing text as not", async () => {

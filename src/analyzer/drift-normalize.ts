@@ -499,6 +499,12 @@ function walkUnordered(
 function typedScalarList(tree: ScalarTypeTree | undefined, segments: readonly string[]): boolean {
   let node: ScalarNode = tree;
   for (const segment of segments) {
+    if (segment === NESTED_ARRAY_SEGMENT) {
+      // An element of an array of arrays: one list level down.
+      node = scalarChildNode(node, '[]');
+      if (node === undefined) return false;
+      continue;
+    }
     const direct = scalarChildNode(node, segment);
     node = direct !== undefined ? direct : scalarChildNode(scalarChildNode(node, '[]'), segment);
     if (node === undefined) return false;

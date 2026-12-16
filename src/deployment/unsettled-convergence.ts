@@ -31,6 +31,7 @@ import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
 import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
 import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
+import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import {
   unknownListPaths,
   withoutUnreadWriteOnlyLeaves,
@@ -309,9 +310,14 @@ export async function unsettledAfterUpdate(
     // action's write-only `ClientSecret`) leaves both sides, as in drift.
     const listPaths = unknownListPaths(ignorePaths);
     // A Cloud Control read never returns a write-only value and that provider
-    // declares no unknown paths: the schema's write-only positions (list ones
-    // included) leave the sent side wherever the read holds nothing.
-    const writeOnlyPaths = getSettledWriteOnlyPropertyPaths(args.resourceType);
+    // declares no unknown paths: there, the schema's write-only positions (list
+    // ones included) leave the sent side wherever the read holds nothing. An
+    // SDK read may return one (S3 `ExpiredObjectDeleteMarker`), whose absence
+    // is then unsettled: its provider's unknown paths above decide.
+    const writeOnlyPaths =
+      provider instanceof CloudControlProvider
+        ? getSettledWriteOnlyPropertyPaths(args.resourceType)
+        : [];
     const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
       withoutUnreadWriteOnlyLeaves(
         provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag,

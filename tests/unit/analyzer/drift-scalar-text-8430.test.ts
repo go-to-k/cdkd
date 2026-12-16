@@ -140,6 +140,16 @@ describe('a typed scalar list spelled partly as strings (go-to-k/cdkd#8430)', ()
     expect(calculateResourceDrift(bag([2, '10']), bag([2, 11]), opts)).toHaveLength(1);
   });
 
+  it('sorts a typed list inside an array of arrays (CloudWatch AccessGrant RowScopeGroups)', async () => {
+    const type = 'AWS::CloudWatch::AccessGrant';
+    const opts = { resourceType: type, sentScalarTypes: await scalarTypeTreeFor(type) };
+    const grant = (values: unknown[]) => ({
+      ScopedActions: [{ Resources: [{ RowScopeGroups: [[{ Field: 'f', Operator: 'eq', Values: values }]] }] }],
+    });
+    expect(calculateResourceDrift(grant([2, '10']), grant(['10', '2']), opts)).toEqual([]);
+    expect(calculateResourceDrift(grant([2, '10']), grant(['2', '11']), opts)).toHaveLength(1);
+  });
+
   it('keeps a mixed list off the tree in its order (two reads)', () => {
     expect(canonicalizeUnorderedArraysAtPaths({ P: [2, '1'] }, ['P[]'])).toEqual({ P: [2, '1'] });
   });
