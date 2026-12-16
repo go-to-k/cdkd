@@ -137,7 +137,7 @@ export function sdkRevertWriteOnlyNames(
     if (name === undefined || names.includes(name)) continue;
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
-    if (declared.some((value) => typeof value === 'object')) continue;
+    if (declared.some(isBlock)) continue;
     if (valuesAt(aws, path).length > 0) continue;
     const parent = path.slice(0, -1);
     // The baseline's container counts only inside a list: an item the read
@@ -250,7 +250,7 @@ function fill(
     // hold a one-time authorization code) is a deploy's input, never restored
     // into a revert: only a member value is.
     if (!wireSafe(t)) return { d, p, skipped: true };
-    if (typeof t === 'object') return { d, p, skipped: false };
+    if (isBlock(t)) return { d, p, skipped: false };
     return { d: t, p: t, skipped: false };
   }
   const [segment, ...rest] = path;
@@ -406,6 +406,16 @@ function valuesAt(node: unknown, path: readonly string[]): unknown[] {
   }
   if (!isPlainRecord(node) || !hasOwnKey(node, segment!)) return [];
   return valuesAt(node[segment!], rest);
+}
+
+/**
+ * A write-only BLOCK, never restored by a revert: an object, or a list holding
+ * one. A scalar, or a list of scalars (Glue's `ValidateForComputeEnvironments`),
+ * is a member value.
+ */
+function isBlock(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some((item) => item !== null && typeof item === 'object');
+  return value !== null && typeof value === 'object';
 }
 
 /** No redaction mask, no intrinsic object; a dynamic reference resolves at the revert. */

@@ -392,12 +392,6 @@ export async function attachRegisteredTargets(
 }
 
 /**
- * What DescribeListeners never returns of an OIDC default action
- * (go-to-k/cdkd#8427, #8428): the write-only client secret, and the send-only
- * `UseExistingClientSecret`, which a template may declare (`false` beside the
- * secret, or `true` instead of it).
- */
-/**
  * go-to-k/cdkd#8427: the send-only flag among {@link LISTENER_OIDC_UNREAD_PATHS}
  * a revert puts back from the template: `ModifyListener` takes the action
  * whole, and a declared `UseExistingClientSecret: true` stands in for the
@@ -409,6 +403,12 @@ export function getDriftSendOnlyPaths(resourceType: string): readonly string[] {
     : [];
 }
 
+/**
+ * What DescribeListeners never returns of an OIDC default action
+ * (go-to-k/cdkd#8427, #8428): the write-only client secret, and the send-only
+ * `UseExistingClientSecret`, which a template may declare (`false` beside the
+ * secret, or `true` instead of it).
+ */
 const LISTENER_OIDC_UNREAD_PATHS: readonly string[] = [
   'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
   'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',

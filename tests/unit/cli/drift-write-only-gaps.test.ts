@@ -212,6 +212,39 @@ describe('withWriteOnlyGapsFilled', () => {
     expect(out.skipped).toEqual([]);
   });
 
+  it('restores scalar and scalar-list members beside a skipped block (Glue validation flags)', () => {
+    const paths = [
+      ['ConnectionInput', 'AuthenticationConfiguration'],
+      ['ConnectionInput', 'ValidateCredentials'],
+      ['ConnectionInput', 'ValidateForComputeEnvironments'],
+    ];
+    const t = {
+      ConnectionInput: {
+        Name: 'c',
+        AuthenticationConfiguration: { AuthenticationType: 'OAUTH2' },
+        ValidateCredentials: true,
+        ValidateForComputeEnvironments: ['SPARK', 'ATHENA'],
+      },
+    };
+    const read = { ConnectionInput: { Name: 'c' } };
+    expect(sdkRevertWriteOnlyNames(t, read, paths)).toEqual(['ConnectionInput']);
+    const out = withWriteOnlyGapsFilled(read, structuredClone(read), t, ['ConnectionInput'], paths);
+    const expected = {
+      ConnectionInput: { Name: 'c', ValidateCredentials: true, ValidateForComputeEnvironments: ['SPARK', 'ATHENA'] },
+    };
+    expect(out.desired).toEqual(expected);
+    expect(out.previous).toEqual(expected);
+    // Each flag alone too.
+    for (const [key, value] of [
+      ['ValidateCredentials', true],
+      ['ValidateForComputeEnvironments', ['SPARK']],
+    ] as const) {
+      const one = { ConnectionInput: { Name: 'c', [key]: value } };
+      const filled = withWriteOnlyGapsFilled(read, read, one, ['ConnectionInput'], paths);
+      expect(filled.desired).toEqual(one);
+    }
+  });
+
   it("fills the previous side's item by its template partner, not by index", () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     const previous = { DefaultActions: [fixed, oidc()] };
