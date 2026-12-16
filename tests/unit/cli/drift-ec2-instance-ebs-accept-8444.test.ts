@@ -18,13 +18,17 @@ vi.mock('../../../src/cli/commands/drift/revert-verify.js', () => ({
 }));
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
+const { mockSend, warnSpy, infoSpy } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  warnSpy: vi.fn(),
+  infoSpy: vi.fn(),
+}));
 
 vi.mock('../../../src/utils/logger.js', () => {
   const child = {
     debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
+    info: infoSpy,
+    warn: warnSpy,
     error: vi.fn(),
     child: vi.fn(function (this: unknown) {
       return this;
@@ -36,8 +40,8 @@ vi.mock('../../../src/utils/logger.js', () => {
       setLevel: vi.fn(),
       getLevel: () => 'info',
       debug: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
+      info: infoSpy,
+      warn: warnSpy,
       error: vi.fn(),
       child: () => child,
     }),
@@ -168,7 +172,15 @@ async function acceptAndRead(resource: ResourceState): Promise<ResourceState> {
   });
   const cmd = createDriftCommand();
   cmd.exitOverride();
-  await cmd.parseAsync(['TestStack', '--accept', '--yes'], { from: 'user' }).catch(() => undefined);
+  let error: unknown;
+  await cmd.parseAsync(['TestStack', '--accept', '--yes'], { from: 'user' }).catch((e: unknown) => {
+    error = e;
+  });
+  // Drift exits through commander with the drift status; anything else is a failure.
+  if (error !== undefined) expect(String((error as { code?: unknown }).code ?? error)).toMatch(/exit|^commander\./);
+  const lines = [...warnSpy.mock.calls, ...infoSpy.mock.calls].map((c) => String(c[0]));
+  expect(lines.filter((l) => l.includes('was NOT recorded'))).toEqual([]);
+  expect(lines.some((l) => l.includes('accepted drift on 1 resource(s)'))).toBe(true);
   const call = mockSaveState.mock.calls.at(-1) as unknown as [string, string, StackState] | undefined;
   expect(call).toBeDefined();
   return call![2].resources['Inst']!;
@@ -193,6 +205,8 @@ describe('drift --accept on a template-baseline instance records the raw read (g
   beforeEach(() => {
     mockSend.mockReset();
     mockSaveState.mockReset();
+    warnSpy.mockReset();
+    infoSpy.mockReset();
     mockSaveState.mockResolvedValue('"etag-2"');
     mockRegistryGetProvider.mockReset();
     mockRegistryGetProvider.mockImplementation(() => provider);
@@ -240,5 +254,15 @@ describe('drift --accept on a template-baseline instance records the raw read (g
         warn: () => undefined,
       })
     ).toEqual([{ DeviceName: '/dev/sdb', DeleteOnTermination: false }]);
+    // The SDK update's own planner, as `drift --revert` calls it.
+    const plan = provider.planInstanceMemberUpdates(
+      'Inst',
+      'i-1',
+      TYPE,
+      { ...aws, BlockDeviceMappings: desired },
+      aws,
+      { desiredFromAwsReadback: true, changedProperties: new Set(['BlockDeviceMappings']) } as never
+    );
+    expect(plan.deleteOnTermination).toEqual([{ DeviceName: '/dev/sdb', DeleteOnTermination: false }]);
   });
 });
