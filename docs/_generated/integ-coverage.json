@@ -7064,6 +7064,7 @@
         "local-ecs-service-connect",
         "local-engine-role-identity",
         "local-invoke-aws-emulator-mixed-cfn",
+        "local-invoke-from-cfn-stack",
         "local-invoke-nested-stack-from-state",
         "local-run-task",
         "local-run-task-awsvpc",
@@ -7119,6 +7120,9 @@
         ],
         "local-invoke-aws-emulator-mixed-cfn": [
           "l1",
+          "l2"
+        ],
+        "local-invoke-from-cfn-stack": [
           "l2"
         ],
         "local-invoke-nested-stack-from-state": [

@@ -6,6 +6,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
 import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import { Runtime, AgentRuntimeArtifact } from 'aws-cdk-lib/aws-bedrockagentcore';
 
@@ -32,6 +33,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * `Fn::GetAtt` on its auto-created role; a bare `--assume-role` reads it back
  * from the deployed runtime (`GetAgentRuntime`), and the Lambda's from the
  * deployed function (`GetFunctionConfiguration`).
+ *
+ * Issue #8431: `EchoAgent`'s `TABLE_ARN` and `EchoTask`'s container
+ * `TABLE_ARN` are the same `Fn::GetAtt`, which neither command can take from a
+ * deployed function's configuration: `local invoke-agentcore` and
+ * `local run-task` read it back from the deployed table through Cloud Control.
  *
  * Table carries `removalPolicy: DESTROY` so the integ teardown is
  * fully self-contained on `cdk destroy`.
@@ -93,7 +99,28 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(path.join(__dirname, '..', 'agent'), {
         platform: Platform.LINUX_ARM64,
       }),
+      // Issue #8431: read back from the deployed table (Cloud Control).
+      environmentVariables: { TABLE_ARN: table.tableArn },
     });
+
+    // Issue #8431: a task definition only (no cluster or service), for the
+    // `local run-task --from-cfn-stack` arm; its container prints the
+    // `Fn::GetAtt` it was given.
+    const task = new ecs.FargateTaskDefinition(this, 'EchoTask', {
+      cpu: 256,
+      memoryLimitMiB: 512,
+      runtimePlatform: {
+        cpuArchitecture:
+          process.arch === 'arm64' ? ecs.CpuArchitecture.ARM64 : ecs.CpuArchitecture.X86_64,
+        operatingSystemFamily: ecs.OperatingSystemFamily.LINUX,
+      },
+    });
+    task.addContainer('Main', {
+      image: ecs.ContainerImage.fromRegistry('public.ecr.aws/docker/library/busybox:1.36'),
+      command: ['sh', '-c', 'echo ECHO_TASK TABLE_ARN=$TABLE_ARN'],
+      environment: { TABLE_ARN: table.tableArn },
+    });
+    new cdk.CfnOutput(this, 'EchoTaskRoleArn', { value: task.taskRole.roleArn });
     new cdk.CfnOutput(this, 'AgentRoleArn', { value: agent.role.roleArn });
     new cdk.CfnOutput(this, 'HandlerRoleArn', { value: handler.role!.roleArn });
   }

@@ -11,15 +11,13 @@ import {
   argvValue,
   computedAttributeRead,
   secretAttributeRead,
+  SECRET_POINTER_ARN,
+  secretCapableValueFromReason,
   secretValueFromReason,
 } from './container.js';
 import { isCrossStackIntrinsic } from './needs.js';
 import { pickString } from './pick.js';
 import type { ResolvedEcsContainer, ResolvedEcsTask, UnresolvedCommandElement } from './types.js';
-
-/** A Secrets Manager secret or SSM parameter ARN, as cdk-local's post-pass spells it. */
-const SECRET_POINTER_ARN =
-  /^arn:aws(?:-[a-z]+)*:(?:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@!-]+(?::[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*)?|ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9/_.-]+)$/;
 
 /** The resolved argv array an unresolved element's placeholder lives in. */
 function argvTarget(
@@ -206,6 +204,17 @@ export async function applyCrossStackResolverToTask(
           continue;
         }
         if (sub.kind === 'literal' && typeof sub.value === 'string' && sub.value.length > 0) {
+          // A same-stack value that is or may be a secret, beside the import
+          // (go-to-k/cdkd#8431): only a secret's ARN is used.
+          const capable = secretCapableValueFromReason(
+            valueFromRaw,
+            secretContext.resources,
+            sub.value
+          );
+          if (capable !== undefined) {
+            redropSecret(task, container, containerName, sName, capable);
+            continue;
+          }
           container.secrets.push({ name: sName, valueFrom: sub.value });
           resolvedSecretNames.add(sName);
           if (container.droppedSecretNames) {

@@ -23,6 +23,8 @@ import {
 } from '../../../local/local-aws-wiring.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { withDeployedStackName } from '../local-state-source.js';
+import { readBackEcsTaskAttributes } from '../../../local/state-attribute-readback.js';
+import { readEnvOverridesFile } from './env-overrides.js';
 
 /**
  * A stack's SSM-typed parameter values in the image context's keys
@@ -122,7 +124,9 @@ export function resolveEcsConsumerRegion(
 export async function buildEcsImageResolutionContext(
   candidate: StackInfo | undefined,
   stateProvider: LocalStateProvider | undefined,
-  options: LocalRunTaskOptions
+  options: LocalRunTaskOptions,
+  /** The run's target, scoping the `--from-cfn-stack` attribute read-back. */
+  target?: string
 ): Promise<{ context?: EcsImageResolutionContext; stateRecordRegion?: string }> {
   const logger = getLogger();
   if (!candidate) return {};
@@ -170,7 +174,17 @@ export async function buildEcsImageResolutionContext(
   if (stateProvider && wantsState) {
     const loaded = await stateProvider.load(candidate.stackName, candidate.region);
     if (loaded) {
-      ctx.stateResources = loaded.resources;
+      // An `Fn::GetAtt` the `--from-cfn-stack` record does not carry is read
+      // back from the deployed resource (go-to-k/cdkd#8431); a no-op under
+      // `--from-state`. Only the base record's containers: one routed apart
+      // reads its own record (`applyPerContainerNames`).
+      ctx.stateResources = needs.needsEnvOrSecretSubstitution
+        ? await readBackEcsTaskAttributes(stateProvider, loaded.resources, candidate, {
+            target,
+            shared: true,
+            envOverrides: () => readEnvOverridesFile(options.envVars),
+          })
+        : loaded.resources;
       // Which records came from real AWS, in mixed mode (go-to-k/cdkd#8382).
       const provenance = stateRecordProvenance(loaded);
       if (provenance.realSideLogicalIds !== undefined) {

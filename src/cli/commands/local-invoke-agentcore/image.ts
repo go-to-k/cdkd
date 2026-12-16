@@ -33,6 +33,7 @@ import { buildContainerImage } from '../../../local/docker-image-builder.js';
 import { parseEcrUri, pullEcrImage } from '../../../local/ecr-puller.js';
 import { producerSecretCheckOf } from '../../../local/cross-stack-secrets.js';
 import { watchResolved } from '../../../local/cross-stack-watch.js';
+import { readBackStateAttributes } from '../../../local/state-attribute-readback.js';
 import {
   AssetManifestLoader,
   getDockerImageBySourceHash,
@@ -425,7 +426,13 @@ export async function resolveFromS3BucketIntrinsic(
   }
 
   const subContext: SubstitutionContext = {
-    resources: imageContext?.stateResources ?? loaded.resources,
+    // An uncaptured `Fn::GetAtt` in the bucket name, read back under
+    // `--from-cfn-stack` (go-to-k/cdkd#8431); a secret attribute is never read.
+    resources: await readBackStateAttributes(
+      stateProvider,
+      imageContext?.stateResources ?? loaded.resources,
+      [s3Source.bucketIntrinsic]
+    ),
     consumerRegion: loaded.region,
   };
   subContext.pseudoParameters =

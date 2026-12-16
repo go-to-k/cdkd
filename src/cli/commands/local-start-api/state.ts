@@ -13,7 +13,10 @@ import {
 } from '../local-state-source.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { StackState } from '../../../types/state.js';
-import type { PseudoParameters } from '../../../local/state-resolver.js';
+import {
+  substituteEnvVarsFromState,
+  type PseudoParameters,
+} from '../../../local/state-resolver.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
 import { derivePartitionAndUrlSuffix } from '../../../local/ecs-task-resolver.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
@@ -36,6 +39,7 @@ import {
   type AwsEmulatorWorkload,
 } from 'cdk-local/internal';
 import { readCdkPathOrUndefined } from '../../cdk-path.js';
+import { readBackStateAttributes } from '../../../local/state-attribute-readback.js';
 
 /**
  * The key of the state record a Lambda substitutes from: its stack, and in AWS
@@ -92,6 +96,13 @@ export interface StackStateBundle {
   deployedEnvByLambda?: ReadonlyMap<string, Record<string, string>>;
   /** The readback was withheld under finch (`deployedEnvWithheldByFinch`). */
   deployedEnvWithheld?: boolean;
+  /**
+   * `state.resources` with the uncaptured `Fn::GetAtt` attributes this
+   * record's reachable Lambda envs read, read back under `--from-cfn-stack`
+   * (go-to-k/cdkd#8431). Substitutes those envs only; absent when nothing
+   * was read.
+   */
+  envResources?: StackState['resources'];
 }
 
 /**
@@ -285,35 +296,60 @@ export async function loadStateForRoutedStacks(
         // that workload's exceptions.
         Object.assign(bundle, await templateSsmParameters(provider, stack.template));
       }
+      // This record's reachable Lambdas and the env each substitutes: keys an
+      // `--env-vars` override replaces are never read back nor filled, as in
+      // `buildContainerSpec`.
+      const ownLambdas = new Map<string, Record<string, unknown>>();
+      for (const l of lambdas) {
+        const logicalId = l.workload.logicalId;
+        if (logicalId === undefined || ownLambdas.has(logicalId)) continue;
+        if (l.stackName !== stackName || stateBundleKey(stackName, l.workload) !== key) continue;
+        const resource = stack.template.Resources?.[logicalId];
+        if (!resource || resource.Type !== 'AWS::Lambda::Function') continue;
+        const declared = getTemplateEnv(resource);
+        const overridden = keysOverriddenBy(
+          declared,
+          (env) => resolveEnvVars(logicalId, l.workload.cdkPath, env, overrides).resolved
+        );
+        const env = declared && withoutKeys(declared, overridden);
+        if (!envHasIntrinsicValue(env)) continue;
+        ownLambdas.set(logicalId, env!);
+      }
+      // An `Fn::GetAtt` the `--from-cfn-stack` record does not carry, read back
+      // from the deployed resource while the provider is alive
+      // (go-to-k/cdkd#8431). For the Lambda env only: `state.resources` stays
+      // the loaded record, which the authorizers read, as cdk-local splits it.
+      const envResources = await readBackStateAttributes(
+        provider,
+        loaded.resources,
+        [...ownLambdas.values()].flatMap((env) => Object.values(env))
+      );
+      if (envResources !== loaded.resources) bundle.envResources = envResources;
       // Deployed-env fallback source, as cdk-local's `local start-api` reads
       // it: only the CFn provider implements `resolveDeployedFunctionEnv`
       // (`--from-state` records carry attributes, so `Fn::GetAtt` resolves
       // statically). One read per reachable Lambda of THIS record whose env
-      // is intrinsic-valued (go-to-k/cdkd#8377).
+      // still has a key unresolved after the attribute read-back above: a
+      // credential attribute it skips, or a read that failed (go-to-k/cdkd#8377,
+      // go-to-k/cdkd#8431).
       // Under finch without the opt-in, a filled value would reach finch's own
       // argv: nothing is read, and `buildContainerSpec` warns which keys drop.
       if (provider.resolveDeployedFunctionEnv && deployedEnvWithheldByFinch()) {
         bundle.deployedEnvWithheld = true;
       } else if (provider.resolveDeployedFunctionEnv) {
         const deployedEnvByLambda = new Map<string, Record<string, string>>();
-        const read = new Set<string>();
-        for (const l of lambdas) {
-          const logicalId = l.workload.logicalId;
-          if (logicalId === undefined || read.has(logicalId)) continue;
-          if (l.stackName !== stackName || stateBundleKey(stackName, l.workload) !== key) continue;
-          const resource = stack.template.Resources?.[logicalId];
-          if (!resource || resource.Type !== 'AWS::Lambda::Function') continue;
-          // Keys an `--env-vars` override replaces are never filled, as in
-          // `buildContainerSpec`.
-          const declared = getTemplateEnv(resource);
-          const overridden = keysOverriddenBy(
-            declared,
-            (env) => resolveEnvVars(logicalId, l.workload.cdkPath, env, overrides).resolved
-          );
-          if (!envHasIntrinsicValue(declared && withoutKeys(declared, overridden))) continue;
+        for (const [logicalId, env] of ownLambdas) {
+          // Not when the read-back left nothing for the fallback to fill: the
+          // same substitution `buildContainerSpec` runs.
+          const { audit } = substituteEnvVarsFromState(env, {
+            resources: envResources,
+            ...(bundle.pseudoParameters && { pseudoParameters: bundle.pseudoParameters }),
+            ...(bundle.parameters && { parameters: bundle.parameters }),
+            ...(bundle.sensitiveParameters && { sensitiveParameters: bundle.sensitiveParameters }),
+          });
+          if (audit.unresolved.length === 0) continue;
           const physicalId = physicalIdOfType(loaded.resources, logicalId, 'AWS::Lambda::Function');
           if (!physicalId) continue;
-          read.add(logicalId);
           const deployedEnv = await provider.resolveDeployedFunctionEnv(physicalId);
           if (deployedEnv) deployedEnvByLambda.set(logicalId, deployedEnv);
         }
