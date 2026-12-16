@@ -918,6 +918,7 @@ the create itself makes.
 | `AWS::S3Outposts::AccessPoint` | own-object | PutAccessPointPolicy act on the AccessPoint its own create makes (inferred) | s3-outposts:PutAccessPointPolicy |
 | `AWS::S3Outposts::Bucket` | own-object | PutLifecycleConfiguration act on the Bucket its own create makes (inferred) | s3-outposts:PutLifecycleConfiguration |
 | `AWS::S3Tables::StorageLens` | same-id | StorageLensArn carries the configuration id; PutStorageLensConfiguration upserts by id, and PutTableBucketPolicy writes the policy of the export table bucket the create itself makes (inferred) | s3tables:PutStorageLensConfiguration, s3tables:PutTableBucketPolicy |
+| `AWS::S3Vectors::VectorBucket` | own-object | PutVectorBucketLogging acts on the VectorBucket its own create makes (inferred) | s3vectors:PutVectorBucketLogging |
 | `AWS::SageMaker::ModelPackage` | own-object | UpdateModelPackage act on the ModelPackage its own create makes (inferred) | sagemaker:UpdateModelPackage |
 | `AWS::SageMaker::ModelPackageGroup` | own-object | PutModelPackageGroupPolicy act on the ModelPackageGroup its own create makes (inferred) | sagemaker:PutModelPackageGroupPolicy |
 | `AWS::SecurityAgent::AgentSpace` | own-object | UpdateIntegratedResources act on the AgentSpace its own create makes (inferred) | securityagent:UpdateIntegratedResources |
