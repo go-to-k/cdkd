@@ -20,6 +20,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { withEmptyBlocksAsNone } from './s3-destination.js';
+import { withoutSnowflakeCredentials } from './snowflake.js';
 import {
   ENCRYPTION_KEY,
   readEncryptionInput,
@@ -428,8 +429,15 @@ export async function applyUpdate(
   }
 
   if (activeDest === 'SnowflakeDestinationConfiguration') {
-    const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
-    const prevDest = (previousProperties[activeDest] ?? {}) as Record<string, unknown>;
+    // go-to-k/cdkd#8458: a revert's bags are a read, which never holds a
+    // credential, plus recorded subtrees, which may: none is sent, and the key
+    // AWS stores stays (an update without one changes only what it names).
+    const [next, prev] =
+      context?.desiredFromAwsReadback === true
+        ? [withoutSnowflakeCredentials(properties), withoutSnowflakeCredentials(previousProperties)]
+        : [properties, previousProperties];
+    const nextDest = (next[activeDest] ?? {}) as Record<string, unknown>;
+    const prevDest = (prev[activeDest] ?? {}) as Record<string, unknown>;
     if (JSON.stringify(nextDest) !== JSON.stringify(prevDest)) {
       await this.applySnowflakeDestinationUpdate(logicalId, physicalId, nextDest);
     }

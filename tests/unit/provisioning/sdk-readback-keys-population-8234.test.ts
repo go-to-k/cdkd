@@ -11,8 +11,9 @@
  * - every registered type whose provider has `readCurrentState` answers
  *   `getDriftReadbackKeys` with a list (`[]` allowed);
  * - every declared key is a settable top-level property of the type's
- *   registry schema (not read-only, not write-only), when the snapshot
- *   carries the type;
+ *   registry schema (not read-only, not write-only unless a
+ *   `WRITE_ONLY_READ_BACK` row shows the SDK read returns it), when the
+ *   snapshot carries the type;
  * - through the real capture helper and the real comparison with that
  *   provider, each declared key captured absent and set out of band is
  *   reported unless one of drift's named rules owns it; read back empty it is
@@ -54,6 +55,29 @@ const READERS: Array<[string, ResourceProvider]> = registry
   .filter(([, provider]) => typeof provider.readCurrentState === 'function')
   .sort(([a], [b]) => a.localeCompare(b));
 
+/**
+ * Schema write-only top-level keys an SDK provider's read reports anyway (the
+ * service's describe call returns the block; only Cloud Control's model hides
+ * it). Each row names the test proving its provider's read returns the key, and
+ * must still be declared (checked below), so a stale row fails.
+ */
+const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
+  // go-to-k/cdkd#8458: firehose-snowflake-readback-8458.test.ts.
+  ['AWS::KinesisFirehose::DeliveryStream', ['SnowflakeDestinationConfiguration']],
+]);
+
+describe('write-only keys an SDK read returns (#8458)', () => {
+  it.each([...WRITE_ONLY_READ_BACK])('%s declares each row', (type, keys) => {
+    const writeOnly = topLevel(WRITE_ONLY_PATHS_SNAPSHOT, type);
+    const provider = READERS.find(([t]) => t === type)?.[1];
+    expect(provider, `${type}: no SDK reader`).toBeDefined();
+    for (const key of keys) {
+      expect(writeOnly.has(key), `${type}.${key} is no longer write-only: drop the row`).toBe(true);
+      expect(declared(provider!, type)).toContain(key);
+    }
+  });
+});
+
 function topLevel(snapshot: ReadonlyMap<string, ReadonlyArray<readonly string[]>>, type: string) {
   return new Set((snapshot.get(type) ?? []).filter((p) => p.length === 1).map((p) => p[0]!));
 }
@@ -80,8 +104,12 @@ describe('every SDK provider declares its read-back keys (#8234)', () => {
     if (schema === undefined) return;
     const readOnly = topLevel(READ_ONLY_PATHS_SNAPSHOT, type);
     const writeOnly = topLevel(WRITE_ONLY_PATHS_SNAPSHOT, type);
+    const readBack = WRITE_ONLY_READ_BACK.get(type) ?? [];
     const notSettable = keys.filter(
-      (key) => !schema.includes(key) || readOnly.has(key) || writeOnly.has(key)
+      (key) =>
+        !schema.includes(key) ||
+        readOnly.has(key) ||
+        (writeOnly.has(key) && !readBack.includes(key))
     );
     expect(notSettable, `${type}: declared keys that are not settable schema properties`).toEqual(
       []

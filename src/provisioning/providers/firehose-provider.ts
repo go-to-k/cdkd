@@ -94,6 +94,7 @@ import {
   completeLegacyHttpEndpointBaseline,
   moveLegacyS3DescriptionInBaseline,
 } from './firehose/describe-to-cfn.js';
+import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 
 const DELIVERY_STREAM_READBACK_KEYS = [
   'DeliveryStreamEncryptionConfigurationInput',
@@ -103,6 +104,9 @@ const DELIVERY_STREAM_READBACK_KEYS = [
   'ExtendedS3DestinationConfiguration',
   'HttpEndpointDestinationConfiguration',
   'RedshiftDestinationConfiguration',
+  // go-to-k/cdkd#8458: schema write-only, but the SDK read reports it whenever
+  // set (the #8234 population test's WRITE_ONLY_READ_BACK row).
+  'SnowflakeDestinationConfiguration',
   'SplunkDestinationConfiguration',
   'Tags',
 ] as const;
@@ -519,7 +523,9 @@ export class FirehoseProvider implements ResourceProvider {
     _resourceType: string,
     properties: Record<string, unknown>
   ): Record<string, unknown> {
-    return canonicalizeDisabledExtendedS3Blocks(properties);
+    // go-to-k/cdkd#8458: a Snowflake credential is in no read, so it is on
+    // neither side: never compared, printed, or recorded by `--accept`.
+    return canonicalizeDisabledExtendedS3Blocks(withoutSnowflakeCredentials(properties));
   }
 
   /**
