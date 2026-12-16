@@ -16,7 +16,10 @@
  * a template's key and `--accept` never records one), and a revert never sends
  * them. An `UpdateDestination` of the same Snowflake destination without
  * `PrivateKey` is taken and changes only the members it names (measured:
- * `Table`, then `User` + `BufferingHints`), so the key AWS stores stays.
+ * `Table`, then `User` + `BufferingHints`, then the whole read-shaped block a
+ * revert sends); Firehose documents a same-type update as merged into the
+ * stored destination, so the stored key is left as it is. Whether the key
+ * still authenticates afterwards needs a real Snowflake account: unmeasured.
  */
 import { isPlainRecord } from './shared.js';
 import { mapS3DescriptionToCfn, pickDefinedDeep } from './describe-to-cfn.js';

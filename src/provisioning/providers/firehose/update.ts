@@ -430,8 +430,8 @@ export async function applyUpdate(
 
   if (activeDest === 'SnowflakeDestinationConfiguration') {
     // go-to-k/cdkd#8458: a revert's bags are a read, which never holds a
-    // credential, plus recorded subtrees, which may: none is sent, and the key
-    // AWS stores stays (an update without one changes only what it names).
+    // credential, plus recorded subtrees, which may: none is sent, and the
+    // update merges into the stored destination (`firehose/snowflake.ts`).
     const [next, prev] =
       context?.desiredFromAwsReadback === true
         ? [withoutSnowflakeCredentials(properties), withoutSnowflakeCredentials(previousProperties)]

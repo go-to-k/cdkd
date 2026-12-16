@@ -388,6 +388,15 @@ describe('a Snowflake stream the SDK route manages (go-to-k/cdkd#8458)', () => {
     });
   }
 
+  it('a template baseline: the revert plan prints no credential and writes nothing', async () => {
+    mockGetState.mockResolvedValue(stack(templateRecord(snowflakeTemplate())));
+    liveSnowflake()['Table'] = 'OTHER';
+    const out = await runDrift(['--revert', '--dry-run']);
+    expect(out + logged.lines.join('\n')).not.toMatch(SECRET_TEXT);
+    expect(out + logged.lines.join('\n')).toMatch(/SnowflakeDestinationConfiguration.Table/);
+    expect(writes()).toEqual([]);
+  });
+
   it('a revert sends the read-shaped update AWS took (measured), without PrivateKey', async () => {
     mockGetState.mockResolvedValue(stack(await captured(snowflakeTemplate())));
     liveSnowflake()['Table'] = 'OTHER';
