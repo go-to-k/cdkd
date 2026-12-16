@@ -357,6 +357,17 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     const m = MEASURED.find((x) => x.label === 'root declaring only its size')!;
     liveInstance([m.live], { ami: Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }) });
     await expect(templateDrift([m.declared])).resolves.toEqual(['BlockDeviceMappings']);
+    // A device the AMI may map is not given the new-volume defaults either.
+    const fresh = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
+    liveInstance([fresh.live], { ami: Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }) });
+    await expect(templateDrift([fresh.declared])).resolves.toEqual(['BlockDeviceMappings']);
+    // A deregistered AMI (DescribeImages lists nothing) reads the same.
+    liveInstance([fresh.live]);
+    const base = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation((command: unknown) =>
+      command instanceof DescribeImagesCommand ? Promise.resolve({ Images: [] }) : base(command)
+    );
+    await expect(templateDrift([fresh.declared])).resolves.toEqual(['BlockDeviceMappings']);
   });
 
   it('a declared snapshot sizes the volume it launched when the size is undeclared', async () => {
