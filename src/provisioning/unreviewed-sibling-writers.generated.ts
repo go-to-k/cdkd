@@ -867,6 +867,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
+  ['AWS::Glue::Table', [{ child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] }]],
   ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
   [
     'AWS::IAM::Group',

@@ -380,6 +380,31 @@ describe('AWS::Glue::Table view definition (go-to-k/cdkd#8457)', () => {
     expect(live.table['Description']).toBe('view');
   });
 
+  it('a Glue table optimizer in the same stack is a sibling writer of its Parameters (the revert is refused)', async () => {
+    const iceberg = {
+      DatabaseName: 'db',
+      TableInput: {
+        Name: 'v',
+        Description: 'view',
+        TableType: 'EXTERNAL_TABLE',
+        Parameters: { table_type: 'ICEBERG', metadata_location: 's3://b/v/metadata/00001.json' },
+      },
+    };
+    live.table = { DatabaseName: 'db', VersionId: '1', ...(iceberg.TableInput as Bag) };
+    const rec = view(iceberg, await capture(iceberg));
+    rec.state.resources['Optimizer'] = {
+      physicalId: 'opt',
+      resourceType: 'AWS::Glue::TableOptimizer',
+      properties: { DatabaseName: 'db', TableName: 'v', Type: 'compaction' },
+    } as ResourceState;
+    // The optimizer committed a new snapshot.
+    live.table['Parameters'] = { table_type: 'ICEBERG', metadata_location: 's3://b/v/metadata/00002.json' };
+    mockGetState.mockResolvedValue(rec);
+    await runDrift(['--revert', '--yes']);
+    expect(logged.lines.join('\n')).toContain('possible sibling writer AWS::Glue::TableOptimizer');
+    expect(sent('UpdateTableCommand')).toEqual([]);
+  });
+
   it('a SPARK view whose SQL changed out of band is drift, and the revert sends the recorded SQL back', async () => {
     storeView(template([SPARK]).TableInput as Bag);
     const rec = view(template([SPARK]), await capture(template([SPARK])));

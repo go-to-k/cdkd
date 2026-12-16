@@ -190,6 +190,7 @@ AWS::GameLift::MatchmakingConfiguration AWS::GameLift::GameSessionQueue
 AWS::Glue::Database AWS::Glue::Catalog
 AWS::Glue::Job AWS::Glue::Trigger
 AWS::Glue::Table AWS::Glue::Catalog
+AWS::Glue::TableOptimizer AWS::Glue::Table
 AWS::Glue::Trigger AWS::Glue::Crawler
 AWS::IAM::User AWS::IAM::Group
 AWS::IAM::VirtualMFADevice AWS::IAM::User
