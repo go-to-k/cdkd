@@ -128,6 +128,22 @@ describe('the failed rollback tail (#8470)', () => {
     expect(tail).toMatch(/--orphan '<logical id>'/);
   });
 
+  it("a nested child's refused revert is named in the parent's tail, with the deploy forward and the re-run kept", () => {
+    noteRevertFailure('S~Nested', 'us-east-1', 'Tbl', true);
+    noteRevertFailure('S~Nested', 'us-west-2', 'Other', true);
+    noteRevertFailure('Sx~Nested', 'us-east-1', 'Else', true);
+    const tail = failedRollbackTail('S', 'us-east-1', [], 1);
+    expect(tail).toMatch(/In nested stack S~Nested, AWS refused the revert of Tbl as an invalid request, which a re-run sends again: fix forward with a deploy of the top-level stack\./);
+    expect(tail).not.toMatch(/Other|Else/);
+    expect(tail).toMatch(/\nFix forward with: cdkd deploy S\nRe-run with: cdkd rollback S$/);
+    // Consumed with the parent's records; another region's and another stack's stay.
+    expect(revertsRefusedAsInvalid('S~Nested', 'us-east-1')).toEqual([]);
+    expect(revertsRefusedAsInvalid('S~Nested', 'us-west-2')).toEqual(['Other']);
+    expect(revertsRefusedAsInvalid('Sx~Nested', 'us-east-1')).toEqual(['Else']);
+    forgetRevertRefusals('S~Nested', 'us-west-2');
+    forgetRevertRefusals('Sx~Nested', 'us-east-1');
+  });
+
   it('a later failure of another kind, or a success, clears the record; each run starts clean', () => {
     noteRevertFailure('S', 'us-east-1', 'Tbl', true);
     noteRevertFailure('S', 'us-east-1', 'Tbl', false);

@@ -73,10 +73,38 @@ export function keptForRefusedReaders(stackName: string, region: string): readon
   return [...(keptForRefused.get(keyOf(stackName, region)) ?? [])];
 }
 
-/** Forget the stack's records: each rollback run starts clean. */
+/**
+ * The reverts refused as invalid inside the stack's nested children (state
+ * key `<parent>~<logicalId>`, any depth), per child, in order: a child's
+ * revert records under the child's own key.
+ */
+export function nestedRevertsRefusedAsInvalid(
+  stackName: string,
+  region: string
+): ReadonlyArray<{ readonly childStackName: string; readonly logicalIds: readonly string[] }> {
+  const prefix = `${stackName}~`;
+  const suffix = `\0${region}`;
+  const found: Array<{ childStackName: string; logicalIds: string[] }> = [];
+  for (const [key, ids] of refused) {
+    if (!key.startsWith(prefix) || !key.endsWith(suffix) || ids.size === 0) continue;
+    found.push({ childStackName: key.slice(0, -suffix.length), logicalIds: [...ids] });
+  }
+  return found;
+}
+
+/** Forget the stack's records, its nested children's too: each rollback run starts clean. */
 export function forgetRevertRefusals(stackName: string, region: string): void {
-  refused.delete(keyOf(stackName, region));
-  keptForRefused.delete(keyOf(stackName, region));
+  const suffix = `\0${region}`;
+  for (const map of [refused, keptForRefused]) {
+    for (const key of [...map.keys()]) {
+      if (
+        key === keyOf(stackName, region) ||
+        (key.startsWith(`${stackName}~`) && key.endsWith(suffix))
+      ) {
+        map.delete(key);
+      }
+    }
+  }
 }
 
 /**

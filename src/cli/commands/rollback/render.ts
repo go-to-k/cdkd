@@ -36,6 +36,7 @@ import { customResourcesFailedWithoutApp } from '../../../local/custom-resource-
 import {
   forgetRevertRefusals,
   keptForRefusedReaders,
+  nestedRevertsRefusedAsInvalid,
   revertsRefusedAsInvalid,
 } from '../../../deployment/rollback-executor/invalid-refusals.js';
 import { dropFailedHint } from '../../../deployment/rollback-executor/journaled-orphans.js';
@@ -88,19 +89,29 @@ export function failedRollbackTail(
   // Read once: the records are this run's, so the tail consumes them.
   const refused = revertsRefusedAsInvalid(stackName, region);
   const permanent = refused.length + keptForRefusedReaders(stackName, region).length;
+  // A nested child's revert records under the child's key; its op is the
+  // parent's nested row, so only the deploy forward is named for it.
+  const nested = nestedRefusalsProse(nestedRevertsRefusedAsInvalid(stackName, region));
   forgetRevertRefusals(stackName, region);
   if (emulatorFailures.length === 0 && refused.length > 0) {
     const wayOut = refusedRevertsWayOut(stackName, refused);
     return permanent >= totalFailures
-      ? '.' + wayOut.prose + drop + wayOut.lines
+      ? '.' + wayOut.prose + nested + drop + wayOut.lines
       : ' — re-run the rollback to retry.' +
           wayOut.prose +
+          nested +
           drop +
           wayOut.lines +
           rerunRollback(stackName);
   }
   if (emulatorFailures.length === 0) {
-    return ' — re-run the rollback to retry.' + drop + rerunRollback(stackName);
+    return (
+      ' — re-run the rollback to retry.' +
+      nested +
+      drop +
+      (nested === '' ? '' : refusedRevertsWayOut(stackName, []).deployLine) +
+      rerunRollback(stackName)
+    );
   }
   // The labelled line LAST, after the drop commands, as the re-run's is.
   const forward = deployForwardForEmulatorCustomResources(stackName, emulatorFailures);
@@ -116,7 +127,7 @@ export function failedRollbackTail(
 export function refusedRevertsWayOut(
   stackName: string,
   refused: readonly string[]
-): { prose: string; lines: string } {
+): { prose: string; lines: string; deployLine: string } {
   const stack = { value: stackName, hole: 'stack', opts: { plainIdent: true } } as const;
   const deploy = pasteableCommand('cdkd deploy', [stack]);
   const orphan = pasteableCommand('cdkd rollback', [
@@ -137,7 +148,25 @@ export function refusedRevertsWayOut(
   return {
     prose,
     lines: `\nFix forward with: ${deploy.command}\nOr orphan with: ${orphan.command}`,
+    deployLine: `\nFix forward with: ${deploy.command}`,
   };
+}
+
+/** go-to-k/cdkd#8470: the refused reverts inside nested children, for the parent's tail. */
+function nestedRefusalsProse(
+  children: ReadonlyArray<{
+    readonly childStackName: string;
+    readonly logicalIds: readonly string[];
+  }>
+): string {
+  return children
+    .map(
+      ({ childStackName, logicalIds }) =>
+        ` In nested stack ${plainOrDescribed(childStackName, 'nested stack name')}, AWS refused the revert of ` +
+        `${logicalIds.map((id) => plainOrDescribed(id, 'logical id')).join(', ')} as an invalid request, ` +
+        `which a re-run sends again: fix forward with a deploy of the top-level stack.`
+    )
+    .join('');
 }
 
 /**
