@@ -187,7 +187,7 @@ export async function printStackShow(
   ];
   if (options.json) {
     process.stdout.write(
-      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(withoutRecordedOidcSecrets(stateResult.state), segments)), lock: lockInfo })}\n`
+      `${stringifyJsonPayload({ state: withStackInstanceIdWithheld(withSecretPhysicalIdsMaskedInState(withoutRecordedOidcSecrets(stateResult.state, { forDisplay: true }), segments)), lock: lockInfo })}\n`
     );
     return;
   }
@@ -592,7 +592,10 @@ function treeToShowJson(
   return {
     // go-to-k/cdkd#5064: never the id the stack's names derive from.
     state: withStackInstanceIdWithheld(
-      withSecretPhysicalIdsMaskedInState(withoutRecordedOidcSecrets(node.state), segments)
+      withSecretPhysicalIdsMaskedInState(
+        withoutRecordedOidcSecrets(node.state, { forDisplay: true }),
+        segments
+      )
     ),
     lock: node.lock,
     children: node.children.map((child) => treeToShowJson(child, segments)),

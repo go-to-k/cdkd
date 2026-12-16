@@ -83,7 +83,7 @@ export function refuseSecretlessOidc(
   if (!Array.isArray(actions) || !actions.some(oidcWithoutSecret)) return;
   throw markNonRetryable(
     new ProvisioningError(
-      safeMsg`${logicalId}: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it (no read returns it, and the emulator accepts such a write and leaves the secret empty), so nothing was changed. Deploy the stack from a template whose action declares the ClientSecret and differs from the recorded one, so the deploy sends it; or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the ${noun} as it is.`,
+      safeMsg`${logicalId}: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it (cdkd records no read of it, and the emulator accepts such a write and leaves the secret empty), so nothing was changed. Deploy the stack from a template whose action declares the ClientSecret and differs from the recorded one, so the deploy sends it; or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the ${noun} as it is.`,
       resourceType,
       logicalId,
       physicalId
@@ -108,19 +108,22 @@ function withoutBagOidcSecret(bag: unknown, key: string): unknown {
 
 /**
  * The record with its recorded actions' OIDC secret taken out; identity when
- * none. `observedProperties` always: no AWS read holds it. `properties` on
- * AWS Emulator only, where an older `cdkd import` may have recorded the
- * emulator's read-back there; on AWS it is the template's declared secret,
- * which a revert or rollback must still send.
+ * none. `observedProperties` always: no AWS read holds it. `properties` only
+ * for a DISPLAY (`forDisplay`) on AWS Emulator, where an older `cdkd import`
+ * may have recorded the emulator's read-back there. It cannot be told from
+ * the template's declared secret, which state keeps as the previous side of
+ * the next diff and which a revert or a rollback sends, so it is never
+ * stripped from state that is written back or sent.
  */
-function withoutRecordOidcSecret(record: unknown): unknown {
+function withoutRecordOidcSecret(record: unknown, forDisplay: boolean): unknown {
   if (!isBag(record) || typeof record['resourceType'] !== 'string') return record;
   const key = RECORDED_ACTION_KEYS[record['resourceType']];
   if (key === undefined) return record;
   const observed = withoutBagOidcSecret(record['observedProperties'], key);
-  const properties = awsEndpointOverrideActive()
-    ? withoutBagOidcSecret(record['properties'], key)
-    : record['properties'];
+  const properties =
+    forDisplay && awsEndpointOverrideActive()
+      ? withoutBagOidcSecret(record['properties'], key)
+      : record['properties'];
   if (observed === record['observedProperties'] && properties === record['properties'])
     return record;
   return {
@@ -131,11 +134,11 @@ function withoutRecordOidcSecret(record: unknown): unknown {
 }
 
 /** A list of `{ state: <record> }` entries (orphans, superseded records) with each record stripped. */
-function withoutListedOidcSecrets(list: unknown): unknown {
+function withoutListedOidcSecrets(list: unknown, forDisplay: boolean): unknown {
   if (!Array.isArray(list)) return list;
   const out = list.map((entry) => {
     if (!isBag(entry)) return entry;
-    const record = withoutRecordOidcSecret(entry['state']);
+    const record = withoutRecordOidcSecret(entry['state'], forDisplay);
     return record === entry['state'] ? entry : { ...entry, state: record };
   });
   return out.every((e, i) => e === list[i]) ? list : out;
@@ -145,21 +148,25 @@ function withoutListedOidcSecrets(list: unknown): unknown {
  * go-to-k/cdkd#8399: a stack state with the OIDC `ClientSecret` taken out of
  * the `observedProperties` an older cdkd captured on AWS Emulator, whose read
  * returned it: in `resources`, and in the records `orphans` and
- * `supersededResources` keep. `properties` (the template intent) is left as
- * it is. A reader that may write the state back (`drift --accept`, `drift
- * --revert`) or show it applies this on load, so the old plaintext is
- * neither carried forward nor resent as a revert's desired value. Identity
- * when nothing applies; a malformed record is left for the caller's own
- * repair or refusal.
+ * `supersededResources` keep. A reader that may write the state back
+ * (`drift --accept`, `drift --revert`) applies this on load, so the old
+ * plaintext is neither carried forward nor resent as a revert's desired
+ * value. `forDisplay` (`state show`) also takes it out of `properties` on
+ * AWS Emulator (see {@link withoutRecordOidcSecret}). Identity when nothing
+ * applies; a malformed record is left for the caller's own repair or refusal.
  */
-export function withoutRecordedOidcSecrets<S extends object>(state: S): S {
+export function withoutRecordedOidcSecrets<S extends object>(
+  state: S,
+  options: { forDisplay?: boolean } = {}
+): S {
+  const forDisplay = options.forDisplay === true;
   const bag = state as Bag;
   let out: Bag | undefined;
   const resources = bag['resources'];
   if (isBag(resources)) {
     let stripped: Bag | undefined;
     for (const [logicalId, record] of Object.entries(resources)) {
-      const next = withoutRecordOidcSecret(record);
+      const next = withoutRecordOidcSecret(record, forDisplay);
       if (next === record) continue;
       stripped ??= { ...resources };
       stripped[logicalId] = next;
@@ -167,7 +174,7 @@ export function withoutRecordedOidcSecrets<S extends object>(state: S): S {
     if (stripped !== undefined) out = { ...bag, resources: stripped };
   }
   for (const listKey of ['orphans', 'supersededResources']) {
-    const next = withoutListedOidcSecrets(bag[listKey]);
+    const next = withoutListedOidcSecrets(bag[listKey], forDisplay);
     if (next !== bag[listKey]) out = { ...(out ?? bag), [listKey]: next };
   }
   return (out ?? state) as S;

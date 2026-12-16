@@ -702,12 +702,14 @@ does not exist. Destroy that stack and deploy it again once, passing
 An `authenticate-oidc` action's `ClientSecret` is write-only: AWS never
 returns it, and cdkd keeps the one AWS Emulator returns out of state and of
 `cdkd drift` output, for a listener rule's actions and a listener's default
-actions alike. A secret an earlier cdkd recorded (a read-back, or the value
-an earlier `cdkd import` took from the emulator) stays in state until the
-resource is next updated or a `cdkd drift --accept` saves the stack;
-`cdkd state refresh-observed` also replaces a read-back. With
-`--aws-emulator`, `cdkd drift` and `cdkd state show --json` leave it out
-meanwhile. AWS Emulator also accepts an action sent without a secret,
+actions alike. A read-back an earlier cdkd recorded keeps the secret in
+state until the resource is next updated, a `cdkd drift --accept` saves the
+stack, or `cdkd state refresh-observed` runs; `cdkd drift` and
+`cdkd state show --json` leave it out meanwhile. An earlier `cdkd import`
+could also record the emulator's secret as the resource's properties, where
+cdkd cannot tell it from a secret your template declares: it stays until a
+deploy updates the resource, and `cdkd state show --aws-emulator --json`
+hides it. AWS Emulator also accepts an action sent without a secret,
 with or without `UseExistingClientSecret`, and then leaves the secret empty.
 So with `--aws-emulator`, a `cdkd drift --revert` or a rollback that would
 send such an action without its secret is refused before anything is

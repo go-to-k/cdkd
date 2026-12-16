@@ -196,19 +196,27 @@ describe('a listener whose properties an older cdkd import took from the emulato
     return s;
   };
 
-  it('on AWS Emulator, drift --accept writes both bags back without it', async () => {
+  it('drift --accept on AWS Emulator keeps properties, which it cannot tell from a declared secret', async () => {
     emulator(true);
     mockGetState.mockResolvedValue(imported());
     await runDrift(['--accept', '--yes']);
     const saved = mockSaveState.mock.calls.at(-1)![2].resources['L']!;
     expect(saved.observedProperties?.['Port']).toBe(9444);
-    expect(JSON.stringify(saved)).not.toContain('live-plaintext');
-    expect(JSON.stringify(saved)).not.toContain('old-plaintext');
+    expect(JSON.stringify(saved.observedProperties)).not.toContain('old-plaintext');
+    // Stripping it would put a declared secret out of the next diff's previous
+    // side (a phantom update) and out of a rollback's desired bag (a refusal).
+    expect(saved.properties).toEqual(imported().state.resources['L']!.properties);
   });
 
-  it('on AWS, keeps properties as the declared secret a revert must send', () => {
+  it('a display on AWS Emulator leaves it out; a load for a write, or AWS, keeps it', () => {
     const input = imported().state;
-    expect(withoutRecordedOidcSecrets(input).resources['L']!.properties).toBe(input.resources['L']!.properties);
+    const props = input.resources['L']!.properties;
+    expect(withoutRecordedOidcSecrets(input, { forDisplay: true }).resources['L']!.properties).toBe(props);
+    emulator(true);
+    expect(withoutRecordedOidcSecrets(input).resources['L']!.properties).toBe(props);
+    expect(
+      JSON.stringify(withoutRecordedOidcSecrets(input, { forDisplay: true }).resources['L']!.properties)
+    ).not.toContain('live-plaintext');
   });
 });
 
