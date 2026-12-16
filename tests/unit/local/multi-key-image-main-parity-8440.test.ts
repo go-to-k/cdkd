@@ -190,6 +190,22 @@ const STACKS: Record<string, { run: unknown[]; other: unknown[]; target: string 
     other: [{ 'Fn::GetAtt': ['Repo', 'RepositoryUri'] }],
     target: 'Task',
   },
+  // A multi-key image in a task NOT run still makes the stack's needs main's.
+  'run task: pseudo Sub; other task: multi-key account Join': {
+    run: [{ 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/x:1' }],
+    other: [MULTI_KEY_ACCOUNT_JOIN],
+    target: 'Task',
+  },
+  'run task: ${Repo} Sub; other task: multi-key account Sub': {
+    run: [{ 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' }],
+    other: [{ 'Fn::Sub': ACCOUNT_SUB, Note: 'x' }],
+    target: 'Task',
+  },
+  'run task: literal + Region Sub; other task: multi-key ${Repo} Sub': {
+    run: ['public.ecr.aws/x/y:1', REGION_ONLY],
+    other: [{ 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1', Note: 'x' }],
+    target: 'Task',
+  },
   'mixed stack, the one-key task run': {
     run: [MULTI_KEY_ACCOUNT_JOIN],
     other: ['public.ecr.aws/x/y:1'],
@@ -352,6 +368,12 @@ const MAIN: Record<string, string> = {
   "run-task stack | multi-key image, another task with a Region-only Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
   "run-task stack | mixed stack, the multi-key task run | from-state": "unresolved  sts=0",
   "run-task stack | mixed stack, the multi-key task run | from-cfn-stack": "unresolved  sts=0",
+  "run-task stack | run task: pseudo Sub; other task: multi-key account Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task stack | run task: pseudo Sub; other task: multi-key account Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task stack | run task: ${Repo} Sub; other task: multi-key account Sub | from-state": "public public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task stack | run task: ${Repo} Sub; other task: multi-key account Sub | from-cfn-stack": "public public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task stack | run task: literal + Region Sub; other task: multi-key ${Repo} Sub | from-state": "public public.ecr.aws/x/y:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
+  "run-task stack | run task: literal + Region Sub; other task: multi-key ${Repo} Sub | from-cfn-stack": "public public.ecr.aws/x/y:1 | ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/b:1 sts=1",
   "run-task stack | mixed stack, the one-key task run | from-state": "public public.ecr.aws/x/y:1 sts=0",
   "run-task stack | mixed stack, the one-key task run | from-cfn-stack": "public public.ecr.aws/x/y:1 sts=0",
 };

@@ -23,11 +23,11 @@ export function detectEcsImageResolutionNeeds(
     onlyTask !== undefined && resources[onlyTask]?.Type === 'AWS::ECS::TaskDefinition'
       ? onlyTask
       : undefined;
-  // A multi-key image object (invalid CloudFormation) anywhere in the scanned
-  // set makes the WHOLE result origin/main's: every task, legacy image needs
-  // (`legacy-image-needs.ts`), and any pseudo parameter asking STS, so such an
-  // image resolves exactly as before go-to-k/cdkd#8440.
-  const legacy = taskImages(resources, only).some(isMultiKeyImage);
+  // A multi-key image object (invalid CloudFormation) in ANY task of the stack
+  // makes the WHOLE result origin/main's: every task, legacy image needs
+  // (`legacy-image-needs.ts`), and any pseudo parameter asking STS, so every
+  // image of that stack resolves exactly as before go-to-k/cdkd#8440.
+  const legacy = taskImages(resources, undefined).some(isMultiKeyImage);
   return scanNeeds(resources, legacy ? undefined : only, legacy);
 }
 

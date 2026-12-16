@@ -1379,34 +1379,53 @@ describe('account need over-approximates: shapes the pre-PR head resolved (go-to
   );
 });
 
-describe('invoke-agentcore: a one-key Fn::Sub naming a repository it cannot build is refused by cause (go-to-k/cdkd#8440)', () => {
-  it.each([SOURCES[0]!, SOURCES[1]!])('an unrecorded ${Repo2} ($name)', async (source) => {
-    const stack = agentStack({ 'Fn::Sub': 'public.ecr.aws/org/${Repo2}:1' });
+describe('invoke-agentcore: an unbuildable repository placeholder keeps main flow (go-to-k/cdkd#8440)', () => {
+  it.each([SOURCES[0]!, SOURCES[1]!])(
+    'a one-key Fn::Sub naming an unrecorded ${Repo2} returns the unsubstituted URI, as on main ($name)',
+    async (source) => {
+      const stack = agentStack({ 'Fn::Sub': 'public.ecr.aws/org/${Repo2}:1' });
+      (stack.template.Resources as Record<string, unknown>)['Repo2'] = {
+        Type: 'AWS::ECR::Repository',
+        Properties: {},
+      };
+      const { context } = await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'us-east-1') as never,
+        { ...source.options, region: 'us-east-1' } as never,
+        'Agent'
+      );
+      // The asset lookup downstream may still match its trailing hash.
+      expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+        'public.ecr.aws/org/${Repo2}:1'
+      );
+    }
+  );
+
+  // Only a ONE-key Join failure is named by its repository cause; a multi-key
+  // ContainerUri keeps cdk-local's own error, as before the PR.
+  it.each([
+    ['a one-key Join', false, 'no record of the repository'],
+    ['a multi-key Join', true, 'ContainerConfiguration.ContainerUri'],
+  ])('%s that does not reduce', async (_, multiKey, message) => {
+    const join = { 'Fn::Join': ['', [{ 'Fn::If': ['Cond', 'a', 'b'] }, { Ref: 'Repo2' }]] };
+    const stack = agentStack(multiKey ? { ...join, Note: 'x' } : join);
     (stack.template.Resources as Record<string, unknown>)['Repo2'] = {
       Type: 'AWS::ECR::Repository',
       Properties: {},
     };
     const { context } = await buildAgentCoreImageContext(
       stack,
-      provider(source, 'us-east-1') as never,
-      { ...source.options, region: 'us-east-1' } as never,
-      'Agent'
-    );
-    expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(
-      /references same-stack ECR repository Repo2 via Fn::Sub\. The loaded stack state has no record of the repository/
-    );
-  });
-
-  it('control: a recorded ${Repo} resolves', async () => {
-    const stack = agentStack({ 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' });
-    const { context } = await buildAgentCoreImageContext(
-      stack,
       provider(SOURCES[1]!, 'us-east-1') as never,
       { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
       'Agent'
     );
-    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
-      `public.ecr.aws/org/${REPO}:1`
-    );
+    let thrown = '';
+    try {
+      resolveAgentCoreTargetWithImageContext('Agent', [stack], context);
+    } catch (e) {
+      thrown = (e as Error).message;
+    }
+    expect(thrown).toContain(message);
+    if (multiKey) expect(thrown).not.toContain('no record of the repository');
   });
 });

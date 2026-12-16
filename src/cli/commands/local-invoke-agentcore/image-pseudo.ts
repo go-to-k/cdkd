@@ -246,22 +246,16 @@ export function resolveAgentCoreTargetWithImageContext(
   // The image alone: the authorizer is not read under the image's context.
   // Attempted first; only a Join that did not reduce is named by its cause,
   // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
-  const refuse = (
-    via: 'Fn::Join' | 'Fn::Sub',
-    gap: NonNullable<ReturnType<typeof repositoryImageGap>>
-  ) => {
+  const refuse = (gap: NonNullable<ReturnType<typeof repositoryImageGap>>) => {
     const cause =
       gap.cause === 'no-account'
         ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
         : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
-    // cdkd-raw-beside-safe: `via` is one of two literal intrinsic names.
     return new AgentCoreResolutionError(
-      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via ${via}. ` +
+      `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via Fn::Join. ` +
         `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
     );
   };
-  const isOneKey = (key: string) =>
-    !!uri && typeof uri === 'object' && !isMultiKeyImage(uri) && key in uri;
   let image: ResolvedAgentCoreRuntime;
   try {
     image = resolveAgentCoreTarget(
@@ -275,20 +269,17 @@ export function resolveAgentCoreTargetWithImageContext(
     );
   } catch (err) {
     // A Join that did not reduce is named by its cause, as `run-task` names
-    // it (`repositoryImageGap`, go-to-k/cdkd#8440).
+    // it (`repositoryImageGap`, go-to-k/cdkd#8440); a multi-key ContainerUri
+    // never has one (its repository reference is not read).
     const gap =
-      err instanceof AgentCoreResolutionError && isOneKey('Fn::Join')
+      err instanceof AgentCoreResolutionError &&
+      !!uri &&
+      typeof uri === 'object' &&
+      'Fn::Join' in uri
         ? repositoryImageGap(uri, resources, imageContext, 'invoke-agentcore')
         : undefined;
     if (!gap) throw err;
-    throw refuse('Fn::Join', gap);
-  }
-  // cdk-local leaves an `Fn::Sub` placeholder it cannot fill in the URI; one
-  // naming a same-stack repository it cannot build is refused with that cause,
-  // as the `Fn::Join` and `run-task` paths refuse it.
-  if (isOneKey('Fn::Sub') && image.containerUri?.includes('${')) {
-    const gap = repositoryImageGap(uri, resources, imageContext, 'invoke-agentcore');
-    if (gap) throw refuse('Fn::Sub', gap);
+    throw refuse(gap);
   }
   const { containerUri: _placeholder, ...withoutImage } = rest;
   return {
