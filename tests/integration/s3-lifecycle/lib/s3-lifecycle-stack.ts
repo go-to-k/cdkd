@@ -289,18 +289,17 @@ export class S3LifecycleStack extends cdk.Stack {
     // `readCurrentState` emits only the CFn one, so a record written in the
     // tolerated spelling can never match the readback.
     //
-    // Raw `addPropertyOverride` on purpose for `Transitions[].Days` and the
-    // string `Enabled: 'false'`: `CfnBucket`'s typed props declare
-    // `transitionInDays` and a boolean `enabled` only, so those spellings are
-    // unreachable through the construct API. A hand-written / imported /
-    // `cdkd import --migrate-from-cloudformation` template carries them. The
-    // topic item is plain CFn shape and uses the override only to sit beside
-    // them.
+    // Raw `addPropertyOverride` on purpose for the string `Enabled: 'false'`:
+    // `CfnBucket`'s typed props declare a boolean `enabled` only. A
+    // hand-written / imported / `cdkd import --migrate-from-cloudformation`
+    // template carries it. The topic and transition items are plain CFn shape
+    // and use the override only to sit beside it.
     //
-    // Only spellings the nested-required pre-flight does NOT refuse belong
-    // here. `TopicArn` (for the required `Topic`) and `NoncurrentDays` (for the
+    // Only spellings the nested pre-flights do NOT refuse belong here.
+    // `TopicArn` (for the required `Topic`) and `NoncurrentDays` (for the
     // required `TransitionInDays`) are refused before any AWS call, and the
-    // provider no longer reads them (issue #3585).
+    // provider no longer reads them (issue #3585); the SDK alias `Days` and a
+    // topic `Id` are not CFn members and are refused too (#7947).
     const topic = new sns.Topic(this, 'NotifyTopic', {
       topicName: `cdkd-lifecycle-notify-${cdk.Stack.of(this).account}`,
     });

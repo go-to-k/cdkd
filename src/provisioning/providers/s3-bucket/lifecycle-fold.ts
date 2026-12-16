@@ -644,14 +644,7 @@ export function effectiveLifecycleRule(
 ): Record<string, unknown> {
   let out = foldLegacySingularTransitions(rule);
   out = canonicalizeItemList(out, 'Transitions', (t) =>
-    // go-to-k/cdkd#8445: two spellings naming different values send only one.
-    mode === 'visible' &&
-    TRANSITION_ALIASES.some(
-      ([emitted, tolerated]) =>
-        t[emitted] != null && t[tolerated] != null && !deepSameValue(t[emitted], t[tolerated])
-    )
-      ? t
-      : foldTransitionDate(foldToleratedAliases(t, TRANSITION_ALIASES))
+    foldTransitionDate(foldToleratedAliases(t, TRANSITION_ALIASES))
   );
   out = dropEmptyTransitionLists(out);
   out = foldLifecycleExpiration(out, mode);

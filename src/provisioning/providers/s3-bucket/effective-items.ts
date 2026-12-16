@@ -272,15 +272,7 @@ export function effectiveInventoryItem(
   // can never emit `Schedule`, so a record that kept it could not match the
   // readback. When the wire skipped, AWS holds the previous configuration and
   // the declared item is left untouched, malformed container and all.
-  // go-to-k/cdkd#8445: a `Schedule.Frequency` naming another frequency than
-  // the `ScheduleFrequency` sent is dropped by the wire, not respelled: kept,
-  // so it stays visible.
-  const conflictingSchedule =
-    declaresScheduleFrequency &&
-    isPlainObject(declaredSchedule) &&
-    declaredSchedule['Frequency'] !== undefined &&
-    !Object.is(declaredSchedule['Frequency'], item['ScheduleFrequency']);
-  const dropsSchedule = declaredSchedule !== undefined && canFoldSchedule && !conflictingSchedule;
+  const dropsSchedule = declaredSchedule !== undefined && canFoldSchedule;
   if (!dropsSchedule && Object.keys(patch).length === 0) return item;
   const out = { ...item, ...patch };
   // REMOVE the key rather than setting it to `undefined` (issue #1686): the

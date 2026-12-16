@@ -200,25 +200,8 @@ const LOSSY: ReadonlyArray<[string, Bag]> = [
     lifecycle(rule({ NoncurrentVersionExpirationInDays: 7, NoncurrentVersionExpiration: { NoncurrentDays: 30 } })),
   ],
   [
-    'an inventory Schedule naming another frequency',
-    {
-      InventoryConfigurations: [
-        {
-          Id: 'inv',
-          Destination: { BucketArn: 'arn:aws:s3:::dest', Format: 'CSV' },
-          ScheduleFrequency: 'Daily',
-          Schedule: { Frequency: 'Weekly' },
-        },
-      ],
-    },
-  ],
-  [
     'a legacy noncurrent scalar the wire cannot read beside the object',
     lifecycle(rule({ NoncurrentVersionExpirationInDays: 'x', NoncurrentVersionExpiration: { NewerNoncurrentVersions: 2 } })),
-  ],
-  [
-    'two transition spellings naming other days',
-    lifecycle(rule({ Transitions: [{ TransitionInDays: 30, Days: 60, StorageClass: 'GLACIER' }] })),
   ],
 ];
 

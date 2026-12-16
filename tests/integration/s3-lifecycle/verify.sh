@@ -1359,7 +1359,9 @@ assert_lifecycle_baseline() { # $1 = phase label, $2 = rule count, $3 = archive 
 # spelling can never match the readback. Two halves in one bucket:
 #   - notification: CFn declares the event as the SCALAR `Event` where the SDK
 #     member is the LIST `Events`;
-#   - lifecycle: `t['TransitionInDays'] ?? t['Days']`.
+#   - lifecycle: the transition declares the CFn `TransitionInDays`; the SDK
+#     alias `Days` the applier also reads is not a CFn member and is refused
+#     pre-flight since #7947, so its fold is unit-tested only.
 # (`TopicArn` / `NoncurrentDays` are refused pre-flight by the nested-required
 # check and are no longer read — issue #3585.)
 #
@@ -1419,12 +1421,11 @@ assert_alias_spellings() { # $1 = phase label, $2 = expected transition Days
     event: (.properties.NotificationConfiguration.TopicConfigurations[0] | has("Event")),
     events: (.properties.NotificationConfiguration.TopicConfigurations[0] | has("Events")),
     tid: (.properties.LifecycleConfiguration.Rules[0].Transitions[0] | has("TransitionInDays")),
-    days: (.properties.LifecycleConfiguration.Rules[0].Transitions[0] | has("Days")),
     tidValue: .properties.LifecycleConfiguration.Rules[0].Transitions[0].TransitionInDays
   } | tojson')"
   # Emptiness, not the exit code, is the read-failure signal (see `alias_state`).
   [ -n "${rec}" ] || { echo "FAIL [${phase}]: could not read the alias bucket state entry" >&2; exit 1; }
-  local want="{\"topic\":true,\"event\":true,\"events\":false,\"tid\":true,\"days\":false,\"tidValue\":${expect_days}}"
+  local want="{\"topic\":true,\"event\":true,\"events\":false,\"tid\":true,\"tidValue\":${expect_days}}"
   if [ "${rec}" != "${want}" ]; then
     echo "FAIL [${phase}]: recorded spellings ${rec}" >&2
     echo "      expected                  ${want}" >&2
