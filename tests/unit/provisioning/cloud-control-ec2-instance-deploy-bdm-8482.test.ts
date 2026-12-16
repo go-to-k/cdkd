@@ -231,9 +231,10 @@ describe('a Cloud Control instance deploy sends only the DeleteOnTermination the
   });
 
   it('drift --revert is left to the arming gate (#8477): its list still goes out', async () => {
-    current = readModel(true, true);
-    const read = readModel(true, true);
-    const desired = { ...readModel(true, true), Tags: [{ Key: 'Phase', Value: 'b' }] };
+    // Both flags false: the arming gate strips nothing, so each element equals the live one.
+    current = readModel(false, false);
+    const read = readModel(false, false);
+    const desired = { ...readModel(false, false), Tags: [{ Key: 'Phase', Value: 'b' }] };
     await provider.update('Armed', 'i-1', TYPE, desired, read, { desiredFromAwsReadback: true } as never);
     expect(mappingsOp(patches()[0]!)).toBeDefined();
     // The blank volume's read-back `SnapshotId: ""` stays in the list: the
