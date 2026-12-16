@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
-import { DescribeInstancesCommand, DescribeVolumesCommand } from '@aws-sdk/client-ec2';
+import {
+  DescribeImagesCommand,
+  DescribeInstancesCommand,
+  DescribeVolumesCommand,
+} from '@aws-sdk/client-ec2';
 
 const mockSend = vi.fn();
 
@@ -70,6 +74,19 @@ function liveInstance(extra: Array<{ DeviceName: string; VolumeId: string }> = [
           // What DescribeVolumes returns for a gp3 root volume from an AMI.
           { VolumeId: 'vol-root', ...ROOT_VOLUME },
           ...extra.map((e) => ({ VolumeId: e.VolumeId, VolumeType: 'gp3', Size: 1 })),
+        ],
+      });
+    }
+    if (command instanceof DescribeImagesCommand) {
+      // The AMI's own root mapping (go-to-k/cdkd#8444 derives from it).
+      return Promise.resolve({
+        Images: [
+          {
+            ImageId: 'ami-1',
+            BlockDeviceMappings: [
+              { DeviceName: '/dev/xvda', Ebs: { ...ROOT.Ebs, DeleteOnTermination: true } },
+            ],
+          },
         ],
       });
     }
@@ -191,15 +208,10 @@ describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#84
     expect(deviceNames(changes[0]!.stateValue)).toContain('/dev/sdb');
   });
 
-  it("with CDK's root mapping, any remaining difference is the root's, never the unreported device", async () => {
-    // The root's undeclared volume members (Iops, Throughput, Encrypted,
-    // SnapshotId) are a separate template-baseline difference.
+  it("with CDK's root mapping beside unreported devices, compares clean", async () => {
+    // The root's undeclared volume members are completed (go-to-k/cdkd#8444).
     liveInstance();
-    const changes = await templateChanges([CDK_ROOT, NO_DEVICE, EPHEMERAL]);
-    expect(changes.length).toBeLessThanOrEqual(1);
-    for (const change of changes) {
-      expect(deviceNames(change.stateValue)).toEqual(['/dev/xvda']);
-    }
+    await expect(templateDrift([CDK_ROOT, NO_DEVICE, EPHEMERAL])).resolves.toEqual([]);
   });
 
   it('keeps an EBS mapping whose device is gone from the read, so its removal is drift', async () => {
