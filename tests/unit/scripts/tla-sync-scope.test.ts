@@ -81,6 +81,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'table-tags/CdkdTableTags.tla',
       'topic-recreate/CdkdTopicRecreate.tla',
       'traits/CdkdTraits.tla',
+      'wiring-lifetime/CdkdWiringLifetime.tla',
     ]);
   });
 

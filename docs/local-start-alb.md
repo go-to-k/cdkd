@@ -311,8 +311,14 @@ function's `Environment.Variables`.
 
 ### Edge cases
 
-- **`Fn::GetAtt` under `--from-cfn-stack`.** An `Fn::GetAtt` in the value of
-  an ECS container's environment variable is dropped with a warning.
+- **`Fn::GetAtt` under `--from-cfn-stack`.** An `Fn::GetAtt` in an ECS
+  container's environment variable or a Lambda target's variable is read from
+  the deployed resource through Cloud Control. When that read fails, a
+  Lambda target's variable is read from the deployed function's configuration
+  next, and is dropped only when both fail; an ECS container's variable is
+  dropped. Either drop prints a warning that names the cause.
+  [What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
+  lists the permissions.
 
 ## `--watch`: hot reload without dropping connections
 

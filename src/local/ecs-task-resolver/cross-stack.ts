@@ -70,7 +70,10 @@ function rawArgv(
  */
 export async function applyCrossStackResolverToTask(
   task: ResolvedEcsTask,
-  context: SubstitutionContext
+  context: SubstitutionContext,
+  // Mixed mode: the containers this pass resolves (`only`) or leaves to their
+  // own routing group's pass (`except`), go-to-k/cdkd#8417. Unset: all.
+  scope?: { only?: ReadonlySet<string>; except?: ReadonlySet<string> }
 ): Promise<void> {
   if (!context.crossStackResolver) return;
   // A ValueFrom is an ARN, never a value: the Secrets pass gets no
@@ -85,6 +88,8 @@ export async function applyCrossStackResolverToTask(
 
   for (let idx = 0; idx < task.containers.length; idx += 1) {
     const container = task.containers[idx]!;
+    if (scope?.only && !scope.only.has(container.name)) continue;
+    if (scope?.except?.has(container.name)) continue;
     const raw = rawContainers[idx];
     if (!raw || typeof raw !== 'object') continue;
     const c = raw as Record<string, unknown>;

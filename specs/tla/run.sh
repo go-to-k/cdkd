@@ -100,8 +100,8 @@ BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secre
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # rule-revert/CdkdRuleRevert.tla (#8391).
-CI_CONFIGS="$CI_CONFIGS rule-revert/R"
-BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret"
+CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
+BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
 # run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"
@@ -109,6 +109,10 @@ BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-guard-prefix:NoStrandedFile 
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
+# wiring-lifetime/CdkdWiringLifetime.tla (#8401).
+CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
+BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
+BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
 
 module_for() {
   case "$1" in
@@ -141,6 +145,7 @@ module_for() {
     secret-slot) echo CdkdSecretSlot.tla ;;
     rule-revert) echo CdkdRuleRevert.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
+    wiring-lifetime) echo CdkdWiringLifetime.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

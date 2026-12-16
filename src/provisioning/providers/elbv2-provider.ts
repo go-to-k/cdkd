@@ -81,6 +81,7 @@ import {
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
   canonicalizeDriftPair,
+  canonicalizeDriftProperties,
   readListener,
   attachTags,
 } from './elbv2/read-state.js';
@@ -764,6 +765,13 @@ export class ELBv2Provider implements ResourceProvider {
 
   getDriftUnorderedPaths(resourceType: string): string[] {
     return getDriftUnorderedPaths.call(this, resourceType);
+  }
+
+  canonicalizeDriftProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return canonicalizeDriftProperties.call(this, resourceType, properties);
   }
 
   canonicalizeDriftPair(

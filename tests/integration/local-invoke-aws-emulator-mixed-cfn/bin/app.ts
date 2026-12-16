@@ -22,13 +22,19 @@ new LocalRunTaskMixedProfileStack(app, 'CdkdLocalEmuMixedRunTaskFixture');
 const side = process.env['CDKD_INTEG_8409_SIDE'];
 if (process.env['CDKD_INTEG_8409'] === '1' && runId) {
   const exportName = `CdkdEmuMixed8409-${runId}-Token`;
+  const plainExportName = `CdkdEmuMixed8409-${runId}-Plain`;
   new CrossStackTokenProducer8409(app, `CdkdEmuMixed8409Producer-${runId}`, {
     secretName: `cdkd-emu-mixed-8409-${runId}`,
     secretValue: `side-${side ?? 'unset'}-${runId}`,
     exportName,
+    plainExportName,
+    plainValue: `plain-8417-${runId}`,
   });
+  // Deployed per side without the task; `local run-task` (no side) synthesizes it.
   new CrossStackTokenConsumer8409(app, `CdkdEmuMixed8409Consumer-${runId}`, {
     exportName,
+    plainExportName,
     family: `cdkd-emu-mixed-8409-${runId}`,
+    includeTask: !side,
   });
 }

@@ -209,6 +209,13 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'at load or per op. Drop-only is pinned in removed-referents-7538.test.ts and ' +
       'ecs-service-referent-detach-7538.test.ts.',
   },
+  'src/provisioning/providers/elbv2/oidc-secret.ts': {
+    sites: 1,
+    why:
+      'A `:`-form WRITE in `withoutRecordedOidcSecrets` (go-to-k/cdkd#8399): the record\'s ' +
+      'own `observedProperties` with one member (an OIDC `ClientSecret` an older capture ' +
+      'kept) taken OUT of its actions. Removal only, so it adds no leaf to redact.',
+  },
   'src/cli/commands/drift/accept.ts': {
     sites: 1,
     why:
@@ -415,9 +422,10 @@ describe('observedProperties write population (issue #2828)', () => {
     // go-to-k/cdkd#7167's stored reference put-back added one: 25 across 18.
     // go-to-k/cdkd#7292's revision-reader copy of a stored bag added one: 27 across 20.
     // go-to-k/cdkd#7538's observed-key drop after a detach added one: 28 across 21.
+    // go-to-k/cdkd#8399's recorded OIDC secret strip added one: 32 across 22.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(31);
-    expect(Object.keys(EXPECTED)).toHaveLength(21);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(32);
+    expect(Object.keys(EXPECTED)).toHaveLength(22);
   });
 
   it('every ASSIGNMENT-form site redacts at the call site, or is allow-listed', () => {
