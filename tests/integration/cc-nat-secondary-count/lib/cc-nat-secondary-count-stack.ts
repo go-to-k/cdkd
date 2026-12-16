@@ -17,5 +17,16 @@ export class CcNatSecondaryCountStack extends Stack {
       maxDrainDurationSeconds: 5,
       secondaryPrivateIpAddressCount: process.env.CDKD_TEST_UPDATE === 'true' ? 2 : 1,
     });
+    const namedSubnet = new ec2.CfnSubnet(this, 'NamedSubnet', {
+      vpcId: vpc.ref,
+      cidrBlock: '10.33.1.0/24',
+    });
+    new ec2.CfnNatGateway(this, 'Named', {
+      connectivityType: 'private',
+      subnetId: namedSubnet.ref,
+      maxDrainDurationSeconds: 5,
+      privateIpAddress: '10.33.1.10',
+      secondaryPrivateIpAddresses: ['10.33.1.20'],
+    });
   }
 }

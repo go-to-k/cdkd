@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
+import { natSecondaryRevert } from '../../../src/cli/commands/drift/nat-secondary-readback.js';
 import { stripDerivedEchoMembers } from '../../../src/cli/commands/drift/baseline-keys.js';
 import type { DriftOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import type {
@@ -124,7 +125,8 @@ async function revert(resource: ResourceState, aws: Bag) {
   expect(update).toHaveBeenCalledTimes(1);
   const [, , , desired, previous] = update.mock.calls[0]!;
   expect(desired['PrivateIpAddress']).toBe(PRIMARY);
-  const echo = Object.hasOwn(resource.properties, COUNT) ? IPS : COUNT;
+  const clearing = resource.provisionedBy === 'cc-api' && outcome.changes.some((c) => c.path === COUNT && c.stateValue === 0);
+  const echo = Object.hasOwn(resource.properties, COUNT) && !clearing ? IPS : COUNT;
   expect(desired).not.toHaveProperty(echo);
   expect(previous).not.toHaveProperty(echo);
   return {
@@ -195,7 +197,7 @@ describe('NAT secondary private addresses (go-to-k/cdkd#8336)', () => {
     expect((await compare(resource, { PrivateIpAddress: PRIMARY })).kind).toBe('clean');
     expect(await revert(resource, read(2))).toEqual({
       paths: [COUNT],
-      patch: [{ op: 'add', path: '/' + COUNT, value: 0 }],
+      patch: [{ op: 'add', path: '/' + IPS, value: [] }],
     });
     expect(
       (
@@ -222,6 +224,14 @@ describe('NAT secondary private addresses (go-to-k/cdkd#8336)', () => {
     const later = await compare(accepted, read(1));
     if (later.kind !== 'drifted') throw new Error(later.kind);
     expect(later.changes).toEqual([{ path: COUNT, stateValue: 0, awsValue: 1 }]);
+    expect(await revert(accepted, read(1))).toEqual({
+      paths: [COUNT],
+      patch: [{ op: 'add', path: '/' + IPS, value: [] }],
+    });
+    expect(await revert(accepted, { [COUNT]: 1, PrivateIpAddress: PRIMARY })).toEqual({
+      paths: [COUNT],
+      patch: [{ op: 'add', path: '/' + IPS, value: [] }],
+    });
     const imported = await reconcileImportedProperties({
       logicalId: 'Nat',
       resource,
@@ -229,6 +239,40 @@ describe('NAT secondary private addresses (go-to-k/cdkd#8336)', () => {
       observed: empty,
     });
     expect(imported.properties).toEqual({ [COUNT]: 0 });
+  });
+
+  it('only translates a positive-to-zero count on an unambiguous Cloud Control revert', async () => {
+    const desired = { [COUNT]: 0 };
+    const previous = { [COUNT]: 1 };
+    for (const declared of [undefined, {}, { [IPS]: [] }, read(2)])
+      expect(natSecondaryRevert(desired, previous, declared)).toEqual({ desired, previous });
+    for (const live of [0, -1, undefined, 'unreadable']) {
+      const before = { [COUNT]: live };
+      expect(natSecondaryRevert(desired, before, desired)).toEqual({ desired, previous: before });
+    }
+    const sdk = { ...record(desired, read(0)), provisionedBy: 'sdk' as const };
+    expect(await revert(sdk, read(1))).toEqual({
+      paths: [COUNT],
+      patch: [{ op: 'add', path: '/' + COUNT, value: 0 }],
+    });
+  });
+
+  it('keeps an empty explicit list through accept, reload, reallocation and import', async () => {
+    const resource = record({ [IPS]: read(1)[IPS] }, read(1));
+    const empty = { PrivateIpAddress: PRIMARY };
+    const outcome = await compare(resource, empty);
+    if (outcome.kind !== 'drifted') throw new Error(outcome.kind);
+    expect(outcome.changes).toEqual([{ path: IPS, stateValue: read(1)[IPS], awsValue: [] }]);
+    const persisted = JSON.parse(JSON.stringify({ ...read(1), [IPS]: outcome.changes[0]!.awsValue }));
+    const accepted = record(resource.properties, persisted);
+    expect((await compare(accepted, empty)).kind).toBe('clean');
+    const later = await compare(accepted, read(1, 5));
+    if (later.kind !== 'drifted') throw new Error(later.kind);
+    expect(later.changes).toEqual([{ path: IPS, stateValue: [], awsValue: read(1, 5)[IPS] }]);
+    const imported = await reconcileImportedProperties({
+      logicalId: 'Nat', resource, provider: {} as ResourceProvider, observed: empty,
+    });
+    expect(imported.properties).toEqual({ [IPS]: [] });
   });
 
   it('does not infer a count from a malformed list or choose between ambiguous declarations', () => {

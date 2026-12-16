@@ -78,6 +78,7 @@ import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './elb-classic-policy-detach.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
+import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
@@ -797,9 +798,31 @@ export async function updateInIdLogScope(
     );
 
     // go-to-k/cdkd#7099: a SUCCESS whose read model still holds the previous value. The model is
-    // the one already read above (the event's, or the sparse read-back's GetResource): no call.
+    // normally the event's or the sparse read-back's. Only a stale NAT clear needs another read.
     // Skipped when nothing was sent to Cloud Control (a reimport-only update).
     if (progressEvent !== undefined) {
+      if (resourceType === 'AWS::EC2::NatGateway' && context?.desiredFromAwsReadback === true) {
+        const ips = cleanProperties['SecondaryPrivateIpAddresses'];
+        if (
+          Array.isArray(ips) &&
+          ips.length === 0 &&
+          sent.includes('SecondaryPrivateIpAddresses')
+        ) {
+          const cleared = await confirmNatClear(
+            result.attributes,
+            () => this.readCcResourceModel(resourceType, physicalId, idLog),
+            (ms) => this.sleep(ms)
+          );
+          if (!cleared)
+            throw new ProvisioningError(
+              `Failed to update resource ${logicalId}: Cloud Control reported success but cdkd could not confirm removal of the secondary NAT gateway addresses. Check the gateway in EC2 and run cdkd drift again.`,
+              resourceType,
+              logicalId,
+              physicalId
+            );
+          result.attributes = cleared;
+        }
+      }
       let unapplied = unappliedUpdatePaths({
         previous: cleanPreviousProperties,
         desired: cleanProperties,

@@ -45,7 +45,7 @@ LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 [ -f "${LOCAL_DIST}" ] || { echo "FAIL: run vp run build first" >&2; exit 1; }
 WORK=""
 
-# The gateway, subnet and VPC have generated IDs. Preserve the state on a
+# The gateways, subnets and VPC have generated IDs. Preserve the state on a
 # failed cleanup so a gateway still deleting can be retried by ID.
 cleanup() {
   (
@@ -72,11 +72,11 @@ nat_record() {
 # itself is available. Do not count an unassigning or failed entry as stable.
 PRIMARY=""
 wait_addresses() {
-  local n
+  local n id="${2:-${NAT}}" primary="${3:-${PRIMARY}}"
   for n in $(seq 1 60); do
-    GW=$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${NAT}" \
+    GW=$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${id}" \
       --query 'NatGateways[0]' --output json) || return 1
-    if jq -e --arg id "${NAT}" --arg primary "${PRIMARY}" --argjson count "$1" '
+    if jq -e --arg id "${id}" --arg primary "${primary}" --argjson count "$1" '
       .NatGatewayId == $id and .State == "available" and .ConnectivityType == "private" and
       (.NatGatewayAddresses |
         length == ($count + 1) and
@@ -84,12 +84,12 @@ wait_addresses() {
         ([.[] | select(.IsPrimary == true) | .PrivateIp] | length == 1 and ($primary == "" or .[0] == $primary)) and
         ([.[] | select(.IsPrimary == false)] | length == $count))
     ' <<<"${GW}" >/dev/null; then
-      echo "[verify] ${NAT} has $1 secondary private IPs"
+      echo "[verify] ${id} has $1 secondary private IPs"
       return
     fi
     sleep 5
   done
-  echo "FAIL: expected ${NAT} with primary ${PRIMARY} and $1 secondary addresses: ${GW}" >&2
+  echo "FAIL: expected ${id} with primary ${primary} and $1 secondary addresses: ${GW}" >&2
   exit 1
 }
 
@@ -140,6 +140,13 @@ jq -e '[.[].clean[] | select(.logicalId == "Nat")] | length == 1' "${WORK}/after
 
 # The last address can have a different read shape. Accept zero, reload
 # state, then check that the next out-of-band allocation is still visible.
+NAMED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -er '.resources.Named | select(.provisionedBy == "cc-api" and .properties.SecondaryPrivateIpAddresses == ["10.33.1.20"]) | .physicalId')
+wait_addresses 1 "${NAMED}" 10.33.1.10
+aws ec2 unassign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAMED}" \
+  --private-ip-addresses 10.33.1.20 --max-drain-duration-seconds 5 >/dev/null
+wait_addresses 0 "${NAMED}" 10.33.1.10
+wait_addresses 2
 FIRST=$(jq -er '[.NatGatewayAddresses[] | select(.IsPrimary == false)][0].PrivateIp' <<<"${GW}")
 SECOND=$(jq -er '[.NatGatewayAddresses[] | select(.IsPrimary == false)][1].PrivateIp' <<<"${GW}")
 aws ec2 unassign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAT}" \
@@ -153,26 +160,45 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 nat_record | jq -e --arg id "${NAT}" '
   .physicalId == $id and .observedProperties.SecondaryPrivateIpAddressCount == 0
 ' >/dev/null || { echo "FAIL: the accepted zero was not recorded" >&2; exit 1; }
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -e --arg id "${NAMED}" '.resources.Named | .physicalId == $id and .observedProperties.SecondaryPrivateIpAddresses == []' >/dev/null
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 aws ec2 assign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAT}" \
   --private-ip-address-count 1 >/dev/null
 wait_addresses 1
+aws ec2 assign-private-nat-gateway-address --region "${REGION}" --nat-gateway-id "${NAMED}" \
+  --private-ip-addresses 10.33.1.21 >/dev/null
+wait_addresses 1 "${NAMED}" 10.33.1.10
 RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${WORK}/again.json" || RC=$?
 [ "${RC}" -eq 1 ] && jq -e '
-  [.[].drifted[] | {logicalId, changes}] == [{logicalId: "Nat", changes: [
-    {path: "SecondaryPrivateIpAddressCount", stateValue: 0, awsValue: 1}
-  ]}]
+  ([.[].drifted[] | {logicalId, changes}] | sort_by(.logicalId)) == [
+    {logicalId: "Named", changes: [
+      {path: "SecondaryPrivateIpAddresses", stateValue: [], awsValue: ["10.33.1.21"]}
+    ]},
+    {logicalId: "Nat", changes: [
+      {path: "SecondaryPrivateIpAddressCount", stateValue: 0, awsValue: 1}
+    ]}
+  ]
 ' "${WORK}/again.json" >/dev/null || {
   echo "FAIL: new assignment did not drift from the accepted zero" >&2; exit 1;
 }
 
+revert_identity_snapshot "${WORK}/zero-before" "${STACK}" Nat Named
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${WORK}/zero.log"
+revert_identity_verify "${WORK}/zero-before" "${WORK}/zero-after" 2 "${WORK}/zero.log"
+wait_addresses 0
+wait_addresses 0 "${NAMED}" 10.33.1.10
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 # EC2 keeps a deleted gateway visible for a while.
-if ! gone_probe aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${NAT}"; then
-  STATE=$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${NAT}" --query 'NatGateways[0].State' --output text)
-  [ "${STATE}" = deleted ] || { echo "FAIL: ${NAT} still in state ${STATE}" >&2; exit 1; }
-fi
+for gateway in "${NAT}" "${NAMED}"; do
+  if ! gone_probe aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${gateway}"; then
+    STATE=$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${gateway}" --query 'NatGateways[0].State' --output text)
+    [ "${STATE}" = deleted ] || { echo "FAIL: ${gateway} still in state ${STATE}" >&2; exit 1; }
+  fi
+done
 assert_gone "state file ${STATE_KEY} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM
 rm -rf "${WORK}"
