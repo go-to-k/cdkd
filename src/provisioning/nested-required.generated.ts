@@ -3275,7 +3275,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::DLM::LifecyclePolicy',
-    '{"Exclusions":{"ExcludeTags":{"$":["Key","Value"]}},"PolicyDetails":{"Actions":{"$":["CrossRegionCopy","Name"],"CrossRegionCopy":{"$":["EncryptionConfiguration","Target"],"EncryptionConfiguration":{"$":["Encrypted"]},"RetainRule":{"$":["Interval","IntervalUnit"]}}},"EventSource":{"$":["Type"],"Parameters":{"$":["EventType","SnapshotOwner"]}},"Exclusions":{"ExcludeTags":{"$":["Key","Value"]}},"Parameters":{"ExcludeDataVolumeTags":{"$":["Key","Value"]}},"Schedules":{"ArchiveRule":{"$":["RetainRule"],"RetainRule":{"$":["RetentionArchiveTier"]}},"CrossRegionCopyRules":{"$":["Encrypted"],"DeprecateRule":{"$":["Interval","IntervalUnit"]},"RetainRule":{"$":["Interval","IntervalUnit"]}},"TagsToAdd":{"$":["Key","Value"]},"VariableTags":{"$":["Key","Value"]}},"TargetTags":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
+    '{"CrossRegionCopyConfiguration":{"CopyInterval":{"$":["Interval","IntervalUnit"]}},"Exclusions":{"ExcludeTags":{"$":["Key","Value"]}},"PolicyDetails":{"Actions":{"$":["CrossRegionCopy","Name"],"CrossRegionCopy":{"$":["EncryptionConfiguration","Target"],"EncryptionConfiguration":{"$":["Encrypted"]},"RetainRule":{"$":["Interval","IntervalUnit"]}}},"CrossRegionCopyConfiguration":{"CopyInterval":{"$":["Interval","IntervalUnit"]}},"EventSource":{"$":["Type"],"Parameters":{"$":["EventType","SnapshotOwner"]}},"Exclusions":{"ExcludeTags":{"$":["Key","Value"]}},"Parameters":{"ExcludeDataVolumeTags":{"$":["Key","Value"]}},"Schedules":{"ArchiveRule":{"$":["RetainRule"],"RetainRule":{"$":["RetentionArchiveTier"]}},"CrossRegionCopyRules":{"$":["Encrypted"],"DeprecateRule":{"$":["Interval","IntervalUnit"]},"RetainRule":{"$":["Interval","IntervalUnit"]}},"TagsToAdd":{"$":["Key","Value"]},"VariableTags":{"$":["Key","Value"]}},"TargetTags":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::DMS::DataMigration', '{"Tags":{"$":["Key","Value"]}}'],
   [
@@ -4468,7 +4468,14 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     '{"AdminPasswordSourceConfiguration":{"$":["SecretArn"]},"ScheduledOperations":{"$":["DayOfWeek"]},"SourceConfiguration":{"CloneToRefreshable":{"$":["SourceAutonomousDatabaseId"]},"CrossRegionDataGuard":{"$":["SourceAutonomousDatabaseArn"]},"CrossRegionDisasterRecovery":{"$":["RemoteDisasterRecoveryType","SourceAutonomousDatabaseArn"]},"DatabaseClone":{"$":["CloneType","SourceAutonomousDatabaseId"]},"PointInTimeRestore":{"$":["CloneType","SourceAutonomousDatabaseId"]},"RestoreFromBackup":{"$":["AutonomousDatabaseBackupId","CloneType"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::ODB::AutonomousDatabaseBackup', '{"Tags":{"$":["Key","Value"]}}'],
-  ['AWS::ODB::CloudVmCluster', '{"DbNodes":{"$":["DbServerId"]}}'],
+  ['AWS::ODB::CloudAutonomousVmCluster', '{"Tags":{"$":["Key","Value"]}}'],
+  ['AWS::ODB::CloudExadataInfrastructure', '{"Tags":{"$":["Key","Value"]}}'],
+  [
+    'AWS::ODB::CloudVmCluster',
+    '{"DbNodes":{"$":["DbServerId"],"Tags":{"$":["Key","Value"]}},"Tags":{"$":["Key","Value"]}}',
+  ],
+  ['AWS::ODB::OdbNetwork', '{"Tags":{"$":["Key","Value"]}}'],
+  ['AWS::ODB::OdbPeeringConnection', '{"Tags":{"$":["Key","Value"]}}'],
   [
     'AWS::Omics::AnnotationStore',
     '{"Reference":{"$":["ReferenceArn"]},"SseConfig":{"$":["Type"]}}',
@@ -4887,7 +4894,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::SageMaker::Cluster',
-    '{"AutoScaling":{"$":["Mode"]},"InstanceGroups":{"$":["ExecutionRole","InstanceCount","InstanceGroupName"],"AutoPatchConfig":{"$":["PatchingStrategy"],"DeploymentConfig":{"AutoRollbackConfiguration":{"$":["AlarmName"]},"RollingUpdatePolicy":{"$":["MaximumBatchSize"],"MaximumBatchSize":{"$":["Type","Value"]},"RollbackMaximumBatchSize":{"$":["Type","Value"]}}}},"InstanceRequirements":{"$":["InstanceTypes"]},"KubernetesConfig":{"Taints":{"$":["Effect","Key"]}},"NetworkInterface":{"$":["InterfaceType"]},"OverrideVpcConfig":{"$":["SecurityGroupIds","Subnets"]},"ScheduledUpdateConfig":{"$":["ScheduleExpression"],"DeploymentConfig":{"AutoRollbackConfiguration":{"$":["AlarmName"]},"RollingUpdatePolicy":{"$":["MaximumBatchSize"],"MaximumBatchSize":{"$":["Type","Value"]},"RollbackMaximumBatchSize":{"$":["Type","Value"]}}}},"SlurmConfig":{"$":["NodeType"]}},"RestrictedInstanceGroups":{"$":["ExecutionRole","InstanceCount","InstanceGroupName","InstanceType"],"EnvironmentConfig":{"FSxLustreConfig":{"$":["PerUnitStorageThroughput","SizeInGiB"]}},"OverrideVpcConfig":{"$":["SecurityGroupIds","Subnets"]}},"RestrictedInstanceGroupsConfig":{"$":["SharedEnvironmentConfig"],"SharedEnvironmentConfig":{"$":["FSxLustreDeletionPolicy"],"FSxLustreConfig":{"$":["PerUnitStorageThroughput","SizeInGiB"]}}},"Tags":{"$":["Key","Value"]},"TieredStorageConfig":{"$":["Mode"]},"VpcConfig":{"$":["SecurityGroupIds","Subnets"]}}',
+    '{"AutoScaling":{"$":["Mode"]},"InstanceGroups":{"$":["ExecutionRole","InstanceCount","InstanceGroupName"],"AutoPatchConfig":{"$":["PatchingStrategy"],"DeploymentConfig":{"AutoRollbackConfiguration":{"$":["AlarmName"]},"RollingUpdatePolicy":{"$":["MaximumBatchSize"],"MaximumBatchSize":{"$":["Type","Value"]},"RollbackMaximumBatchSize":{"$":["Type","Value"]}}}},"DeploymentConfig":{"AutoRollbackConfiguration":{"$":["AlarmName"]},"RollingUpdatePolicy":{"$":["MaximumBatchSize"],"MaximumBatchSize":{"$":["Type","Value"]},"RollbackMaximumBatchSize":{"$":["Type","Value"]}}},"InstanceRequirements":{"$":["InstanceTypes"]},"KubernetesConfig":{"Taints":{"$":["Effect","Key"]}},"NetworkInterface":{"$":["InterfaceType"]},"OverrideVpcConfig":{"$":["SecurityGroupIds","Subnets"]},"ScheduledUpdateConfig":{"$":["ScheduleExpression"],"DeploymentConfig":{"AutoRollbackConfiguration":{"$":["AlarmName"]},"RollingUpdatePolicy":{"$":["MaximumBatchSize"],"MaximumBatchSize":{"$":["Type","Value"]},"RollbackMaximumBatchSize":{"$":["Type","Value"]}}}},"SlurmConfig":{"$":["NodeType"]}},"RestrictedInstanceGroups":{"$":["ExecutionRole","InstanceCount","InstanceGroupName","InstanceType"],"EnvironmentConfig":{"FSxLustreConfig":{"$":["PerUnitStorageThroughput","SizeInGiB"]}},"OverrideVpcConfig":{"$":["SecurityGroupIds","Subnets"]}},"RestrictedInstanceGroupsConfig":{"$":["SharedEnvironmentConfig"],"SharedEnvironmentConfig":{"$":["FSxLustreDeletionPolicy"],"FSxLustreConfig":{"$":["PerUnitStorageThroughput","SizeInGiB"]}}},"Tags":{"$":["Key","Value"]},"TieredStorageConfig":{"$":["Mode"]},"VpcConfig":{"$":["SecurityGroupIds","Subnets"]}}',
   ],
   [
     'AWS::SageMaker::ClusterSchedulerConfig',
