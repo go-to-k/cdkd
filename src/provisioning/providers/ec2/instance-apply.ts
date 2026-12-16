@@ -42,6 +42,8 @@ import {
   refusedBeforeApplying,
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { revalidateArming } from './instance-volume-identity.js';
+import { armingWithheldReason } from './instance-delete-on-termination.js';
 import type { MaskerFn } from '../../masked-retry-logger.js';
 
 /**
@@ -347,11 +349,18 @@ export async function applyInstanceMemberUpdates(
     );
   }
 
-  if (plan.deleteOnTermination !== undefined) {
+  const deleteOnTermination = await revalidatedDeleteOnTermination.call(
+    this,
+    logicalId,
+    resourceType,
+    physicalId,
+    plan
+  );
+  if (deleteOnTermination.length > 0) {
     await this.ec2Client.send(
       new ModifyInstanceAttributeCommand({
         InstanceId: physicalId,
-        BlockDeviceMappings: plan.deleteOnTermination.map((f) => ({
+        BlockDeviceMappings: deleteOnTermination.map((f) => ({
           DeviceName: f.DeviceName,
           Ebs: { DeleteOnTermination: f.DeleteOnTermination },
         })),
@@ -680,6 +689,47 @@ export async function waitForInstanceState(
   } finally {
     watch.dispose();
   }
+}
+
+/**
+ * go-to-k/cdkd#8463: the `DeleteOnTermination` flips to send. A `true` a
+ * drift revert proved (`plan.deleteOnTerminationProof`) goes out only while
+ * `revalidateArming`, read immediately before this write on every attempt,
+ * finds the proved volume still at its device on the proved image; any other
+ * is dropped, warned and reported withheld. `false` flips and a deploy's
+ * flips (no proof) are sent as planned.
+ */
+async function revalidatedDeleteOnTermination(
+  this: EC2Provider,
+  logicalId: string,
+  resourceType: string,
+  physicalId: string,
+  plan: InstanceMemberPlan
+): Promise<Array<{ DeviceName: string; DeleteOnTermination: boolean }>> {
+  const flips = plan.deleteOnTermination ?? [];
+  const proof = plan.deleteOnTerminationProof;
+  if (proof === undefined || !flips.some((f) => f.DeleteOnTermination)) return flips;
+  const armed = proof.volumes.filter((v) =>
+    flips.some((f) => f.DeleteOnTermination && f.DeviceName === v.DeviceName)
+  );
+  const { confirmed, reasons } = await revalidateArming(
+    this.ec2Client,
+    physicalId,
+    armed,
+    proof.imageId
+  );
+  const dropped = flips.filter((f) => f.DeleteOnTermination && !confirmed.has(f.DeviceName));
+  if (dropped.length === 0) return flips;
+  const withheld = armingWithheldReason(
+    dropped.map((f) => f.DeviceName),
+    safeMsg`the instance changed after the drift read (${reasons.join('; ')})`
+  );
+  this.logger.warn(safeMsg`${logicalId} (${resourceType}): ${withheld}`);
+  plan.deleteOnTerminationWithheld =
+    plan.deleteOnTerminationWithheld === undefined
+      ? withheld
+      : `${plan.deleteOnTerminationWithheld} ${withheld}`;
+  return flips.filter((f) => !dropped.includes(f));
 }
 
 /** The {@link EC2Provider} methods this module defines. */

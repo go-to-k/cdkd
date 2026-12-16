@@ -54,6 +54,7 @@ import {
   unreadVolumeReason,
   withholdUnprovenArming,
 } from './instance-delete-on-termination.js';
+import { detectedVolumesFor } from './instance-volume-identity.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
 export async function updateInstance(
@@ -702,8 +703,8 @@ export function planInstanceMemberUpdates(
   // what is left here (a readback bag, a direct call) has no API. An omitted
   // member is never sent as a default (go-to-k/cdkd#7905). A drift revert
   // pairs by device the read as its comparison sees it (`revertRead`) and
-  // the baseline, and sets a flag true only on the old proof
-  // (go-to-k/cdkd#8452, `withholdUnprovenArming`).
+  // the baseline, and sets a flag true only on the identity of the volume
+  // the drift read found (go-to-k/cdkd#8463, `withholdUnprovenArming`).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
   if (revertRead === false) plan.deleteOnTerminationWithheld = unreadVolumeReason();
@@ -723,9 +724,19 @@ export function planInstanceMemberUpdates(
       site
     );
     if (context?.desiredFromAwsReadback === true) {
-      const kept = withholdUnprovenArming(flips, beforeBdm, afterBdm, site);
+      const kept = withholdUnprovenArming(
+        flips,
+        afterBdm,
+        {
+          detected: detectedVolumesFor(physicalId, beforeBdm),
+          recordedImageId: context.revertRecordedImageId,
+          readImageId: previousProperties['ImageId'],
+        },
+        site
+      );
       flips = kept.flips;
       if (kept.withheld !== undefined) plan.deleteOnTerminationWithheld = kept.withheld;
+      if (kept.proof !== undefined) plan.deleteOnTerminationProof = kept.proof;
     }
     if (flips.length > 0) plan.deleteOnTermination = flips;
   }

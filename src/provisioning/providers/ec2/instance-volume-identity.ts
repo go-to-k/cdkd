@@ -1,0 +1,155 @@
+import { isDeepStrictEqual } from 'node:util';
+import { DescribeInstancesCommand, type EC2Client, type Instance } from '@aws-sdk/client-ec2';
+import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates.js';
+
+/**
+ * go-to-k/cdkd#8463: which volume a `cdkd drift` read of an instance found at
+ * each device, and the instance's image, so a later `drift --revert` sets a
+ * volume's `DeleteOnTermination` to `true` (which deletes it when the instance
+ * terminates) only on the volume that read described.
+ *
+ * The read model carries no `VolumeId` (no launch value exists for it, so the
+ * comparison would report every volume as drifted), and the bag `update()`
+ * receives is a transformed copy of the read, so the evidence is kept here,
+ * per instance id, beside the exact mappings it describes. `update()` uses it
+ * only while those mappings are the ones it was handed.
+ */
+export interface DetectedInstanceVolumes {
+  /** `DescribeInstances`' `ImageId` at that read. */
+  readonly imageId: string | undefined;
+  /** Each device name and the volume ids attached at it (one, unless AWS repeats a name). */
+  readonly volumes: ReadonlyMap<string, readonly string[]>;
+  /** The `BlockDeviceMappings` that read returned, as returned. */
+  readonly mappings: unknown;
+}
+
+const detected = new Map<string, DetectedInstanceVolumes>();
+
+function volumesByDevice(instance: Instance): Map<string, string[]> {
+  const volumes = new Map<string, string[]>();
+  for (const m of instance.BlockDeviceMappings ?? []) {
+    if (m.DeviceName === undefined || m.Ebs?.VolumeId === undefined) continue;
+    volumes.set(m.DeviceName, [...(volumes.get(m.DeviceName) ?? []), m.Ebs.VolumeId]);
+  }
+  return volumes;
+}
+
+/** Record what an instance read found; replaces the instance's previous record. */
+export function recordDetectedInstanceVolumes(
+  physicalId: string,
+  instance: Instance,
+  mappings: unknown
+): void {
+  detected.set(physicalId, {
+    imageId: instance.ImageId,
+    volumes: volumesByDevice(instance),
+    mappings: structuredClone(mappings),
+  });
+}
+
+/** Test seam: forget every recorded read. */
+export function forgetDetectedInstanceVolumes(): void {
+  detected.clear();
+}
+
+/** The EBS mappings of a list, device name and `Ebs` only, scalars as text. */
+function ebsMappings(list: unknown): unknown {
+  if (!Array.isArray(list)) return list;
+  return scalarsAsStrings(
+    list
+      .filter(
+        (m) => typeof m === 'object' && m !== null && (m as Record<string, unknown>)['Ebs'] != null
+      )
+      .map((m) => {
+        const bag = m as Record<string, unknown>;
+        return { DeviceName: bag['DeviceName'], Ebs: bag['Ebs'] };
+      })
+  );
+}
+
+/**
+ * The record of the read whose `BlockDeviceMappings` are `mappings`, or
+ * `undefined` when cdkd holds no such read: a record of any other read proves
+ * nothing about the volumes `mappings` describes. Compared on each EBS
+ * mapping's device and `Ebs` (scalars as text): the revert hands `update()` a
+ * copy of the read whose scalar types and write-only leaves beside `Ebs`
+ * (`NoDevice`, `VirtualName`) it may have changed.
+ */
+export function detectedVolumesFor(
+  physicalId: string,
+  mappings: unknown
+): DetectedInstanceVolumes | undefined {
+  const entry = detected.get(physicalId);
+  if (entry === undefined) return undefined;
+  return isDeepStrictEqual(ebsMappings(entry.mappings), ebsMappings(mappings)) ? entry : undefined;
+}
+
+/**
+ * The image an instance's record says it was launched from: the deploy-time
+ * read's `ImageId` (`observedProperties`, what EC2 reported for the launched
+ * instance), else the template's when the record has no such read.
+ * `undefined` when neither is a non-empty string. A template value that is
+ * not an image id (an unresolved `{{resolve:ssm:...}}` reference kept in
+ * state) never equals a read, so arming is withheld.
+ */
+export function recordedInstanceImageId(
+  properties: Readonly<Record<string, unknown>> | undefined,
+  observed: Readonly<Record<string, unknown>> | undefined
+): string | undefined {
+  const usable = (v: unknown): v is string => typeof v === 'string' && v !== '';
+  const fromRead = observed?.['ImageId'];
+  if (usable(fromRead)) return fromRead;
+  const fromTemplate = properties?.['ImageId'];
+  return usable(fromTemplate) ? fromTemplate : undefined;
+}
+
+/** The volume a revert proved at a device, for {@link revalidateArming}. */
+export interface ArmedVolume {
+  DeviceName: string;
+  VolumeId: string;
+}
+
+/** What {@link revalidateArming} found. */
+export interface ArmingRevalidation {
+  /** The devices still holding the proved volume, on the proved image. */
+  confirmed: ReadonlySet<string>;
+  /** Why each other device is not armed. */
+  reasons: string[];
+}
+
+/**
+ * go-to-k/cdkd#8463: re-read the instance immediately before the
+ * `ModifyInstanceAttribute` that sets `DeleteOnTermination` to `true`, and keep
+ * a device only while the volume the revert proved is still the one attached
+ * there and the instance still reports the proved image. Called on every
+ * attempt, so a retried update re-checks too.
+ */
+export async function revalidateArming(
+  client: EC2Client,
+  physicalId: string,
+  armed: readonly ArmedVolume[],
+  imageId: string
+): Promise<ArmingRevalidation> {
+  const resp = await client.send(new DescribeInstancesCommand({ InstanceIds: [physicalId] }));
+  const instance = resp.Reservations?.[0]?.Instances?.[0];
+  const confirmed = new Set<string>();
+  const reasons: string[] = [];
+  if (instance === undefined) {
+    reasons.push('DescribeInstances did not return the instance');
+    return { confirmed, reasons };
+  }
+  if (instance.ImageId !== imageId) {
+    reasons.push(`the instance now reports image ${instance.ImageId ?? 'none'}, not ${imageId}`);
+    return { confirmed, reasons };
+  }
+  const live = volumesByDevice(instance);
+  for (const { DeviceName, VolumeId } of armed) {
+    const now = live.get(DeviceName) ?? [];
+    if (now.length === 1 && now[0] === VolumeId) confirmed.add(DeviceName);
+    else
+      reasons.push(
+        `${DeviceName} now holds ${now.length === 0 ? 'no volume' : now.join(', ')}, not ${VolumeId}`
+      );
+  }
+  return { confirmed, reasons };
+}

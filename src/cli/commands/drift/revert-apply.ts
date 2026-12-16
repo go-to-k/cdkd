@@ -47,6 +47,7 @@ import {
 import { natSecondaryReadback, natSecondaryRevert } from './nat-secondary-readback.js';
 import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules.js';
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
+import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
 import { keepBaselineAtUncertifiedPaths } from './revert-live-values.js';
 import {
   collectNarrowedTopLevelKeys,
@@ -270,6 +271,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 BlockDeviceMappings: stateResource.properties?.['BlockDeviceMappings'],
                 LaunchTemplate: stateResource.properties?.['LaunchTemplate'],
               },
+              // go-to-k/cdkd#8463: the launched image, never the read's.
+              revertRecordedImageId: recordedInstanceImageId(
+                stateResource.properties,
+                stateResource.observedProperties
+              ),
             }),
             maskSecrets: createSecretMasker(secrets),
             expectedRegion: report.region,

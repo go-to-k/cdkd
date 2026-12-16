@@ -113,6 +113,9 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
+# arming-identity/CdkdArmingIdentity.tla (#8463; A-window: the assumption off).
+CI_CONFIGS="$CI_CONFIGS arming-identity/A"
+BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected"
 
 module_for() {
   case "$1" in
@@ -146,6 +149,7 @@ module_for() {
     rule-revert) echo CdkdRuleRevert.tla ;;
     run-task-creds-teardown) echo CdkdRunTaskCredsTeardown.tla ;;
     wiring-lifetime) echo CdkdWiringLifetime.tla ;;
+    arming-identity) echo CdkdArmingIdentity.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

@@ -121,8 +121,8 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
     // declaring DeleteOnTermination beside a size and type only. A revert
     // pairs the read by device and compares it as drift does (the members
     // the template leaves out, at the launch's values, drop): it clears
-    // /dev/sdb's declared false, and withholds the root's true, which needs
-    // the read to match the record member for member and in order. It
+    // /dev/sdb's declared false, and sets the root's true back only on the
+    // volume the drift read found, on the recorded image (#8463). It
     // launches /dev/sdb `true` and a later deploy declares `false`
     // (CDKD_TEST_REORDERED_SDB_DOT), so no failed launch leaves a volume
     // that outlives its instance.

@@ -18,6 +18,7 @@ import {
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { isNamedError } from './common.js';
+import { recordDetectedInstanceVolumes } from './instance-volume-identity.js';
 import { inDeclaredOrder } from '../../declared-order.js';
 import {
   recordedSecrecyOf,
@@ -349,6 +350,9 @@ async function readInstanceDetails(
     blockMappings.some(isDeclared) || declaresOnlyUnreportedDevices(properties)
       ? blockMappings.filter(isDeclared)
       : blockMappings;
+  // go-to-k/cdkd#8463: which volume this read described at each device, for a
+  // later `drift --revert` that sets a DeleteOnTermination to true.
+  recordDetectedInstanceVolumes(physicalId, instance, result['BlockDeviceMappings']);
 
   // Volumes (go-to-k/cdkd#5630): read for a bag that declares them, as the
   // live attachments of the declared volume ids, in the declared order. A

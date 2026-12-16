@@ -250,6 +250,14 @@ export interface UpdateContext extends SecretMaskingContext {
   revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
 
   /**
+   * With {@link desiredFromAwsReadback}, for an `AWS::EC2::Instance`: the image
+   * the record says the instance was launched from (`recordedInstanceImageId`),
+   * set by `cdkd drift --revert` only. A `DeleteOnTermination` is set to `true`
+   * only while the instance still reports it (go-to-k/cdkd#8463).
+   */
+  revertRecordedImageId?: string | undefined;
+
+  /**
    * `true` when the desired properties handed to `update()` come from a cdkd
    * STATE record rather than from the synthesized template — today that is the
    * rollback executor's two REVERT arms (`revert` and `revert-failed-update`),

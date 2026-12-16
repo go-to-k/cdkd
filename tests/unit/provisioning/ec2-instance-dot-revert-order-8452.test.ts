@@ -144,12 +144,15 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     ]);
   });
 
-  it('sets a flag true only on the old proof: the raw read equal to the baseline, in order', async () => {
+  it('never sets a flag true without identity proof (go-to-k/cdkd#8463), in any order', async () => {
     const full = (device: string, dot: boolean) => ({ DeviceName: device, Ebs: { ...READ_MEMBERS[device], DeleteOnTermination: dot } });
-    // Same order, every member: sent, as before #8452.
+    // Same order, every member (the proof cdkd used before #8452): withheld
+    // too: this revert holds no recorded image and no drift read record.
+    warnSpy.mockClear();
     expect(
       await plan(provider, [full('/dev/xvda', true), full('/dev/sdb', true)], [readMapping('/dev/xvda', true), readMapping('/dev/sdb', false)])
-    ).toEqual([{ DeviceName: '/dev/sdb', DeleteOnTermination: true }]);
+    ).toBeUndefined();
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toContain('names no image the instance was launched from');
     // Another order: withheld with a warning naming the device and the next step.
     warnSpy.mockClear();
     expect(

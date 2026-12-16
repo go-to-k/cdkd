@@ -80,8 +80,16 @@ export interface InstanceMemberPlan {
   /** `vpc-default` is resolved to a `set` by `prepareInstanceMemberUpdates`. */
   securityGroups?: { kind: 'set'; ids: string[] } | { kind: 'vpc-default' };
   deleteOnTermination?: Array<{ DeviceName: string; DeleteOnTermination: boolean }>;
-  /** go-to-k/cdkd#8452: why a `true` flip was withheld (`withholdUnprovenArming`). */
+  /** go-to-k/cdkd#8452 / #8463: why a `true` flip was withheld (`withholdUnprovenArming`, `revalidateArming`). */
   deleteOnTerminationWithheld?: string;
+  /**
+   * go-to-k/cdkd#8463: on a drift revert, the volume proved at each device a
+   * `true` flip arms, re-checked immediately before the write.
+   */
+  deleteOnTerminationProof?: {
+    imageId: string;
+    volumes: Array<{ DeviceName: string; VolumeId: string }>;
+  };
   /** go-to-k/cdkd#5630: in place, no stop. */
   shutdownBehavior?: string;
   /** go-to-k/cdkd#5630: in place, no stop; `true` for a removal. */

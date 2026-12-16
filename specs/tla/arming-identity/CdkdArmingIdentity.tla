@@ -1,0 +1,113 @@
+------------------------ MODULE CdkdArmingIdentity ------------------------
+(* `cdkd drift --revert` of an `AWS::EC2::Instance` setting a volume's
+   `BlockDeviceMappings[].Ebs.DeleteOnTermination` back to `true`
+   (go-to-k/cdkd#8463). `true` deletes the volume when the instance
+   terminates. `ModifyInstanceAttribute` names the DEVICE, not the volume, so
+   the write lands on whatever volume is attached there when it runs.
+
+   One device. Out of band, at any time and at most `Swaps` times, its volume
+   is replaced (`Swap`: another volume attached at the device) or the root is
+   replaced from another AMI (`ReplaceRoot`: a new volume and the instance's
+   `ImageId` changes; MEASURED us-east-1 2026-12-17, a
+   `CreateReplaceRootVolumeTask` with an `ImageId` changed both).
+
+   Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/provisioning/providers/ec2/read-instance-state.ts
+     src/provisioning/providers/ec2/instance-volume-identity.ts
+     src/provisioning/providers/ec2/instance-delete-on-termination.ts
+     src/provisioning/providers/ec2/instance-apply.ts
+
+   Code map:
+     Read      read-instance-state.ts: `cdkd drift` reads the instance and
+               `recordDetectedInstanceVolumes` records the volume at each
+               device and the image (`detected`, `readImage`)
+     Plan      instance-delete-on-termination.ts `withholdUnprovenArming`:
+               after the confirmation prompt, arming is planned only when
+               the read's image is the recorded one and the read recorded
+               the device's volume
+     Write     instance-apply.ts `revalidatedDeleteOnTermination`: with
+               `Revalidate`, `revalidateArming` re-reads the instance and the
+               write goes out only while the planned volume is still at the
+               device on the recorded image; the write arms the device's
+               volume at that moment
+     A failed write is retried from Plan (`withRetry` re-runs `update()`).
+
+   `Window` lets a swap land between the re-read and the write (the
+   milliseconds between `DescribeInstances` and `ModifyInstanceAttribute`; EC2
+   has no conditional write). It is FALSE in the holding config: an assumption.
+
+   Volumes: 0 is the launched one; each swap attaches a new one (1, 2, ...).
+   Images: 0 is the recorded one; a root replacement moves to 1. *)
+EXTENDS Naturals
+
+CONSTANTS Revalidate, Window, Swaps
+
+VARIABLES atDevice, image, swaps, detected, readImage, phase, armed, armedImage
+
+vars == <<atDevice, image, swaps, detected, readImage, phase, armed, armedImage>>
+
+NONE == 99
+
+Init ==
+  /\ atDevice = 0 /\ image = 0 /\ swaps = 0
+  /\ detected = NONE /\ readImage = NONE
+  /\ phase = "read" /\ armed = NONE /\ armedImage = NONE
+
+(* Out of band, while cdkd is anywhere but inside the re-read/write step. *)
+CanSwap == swaps < Swaps /\ phase # "done" /\ (Window \/ phase # "window")
+
+Swap ==
+  /\ CanSwap
+  /\ atDevice' = swaps + 1 /\ swaps' = swaps + 1
+  /\ UNCHANGED <<image, detected, readImage, phase, armed, armedImage>>
+
+ReplaceRoot ==
+  /\ CanSwap
+  /\ atDevice' = swaps + 1 /\ swaps' = swaps + 1 /\ image' = 1
+  /\ UNCHANGED <<detected, readImage, phase, armed, armedImage>>
+
+Read ==
+  /\ phase = "read"
+  /\ detected' = atDevice /\ readImage' = image /\ phase' = "prompt"
+  /\ UNCHANGED <<atDevice, image, swaps, armed, armedImage>>
+
+(* The user confirms what the read showed; the plan withholds or goes on. *)
+Plan ==
+  /\ phase = "prompt"
+  /\ phase' = IF readImage # 0 THEN "done" ELSE "check"
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+
+(* The re-read: withhold on a changed volume or image. *)
+Check ==
+  /\ phase = "check"
+  /\ phase' = IF Revalidate /\ (atDevice # detected \/ image # 0) THEN "done" ELSE "window"
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+
+(* `ModifyInstanceAttribute` by device name: whatever is attached now. *)
+Write ==
+  /\ phase = "window"
+  /\ armed' = atDevice /\ armedImage' = image /\ phase' = "done"
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage>>
+
+(* A failed write: `withRetry` re-runs `update()` from the plan. *)
+FailWrite ==
+  /\ phase = "window"
+  /\ phase' = "prompt"
+  /\ UNCHANGED <<atDevice, image, swaps, detected, readImage, armed, armedImage>>
+
+Done == phase = "done" /\ UNCHANGED vars
+
+Next == Swap \/ ReplaceRoot \/ Read \/ Plan \/ Check \/ Write \/ FailWrite \/ Done
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ atDevice \in 0..Swaps /\ image \in 0..1 /\ swaps \in 0..Swaps
+  /\ detected \in (0..Swaps) \cup {NONE} /\ readImage \in {0, 1, NONE}
+  /\ phase \in {"read", "prompt", "check", "window", "done"}
+  /\ armed \in (0..Swaps) \cup {NONE} /\ armedImage \in {0, 1, NONE}
+
+(* Only the volume the confirmed drift read showed is armed, and only on the
+   recorded image (the launch values the comparison derived come from it). *)
+ArmsOnlyDetected == armed # NONE => armed = detected /\ armedImage = 0
+=============================================================================
