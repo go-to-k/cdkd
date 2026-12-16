@@ -661,7 +661,6 @@ async function runTask(
         health = await waitForDetachedTask(task, result.state.startedContainers, {
           timeoutSeconds: options.waitTimeout ?? DEFAULT_WAIT_TIMEOUT_SECONDS,
           containerHost: options.containerHost,
-          portOwners: result.state.forwarders.filter((f) => f.joined).map((f) => f.id),
           ...(identity && { stopCommand: cdkdRemedy('cdkd local stop-task', identity.taskId) }),
         });
       }

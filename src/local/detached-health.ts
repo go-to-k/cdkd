@@ -101,7 +101,7 @@ interface Candidate {
 }
 
 /** Target group protocols of a Network Load Balancer, whose health check defaults differ. */
-const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP']);
+const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP', 'QUIC', 'TCP_QUIC']);
 
 /**
  * One candidate's health check, with the ELB defaults for what the template
@@ -344,13 +344,31 @@ function bracketHost(host: string): string {
   return host.includes(':') ? `[${host}]` : host;
 }
 
+/**
+ * The container that owns `containerId`'s published ports: itself, or the
+ * loopback forwarder whose network namespace it joined
+ * (`--network container:<id>`, go-to-k/cdkd#6142), which Docker publishes on.
+ */
+async function portOwner(containerId: string, timeoutMs: number): Promise<string> {
+  const args = ['inspect', '--format', '{{.HostConfig.NetworkMode}}', containerId];
+  try {
+    const { stdout } = await execFileAsync(getDockerCmd(), args, { timeout: timeoutMs });
+    const m = /^container:([a-zA-Z0-9][a-zA-Z0-9_.-]*)$/.exec(stdout.trim());
+    return m ? m[1]! : containerId;
+  } catch (err) {
+    getLogger().debug(safeMsg`docker inspect failed: ${describeDockerFailure(err, args)}`);
+    return containerId;
+  }
+}
+
 /** The host port Docker assigned to a container port published as host port 0. */
 async function assignedPort(
   containerId: string,
   containerPort: number,
   timeoutMs: number
 ): Promise<number | undefined> {
-  const args = ['port', containerId, `${containerPort}/tcp`];
+  const owner = await portOwner(containerId, timeoutMs);
+  const args = ['port', owner, `${containerPort}/tcp`];
   try {
     const { stdout } = await execFileAsync(getDockerCmd(), args, { timeout: timeoutMs });
     const m = /:(\d+)\s*$/m.exec(stdout.split('\n')[0] ?? '');
@@ -366,11 +384,6 @@ export interface WaitOptions {
   containerHost: string;
   /** Poll interval; the `HEALTHY` dependency wait's one second by default. */
   intervalMs?: number;
-  /**
-   * Loopback forwarders a task container joined: they own its network
-   * namespace, so Docker publishes its ports on them (go-to-k/cdkd#6142).
-   */
-  portOwners?: readonly string[];
 }
 
 /** Cap on one docker call or probe, so the wait ends near its deadline. */
@@ -416,7 +429,6 @@ export async function waitForTaskHealth(
   } else {
     logger.info(safeMsg`Waiting for container(s) ${plan.containers.join(', ')} to report healthy.`);
   }
-  let lastBad = watched[0]!;
   for (;;) {
     const states = new Map<string, ContainerState>();
     for (const c of essentials) {
@@ -440,23 +452,22 @@ export async function waitForTaskHealth(
     }
     // Healthy only on a poll that read every essential container as running
     // (not paused or restarting).
-    const allRead =
-      states.size === essentials.length &&
-      [...states.values()].every((st) => st.status === 'running');
+    const notRunning = essentials.find((c) => states.get(c.name)?.status !== 'running');
+    const allRead = !notRunning;
+    // What a timeout names: an essential container not read as running, else
+    // the first watched one not yet healthy.
+    let blocker = notRunning?.name ?? watched[0]!;
     let healthy = false;
     if (plan.kind === 'container') {
       const bad = plan.containers.filter((name) => states.get(name)?.health !== 'healthy');
       const unhealthy = plan.containers.find((name) => states.get(name)?.health === 'unhealthy');
       if (unhealthy) return { status: 'unhealthy', source, container: unhealthy };
       healthy = allRead && !bad.length;
-      if (bad.length) lastBad = bad[0]!;
+      if (bad.length && !notRunning) blocker = bad[0]!;
     } else {
       if (port === 0) {
         const id = idOf.get(plan.probe.containerName);
-        for (const owner of [...(id ? [id] : []), ...(opts.portOwners ?? [])]) {
-          port = (await assignedPort(owner, plan.probe.containerPort, left(STEP_MS))) || 0;
-          if (port) break;
-        }
+        if (id) port = (await assignedPort(id, plan.probe.containerPort, left(STEP_MS))) || 0;
       }
       if (port) {
         url ??=
@@ -471,9 +482,13 @@ export async function waitForTaskHealth(
             plan.probe.codes.some(([lo, hi]) => code >= lo && code <= hi));
       }
     }
+    // Past the deadline nothing counts, not even a success that just landed.
+    if (Date.now() > deadline) {
+      return { status: 'timeout', source, container: blocker, ...(url && { url }) };
+    }
     if (healthy) return { status: 'healthy', source, containers: watched, ...(url && { url }) };
     if (Date.now() >= deadline) {
-      return { status: 'timeout', source, container: lastBad, ...(url && { url }) };
+      return { status: 'timeout', source, container: blocker, ...(url && { url }) };
     }
     await new Promise((r) => setTimeout(r, Math.min(interval, Math.max(0, deadline - Date.now()))));
   }
@@ -514,7 +529,6 @@ export interface DetachedWaitOptions {
   /** `--wait-timeout`, in seconds. */
   timeoutSeconds: number;
   containerHost: string;
-  portOwners?: readonly string[];
   /** The `stop-task` command for the retained task; absent when untracked. */
   stopCommand?: string;
 }
@@ -541,7 +555,6 @@ export async function waitForDetachedTask(
   const result = await waitForTaskHealth(task, started, plan, {
     timeoutMs: opts.timeoutSeconds * 1000,
     containerHost: opts.containerHost,
-    ...(opts.portOwners && { portOwners: opts.portOwners }),
   });
   if (result.status === 'healthy') {
     logger.info(safeMsg`Task is healthy (${result.containers.join(', ')}).`);

@@ -571,7 +571,7 @@ can test against it right away. It takes the health from:
    out takes the Elastic Load Balancing default: path `/` and the traffic
    port. An Application Load Balancer target group (`HTTP`, `HTTPS`) checks `HTTP`
    for code `200`. A Network Load Balancer one (`TCP`, `TLS`,
-   `UDP`, `TCP_UDP`) checks `TCP`, and codes `200-399` when its check is set to
+   `UDP`, `TCP_UDP`, `QUIC`, `TCP_QUIC`) checks `TCP`, and codes `200-399` when its check is set to
    HTTP(S). `traffic-port` is the service's `ContainerPort`. cdkd requests that
    path on the port published on `--container-host`, the port Docker assigned
    when the host port is `0`, until the code matches. Each request gives up

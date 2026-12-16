@@ -392,6 +392,7 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
   it.each([
     ['an NLB TCP target group checks TCP', { Protocol: 'TCP' }, { protocol: 'TCP' }],
     ['an NLB TLS target group checks TCP', { Protocol: 'TLS' }, { protocol: 'TCP' }],
+    ['an NLB QUIC target group checks TCP', { Protocol: 'QUIC' }, { protocol: 'TCP' }],
     [
       'an NLB with an HTTP check defaults to 200-399',
       { Protocol: 'TCP', HealthCheckProtocol: 'HTTP' },
@@ -519,6 +520,35 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/service Svc2 \(settings not literal\)/));
     warn.mockRestore();
   });
+  it('names a paused essential sidecar, not the healthy watched container, at the timeout', async () => {
+    states['c-app'] = ['running 0 healthy'];
+    states['c-side'] = ['paused 0'];
+    const t = task([container({ healthCheck }), container({ name: 'side' })]);
+    const started = [
+      { name: 'app', id: 'c-app' },
+      { name: 'side', id: 'c-side' },
+    ];
+    await expect(
+      waitForTaskHealth(t, started, { kind: 'container', containers: ['app'] }, opts)
+    ).resolves.toMatchObject({ status: 'timeout', container: 'side' });
+  });
+  it('does not accept a success that lands after the deadline', async () => {
+    let polls = 0;
+    const original = run.getMockImplementation()!;
+    run.mockImplementation((args) => {
+      if (args[0] === 'inspect' && ++polls === 1) {
+        // The first read takes the whole budget, then reports healthy.
+        const until = Date.now() + 40;
+        while (Date.now() < until);
+        return 'running 0 healthy';
+      }
+      return original(args);
+    });
+    const t = task([container({ healthCheck })]);
+    await expect(
+      waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], { kind: 'container', containers: ['app'] }, { ...opts, timeoutMs: 20 })
+    ).resolves.toMatchObject({ status: 'timeout' });
+  });
   it('is not healthy while another essential container cannot be inspected', async () => {
     states['c-a'] = ['running 0 healthy'];
     const original = run.getMockImplementation()!;
@@ -570,6 +600,20 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       const port = await listen(tcp);
       await expect(probeOnce('TCP', '127.0.0.1', port, '/', 2000)).resolves.toBeUndefined();
     });
+    it('gives up on a response whose headers trickle in past the absolute timeout', async () => {
+      const sockets: Socket[] = [];
+      tcp = createTcpServer((sock) => {
+        sockets.push(sock);
+        sock.write('HTTP/1.1 200 OK\r\n');
+        const t = setInterval(() => sock.write('X-Slow: 1\r\n'), 30);
+        sock.on('close', () => clearInterval(t));
+      });
+      const port = await listen(tcp);
+      const start = Date.now();
+      await expect(probeOnce('HTTP', '127.0.0.1', port, '/', 200)).resolves.toBeUndefined();
+      expect(Date.now() - start).toBeLessThan(1500);
+      sockets.forEach((x) => x.destroy());
+    });
     it('does not count a banner followed by a close', async () => {
       tcp = createTcpServer((sock) => sock.end('SSH-2.0-banner\r\n'));
       const port = await listen(tcp);
@@ -613,6 +657,7 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       const port = await listen(server);
       const original = run.getMockImplementation()!;
       run.mockImplementation((args) => {
+        if (args[0] === 'inspect' && args[2] === '{{.HostConfig.NetworkMode}}') return 'container:fwd-1';
         if (args[0] !== 'port') return original(args);
         if (args[1] === 'fwd-1') return `127.0.0.1:${port}\n`;
         throw new Error('no public port');
@@ -636,7 +681,6 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
         waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, {
           ...opts,
           timeoutMs: 3000,
-          portOwners: ['fwd-1'],
         })
       ).resolves.toMatchObject({ status: 'healthy', url: `http://127.0.0.1:${port}/` });
     });
