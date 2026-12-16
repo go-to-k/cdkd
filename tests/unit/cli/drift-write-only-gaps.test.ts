@@ -9,6 +9,7 @@ import {
   withWriteOnlyGapsFilled,
   withoutUnreadWriteOnlyLeaves,
 } from '../../../src/cli/commands/drift/write-only-gaps.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 
 const ACTIONS = ['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret'];
 const oidc = (extra: Record<string, unknown> = {}) => ({
@@ -227,5 +228,29 @@ describe('withWriteOnlyGapsFilled', () => {
     expect(withWriteOnlyGapsFilled(desired, desired, undefined, ['DefaultActions'], [ACTIONS]).desired).toBe(
       desired
     );
+  });
+});
+
+describe('sentDiffPaths with an unknown list path (go-to-k/cdkd#8428)', () => {
+  it('reads a sent action holding the secret as applied against a read without it', () => {
+    const provider = {
+      getDriftUnknownPaths: () => ['DefaultActions.*.AuthenticateOidcConfig.ClientSecret'],
+    };
+    const sent = { DefaultActions: [oidc({ ClientSecret: 's' }), fixed] };
+    const live = { DefaultActions: [oidc(), fixed] };
+    expect(
+      sentDiffPaths(sent, live, ['DefaultActions'], provider, 'AWS::ElasticLoadBalancingV2::Listener', {})
+    ).toEqual([]);
+    // The rest of the action is still compared.
+    expect(
+      sentDiffPaths(
+        sent,
+        { DefaultActions: [oidc({ ClientId: 'other' }), fixed] },
+        ['DefaultActions'],
+        provider,
+        'AWS::ElasticLoadBalancingV2::Listener',
+        {}
+      )
+    ).not.toEqual([]);
   });
 });
