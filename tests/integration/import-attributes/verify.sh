@@ -26,11 +26,13 @@
 # every assertion below names, and nothing here depends on the SSM claim.)
 #
 # Phases:
-#   1. `cdkd deploy` the stack (creates the managed policy on AWS).
+#   1. `cdkd deploy` the stack (creates the managed policy on AWS, and the
+#      go-to-k/cdkd#8468 log group through Cloud Control).
 #   2. Capture the policy ARN and confirm it exists on AWS.
 #   3. `cdkd state orphan` — drops the cdkd state record WITHOUT deleting the
 #      AWS resource, leaving a live-but-unmanaged policy to re-adopt.
-#   4. `cdkd import --resource Policy=<arn> --yes` — re-adopts it. The ARN
+#   4. `cdkd import --resource Policy=<arn> --auto --yes` — re-adopts it;
+#      `--auto` finds the log group by its name with no id. The ARN
 #      override lands in `input.knownPhysicalId`, which
 #      `resolveExplicitPhysicalId` returns first, so the provider takes the
 #      `explicit.startsWith('arn:')` branch (GetPolicy verify -> populated
@@ -38,6 +40,7 @@
 #   5. Assert the state row exists with the right physical id.
 #   6. THE KEY ASSERTION: `attributes` is non-empty AND
 #      `attributes.PolicyArn` equals the policy ARN.
+#   6b. go-to-k/cdkd#8468: the log group's row is `<name> cc-api`.
 #   7. `cdkd destroy --force`, then assert the policy is really gone from AWS
 #      and the state file is cleared.
 #
@@ -55,6 +58,8 @@ STACK="CdkdImportAttributesExample"
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
 POLICY_NAME="cdkd-import-attributes-example-policy"
+# go-to-k/cdkd#8468: the log group's pinned name (`LOG_GROUP_NAME` in the stack).
+LOG_GROUP_NAME="cdkd-import-attributes-example-8468"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -112,6 +117,19 @@ policy_state() {
   return 2
 }
 
+# Same tri-state contract for the go-to-k/cdkd#8468 log group: present when
+# DescribeLogGroups lists the exact name, absent when it does not.
+log_group_state() {
+  local out
+  if ! out="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_NAME}" \
+    --query 'logGroups[].logGroupName' --output text 2>&1)"; then
+    echo "UNDETERMINED: aws logs describe-log-groups failed: ${out}" >&2
+    return 2
+  fi
+  if printf '%s\n' ${out} | grep -qxF "${LOG_GROUP_NAME}"; then echo present; else echo absent; fi
+  return 0
+}
+
 # Same tri-state contract for the cdkd state object. Used for both the
 # "state was dropped" (orphan) and "state was cleared" (destroy) assertions,
 # where a bare `if aws s3api head-object ... 2>/dev/null` would let an S3
@@ -160,6 +178,7 @@ cleanup() {
   fi
   # Unconditional: covers the orphaned window and any state-teardown failure.
   aws iam delete-policy --policy-arn "${POLICY_ARN}" >/dev/null 2>&1
+  aws logs delete-log-group --log-group-name "${LOG_GROUP_NAME}" >/dev/null 2>&1
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
   aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1
   set -eu
@@ -176,6 +195,11 @@ echo "==> Pre-flight: assert no leftovers from an earlier run"
 PRE_POLICY="$(policy_state)"
 if [ "${PRE_POLICY}" != "absent" ]; then
   echo "FAIL: ${POLICY_ARN} already exists on AWS — clean up before running" >&2
+  exit 1
+fi
+PRE_LOG_GROUP="$(log_group_state)"
+if [ "${PRE_LOG_GROUP}" != "absent" ]; then
+  echo "FAIL: log group ${LOG_GROUP_NAME} already exists on AWS — clean up before running" >&2
   exit 1
 fi
 PRE_STATE="$(state_object_state "${STATE_KEY}")"
@@ -234,11 +258,15 @@ fi
 echo "==> Phase 3 ok: state gone, policy still live on AWS"
 
 # ---------------------------------------------------------------------------
-echo "==> Phase 4: cdkd import ${STACK} --resource Policy=${POLICY_ARN}"
+echo "==> Phase 4: cdkd import ${STACK} --resource Policy=${POLICY_ARN} --auto"
+#
+# `--auto` sends the go-to-k/cdkd#8468 log group, which has no `--resource`
+# id, through auto resolution: found by its name, read through Cloud Control.
 # ---------------------------------------------------------------------------
 ${CLI} import "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --resource "Policy=${POLICY_ARN}" \
+  --auto \
   --yes \
   --verbose
 echo "==> Phase 4 ok: import exited 0"
@@ -279,6 +307,24 @@ fi
 echo "==> Phase 6 ok: attributes has ${ATTR_COUNT} key(s), PolicyArn=${ATTR_POLICY_ARN}"
 
 # ---------------------------------------------------------------------------
+echo "==> Phase 6b: go-to-k/cdkd#8468 — the log group is recorded on the deploy's route"
+#
+# Its template declares `ResourcePolicyDocument`, which the SDK provider
+# leaves to Cloud Control, so its deploy records `cc-api`. Auto-imported with
+# no id, it is found by its name and read through Cloud Control by that name.
+# Before the fix the import routed by type alone and recorded `sdk`.
+# ---------------------------------------------------------------------------
+LOGS_ROW="$(printf '%s' "${STATE_JSON}" | python3 -c '
+import sys, json
+r = json.load(sys.stdin)["state"]["resources"].get("Logs") or {}
+print(r.get("physicalId", ""), r.get("provisionedBy", ""))')"
+if [ "${LOGS_ROW}" != "${LOG_GROUP_NAME} cc-api" ]; then
+  echo "FAIL: imported Logs row is '${LOGS_ROW}', expected '${LOG_GROUP_NAME} cc-api' (go-to-k/cdkd#8468)" >&2
+  exit 1
+fi
+echo "==> Phase 6b ok: Logs recorded cc-api by ${LOG_GROUP_NAME}"
+
+# ---------------------------------------------------------------------------
 echo "==> Phase 7: cdkd destroy ${STACK} --force"
 # ---------------------------------------------------------------------------
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
@@ -287,6 +333,11 @@ echo "==> Phase 7 ok: destroy exited 0"
 POST_DESTROY="$(policy_state)"
 if [ "${POST_DESTROY}" != "absent" ]; then
   echo "FAIL: ${POLICY_ARN} still exists after destroy (probe said ${POST_DESTROY})" >&2
+  exit 1
+fi
+POST_DESTROY_LOG_GROUP="$(log_group_state)"
+if [ "${POST_DESTROY_LOG_GROUP}" != "absent" ]; then
+  echo "FAIL: log group ${LOG_GROUP_NAME} still exists after destroy (probe said ${POST_DESTROY_LOG_GROUP})" >&2
   exit 1
 fi
 FINAL_STATE="$(state_object_state "${STATE_KEY}")"

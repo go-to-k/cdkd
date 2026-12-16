@@ -309,8 +309,11 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
     hasProvider: mockHasProvider,
     getProvider: mockGetProvider,
     getProviderFor: mockGetProviderFor,
+    ccRouteUnavailableReason: () => undefined,
+    allowUnsupportedProperties: mockAllowUnsupportedProperties,
   })),
 }));
+const mockAllowUnsupportedProperties = vi.hoisted(() => vi.fn());
 
 // readline confirmation prompt — scriptable via readlineQuestion.mockResolvedValue.
 const readlineQuestion = vi.hoisted(() => vi.fn<(p: string) => Promise<string>>());
@@ -2504,8 +2507,16 @@ describe('cdkd import', () => {
         JSON.stringify({
           Resources: {
             Target: { Type: 'AWS::ApplicationAutoScaling::ScalableTarget', Properties: { MaxCapacity: 1, MinCapacity: 0, ResourceId: 'table/t', ScalableDimension: 'dynamodb:table:WriteCapacityUnits', ServiceNamespace: 'dynamodb' } },
-            Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
+            // go-to-k/cdkd#8468: the child's own decided condition drops the
+            // key from the route, as its deploy resolves it.
+            Bucket: {
+              Type: 'AWS::S3::Bucket',
+              Properties: {
+                AccessControl: { 'Fn::If': ['Off', { Ref: 'AWS::NoValue' }, 'Private'] },
+              },
+            },
           },
+          Conditions: { Off: { 'Fn::Equals': ['a', 'a'] } },
         })
       );
       const tmpl = template({
@@ -2545,14 +2556,28 @@ describe('cdkd import', () => {
         ]),
       });
 
+      // go-to-k/cdkd#8468: the child's existing record is the route's baseline.
+      const childRecord = { physicalId: 'b', resourceType: 'AWS::S3::Bucket', properties: { Was: 'x' }, attributes: {}, dependencies: [], provisionedBy: 'cc-api' };
+      mockGetState.mockImplementation(async (name: string) =>
+        name === 'P~Child'
+          ? { state: { version: 2, stackName: 'P~Child', region: 'us-east-1', resources: { Bucket: childRecord }, outputs: {}, lastModified: 0 }, etag: '"e"' }
+          : null
+      );
+
       await runImport(['import', 'P', '--app', 'x', '--yes', '--migrate-from-cloudformation']);
 
+      expect(mockGetProviderFor).toHaveBeenCalledWith(
+        expect.objectContaining({ resourceType: 'AWS::S3::Bucket', previousProperties: { Was: 'x' }, provisionedBy: 'cc-api' })
+      );
       type Saved = [string, string, { resources: Record<string, { provisionedBy?: string }> }];
       const saved = (name: string) =>
         (mockSaveState.mock.calls as unknown as Saved[]).find((c) => c[0] === name)?.[2];
       expect(saved('P')?.resources['Child']?.provisionedBy).toBe('sdk');
       expect(saved('P~Child')?.resources['Target']?.provisionedBy).toBe('cc-api');
       expect(saved('P~Child')?.resources['Bucket']?.provisionedBy).toBe('sdk');
+      expect(mockGetProviderFor).toHaveBeenCalledWith(
+        expect.objectContaining({ resourceType: 'AWS::S3::Bucket', properties: {} })
+      );
     } finally {
       rmSync(tmpdirPath, { recursive: true, force: true });
     }
@@ -2614,6 +2639,84 @@ describe('cdkd import', () => {
     // An unlisted record is left as it was.
     expect(state.resources['MyBucket']).toMatchObject({ physicalId: 'b', provisionedBy: 'sdk' });
     expect(ccProvider.import).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes each row by its template as a deploy resolves it: decided conditions and the existing record (go-to-k/cdkd#8468)', async () => {
+    const tmpl: CloudFormationTemplate = {
+      ...template({
+        Stream: {
+          Type: 'AWS::KinesisFirehose::DeliveryStream',
+          Properties: {
+            DeliveryStreamName: 's',
+            SnowflakeDestinationConfiguration: {
+              'Fn::If': ['Off', { Ref: 'AWS::NoValue' }, { AccountUrl: 'u' }],
+            },
+          },
+          Metadata: { 'aws:cdk:path': 'S/Stream' },
+        },
+      }),
+      Conditions: { Off: { 'Fn::Equals': ['a', 'a'] } },
+    };
+    mockSynthesize.mockResolvedValue({ stacks: [stackInfo('S', tmpl)] });
+    const prior = { DeliveryStreamName: 's', Prior: 'recorded' };
+    mockGetState.mockResolvedValueOnce({
+      state: {
+        version: 2,
+        stackName: 'S',
+        region: 'us-east-1',
+        resources: {
+          Stream: {
+            physicalId: 's',
+            resourceType: 'AWS::KinesisFirehose::DeliveryStream',
+            properties: prior,
+            attributes: {},
+            dependencies: [],
+            provisionedBy: 'sdk',
+          },
+        },
+        outputs: {},
+        lastModified: 0,
+      },
+      etag: '"existing-etag"',
+    });
+    mockHasProvider.mockReturnValue(true);
+    const sdkProvider = { import: vi.fn(async () => ({ physicalId: 's', attributes: {} })) };
+    mockGetProvider.mockReturnValue(sdkProvider);
+    mockGetProviderFor.mockImplementation(() => ({ provider: sdkProvider, provisionedBy: 'sdk' }));
+
+    await runImport(['import', '--app', 'x', '--resource', 'Stream=s', '--force', '--yes']);
+
+    // The destination resolves to AWS::NoValue under the decided condition, so
+    // the route sees no Snowflake key, and the record is the routing baseline.
+    expect(mockGetProviderFor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resourceType: 'AWS::KinesisFirehose::DeliveryStream',
+        properties: { DeliveryStreamName: 's' },
+        previousProperties: prior,
+        provisionedBy: 'sdk',
+      })
+    );
+  });
+
+  it('routes with the deploy opt-out under --prefer-sdk-route (go-to-k/cdkd#8468)', async () => {
+    mockSynthesize.mockResolvedValue({
+      stacks: [stackInfo('S', template({ B: { Type: 'AWS::S3::Bucket', Properties: {} } }))],
+    });
+    mockHasProvider.mockReturnValue(true);
+    const sdkProvider = { import: vi.fn(async () => ({ physicalId: 'b', attributes: {} })) };
+    mockGetProvider.mockReturnValue(sdkProvider);
+    mockGetProviderFor.mockImplementation(() => ({ provider: sdkProvider, provisionedBy: 'sdk' }));
+
+    await runImport([
+      'import',
+      '--app',
+      'x',
+      '--yes',
+      '--prefer-sdk-route',
+      'AWS::S3::Bucket:AccessControl',
+    ]);
+
+    expect(mockAllowUnsupportedProperties).toHaveBeenCalledWith(['AWS::S3::Bucket:AccessControl']);
   });
 
   // Issue #2161: the NESTED-child acquire (import.ts:1936) has its own

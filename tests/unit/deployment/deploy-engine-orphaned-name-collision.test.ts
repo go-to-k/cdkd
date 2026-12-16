@@ -67,6 +67,10 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
   let provider: ResourceProvider;
   let createError: Error;
   let providerHasImport: boolean;
+  /** The create's template side; a `CcOnly` key routes it to Cloud Control. */
+  let desired: Record<string, unknown>;
+  /** The deploy's `--prefer-sdk-route` entries. */
+  let preferSdkRoute: string[];
 
   // `logicalId` is a parameter, not the closed-over `LOGICAL`, because
   // `isNameCollisionErrorFrom` is ANCHORED on it (issue go-to-k/cdkd#3208): a
@@ -89,6 +93,8 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     providerHasImport = true;
+    desired = { Source: 'arn:b' };
+    preferSdkRoute = [];
     createError = collisionError(`${STACK}-${LOGICAL}`);
     provider = {
       create: vi.fn().mockImplementation(async () => {
@@ -107,8 +113,21 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
         : provider;
     const mockProviderRegistry = {
       getProvider: vi.fn().mockImplementation(providerForRegistry),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' as const }),
+      // go-to-k/cdkd#8468: the advice predicts `cdkd import`'s route, which
+      // follows the template, so a `CcOnly` key imports through Cloud Control.
+      getProviderFor: vi
+        .fn()
+        .mockImplementation((input: { properties?: Record<string, unknown> }) =>
+          input.properties?.['CcOnly'] !== undefined
+            ? {
+                provider: { ...provider, import: vi.fn() },
+                provisionedBy: 'cc-api' as const,
+                ccRouteReason: { properties: ['CcOnly'] },
+              }
+            : { provider: providerForRegistry(), provisionedBy: 'sdk' as const }
+        ),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
+      getAllowedUnsupportedProperties: () => new Set(preferSdkRoute),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     };
@@ -156,12 +175,12 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
       logicalId: id,
       changeType,
       resourceType: TYPE,
-      desiredProperties: { Source: 'arn:b' },
+      desiredProperties: desired,
       propertyChanges: [],
       ...(changeType === 'CREATE' ? {} : { currentProperties: { Source: 'arn:a' } }),
     } as ResourceChange;
     const template: CloudFormationTemplate = {
-      Resources: { [id]: { Type: TYPE, Properties: { Source: 'arn:b' } } },
+      Resources: { [id]: { Type: TYPE, Properties: desired } },
     };
     await withStackScope({ stackName: stackName, stackInstanceId, nameGenerations: new Map() }, () =>
       provisionResource(engine, id, change, {}, stackName, template).then(
@@ -532,6 +551,33 @@ describe('plain-CREATE collision on a cdkd-derived name (#2902)', () => {
     // class; `runImportForResource` would SKIP such a type with
     // `skipped-no-impl` and leave the user exactly where they started.
     expect(advice).not.toContain('--resource');
+  });
+
+  it('offers import when the template routes to Cloud Control, whose import adopts the id', async () => {
+    // go-to-k/cdkd#8468: `cdkd import` routes as the deploy does, so the type's
+    // SDK provider lacking `import` does not decide it.
+    providerHasImport = false;
+    desired = { Source: 'arn:b', CcOnly: 'x' };
+    const advice = adviceIn(await attempt());
+
+    expect(advice).toBeDefined();
+    expect(advice).not.toContain('implements no import');
+    expect(advice!.split('\n').at(-1)).toBe(
+      `Adopt with: cdkd import ${STACK} --resource '${LOGICAL}=${STACK}-${LOGICAL}'`
+    );
+  });
+
+  it("carries the deploy's --prefer-sdk-route into the advised import", async () => {
+    // go-to-k/cdkd#8468: without it the import routes the template to Cloud
+    // Control and records a sticky cc-api the flag then cannot move.
+    preferSdkRoute = ['AWS::Pipes::Pipe:CcOnly'];
+    desired = { Source: 'arn:b', CcOnly: 'x' };
+    const advice = adviceIn(await attempt());
+
+    expect(advice!.split('\n').at(-1)).toBe(
+      `Adopt with: cdkd import ${STACK} --resource '${LOGICAL}=${STACK}-${LOGICAL}' ` +
+        `--prefer-sdk-route AWS::Pipes::Pipe:CcOnly`
+    );
   });
 
   describe('a create replayed after an ambiguous attempt (#3984)', () => {

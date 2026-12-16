@@ -31,7 +31,7 @@
  * resource import refuses a key the type does not have, and a recorded one
  * makes the next `cdkd deploy` of the template refuse. Its live `DescribeType`
  * confirmation is included (a call only for a type holding such a key), and
- * `cdkd import` takes no `--prefer-sdk-route`, so no key is exempted. Here an
+ * `cdkd import`'s `--prefer-sdk-route` decides its route only (go-to-k/cdkd#8468), so no key is exempted. Here an
  * `Fn::If` falls on the lenient side the other way round: an undeclared key
  * behind an `Fn::If` whose condition is not decided (before the dispatch, or
  * a condition the resolution could not evaluate, e.g. one reading a parameter

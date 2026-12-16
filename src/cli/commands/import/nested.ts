@@ -39,6 +39,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
+import { parameterIndependentVerdicts } from './nested-preflight.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { collectImportableResources, mergeCfnDerivedOverrides } from './overrides.js';
 import { resolveImportedProperties } from './resolve-properties.js';
@@ -461,6 +462,14 @@ export async function importNestedStackChildrenRecursive(args: {
       );
 
       // Dispatch + collect rows (same shape as the root's dispatch loop).
+      // The child's existing record, read under its lock: each row routes
+      // against it as a deploy does (go-to-k/cdkd#8468), and the state build
+      // below carries its lifetime fields.
+      const childPrior = await stateBackend.getState(childStackName, childRegion);
+      const childRouteConditions = await parameterIndependentVerdicts(
+        childStateTemplate,
+        childRegion
+      );
       const dispatched: ImportRow[] = [];
       for (const { logicalId, resource } of [
         ...withDeployedDefinitions(childResources, childOverlay),
@@ -487,6 +496,8 @@ export async function importNestedStackChildrenRecursive(args: {
           overrideFromCloudFormation: true,
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
           overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
+          conditions: childRouteConditions,
+          previous: childPrior?.state.resources?.[logicalId],
         });
         dispatched.push(
           childDeployedOnlyEntry.has(logicalId)
@@ -592,7 +603,6 @@ export async function importNestedStackChildrenRecursive(args: {
       // but it may have a record already (a re-import), whose lifetime id --
       // or legacy absence -- it keeps. Otherwise the child's first state write
       // takes its own id, as its first deploy would. Under the child's lock.
-      const childPrior = await stateBackend.getState(childStackName, childRegion);
       const childStackInstanceId = childPrior
         ? stackInstanceIdOf(childPrior.state, displaySafe(childStackName))
         : await stateBackend.stackInstanceIdForFirstWrite(childStackName, childRegion, {
