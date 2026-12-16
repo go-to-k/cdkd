@@ -58,7 +58,7 @@ old resource held:
 
 Run the diff as a pull-request check. It prints the full diff, lists the
 destructive changes, and exits `1` if any remain after applying
-[`--allow-change`](cli-diff.md#allow-change) rules:
+[`--allow-change`](#allow-change-let-an-expected-change-through) rules:
 
 ```console
 $ cdkd diff --all --fail-on=destructive
@@ -116,6 +116,57 @@ A `--recreate-via-*` target counts as a replacement, so it asks too.
 `--dry-run` never asks. To ask about IAM and security-group changes instead,
 use the
 [`broadening` level](cli-deploy-safety-ci-flags.md#broadening).
+
+## `--allow-change`: let an expected change through
+
+Some destructive changes are routine, such as the API Gateway deployment CDK
+replaces whenever the REST API's model changes. `--allow-change` pre-approves them: the change
+stays in the diff, but it no longer fails the check or triggers the question.
+Both commands take the same selectors:
+
+```bash
+# CI check: a replaced API Gateway deployment does not fail it
+cdkd diff --all --fail-on=destructive --allow-change 'destructive=AWS::ApiGateway::Deployment'
+
+# deploy: ask about every destructive change except under MyStack/Cache
+cdkd deploy MyStack --require-approval=destructive --allow-change 'destructive=MyStack/Cache/**'
+```
+
+| Selector | Destructive changes it allows |
+| --- | --- |
+| `destructive=AWS::ApiGateway::Deployment` | Replacement, removal or orphaning of that resource type. |
+| `destructive=MyStack/Cache/**` | Destructive changes under that construct path. |
+| `destructive=MyStack/MyQueue#QueueName` | A replacement caused only by a `QueueName` change; a removal still counts. |
+
+A selector with no `CHECKS=` prefix applies to all three checks, including
+`any-change` and `broadening`; prefix it with `destructive=` so it allows
+nothing else. A property rule must cover every property that forces the
+replacement. When a resource's type changes, a type rule must match both the
+old and the new type. Logical IDs are unsupported: use the construct path or
+the resource type.
+
+Repeat the option for more selectors, or set defaults in `cdk.json`. CLI
+values replace the whole `allowChange` list from the file:
+
+```json
+{
+  "requireApproval": "destructive",
+  "allowChange": ["destructive=AWS::ApiGateway::Deployment"]
+}
+```
+
+Some changes stay checked whatever the rules say:
+
+- a deploy refusal;
+- the removal or replacement of a nested stack, whose children would go
+  without their own check;
+- the cleanup of an old copy an earlier deploy replaced;
+- a replacement cdkd discovers only during the deploy.
+
+While `--fail-on` selects a check, `cdkd diff` warns when a CLI selector
+matches no resource in the selected stacks.
+[`cdkd diff`](cli-diff.md#allow-change) describes the full selector syntax,
+globs and masked values.
 
 ## Related
 
