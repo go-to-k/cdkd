@@ -37,9 +37,12 @@
  * An unreadable or missing AMI (gp2 IOPS aside), or a declared
  * `LaunchTemplate` (whose own mappings feed the launch; it is write-only, so
  * the template's properties decide), drops no derived member but
- * `DeleteOnTermination`, so the difference stays visible. Residual: a volume
- * replaced out of band by one with the same derived members and only another
- * `Encrypted` / `KmsKeyId` is not reported against a template baseline.
+ * `DeleteOnTermination`, so the difference stays visible. `--accept` records
+ * the raw read ({@link acceptRawReadValue}). Residuals against a template
+ * baseline: a volume replaced out of band by one differing only in
+ * `Encrypted` / `KmsKeyId`; with the AMI unreadable, a device the AMI mapped
+ * replaced by an empty volume (`""`); and an instance launched elsewhere with
+ * `DeleteOnTermination: false` (an import) then flipped to `true`.
  */
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
@@ -329,4 +332,24 @@ export function templateOf(
   baseline: Record<string, unknown>
 ): Record<string, unknown> {
   return properties !== undefined && Object.keys(properties).length > 0 ? properties : baseline;
+}
+
+/**
+ * The properties whose READ side {@link projectInstanceEbsBag} projects for
+ * the comparison. `cdkd drift --accept` records the raw read there, never the
+ * projection, so a recorded baseline keeps every member AWS holds (a later
+ * revert, rollback or comparison needs them).
+ */
+const READ_PROJECTED_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'AWS::EC2::Instance': ['BlockDeviceMappings'],
+};
+
+/** The raw read `--accept` records at `path`, when the comparison projected it. */
+export function acceptRawReadValue(
+  resourceType: string,
+  path: string,
+  rawAws: Record<string, unknown>
+): { value: unknown } | undefined {
+  if (!(READ_PROJECTED_PATHS[resourceType] ?? []).includes(path)) return undefined;
+  return Object.hasOwn(rawAws, path) ? { value: rawAws[path] } : undefined;
 }
