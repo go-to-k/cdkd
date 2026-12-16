@@ -112,7 +112,12 @@ async function driftRead(read: Bag): Promise<void> {
     }
     return {};
   });
+  // The read's own DescribeInstances (its live DeleteOnTermination flags) is
+  // not the write-time re-read these cases count: its answer and count reset.
+  const queued = [...live];
   await provider.readCurrentState('i-1', 'Server', TYPE);
+  live = queued;
+  mockEc2Send.mockClear();
 }
 
 async function revert(desired: Bag, previous: Bag, context: UpdateContext = REVERT) {

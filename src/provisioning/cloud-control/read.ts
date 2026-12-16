@@ -22,6 +22,7 @@ import { withRetry } from '../../deployment/retry.js';
 import { isThrottlingError } from '../../deployment/retryable-errors.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
+import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
 
 /**
  * Parse resource model JSON string.
@@ -455,7 +456,13 @@ export async function readCurrentState(
 
     // go-to-k/cdkd#8477: which volume this read found at each device, for a
     // later `drift --revert` whose Cloud Control update sets a flag true.
+    // Its DeleteOnTermination flags come from EC2: Cloud Control's lag minutes.
     if (resourceType === 'AWS::EC2::Instance') {
+      await overlayLiveDeleteOnTermination.call(
+        this,
+        physicalId,
+        parsed as Record<string, unknown>
+      );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
     return parsed as Record<string, unknown>;

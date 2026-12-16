@@ -163,6 +163,8 @@ function ccModel(rootFlag: boolean): Record<string, unknown> {
 }
 
 let liveRoot: string;
+/** EC2's root flag (`undefined`: DescribeInstances reports none). */
+let liveRootFlag: boolean | undefined;
 
 let exitSpy: ReturnType<typeof vi.spyOn>;
 async function runRevert(): Promise<void> {
@@ -195,6 +197,7 @@ describe('cdkd drift --revert of a Cloud Control instance arms only the volume t
     innerUpdate.mockReset();
     innerUpdate.mockImplementation(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false }));
     liveRoot = 'vol-root';
+    liveRootFlag = undefined;
     // Out of band, the root's flag was cleared: every read shows it false.
     ccSend.mockImplementation(async (command: unknown) =>
       command instanceof GetResourceCommand
@@ -211,7 +214,7 @@ describe('cdkd drift --revert of a Cloud Control instance arms only the volume t
                     InstanceId: 'i-1',
                     ImageId: AMI,
                     BlockDeviceMappings: [
-                      { DeviceName: '/dev/xvda', Ebs: { VolumeId: liveRoot } },
+                      { DeviceName: '/dev/xvda', Ebs: { VolumeId: liveRoot, DeleteOnTermination: liveRootFlag } },
                       { DeviceName: '/dev/sdb', Ebs: { VolumeId: 'vol-data' } },
                     ],
                   },
@@ -251,6 +254,21 @@ describe('cdkd drift --revert of a Cloud Control instance arms only the volume t
     expect(innerUpdate).toHaveBeenCalledTimes(1);
     expect(sentRootFlag()).toBe(true);
     expect(logLines.join('\n')).not.toContain('was not set to true');
+  });
+
+  it('verifies the reverted root through EC2, not the lagging Cloud Control read', async () => {
+    // EC2 holds the out-of-band false until the update, then the reverted
+    // true; Cloud Control's GetResource keeps reading false (it lags minutes).
+    liveRootFlag = false;
+    innerUpdate.mockImplementation(async (_l: string, physicalId: string) => {
+      liveRootFlag = true;
+      return { physicalId, wasReplaced: false };
+    });
+    await runRevert();
+    expect(sentRootFlag()).toBe(true);
+    const log = logLines.join('\n');
+    expect(log).not.toContain('not applied by AWS');
+    expect(log).toContain('reverted.');
   });
 
   it('sends no true flag when the root now holds another volume, and reports it withheld', async () => {
