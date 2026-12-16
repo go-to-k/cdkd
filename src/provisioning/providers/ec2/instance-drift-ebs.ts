@@ -24,7 +24,8 @@
  *   so an out-of-band change to it is still reported (and `drift --revert`
  *   sends the launch value):
  *   - `DeleteOnTermination`: `true`, for any mapping that sends `Ebs`, even
- *     over an AMI mapping declaring `false` (and cdkd's create sends `true`).
+ *     over an AMI mapping declaring `false` (and cdkd's create sends `true`),
+ *     completed only where the read agrees (see `completeEbs`).
  *   - `VolumeType`, `VolumeSize`: the AMI's mapping at the device
  *     (DescribeImages), else `gp2` and none; a declared `SnapshotId` other
  *     than the AMI's sizes the volume (DescribeSnapshots).
@@ -33,9 +34,9 @@
  *     to 16000 (always, by size), none for io1 / io2 (RunInstances refuses
  *     them without it), st1, sc1 or standard.
  *
- *   An unreadable or missing AMI, or a declared `LaunchTemplate` (whose own
- *   mappings feed the launch), leaves every derived member but
- *   `DeleteOnTermination` uncompleted, so the difference stays visible.
+ *   An unreadable or missing AMI (gp2 IOPS aside), or a declared
+ *   `LaunchTemplate` (whose own mappings feed the launch), leaves the other
+ *   derived members uncompleted, so the difference stays visible.
  */
 import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
@@ -162,20 +163,17 @@ function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
  * `Ebs` is `declared`, for the members it does not declare; `undefined` for
  * one that is unknown (the AMI unreadable, a snapshot unreadable).
  */
-async function launchShape(
+async function launchSize(
   device: string,
   declared: Bag,
   ami: ReadonlyMap<string, Bag>,
   sources: LaunchSources
-): Promise<{ VolumeType: unknown; VolumeSize: unknown }> {
+): Promise<unknown> {
   const fromAmi = ami.get(device);
   const snapshot = declared['SnapshotId'];
   const ownSnapshot =
     typeof snapshot === 'string' && snapshot !== '' && snapshot !== fromAmi?.['SnapshotId'];
-  return {
-    VolumeType: fromAmi !== undefined ? fromAmi['VolumeType'] : NEW_VOLUME_TYPE,
-    VolumeSize: ownSnapshot ? await sources.snapshotSize(snapshot) : fromAmi?.['VolumeSize'],
-  };
+  return ownSnapshot ? sources.snapshotSize(snapshot) : fromAmi?.['VolumeSize'];
 }
 
 /** `declared` (a baseline mapping's `Ebs`) completed against the read's `live` one. */
@@ -197,17 +195,19 @@ async function completeEbs(
   for (const key of Object.keys(INSTANCE_EBS_COMPLETION)) {
     if (INSTANCE_EBS_COMPLETION[key] === 'creation') set(key, live[key]);
   }
+  // Only where the read agrees: a `false` read stays a difference, and
+  // `drift --revert` never arms a volume for deletion from an inference (an
+  // imported instance may have launched with `false`).
+  if (live['DeleteOnTermination'] === true) set('DeleteOnTermination', true);
   if (!derive) return changed ? out : declared;
-  set('DeleteOnTermination', true);
   const lookups = ['VolumeType', 'VolumeSize', 'Iops', 'Throughput'];
   const ami = lookups.some(missing) ? await sources.amiMappings() : undefined;
   if (ami !== undefined) {
-    const shape = await launchShape(device, declared, ami, sources);
-    set('VolumeType', shape.VolumeType);
-    set('VolumeSize', shape.VolumeSize);
+    const fromAmi = ami.get(device);
+    set('VolumeType', fromAmi !== undefined ? fromAmi['VolumeType'] : NEW_VOLUME_TYPE);
+    if (missing('VolumeSize')) set('VolumeSize', await launchSize(device, declared, ami, sources));
     // From the effective type and size, so after those are completed.
     const type = out['VolumeType'];
-    const fromAmi = ami.get(device);
     const keepsAmiType = fromAmi !== undefined && type === fromAmi['VolumeType'] && type !== 'gp2';
     set(
       'Iops',
@@ -217,6 +217,9 @@ async function completeEbs(
       'Throughput',
       keepsAmiType && has(fromAmi, 'Throughput') ? fromAmi['Throughput'] : defaultThroughput(type)
     );
+  } else if (out['VolumeType'] === 'gp2') {
+    // A gp2 volume's IOPS follow its size whatever the AMI holds.
+    set('Iops', defaultIops('gp2', out['VolumeSize']));
   }
   return changed ? out : declared;
 }

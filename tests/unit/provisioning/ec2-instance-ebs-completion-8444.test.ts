@@ -420,7 +420,7 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     ]);
   });
 
-  it('reports an undeclared DeleteOnTermination flip against the launch value', async () => {
+  it('reports an undeclared DeleteOnTermination read false, leaving the baseline without it', async () => {
     const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
     liveInstance([withVolume(m.live, {}, false)]);
     const provider = new EC2Provider();
@@ -437,14 +437,16 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     expect(rest).toEqual([]);
     const dot = (side: unknown): unknown =>
       (side as Array<{ Ebs: Record<string, unknown> }>)[0]!.Ebs['DeleteOnTermination'];
+    // Never completed against a `false` read: an imported instance may have
+    // launched with it, and a revert must not arm the volume for deletion.
     expect([change!.path, dot(change!.stateValue), dot(change!.awsValue)]).toEqual([
       'BlockDeviceMappings',
-      true,
+      undefined,
       false,
     ]);
   });
 
-  it('completes the baseline with the launch value, so a revert sends only the DeleteOnTermination flip', async () => {
+  it('a DeleteOnTermination read false completes every other member, so a revert sends no flip', async () => {
     const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
     liveInstance([withVolume(m.live, {}, false)]);
     const provider = new EC2Provider();
@@ -454,7 +456,78 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     expect(out.aws).toBe(aws);
     const [base] = out.baseline['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
     const [read] = aws['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>;
-    expect(base!.Ebs).toEqual({ ...read!.Ebs, DeleteOnTermination: true });
+    const { DeleteOnTermination: _dot, ...rest } = read!.Ebs;
+    expect(base!.Ebs).toEqual(rest);
+    // planDeleteOnTerminationFlips sends nothing for a desired side without the member.
+    const { planDeleteOnTerminationFlips } = await import(
+      '../../../src/provisioning/providers/ec2/instance-delete-on-termination.js'
+    );
+    const flips = planDeleteOnTerminationFlips(
+      out.baseline['BlockDeviceMappings'] as unknown[],
+      aws['BlockDeviceMappings'] as unknown[],
+      { desiredFromAwsReadback: true } as never,
+      { logicalId: 'Inst', physicalId: 'i-1', resourceType: TYPE, warn: () => undefined }
+    );
+    expect(flips).toEqual([]);
+  });
+
+  it('a declared LaunchTemplate in the baseline alone is honoured when properties are absent', async () => {
+    const declared = {
+      LaunchTemplate: { LaunchTemplateId: 'lt-1', Version: '1' },
+      BlockDeviceMappings: [{ DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1 } }],
+    };
+    const aws = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true, VolumeType: 'gp2', VolumeSize: 1, Iops: 100 } },
+      ],
+    };
+    liveInstance([]);
+    const out = await new EC2Provider().canonicalizeDriftPair(TYPE, declared, aws);
+    expect(out.baseline['BlockDeviceMappings']).toEqual([
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, DeleteOnTermination: true } },
+    ]);
+    expect(sent(DescribeImagesCommand)).toBe(0);
+  });
+
+  it('an unreadable AMI still completes a declared gp2 volume IOPS by its size', async () => {
+    const m = MEASURED.find((x) => x.label === 'gp2, 50 GiB')!;
+    liveInstance([m.live], { ami: Object.assign(new Error('denied'), { name: 'UnauthorizedOperation' }) });
+    await expect(templateDrift([m.declared])).resolves.toEqual([]);
+  });
+
+  it('a declared size makes no snapshot lookup; a rejected snapshot lookup logs no id', async () => {
+    const snap = 'snap-0eeeeeeeeeeeeeeee';
+    const live = (size: number): LiveDevice => ({
+      device: '/dev/sdb',
+      dot: true,
+      volume: { VolumeType: 'gp2', Size: size, Iops: 100, Encrypted: false, SnapshotId: snap },
+    });
+    liveInstance([live(5)]);
+    await templateDrift([{ DeviceName: '/dev/sdb', Ebs: { SnapshotId: snap, VolumeSize: 5 } }]);
+    expect(sent(DescribeSnapshotsCommand)).toBe(0);
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const debug = getLogger().child('x').debug as ReturnType<typeof vi.fn>;
+    debug.mockClear();
+    liveInstance([live(5)]);
+    const base = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation((command: unknown) =>
+      command instanceof DescribeSnapshotsCommand
+        ? Promise.reject(
+            Object.assign(new Error(`not authorized for ${snap}`), {
+              name: "UnauthorizedOperation",
+              $fault: "client",
+              $metadata: { httpStatusCode: 403 },
+            })
+          )
+        : base(command)
+    );
+    await expect(templateDrift([{ DeviceName: '/dev/sdb', Ebs: { SnapshotId: snap } }])).resolves.toEqual([
+      'BlockDeviceMappings',
+    ]);
+    const lines = debug.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('declared snapshot'))).toBe(true);
+    expect(lines.filter((l) => l.includes(snap))).toEqual([]);
   });
 
   describe('a custom AMI with non-default gp3 settings and DeleteOnTermination false', () => {
@@ -627,10 +700,14 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       expect(out.baseline).toEqual(aws);
     });
 
-    it('an undeclared member changed out of band keeps the launch value', async () => {
+    it('an undeclared DeleteOnTermination read false stays a difference', async () => {
       liveInstance([]);
       const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, ccRead(false));
-      expect(out.baseline).toEqual(ccRead(true));
+      const bdm = (ccRead(true)['BlockDeviceMappings'] as Array<{ Ebs: Record<string, unknown> }>).map(
+        (m, i) => (i === 1 ? { ...m, Ebs: { ...m.Ebs, DeleteOnTermination: undefined } } : m)
+      );
+      const { DeleteOnTermination: _d, ...sdb } = bdm[1]!.Ebs;
+      expect(out.baseline['BlockDeviceMappings']).toEqual([bdm[0], { ...bdm[1], Ebs: sdb }]);
     });
 
     it('another type is untouched', async () => {

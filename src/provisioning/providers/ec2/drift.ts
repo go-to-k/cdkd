@@ -145,7 +145,7 @@ export async function canonicalizeDriftPair(
       kept,
       live,
       aws['ImageId'],
-      declaresLaunchTemplate(properties) || declaresLaunchTemplate(baseline)
+      declaresLaunchTemplate(properties ?? baseline)
     );
     return completed === kept && kept.length === recorded.length
       ? { baseline, aws }
