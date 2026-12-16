@@ -165,6 +165,7 @@ const CASES = (['sm', 'ssm'] as const).flatMap((service) =>
 describe('a cross-stack {{resolve:}} token follows its container exceptions (go-to-k/cdkd#8409)', () => {
   it('covers every service x excepting container (population floor)', () => {
     expect(CASES).toHaveLength(6);
+    expect(new Set(CASES.map((c) => c.join('|'))).size).toBe(CASES.length);
   });
 
   it.each(CASES)('%s, excepted for %s', async (service, excepting) => {
