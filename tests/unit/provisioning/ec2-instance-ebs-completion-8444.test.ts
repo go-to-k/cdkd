@@ -405,6 +405,21 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
     await expect(templateDrift([m.declared], stale)).resolves.toEqual(['BlockDeviceMappings']);
   });
 
+  it('never completes a member the read lacks (a volume gone between the two reads)', async () => {
+    // The read keeps only DescribeInstances' DeleteOnTermination then.
+    liveInstance([]);
+    const declared = { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2' } };
+    const out = await new EC2Provider().canonicalizeDriftPair(
+      TYPE,
+      { BlockDeviceMappings: [declared] },
+      { ImageId: AMI, BlockDeviceMappings: [{ DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } }] },
+      { BlockDeviceMappings: [declared] }
+    );
+    expect(out.baseline['BlockDeviceMappings']).toEqual([
+      { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1, VolumeType: 'gp2', DeleteOnTermination: true } },
+    ]);
+  });
+
   it('reports an undeclared DeleteOnTermination flip against the launch value', async () => {
     const m = MEASURED.find((x) => x.label === 'new volume declaring only its size')!;
     liveInstance([withVolume(m.live, {}, false)]);
