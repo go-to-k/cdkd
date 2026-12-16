@@ -52,9 +52,9 @@ export interface LocalStateRecord {
   /**
    * Per-logical-id resource records. Covers `Ref: <logicalId>` lookups
    * via `physicalId`. The CFn provider also leaves `attributes` empty —
-   * `ListStackResources` does not return per-attribute values, and
-   * the v1 policy is warn-and-drop for unresolvable `Fn::GetAtt` (per
-   * issue #606's recommendation (a)).
+   * `ListStackResources` does not return per-attribute values; an
+   * `Fn::GetAtt` is read back afterwards through cdk-local's prefetch
+   * helpers (`state-attribute-readback.ts`, #8431).
    */
   resources: Record<string, ResourceState>;
   /**

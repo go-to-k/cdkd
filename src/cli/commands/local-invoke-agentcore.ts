@@ -236,6 +236,8 @@ export function createLocalInvokeAgentCoreCommand(): Command {
         'Read a deployed CloudFormation stack via ListStackResources and substitute Ref / Fn::ImportValue ' +
           'in env vars with the deployed physical IDs / exports. For CDK apps deployed via the upstream CDK CLI. ' +
           'Bare form uses the resolved stack name; pass an explicit value when the CFn stack name differs. ' +
+          'An Fn::GetAtt that ListStackResources does not return can be read back from the deployed resource; ' +
+          'see https://cdkd.dev/local-emulation-value-resolution/ for the permissions it needs and when a value is still dropped. ' +
           'Mutually exclusive with --from-state.'
       )
     )

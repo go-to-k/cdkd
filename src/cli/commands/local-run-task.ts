@@ -131,7 +131,11 @@ export function createLocalRunTaskCommand(): Command {
           'in container env vars / secrets / image URIs with the deployed physical IDs / exports. ' +
           'Use for CDK apps deployed via the upstream CDK CLI (`cdk deploy`). ' +
           'Bare form uses the cdkd stack name; pass an explicit value when the CFn stack name differs. ' +
-          'Mutually exclusive with --from-state. Fn::GetAtt is warn-and-dropped in v1 (CFn ListStackResources does not return per-attribute values).'
+          'Mutually exclusive with --from-state. ' +
+          'An Fn::GetAtt that ListStackResources does not return can be read back from the deployed resource; ' +
+          'a value that can hold a credential reaches Environment without appearing on the docker command line, ' +
+          'and one in Command, EntryPoint or a health-check command refuses the run; ' +
+          'see https://cdkd.dev/local-emulation-value-resolution/ for the permissions it needs and when a value is still dropped.'
       )
     )
     .addOption(

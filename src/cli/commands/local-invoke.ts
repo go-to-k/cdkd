@@ -281,7 +281,7 @@ export function createLocalCommand(): Command {
         'Read a deployed CloudFormation stack via ListStackResources and substitute Ref / Fn::ImportValue ' +
           'in env vars with the deployed physical IDs / exports. Use for CDK apps deployed via the upstream ' +
           'CDK CLI (`cdk deploy`). Bare form uses the cdkd stack name; pass an explicit value when CFn stack name differs. ' +
-          'Mutually exclusive with --from-state. Fn::GetAtt is warn-and-dropped in v1 (CFn ListStackResources does not return per-attribute values).'
+          'Mutually exclusive with --from-state. An Fn::GetAtt that ListStackResources does not return can be read back from the deployed resource; see https://cdkd.dev/local-emulation-value-resolution/ for the permissions it needs and when a value is still dropped.'
       )
     )
     .addOption(
