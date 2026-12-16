@@ -475,6 +475,15 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       await expect(templateDrift([{ DeviceName: '/dev/xvda', Ebs: ebs }])).resolves.toEqual([]);
     });
 
+    it('a gp2 AMI device grown by the template takes the IOPS of its new size', async () => {
+      // gp2 IOPS follow the size (three per GiB), not the AMI's listed value.
+      const gp2Ami = { ...AMI_ROOT, VolumeType: 'gp2', Iops: 100, Throughput: undefined };
+      liveInstance([volume({ VolumeType: 'gp2', Size: 100, Iops: 300 })], { ami: gp2Ami });
+      await expect(
+        templateDrift([{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 100 } }])
+      ).resolves.toEqual([]);
+    });
+
     it('the AMI IOPS changed out of band is still drift', async () => {
       liveInstance([volume({ VolumeType: 'gp3', Size: 10, Iops: 3000, Throughput: 250 })], {
         ami: CUSTOM,
