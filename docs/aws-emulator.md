@@ -842,15 +842,12 @@ An ID token issued by the emulator's Cognito carries
 `aws-jwt-verify` builds the issuer and the JWKS URL from
 `cognito-idp.<region>.amazonaws.com`, so it rejects the token.
 
-Let the app take the issuer and the JWKS URL from its configuration, and point
-them at the emulator in the test. A container can reach the emulator's JWKS at
+Let the app take the issuer and the JWKS URL from its configuration, and
+verify with `JwtVerifier` (`JwtRsaVerifier` before `aws-jwt-verify` 5) instead
+of `CognitoJwtVerifier`. In the test, point both at the emulator through
+`--env-vars`. A container can reach the emulator's JWKS at
 `https://127.0.0.1:<port>/<userPoolId>/.well-known/jwks.json`, in mixed mode
 too.
-
-| Approach | How |
-| --- | --- |
-| `JwtRsaVerifier` | Create it with the emulator's issuer and JWKS URL instead of `CognitoJwtVerifier`. |
-| A preload module | Replace `CognitoJwtVerifier.parseUserPoolId` in a module loaded with `NODE_OPTIONS=--import`, set only in the test's `--env-vars`. |
 
 ## Related
 

@@ -200,11 +200,12 @@ from one, is already in the template cdkd synthesizes, so it reaches the code
 with no state flag. `--from-state` and `--from-cfn-stack` are needed only for
 values a deploy decides:
 
-| Value in the template | Without a state flag | With `--from-state` or `--from-cfn-stack` |
-| --- | --- | --- |
-| A literal, or a string built from literals | Passed as it is | Passed as it is |
-| `Ref` or `Fn::GetAtt` of a resource | Dropped with an `intrinsic-valued` warning | The deployed value |
-| An SSM-typed parameter, such as `valueForStringParameter` | Dropped with an `intrinsic-valued` warning | The parameter's value |
+| Value in the template | Without a state flag | With `--from-state` | With `--from-cfn-stack` |
+| --- | --- | --- | --- |
+| A literal, or a string built from literals | Passed as it is | Passed as it is | Passed as it is |
+| `Ref` of a resource | Dropped with a warning naming the variable | The deployed value | The deployed value |
+| `Fn::GetAtt` of a resource | Dropped with a warning naming the variable | The deployed value | Only where the command can read it back; otherwise dropped with a warning |
+| An SSM-typed parameter, such as `valueForStringParameter` | Dropped with a warning naming the variable | The parameter's value | The parameter's value |
 
 Synthesize with the same CDK context (`-c`) as the shared stack's deploy, or
 the literals can differ from the deployed ones.
@@ -274,8 +275,9 @@ take every other value from the shared stack.
 
 :::
 
-With no copy of the stack in the emulator, the run warns that the stack
-`could not be read from AWS Emulator, only from real AWS`. That warning is
+With no copy of the stack in the emulator, a stack whose other resources the
+code references gets a warning that it `could not be read from AWS Emulator`,
+naming the resources that `stay unresolved`. That warning is
 expected here. The marked services' values still come from the shared stack;
 the other resources stay unresolved, so give any of them the code needs in
 `--env-vars`.
@@ -343,16 +345,22 @@ needs no permission either.
 
 ## Credentials inside the container
 
-In mixed mode, cdkd hands the container your real credentials as
-`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, and sets
-no `AWS_PROFILE`. The container looks the same whether cdkd got the
-credentials from `--profile` on your machine or from an IAM role in CI.
+In mixed mode, `cdkd local run-task` hands an ECS container your real
+credentials as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus
+`AWS_SESSION_TOKEN` for temporary credentials, and sets no `AWS_PROFILE`. The
+container looks the same whether cdkd got the credentials from `--profile` on
+your machine or from an IAM role in CI. A Lambda function run with `--profile`
+gets that profile instead; see
+[`cdkd local invoke`](local-invoke.md).
 
 | Setup | Result |
 | --- | --- |
 | The app reads credentials with the SDK's default chain | Works locally and in CI. |
-| The app requires a named profile, such as `fromNodeProviderChain({ profile })` | Fails inside the container: no profile exists there. Use the default chain. |
-| A CI step unsets the credential variables before running cdkd | Also removes an IAM role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`, so cdkd finds no credentials. Leave them set. |
+| The app requires a named profile, such as `fromNodeProviderChain({ profile })` | Fails inside the container, where no profile exists. |
+| A CI step unsets the `AWS_*` variables before running cdkd | cdkd finds no credentials when they included the role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`. |
+
+Read credentials with the default chain in the app, and leave the role's
+variables set when running cdkd.
 
 ## Run the tests in GitHub Actions
 
