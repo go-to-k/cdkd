@@ -115,7 +115,7 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
  * comparison saw them ({@link revertMappingsDifferOnlyInDeleteOnTermination}),
  * projected against the record's template
  * (`UpdateContext.revertTemplateProperties`; the baseline stands in when it
- * holds no list); `undefined` elsewhere. Stricter than the comparison where a write
+ * is absent); `undefined` elsewhere. Stricter than the comparison where a write
  * needs proof: with the AMI unknown, an empty `SnapshotId` is not taken as
  * the launch's.
  */
@@ -130,9 +130,11 @@ export async function revertComparedMappings(
   const recorded = desired['BlockDeviceMappings'];
   const live = read['BlockDeviceMappings'];
   if (!Array.isArray(recorded) || !Array.isArray(live)) return live;
-  // A template without a readable list leaves the baseline to stand in.
+  // As detection's `templateOf`: the record's template whenever it is handed
+  // over (no list there declares no member, and its `LaunchTemplate` still
+  // counts); the baseline stands in only when it is not.
   const given = context.revertTemplateProperties;
-  const template: Bag = Array.isArray(given?.['BlockDeviceMappings']) ? { ...given } : desired;
+  const template: Bag = given !== undefined ? { ...given } : desired;
   return projectInstanceEbsRead(
     { ec2: () => provider.ec2Client, debug: (m) => provider.logger.debug(m) },
     recorded,

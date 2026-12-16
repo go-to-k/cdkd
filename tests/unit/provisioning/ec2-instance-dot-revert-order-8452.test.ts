@@ -103,10 +103,11 @@ async function plan(
   desired: unknown[],
   read: unknown[],
   context: unknown = REVERT,
-  template?: unknown[]
+  template?: unknown[] | Record<string, unknown>
 ) {
   if (template !== undefined) {
-    context = { ...(context as object), revertTemplateProperties: { BlockDeviceMappings: template } };
+    const given = Array.isArray(template) ? { BlockDeviceMappings: template } : template;
+    context = { ...(context as object), revertTemplateProperties: given };
   }
   const after = { ImageId: AMI, BlockDeviceMappings: desired };
   const before = { ImageId: AMI, BlockDeviceMappings: read };
@@ -255,6 +256,15 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     expect(await plan(provider, sparse, read, REVERT, template)).toBeUndefined();
     // The baseline alone would have let the AMI's size through.
     expect(await plan(provider, sparse, read)).toEqual([{ DeviceName: '/dev/xvda', DeleteOnTermination: true }]);
+  });
+
+  it('a template declaring only a LaunchTemplate derives no member from the AMI', async () => {
+    // The LaunchTemplate's own mappings fed the launch, so the AMI-shaped read
+    // is no proof the volume is the launched one.
+    const sparse = [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }];
+    const read = [readMapping('/dev/xvda', false)];
+    const template = { BlockDeviceMappings: undefined, LaunchTemplate: { LaunchTemplateId: 'lt-1', Version: '1' } };
+    expect(await plan(provider, sparse, read, REVERT, template)).toBeUndefined();
   });
 
   it('an unknown AMI cannot prove an empty SnapshotId is the launch value, so nothing is sent', async () => {
