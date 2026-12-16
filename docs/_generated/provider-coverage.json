@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-13T19:28:00.536Z",
+  "generatedAt": "2026-12-16T00:39:44.756Z",
   "summary": {
     "tier1Count": 153,
-    "tier2Count": 1712,
+    "tier2Count": 1713,
     "tier3Count": 324,
-    "totalCount": 2189
+    "totalCount": 2190
   },
   "tier1": [
     "AWS::ApiGateway::Account",
@@ -393,6 +393,7 @@
     "AWS::BillingConductor::PricingRule",
     "AWS::Braket::SpendingLimit",
     "AWS::Budgets::BudgetsAction",
+    "AWS::CDK::Metadata",
     "AWS::CE::AnomalyMonitor",
     "AWS::CE::AnomalySubscription",
     "AWS::CE::CostCategory",
