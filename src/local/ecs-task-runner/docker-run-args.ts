@@ -528,12 +528,6 @@ function applyOverrideMap(
 }
 
 /**
- * Quote each arg for `docker --health-cmd`. Docker's healthcheck takes
- * a single string which is passed to `/bin/sh -c`, so multi-word commands
- * need to be space-joined. We escape single quotes / `$` characters to
- * avoid shell injection from CFn-supplied values.
- */
-/**
  * An ECS `HealthCheck.Command` as `docker run --health-cmd`, which Docker runs
  * through `/bin/sh -c` (go-to-k/cdkd#8419). The ECS marker is not part of the
  * command: `["CMD-SHELL", "<cmd>"]` is the shell string itself, and
@@ -546,6 +540,12 @@ export function healthCmd(command: readonly string[]): string {
   return shellJoin(marker === 'CMD' ? rest : [...command]);
 }
 
+/**
+ * Quote each arg for `docker --health-cmd`. Docker's healthcheck takes
+ * a single string which is passed to `/bin/sh -c`, so multi-word commands
+ * need to be space-joined. We escape single quotes / `$` characters to
+ * avoid shell injection from CFn-supplied values.
+ */
 function shellJoin(parts: string[]): string {
   return parts
     .map((p) => {

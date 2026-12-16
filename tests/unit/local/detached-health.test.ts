@@ -396,7 +396,8 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       { Protocol: 'TCP', HealthCheckProtocol: 'HTTP' },
       { protocol: 'HTTP', matcher: '200-399', codes: [[200, 399]] },
     ],
-    ['an HTTPS ALB target group checks HTTPS', { Protocol: 'HTTPS' }, { protocol: 'HTTPS', matcher: '200' }],
+    // ELB: an ALB target group's check defaults to HTTP whatever its protocol.
+    ['an HTTPS ALB target group checks HTTP', { Protocol: 'HTTPS' }, { protocol: 'HTTP', matcher: '200' }],
     ['a path without its slash', { HealthCheckPath: 'health' }, { path: '/health' }],
   ])('%s', (_label, tg, expected) => {
     expect(targetGroupProbe(albResources(tg), 'TD', [app])).toMatchObject({ probe: expected });
@@ -489,6 +490,22 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       waitForTaskHealth(t, started, { kind: 'container', containers: ['a', 'b'] }, opts)
     ).resolves.toMatchObject({ status: 'timeout', container: 'a' });
   });
+  it('is not healthy while another essential container cannot be inspected', async () => {
+    states['c-a'] = ['running 0 healthy'];
+    const original = run.getMockImplementation()!;
+    run.mockImplementation((args) => {
+      if (args[0] === 'inspect' && args.at(-1) === 'c-b') throw new Error('daemon busy');
+      return original(args);
+    });
+    const t = task([container({ name: 'a', healthCheck }), container({ name: 'b' })]);
+    const started = [
+      { name: 'a', id: 'c-a' },
+      { name: 'b', id: 'c-b' },
+    ];
+    await expect(
+      waitForTaskHealth(t, started, { kind: 'container', containers: ['a'] }, opts)
+    ).resolves.toMatchObject({ status: 'timeout' });
+  });
   it.each([
     ['dead', 'dead 137', 137],
     ['an unreadable exit code', 'exited x', 1],
@@ -523,6 +540,76 @@ describe('review round 1 (go-to-k/cdkd#8403)', () => {
       tcp = createTcpServer((sock) => sock.destroy());
       const port = await listen(tcp);
       await expect(probeOnce('TCP', '127.0.0.1', port, '/', 2000)).resolves.toBeUndefined();
+    });
+    it('does not count a banner followed by a close', async () => {
+      tcp = createTcpServer((sock) => sock.end('SSH-2.0-banner\r\n'));
+      const port = await listen(tcp);
+      await expect(probeOnce('TCP', '127.0.0.1', port, '/', 2000)).resolves.toBeUndefined();
+    });
+    it('gives up on a response that never completes at the absolute timeout', async () => {
+      server = createServer(() => {
+        // Never answers.
+      });
+      const port = await listen(server);
+      const start = Date.now();
+      await expect(probeOnce('HTTP', '127.0.0.1', port, '/', 150)).resolves.toBeUndefined();
+      expect(Date.now() - start).toBeLessThan(1500);
+      server.closeAllConnections();
+    });
+    it('is not healthy while an essential container is paused', async () => {
+      server = createServer((_req, res) => res.end());
+      const port = await listen(server);
+      states['c-app'] = ['paused 0'];
+      const t = task([
+        container({ portMappings: [{ containerPort: 8080, hostPort: port, protocol: 'tcp' }] }),
+      ]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: {
+          containerName: 'app',
+          targetGroup: 'TG',
+          protocol: 'HTTP' as const,
+          containerPort: 8080,
+          path: '/',
+          codes: [[200, 200]] as [number, number][],
+          matcher: '200',
+        },
+      };
+      await expect(
+        waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, opts)
+      ).resolves.toMatchObject({ status: 'timeout' });
+    });
+    it('asks the loopback forwarder that owns the ports when the container has none', async () => {
+      server = createServer((_req, res) => res.end());
+      const port = await listen(server);
+      const original = run.getMockImplementation()!;
+      run.mockImplementation((args) => {
+        if (args[0] !== 'port') return original(args);
+        if (args[1] === 'fwd-1') return `127.0.0.1:${port}\n`;
+        throw new Error('no public port');
+      });
+      const t = task([
+        container({ portMappings: [{ containerPort: 8080, hostPort: 0, protocol: 'tcp' }] }),
+      ]);
+      const plan = {
+        kind: 'target-group' as const,
+        probe: {
+          containerName: 'app',
+          targetGroup: 'TG',
+          protocol: 'HTTP' as const,
+          containerPort: 8080,
+          path: '/',
+          codes: [[200, 200]] as [number, number][],
+          matcher: '200',
+        },
+      };
+      await expect(
+        waitForTaskHealth(t, [{ name: 'app', id: 'c-app' }], plan, {
+          ...opts,
+          timeoutMs: 3000,
+          portOwners: ['fwd-1'],
+        })
+      ).resolves.toMatchObject({ status: 'healthy', url: `http://127.0.0.1:${port}/` });
     });
     it('answers undefined instead of throwing on a path Node refuses', async () => {
       server = createServer((_req, res) => res.end());

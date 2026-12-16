@@ -569,13 +569,14 @@ can test against it right away. It takes the health from:
    that target group's `HealthCheckPath`, `HealthCheckPort`,
    `HealthCheckProtocol` and `Matcher.HttpCode`. A property the template leaves
    out takes the Elastic Load Balancing default: path `/` and the traffic
-   port. An Application Load Balancer target group (`HTTP`, `HTTPS`) checks its
-   own protocol for code `200`. A Network Load Balancer one (`TCP`, `TLS`,
+   port. An Application Load Balancer target group (`HTTP`, `HTTPS`) checks `HTTP`
+   for code `200`. A Network Load Balancer one (`TCP`, `TLS`,
    `UDP`, `TCP_UDP`) checks `TCP`, and codes `200-399` when its check is set to
    HTTP(S). `traffic-port` is the service's `ContainerPort`. cdkd requests that
    path on the port published on `--container-host`, the port Docker assigned
-   when the host port is `0`, until the code matches. HTTPS skips certificate
-   checks, as a target group does. A TCP check needs a connection that stays
+   when the host port is `0`, until the code matches. Each request gives up
+   at the wait's deadline. HTTPS skips certificate checks, as a target group
+   does. A TCP check needs a connection that stays
    open, because Docker's port publisher accepts a connection even while
    nothing listens in the container. When more than one registration could be
    waited on, or one cannot be, a warning names the one cdkd waits on.

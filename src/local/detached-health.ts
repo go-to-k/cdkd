@@ -105,8 +105,8 @@ const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP']);
 
 /**
  * One candidate's health check, with the ELB defaults for what the template
- * leaves out: an ALB target group (`HTTP` / `HTTPS`) checks its own protocol
- * on `/` for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP`) checks
+ * leaves out: an ALB target group (`HTTP` / `HTTPS`) checks `HTTP` on `/`
+ * for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP`) checks
  * `TCP`, and `200-399` when it is set to HTTP(S). `traffic-port` is the
  * service's `ContainerPort`.
  */
@@ -128,7 +128,8 @@ function probeFor(
     return { reason: `target group ${tg}'s Protocol is not a literal value` };
   }
   const nlb = NLB_PROTOCOLS.has(tgProtocol);
-  const protocol = props['HealthCheckProtocol'] ?? (nlb ? 'TCP' : tgProtocol);
+  // An ALB target group checks HTTP whatever its own protocol; an NLB one, TCP.
+  const protocol = props['HealthCheckProtocol'] ?? (nlb ? 'TCP' : 'HTTP');
   if (protocol !== 'HTTP' && protocol !== 'HTTPS' && protocol !== 'TCP') {
     return {
       reason: `target group ${tg} health-checks over ${typeof protocol === 'string' ? protocol : 'a non-literal protocol'}, which cdkd does not probe`,
@@ -293,38 +294,48 @@ export async function probeOnce(
   timeoutMs: number
 ): Promise<number | undefined> {
   return new Promise((resolve) => {
+    let settled = false;
+    let cancel = (): void => {};
+    const settle = (value: number | undefined): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hard);
+      cancel();
+      resolve(value);
+    };
+    // An absolute cap: a socket's own timeout measures inactivity only, and a
+    // trickling response would outlive the wait's deadline.
+    const hard = setTimeout(() => settle(undefined), timeoutMs);
     if (protocol === 'TCP') {
-      const socket = connect({ host, port, timeout: timeoutMs });
-      let timer: NodeJS.Timeout | undefined;
-      const done = (ok: boolean): void => {
-        if (timer) clearTimeout(timer);
-        socket.destroy();
-        resolve(ok ? 0 : undefined);
-      };
+      const socket = connect({ host, port });
+      cancel = () => socket.destroy();
+      let hold: NodeJS.Timeout | undefined;
+      // Read and drop any banner, so a peer's close surfaces as `end`.
+      socket.resume();
       socket.once('connect', () => {
-        timer = setTimeout(() => done(true), Math.min(TCP_HOLD_MS, timeoutMs));
+        hold = setTimeout(() => settle(0), Math.min(TCP_HOLD_MS, timeoutMs));
       });
-      socket.once('end', () => done(false));
-      socket.once('close', () => done(false));
-      socket.once('error', () => done(false));
-      socket.once('timeout', () => done(false));
+      const lost = (): void => {
+        if (hold) clearTimeout(hold);
+        settle(undefined);
+      };
+      socket.once('end', lost);
+      socket.once('close', lost);
+      socket.once('error', lost);
       return;
     }
     const request = protocol === 'HTTPS' ? httpsRequest : httpRequest;
     try {
       // A target group health check does not verify the target's certificate.
-      const req = request(
-        { host, port, path, method: 'GET', timeout: timeoutMs, rejectUnauthorized: false },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode);
-        }
-      );
-      req.once('timeout', () => req.destroy());
-      req.once('error', () => resolve(undefined));
+      const req = request({ host, port, path, method: 'GET', rejectUnauthorized: false }, (res) => {
+        res.resume();
+        settle(res.statusCode);
+      });
+      cancel = () => req.destroy();
+      req.once('error', () => settle(undefined));
       req.end();
     } catch {
-      resolve(undefined);
+      settle(undefined);
     }
   });
 }
@@ -355,6 +366,11 @@ export interface WaitOptions {
   containerHost: string;
   /** Poll interval; the `HEALTHY` dependency wait's one second by default. */
   intervalMs?: number;
+  /**
+   * Loopback forwarders a task container joined: they own its network
+   * namespace, so Docker publishes its ports on them (go-to-k/cdkd#6142).
+   */
+  portOwners?: readonly string[];
 }
 
 /** Cap on one docker call or probe, so the wait ends near its deadline. */
@@ -422,8 +438,11 @@ export async function waitForTaskHealth(
         };
       }
     }
-    // Healthy only on a poll that read every essential container.
-    const allRead = states.size === essentials.length;
+    // Healthy only on a poll that read every essential container as running
+    // (not paused or restarting).
+    const allRead =
+      states.size === essentials.length &&
+      [...states.values()].every((st) => st.status === 'running');
     let healthy = false;
     if (plan.kind === 'container') {
       const bad = plan.containers.filter((name) => states.get(name)?.health !== 'healthy');
@@ -434,7 +453,10 @@ export async function waitForTaskHealth(
     } else {
       if (port === 0) {
         const id = idOf.get(plan.probe.containerName);
-        port = (id && (await assignedPort(id, plan.probe.containerPort, left(STEP_MS)))) || 0;
+        for (const owner of [...(id ? [id] : []), ...(opts.portOwners ?? [])]) {
+          port = (await assignedPort(owner, plan.probe.containerPort, left(STEP_MS))) || 0;
+          if (port) break;
+        }
       }
       if (port) {
         url ??=
@@ -492,6 +514,7 @@ export interface DetachedWaitOptions {
   /** `--wait-timeout`, in seconds. */
   timeoutSeconds: number;
   containerHost: string;
+  portOwners?: readonly string[];
   /** The `stop-task` command for the retained task; absent when untracked. */
   stopCommand?: string;
 }
@@ -518,6 +541,7 @@ export async function waitForDetachedTask(
   const result = await waitForTaskHealth(task, started, plan, {
     timeoutMs: opts.timeoutSeconds * 1000,
     containerHost: opts.containerHost,
+    ...(opts.portOwners && { portOwners: opts.portOwners }),
   });
   if (result.status === 'healthy') {
     logger.info(safeMsg`Task is healthy (${result.containers.join(', ')}).`);
