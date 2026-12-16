@@ -705,6 +705,31 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     }
   );
 
+  it('keeps NOTHING under --keep-running when no container started and no task record can be written (go-to-k/cdkd#8401)', async () => {
+    setEnv('HOME', credsDir);
+    const ca = path.join(credsDir, 'ca.pem');
+    writeFileSync(ca, rootCertificates[0]!);
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const info = vi.spyOn(getLogger(), 'info');
+    let output: string;
+    try {
+      await runTask(['--keep-running', '--ca-bundle', ca]);
+      const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+      options.retainTask();
+      output = info.mock.calls.map(([message]) => message).join('\n');
+    } finally {
+      info.mockRestore();
+    }
+    const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+    const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+    // The dispose cdkd's exit hook runs takes the files: nothing mounts them.
+    wiring.setActiveWorkloadAwsWiring(undefined);
+    expect(existsSync(dir)).toBe(false);
+    expect(output).not.toContain(dir);
+  });
+
   it('NAMES the credentials file on the double-^C force-exit', async () => {
     // Issue [#3410](https://github.com/go-to-k/cdkd/issues/3410). The second ^C
     // calls `process.exit(130)`, which runs no `finally` and awaits nothing --
