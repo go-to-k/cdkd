@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { removeKeptWorkloadTempDir } from 'cdk-local/internal';
 import type { EcsRunState } from './types.js';
 
 export const TASK_LABEL = 'io.cdkd.task-id';
@@ -35,6 +36,8 @@ export interface TaskRecord extends TaskIdentity {
   network: string;
   volumes: string[];
   profileDir?: string;
+  /** Temp dirs of the AWS wiring the containers mount (CA bundle, trust store, sidecar config). */
+  wiringDirs?: string[];
 }
 
 export function newTaskIdentity(
@@ -59,6 +62,9 @@ export function isTaskId(value: string): boolean {
 }
 const dockerId = /^[a-f0-9]{64}$/;
 const volumeName = /^cdkd-local-[a-zA-Z0-9_.-]+-[a-f0-9]{8}$/;
+// `mkdtemp(<tmpdir>/<product>-<kind>-)` as cdk-local's wiring names them; its
+// removeKeptWorkloadTempDir checks the product, the parent and the kept marker.
+const wiringDirName = /^[a-z0-9-]+-(?:ca|truststore|resign)-[a-zA-Z0-9]{6}$/;
 
 function directory(): string {
   return join(homedir(), '.cdkd', 'local', 'tasks');
@@ -99,7 +105,10 @@ function validate(value: unknown, id: string): TaskRecord {
     (r.profileDir !== undefined &&
       (typeof r.profileDir !== 'string' ||
         !new RegExp(`^cdkd-profile-creds-${id}-[a-zA-Z0-9]{6}$`).test(basename(r.profileDir)) ||
-        resolve(r.profileDir) !== r.profileDir))
+        resolve(r.profileDir) !== r.profileDir)) ||
+    (r.wiringDirs !== undefined &&
+      (!isList(r.wiringDirs, /./) ||
+        r.wiringDirs.some((d) => !wiringDirName.test(basename(d)) || resolve(d) !== d)))
   ) {
     throw new Error(`Invalid local task record for ${id}. Check ${file(id)} before retrying.`);
   }
@@ -107,7 +116,12 @@ function validate(value: unknown, id: string): TaskRecord {
 }
 
 /** Publish only complete records, with no await between the snapshot and handoff. */
-export function recordTask(identity: TaskIdentity, state: EcsRunState, profilePath?: string): void {
+export function recordTask(
+  identity: TaskIdentity,
+  state: EcsRunState,
+  profilePath?: string,
+  wiringDirs: readonly string[] = []
+): void {
   const net = state.network;
   if (!net?.networkId || net.ownedByCaller)
     throw new Error('Missing dedicated Docker network ID. Cannot retain task.');
@@ -121,6 +135,7 @@ export function recordTask(identity: TaskIdentity, state: EcsRunState, profilePa
       network: net.networkId,
       volumes: state.dockerVolumeNames,
       ...(profilePath && { profileDir: resolve(dirname(profilePath)) }),
+      ...(wiringDirs.length > 0 && { wiringDirs: [...wiringDirs] }),
     },
     identity.taskId
   );
@@ -194,4 +209,27 @@ export function removeProfile(record: TaskRecord): void {
   } catch (err) {
     if (!missing(err)) throw err;
   }
+}
+
+/**
+ * go-to-k/cdkd#8401: the wiring dirs the task kept past cdkd's exit. cdk-local
+ * removes only a dir its wiring created AND handed over (marker, real dir under
+ * `tmpdir()`, owned by this user), unlinking only the files it wrote.
+ */
+export function removeWiringDirs(record: TaskRecord): void {
+  const failures: string[] = [];
+  for (const dir of record.wiringDirs ?? []) {
+    try {
+      // Gone already (an earlier partial stop): done, whatever TMPDIR says now.
+      lstatSync(dir);
+    } catch (err) {
+      if (missing(err)) continue;
+    }
+    try {
+      removeKeptWorkloadTempDir(dir);
+    } catch (err) {
+      failures.push((err as Error).message);
+    }
+  }
+  if (failures.length) throw new Error(failures.join('\n'));
 }
