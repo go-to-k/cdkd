@@ -189,6 +189,14 @@ interface ResourceUpdateResultBase
    * cannot tell. Names only, never a value.
    */
   leftUnsettled?: readonly string[];
+  /**
+   * go-to-k/cdkd#8452: top-level properties this update deliberately did NOT
+   * send all of, each with why and the next step (an EC2 instance's
+   * `DeleteOnTermination` true it could not prove safe to set). `cdkd drift
+   * --revert` reports such a path as withheld by cdkd, not as an update AWS
+   * failed to apply. No value.
+   */
+  withheld?: ReadonlyArray<{ path: string; reason: string }>;
 }
 
 /**

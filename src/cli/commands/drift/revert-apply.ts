@@ -581,6 +581,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       logicalId: outcome.logicalId,
       resourceType: outcome.resourceType,
       paths: verifiedPaths,
+      ...(updateResult?.withheld !== undefined && { withheld: updateResult.withheld }),
       differsFromSent: (live) =>
         sentDiffPaths(
           newProperties,

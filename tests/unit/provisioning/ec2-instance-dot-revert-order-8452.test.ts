@@ -175,6 +175,37 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     ).toEqual([{ DeviceName: '/dev/sdb', DeleteOnTermination: false }]);
   });
 
+  it('update() reports a withheld true (and a partial read) for drift --revert to name', async () => {
+    const full = (device: string, dot: boolean) => ({ DeviceName: device, Ebs: { ...READ_MEMBERS[device], DeleteOnTermination: dot } });
+    const desired = { ImageId: AMI, BlockDeviceMappings: [full('/dev/sdb', true), full('/dev/xvda', true)] };
+    const read = { ImageId: AMI, BlockDeviceMappings: [readMapping('/dev/xvda', true), readMapping('/dev/sdb', false)] };
+    const result = await provider.update('Inst', 'i-1', TYPE, desired, read, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+    } as never);
+    expect(result.withheld).toEqual([
+      { path: 'BlockDeviceMappings', reason: expect.stringContaining('not set to true on /dev/sdb') },
+    ]);
+    const partial = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } },
+        { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
+      ],
+    };
+    const disarm = { ImageId: AMI, BlockDeviceMappings: [full('/dev/sdb', false), full('/dev/xvda', true)] };
+    const unread = await provider.update('Inst', 'i-1', TYPE, disarm, partial, {
+      desiredFromAwsReadback: true,
+      changedProperties: new Set(['BlockDeviceMappings']),
+    } as never);
+    expect(unread.withheld).toEqual([
+      { path: 'BlockDeviceMappings', reason: expect.stringContaining('could not read the volume details') },
+    ]);
+    // A deploy never reports one.
+    const deploy = await provider.update('Inst', 'i-1', TYPE, desired, read, {} as never);
+    expect(deploy.withheld).toBeUndefined();
+  });
+
   it('never arms a device the baseline names twice', async () => {
     const full = (dot: boolean) => ({ DeviceName: '/dev/sdb', Ebs: { ...READ_MEMBERS['/dev/sdb'], DeleteOnTermination: dot } });
     expect(await plan(provider, [full(true), full(false)], [readMapping('/dev/sdb', false), readMapping('/dev/sdb', true)])).toEqual([

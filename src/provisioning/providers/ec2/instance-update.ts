@@ -51,6 +51,7 @@ import {
   planDeleteOnTerminationFlips,
   revertComparedMappings,
   revertMappingsDifferOnlyInDeleteOnTermination,
+  unreadVolumeReason,
   withholdUnprovenArming,
 } from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
@@ -147,6 +148,9 @@ export async function updateInstance(
       physicalId,
       wasReplaced: false,
       attributes: describedInstanceAttributes(physicalId, instance),
+      ...(memberPlan.deleteOnTerminationWithheld !== undefined && {
+        withheld: [{ path: 'BlockDeviceMappings', reason: memberPlan.deleteOnTerminationWithheld }],
+      }),
     };
   } catch (error) {
     // Issue #5446: the stop/start waits throw their own non-retryable
@@ -702,6 +706,7 @@ export function planInstanceMemberUpdates(
   // (go-to-k/cdkd#8452, `withholdUnprovenArming`).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
+  if (revertRead === false) plan.deleteOnTerminationWithheld = unreadVolumeReason();
   if (
     afterBdm !== undefined &&
     (context?.changedProperties === undefined ||
@@ -718,7 +723,9 @@ export function planInstanceMemberUpdates(
       site
     );
     if (context?.desiredFromAwsReadback === true) {
-      flips = withholdUnprovenArming(flips, beforeBdm, afterBdm, site);
+      const kept = withholdUnprovenArming(flips, beforeBdm, afterBdm, site);
+      flips = kept.flips;
+      if (kept.withheld !== undefined) plan.deleteOnTerminationWithheld = kept.withheld;
     }
     if (flips.length > 0) plan.deleteOnTermination = flips;
   }

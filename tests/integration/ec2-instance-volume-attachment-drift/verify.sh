@@ -400,10 +400,15 @@ if ! strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on /
   exit 1
 fi
 # The withheld root keeps the resource differing: a partial revert (exit 2),
-# its verification naming the mappings.
+# its verification naming the mappings as withheld by cdkd, not as an update
+# AWS failed to apply.
 if [ "${REVERT_RC}" -ne 2 ] || ! strip_ansi <"${REVERT_DIR}/revert.log" \
-  | grep -qE "${REORDERED_LID} \(AWS::EC2::Instance\): .*still differs from cdkd state at .*BlockDeviceMappings"; then
-  echo "FAIL: #8452: drift --revert exited ${REVERT_RC}, expected 2 with Reordered's BlockDeviceMappings still differing" >&2
+  | grep -qE "${REORDERED_LID} \(AWS::EC2::Instance\): not reverted — cdkd withheld it: .*not set to true on /dev/xvda.*still differs from cdkd state at .*BlockDeviceMappings"; then
+  echo "FAIL: #8452: drift --revert exited ${REVERT_RC}, expected 2 with Reordered's BlockDeviceMappings reported as withheld by cdkd" >&2
+  exit 1
+fi
+if strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "${REORDERED_LID} (AWS::EC2::Instance): not applied by AWS"; then
+  echo "FAIL: #8452: drift --revert blamed AWS for the root's DeleteOnTermination cdkd withheld" >&2
   exit 1
 fi
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
