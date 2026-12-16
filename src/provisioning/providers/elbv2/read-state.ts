@@ -397,6 +397,18 @@ export async function attachRegisteredTargets(
  * `UseExistingClientSecret`, which a template may declare (`false` beside the
  * secret, or `true` instead of it).
  */
+/**
+ * go-to-k/cdkd#8427: the send-only flag among {@link LISTENER_OIDC_UNREAD_PATHS}
+ * a revert puts back from the template: `ModifyListener` takes the action
+ * whole, and a declared `UseExistingClientSecret: true` stands in for the
+ * secret.
+ */
+export function getDriftSendOnlyPaths(resourceType: string): readonly string[] {
+  return resourceType === 'AWS::ElasticLoadBalancingV2::Listener'
+    ? ['DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret']
+    : [];
+}
+
 const LISTENER_OIDC_UNREAD_PATHS: readonly string[] = [
   'DefaultActions.*.AuthenticateOidcConfig.ClientSecret',
   'DefaultActions.*.AuthenticateOidcConfig.UseExistingClientSecret',
@@ -638,9 +650,9 @@ export async function attachTags(
  * read-back never holds them (AWS never returns the secret, and cdkd strips
  * the one AWS Emulator returns), while a template baseline, or an
  * `observedProperties` captured on the emulator before the strip, may: both
- * sides drop them, so neither reads as drift. The unknown path names only the
- * secret; this fold also takes `UseExistingClientSecret`, which an emulator
- * capture may hold. Identity when nothing applies.
+ * sides drop them, so neither reads as drift. On AWS Emulator the unknown
+ * paths (both members) already do the same; this fold predates them and is
+ * kept for the emulator's own captures. Identity when nothing applies.
  *
  * On AWS Emulator only. On AWS the `ClientSecret` leaves both sides through
  * {@link getDriftUnknownPaths} (go-to-k/cdkd#8428), and a revert fills it

@@ -378,9 +378,9 @@ export async function connectionGetAttribute(
 /**
  * go-to-k/cdkd#8427 / #8428: what {@link connectionReadCurrentState} never
  * builds: the write-only authentication block and the two create-time
- * validation flags. Left out of both comparison sides, and a revert fills the
- * template's values back into the `ConnectionInput` that `UpdateConnection`
- * replaces whole.
+ * validation flags. Left out of both comparison sides; a revert fills the
+ * flags back into the `ConnectionInput` that `UpdateConnection` replaces whole,
+ * never the authentication block (it can hold a one-time authorization code).
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
   return [

@@ -373,6 +373,27 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     expectReverted();
   });
 
+  for (const [label, record] of [
+    ['an observed baseline', (p: Record<string, unknown>) => ({ properties: p, observedProperties: observed() })],
+    ['a template baseline', (p: Record<string, unknown>) => ({ properties: p })],
+  ] as const) {
+    it(`${label}: a template declaring UseExistingClientSecret: true instead of a secret sends the flag back`, async () => {
+      live.port = 8443;
+      const props = templateProps(LITERAL, 604800);
+      const oidc = props.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>;
+      delete oidc['ClientSecret'];
+      oidc['UseExistingClientSecret'] = true;
+      mockGetState.mockResolvedValue(stack(record(props)));
+      await runDrift(['--revert', '--yes']);
+      const [input] = sent('ModifyListenerCommand');
+      const sentOidc = (input?.['DefaultActions'] as Array<{ AuthenticateOidcConfig?: Record<string, unknown> }>)
+        .find((a) => a.AuthenticateOidcConfig)!.AuthenticateOidcConfig!;
+      expect(sentOidc['UseExistingClientSecret']).toBe(true);
+      expect(sentOidc['ClientSecret']).toBeUndefined();
+      expectReverted();
+    });
+  }
+
   it('a template baseline declaring UseExistingClientSecret: false compares clean', async () => {
     const props = templateProps(LITERAL, 604800);
     (props.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)[

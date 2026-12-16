@@ -585,6 +585,16 @@ export interface ResourceProvider {
   ): string[];
 
   /**
+   * go-to-k/cdkd#8427: send-only members among {@link getDriftUnknownPaths}
+   * that are not schema write-only but that `drift --revert` must put back from
+   * the template beside the write-only ones, because the provider's update
+   * sends their container whole (a listener action's
+   * `UseExistingClientSecret: true`, declared instead of a secret). Same
+   * dotted spelling, `*` for every list element. Absent: none.
+   */
+  getDriftSendOnlyPaths?(resourceType: string): readonly string[];
+
+  /**
    * Narrow a property bag the same way this provider narrows what it actually
    * SENDS (issue #1591).
    *

@@ -79,6 +79,7 @@ import {
   readTargetGroup,
   attachRegisteredTargets,
   getDriftUnknownPaths,
+  getDriftSendOnlyPaths,
   getDriftUnorderedPaths,
   canonicalizeDriftPair,
   canonicalizeDriftProperties,
@@ -761,6 +762,10 @@ export class ELBv2Provider implements ResourceProvider {
 
   getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {
     return getDriftUnknownPaths.call(this, resourceType, properties);
+  }
+
+  getDriftSendOnlyPaths(resourceType: string): readonly string[] {
+    return getDriftSendOnlyPaths(resourceType);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {

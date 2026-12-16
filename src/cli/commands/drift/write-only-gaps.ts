@@ -46,11 +46,19 @@ export function unknownListPaths(unknownPaths: readonly string[]): Paths {
  * `ExpiredObjectDeleteMarker`), or its current spelling, and filling the
  * template's value there would send it twice or hide a removal. A top-level
  * write-only key is never filled: the class is a container sent without its
- * member (go-to-k/cdkd#8427).
+ * member (go-to-k/cdkd#8427). `sendOnly` adds the provider's declared
+ * send-only members (`getDriftSendOnlyPaths`), filled under the same rules.
  */
-export function sdkRevertFillPaths(paths: Paths, declaredUnknown: readonly string[]): Paths {
+export function sdkRevertFillPaths(
+  paths: Paths,
+  declaredUnknown: readonly string[],
+  sendOnly: readonly string[] = []
+): Paths {
   const declared = new Set(declaredUnknown);
-  return paths.filter((path) => path.length > 1 && declared.has(path.join('.')));
+  const extra = sendOnly
+    .filter((p) => declared.has(p) && !paths.some((q) => q.join('.') === p))
+    .map((p) => p.split('.'));
+  return [...paths, ...extra].filter((path) => path.length > 1 && declared.has(path.join('.')));
 }
 
 /**
@@ -129,6 +137,7 @@ export function sdkRevertWriteOnlyNames(
     if (name === undefined || names.includes(name)) continue;
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
+    if (declared.some((value) => typeof value === 'object')) continue;
     if (valuesAt(aws, path).length > 0) continue;
     const parent = path.slice(0, -1);
     // The baseline's container counts only inside a list: an item the read
@@ -237,7 +246,11 @@ function fill(
 ): Filled {
   if (path.length === 0) {
     if (!present(t) || present(d) || present(p)) return { d, p, skipped: false };
+    // A whole write-only BLOCK (Glue's `AuthenticationConfiguration`, which can
+    // hold a one-time authorization code) is a deploy's input, never restored
+    // into a revert: only a member value is.
     if (!wireSafe(t)) return { d, p, skipped: true };
+    if (typeof t === 'object') return { d, p, skipped: false };
     return { d: t, p: t, skipped: false };
   }
   const [segment, ...rest] = path;

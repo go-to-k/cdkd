@@ -180,7 +180,8 @@ export async function runRevert(
             o.awsProperties,
             sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(o.resourceType),
-              provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? []
+              provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? [],
+              provider.getDriftSendOnlyPaths?.(o.resourceType) ?? []
             ),
             record.observedProperties ?? record.properties ?? {}
           );

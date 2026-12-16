@@ -195,6 +195,23 @@ describe('withWriteOnlyGapsFilled', () => {
     expect(out.desired).toBe(desired);
   });
 
+  it('never restores a whole write-only block, only member values (a one-time code inside stays a deploy input)', () => {
+    const path = ['ConnectionInput', 'AuthenticationConfiguration'];
+    const t = {
+      ConnectionInput: {
+        Name: 'c',
+        AuthenticationConfiguration: {
+          OAuth2Properties: { AuthorizationCodeProperties: { AuthorizationCode: 'once' } },
+        },
+      },
+    };
+    const read = { ConnectionInput: { Name: 'c' } };
+    expect(sdkRevertWriteOnlyNames(t, read, [path])).toEqual([]);
+    const out = withWriteOnlyGapsFilled(read, read, t, ['ConnectionInput'], [path]);
+    expect(out.desired).toBe(read);
+    expect(out.skipped).toEqual([]);
+  });
+
   it("fills the previous side's item by its template partner, not by index", () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     const previous = { DefaultActions: [fixed, oidc()] };

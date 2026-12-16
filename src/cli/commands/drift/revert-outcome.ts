@@ -813,7 +813,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
             names: args.writeOnlyResend,
             paths: sdkRevertFillPaths(
               getSettledWriteOnlyPropertyPaths(outcome.resourceType),
-              unknown
+              unknown,
+              provider.getDriftSendOnlyPaths?.(outcome.resourceType) ?? []
             ),
             unreadable: unknown.map((p) => p.split('.')),
           },
