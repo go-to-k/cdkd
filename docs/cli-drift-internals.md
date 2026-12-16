@@ -635,10 +635,13 @@ cdkd's committed snapshot of the public registry schemas
 (`read-only-snapshot.generated.ts`, issue #8009), and only for a type that
 snapshot lacks is every field compared.
 
-A Cloud Control read never returns a write-only property. On a record with no
-deploy-time snapshot, whose template is the baseline, the type's schema
-write-only fields are therefore not compared, as CloudFormation drift does
-not compare them; a write-only field inside a list stays compared.
+No read returns a write-only property, through Cloud Control or an SDK
+provider. On a record with no deploy-time snapshot, whose template is the
+baseline, a schema write-only field the read holds no value at is therefore
+left out of the template side, inside a list too (an `authenticate-oidc`
+action's `ClientSecret`), as CloudFormation drift does not compare write-only
+fields; `drift --json` does not print it. A field an SDK provider's read does
+return stays compared.
 
 A read can also echo one member beside the member it is derived from, where a
 write accepts only one (`stripDerivedEchoMembers`, go-to-k/cdkd#6497): a
@@ -695,6 +698,24 @@ without its nested member (`ApiKeyValue`), and Cloud Control refused the model.
   the read model it patches, so a BASIC connection's `Description`-only patch
   is refused for the missing `Password` (measured), and a wholly write-only
   key would take its default.
+
+`--revert` on an SDK-routed record fills the template's value of each NESTED
+write-only member (`withWriteOnlyGapsFilled` in `drift/write-only-gaps.ts`,
+go-to-k/cdkd#8427). The provider builds its call from the same readback, so a
+container it sends whole went out without the member: `ModifyListener` with an
+`authenticate-oidc` action and no `ClientSecret`, which AWS refuses.
+
+- **Both sides, gaps only.** A position is filled only where neither the
+  desired nor the previous bag holds a value, and on both: a provider that
+  sends the container whole sends the member, and one that diffs the two
+  sides sees no change there. A top-level write-only key is not filled, nor
+  a legacy spelling the read reports under its current name
+  (`sdkRevertFillPaths`).
+- **Values and lists.** As on the Cloud Control route: the resolved record
+  value, masked; a mask, an unresolved reference, an intrinsic, or a list whose
+  items do not pair one to one (scalars compared by text) is left as it was,
+  with a warning.
+- **AWS Emulator.** No fill: the emulator's OIDC refusal (#8399) stands.
 
 ## Malformed records under `--accept` and `--revert`
 
