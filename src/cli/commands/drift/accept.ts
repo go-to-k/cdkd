@@ -37,6 +37,7 @@ import { otherPhysicalIds } from './baseline-keys.js';
 import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
+import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
 import { displayDriftPath } from './report.js';
 
 /**
@@ -575,6 +576,16 @@ export async function runAccept(
         );
         // go-to-k/cdkd#8224: a key accepted as removed is unset from now on.
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
+        // go-to-k/cdkd#8456: a block this baseline now records as AWS holds it.
+        stampAcceptedLateReadPaths(
+          acceptedRecord,
+          regionScope(report.region).registry.getProviderFor({
+            resourceType: outcome.resourceType,
+            provisionedBy: existing.provisionedBy,
+          }).provider,
+          existing.observedProperties === undefined,
+          accepted.map((change) => change.path)
+        );
         resources[outcome.logicalId] = acceptedRecord;
       }
 

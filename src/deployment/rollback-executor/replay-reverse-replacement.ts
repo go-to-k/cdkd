@@ -47,7 +47,7 @@ import {
 } from './messages.js';
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
-import type { ReplayOpScope } from './replay-scope.js';
+import { refuseRemovingOrphanReadersCopy, type ReplayOpScope } from './replay-scope.js';
 import { replayReadopt } from './replay-revert.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import {
@@ -454,6 +454,11 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     op.oldDeletedBeforeCreate === true &&
     !rollbackRetainsNewResource(current) &&
     deleteFirstBlocked === undefined;
+  // go-to-k/cdkd#8469: a new copy an `--orphan`ed reader uses is kept as
+  // superseded; deleted first, or not recordable, the reversal refuses.
+  if (!rollbackRetainsNewResource(current)) {
+    refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
+  }
   logger.info(
     `  Rollback: Reversing replacement of ${safe(op.logicalId)} ` +
       `(${typeChanged ? `${safe(op.resourceType)} -> ${safe(oldType)}` : safe(op.resourceType)}) — ` +

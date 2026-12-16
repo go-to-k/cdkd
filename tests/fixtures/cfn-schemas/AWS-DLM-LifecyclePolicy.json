@@ -1,16 +1,18 @@
 {
   "resourceType": "AWS::DLM::LifecyclePolicy",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-16",
   "properties": [
     "Arn",
     "CopyTags",
     "CreateInterval",
+    "CrossRegionCopyConfiguration",
     "CrossRegionCopyTargets",
     "DefaultPolicy",
     "Description",
     "Exclusions",
     "ExecutionRoleArn",
     "ExtendDeletion",
+    "PolicyClass",
     "PolicyDetails",
     "PolicyId",
     "RetainInterval",
@@ -21,8 +23,14 @@
     "Arn",
     "PolicyId"
   ],
-  "createOnlyProperties": [],
-  "createOnlyPropertyPaths": [],
+  "createOnlyProperties": [
+    "PolicyClass"
+  ],
+  "createOnlyPropertyPaths": [
+    [
+      "PolicyClass"
+    ]
+  ],
   "primaryIdentifier": [
     "PolicyId"
   ],
@@ -34,6 +42,13 @@
       "Key",
       "Value"
     ],
+    "CrossRegionCopyConfiguration": [
+      "CopyInterval",
+      "Destinations",
+      "Interval",
+      "IntervalUnit",
+      "TargetRegion"
+    ],
     "CrossRegionCopyTargets": [
       "TargetRegion"
     ],
@@ -43,16 +58,19 @@
       "AvailabilityZoneIds",
       "AvailabilityZones",
       "CmkArn",
+      "CopyInterval",
       "CopyTags",
       "Count",
       "CreateInterval",
       "CreateRule",
       "CronExpression",
       "CrossRegionCopy",
+      "CrossRegionCopyConfiguration",
       "CrossRegionCopyRules",
       "CrossRegionCopyTargets",
       "DeprecateRule",
       "DescriptionRegex",
+      "Destinations",
       "Encrypted",
       "EncryptionConfiguration",
       "EventSource",
@@ -115,6 +133,13 @@
       "ExcludeTags.Value",
       "ExcludeVolumeTypes"
     ],
+    "CrossRegionCopyConfiguration": [
+      "CopyInterval",
+      "CopyInterval.Interval",
+      "CopyInterval.IntervalUnit",
+      "Destinations",
+      "Destinations.TargetRegion"
+    ],
     "CrossRegionCopyTargets": [
       "TargetRegion"
     ],
@@ -131,6 +156,12 @@
       "Actions.Name",
       "CopyTags",
       "CreateInterval",
+      "CrossRegionCopyConfiguration",
+      "CrossRegionCopyConfiguration.CopyInterval",
+      "CrossRegionCopyConfiguration.CopyInterval.Interval",
+      "CrossRegionCopyConfiguration.CopyInterval.IntervalUnit",
+      "CrossRegionCopyConfiguration.Destinations",
+      "CrossRegionCopyConfiguration.Destinations.TargetRegion",
       "CrossRegionCopyTargets",
       "CrossRegionCopyTargets.TargetRegion",
       "EventSource",
@@ -234,6 +265,8 @@
       "RetainInterval": "scalar",
       "ExecutionRoleArn": "scalar",
       "DefaultPolicy": "scalar",
+      "PolicyClass": "scalar",
+      "CrossRegionCopyConfiguration": "object",
       "State": "scalar",
       "CrossRegionCopyTargets": "array",
       "PolicyDetails": "object",
@@ -285,6 +318,7 @@
       "RetainInterval": "scalar",
       "EventSource": "object",
       "CrossRegionCopyTargets": "array",
+      "CrossRegionCopyConfiguration": "object",
       "TargetTags": "array",
       "ResourceLocations": "array",
       "CopyTags": "scalar"
@@ -343,6 +377,14 @@
     },
     "CrossRegionCopyTarget": {
       "TargetRegion": "scalar"
+    },
+    "CrossRegionCopyConfiguration": {
+      "CopyInterval": "object",
+      "Destinations": "array"
+    },
+    "CopyInterval": {
+      "Interval": "scalar",
+      "IntervalUnit": "scalar"
     },
     "Schedule": {
       "ShareRules": "array",
@@ -415,12 +457,20 @@
     "ArchiveRetainRule": [
       "RetentionArchiveTier"
     ],
+    "CopyInterval": [
+      "Interval",
+      "IntervalUnit"
+    ],
     "Tag": [
       "Key",
       "Value"
     ]
   },
   "nestedRequired": {
+    "CrossRegionCopyConfiguration.CopyInterval": [
+      "Interval",
+      "IntervalUnit"
+    ],
     "Exclusions.ExcludeTags": [
       "Key",
       "Value"
@@ -437,6 +487,10 @@
       "Encrypted"
     ],
     "PolicyDetails.Actions.CrossRegionCopy.RetainRule": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval": [
       "Interval",
       "IntervalUnit"
     ],
@@ -490,6 +544,10 @@
     ]
   },
   "propertyShapes": {
+    "CrossRegionCopyConfiguration": "object",
+    "CrossRegionCopyConfiguration.CopyInterval": "object",
+    "CrossRegionCopyConfiguration.Destinations": "array",
+    "CrossRegionCopyConfiguration.Destinations[]": "object",
     "CrossRegionCopyTargets": "array",
     "CrossRegionCopyTargets[]": "object",
     "Exclusions": "object",
@@ -503,6 +561,10 @@
     "PolicyDetails.Actions[].CrossRegionCopy[]": "object",
     "PolicyDetails.Actions[].CrossRegionCopy[].EncryptionConfiguration": "object",
     "PolicyDetails.Actions[].CrossRegionCopy[].RetainRule": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations": "array",
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations[]": "object",
     "PolicyDetails.CrossRegionCopyTargets": "array",
     "PolicyDetails.CrossRegionCopyTargets[]": "object",
     "PolicyDetails.EventSource": "object",
@@ -552,6 +614,13 @@
     "Arn": "string",
     "CopyTags": "boolean",
     "CreateInterval": "integer",
+    "CrossRegionCopyConfiguration": "object",
+    "CrossRegionCopyConfiguration.CopyInterval": "object",
+    "CrossRegionCopyConfiguration.CopyInterval.Interval": "integer",
+    "CrossRegionCopyConfiguration.CopyInterval.IntervalUnit": "string",
+    "CrossRegionCopyConfiguration.Destinations": "array",
+    "CrossRegionCopyConfiguration.Destinations[]": "object",
+    "CrossRegionCopyConfiguration.Destinations[].TargetRegion": "string",
     "CrossRegionCopyTargets": "array",
     "CrossRegionCopyTargets[]": "object",
     "CrossRegionCopyTargets[].TargetRegion": "string",
@@ -567,6 +636,7 @@
     "Exclusions.ExcludeVolumeTypes[]": "string",
     "ExecutionRoleArn": "string",
     "ExtendDeletion": "boolean",
+    "PolicyClass": "string",
     "PolicyDetails": "object",
     "PolicyDetails.Actions": "array",
     "PolicyDetails.Actions[]": "object",
@@ -582,6 +652,13 @@
     "PolicyDetails.Actions[].Name": "string",
     "PolicyDetails.CopyTags": "boolean",
     "PolicyDetails.CreateInterval": "integer",
+    "PolicyDetails.CrossRegionCopyConfiguration": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval": "integer",
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit": "string",
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations": "array",
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations[]": "object",
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations[].TargetRegion": "string",
     "PolicyDetails.CrossRegionCopyTargets": "array",
     "PolicyDetails.CrossRegionCopyTargets[]": "object",
     "PolicyDetails.CrossRegionCopyTargets[].TargetRegion": "string",
@@ -698,6 +775,17 @@
     "Tags[].Value": "string"
   },
   "closedObjectMembers": {
+    "CrossRegionCopyConfiguration": [
+      "CopyInterval",
+      "Destinations"
+    ],
+    "CrossRegionCopyConfiguration.CopyInterval": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "CrossRegionCopyConfiguration.Destinations": [
+      "TargetRegion"
+    ],
     "CrossRegionCopyTargets": [
       "TargetRegion"
     ],
@@ -714,6 +802,7 @@
       "Actions",
       "CopyTags",
       "CreateInterval",
+      "CrossRegionCopyConfiguration",
       "CrossRegionCopyTargets",
       "EventSource",
       "Exclusions",
@@ -744,6 +833,17 @@
     "PolicyDetails.Actions.CrossRegionCopy.RetainRule": [
       "Interval",
       "IntervalUnit"
+    ],
+    "PolicyDetails.CrossRegionCopyConfiguration": [
+      "CopyInterval",
+      "Destinations"
+    ],
+    "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval": [
+      "Interval",
+      "IntervalUnit"
+    ],
+    "PolicyDetails.CrossRegionCopyConfiguration.Destinations": [
+      "TargetRegion"
     ],
     "PolicyDetails.CrossRegionCopyTargets": [
       "TargetRegion"

@@ -36,6 +36,7 @@ import {
   partitionOps,
   classifyRollbackOp,
   markDeleteFirstBlocked,
+  orphanedReaderRefs,
   renamedReverseReplacement,
   replaySteps,
   revertReferences,
@@ -157,6 +158,12 @@ export async function replayRollbackUnbound(
      * deleted, whose own re-create is pending or runs after this replay.
      */
     heldReaders?: ReadonlySet<string>;
+    /**
+     * go-to-k/cdkd#8469: every segment's `--orphan`ed ops, logical id to what
+     * its record named, read before the first segment's replay
+     * (`orphanedReaderRefs`).
+     */
+    orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     /**
      * go-to-k/cdkd#7725 review: failed-op re-creates of a deleted old copy
      * whose old record depends on an op this replay reverses
@@ -289,29 +296,59 @@ export async function replayRollbackUnbound(
   const settledSkips = new Set<CompletedOperation>();
   // go-to-k/cdkd#7747: readers whose revert was settled as unrecoverable.
   const settledLostIds = new Set<string>();
+  // go-to-k/cdkd#8469: the ops `--orphan` leaves in place, with what their
+  // records name as the replay starts (an orphaned CREATE's record is dropped
+  // when its step runs). The orphan arm reverts none of them and no re-run
+  // does, so each is a settled reader of every copy its record names, from
+  // the first step: the order gives an orphan step no edge to wait on.
+  // CloudFormation's `--resources-to-skip` deletes such a copy (measured on
+  // #8469); docs/rollback.md's keep promise wins over that parity.
+  // A caller replaying several segments reads them once, before the newest
+  // (`options.orphanedReaders`): an older segment's copy may be read by an
+  // op a newer one orphaned.
+  const orphanedReaders = new Map(options.orphanedReaders ?? []);
+  for (const [id, refs] of orphanedReaderRefs(operations, stateResources, orphanLogicalIds)) {
+    orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
+  }
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /**
    * The logical ids of those that still use `target`'s new copy and that a
    * re-run reverts (a settled skip is left out: it would keep the segment on
-   * every run).
+   * every run; so is an op `--orphan` leaves in place).
    */
   function failedReadersOf(target: CompletedOperation): string[] {
-    return readersAmong(target, (failed) => !settledSkips.has(failed));
+    return readersAmong(
+      target,
+      (failed) => !settledSkips.has(failed) && !orphanedReaders.has(failed.logicalId)
+    );
   }
-  /** The settled skips that still use `target`'s new copy. */
+  /** The settled skips and `--orphan`ed ops that still use `target`'s new copy. */
   function settledReadersOf(target: CompletedOperation): string[] {
-    return readersAmong(target, (failed) => settledSkips.has(failed));
+    return [
+      ...new Set([
+        ...readersAmong(target, (failed) => settledSkips.has(failed)),
+        ...orphanedReadersOf(target),
+      ]),
+    ].sort();
+  }
+  /** go-to-k/cdkd#8469: the `--orphan`ed ops whose record names `target`. */
+  function orphanedReadersOf(target: CompletedOperation): string[] {
+    return [...orphanedReaders]
+      .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
+      .map(([id]) => id);
   }
   /** What a delete or re-adopt arm reads before removing `target`'s copy. */
-  function newCopyReaders(target: CompletedOperation): NewCopyReaders {
+  function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
     const blocking = failedReadersOf(target);
-    if (blocking.length > 0) keptForReaders.add(target);
+    if (blocking.length > 0 && !peek) keptForReaders.add(target);
     const settled = settledReadersOf(target);
+    const orphaned = new Set(orphanedReadersOf(target));
     return {
       blocking,
       settled,
       settledLost: settled.filter((id) => settledLostIds.has(id)),
+      settledOrphaned: settled.filter((id) => orphaned.has(id)),
       recordSuperseded: options.onSuperseded,
     };
   }
@@ -423,7 +460,7 @@ export async function replayRollbackUnbound(
       options.onRolledBackCreate,
       deferral,
       movedIdCleanups,
-      () => newCopyReaders(op),
+      (peek) => newCopyReaders(op, peek),
       movedView,
       // go-to-k/cdkd#7747: a revert AWS refused for good because its old
       // configuration names a copy no record holds any more (one lost before
@@ -664,7 +701,7 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups,
         // go-to-k/cdkd#7736: kept while a reader whose revert failed uses it.
-        () => newCopyReaders(op)
+        (peek) => newCopyReaders(op, peek)
       );
       // A created resource left in place still names the new copy it reads,
       // which a later delete-new step then keeps (`usedByFailedRevert`).
@@ -700,7 +737,12 @@ export async function replayRollbackUnbound(
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
-        pending.keep('a resource that references it did not revert');
+        const orphaned = newCopyReaders(op, true).settledOrphaned ?? [];
+        pending.keep(
+          orphaned.length > 0
+            ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
+            : 'a resource that references it did not revert'
+        );
       } else {
         await pending?.finish();
       }

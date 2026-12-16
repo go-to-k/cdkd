@@ -244,6 +244,8 @@ export async function captureObservedForImportedResources(
         if (preservedRefusal) {
           // Issue #2872: `delete`, so the key is ABSENT from the persisted JSON.
           delete resource.observedProperties;
+          // go-to-k/cdkd#8456: its late-read stamp describes that baseline only.
+          delete resource.lateReadPathsUnsetAtCapture;
           logger.debug(
             // Names `cdkd import`, so the id and type are shown only when plain
             // (go-to-k/cdkd#4226).
@@ -282,6 +284,8 @@ export async function captureObservedForImportedResources(
           // Issue #2872: a no-op for a rebuilt record; a PRESERVED one this run
           // refused can carry a baseline the refusal distrusts.
           delete resource.observedProperties;
+          // go-to-k/cdkd#8456: its late-read stamp describes that baseline only.
+          delete resource.lateReadPathsUnsetAtCapture;
           logger.debug(
             `observedProperties capture SKIPPED for imported ${logicalId} (${resource.resourceType}): the recorded properties cannot be shown to spell every dynamic reference the deployed resource was built from, so they cannot position a redaction — capturing an AWS readback against them could persist a resolved secret in plaintext. Drift will compare against the recorded properties for this resource until ${
               parameterRefusalStands

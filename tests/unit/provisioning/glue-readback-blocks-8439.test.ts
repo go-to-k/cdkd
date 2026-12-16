@@ -130,7 +130,7 @@ describe('connectionRevertRefusal', () => {
   });
 
   it('refuses omitting a block the live connection holds', () => {
-    expect(connectionRevertRefusal({ Name: 'c' }, auth('BASIC'))).toContain('predates cdkd reading that block');
+    expect(connectionRevertRefusal({ Name: 'c' }, auth('BASIC'))).toContain('which AWS refuses to update without');
   });
 
   it('refuses any other authentication type, on either side, naming cdkd deploy', () => {

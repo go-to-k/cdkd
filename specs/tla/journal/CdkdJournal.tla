@@ -252,7 +252,7 @@ SettleDelFail ==  \* settle.ts:291-311: journal survives; supersede ids not read
 \* (cli/commands/rollback/superseded-segments.ts:23, replay.ts:372).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:216, 670
+RbStart ==        \* replay.ts:216, 669
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp

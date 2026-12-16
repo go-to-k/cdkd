@@ -466,7 +466,8 @@ const MEASURED: readonly MeasuredConsumer[] = [
   { type: 'AWS::S3Files::FileSystem', paths: 'RoleArn' },
   { type: 'AWS::S3Tables::TableBucket', paths: 'ReplicationConfiguration.Role' },
   { type: 'AWS::SES::ConfigurationSetEventDestination', paths: 'EventDestination.KinesisFirehoseDestination.IAMRoleARN', refusals: [`Could not assume IAM role ${ARN}. (Service: SesV2, Status Code: 400)`] },
-  { type: 'AWS::SES::MailManagerRuleSet', paths: 'Rules[].Actions[].Bounce.RoleArn Rules[].Actions[].DeliverToMailbox.RoleArn Rules[].Actions[].DeliverToQBusiness.RoleArn Rules[].Actions[].InvokeLambda.RoleArn Rules[].Actions[].PublishToSns.RoleArn Rules[].Actions[].Send.RoleArn Rules[].Actions[].WriteToS3.RoleArn' },
+  // #8460 (a schema refresh added the Reply action): `Rules[].Actions[].Reply.RoleArn` unmeasured.
+  { type: 'AWS::SES::MailManagerRuleSet', paths: 'Rules[].Actions[].Bounce.RoleArn Rules[].Actions[].DeliverToMailbox.RoleArn Rules[].Actions[].DeliverToQBusiness.RoleArn Rules[].Actions[].InvokeLambda.RoleArn Rules[].Actions[].PublishToSns.RoleArn Rules[].Actions[].Reply.RoleArn Rules[].Actions[].Send.RoleArn Rules[].Actions[].WriteToS3.RoleArn' },
   { type: 'AWS::SES::ReceiptRule', paths: 'Rule.Actions[].ConnectAction.IAMRoleARN Rule.Actions[].S3Action.IamRoleArn', refusals: [`Could not assume the provided IAM Role. (Service: Ses, Status Code: 400)`] },
   { type: 'AWS::SMSVOICE::ConfigurationSet', paths: 'EventDestinations[].CloudWatchLogsDestination.IamRoleArn EventDestinations[].KinesisFirehoseDestination.IamRoleArn' },
   { type: 'AWS::SNS::Subscription', paths: 'SubscriptionRoleArn', anchors: ["not authorized to perform"], cadence: 'iam' },

@@ -8,6 +8,12 @@ import type { Logger } from '../../types/config.js';
 import type { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { markNonRetryable } from '../retryable-errors.js';
+import { shownLogicalId } from './messages.js';
+import { canRecordSuperseded } from '../superseded-resources.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
@@ -64,7 +70,11 @@ export interface ReplayOpScope {
    * go-to-k/cdkd#7736, the resource a rolled-back CREATE made). A re-adopt of
    * the old copy, or the CREATE's delete, leaves it to a re-run while any does.
    */
-  readonly readersOnNewCopy?: (() => NewCopyReaders) | undefined;
+  /**
+   * `peek` (go-to-k/cdkd#8469): a query only, recording nothing for the op
+   * (a guard asking before anything is sent).
+   */
+  readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
 }
 
 /** What {@link ReplayOpScope.readersOnNewCopy} reports (go-to-k/cdkd#7724 / #7736). */
@@ -82,8 +92,38 @@ export interface NewCopyReaders {
    * later attempt's records).
    */
   readonly settledLost?: readonly string[] | undefined;
+  /**
+   * go-to-k/cdkd#8469: those of `settled` the user left in place with
+   * `--orphan`: no run of this command reverts them.
+   */
+  readonly settledOrphaned?: readonly string[] | undefined;
   /** The driver's superseded-resource writer, when it has one. */
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+}
+
+/**
+ * Why each of `readers.settled` was settled, as one clause after their ids:
+ * a later attempt's record, a revert naming a copy lost before the deploy
+ * (#7747), or a resource `--orphan` left at the failed deploy's configuration
+ * (#8469). Never a promise that a re-run reverts them.
+ */
+export function settledReadersWhy(readers: NewCopyReaders): string {
+  const lost = new Set(readers.settledLost ?? []);
+  const orphaned = new Set(readers.settledOrphaned ?? []);
+  const kinds = new Set(
+    readers.settled.map((id) => (orphaned.has(id) ? 'orphaned' : lost.has(id) ? 'lost' : 'later'))
+  );
+  if (kinds.size === 1 && kinds.has('lost')) {
+    return 'whose previous configuration names a copy lost before this deploy';
+  }
+  if (kinds.size === 1 && kinds.has('orphaned')) {
+    return "left at the failed deploy's configuration by --orphan";
+  }
+  return [
+    ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
+    ...(kinds.has('later') ? ["left as a later attempt's"] : []),
+    ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
+  ].join(' or ');
 }
 
 /**
@@ -166,4 +206,34 @@ export function noteRolledBackCreate(
   };
   scope.result.rolledBackCreates.push(create);
   scope.onRolledBackCreate?.(create);
+}
+
+/**
+ * go-to-k/cdkd#8469: a reversal that would delete its new copy while a reader
+ * `--orphan` left in place still uses it, on a route where the copy cannot be
+ * kept (deleted before the old one is re-created, or not recordable as
+ * superseded), refuses before anything is sent: the new copy stays recorded,
+ * the op fails and the journal stays, and the remedy names the flags.
+ */
+export function refuseRemovingOrphanReadersCopy(
+  s: ReplayOpScope,
+  current: ResourceState,
+  deletedFirst: boolean
+): void {
+  const readers = s.orphanLogicalIds.size === 0 ? undefined : s.readersOnNewCopy?.(true);
+  const orphaned = readers?.settledOrphaned ?? [];
+  if (orphaned.length === 0) return;
+  const keepable = readers?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
+  if (!deletedFirst && keepable) return;
+  const one = orphaned.length === 1;
+  throw markNonRetryable(
+    new CdkdError(
+      safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
+        safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, ` +
+        safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
+        `which this reversal cannot keep. State and the rollback journal keep the new resource: ` +
+        safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`,
+      'ROLLBACK_NEW_COPY_IN_USE'
+    )
+  );
 }

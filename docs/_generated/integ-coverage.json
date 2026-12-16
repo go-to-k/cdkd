@@ -8568,6 +8568,7 @@
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
         "rollback-lost-copy-settle",
+        "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
         "s3-cloudfront",
         "s3-replication-and-filter",
@@ -9083,6 +9084,10 @@
         ],
         "rollback-lost-copy-settle": [
           "l1"
+        ],
+        "rollback-orphan-reader-keep": [
+          "l1",
+          "literal"
         ],
         "rollback-replay-cc-generated-name": [
           "l1",
@@ -12625,6 +12630,7 @@
         "rollback-lost-copy-settle",
         "rollback-nested-cross-region-secret",
         "rollback-observed-baseline-refresh",
+        "rollback-orphan-reader-keep",
         "rollback-regenerated-secret",
         "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
@@ -13054,6 +13060,10 @@
           "l1"
         ],
         "rollback-observed-baseline-refresh": [
+          "l1",
+          "literal"
+        ],
+        "rollback-orphan-reader-keep": [
           "l1",
           "literal"
         ],

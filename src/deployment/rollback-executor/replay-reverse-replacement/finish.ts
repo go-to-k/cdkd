@@ -213,6 +213,8 @@ export async function finishReverseReplacement(
     ccReadModelOmittedKeys: _staleReadModelKeys,
     // go-to-k/cdkd#8224: the unset keys of the dropped baseline's read.
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
+    lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
     undeclaredWrittenKeys: _staleWrittenKeys,
     ...prevRecord
@@ -667,6 +669,27 @@ export async function finishReverseReplacement(
         }
       },
       recordSuperseded ? keep : undefined
+    );
+    return;
+  }
+  // go-to-k/cdkd#8469: a resource `--orphan` left at the failed deploy's
+  // configuration still uses the new resource, and no re-run reverts it: the
+  // new resource is kept and recorded as superseded, as the split reversal's
+  // deferred delete keeps it (`usedByFailedRevert`).
+  const leftByOrphan =
+    retained || deletedNewFirst || adoptedLiveNewResource || s.orphanLogicalIds.size === 0
+      ? undefined
+      : s.readersOnNewCopy?.(true);
+  if (
+    leftByOrphan?.recordSuperseded !== undefined &&
+    (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
+    canRecordSuperseded(current, {})
+  ) {
+    leftByOrphan.recordSuperseded(superseded);
+    // Saved before anything else runs: a kill here leaves it recorded.
+    await afterOp?.(op.logicalId);
+    keep(
+      safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`
     );
     return;
   }

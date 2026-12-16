@@ -10,7 +10,7 @@
 # for the array / object paths a type's one-path property-shape verdict covers unprobed.
 # Measuring one deletes its line and lowers the ceiling (here and CEILING in the test). A line is
 # added only for an entry no measurement reaches today, raising both in the same reviewed PR.
-# Ceiling: 5110
+# Ceiling: 5077
 nested-required AWS::CustomerProfiles::IntentDefinition 61d84f0cbdd2
 nested-required AWS::DeviceFarm::DevicePool d7a6a0490a2e
 nested-required AWS::DeviceFarm::InstanceProfile d7a6a0490a2e
@@ -615,36 +615,6 @@ nested-required-combinator AWS::SES::MailManagerIngressPoint IngressPointConfigu
 nested-required-combinator AWS::SES::MailManagerIngressPoint IngressPointConfiguration.TlsAuthConfiguration.TrustStore CAContent
 nested-required-combinator AWS::SES::MailManagerIngressPoint NetworkConfiguration.PrivateNetworkConfiguration VpcEndpointId
 nested-required-combinator AWS::SES::MailManagerIngressPoint NetworkConfiguration.PublicNetworkConfiguration IpType
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.AddHeader HeaderName,HeaderValue
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.Archive TargetArchive
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.Bounce DiagnosticMessage,RoleArn,Sender,SmtpReplyCode,StatusCode
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.DeliverToMailbox MailboxArn,RoleArn
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.DeliverToQBusiness ApplicationId,IndexId,RoleArn
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.InvokeLambda FunctionArn,InvocationType,RoleArn
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.PublishToSns RoleArn,TopicArn
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.Relay Relay
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.Send RoleArn
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Actions.WriteToS3 RoleArn,S3Bucket
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.BooleanExpression Evaluate,Operator
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.BooleanExpression.Evaluate.Analysis Analyzer,ResultField
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.BooleanExpression.Evaluate.IsInAddressList AddressLists,Attribute
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.DmarcExpression Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.IpExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.NumberExpression Evaluate,Operator,Value
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.StringExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.StringExpression.Evaluate.Analysis Analyzer,ResultField
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.VerdictExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Conditions.VerdictExpression.Evaluate.Analysis Analyzer,ResultField
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.BooleanExpression Evaluate,Operator
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.BooleanExpression.Evaluate.Analysis Analyzer,ResultField
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.BooleanExpression.Evaluate.IsInAddressList AddressLists,Attribute
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.DmarcExpression Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.IpExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.NumberExpression Evaluate,Operator,Value
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.StringExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.StringExpression.Evaluate.Analysis Analyzer,ResultField
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.VerdictExpression Evaluate,Operator,Values
-nested-required-combinator AWS::SES::MailManagerRuleSet Rules.Unless.VerdictExpression.Evaluate.Analysis Analyzer,ResultField
 nested-required-combinator AWS::SES::MailManagerTrafficPolicy PolicyStatements.Conditions.BooleanExpression Evaluate,Operator
 nested-required-combinator AWS::SES::MailManagerTrafficPolicy PolicyStatements.Conditions.BooleanExpression.Evaluate.Analysis Analyzer,ResultField
 nested-required-combinator AWS::SES::MailManagerTrafficPolicy PolicyStatements.Conditions.BooleanExpression.Evaluate.IsInAddressList AddressLists,Attribute
@@ -4111,7 +4081,6 @@ property-shape-unprobed AWS::CustomerProfiles::RecommenderFilter 1 b4b29323506a
 property-shape-unprobed AWS::CustomerProfiles::RecommenderSchema 2 706b7fbcabfa
 property-shape-unprobed AWS::CustomerProfiles::SegmentDefinition 100 d2505ca7eb32
 property-shape-unprobed AWS::DAX::Cluster 3 d29ab4e72936
-property-shape-unprobed AWS::DLM::LifecyclePolicy 56 2dfe32daf668
 property-shape-unprobed AWS::DMS::DataMigration 4 fa37e9eee34e
 property-shape-unprobed AWS::DMS::DataProvider 13 f249ebd45f80
 property-shape-unprobed AWS::DMS::Endpoint 19 06a8ae7ebde4
@@ -4883,7 +4852,6 @@ property-shape-unprobed AWS::SES::MailManagerAddressList 1 b4b29323506a
 property-shape-unprobed AWS::SES::MailManagerArchive 2 706b7fbcabfa
 property-shape-unprobed AWS::SES::MailManagerIngressPoint 7 43fc72e694b8
 property-shape-unprobed AWS::SES::MailManagerRelay 3 2c21d1555519
-property-shape-unprobed AWS::SES::MailManagerRuleSet 62 8f3bd6a46d7d
 property-shape-unprobed AWS::SES::MailManagerTrafficPolicy 22 ba6f1336a6f8
 property-shape-unprobed AWS::SES::MultiRegionEndpoint 4 fc8bad7fa258
 property-shape-unprobed AWS::SES::Template 2 e4444680c1fa
@@ -4926,7 +4894,6 @@ property-shape-unprobed AWS::SageMaker::Algorithm 28 ba40639b1a62
 property-shape-unprobed AWS::SageMaker::App 2 706b7fbcabfa
 property-shape-unprobed AWS::SageMaker::AppImageConfig 17 8a50831f633d
 property-shape-unprobed AWS::SageMaker::Artifact 6 8ccd96275d20
-property-shape-unprobed AWS::SageMaker::Cluster 65 37a784e9479d
 property-shape-unprobed AWS::SageMaker::ClusterSchedulerConfig 4 1df4d0d66383
 property-shape-unprobed AWS::SageMaker::CodeRepository 2 706b7fbcabfa
 property-shape-unprobed AWS::SageMaker::ComputeQuota 10 ae4b0ff8b3fd
