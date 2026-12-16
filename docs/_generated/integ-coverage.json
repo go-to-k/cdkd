@@ -6786,6 +6786,7 @@
         "destroy-data-guard",
         "ecr",
         "ecr-scanning",
+        "local-invoke-from-cfn-stack",
         "local-run-task",
         "local-run-task-from-state",
         "local-start-service",
@@ -6817,6 +6818,9 @@
           "literal"
         ],
         "ecr-scanning": [
+          "l2"
+        ],
+        "local-invoke-from-cfn-stack": [
           "l2"
         ],
         "local-run-task": [

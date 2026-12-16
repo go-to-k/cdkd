@@ -7,6 +7,7 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
 import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import { Runtime, AgentRuntimeArtifact } from 'aws-cdk-lib/aws-bedrockagentcore';
 
@@ -121,6 +122,26 @@ export class LocalInvokeFromCfnStackStack extends cdk.Stack {
       environment: { TABLE_ARN: table.tableArn },
     });
     new cdk.CfnOutput(this, 'EchoTaskRoleArn', { value: task.taskRole.roleArn });
+
+    // PR #8440: a same-stack ECR repository whose image URI the task names
+    // through `Fn::GetAtt [Repo, RepositoryUri]`. A `--from-cfn-stack` state
+    // record carries no attributes, so `local run-task` builds the URI from
+    // the repository's physical id, the account and the region. Nothing is
+    // pushed: the arm asserts on the URI cdkd tries to run, not on the run.
+    const repo = new ecr.Repository(this, 'EcrRepo', {
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      emptyOnDelete: true,
+    });
+    const repoUri = (repo.node.defaultChild as ecr.CfnRepository).attrRepositoryUri;
+    const ecrTask = new ecs.FargateTaskDefinition(this, 'EcrTask', {
+      cpu: 256,
+      memoryLimitMiB: 512,
+    });
+    ecrTask.addContainer('Main', {
+      image: ecs.ContainerImage.fromRegistry(repoUri),
+      command: ['sh', '-c', 'echo ECR_TASK'],
+    });
+    new cdk.CfnOutput(this, 'EcrTaskRoleArn', { value: ecrTask.taskRole.roleArn });
     new cdk.CfnOutput(this, 'AgentRoleArn', { value: agent.role.roleArn });
     new cdk.CfnOutput(this, 'HandlerRoleArn', { value: handler.role!.roleArn });
   }
