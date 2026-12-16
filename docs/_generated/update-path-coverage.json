@@ -1,8 +1,8 @@
 {
   "summary": {
     "types": 153,
-    "properties": 1617,
-    "update": 1181,
+    "properties": 1618,
+    "update": 1182,
     "replacement": 415,
     "allowListed": 21,
     "gap": 0,
@@ -7614,6 +7614,10 @@
           "property": "EncryptionConfiguration",
           "status": "replacement",
           "via": "create-only"
+        },
+        {
+          "property": "LoggingConfiguration",
+          "status": "update"
         },
         {
           "property": "Tags",

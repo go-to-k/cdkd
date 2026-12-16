@@ -32,6 +32,31 @@ const TAGS = [
 
 const ALL_DIRECTIONS = ['create', 'update-add', 'update-remove'];
 
+/**
+ * A vector bucket `LoggingConfiguration` missing a required member is refused
+ * before any call (`readDesiredVectorBucketLogging`, PR #8389): every member
+ * is schema-required, so no nested removal leaves a sendable block.
+ */
+const VECTOR_LOGGING_THROWS: Record<string, Throw> = Object.fromEntries(
+  ALL_DIRECTIONS.flatMap((d) =>
+    [
+      ['TargetBucket', 'TargetBucket'],
+      ['TargetPrefix', 'TargetPrefix'],
+      ...[
+        'TargetObjectKeyFormat',
+        'TargetObjectKeyFormat.PartitionedPrefix',
+        'TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource',
+      ].map((path) => [path, 'TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource']),
+    ].map(([path, member]) => [
+      `${d}:LoggingConfiguration.${path}`,
+      {
+        why: 'readDesiredVectorBucketLogging refuses a missing required member before any call',
+        says: new RegExp(`LoggingConfiguration\\.${member!.replace(/\./g, '\\.')} must be a string`),
+      },
+    ])
+  )
+);
+
 /** `<Property> is required for <type> L`: refused when absent, before any call. */
 const REQUIRED = (property: string): Throw => ({
   why: `${property} is refused when absent, before any call`,
@@ -523,9 +548,21 @@ export const CASES_5: TypeCase[] = [
             KmsKeyArn: `arn:aws:kms:us-east-1:${ACCOUNT}:key/${KEY_ID}`,
           },
           Tags: TAGS,
+          LoggingConfiguration: {
+            TargetBucket: 'log-bucket',
+            TargetPrefix: 'logs/',
+            TargetObjectKeyFormat: { PartitionedPrefix: { PartitionDateSource: 'EventTime' } },
+          },
         },
-        variants: { 'EncryptionConfiguration.SseType': 'AES256' },
-        expectedRemovalThrows: TAG_THROWS(ALL_DIRECTIONS, 2),
+        variants: {
+          'EncryptionConfiguration.SseType': 'AES256',
+          'LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource':
+            'DeliveryTime',
+        },
+        expectedRemovalThrows: {
+          ...TAG_THROWS(ALL_DIRECTIONS, 2),
+          ...VECTOR_LOGGING_THROWS,
+        },
       },
     ],
   },

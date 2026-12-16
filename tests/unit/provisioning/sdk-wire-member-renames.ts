@@ -967,6 +967,12 @@ export const MEMBER_RENAMES: Record<string, TypeRenames> = {
         'Enabled sends PutTableBucketMetricsConfiguration and Disabled its Delete, each with only the bucket ARN: no member carries the status',
     },
   },
+  'AWS::S3Vectors::VectorBucket': {
+    containers: {
+      // PutVectorBucketLogging's status: the members sit under `loggingEnabled`.
+      LoggingConfiguration: ['vectorBucketLoggingStatus.loggingEnabled'],
+    },
+  },
   'AWS::SNS::Subscription': {
     containers: {
       DeliveryPolicy: ['AttributeValue'],

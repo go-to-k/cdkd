@@ -2,8 +2,8 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1626,
-    "read": 1474,
+    "properties": 1627,
+    "read": 1475,
     "unknown": 128,
     "baseline": 24,
     "gap": 0,
@@ -7248,6 +7248,10 @@
       "properties": [
         {
           "property": "EncryptionConfiguration",
+          "status": "read"
+        },
+        {
+          "property": "LoggingConfiguration",
           "status": "read"
         },
         {

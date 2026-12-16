@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153**
-- Handled properties classified: **1617**
-- Read on the update path: **1181**
+- Handled properties classified: **1618**
+- Read on the update path: **1182**
 - Replacement: **415**
 - Allow-listed (does NOT block CI): **21**
 - Handled names outside the schema's writable properties (not classified): **13**
@@ -187,7 +187,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::S3Tables::Namespace` | `S3TablesProvider` |  | Namespace, TableBucketARN |
 | `AWS::S3Tables::Table` | `S3TablesProvider` | Compaction, Namespace, SnapshotManagement, TableName, Tags | IcebergMetadata, OpenTableFormat, StorageClassConfiguration, TableBucketARN, WithoutMetadata |
 | `AWS::S3Tables::TableBucket` | `S3TablesProvider` | EncryptionConfiguration, LoggingConfiguration, MetricsConfiguration, ReplicationConfiguration, StorageClassConfiguration, Tags, UnreferencedFileRemoval | TableBucketName |
-| `AWS::S3Vectors::VectorBucket` | `S3VectorsProvider` | Tags | EncryptionConfiguration, VectorBucketName |
+| `AWS::S3Vectors::VectorBucket` | `S3VectorsProvider` | LoggingConfiguration, Tags | EncryptionConfiguration, VectorBucketName |
 | `AWS::Scheduler::Schedule` | `SchedulerScheduleProvider` | Description, EndDate, FlexibleTimeWindow, GroupName, KmsKeyArn, ScheduleExpression, ScheduleExpressionTimezone, StartDate, State, Target | Name |
 | `AWS::SecretsManager::Secret` | `SecretsManagerSecretProvider` | Description, GenerateSecretString, KmsKeyId, ReplicaRegions, SecretString, Tags, Type | Name |
 | `AWS::ServiceDiscovery::HttpNamespace` | `ServiceDiscoveryProvider` | Description, Tags | Name |

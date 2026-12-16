@@ -45,6 +45,8 @@ describe('S3VectorsProvider.readCurrentState', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     provider = new S3VectorsProvider();
+    // GetVectorBucketLogging (PR #8389) answers logging off unless a test primes it.
+    mockSend.mockResolvedValue({ vectorBucketLoggingStatus: {} });
   });
 
   it('returns CFn-shaped properties (happy path, sseType + kmsKeyArn re-shaped)', async () => {

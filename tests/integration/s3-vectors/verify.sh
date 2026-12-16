@@ -97,6 +97,43 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
+# PR #8389: a vector bucket's logging status as compact JSON, read through the
+# repo's own @aws-sdk/client-s3vectors: the AWS CLI has no
+# get-vector-bucket-logging verb.
+REPO_ROOT="$(cd "${PWD}/../../.." && pwd)"
+vector_logging() { # usage: vector_logging <bucket name>
+  VB_NAME="$1" REGION="${REGION}" REPO_ROOT="${REPO_ROOT}" node -e '
+    const sdk = require(require.resolve("@aws-sdk/client-s3vectors", {
+      paths: [process.env.REPO_ROOT],
+    }));
+    new sdk.S3VectorsClient({ region: process.env.REGION })
+      .send(new sdk.GetVectorBucketLoggingCommand({ vectorBucketName: process.env.VB_NAME }))
+      .then((r) => console.log(JSON.stringify(r.vectorBucketLoggingStatus ?? null)))
+      .catch((e) => {
+        console.error(`FAIL: GetVectorBucketLogging ${process.env.VB_NAME}: ${e.name}: ${e.message}`);
+        process.exit(1);
+      });
+  ' || return 1
+}
+# The expected status for a logging configuration (PR #8389).
+expected_logging() { # usage: expected_logging <target bucket> <prefix> <date source>
+  jq -cn --arg b "$1" --arg p "$2" --arg d "$3" \
+    '{loggingEnabled: {targetBucket: $b, targetPrefix: $p, targetObjectKeyFormat: {partitionedPrefix: {partitionDateSource: $d}}}}'
+}
+# PR #8389: `cdkd drift --json`'s verdict on the VectorBucket alone: `clean`,
+# `drifted` or `not-compared`.
+vector_bucket_drift() {
+  local report
+  report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
+  jq -r --arg stack "${STACK}" '
+    [.[] | select(.stack == $stack)] as $r |
+    if ($r | length) != 1 then error("no single report for the stack") else
+    ([$r[0].drifted[] | .logicalId] | index("VectorBucket")) as $d |
+    ([$r[0].notCompared[] | if type == "object" then .logicalId else . end] | index("VectorBucket")) as $n |
+    if $d != null then "drifted" elif $n != null then "not-compared" else "clean" end end
+  ' <<<"${report}" || { echo "FAIL: unreadable drift report: ${report}" >&2; return 1; }
+}
+
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
   npm install
@@ -194,6 +231,26 @@ if [ "${TEAM_TAG}" != "platform" ]; then
 fi
 echo "    OK: VectorBucket tags { env=cdkd-integ, team=platform } reached AWS (Tags backfill CLOSED)"
 
+# --- Assertion: LoggingConfiguration reached AWS (PR #8389) ----------
+LOG_BUCKET=$(echo "${STATE}" | jq -r '.outputs.VectorLogBucketName // empty')
+if [ -z "${LOG_BUCKET}" ]; then
+  echo "FAIL: state.outputs.VectorLogBucketName missing after deploy (PR #8389)" >&2
+  exit 1
+fi
+LOGGING_NOW="$(vector_logging "${BUCKET_NAME}")" || exit 1
+LOGGING_WANT="$(expected_logging "${LOG_BUCKET}" 'vlogs/' 'EventTime')"
+if [ "$(jq -cS . <<<"${LOGGING_NOW}")" != "$(jq -cS . <<<"${LOGGING_WANT}")" ]; then
+  echo "FAIL: VectorBucket logging is ${LOGGING_NOW}, expected ${LOGGING_WANT} (PR #8389)" >&2
+  exit 1
+fi
+echo "    OK: VectorBucket logging { ${LOG_BUCKET}, vlogs/, EventTime } reached AWS (PR #8389)"
+DRIFT_NOW="$(vector_bucket_drift)" || exit 1
+if [ "${DRIFT_NOW}" != "clean" ]; then
+  echo "FAIL: cdkd drift reports the VectorBucket ${DRIFT_NOW} right after the deploy (LoggingConfiguration read-back shape, PR #8389)" >&2
+  exit 1
+fi
+echo "    OK: cdkd drift compares the VectorBucket clean (logging read back in the CFn shape)"
+
 # --- Assertion: a nameless VectorBucket gets a generated name (#5309) ---
 # cdkd generates `{stack}-{logicalId}-{suffix}`, lowercased: vector bucket
 # names are 3-63 characters of lowercase letters, digits and hyphens. A fresh
@@ -253,6 +310,15 @@ if [ "${UPD_TEAM}" != "ABSENT" ]; then
 fi
 echo "    OK: tags updated on AWS { env=cdkd-integ-updated, owner=cdkd, team removed } (update() path works)"
 
+# PR #8389: the update changed the logging prefix and date source in place.
+UPD_LOGGING="$(vector_logging "${BUCKET_NAME}")" || exit 1
+UPD_LOGGING_WANT="$(expected_logging "${LOG_BUCKET}" 'vlogs-updated/' 'DeliveryTime')"
+if [ "$(jq -cS . <<<"${UPD_LOGGING}")" != "$(jq -cS . <<<"${UPD_LOGGING_WANT}")" ]; then
+  echo "FAIL: after update, VectorBucket logging is ${UPD_LOGGING}, expected ${UPD_LOGGING_WANT} (PR #8389)" >&2
+  exit 1
+fi
+echo "    OK: VectorBucket logging updated in place { vlogs-updated/, DeliveryTime } (PR #8389)"
+
 # Issue #5309: the redeploy must keep the nameless bucket's generated name (no
 # replacement, no second bucket).
 UPD_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
@@ -262,6 +328,35 @@ if [ "${UPD_NAMELESS_NAME}" != "${NAMELESS_NAME}" ]; then
   exit 1
 fi
 echo "    OK: nameless VectorBucket kept its generated name across the update"
+
+# --- Phase 1.6: LoggingConfiguration removal (PR #8389) ----------------
+# CDKD_TEST_REMOVAL=true drops LoggingConfiguration, keeping the update mode so
+# the tags stay as Phase 1.5 left them (the retained sibling). CloudFormation
+# turns logging off on this removal (measured: GetVectorBucketLogging then
+# answers an empty status), so cdkd must too.
+echo "==> Phase 1.6: LoggingConfiguration removal (CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true)"
+CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --yes
+RM_LOGGING="$(vector_logging "${BUCKET_NAME}")" || exit 1
+if [ "$(jq -c 'if . == null then {} else . end' <<<"${RM_LOGGING}")" != "{}" ]; then
+  echo "FAIL: after the removal, VectorBucket logging is ${RM_LOGGING}, expected an empty status (logging off, as CloudFormation leaves it; PR #8389)" >&2
+  exit 1
+fi
+RM_TAGS_JSON=$(aws s3vectors list-tags-for-resource \
+  --resource-arn "${BUCKET_ARN}" --region "${REGION}" \
+  --query 'tags' --output json)
+if [ "$(echo "${RM_TAGS_JSON}" | jq -r '.env // empty')" != "cdkd-integ-updated" ]; then
+  echo "FAIL: after the logging removal, tag 'env' changed (the retained sibling; raw tags: ${RM_TAGS_JSON})" >&2
+  exit 1
+fi
+DRIFT_RM="$(vector_bucket_drift)" || exit 1
+if [ "${DRIFT_RM}" != "clean" ]; then
+  echo "FAIL: cdkd drift reports the VectorBucket ${DRIFT_RM} after the logging removal (PR #8389)" >&2
+  exit 1
+fi
+echo "    OK: LoggingConfiguration removal turned logging off, tags kept, drift clean (PR #8389)"
 
 # --- Phase 1.9: an out-of-stack index refuses the destroy (#6749) ------
 # CloudFormation's delete handler holds only s3vectors:DeleteVectorBucket, so a
@@ -363,4 +458,4 @@ fi
 echo "    OK: CMK scheduled for deletion (PendingDeletion)"
 
 echo ""
-echo "==> s3-vectors test passed (Tags backfill + #1385 CMK encryption + #5309 generated name + clean destroy)"
+echo "==> s3-vectors test passed (Tags backfill + #1385 CMK encryption + #5309 generated name + #8389 logging + clean destroy)"
