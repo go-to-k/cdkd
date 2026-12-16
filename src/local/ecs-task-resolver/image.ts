@@ -178,7 +178,9 @@ export function parseContainerImage(
       joinResolved.reason === 'one or more Fn::Join elements could not be resolved');
   const isJoin = !!raw && typeof raw === 'object' && 'Fn::Join' in raw;
   const gap =
-    elementsUnresolved && isJoin ? repositoryImageGap(raw, resources, context) : undefined;
+    elementsUnresolved && isJoin
+      ? repositoryImageGap(raw, resources, context, 'run-task')
+      : undefined;
   if (gap) {
     return sameStackEcrImage(
       containerName,
@@ -294,7 +296,7 @@ function imageResolutionContext(
 ): EcsImageResolutionContext | undefined {
   const byRepo = context?.imagePseudoParameters;
   if (!byRepo) return context;
-  const ref = imageRepositoryReference(raw, resources);
+  const ref = imageRepositoryReference(raw, resources, 'run-task');
   if (!ref) return context;
   const { pseudoParameters: _run, ...rest } = context;
   const own = byRepo[ref.repoLogicalId];

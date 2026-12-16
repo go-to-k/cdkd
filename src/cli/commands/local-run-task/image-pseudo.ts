@@ -81,5 +81,6 @@ export async function imagePseudoParametersForTask(args: {
     run: { pseudo: runPseudo, side: realAwsException('STS') },
     lookupAccount: args.lookup,
     stackName: withDeployedStackName(undefined, options, candidate.stackName).stackName,
+    consumer: 'run-task',
   });
 }

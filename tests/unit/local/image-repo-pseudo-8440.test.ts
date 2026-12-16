@@ -799,8 +799,9 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
   // own Join walk refuses without one (`findEcrRepositoryRefInTree` reads every
   // arm); without a state source it is cdk-local's refusal, so that row runs
   // with a loaded state only. The ACCOUNT need over-approximates: an unselected
-  // `${AWS::AccountId}` costs one STS call per run (as on main; it was 0 before
-  // the over-approximation).
+  // `${AWS::AccountId}` costs one STS call per run that main did NOT make (main
+  // asked STS only for a selected pseudo parameter); a deliberate cost, never
+  // a lost value.
   it.each([
     ['${Repo}', { 'Fn::Sub': '${Repo}' }, true, false],
     ['${AWS::AccountId}', { 'Fn::Sub': '${AWS::AccountId}' }, true, true],
@@ -920,7 +921,9 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
   // An ARN asks for no account, recorded or not, in either spelling (no
   // `AWS::AccountId` token); `${AWS::AccountId}` named ANYWHERE asks for it,
   // an unselected arm or an unused Sub variable included (the account need
-  // over-approximates; the unused-variable row went 0 -> 1, as on main).
+  // over-approximates). Main asked STS on every invoke-agentcore run, so these
+  // rows match main only because of that; the PR keeps the call for them while
+  // dropping it for a literal or ARN-only env.
   it.each([
     ['Fn::GetAtt Q.Arn, recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, true, false],
     ['${Q.Arn}, recorded', { 'Fn::Sub': '${Q.Arn}' }, true, false],
@@ -1009,8 +1012,9 @@ describe('round 5: shapes the pre-PR head resolved keep resolving (go-to-k/cdkd#
     expect(sts.calls).toEqual([]);
   });
 
-  // Over-approximated: an unselected arm naming the account costs one STS call
-  // (0 -> 1, as on main).
+  // Over-approximated: an unselected arm naming the account costs one STS call.
+  // Main asked STS on every invoke-agentcore run, so this matches main only
+  // because of that.
   it('invoke-agentcore: ${AWS::AccountId} only in an unselected arm of an external image asks STS once', async () => {
     const image = {
       'Fn::Join': [
@@ -1403,4 +1407,111 @@ describe('account need over-approximates: shapes the pre-PR head resolved (go-to
       );
     }
   );
+});
+
+describe('a multi-key top-level image is read in its own command order (go-to-k/cdkd#8440)', () => {
+  const SOURCES2 = [SOURCES[0]!, SOURCES[1]!];
+  const ACCOUNT_SUB = '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1';
+
+  it.each(
+    SOURCES2.flatMap((source) => [
+      ['Fn::Sub', source, { 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Sub': ACCOUNT_SUB }] as const,
+      [
+        'Fn::Join',
+        source,
+        {
+          'Fn::GetAtt': ['Bucket', 'Arn'],
+          'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']],
+        },
+      ] as const,
+    ])
+  )(
+    'run-task: a non-repository Fn::GetAtt beside an image %s is skipped, as the resolver skips it',
+    async (_, source, image) => {
+      const stack = taskStack(image);
+      (stack.template.Resources as Record<string, unknown>)['Bucket'] = { Type: 'AWS::S3::Bucket' };
+      const { context } = await buildEcsImageResolutionContext(stack, provider(source, 'us-east-1') as never, {
+        ...source.options,
+        region: 'us-east-1',
+      } as never);
+      expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+        kind: 'ecr',
+        uri: `${source.account}.dkr.ecr.us-east-1.amazonaws.com/x:1`,
+      });
+    }
+  );
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'invoke-agentcore: an image Fn::Sub beside a repository Fn::Join is read first and keeps the run account (%s)',
+    async (_, source) => {
+      const join = SHAPES.find((s) => s.name === 'fromEcrRepository Fn::Join')!.image as Record<string, unknown>;
+      const stack = agentStack({ 'Fn::Sub': ACCOUNT_SUB, ...join });
+      const { context } = await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'us-east-1') as never,
+        { ...source.options, region: 'us-east-1' } as never,
+        'Agent'
+      );
+      expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+        `${source.account}.dkr.ecr.us-east-1.amazonaws.com/x:1`
+      );
+    }
+  );
+
+  // Which root key WINS, per consumer: each case needs only what the winner reads.
+  it('run-task: a repository Fn::GetAtt wins over an image Fn::Sub', async () => {
+    const stack = taskStack({ 'Fn::GetAtt': ['Repo', 'RepositoryUri'], 'Fn::Sub': 'public.ecr.aws/x/y:1' });
+    expect(detectEcsImageResolutionNeeds(stack).needsStateResources).toBe(true);
+    const { context } = await buildEcsImageResolutionContext(stack, provider(SOURCES[1]!, 'cn-north-1') as never, {
+      ...SOURCES[1]!.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'ecr',
+      uri: `${inRegion(CALLER, 'cn-north-1')}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}`,
+    });
+  });
+
+  it('run-task: an image Fn::Join wins over an Fn::Sub naming the repository', async () => {
+    const stack = taskStack({
+      'Fn::Join': ['', ['public.ecr.aws/x/y:1']],
+      'Fn::Sub': '${Repo.RepositoryUri}:v1',
+    });
+    expect(detectEcsImageResolutionNeeds(stack).needsStateResources).toBe(false);
+    const { context } = await buildEcsImageResolutionContext(stack, undefined, { region: 'us-east-1' } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      kind: 'public',
+      uri: 'public.ecr.aws/x/y:1',
+    });
+  });
+
+  it("invoke-agentcore: an Fn::Sub naming the repository wins over an Fn::Join and builds from the record's region", async () => {
+    const stack = agentStack({
+      'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2',
+      'Fn::Join': ['', ['public.ecr.aws/x/y:1']],
+    });
+    const { context } = await buildAgentCoreImageContext(
+      stack,
+      provider(SOURCES[1]!, 'cn-north-1') as never,
+      { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
+      'Agent'
+    );
+    expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+      `${inRegion(CALLER, 'cn-north-1')}.dkr.ecr.cn-north-1.amazonaws.com.cn/${REPO}:v2`
+    );
+  });
+
+  it("run-task: the winning Fn::Join alone is read, so it builds from the record's region", async () => {
+    const stack = taskStack({
+      'Fn::Join': ['', ['123456789012.dkr.ecr.', { Ref: 'AWS::Region' }, '.amazonaws.com/', { Ref: 'Repo' }]],
+      'Fn::Sub': 'public.ecr.aws/x/y:1',
+    });
+    const { context } = await buildEcsImageResolutionContext(stack, provider(SOURCES[1]!, 'cn-north-1') as never, {
+      ...SOURCES[1]!.options,
+      region: 'us-east-1',
+    } as never);
+    expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+      uri: `123456789012.dkr.ecr.cn-north-1.amazonaws.com/${REPO}`,
+    });
+  });
 });

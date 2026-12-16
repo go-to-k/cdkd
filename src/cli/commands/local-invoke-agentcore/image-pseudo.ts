@@ -114,7 +114,7 @@ export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: st
     // A same-stack repository image builds with its own account
     // (`agentCoreImagePseudoParameters`); everything else the resolver
     // substitutes is scanned whole (`mentionsAccountId`).
-    const artifact = imageRepositoryReference(uri, resources)
+    const artifact = imageRepositoryReference(uri, resources, 'invoke-agentcore')
       ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
       : props['AgentRuntimeArtifact'];
     return mentionsAccountId([
@@ -169,6 +169,7 @@ export async function agentCoreImagePseudoParameters(
     run: { pseudo: runPseudo, side: realAwsException('STS') },
     lookupAccount: lookup,
     stackName: runPseudo?.stackName,
+    consumer: 'invoke-agentcore',
   });
 }
 
@@ -231,7 +232,7 @@ export function resolveAgentCoreTargetWithImageContext(
     stacks[at] ?? stacks.find((s) => s.stackName === rest.stack.stackName) ?? rest.stack;
   const resources = original.template.Resources ?? {};
   const uri = containerUriOf(resources[rest.logicalId]);
-  const ref = imageRepositoryReference(uri, resources);
+  const ref = imageRepositoryReference(uri, resources, 'invoke-agentcore');
   const byRepo = context?.imagePseudoParameters;
   let imageContext: AgentCoreImageContext | undefined = context;
   if (ref && byRepo && context) {
@@ -256,7 +257,7 @@ export function resolveAgentCoreTargetWithImageContext(
   } catch (err) {
     const gap =
       err instanceof AgentCoreResolutionError && uri && typeof uri === 'object' && 'Fn::Join' in uri
-        ? repositoryImageGap(uri, resources, imageContext)
+        ? repositoryImageGap(uri, resources, imageContext, 'invoke-agentcore')
         : undefined;
     if (!gap) throw err;
     const cause =

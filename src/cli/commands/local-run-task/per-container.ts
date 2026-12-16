@@ -275,7 +275,7 @@ export async function applyPerContainerImages(
     // Only a group routing ECR apart from `Parameters` reads another copy's repository.
     if (realAwsException('ECR', group.workload) === realAwsException('ECR')) continue;
     const names = group.names.filter(
-      (n) => imageRepositoryReference(rawImage(n), resources) !== undefined
+      (n) => imageRepositoryReference(rawImage(n), resources, 'run-task') !== undefined
     );
     if (names.length === 0) continue;
     const own$ = await group.record();

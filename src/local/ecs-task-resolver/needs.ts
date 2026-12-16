@@ -231,11 +231,11 @@ function inspectImageForSubstitutions(
   const none = { pseudo: false, account: false, state: false };
   // The one intrinsic the resolver reads the image as, whatever its other
   // keys: `Fn::GetAtt`, `Fn::Join` or `Fn::Sub` (`imageIntrinsicRoot`).
-  const root = imageIntrinsicRoot(image);
+  const root = imageIntrinsicRoot(image, 'run-task', resources);
   if (root === undefined) return none;
   // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
   // builds its pseudo parameters from (go-to-k/cdkd#8440).
-  const selected = imageRepositoryReference(image, resources) !== undefined;
+  const selected = imageRepositoryReference(image, resources, 'run-task') !== undefined;
   const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
   // The STATE need mirrors the image resolver (over-asking it refuses runs):
   // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY Join

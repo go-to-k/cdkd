@@ -26,6 +26,7 @@ import type { TemplateResource } from '../types/resource.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { injectiveKey } from '../state/record-keys.js';
 import {
+  type ImageConsumer,
   imageIntrinsicRoot,
   mentionsAccountId,
   walkImageIntrinsic,
@@ -57,9 +58,10 @@ function recordedAttr(record: StateResources[string] | undefined, attr: string):
 export function imageRepositoryReference(
   image: unknown,
   resources: Record<string, TemplateResource>,
+  consumer: ImageConsumer,
   stateResources?: StateResources
 ): { repoLogicalId: string; needsAccount: boolean } | undefined {
-  const root = imageIntrinsicRoot(image);
+  const root = imageIntrinsicRoot(image, consumer, resources);
   if (root === undefined) return undefined;
   const isRepo = (lid: string) => resources[lid]?.Type === REPO_TYPE;
   const attrNeedsAccount = (lid: string, attr: string) =>
@@ -105,10 +107,11 @@ export function imageRepositoryReference(
 export function repositoryImageGap(
   image: unknown,
   resources: Record<string, TemplateResource>,
-  context: Pick<ImageResolutionContext, 'stateResources' | 'pseudoParameters'> | undefined
+  context: Pick<ImageResolutionContext, 'stateResources' | 'pseudoParameters'> | undefined,
+  consumer: ImageConsumer
 ): { repoLogicalId: string; cause: 'no-state' | 'no-record' | 'no-account' } | undefined {
   const records = context?.stateResources;
-  const ref = imageRepositoryReference(image, resources, records);
+  const ref = imageRepositoryReference(image, resources, consumer, records);
   if (!ref) return undefined;
   const at = (cause: 'no-state' | 'no-record' | 'no-account') => ({
     repoLogicalId: ref.repoLogicalId,
@@ -141,10 +144,12 @@ export async function buildImageRepoPseudoParameters(args: {
   lookupAccount: (realAws: boolean, region: string) => Promise<string | undefined>;
   /** `${AWS::StackName}`, as the run's pseudo parameters carry it. */
   stackName?: string | undefined;
+  /** Which command resolves these images (`imageIntrinsicRoot`). */
+  consumer: ImageConsumer;
 }): Promise<Record<string, PseudoParameters>> {
   const needs = new Map<string, boolean>();
   for (const image of args.images) {
-    const ref = imageRepositoryReference(image, args.resources, args.stateResources);
+    const ref = imageRepositoryReference(image, args.resources, args.consumer, args.stateResources);
     if (!ref || !Object.hasOwn(args.stateResources, ref.repoLogicalId)) continue;
     needs.set(ref.repoLogicalId, (needs.get(ref.repoLogicalId) ?? false) || ref.needsAccount);
   }

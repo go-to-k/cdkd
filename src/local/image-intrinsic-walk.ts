@@ -103,24 +103,64 @@ export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor):
   for (const value of Object.values(obj)) walkImageIntrinsic(value, visit);
 }
 
+/** Which command resolves the image: each reads a multi-key top-level image in its own order. */
+export type ImageConsumer = 'run-task' | 'invoke-agentcore';
+
 /**
- * The one intrinsic a TOP-LEVEL image is read as, whatever its other keys: the
- * resolvers read `Fn::GetAtt`, `Fn::Join` and `Fn::Sub` by key
- * (`tryResolveImageGetAtt` / `tryResolveImageFnJoin` ~3293 / the template).
+ * The one intrinsic a TOP-LEVEL image is read as, whatever its other keys, in
+ * the order its consumer's resolver tries them:
+ * - `run-task` (`parseContainerImage`, `ecs-task-resolver/image.ts`): a
+ *   `Fn::GetAtt` only when it names a repository's `RepositoryUri` / `Arn`
+ *   (`tryResolveImageGetAtt`, any other is skipped), then `Fn::Join`
+ *   (cdk-local `tryResolveImageFnJoin` ~3293), then the `Fn::Sub` template;
+ * - `invoke-agentcore` (cdk-local `resolveImageUri` ~5152-5168): the
+ *   `Fn::Sub` template first, then `Fn::Join`; a `Fn::GetAtt` is never read.
  */
-export function imageIntrinsicRoot(image: unknown): Record<string, unknown> | undefined {
+export function imageIntrinsicRoot(
+  image: unknown,
+  consumer: ImageConsumer,
+  resources: Record<string, { Type?: string }>
+): Record<string, unknown> | undefined {
   if (!image || typeof image !== 'object' || Array.isArray(image)) return undefined;
   const obj = image as Record<string, unknown>;
-  for (const key of ['Fn::GetAtt', 'Fn::Join', 'Fn::Sub']) {
-    if (key in obj) return { [key]: obj[key] };
+  const sub = obj['Fn::Sub'];
+  const hasSub =
+    consumer === 'invoke-agentcore'
+      ? (typeof sub === 'string' && sub.length > 0) ||
+        (Array.isArray(sub) && typeof sub[0] === 'string')
+      : 'Fn::Sub' in obj;
+  if (consumer === 'invoke-agentcore') {
+    if (hasSub) return { 'Fn::Sub': sub };
+    return 'Fn::Join' in obj ? { 'Fn::Join': obj['Fn::Join'] } : undefined;
   }
-  return undefined;
+  if ('Fn::GetAtt' in obj && repositoryGetAtt(obj['Fn::GetAtt'], resources)) {
+    return { 'Fn::GetAtt': obj['Fn::GetAtt'] };
+  }
+  if ('Fn::Join' in obj) return { 'Fn::Join': obj['Fn::Join'] };
+  return hasSub ? { 'Fn::Sub': sub } : undefined;
+}
+
+/** `tryResolveImageGetAtt`'s filter: a repository's `RepositoryUri` or `Arn`. */
+function repositoryGetAtt(arg: unknown, resources: Record<string, { Type?: string }>): boolean {
+  let lid: unknown;
+  let attr: unknown;
+  if (Array.isArray(arg) && arg.length === 2) [lid, attr] = arg;
+  else if (typeof arg === 'string' && arg.indexOf('.') > 0) {
+    lid = arg.slice(0, arg.indexOf('.'));
+    attr = arg.slice(arg.indexOf('.') + 1);
+  }
+  return (
+    typeof lid === 'string' &&
+    resources[lid]?.Type === 'AWS::ECR::Repository' &&
+    (attr === 'RepositoryUri' || attr === 'Arn')
+  );
 }
 
 /**
  * Whether `node` names `${AWS::AccountId}` ANYWHERE: a `Ref: AWS::AccountId`
- * object or a string holding `${AWS::AccountId}`, in any key, value, arm or
- * `Fn::Sub` variable, read or not (go-to-k/cdkd#8440). The ACCOUNT need is a
+ * object or a string holding `${AWS::AccountId}`, in any value, arm or
+ * `Fn::Sub` variable, read or not (go-to-k/cdkd#8440). Key NAMES are not
+ * scanned: no resolver substitutes a key. The ACCOUNT need is a
  * deliberate over-approximation: a missing account breaks a value, an extra
  * STS call only costs time, and the resolvers read more than any one shape
  * (multi-key `Fn::GetStackOutput` arguments, an import inside an unused
@@ -131,7 +171,6 @@ export function mentionsAccountId(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
   if (Array.isArray(node)) return node.some(mentionsAccountId);
   for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-    if (key.includes('${AWS::AccountId}')) return true;
     if (key === 'Ref' && value === 'AWS::AccountId') return true;
     if (mentionsAccountId(value)) return true;
   }
