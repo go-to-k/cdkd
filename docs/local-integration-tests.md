@@ -32,8 +32,15 @@ Each `cdkd local` command runs one kind of code:
 | A Lambda MicroVM | [`cdkd local start-microvm`](local-start-microvm.md) |
 
 The examples below use `cdkd local invoke`. Every command in the table takes
-the same `--from-state`, `--aws-emulator` and `--env-vars` flags; for an ECS
-task the `--env-vars` file is keyed by container name.
+the same `--from-state`, `--aws-emulator` and `--env-vars` flags. What the
+`--env-vars` file can set differs by command; each command's page has its
+shape.
+
+> [!NOTE]
+> A stack with a Docker image asset cannot be deployed into AWS Emulator.
+> Keep container-image functions and ECS tasks in a stack you do not deploy
+> there: `cdkd local` builds their images on your machine. See
+> [A Docker image asset is refused](aws-emulator.md#a-docker-image-asset-is-refused).
 
 ```bash
 # deploy a test copy of the stack into AWS Emulator
