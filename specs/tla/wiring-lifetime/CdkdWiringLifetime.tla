@@ -22,15 +22,15 @@
                   `--keep-running`: the `retainTask` callback,
                   command.ts:241-265, no wait.  With Fix, a Docker client
                   (`identity` set) calls `recordTaskKeepingWiring`
-                  (detached-wiring.ts:29): `keepWiringTempDirs()` hands the
+                  (detached-wiring.ts:30): `keepWiringTempDirs()` hands the
                   dirs over (cdk-local's `keepTempFiles`: writes the `kept`
                   marker, drops `owner.pid`, takes them off the dispose
                   list), a dir whose marker could not be written
                   (`markerFails`) is warned about and left out of the record
-                  (detached-wiring.ts:36), and `recordTask` lists the rest
+                  (detached-wiring.ts:39), and `recordTask` lists the rest
                   (detached-record.ts:119).  A record that cannot be written
                   (`recordFails`) releases the recorded dirs at once
-                  (detached-wiring.ts:45) and the run removes its containers
+                  (detached-wiring.ts:48) and the run removes its containers
                   (`doomed`).  A client with no engine id (`identity` unset)
                   keeps the dirs and names them: under `--detach` at
                   command.ts:666 and :676, BEFORE the wait when
