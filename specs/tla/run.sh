@@ -99,6 +99,9 @@ BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secre
 # secret-slot/CdkdSecretSlot.tla (#8351).
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
+# rule-revert/CdkdRuleRevert.tla (#8391).
+CI_CONFIGS="$CI_CONFIGS rule-revert/R"
+BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"
@@ -132,6 +135,7 @@ module_for() {
     topic-recreate) echo CdkdTopicRecreate.tla ;;
     secret-attachment) echo CdkdSecretAttachment.tla ;;
     secret-slot) echo CdkdSecretSlot.tla ;;
+    rule-revert) echo CdkdRuleRevert.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }

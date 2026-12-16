@@ -10,15 +10,15 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 ## Important Files
 
-- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts** (#8351), **lambda-{version,alias}-provider.ts** (#8357): emulator-only.
+- **register-providers.ts** - Registers lazy **provider-classes.ts** exports (#4521). **rds-parameter-group-provider.ts**, **secretsmanager-secret-target-attachment-provider.ts**, **secretsmanager-{resource-policy,rotation-schedule}-provider.ts** (#8351), **lambda-{version,alias}-provider.ts** (#8357), **elbv2-listener-rule-emulator-provider.ts** (#8391): emulator-only.
 
 - **provider-registry.ts** - The ROUTING decision: Custom Resource -> CR provider; a `provisionedBy: 'cc-api'` record -> CC, STICKY unless `wouldReturnToSdkProvider` (also `cdkd diff`'s) says no (escapes: `STICKY_CC_MIGRATION_EXEMPT` in **provider-registry/sticky-exempt.ts**, read as TEXT by 2 generators, #2719; differing ids: strict normalizer, **sticky-exempt-physical-id.ts**, #5654); an SDK provider with no SDK-unwired property -> it; else -> CC, unless `NON_PROVISIONABLE` / `disableCcApiFallback` refuse. **DELETE logic too**, `integ-destroy`-scoped. Bodies: **provider-registry/** (#5835), same scope.
 
-- **name-lookup.ts** - `lookupNames` helpers (#4705). `withApiLimit` is PROCESS-wide per API key (`deploy --all` shares one); new lookups use it.
+- **name-lookup.ts** - `lookupNames` helpers (#4705). `withApiLimit` is PROCESS-wide per API key; new lookups use it.
 
-- **import-helpers.ts** - `resolveExplicitPhysicalId` + `normalizeAwsTagsToCfn` for `import()`; strips `aws:` tags.
+- **import-helpers.ts** - `resolveExplicitPhysicalId` + `normalizeAwsTagsToCfn` (strips `aws:` tags).
 
-- **data-delete-intent.ts** - CDK auto-delete tag keys. S3 auto-empties, ECR sends `force: true`, ONLY with the tag, `EmptyOnDelete: true` or `DeleteContext.forceDataDelete`.
+- **data-delete-intent.ts** - CDK auto-delete tag keys. S3 empties, ECR sends `force: true`, ONLY with the tag, `EmptyOnDelete: true` or `DeleteContext.forceDataDelete`.
 
 - **region-check.ts** - `DeleteContext` + `assertRegionMatch()`: region unset/empty -> no-op; mismatch or unresolvable client region -> non-retryable refusal.
 
@@ -44,7 +44,7 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **not-gone.ts** - `markNotGone`: a delete failure not the resource's own not-found; already-deleted classifiers refuse it, retries untouched (#5228). LEAF.
 
-- **ec2-instance-state.ts** - `isSettledInstanceState`: only `pending` / NO state is unsettled; LEAF.
+- **ec2-instance-state.ts** - `isSettledInstanceState`: `pending` / NO state is unsettled.
 
 - **changed-properties-consumers.ts** - `changedProperties` readers (#5112) whose readback returns the keys read get its NoEcho readback. LEAF.
 

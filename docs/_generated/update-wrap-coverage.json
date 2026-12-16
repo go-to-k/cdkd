@@ -1,7 +1,7 @@
 {
   "summary": {
-    "classifiedCount": 110,
-    "wrapped": 102,
+    "classifiedCount": 111,
+    "wrapped": 103,
     "noAws": 8,
     "gap": 0,
     "unguardedWrap": 0,
@@ -284,6 +284,14 @@
     {
       "file": "elbv2-listener-certificate-provider.ts",
       "className": "ELBv2ListenerCertificateProvider",
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
+      "unguardedWrapMethods": [],
+      "unresolvedCallees": []
+    },
+    {
+      "file": "elbv2-listener-rule-emulator-provider.ts",
+      "className": "EmulatorListenerRuleProvider",
       "bucket": "wrapped",
       "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],

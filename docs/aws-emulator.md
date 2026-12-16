@@ -675,6 +675,21 @@ A version or alias that an earlier deploy created through the emulator's
 Cloud Control does not exist. Destroy that stack and deploy it again once,
 passing `--aws-emulator` both times.
 
+### A load balancer listener rule is missing
+
+With `--aws-emulator`, cdkd creates an
+`AWS::ElasticLoadBalancingV2::ListenerRule` itself with `CreateRule`, as
+CloudFormation does on AWS, with its actions, conditions, transforms and
+tags. An update moves a changed `Priority` with `SetRulePriorities` and
+sends changed actions, conditions or transforms with `ModifyRule`; removing
+`Transforms` resets them. A changed `ListenerArn` replaces the rule. `Ref`
+and `Fn::GetAtt RuleArn` return the rule ARN, and `Fn::GetAtt IsDefault`
+returns `false`. On real AWS, the type still uses Cloud Control.
+
+A rule that an earlier deploy created through the emulator's Cloud Control
+does not exist. Destroy that stack and deploy it again once, passing
+`--aws-emulator` both times.
+
 ### The deploy warns that the emulator stores a type without creating it
 
 ```text
@@ -692,8 +707,8 @@ those resources out of the stack you deploy to the emulator.
 The types cdkd warns about are the ones measured on AWS Emulator, among them
 `AWS::Logs::MetricFilter`,
 `AWS::Logs::SubscriptionFilter`, `AWS::CloudWatch::Dashboard`,
-`AWS::Cognito::UserPoolClient`, `AWS::EC2::LaunchTemplate` and
-`AWS::Redshift::Cluster`. The list is `EMULATOR_CC_NOOP_TYPES` in
+`AWS::Cognito::UserPoolClient`, `AWS::EC2::LaunchTemplate`,
+`AWS::ElasticLoadBalancingV2::TrustStore` and `AWS::Redshift::Cluster`. The list is `EMULATOR_CC_NOOP_TYPES` in
 [`emulator-cc-noop-types.ts`](https://github.com/go-to-k/cdkd/blob/main/src/provisioning/emulator-cc-noop-types.ts).
 
 A type that goes through the emulator's Cloud Control and has not been

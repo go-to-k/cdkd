@@ -945,9 +945,9 @@ export function initializeRules(this: ReplacementRulesRegistry): void {
 
   // ELBv2 ListenerRule — `ListenerArn` is create-only (and write-only). The
   // schema fallback replaces on it as a plain reference (go-to-k/cdkd#4701),
-  // but the committed create-only snapshot has no ListenerRule, so with
-  // `DescribeType` denied only this entry does. When the listener is replaced (a
-  // `--recreate-via-*` target, or a `LoadBalancerArn` change), AWS deletes
+  // and so does the committed create-only snapshot when `DescribeType` is
+  // denied; this entry holds it whatever either answers. When the listener
+  // is replaced (a `--recreate-via-*` target, or a `LoadBalancerArn` change), AWS deletes
   // its rules with the old one, so the rule must be re-created on the new
   // listener — an in-place update of the deleted rule fails `NotFound`
   // (go-to-k/cdkd#4689). Only `ListenerArn` is named: the other properties

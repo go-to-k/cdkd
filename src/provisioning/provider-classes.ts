@@ -65,6 +65,7 @@ export { AgentCoreEvaluatorProvider } from './providers/agentcore-evaluator-prov
 export { StepFunctionsProvider } from './providers/stepfunctions-provider.js';
 export { ECSProvider } from './providers/ecs-provider.js';
 export { ELBv2Provider } from './providers/elbv2-provider.js';
+export { EmulatorListenerRuleProvider } from './providers/elbv2-listener-rule-emulator-provider.js';
 export { ELBv2ListenerCertificateProvider } from './providers/elbv2-listener-certificate-provider.js';
 export { EC2VPNGatewayRoutePropagationProvider } from './providers/ec2-vpn-gateway-route-propagation-provider.js';
 export { RDSProvider } from './providers/rds-provider.js';

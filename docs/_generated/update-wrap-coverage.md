@@ -12,8 +12,8 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 
 ## Summary
 
-- Provider classes with `update()`: **110**
-- Wrapped: **102**
+- Provider classes with `update()`: **111**
+- Wrapped: **103**
 - No AWS call in update(): **8**
 - **Unwrapped-send gaps (blocks CI): 0**
 - **Unguarded wraps (blocks CI): 0**
@@ -63,6 +63,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `EFSProvider` | `efs-provider.ts` | wrapped |
 | `ElastiCacheProvider` | `elasticache-provider.ts` | wrapped |
 | `ELBv2ListenerCertificateProvider` | `elbv2-listener-certificate-provider.ts` | wrapped |
+| `EmulatorListenerRuleProvider` | `elbv2-listener-rule-emulator-provider.ts` | wrapped |
 | `ELBv2Provider` | `elbv2-provider.ts` | wrapped |
 | `EMRClusterProvider` | `emr-cluster-provider.ts` | wrapped |
 | `EMRInstanceFleetConfigProvider` | `emr-instance-fleet-config-provider.ts` | wrapped |

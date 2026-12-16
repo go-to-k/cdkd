@@ -71,6 +71,7 @@ part of the type name.
 | EFS | `AWS::EFS::AccessPoint`, `AWS::EFS::FileSystem`, `AWS::EFS::MountTarget` |
 | ElastiCache | `AWS::ElastiCache::CacheCluster`, `AWS::ElastiCache::SubnetGroup` |
 | ElasticLoadBalancingV2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate`, `AWS::ElasticLoadBalancingV2::LoadBalancer`, `AWS::ElasticLoadBalancingV2::TargetGroup` |
+| ElasticLoadBalancingV2 on [AWS Emulator](aws-emulator.md#a-load-balancer-listener-rule-is-missing) only | `AWS::ElasticLoadBalancingV2::ListenerRule`. On real AWS it uses Cloud Control. |
 | EMR | `AWS::EMR::Cluster`, `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
 | Events | `AWS::Events::Archive`, `AWS::Events::EventBus`, `AWS::Events::Rule` |
 | FSx | `AWS::FSx::FileSystem` |

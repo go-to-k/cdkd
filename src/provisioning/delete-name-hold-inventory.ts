@@ -621,6 +621,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
   'AWS::ECS::TaskDefinition': unnamed(
     `${API}AmazonECS/latest/APIReference/API_RegisterTaskDefinition.html (each registration gets a new revision of the family)`
   ),
+  'AWS::ElasticLoadBalancingV2::ListenerRule': unnamed(
+    `${API}elasticloadbalancing/latest/APIReference/API_DeleteRule.html (AWS generates the rule ARN; DeleteRule frees the priority synchronously; SDK provider is emulator-only)`
+  ),
   'AWS::ElasticLoadBalancingV2::ListenerCertificate': unnamed(
     `${API}elasticloadbalancing/latest/APIReference/API_RemoveListenerCertificates.html (a certificate list on a listener, removed synchronously)`
   ),

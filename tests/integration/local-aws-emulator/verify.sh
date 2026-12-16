@@ -22,6 +22,8 @@
 #      Two versions of a function exist, and its alias points at the first,
 #      routes a quarter of its traffic to the second, holds provisioned
 #      concurrency and answers an invoke of its ARN (go-to-k/cdkd#8357).
+#      The listener holds one rule at priority 10 with a path condition, and
+#      the deploy did not warn about the rule type (go-to-k/cdkd#8391).
 #   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
 #      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
 #      Deny (the queue and bucket no policy, the topic its default), and the
@@ -38,7 +40,11 @@
 #      dbClusterIdentifier), the rotation moved to rate(20 days) and the
 #      resource policy's statement replaced (go-to-k/cdkd#8351), and the
 #      alias moved to the second version with its routing and provisioned
-#      concurrency removed (go-to-k/cdkd#8357).
+#      concurrency removed (go-to-k/cdkd#8357), and the listener rule moved
+#      in place to priority 20 with a host condition, a fixed response, a URL
+#      rewrite and tag v2; `cdkd drift` then reads it clean, reports an
+#      out-of-band priority and condition change, and `drift --revert`
+#      restores both (go-to-k/cdkd#8391).
 #      Assert the table was updated in place (CreationDateTime unchanged), the
 #      GSI and memory reached the emulator, and a local invoke sees the new
 #      env value.
@@ -46,12 +52,18 @@
 #      emulator has no `cdk bootstrap` SSM parameter, naming it
 #      (go-to-k/cdkd#6410), and plans every resource once the parameter exists,
 #      types the emulator's registry lacks included (go-to-k/cdkd#6411).
+#   4c. A deploy that fails after updating an RDS parameter group and the
+#      listener rule (priority 30, /flip/*), then `cdkd rollback`, which
+#      restores both (go-to-k/cdkd#8391 for the rule).
 #   4d. Rename the secret attachment (the old record's delete keeps the new
-#      one's keys), then remove it (only the credentials remain)
+#      one's keys; the same step drops the rule's URL rewrite, a reset), then
+#      remove it (only the credentials remain)
 #      (go-to-k/cdkd#8349); the same step removes the rotation schedule and
 #      the resource policy, which turns rotation off and deletes the policy
 #      (go-to-k/cdkd#8351), and removes the alias and the second version,
-#      which deletes both from the emulator (go-to-k/cdkd#8357).
+#      which deletes both from the emulator (go-to-k/cdkd#8357), and removes
+#      the listener rule, which leaves the listener only its default rule
+#      (go-to-k/cdkd#8391).
 #   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
 #      locally again, and every resource plus the state record is gone.
 #
@@ -129,7 +141,9 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_IGNORE_CONFIGURED_ENDPOINT_URLS
 while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
-unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN
+unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN CDKD_TEST_OIDC_CERT_ARN
+# The certificate THIS run imported, the only one its cleanup deletes.
+OIDC_CERT_IMPORTED=""
 # The DbPassword parameter's default in lib/: a dummy the emulator holds, compared, never printed.
 FIXTURE_DB_PASSWORD=cdkd-emulator-fixture-only
 export AWS_EC2_METADATA_DISABLED=true
@@ -145,6 +159,11 @@ DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-destroy.$$.log"
 INVOKE_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-invoke.$$.log"
 API_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-api.$$.log"
 EXPORT_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-export.$$.log"
+DRIFT_LOG="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-drift.$$.log"
+DRIFT_JSON="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-drift.$$.json"
+OIDC_KEY="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-oidc.$$.key"
+OIDC_CERT="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-oidc.$$.pem"
+OIDC_ACTIONS="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-oidc.$$.json"
 EVENT_FILE="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-event.$$.json"
 ALIAS_OUT="${TMPDIR:-/tmp}/cdkd-local-aws-emulator-alias.$$.json"
 API_PID=""
@@ -178,6 +197,10 @@ cleanup() {
 cleanup_body() { (
   set +eu
   stop_api
+  # The OIDC listener's imported certificate, should a failed run leave it.
+  if [ -n "${OIDC_CERT_IMPORTED:-}" ]; then
+    aws acm delete-certificate --certificate-arn "${OIDC_CERT_IMPORTED}" >/dev/null 2>&1
+  fi
   # The emulator keeps every resource in memory, so removing its container
   # discards the whole deployment, state bucket included.
   docker rm -f "${CONTAINER}" >/dev/null 2>&1
@@ -190,7 +213,7 @@ cleanup_body() { (
       ;;
     *) echo "WARN: teardown sweep refused: PORT '${PORT}' is not a port number" >&2 ;;
   esac
-  rm -f "${DEPLOY_LOG}" "${UPDATE_LOG}" "${DESTROY_LOG}" "${INVOKE_LOG}" "${API_LOG}" "${EXPORT_LOG}" "${EVENT_FILE}" "${ALIAS_OUT}"
+  rm -f "${DEPLOY_LOG}" "${UPDATE_LOG}" "${DESTROY_LOG}" "${INVOKE_LOG}" "${API_LOG}" "${EXPORT_LOG}" "${DRIFT_LOG}" "${DRIFT_JSON}" "${OIDC_KEY}" "${OIDC_CERT}" "${OIDC_ACTIONS}" "${EVENT_FILE}" "${ALIAS_OUT}"
   exit 0
 ) }
 trap cleanup EXIT
@@ -295,6 +318,25 @@ assert_secret_rotation() { # usage: assert_secret_rotation <schedule expression>
   echo "    OK: the secret rotates on $1 and holds policy statement $2"
 }
 
+# go-to-k/cdkd#8391: the stack's one listener rule, as the emulator's ELBv2 API reads it.
+assert_listener_rule() { # usage: assert_listener_rule <priority> <condition field> <condition value> <action type> <transform count> <tag value>
+  local actual expected="$1 $2 $3 $4 $5"
+  actual="$(aws elbv2 describe-rules --rule-arns "${LISTENER_RULE_ARN}" \
+    --query 'Rules[0].[Priority, Conditions[0].Field, (Conditions[0].PathPatternConfig.Values || Conditions[0].HostHeaderConfig.Values)[0], Actions[0].Type, length(Transforms || `[]`)]' \
+    --output text)" || return 1
+  actual="${actual//$'\t'/ }"
+  [ "${actual}" = "${expected}" ] || { echo "FAIL: listener rule ${LISTENER_RULE_ARN} reads '${actual}', expected '${expected}' (priority, condition, action, transform count)" >&2; exit 1; }
+  if [ "$4" = forward ]; then
+    actual="$(aws elbv2 describe-rules --rule-arns "${LISTENER_RULE_ARN}" --query 'Rules[0].Actions[0].TargetGroupArn' --output text)" || return 1
+    [ "${actual}" = "${RULE_TARGET_GROUP}" ] || { echo "FAIL: listener rule forwards to '${actual}', expected ${RULE_TARGET_GROUP}" >&2; exit 1; }
+  fi
+  actual="$(aws elbv2 describe-tags --resource-arns "${LISTENER_RULE_ARN}" --query "TagDescriptions[0].Tags[?Key=='cdkd-rule'].Value | [0]" --output text)" || return 1
+  [ "${actual}" = "$6" ] || { echo "FAIL: listener rule tag cdkd-rule reads '${actual}', expected '$6'" >&2; exit 1; }
+  actual="$(aws elbv2 describe-rules --listener-arn "${RULE_LISTENER}" --query 'Rules[?IsDefault==`false`].RuleArn' --output text)" || return 1
+  [ "${actual}" = "${LISTENER_RULE_ARN}" ] || { echo "FAIL: listener ${RULE_LISTENER} holds rules '${actual}', expected only ${LISTENER_RULE_ARN}" >&2; exit 1; }
+  echo "    OK: the listener holds the rule at priority $1 with $2 $3, a $4 action, $5 transform(s) and tag $6"
+}
+
 assert_secret_rotation_removed() {
   local enabled policy
   enabled="$(aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}" --query RotationEnabled --output text)" || return 1
@@ -373,6 +415,14 @@ STATE_BUCKET_EMU="cdkd-state-${ACCOUNT}"
 STATE_PREFIX="cdkd/${STACK}/${REGION}/"
 STATE_KEY="${STATE_PREFIX}state.json"
 echo "    OK: emulator healthy (account ${ACCOUNT}, region ${REGION})"
+# go-to-k/cdkd#8391: the HTTPS listener of the stack's OIDC rule needs a
+# certificate; a self-signed one imported into the emulator, exported so every
+# phase (and every `cdkd local` synth) declares the same listener and rule.
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_KEY}" -out "${OIDC_CERT}" -days 2 -subj /CN=cdkd-oidc.example.com 2>/dev/null
+CDKD_TEST_OIDC_CERT_ARN="$(aws acm import-certificate --certificate "fileb://${OIDC_CERT}" --private-key "fileb://${OIDC_KEY}" --query CertificateArn --output text)"
+case "${CDKD_TEST_OIDC_CERT_ARN}" in arn:aws:acm:*:certificate/?*) ;; *) echo "FAIL: no certificate ARN from the emulator's ACM" >&2; exit 1 ;; esac
+OIDC_CERT_IMPORTED="${CDKD_TEST_OIDC_CERT_ARN}"
+export CDKD_TEST_OIDC_CERT_ARN
 
 # --- Phase 1: deploy into the empty emulator ---------------------------------
 FORWARDER="$(node --input-type=module -e "import { LOOPBACK_FORWARDER_IMAGE } from 'cdk-local/internal'; console.log(LOOPBACK_FORWARDER_IMAGE)")"
@@ -419,7 +469,13 @@ ROTATION_FN="$(output_value "${DEPLOY_LOG}" RotationFnArn)"
 VERSION_A_ARN="$(output_value "${DEPLOY_LOG}" VersionAArn)"
 VERSION_B_ARN="$(output_value "${DEPLOY_LOG}" VersionBArn)"
 ALIAS_ARN="$(output_value "${DEPLOY_LOG}" AliasArn)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}" "VERSION_A_ARN=${VERSION_A_ARN}" "VERSION_B_ARN=${VERSION_B_ARN}" "ALIAS_ARN=${ALIAS_ARN}"; do
+RULE_LISTENER="$(output_value "${DEPLOY_LOG}" RuleListenerArn)"
+RULE_TARGET_GROUP="$(output_value "${DEPLOY_LOG}" RuleTargetGroupArn)"
+LISTENER_RULE_ARN="$(output_value "${DEPLOY_LOG}" ListenerRuleArn)"
+OIDC_RULE_ARN="$(output_value "${DEPLOY_LOG}" OidcRuleArn)"
+OIDC_LISTENER_B="$(output_value "${DEPLOY_LOG}" OidcListenerBArn)"
+KEEP_RULE_ARN="$(output_value "${DEPLOY_LOG}" KeepSecretRuleArn)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}" "VERSION_A_ARN=${VERSION_A_ARN}" "VERSION_B_ARN=${VERSION_B_ARN}" "ALIAS_ARN=${ALIAS_ARN}" "RULE_LISTENER=${RULE_LISTENER}" "RULE_TARGET_GROUP=${RULE_TARGET_GROUP}" "LISTENER_RULE_ARN=${LISTENER_RULE_ARN}" "OIDC_RULE_ARN=${OIDC_RULE_ARN}" "OIDC_LISTENER_B=${OIDC_LISTENER_B}" "KEEP_RULE_ARN=${KEEP_RULE_ARN}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
@@ -433,6 +489,15 @@ grep -qF "AWS Emulator's Cloud Control stores AWS::StepFunctions::Activity witho
   || { echo "FAIL: the deploy did not warn that the emulator stores the activity without creating it" >&2; grep -n 'Activity' "${DEPLOY_LOG}" >&2; exit 1; }
 echo "    OK: the deploy warned about the activity the emulator does not create"
 assert_lambda_alias base
+assert_listener_rule 10 path-pattern '/cdkd/*' forward 0 v1
+# go-to-k/cdkd#8391: the rule now goes to its emulator provider, so neither
+# pre-flight line names its type. The activity line above is the sentinel
+# that the warning still prints.
+if grep -qF 'AWS::ElasticLoadBalancingV2::ListenerRule' <(grep -F -- '--aws-emulator: ' "${DEPLOY_LOG}"); then
+  echo "FAIL: the deploy still warned about AWS::ElasticLoadBalancingV2::ListenerRule on the emulator" >&2
+  grep -n 'ListenerRule' "${DEPLOY_LOG}" >&2
+  exit 1
+fi
 # go-to-k/cdkd#8357: both types now go to their emulator providers, so the
 # pre-flight warns about neither. The activity line above is the sentinel
 # that the warning still prints.
@@ -604,6 +669,99 @@ assert_rds_parameter_groups 0
 assert_secret_attachment instance
 assert_secret_rotation 'rate(20 days)' CdkdReadV2
 assert_lambda_alias update
+# In place: the same rule ARN, at its new priority and condition.
+[ "$(output_value "${UPDATE_LOG}" ListenerRuleArn)" = "${LISTENER_RULE_ARN}" ] || { echo "FAIL: the listener rule was replaced, expected an in-place update of ${LISTENER_RULE_ARN}" >&2; grep -n 'ListenerRule' "${UPDATE_LOG}" >&2; exit 1; }
+assert_listener_rule 20 host-header cdkd.example.com fixed-response 1 v2
+# go-to-k/cdkd#8391: `cdkd drift --json` COMPARES the rule and finds it clean
+# (its logical id in `clean`, which holds only compared-and-matched records,
+# and never in `notCompared`), reports an out-of-band priority and condition
+# change, and `drift --revert` restores both, after which the rule is
+# compared clean again. Each run's exit code must be the one its report
+# implies (src/cli/commands/drift/outcome.ts `outcomeExitSignal`): 1 with
+# anything drifted or deleted; else 2 with anything not supported or not
+# compared for a cause other than unresolvedToken, noEchoParameter,
+# maskedEcho or derivedSecret; else 0. A crash prints no report, so the parse
+# fails.
+drift_report() { # usage: drift_report; sets DRIFT_RC, leaves the report in DRIFT_JSON
+  DRIFT_RC=0
+  CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --aws-emulator="${EMU}" --json >"${DRIFT_JSON}" 2>"${DRIFT_LOG}" || DRIFT_RC=$?
+  local expected
+  # Across EVERY report the run printed (the nested Inner stack's too): the
+  # exit code aggregates them all.
+  expected="$(jq -r --arg stack "${STACK}" '
+    if ([.[] | select(.stack == $stack)] | length) != 1 then error("no single report for the stack") else
+    if any(.[]; ((.drifted | length) + (.deleted | length)) > 0) then "1"
+    elif any(.[]; ((.notSupported | length) > 0) or any(.notCompared[];
+      (.cause | IN("unresolvedToken", "noEchoParameter", "maskedEcho", "derivedSecret")) | not)) then "2"
+    else "0" end end
+  ' "${DRIFT_JSON}")" || { echo "FAIL: drift printed no readable report (exit ${DRIFT_RC})" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+  [ "${DRIFT_RC}" = "${expected}" ] || { echo "FAIL: drift exited ${DRIFT_RC}, but its report implies ${expected}" >&2; jq -c '.' "${DRIFT_JSON}" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+  if jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .notCompared[]; .logicalId == "ListenerRule")' "${DRIFT_JSON}" >/dev/null; then
+    echo "FAIL: drift did not compare the listener rule" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1
+  fi
+}
+rule_in() { # usage: rule_in clean|drifted; exits 0 when ListenerRule is in that array of the report
+  jq -e --arg stack "${STACK}" --arg bucket "$1" \
+    'any(.[] | select(.stack == $stack) | .[$bucket][]; .logicalId == "ListenerRule")' "${DRIFT_JSON}" >/dev/null
+}
+drift_report
+rule_in clean || { echo "FAIL: drift did not compare the listener rule clean right after its deploy" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${LISTENER_RULE_ARN},Priority=33" >/dev/null
+aws elbv2 modify-rule --rule-arn "${LISTENER_RULE_ARN}" --conditions 'Field=host-header,HostHeaderConfig={Values=[oob.example.com]}' >/dev/null
+drift_report
+rule_in drifted || { echo "FAIL: drift did not report the out-of-band change to the listener rule" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+jq -e --arg stack "${STACK}" \
+  'any(.[] | select(.stack == $stack) | .drifted[] | select(.logicalId == "ListenerRule") | .changes[]; .path == "Priority" and .awsValue == 33)' \
+  "${DRIFT_JSON}" >/dev/null || { echo "FAIL: drift did not name the rule's new priority" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+REVERT_RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --aws-emulator="${EMU}" --revert -y >"${DRIFT_LOG}" 2>&1 || REVERT_RC=$?
+strip_ansi "${DRIFT_LOG}"
+grep -qF '/ListenerRule (AWS::ElasticLoadBalancingV2::ListenerRule): reverted' "${DRIFT_LOG}" || { echo "FAIL: drift --revert did not revert the listener rule (exit ${REVERT_RC})" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+case "${REVERT_RC}" in 0 | 2) ;; *) echo "FAIL: drift --revert exited ${REVERT_RC}" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1 ;; esac
+assert_listener_rule 20 host-header cdkd.example.com fixed-response 1 v2
+drift_report
+rule_in clean || { echo "FAIL: drift did not compare the listener rule clean after --revert" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+echo "    OK: drift compared the rule clean, reported the out-of-band change, and --revert restored it"
+# go-to-k/cdkd#8391: the OIDC rule's client secret is write-only, so a revert
+# of an out-of-band change to its action would send the action without it,
+# which the emulator accepts while leaving the secret empty. cdkd refuses that
+# revert before any write: the rule keeps the out-of-band priority and client.
+case "${OIDC_RULE_ARN}" in arn:aws:elasticloadbalancing:*:listener-rule/?*) ;; *) echo "FAIL: OidcRuleArn '${OIDC_RULE_ARN}' is not a listener rule ARN" >&2; exit 1 ;; esac
+oidc_rule() { # prints the OIDC rule's priority and client id
+  local out
+  out="$(aws elbv2 describe-rules --rule-arns "${OIDC_RULE_ARN}" \
+    --query 'Rules[0].[Priority, Actions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientId]' --output text)" || return 1
+  printf '%s\n' "${out//$'\t'/ }"
+}
+[ "$(oidc_rule)" = "5 cdkd" ] || { echo "FAIL: the OIDC rule reads '$(oidc_rule)', expected '5 cdkd'" >&2; exit 1; }
+oidc_actions() { # usage: oidc_actions <client id> <secret>; writes the rule's actions as modify-rule takes them
+  jq -n --arg client "$1" --arg secret "$2" '[
+    {Type: "authenticate-oidc", Order: 1, AuthenticateOidcConfig: {
+      Issuer: "https://idp.example.com", AuthorizationEndpoint: "https://idp.example.com/authorize",
+      TokenEndpoint: "https://idp.example.com/token", UserInfoEndpoint: "https://idp.example.com/userinfo",
+      ClientId: $client, ClientSecret: $secret}},
+    {Type: "fixed-response", Order: 2, FixedResponseConfig: {StatusCode: "200"}}]' >"${OIDC_ACTIONS}"
+}
+oidc_actions oob oob-dummy
+aws elbv2 modify-rule --rule-arn "${OIDC_RULE_ARN}" --actions "file://${OIDC_ACTIONS}" >/dev/null
+aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priority=6" >/dev/null
+REVERT_RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --aws-emulator="${EMU}" --revert -y >"${DRIFT_LOG}" 2>&1 || REVERT_RC=$?
+strip_ansi "${DRIFT_LOG}"
+[ "${REVERT_RC}" != 0 ] || { echo "FAIL: drift --revert exited 0 over a refused OIDC rule" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+grep -qF 'OidcRule: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it' "${DRIFT_LOG}" \
+  || { echo "FAIL: drift --revert did not refuse the OIDC rule's secret-less action" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+[ "$(oidc_rule)" = "6 oob" ] || { echo "FAIL: the refused revert wrote to the OIDC rule: it reads '$(oidc_rule)', expected '6 oob'" >&2; exit 1; }
+# Put the rule back as deployed, so the stack is clean for the later phases,
+# but keep the out-of-band secret: the renamed step's update captures the
+# rule's read-back into state, which must not hold it (Phase 4d).
+oidc_actions cdkd oob-dummy
+aws elbv2 modify-rule --rule-arn "${OIDC_RULE_ARN}" --actions "file://${OIDC_ACTIONS}" >/dev/null
+aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priority=5" >/dev/null
+drift_report
+jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .clean[]; .logicalId == "OidcRule")' "${DRIFT_JSON}" >/dev/null \
+  || { echo "FAIL: drift did not compare the restored OIDC rule clean" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+echo "    OK: drift --revert refused the OIDC rule's secret-less action and wrote nothing"
 # go-to-k/cdkd#8366: `Name` is create-only and has no hand replacement rule,
 # and the emulator's registry answers a stub schema for AWS::Events::EventBus,
 # so only the committed snapshot makes the rename a replacement. Planned in
@@ -680,7 +838,38 @@ retained=$(instance_setting rds.force_ssl) || exit 1
 added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${retained}" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
 [ "${added}" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
-node "${LOCAL_DIST}" rollback "${STACK}" --aws-emulator="${EMU}" --force
+# go-to-k/cdkd#8391: the failing deploy flipped the rule before it failed.
+assert_listener_rule 30 path-pattern '/flip/*' fixed-response 1 v2
+# ...and moved KeepSecretRule to the second listener (a replacement: the new
+# copy created, the old one kept until the deploy succeeds). Deleting the old
+# copy out of band makes the rollback re-create it from its record, whose
+# OIDC action keeps the existing secret and carries none: cdkd refuses that
+# re-create before any write, leaving the new copy in place.
+keep_rules() { # usage: keep_rules <listener arn>; prints the rule ARNs at priority 7
+  aws elbv2 describe-rules --listener-arn "$1" --query "Rules[?Priority=='7'].RuleArn" --output text || return 1
+}
+KEEP_NEW="$(keep_rules "${OIDC_LISTENER_B}")" || exit 1
+case "${KEEP_NEW}" in arn:aws:elasticloadbalancing:*:listener-rule/?*) ;; *) echo "FAIL: the failing deploy did not create KeepSecretRule's new copy on ${OIDC_LISTENER_B} (got '${KEEP_NEW}')" >&2; exit 1 ;; esac
+aws elbv2 delete-rule --rule-arn "${KEEP_RULE_ARN}"
+ROLLBACK_LOG="${UPDATE_LOG}"
+ROLLBACK_RC=0
+node "${LOCAL_DIST}" rollback "${STACK}" --aws-emulator="${EMU}" --force >"${ROLLBACK_LOG}" 2>&1 || ROLLBACK_RC=$?
+strip_ansi "${ROLLBACK_LOG}"
+[ "${ROLLBACK_RC}" = 2 ] || { echo "FAIL: cdkd rollback exited ${ROLLBACK_RC}, expected 2 (KeepSecretRule refused, the rest reverted)" >&2; tail -30 "${ROLLBACK_LOG}" >&2; exit 1; }
+grep -qF 'KeepSecretRule: an authenticate-oidc action would be sent without its client secret' "${ROLLBACK_LOG}" \
+  || { echo "FAIL: the rollback did not refuse re-creating KeepSecretRule without its secret" >&2; tail -30 "${ROLLBACK_LOG}" >&2; exit 1; }
+[ "$(keep_rules "${OIDC_LISTENER_B}")" = "${KEEP_NEW}" ] || { echo "FAIL: the refused rollback deleted KeepSecretRule's new copy ${KEEP_NEW}" >&2; exit 1; }
+assert_gone "the refused rollback re-created KeepSecretRule's old copy ${KEEP_RULE_ARN}" aws elbv2 describe-rules --rule-arns "${KEEP_RULE_ARN}"
+# ...nor under another ARN: the old listener holds no rule at priority 7, and
+# no rule but OidcRule.
+KEEP_OLD_LISTENER="${KEEP_RULE_ARN/:listener-rule\//:listener/}"
+KEEP_OLD_LISTENER="${KEEP_OLD_LISTENER%/*}"
+KEEP_ON_OLD="$(keep_rules "${KEEP_OLD_LISTENER}")" || exit 1
+[ -z "${KEEP_ON_OLD}" ] || { echo "FAIL: the refused rollback re-created KeepSecretRule as ${KEEP_ON_OLD} on ${KEEP_OLD_LISTENER}" >&2; exit 1; }
+ON_OLD="$(aws elbv2 describe-rules --listener-arn "${KEEP_OLD_LISTENER}" --query 'Rules[?IsDefault==`false`].RuleArn' --output text)" || exit 1
+[ "${ON_OLD}" = "${OIDC_RULE_ARN}" ] || { echo "FAIL: ${KEEP_OLD_LISTENER} holds rules '${ON_OLD}', expected only OidcRule ${OIDC_RULE_ARN}" >&2; exit 1; }
+echo "    OK: the rollback refused re-creating KeepSecretRule without its secret, and kept its new copy"
+assert_listener_rule 20 host-header cdkd.example.com fixed-response 1 v2
 assert_rds_parameter_groups 0
 added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
@@ -696,6 +885,31 @@ if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=renamed node "${LOCAL_DIS
   exit 1
 fi
 assert_secret_attachment instance
+# go-to-k/cdkd#8391: the renamed step drops the rule's transform, which resets it.
+assert_listener_rule 20 host-header cdkd.example.com fixed-response 0 v2
+# The same step moves OidcRule to priority 4 (no action sent), after which
+# its read-back is captured into state while the rule holds the out-of-band
+# secret the OIDC arm left: the write-only secret must not be in the record.
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET_EMU}/${STATE_KEY}" -)" || { echo "FAIL: cannot read ${STATE_KEY}" >&2; exit 1; }
+jq -e '.resources.OidcRule.observedProperties.Priority == 4' <<<"${STATE_JSON}" >/dev/null \
+  || { echo "FAIL: no read-back of OidcRule at priority 4 was captured into state" >&2; jq -c '.resources.OidcRule' <<<"${STATE_JSON}" >&2; exit 1; }
+if grep -qF 'oob-dummy' <<<"${STATE_JSON}"; then
+  echo "FAIL: the state record holds the OIDC rule's out-of-band client secret" >&2
+  exit 1
+fi
+# The record keeps the action itself, declared and read back, with no secret in
+# the read-back; and cdkd wrote no secret to AWS: the live rule (whose secret
+# the emulator returns) still holds the out-of-band one.
+jq -e '.resources.OidcRule as $r |
+  ([$r.properties.Actions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig.ClientId] == ["cdkd"]) and
+  ([$r.observedProperties.Actions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig] as $o |
+    ($o | length) == 1 and $o[0].Issuer == "https://idp.example.com" and $o[0].ClientId == "cdkd" and ($o[0] | has("ClientSecret") | not))' \
+  <<<"${STATE_JSON}" >/dev/null \
+  || { echo "FAIL: OidcRule's record lost its OIDC action or recorded a client secret" >&2; jq -c '.resources.OidcRule' <<<"${STATE_JSON}" >&2; exit 1; }
+LIVE_SECRET="$(aws elbv2 describe-rules --rule-arns "${OIDC_RULE_ARN}" \
+  --query 'Rules[0].Actions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientSecret' --output text)" || exit 1
+[ "${LIVE_SECRET}" = oob-dummy ] || { echo "FAIL: the live OIDC rule's secret changed (the out-of-band one is gone): cdkd wrote to it" >&2; exit 1; }
+echo "    OK: the captured read-back of OidcRule holds its OIDC action and no client secret; the live secret is untouched"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=removed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
   echo "FAIL: deploy removing the secret attachment failed" >&2
   tail -30 "${UPDATE_LOG}" >&2
@@ -707,6 +921,10 @@ assert_gone "alias ${ALIAS_ARN} still exists after it was removed" aws lambda ge
 assert_gone "version ${VERSION_B_ARN} still exists after it was removed" aws lambda get-function-configuration --function-name "${VERSION_B_ARN}"
 aws lambda get-function-configuration --function-name "${VERSION_A_ARN}" --query Version --output text >/dev/null
 echo "    OK: removing the alias and version B deleted both; version A remains"
+assert_gone "listener rule ${LISTENER_RULE_ARN} still exists after it was removed" aws elbv2 describe-rules --rule-arns "${LISTENER_RULE_ARN}"
+RULES_LEFT="$(aws elbv2 describe-rules --listener-arn "${RULE_LISTENER}" --query 'Rules[?IsDefault==`false`].RuleArn' --output text)"
+[ -z "${RULES_LEFT}" ] || { echo "FAIL: listener ${RULE_LISTENER} still holds rules '${RULES_LEFT}' after the rule was removed" >&2; exit 1; }
+echo "    OK: removing the listener rule deleted it; the listener keeps only its default rule"
 
 # --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
@@ -740,6 +958,20 @@ assert_gone "DocumentDB cluster ${DOCDB_CLUSTER} still exists after destroy" aws
 assert_gone "version ${VERSION_A_ARN} still exists after destroy" aws lambda get-function-configuration --function-name "${VERSION_A_ARN}"
 assert_gone "event bus ${BUS_B} still exists after destroy" aws events describe-event-bus --name "${BUS_B}"
 assert_gone "event bus ${BUS_B}-follower still exists after destroy" aws events describe-event-bus --name "${BUS_B}-follower"
+assert_gone "listener ${RULE_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${RULE_LISTENER}"
+assert_gone "OIDC rule ${OIDC_RULE_ARN} still exists after destroy" aws elbv2 describe-rules --rule-arns "${OIDC_RULE_ARN}"
+# The rule ARN without its last segment, as a listener ARN.
+OIDC_LISTENER="${OIDC_RULE_ARN/:listener-rule\//:listener/}"
+OIDC_LISTENER="${OIDC_LISTENER%/*}"
+assert_gone "OIDC listener ${OIDC_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_LISTENER}"
+assert_gone "OIDC listener ${OIDC_LISTENER_B} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_LISTENER_B}"
+aws acm delete-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
+assert_gone "imported certificate ${CDKD_TEST_OIDC_CERT_ARN} still exists after its delete" aws acm describe-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
+# The listener ARN without its last segment, as a load balancer ARN.
+RULE_LB="${RULE_LISTENER/:listener\//:loadbalancer/}"
+RULE_LB="${RULE_LB%/*}"
+assert_gone "load balancer ${RULE_LB} still exists after destroy" aws elbv2 describe-load-balancers --load-balancer-arns "${RULE_LB}"
+assert_gone "target group ${RULE_TARGET_GROUP} still exists after destroy" aws elbv2 describe-target-groups --target-group-arns "${RULE_TARGET_GROUP}"
 echo "==> Phase 5b: destroy --aws-emulator ${SSL_STACK}"
 if ! node "${LOCAL_DIST}" destroy "${SSL_STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy of ${SSL_STACK} failed" >&2

@@ -417,6 +417,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     perms('elasticloadbalancing:DeleteListener')
   ),
   none(
+    'AWS::ElasticLoadBalancingV2::ListenerRule',
+    'DeleteRuleCommand',
+    perms(
+      'elasticloadbalancing:DeleteRule, elasticloadbalancing:DescribeRules (SDK provider is emulator-only)'
+    )
+  ),
+  none(
     'AWS::ElasticLoadBalancingV2::ListenerCertificate',
     'RemoveListenerCertificatesCommand',
     'https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_RemoveListenerCertificates.html (no registry delete handler; the delete is RemoveListenerCertificates, which never removes the default certificate)'

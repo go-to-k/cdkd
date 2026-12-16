@@ -29,7 +29,13 @@ describe('the measured emulator Cloud Control tables', () => {
   });
 
   it('names, per row, the read that decided it; the issue\'s rows are there', () => {
-    for (const type of ['AWS::Redshift::Cluster', 'AWS::Logs::MetricFilter']) {
+    for (const type of [
+      'AWS::Redshift::Cluster',
+      'AWS::Logs::MetricFilter',
+      // go-to-k/cdkd#8391: the ELBv2 types still on Cloud Control there.
+      'AWS::ElasticLoadBalancingV2::TrustStore',
+      'AWS::ElasticLoadBalancingV2::TrustStoreRevocation',
+    ]) {
       expect(EMULATOR_CC_NOOP_TYPES.has(type)).toBe(true);
     }
     for (const [type, evidence] of [...EMULATOR_CC_NOOP_TYPES, ...EMULATOR_CC_APPLIED_TYPES]) {
@@ -38,8 +44,9 @@ describe('the measured emulator Cloud Control tables', () => {
     }
   });
 
-  it('keeps the Secrets Manager and Lambda version / alias types out: their emulator providers apply them (#8357)', () => {
+  it('keeps the Secrets Manager, Lambda version / alias and listener rule types out: their emulator providers apply them (#8357, #8391)', () => {
     for (const type of [
+      'AWS::ElasticLoadBalancingV2::ListenerRule',
       'AWS::Lambda::Alias',
       'AWS::Lambda::Version',
       'AWS::SecretsManager::ResourcePolicy',

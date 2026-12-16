@@ -248,6 +248,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'ElastiCacheProvider',
       'EmulatorLambdaAliasProvider',
       'EmulatorLambdaVersionProvider',
+      'EmulatorListenerRuleProvider',
       'EmulatorRDSParameterGroupProvider',
       'EmulatorSecretResourcePolicyProvider',
       'EmulatorSecretRotationScheduleProvider',

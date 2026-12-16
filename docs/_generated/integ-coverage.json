@@ -2257,6 +2257,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -2529,6 +2530,10 @@
         ],
         "listener-cert-vgw-propagation": [
           "l2"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
         ],
         "local-start-alb-from-state": [
           "l2",
@@ -4604,6 +4609,7 @@
         "launchtemplate-asg-inplace",
         "list-parameters",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -4934,6 +4940,10 @@
         ],
         "listener-cert-vgw-propagation": [
           "l2"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
         ],
         "local-start-alb-from-state": [
           "l2",
@@ -5670,6 +5680,7 @@
         "launchtemplate-asg-inplace",
         "list-parameters",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -6041,6 +6052,10 @@
         "listener-cert-vgw-propagation": [
           "l2"
         ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -6308,6 +6323,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -6581,6 +6597,10 @@
         ],
         "listener-cert-vgw-propagation": [
           "l2",
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-start-alb-from-state": [
@@ -7327,6 +7347,7 @@
         "foreign-holder-creates",
         "generated-name-lifecycle",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-engine-role-identity",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
@@ -7351,6 +7372,10 @@
           "literal"
         ],
         "listener-cert-vgw-propagation": [
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-engine-role-identity": [
@@ -7398,6 +7423,7 @@
         "generated-name-lifecycle",
         "import-attribute-readback-network",
         "listener-cert-vgw-propagation",
+        "local-aws-emulator",
         "local-engine-role-identity",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
@@ -7453,6 +7479,10 @@
         ],
         "listener-cert-vgw-propagation": [
           "l2",
+          "literal"
+        ],
+        "local-aws-emulator": [
+          "l1",
           "literal"
         ],
         "local-engine-role-identity": [
@@ -7511,6 +7541,7 @@
         "elbv2-same-name-replacement",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
+        "local-aws-emulator",
         "local-engine-role-identity",
         "local-start-alb",
         "local-start-alb-from-state",
@@ -7547,6 +7578,10 @@
         ],
         "import-attribute-readback-network": [
           "l1"
+        ],
+        "local-aws-emulator": [
+          "l1",
+          "literal"
         ],
         "local-engine-role-identity": [
           "l1"
