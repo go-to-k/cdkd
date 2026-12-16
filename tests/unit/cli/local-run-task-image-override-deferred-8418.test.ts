@@ -126,12 +126,15 @@ const fromEcrRepositoryJoin = (repo: string): unknown => ({
 });
 
 const SAME_STACK = /references same-stack ECR repository 'Repo'.*--image-override/s;
+// A loaded state without the repository's record names that cause (go-to-k/cdk-local#1067).
+const NO_RECORD =
+  /references same-stack ECR repository 'Repo'.*The loaded stack state has no record of the repository.*--image-override/s;
 
 /**
  * Each image shape the resolver can fail on, plus a resolvable control. `error`
  * is the refusal WITHOUT an override, by whether a state record was loaded
  * (it never carries the repository): the message each shape threw before the
- * fix, unchanged.
+ * fix, unchanged except where a loaded state lacks the repository's record.
  */
 const SHAPES: Array<{
   name: string;
@@ -141,9 +144,7 @@ const SHAPES: Array<{
   {
     name: 'fromEcrRepository Fn::Join',
     image: fromEcrRepositoryJoin('Repo'),
-    // cdk-local 0.174.0: a state record without the repository is the
-    // same-stack refusal (naming `--image-override`), no longer "unsupported".
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Join with a non-string delimiter',
@@ -153,12 +154,12 @@ const SHAPES: Array<{
   {
     name: 'Fn::GetAtt RepositoryUri',
     image: { 'Fn::GetAtt': ['Repo', 'RepositoryUri'] },
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Sub over the repository',
     image: { 'Fn::Sub': '${Repo.RepositoryUri}:latest' },
-    error: { noState: SAME_STACK, state: SAME_STACK },
+    error: { noState: SAME_STACK, state: NO_RECORD },
   },
   {
     name: 'Fn::Sub over an unresolved pseudo parameter',
