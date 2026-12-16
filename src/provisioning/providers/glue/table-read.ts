@@ -38,6 +38,7 @@ import {
 } from './ids-catalog.js';
 import { resolveTableIdentity } from './names.js';
 import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
+import { canonicalizeViewDefinitionForDrift, viewDefinitionAsCfn } from './view-definition.js';
 
 /**
  * The live table state the two merges need: its current `Parameters` (for
@@ -372,6 +373,9 @@ export async function readTable(
   if (table.TargetTable) {
     tableInput['TargetTable'] = table.TargetTable as unknown as Record<string, unknown>;
   }
+  // go-to-k/cdkd#8457: a multi-dialect view's definition, per dialect.
+  const view = viewDefinitionAsCfn(table.ViewDefinition);
+  if (view !== undefined) tableInput['ViewDefinition'] = view;
 
   // CFn schema accepts BOTH nested `TableInput.Name` AND top-level
   // `Name` (see #613 B-bucket fix in createTable). Surface both so
@@ -553,9 +557,20 @@ export async function importTable(
   };
 }
 
+/** go-to-k/cdkd#8456: what the Table read returns since a later release than its first. */
+const TABLE_LATE_READ_PATHS: readonly string[] = ['TableInput.ViewDefinition'];
+
 export const tableReadMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
+  /** go-to-k/cdkd#8457: a view's representations compared per dialect, in dialect order. */
+  canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
+    resourceType === 'AWS::Glue::Table'
+      ? canonicalizeViewDefinitionForDrift(properties)
+      : properties,
+  /** go-to-k/cdkd#8456: the view definition, read since #8457. */
+  getDriftLateReadPaths: (resourceType: string): readonly string[] =>
+    resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],
   readLiveTableState,
   buildTableInput,
   buildStorageDescriptor,

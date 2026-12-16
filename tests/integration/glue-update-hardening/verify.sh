@@ -825,6 +825,55 @@ if [ "${REVERT_RC}" != "0" ]; then
 fi
 echo "    OK: drift --revert restored the Description, authentication unchanged, exit 0 (issue #8439)"
 
+# --- Assertion 20: drift --revert of a view keeps its definition (#8457) -----
+# The SDK read left out the view's `ViewDefinition`, so a revert of any other
+# drift sent `UpdateTable` with the read's StorageDescriptor and no view, and
+# AWS refused it ("Updating the storage descriptor of a Glue view is not
+# supported."). Change the view's Description out of band (an update without
+# the view and the storage descriptor keeps both); the revert must put it
+# back with the view definition intact. The stack is drift-clean here:
+# Assertion 19 checked it and reverted its own change.
+echo "==> Assertion 20: drift --revert of an out-of-band Description change on the view (issue #8457)"
+view_definition() {
+  aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
+    --region "${REGION}" --output json \
+    | jq -cS '.Table.ViewDefinition | {IsProtected, Definer,
+        r: [.Representations[] | {Dialect, DialectVersion, ViewOriginalText, ViewExpandedText}]}'
+}
+VIEW_BEFORE=$(view_definition) || exit 1
+if [ "$(jq -r '.r[0].ViewOriginalText // empty' <<<"${VIEW_BEFORE}")" = "" ]; then
+  echo "FAIL: view ${VIEW_TABLE_NAME} reads no SPARK SQL (${VIEW_BEFORE}); the issue #8457 arm would be vacuous" >&2
+  exit 1
+fi
+aws glue update-table --database-name "${TABLE_DB_NAME}" --region "${REGION}" \
+  --table-input "$(jq -cn --arg n "${VIEW_TABLE_NAME}" \
+    '{Name: $n, TableType: "VIRTUAL_VIEW", Description: "changed out of band"}')" >/dev/null
+OOB_VIEW_DESC=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
+  --region "${REGION}" --query 'Table.Description' --output text)
+if [ "${OOB_VIEW_DESC}" != "changed out of band" ]; then
+  echo "FAIL: the out-of-band view Description change did not take (read '${OOB_VIEW_DESC}'); the issue #8457 arm would be vacuous" >&2
+  exit 1
+fi
+VIEW_REVERT_RC=0
+env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" || VIEW_REVERT_RC=$?
+VIEW_DESC=$(aws glue get-table --database-name "${TABLE_DB_NAME}" --name "${VIEW_TABLE_NAME}" \
+  --region "${REGION}" --query 'Table.Description' --output text)
+if [ "${VIEW_DESC}" != "view initial" ]; then
+  echo "FAIL: drift --revert left view Description '${VIEW_DESC}' (want 'view initial'), rc=${VIEW_REVERT_RC} (issue #8457)" >&2
+  exit 1
+fi
+VIEW_AFTER=$(view_definition) || exit 1
+if [ "${VIEW_AFTER}" != "${VIEW_BEFORE}" ]; then
+  echo "FAIL: drift --revert changed the view definition: ${VIEW_BEFORE} -> ${VIEW_AFTER} (issue #8457)" >&2
+  exit 1
+fi
+if [ "${VIEW_REVERT_RC}" != "0" ]; then
+  echo "FAIL: drift --revert restored the view Description but exited ${VIEW_REVERT_RC} (output above)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert restored the view Description, definition unchanged, exit 0 (issue #8457)"
+
 # --- Phase 2: UPDATE --------------------------------------------------
 # Always exercise the update path (the whole point of "update hardening") by
 # inlining CDKD_TEST_UPDATE=true on THIS deploy only — matching the

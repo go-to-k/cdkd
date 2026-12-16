@@ -43,13 +43,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  [
-    'AWS::ApiGateway::ApiKey',
-    [
-      { child: 'AWS::ApiGateway::Deployment', keys: ['StageKeys'] },
-      { child: 'AWS::ApiGateway::Stage', keys: ['StageKeys'] },
-    ],
-  ],
+  ['AWS::ApiGateway::ApiKey', [{ child: 'AWS::ApiGateway::Deployment', keys: ['StageKeys'] }]],
   [
     'AWS::ApiGateway::Deployment',
     [{ child: 'AWS::ApiGateway::Stage', keys: ['StageDescription', 'StageName'] }],
@@ -377,10 +371,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::CodeArtifact::Repository', keys: ['PermissionsPolicyDocument'] }],
   ],
   [
-    'AWS::CodePipeline::Pipeline',
-    [{ child: 'AWS::CodePipeline::CustomActionType', keys: ['Stages'] }],
-  ],
-  [
     'AWS::Cognito::UserPool',
     [
       {
@@ -555,13 +545,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ],
   [
     'AWS::EC2::NetworkInsightsAccessScope',
-    [
-      { child: 'AWS::EC2::NetworkInsightsPath', keys: ['ExcludePaths', 'MatchPaths'] },
-      {
-        child: 'AWS::EC2::NetworkPerformanceMetricSubscription',
-        keys: ['ExcludePaths', 'MatchPaths'],
-      },
-    ],
+    [{ child: 'AWS::EC2::NetworkInsightsPath', keys: ['ExcludePaths', 'MatchPaths'] }],
   ],
   [
     'AWS::EC2::NetworkInsightsPath',
@@ -882,35 +866,8 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  [
-    'AWS::Glue::ConnectionType',
-    [{ child: 'AWS::Glue::SchemaVersionMetadata', keys: ['RestConfiguration'] }],
-  ],
   ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
-  [
-    'AWS::Glue::DataQualityRuleset',
-    [
-      { child: 'AWS::Glue::Partition', keys: ['TargetTable'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['TargetTable'] },
-    ],
-  ],
-  [
-    'AWS::Glue::MLTransform',
-    [
-      { child: 'AWS::Glue::Database', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::Partition', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::Table', keys: ['InputRecordTables'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['InputRecordTables'] },
-    ],
-  ],
-  [
-    'AWS::Glue::Table',
-    [
-      { child: 'AWS::Glue::Database', keys: ['TableInput'] },
-      { child: 'AWS::Glue::Partition', keys: ['TableInput'] },
-      { child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] },
-    ],
-  ],
+  ['AWS::Glue::Table', [{ child: 'AWS::Glue::TableOptimizer', keys: ['TableInput'] }]],
   ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
   [
     'AWS::IAM::Group',
@@ -1113,20 +1070,10 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     'AWS::MediaPackageV2::ChannelGroup',
     [{ child: 'AWS::MediaPackageV2::Channel', keys: ['ChannelGroupName'] }],
   ],
-  [
-    'AWS::MediaTailor::Channel',
-    [
-      { child: 'AWS::MediaTailor::Program', keys: ['FillerSlate'] },
-      { child: 'AWS::MediaTailor::VodSource', keys: ['FillerSlate'] },
-    ],
-  ],
+  ['AWS::MediaTailor::Channel', [{ child: 'AWS::MediaTailor::Program', keys: ['FillerSlate'] }]],
   [
     'AWS::MediaTailor::ChannelPolicy',
     [{ child: 'AWS::MediaTailor::Channel', keys: ['ChannelName'] }],
-  ],
-  [
-    'AWS::MediaTailor::Program',
-    [{ child: 'AWS::MediaTailor::VodSource', keys: ['AdBreaks', 'AudienceMedia'] }],
   ],
   [
     'AWS::MemoryDB::Cluster',
@@ -1466,11 +1413,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ],
   [
     'AWS::SageMaker::ModelCard',
-    [
-      { child: 'AWS::SageMaker::App', keys: ['CreatedBy', 'LastModifiedBy'] },
-      { child: 'AWS::SageMaker::ModelPackage', keys: ['Content', 'SecurityConfig'] },
-      { child: 'AWS::SageMaker::UserProfile', keys: ['CreatedBy', 'LastModifiedBy'] },
-    ],
+    [{ child: 'AWS::SageMaker::ModelPackage', keys: ['Content', 'SecurityConfig'] }],
   ],
   [
     'AWS::SageMaker::ModelExplainabilityJobDefinition',
@@ -1519,10 +1462,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::SecurityHub::PolicyAssociation', keys: ['ConfigurationPolicy'] },
       { child: 'AWS::SecurityHub::SecurityControl', keys: ['ConfigurationPolicy'] },
     ],
-  ],
-  [
-    'AWS::SecurityLake::Subscriber',
-    [{ child: 'AWS::SecurityLake::AwsLogSource', keys: ['Sources'] }],
   ],
   [
     'AWS::ServiceCatalog::CloudFormationProvisionedProduct',

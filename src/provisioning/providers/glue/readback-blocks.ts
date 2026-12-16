@@ -109,8 +109,9 @@ export function withoutConnectionCredentials(properties: Bag): Bag {
  * before any write, as AWS would refuse it or cdkd cannot vouch for it:
  *
  * - the desired input has no authentication block while the live connection
- *   holds one: AWS refuses an update without it (a drift baseline recorded
- *   before cdkd read the block is one way to get here, #8456);
+ *   holds one: AWS refuses an update without it (a block added out of band to
+ *   a connection captured without one; a baseline captured before cdkd read
+ *   the block compares it with the live one instead, #8456);
  * - either side authenticates other than `BASIC`: re-sending such a block
  *   without the credentials no read returns is measured for no other type, and
  *   a BASIC block must not be sent over another type's secret;
@@ -125,9 +126,9 @@ export function connectionRevertRefusal(desired: unknown, previous: unknown): st
     return liveAuth === undefined
       ? undefined
       : `the desired input has no AuthenticationConfiguration while the live connection holds one, ` +
-          `which AWS refuses to update without. If the drift baseline predates cdkd reading that block, ` +
-          `record the live block with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} or ` +
-          `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}; otherwise apply the template with ${deploy}`;
+          `which AWS refuses to update without. Record the live block with ` +
+          `${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} or ` +
+          `${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))}, or apply the template with ${deploy}`;
   }
   for (const [side, auth] of [
     ['desired', desiredAuth],

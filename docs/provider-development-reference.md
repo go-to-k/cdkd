@@ -29,6 +29,7 @@ and you implement it only when your resource type needs it:
 | `getAttribute` | An attribute may need a live read because state does not hold it |
 | `removalDefaults`, `removalHandledInUpdate` | A removed property resets to a constant, or `update` already handles the removal |
 | `getDriftUnknownPaths`, `getDriftUnorderedPaths`, `canonicalizeDriftProperties`, `canonicalizeDriftPair` | AWS reads a property back differently from how it was sent |
+| `getDriftLateReadPaths` | The read starts returning a block in a later release, so a snapshot taken before compares it with the live value instead of reporting it added |
 | `getDriftAbsentMeansDefaultKeys` | The readback omits a top-level property while it is at its default, so a baseline without it records the default and `--revert` must reset it |
 | `getDriftSecretPathAliases` | A secret-bearing template position is compared at another position (Step Functions folds `DefinitionSubstitutions` into `Definition`), so `cdkd drift` must mask that position too |
 | `canonicalizeDesiredProperties` | The provider sends something narrower than what the template declares |

@@ -623,6 +623,9 @@ export interface ResourceProvider {
    */
   getDriftSendOnlyPaths?(resourceType: string): readonly string[];
 
+  /** #8456: dotted paths a later release started reading; see `late-read-paths.ts`. Pure. */
+  getDriftLateReadPaths?(resourceType: string): readonly string[];
+
   /**
    * Narrow a property bag the same way this provider narrows what it actually
    * SENDS (issue #1591).

@@ -126,6 +126,23 @@ export interface ResourceState {
    */
   undeclaredWrittenKeys?: string[];
 
+  /**
+   * go-to-k/cdkd#8456: the paths the SDK provider declares its read returns
+   * since a later release (`getDriftLateReadPaths`) that the read capturing
+   * `observedProperties` found unset, sorted, as {@link ccUnsetKeysAtCapture}
+   * lists top-level keys. Written by each full capture beside it, and by
+   * `cdkd drift --accept` for a baseline it seeds or a block it records; a
+   * writer dropping the baseline drops it; every other writer leaves it. A
+   * baseline lacking a path it does not list was captured by a read that never
+   * looked, and is compared there with the live value
+   * (`src/provisioning/late-read-paths.ts`). Paths only. No schema bump. Its
+   * limit: an older binary carries the list over its own capture, so a block
+   * that older binary's deploy adds (a table it makes a view) is reported added
+   * where the list names the path, and its revert is refused, until
+   * `cdkd drift --accept` or a capture by this binary records it.
+   */
+  lateReadPathsUnsetAtCapture?: string[];
+
   /** Resource attributes for Fn::GetAtt resolution */
   attributes?: Record<string, unknown>;
 
