@@ -302,7 +302,7 @@ globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d7
 globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
-glue-update-hardening	2026-12-16T15:22:56Z	PASS	428	verify.sh	rc ok, orph clean, #8439 assertion 19
+glue-update-hardening	2026-12-16T17:56:44Z	PASS	476	verify.sh	rc ok, orph clean, #8439 assertion 19, #8457 assertion 20
 guardduty-detector-update	2026-11-29T10:48:27Z	PASS	217	verify.sh	rc ok, orph clean; #7208 full sweep
 healthimaging-stateful-update-fallback	2026-12-11T01:01:50Z	PASS	312	verify.sh	rc ok, orph clean; #8019 07f4601d5
 held-key-rename	2026-12-13T15:29:01Z	PASS	180	verify.sh	us-east-1; #8236 PR #8239
