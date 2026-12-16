@@ -672,9 +672,8 @@ if [ "${REGION}" = us-east-1 ]; then
   wait_cc_flags() { # usage: wait_cc_flags <root true|false> <sdb true|false>
     local i model
     for i in $(seq 1 60); do
-      model="$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Instance \
-        --identifier "${ARMED}" --query ResourceDescription.Properties --output text)" \
-        || { echo "FAIL: could not read Armed through Cloud Control" >&2; exit 1; }
+      # A failed read returns non-zero, which `set -e` turns into a failed run.
+      model="$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Instance --identifier "${ARMED}" --query ResourceDescription.Properties --output text)" || return 1
       if jq -e --argjson r "$1" --argjson s "$2" '.BlockDeviceMappings
           | (map(select(.DeviceName == "/dev/xvda"))[0].Ebs.DeleteOnTermination == $r)
             and (map(select(.DeviceName == "/dev/sdb"))[0].Ebs.DeleteOnTermination == $s)' <<<"${model}" >/dev/null; then
