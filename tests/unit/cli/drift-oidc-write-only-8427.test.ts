@@ -26,11 +26,19 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
 }));
 const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:oidc-AbCdEf';
 const sm = vi.hoisted(() => ({
-  send: async () => ({
-    SecretString: JSON.stringify({ cs: 'resolved-oidc-secret' }),
-    VersionId: 'v1',
-    ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:oidc-AbCdEf',
-  }),
+  send: async (cmd: { input?: { SecretId?: string } }) => {
+    // A secret that is gone: the revert cannot resolve a reference to it.
+    if (cmd.input?.SecretId?.includes('gone')) {
+      throw Object.assign(new Error("Secrets Manager can't find the specified secret."), {
+        name: 'ResourceNotFoundException',
+      });
+    }
+    return {
+      SecretString: JSON.stringify({ cs: 'resolved-oidc-secret' }),
+      VersionId: 'v1',
+      ARN: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:oidc-AbCdEf',
+    };
+  },
 }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(() => ({
@@ -379,7 +387,7 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     const [input] = sent('ModifyListenerCommand');
     expect(sentSecrets(input)).toEqual([undefined]);
     expect(logged.lines.join('\n')).toContain(
-      "could not send the template's write-only fields of DefaultActions"
+      "did not fill in the template's write-only fields of DefaultActions"
     );
   });
 
@@ -395,16 +403,35 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     expect(sentSecrets(input)).toEqual([LITERAL]);
   });
 
-  it('a reference the revert cannot resolve is never sent, with a warning', async () => {
+  it('a reference the revert cannot resolve stops that revert before any write', async () => {
     live.port = 8443;
-    const unresolvable = '{{resolve:ssm-secure:/cdkd/missing}}';
+    const unresolvable =
+      '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:000000000000:secret:gone-AbCdEf:SecretString:cs::}}';
     mockGetState.mockResolvedValue(
       stack({ properties: templateProps(unresolvable), observedProperties: observed() })
     );
-    const out = await runDrift(['--revert', '--yes']);
-    const sentText = JSON.stringify(sent('ModifyListenerCommand'));
-    expect(sentText).not.toContain('{{resolve:');
-    expect(out + logged.lines.join('\n')).not.toContain('resolved-oidc-secret');
+    await runDrift(['--revert', '--yes']);
+    // The lookup really ran and failed, and nothing reached AWS.
+    expect(logged.lines.join('\n')).toContain("Secrets Manager can't find the specified secret.");
+    expect(sent('ModifyListenerCommand')).toEqual([]);
+    expect(exitCode()).not.toBe(0);
+  });
+
+  it("an --accepted OIDC endpoint does not take the template's secret", async () => {
+    live.port = 8443;
+    const accepted = observed();
+    (accepted.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)['Issuer'] =
+      'https://other-idp.example.com';
+    live.actions = structuredClone(accepted.DefaultActions);
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: accepted })
+    );
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('ModifyListenerCommand');
+    expect(sentSecrets(input)).toEqual([undefined]);
+    expect(logged.lines.join('\n')).toContain(
+      "did not fill in the template's write-only fields of DefaultActions"
+    );
   });
 
   it('a provider echoing what it sent as effectiveProperties records no secret in the baseline', async () => {

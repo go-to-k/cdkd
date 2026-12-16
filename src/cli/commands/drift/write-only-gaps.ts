@@ -109,10 +109,10 @@ function dropUnread(node: unknown, read: unknown, path: readonly string[]): unkn
  * The top-level keys an SDK-routed `drift --revert` fills write-only values
  * into ({@link withWriteOnlyGapsFilled}), in path order: a key holding a
  * write-only position the template (`properties`) declares a sendable value
- * at and the read (`aws`) holds none at, inside a container the read or the
- * revert's baseline holds (the bag the fill writes into is built from the
- * read with the baseline's drifted subtrees laid over it: an action deleted
- * out of band comes back from the baseline). Sendable: no redaction mask and
+ * at and the read (`aws`) holds none at, inside a container the read holds,
+ * or, inside a list, the revert's baseline (the bag the fill writes into is
+ * built from the read with the baseline's drifted subtrees laid over it: an
+ * action deleted out of band comes back from the baseline). Sendable: no redaction mask and
  * no intrinsic object (a `{{resolve:...}}` reference is sent as the revert
  * resolved it). Printed by the plan, so the confirmation names the write.
  */
@@ -131,10 +131,14 @@ export function sdkRevertWriteOnlyNames(
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
     const parent = path.slice(0, -1);
+    // The baseline's container counts only inside a list: an item the read
+    // lost (an action deleted out of band) is resent whole with the list. A
+    // whole object the read lacks (a deleted IAM login profile) would be
+    // CREATED around the credential: that stays the provider's call.
     if (
       path.length > 1 &&
       valuesAt(aws, parent).length === 0 &&
-      valuesAt(baseline, parent).length === 0
+      (!path.includes('*') || valuesAt(baseline, parent).length === 0)
     ) {
       continue;
     }

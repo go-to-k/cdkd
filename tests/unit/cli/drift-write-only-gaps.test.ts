@@ -68,6 +68,25 @@ describe('sdkRevertWriteOnlyNames', () => {
         [['LoginProfile', 'Password']]
       )
     ).toEqual(['LoginProfile']);
+    // A whole object the read lacks is never named from the baseline: the
+    // fill would CREATE it around the credential (a deleted login profile).
+    expect(
+      sdkRevertWriteOnlyNames(
+        { LoginProfile: { Password: 'p' } },
+        {},
+        [['LoginProfile', 'Password']],
+        { LoginProfile: { PasswordResetRequired: false } }
+      )
+    ).toEqual([]);
+    // A list item the read lost is: the list goes out whole.
+    expect(
+      sdkRevertWriteOnlyNames(
+        { DefaultActions: [oidc({ ClientSecret: 's' })] },
+        { DefaultActions: [fixed] },
+        [ACTIONS],
+        { DefaultActions: [oidc(), fixed] }
+      )
+    ).toEqual(['DefaultActions']);
   });
 
   it('never names a mask, an intrinsic, a value the read holds, or no declaration', () => {

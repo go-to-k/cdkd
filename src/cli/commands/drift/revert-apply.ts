@@ -140,11 +140,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     );
     if (gaps.skipped.length > 0) {
       logger.warn(
-        safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not ` +
-          `send the template's write-only fields of ` +
+        safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): did not ` +
+          `fill in the template's write-only fields of ` +
           safeMsg`${maskSecretsInText(gaps.skipped.join(', '), secrets)} — the recorded value there ` +
-          `did not resolve, or the action or object holding it could not be matched to the ` +
-          `template's. AWS may refuse this update.`
+          `did not resolve, or the action or object holding it is not the template's. Where the ` +
+          `update sends that object whole, AWS may refuse it.`
       );
     }
     // go-to-k/cdkd#7896: sent in the schema's scalar types, as a deploy sends a
