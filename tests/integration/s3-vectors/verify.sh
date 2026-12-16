@@ -48,6 +48,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 # ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
+# PR #8389: VectorLogBucket's autoDeleteObjects handler leaves its Lambda log
+# group behind; `cleanup` sweeps it.
+. ../cr-log-groups.sh
 
 STACK="S3VectorsStack"
 REGION="${AWS_REGION:-us-east-1}"
@@ -79,6 +82,7 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
+  sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   [ -n "${DEPLOY_LOG:-}" ] && rm -f "${DEPLOY_LOG}"
   set -eu
 }
