@@ -19,11 +19,13 @@
 #      the Plain instance (a declared list is still compared).
 #   5. `cdkd drift --revert -y` restores DeleteOnTermination=true and leaves
 #      /dev/sdf attached; `cdkd drift` exits 0 again.
-#   5a. `Reordered` lists /dev/sdb before the root, each declaring only a
-#      size, a type and DeleteOnTermination; its baseline takes that template
-#      list. Flip /dev/sdb's DeleteOnTermination out of band: `cdkd drift
-#      --revert -y` restores it, pairing the read by device and comparing it
-#      as drift does (go-to-k/cdkd#8452).
+#   5a. `Reordered` lists /dev/sdb (DeleteOnTermination false) before the
+#      root (true), each declaring only a size, a type and the flag; its
+#      baseline takes that template list. Flip both out of band: `cdkd drift
+#      --revert -y` clears /dev/sdb back to false, pairing the read by device
+#      and comparing it as drift does, and withholds the root's true with a
+#      warning, since the read does not match the record member for member
+#      and in order (go-to-k/cdkd#8452).
 #   5b. Drop the Declared and Suppressed records' read-back baselines: their
 #      templates suppress /dev/sdb (NoDevice, never listed by
 #      DescribeInstances); drift never compares that device, and Suppressed,
@@ -89,7 +91,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REVERT_DIR=""
 SDC_RESTORE_ID="" # set while /dev/sdc's DeleteOnTermination may be flipped (#8444)
-SDB_RESTORE_ID="" # set while Reordered's /dev/sdb DeleteOnTermination may be flipped (#8452)
+SDB_RESTORE_ID="" # set while Reordered's /dev/sdb is not armed (#8452: declared false)
+ROOT_RESTORE_ID="" # set while Reordered's root DeleteOnTermination may be flipped (#8452)
 UNARMED_VOLS=()   # volumes whose DeleteOnTermination a phase may have left false
 
 cleanup() {
@@ -103,6 +106,10 @@ cleanup() {
   if [ -n "${SDB_RESTORE_ID}" ]; then
     aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SDB_RESTORE_ID}" \
       --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]' >/dev/null 2>&1
+  fi
+  if [ -n "${ROOT_RESTORE_ID}" ]; then
+    aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${ROOT_RESTORE_ID}" \
+      --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":true}}]' >/dev/null 2>&1
   fi
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* "${REVERT_DIR:-/nonexistent}"/revert.log 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
@@ -167,6 +174,12 @@ PLAIN_ID="$(output_of PlainInstanceId)"
 DECLARED_ID="$(output_of DeclaredInstanceId)"
 PLAIN_VOL="$(output_of PlainVolumeId)"
 DECLARED_VOL="$(output_of DeclaredVolumeId)"
+# go-to-k/cdkd#8452: Reordered's /dev/sdb launches with DeleteOnTermination
+# false (declared): `cleanup` arms it and deletes it if it outlives the run.
+REORDERED_ID="$(output_of ReorderedInstanceId)"
+SDB_RESTORE_ID="${REORDERED_ID}"
+UNARMED_VOLS+=("$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdb'].Ebs.VolumeId | [0]" --output text)")
 
 for pair in "${PLAIN_ID}:${PLAIN_VOL}" "${DECLARED_ID}:${DECLARED_VOL}"; do
   iid="${pair%%:*}"
@@ -293,15 +306,19 @@ drift_clean "Phase 5"
 echo "    reverted; drift clean again"
 
 # --- Phase 5a: DeleteOnTermination revert, devices out of order (#8452) -----
-echo "==> Phase 5a: drift --revert restores Reordered's /dev/sdb DeleteOnTermination"
-REORDERED_ID="$(output_of ReorderedInstanceId)"
+echo "==> Phase 5a: drift --revert clears Reordered's /dev/sdb DeleteOnTermination, withholds the root's"
 REORDERED_LID="$(jq -r --arg id "${REORDERED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
 [ -n "${REORDERED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${REORDERED_ID}" >&2; exit 1; }
-sdb_dot() {
+reordered_dot() { # usage: reordered_dot <device>
   aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
-    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdb'].Ebs.DeleteOnTermination | [0]" \
+    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='$1'].Ebs.DeleteOnTermination | [0]" \
     --output text
 }
+reordered_vol() { # usage: reordered_vol <device>
+  aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='$1'].Ebs.VolumeId | [0]" --output text
+}
+UNARMED_VOLS+=("$(reordered_vol /dev/xvda)")
 # The baseline's mappings become the template's (sparse, /dev/sdb first);
 # every other property keeps its read-back baseline, so this record's
 # BlockDeviceMappings is the only drift the revert below acts on.
@@ -310,7 +327,7 @@ aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show
   jq -e --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings
     | map(.DeviceName) == ["/dev/sdb", "/dev/xvda"]
       and map(.Ebs | keys) == [["DeleteOnTermination", "VolumeSize", "VolumeType"], ["DeleteOnTermination", "VolumeSize", "VolumeType"]]
-      and all(.[]; .Ebs.DeleteOnTermination == true)' >/dev/null \
+      and map(.Ebs.DeleteOnTermination) == [false, true]' >/dev/null \
   || { echo "FAIL: premise (#8452): Reordered's baseline does not hold the template's sparse /dev/sdb-first list" >&2; exit 1; }
 READ_ORDER="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
   --query 'Reservations[0].Instances[0].BlockDeviceMappings[].DeviceName' --output text)"
@@ -318,13 +335,15 @@ if [ "${READ_ORDER}" != "/dev/xvda	/dev/sdb" ]; then
   echo "NOTE: #8452: DescribeInstances lists Reordered's devices as '${READ_ORDER}', not root first: this run proves the declared-members comparison, not the device pairing"
 fi
 drift_clean "Phase 5a premise"
-[ "$(sdb_dot)" = "True" ] || { echo "FAIL: premise (#8452): /dev/sdb did not launch with DeleteOnTermination=true: $(sdb_dot)" >&2; exit 1; }
-UNARMED_VOLS+=("$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
-  --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdb'].Ebs.VolumeId | [0]" --output text)")
-SDB_RESTORE_ID="${REORDERED_ID}"
+[ "$(reordered_dot /dev/sdb)" = "False" ] && [ "$(reordered_dot /dev/xvda)" = "True" ] \
+  || { echo "FAIL: premise (#8452): Reordered did not launch with /dev/sdb false and the root true" >&2; exit 1; }
+ROOT_RESTORE_ID="${REORDERED_ID}"
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
-  --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":false}}]'
-[ "$(sdb_dot)" = "False" ] || { echo "FAIL: the out-of-band /dev/sdb flip did not land: $(sdb_dot)" >&2; exit 1; }
+  --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}}]'
+[ "$(reordered_dot /dev/sdb)" = "True" ] && [ "$(reordered_dot /dev/xvda)" = "False" ] \
+  || { echo "FAIL: the out-of-band Reordered flips did not land" >&2; exit 1; }
 DRIFT_RC=0
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
 DRIFT_OUT="$(printf '%s\n' "${DRIFT_OUT}" | strip_ansi)"
@@ -338,14 +357,25 @@ revert_identity_snapshot "${REVERT_DIR}/revert-ids-5a-before" "${STACK}" "${REOR
 REVERT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${REVERT_DIR}/revert.log" || REVERT_RC=$?
 revert_identity_verify "${REVERT_DIR}/revert-ids-5a-before" "${REVERT_DIR}/revert-ids-5a-after" 1 "${REVERT_DIR}/revert.log" || exit 1
-if [ "$(sdb_dot)" != "True" ]; then
-  echo "FAIL: #8452: drift --revert did not restore Reordered's /dev/sdb DeleteOnTermination=true (rc ${REVERT_RC}): $(sdb_dot)" >&2
+if [ "$(reordered_dot /dev/sdb)" != "False" ]; then
+  echo "FAIL: #8452: drift --revert did not clear Reordered's /dev/sdb DeleteOnTermination back to false (rc ${REVERT_RC}): $(reordered_dot /dev/sdb)" >&2
   exit 1
 fi
-SDB_RESTORE_ID=""
-[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: Phase 5a: drift --revert exited ${REVERT_RC}, expected 0" >&2; exit 1; }
+if [ "$(reordered_dot /dev/xvda)" != "False" ]; then
+  echo "FAIL: #8452: drift --revert set the root's DeleteOnTermination true on a read that does not match the record member for member and in order" >&2
+  exit 1
+fi
+if ! strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on /dev/xvda"; then
+  echo "FAIL: #8452: drift --revert withheld the root's DeleteOnTermination without its warning" >&2
+  exit 1
+fi
+echo "    revert rc ${REVERT_RC} (the withheld root keeps the resource differing)"
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":true}}]'
+[ "$(reordered_dot /dev/xvda)" = "True" ] || { echo "FAIL: could not restore Reordered's root DeleteOnTermination=true" >&2; exit 1; }
+ROOT_RESTORE_ID=""
 drift_clean "Phase 5a"
-echo "    reverted the declared flag of a device listed out of order; drift clean again"
+echo "    cleared the declared false of a device listed out of order; withheld the unproven true; drift clean again"
 
 # --- Phase 5b: template baselines with a suppressed /dev/sdb (#8438) --------
 echo "==> Phase 5b: template baselines declaring NoDevice /dev/sdb (#8438)"
@@ -438,6 +468,10 @@ echo "    an out-of-band change to an undeclared member is still drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"
+# Reordered's /dev/sdb is declared false: arm it so it goes with the instance.
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
+[ "$(reordered_dot /dev/sdb)" = "True" ] || { echo "FAIL: could not arm Reordered's /dev/sdb before the destroy" >&2; exit 1; }
 REORDERED_VOLS="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
   --query 'Reservations[0].Instances[0].BlockDeviceMappings[].Ebs.VolumeId' --output text)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -462,7 +496,7 @@ for vol in "${sizeonly_vols[@]}"; do
   aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}" ||
     { echo "FAIL: SizeOnly's volume ${vol} outlived the instance" >&2; exit 1; }
 done
-# go-to-k/cdkd#8452: Phase 5a flipped /dev/sdb's DeleteOnTermination and the revert put it back.
+# go-to-k/cdkd#8452: /dev/sdb was armed above; every Reordered volume goes with the instance.
 read -r -a reordered_vols <<<"${REORDERED_VOLS}"
 aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${REORDERED_ID}"
 for vol in "${reordered_vols[@]}"; do

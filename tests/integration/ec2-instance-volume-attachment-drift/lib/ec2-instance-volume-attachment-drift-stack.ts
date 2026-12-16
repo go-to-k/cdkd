@@ -118,9 +118,11 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'SizeOnlyInstanceId', { value: sizeOnly.instanceId });
 
     // go-to-k/cdkd#8452: the data device listed BEFORE the root, each
-    // declaring DeleteOnTermination beside a size and type only, so a
-    // template-baseline revert must pair the read by device and compare the
-    // declared members alone.
+    // declaring DeleteOnTermination beside a size and type only. A revert
+    // pairs the read by device and compares it as drift does (the members
+    // the template leaves out, at the launch's values, drop): it clears
+    // /dev/sdb's declared false, and withholds the root's true, which needs
+    // the read to match the record member for member and in order.
     const reordered = new ec2.Instance(this, 'Reordered', {
       vpc,
       instanceType,
@@ -130,7 +132,7 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
           deviceName: '/dev/sdb',
           volume: ec2.BlockDeviceVolume.ebs(1, {
             volumeType: ec2.EbsDeviceVolumeType.GP2,
-            deleteOnTermination: true,
+            deleteOnTermination: false,
           }),
         },
         {
