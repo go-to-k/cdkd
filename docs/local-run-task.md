@@ -77,6 +77,7 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
 | `--detach` | off | Start the containers, report the task ID and exit. |
 | `--json` | off | Write the task ID as JSON. Requires `--detach`. |
+| `--replace` | off | Stop the recorded tasks of this target, as `local stop-task --target` does, before starting. |
 | `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
@@ -177,8 +178,11 @@ therefore answers at `127.0.0.1:8080` once its container is up.
 ### Networking edge cases
 
 **Two tasks at once.** The subnet is fixed, so only one `run-task` can run at
-a time. A second one fails at `docker network create` with a message naming
-the subnet in use. `start-service` shares one network across all the services
+a time. When the first one is a recorded `--detach` or `--keep-running` task
+whose network still exists, the second refuses before synthesis and names that
+task (see [`--detach` and `--keep-running`](#--detach-and---keep-running)).
+Otherwise it fails at `docker network create` with a message naming the subnet
+in use. `start-service` shares one network across all the services
 in a run, so it is not affected.
 
 **`awsvpc` network mode.** The task gets a Docker bridge network, and cdkd
@@ -537,6 +541,14 @@ behind and be cleaned up later with `local stop-task`.
 If cdkd cannot save the task record, `run-task` exits with an error and
 automatically cleans up the resources it created.
 
+Every task network uses the same endpoint subnet (see [Networking](#networking)),
+so only one task can run at a time. While a recorded task's network still
+exists, `run-task` refuses before synthesis. The error names each such task's
+ID, its target and the `local stop-task` command that removes it. Stop it, or
+pass `--replace` to stop the recorded tasks of the same target first. A task of
+another target still refuses the run. With `--replace`, the old tasks are
+stopped before synthesis, so they are gone even if the new run then fails.
+
 Podman, nerdctl and finch retain the manual cleanup workflow. With these
 clients, or if the Docker engine ID cannot be read at launch, cdkd warns
 that the task is untracked and rejects `--detach --json`
@@ -549,7 +561,8 @@ Run these commands as the same local user and with the same Docker engine
 used to start the task. Listing and stopping use local task records under
 `~/.cdkd/local/tasks` and Docker. Both work from any directory and require
 neither synthesis nor AWS access. Task records contain no secret values.
-The only task-management flag is `--json` on `local list-tasks`.
+`local list-tasks` takes `--json`, and `local stop-task` takes a task ID,
+`--target <target>` or `--all`.
 
 For retained tasks, `run-task`, `list-tasks` and `stop-task` each select the
 active Docker context at startup and keep using it for that invocation, even
@@ -566,7 +579,17 @@ cdkd local list-tasks
 
 # remove the resources for that task
 cdkd local stop-task 0123456789abcdef0123456789abcdef
+
+# remove every recorded task of a target
+cdkd local stop-task --target MyStack/Worker
+
+# remove every recorded task on the current Docker engine
+cdkd local stop-task --all
 ```
+
+`--target` matches the target exactly as `run-task` received it, which is the
+`TARGET` column of `list-tasks`. Pass exactly one of a task ID, `--target` or
+`--all`.
 
 Each local task ID is 32 lowercase hexadecimal characters. `stop-task`
 removes the task's remaining containers, forwarding containers, metadata
@@ -574,10 +597,15 @@ sidecar, Docker network, task-owned volumes and any remaining temporary
 `--profile` credentials file. It preserves host bind mounts and Docker
 images.
 
-Stopping a task is idempotent. A valid task ID that has no record succeeds.
+Stopping a task is idempotent. A valid task ID that has no record succeeds,
+and so does a `--target` or `--all` that matches no record.
 If the task was started on a different Docker engine, `stop-task` refuses
-cleanup. If cleanup fails, cdkd retains the record so you can retry the same
-command after resolving the error. If a temporary credentials file remains,
+cleanup. `--target` refuses such a task of the target, and `--all` skips the
+tasks of other engines. If cleanup fails, cdkd retains the record so you can
+retry the same command after resolving the error. `--target` and `--all`
+attempt every matching task, then report every failure together and exit
+`1`. `--all` also fails on a record it cannot read; `--target` warns about
+one, because it cannot tell that record's target. If a temporary credentials file remains,
 use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output
@@ -626,7 +654,8 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-task=$(cdkd local run-task MyStack/Worker --detach --json) || exit 1
+# --replace stops what an earlier run of this script left behind
+task=$(cdkd local run-task MyStack/Worker --detach --json --replace) || exit 1
 task_id=$(printf '%s\n' "$task" | jq -er '.taskId') || exit 1
 cdkd local list-tasks --json
 ```
