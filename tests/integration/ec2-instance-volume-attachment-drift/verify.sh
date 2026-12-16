@@ -114,15 +114,7 @@ arm_if_same() { # usage: arm_if_same <instance> <device> <volume> — arms only 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # A Reordered instance the run never registered (a deploy or state read
-  # that failed part-way): its /dev/sdb launched DeleteOnTermination false.
-  local iid vol entry
-  for iid in $(aws ec2 describe-instances --region "${REGION}" \
-    --filters "Name=tag:Name,Values=${STACK}/Reordered" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
-    --query 'Reservations[].Instances[].InstanceId' --output text 2>/dev/null); do
-    vol="$(volume_at "${iid}" /dev/sdb 2>/dev/null)"
-    case "${vol}" in vol-*) ARM_ON_EXIT+=("${iid} /dev/sdb ${vol}") ;; esac
-  done
+  local vol entry
   for entry in "${ARM_ON_EXIT[@]}"; do
     # shellcheck disable=SC2086 # three words by construction
     arm_if_same ${entry} 2>/dev/null
@@ -142,11 +134,21 @@ cleanup() {
     state="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${owner}" \
       --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null)"
     case "${state}" in
-      shutting-down | terminated) aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${owner}" >/dev/null 2>&1 ;;
-      *) continue ;;
+      shutting-down | terminated) ;;
+      *)
+        echo "LEFTOVER?: ${vol} stays attached to ${owner} (${state:-unreadable}); check it by hand" >&2
+        continue
+        ;;
     esac
+    if ! aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${owner}" >/dev/null 2>&1; then
+      echo "LEFTOVER?: ${owner} did not terminate; ${vol} not deleted" >&2
+      continue
+    fi
+    # Gone with its instance (armed) is the usual end: nothing to delete.
+    aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 || continue
     aws ec2 wait volume-available --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 &&
-      aws ec2 delete-volume --region "${REGION}" --volume-id "${vol}" >/dev/null 2>&1
+      aws ec2 delete-volume --region "${REGION}" --volume-id "${vol}" >/dev/null 2>&1 ||
+      echo "LEFTOVER: could not delete ${vol} after ${owner} terminated" >&2
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -195,11 +197,7 @@ PLAIN_ID="$(output_of PlainInstanceId)"
 DECLARED_ID="$(output_of DeclaredInstanceId)"
 PLAIN_VOL="$(output_of PlainVolumeId)"
 DECLARED_VOL="$(output_of DeclaredVolumeId)"
-# go-to-k/cdkd#8452: Reordered's /dev/sdb launches with DeleteOnTermination
-# false (declared): `cleanup` arms it and deletes it if it outlives the run.
 REORDERED_ID="$(output_of ReorderedInstanceId)"
-register_arm "${REORDERED_ID}" /dev/sdb
-SDB_VOL="$(volume_at "${REORDERED_ID}" /dev/sdb)"
 
 for pair in "${PLAIN_ID}:${PLAIN_VOL}" "${DECLARED_ID}:${DECLARED_VOL}"; do
   iid="${pair%%:*}"
@@ -328,6 +326,16 @@ echo "    reverted; drift clean again"
 echo "==> Phase 5a: drift --revert clears Reordered's /dev/sdb DeleteOnTermination, withholds the root's"
 REORDERED_LID="$(jq -r --arg id "${REORDERED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
 [ -n "${REORDERED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${REORDERED_ID}" >&2; exit 1; }
+# A deploy declaring /dev/sdb's DeleteOnTermination false (it launched
+# true): a flag-only change, applied in place. From here `cleanup` arms the
+# volume, only while it is still at /dev/sdb, and deletes it if it outlives
+# the instance.
+register_arm "${REORDERED_ID}" /dev/sdb
+SDB_VOL="$(volume_at "${REORDERED_ID}" /dev/sdb)"
+CDKD_TEST_REORDERED_SDB_DOT=false node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+[ "$(output_of ReorderedInstanceId)" = "${REORDERED_ID}" ] \
+  || { echo "FAIL: premise (#8452): the DeleteOnTermination-only deploy replaced Reordered" >&2; exit 1; }
 reordered_dot() { # usage: reordered_dot <device>
   aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
     --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='$1'].Ebs.DeleteOnTermination | [0]" \
@@ -351,7 +359,7 @@ if [ "${READ_ORDER}" != "/dev/xvda	/dev/sdb" ]; then
 fi
 drift_clean "Phase 5a premise"
 [ "$(reordered_dot /dev/sdb)" = "False" ] && [ "$(reordered_dot /dev/xvda)" = "True" ] \
-  || { echo "FAIL: premise (#8452): Reordered did not launch with /dev/sdb false and the root true" >&2; exit 1; }
+  || { echo "FAIL: premise (#8452): Reordered does not hold /dev/sdb false and the root true after the deploy" >&2; exit 1; }
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
   --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
 aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
