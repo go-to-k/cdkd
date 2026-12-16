@@ -88,7 +88,7 @@ export function inPlaceRefusalIssueUrl(
   const params = new URLSearchParams({
     title: `Cloud Control refuses an in-place update: ${resourceType} ${shown}`,
     body:
-      `Cloud Control refused an update that CloudFormation applies in place.\n\n` +
+      `Cloud Control refused an update that cdkd's replacement rule keeps in place.\n\n` +
       `Resource type: ${resourceType}\nProperty: ${shown}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
   });
   return `${NEW_ISSUE_URL}?${params.toString()}`;
