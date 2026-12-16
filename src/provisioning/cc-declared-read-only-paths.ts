@@ -33,6 +33,7 @@
  * refuses it with its cause instead.
  */
 import { isDeepStrictEqual } from 'node:util';
+import { ProvisioningError } from '../utils/error-handler.js';
 
 /**
  * Read-only paths (dotted, by type) that CloudFormation APPLIES when a
@@ -68,6 +69,31 @@ export function changedCfnAppliedReadOnlyPaths(
 }
 
 /**
+ * Throw, naming the cause and the next step, when the update changes one of
+ * {@link CFN_APPLIED_READ_ONLY_PATHS}: the Cloud Control route can neither send
+ * it (refused) nor drop it (AWS would keep the old value while cdkd reported
+ * the update done).
+ */
+export function refuseCfnAppliedReadOnlyChange(
+  resourceType: string,
+  logicalId: string,
+  physicalId: string,
+  [previous, desired]: readonly [Record<string, unknown>, Record<string, unknown>]
+): void {
+  const undeliverable = changedCfnAppliedReadOnlyPaths(resourceType, previous, desired);
+  if (undeliverable.length === 0) return;
+  throw new ProvisioningError(
+    `Failed to update resource ${logicalId}: ${undeliverable.join(', ')} changed, ` +
+      'and Cloud Control refuses to update it (the schema marks it read-only) although ' +
+      'CloudFormation applies it. Deploy the change through the SDK provider: remove the ' +
+      'template keys that route this resource to Cloud Control, or replace the resource',
+    resourceType,
+    logicalId,
+    physicalId
+  );
+}
+
+/**
  * Drop every dotted read-only path in `readOnlyPaths` from each bag, in place
  * at the TOP level only: a nested value is replaced by a pruned copy, never
  * mutated, since it may be shared with the caller's bag. Returns whether any
@@ -75,8 +101,14 @@ export function changedCfnAppliedReadOnlyPaths(
  */
 export function dropDeclaredReadOnlyPaths(
   bags: ReadonlyArray<Record<string, unknown>>,
-  readOnlyPaths: readonly string[] | undefined
+  readOnlyPaths: readonly string[] | undefined,
+  /** The update's resource: with `[previous, desired]` bags, refuse first (#8460). */
+  refuseFor?: { resourceType: string; logicalId: string; physicalId: string }
 ): boolean {
+  if (refuseFor && bags.length === 2) {
+    const { resourceType, logicalId, physicalId } = refuseFor;
+    refuseCfnAppliedReadOnlyChange(resourceType, logicalId, physicalId, [bags[0]!, bags[1]!]);
+  }
   if (readOnlyPaths === undefined || readOnlyPaths.length === 0) return false;
   // Nested values are never mutated, so a shallow copy keeps each bag as given.
   const originals = bags.map((bag) => ({ ...bag }));
