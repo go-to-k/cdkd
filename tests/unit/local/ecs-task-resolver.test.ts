@@ -1214,13 +1214,15 @@ describe('detectEcsImageResolutionNeeds', () => {
     expect(needs.needsPseudoParameters).toBe(true);
     expect(needs.needsStateResources).toBe(true);
   });
-  it('flags Fn::GetAtt against an ECR Repository as Tier 2 only', () => {
+  // Tier 1 too: an attribute-less record (every --from-cfn-stack one) builds the
+  // URI from the repository name, account and region.
+  it('flags Fn::GetAtt against an ECR Repository as Tier 2 plus pseudo parameters', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
     });
     const needs = detectEcsImageResolutionNeeds(stack);
-    expect(needs.needsPseudoParameters).toBe(false);
+    expect(needs.needsPseudoParameters).toBe(true);
     expect(needs.needsStateResources).toBe(true);
     expect(needs.needsEnvOrSecretSubstitution).toBe(false);
   });
