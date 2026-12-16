@@ -289,7 +289,9 @@ exit. A task that outlives the run (`--detach`, or a `--keep-running` task
 retained for debugging) keeps them for its containers, so a container that
 restarts still finds them, and `local stop-task` removes them with the task.
 Without a task record (a Docker client other than `docker`), the run prints
-their directories so you can remove them after the containers.
+their directories so you can remove them after the containers. It also warns
+with the directory when one could not be handed over to `local stop-task`;
+remove that one yourself after the containers.
 
 ## Images
 
