@@ -63,6 +63,7 @@ interface CcArmingSite {
   /** The EC2 client in the Cloud Control client's region (refuses another). */
   ec2: () => Promise<EC2Client>;
   warn: (message: string) => void;
+  debug: (message: string) => void;
 }
 
 /**
@@ -107,7 +108,10 @@ async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
   let client: EC2Client;
   try {
     client = await site.ec2();
-  } catch {
+  } catch (err) {
+    site.debug(
+      safeMsg`${site.logicalId}: no EC2 client for the arming re-read: ${err instanceof Error ? err.message : String(err)}`
+    );
     return withhold(
       site,
       named,
@@ -173,6 +177,17 @@ export async function gatedUpdateInIdLogScope(
 ): Promise<ResourceUpdateResult> {
   let gate: CcArmingGate;
   try {
+    // The region refusal comes before the gate's EC2 read, as before any
+    // call the update makes (it runs again inside, at no AWS cost).
+    if (resourceType === 'AWS::EC2::Instance' && context?.desiredFromAwsReadback === true) {
+      await this.assertRecordedRegionAgainstClient(
+        'pre-update',
+        context.expectedRegion,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    }
     gate = await ccInstanceArmingGate({
       logicalId,
       physicalId,
@@ -182,6 +197,7 @@ export async function gatedUpdateInIdLogScope(
       context,
       ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
       warn: (message) => idLog.warn(message),
+      debug: (message) => idLog.debug(message),
     });
   } catch (error) {
     this.handleError(error, 'UPDATE', resourceType, logicalId, physicalId);

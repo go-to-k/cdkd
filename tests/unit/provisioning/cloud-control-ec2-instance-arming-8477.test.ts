@@ -305,6 +305,16 @@ describe('Cloud Control drift --revert arms DeleteOnTermination only on a proven
     expect(describeCalls()).toBe(0);
   });
 
+  it('refuses a revert recorded in another region before the arming re-read', async () => {
+    const read = model({ sdb: true, xvda: false });
+    await driftRead(read);
+    await expect(
+      revert(model({ sdb: true, xvda: true }), read, { ...REVERT, expectedRegion: 'us-west-2' })
+    ).rejects.toThrow();
+    expect(describeCalls()).toBe(0);
+    expect(innerUpdate).not.toHaveBeenCalled();
+  });
+
   it('leaves a deploy (no readback) and another type untouched', async () => {
     const read = model({ sdb: true, xvda: false });
     const desired = model({ sdb: true, xvda: true });
