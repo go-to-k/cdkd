@@ -124,6 +124,13 @@ function updateConnection(input: Record<string, unknown>): Record<string, unknow
   if (auth === undefined) {
     throw fail('UpdateConnection Failed: [ConnectionInput.AuthenticationConfiguration is required.]');
   }
+  // Measured (us-east-1, 2026-12-17) on a v2 (MYSQL) connection holding no
+  // physical requirements: an update carrying even an empty block is refused.
+  if (ci['PhysicalConnectionRequirements'] !== undefined && live.conn['PhysicalConnectionRequirements'] === undefined) {
+    throw fail(
+      'UpdateConnection Failed: Attempting to update non-updatable connection parameters - Physical Connection Requirements'
+    );
+  }
   const { BasicAuthenticationCredentials: basic, ...rest } = auth;
   live.conn = {
     ...live.conn,
@@ -289,6 +296,28 @@ describe('AWS::Glue::Connection authentication configuration (go-to-k/cdkd#8439)
       expect(exitCode()).toBe(0);
     });
   }
+
+  it('a Description-only revert sends exactly the payload Glue accepted (measured), no empty physical requirements', async () => {
+    live.conn['Description'] = 'changed';
+    mockGetState.mockResolvedValue(
+      conn({ ConnectionInput: { ...secretProps().ConnectionInput, ValidateCredentials: false } })
+    );
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('UpdateConnectionCommand');
+    expect(input?.['ConnectionInput']).toEqual({
+      Name: 'conn',
+      ConnectionType: 'MYSQL',
+      ConnectionProperties: { ...MYSQL },
+      Description: 'conn',
+      MatchCriteria: [],
+      SparkProperties: {},
+      AthenaProperties: {},
+      PythonProperties: {},
+      AuthenticationConfiguration: { AuthenticationType: 'BASIC', SecretArn: OWN_SECRET },
+      ValidateCredentials: false,
+    });
+    expect(exitCode()).toBe(0);
+  });
 
   describe('a template declaring basic credentials (Glue stores them in a secret it creates)', () => {
     beforeEach(() => {

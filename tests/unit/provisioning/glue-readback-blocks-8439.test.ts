@@ -3,6 +3,7 @@ import {
   authenticationConfigurationAsCfn,
   connectionRevertRefusal,
   withoutConnectionCredentials,
+  withoutEmptyPhysicalRequirements,
 } from '../../../src/provisioning/providers/glue/readback-blocks.js';
 
 // go-to-k/cdkd#8439: the connection's authentication read keeps only
@@ -144,5 +145,20 @@ describe('connectionRevertRefusal', () => {
     expect(
       connectionRevertRefusal({ AuthenticationConfiguration: { AuthenticationType: 'BASIC' } }, auth('BASIC'))
     ).toContain('names no SecretArn');
+  });
+});
+
+describe('withoutEmptyPhysicalRequirements', () => {
+  it('drops an empty block, never mutating its input', () => {
+    const bag = { ConnectionInput: { Name: 'c', PhysicalConnectionRequirements: {} }, Tags: [] };
+    expect(withoutEmptyPhysicalRequirements(bag)).toEqual({ ConnectionInput: { Name: 'c' }, Tags: [] });
+    expect(bag.ConnectionInput.PhysicalConnectionRequirements).toEqual({});
+  });
+
+  it('keeps a block holding a member, and returns a bag without one by identity', () => {
+    const held = { ConnectionInput: { PhysicalConnectionRequirements: { SubnetId: 'subnet-1' } } };
+    expect(withoutEmptyPhysicalRequirements(held)).toBe(held);
+    const none = { ConnectionInput: { Name: 'c' } };
+    expect(withoutEmptyPhysicalRequirements(none)).toBe(none);
   });
 });

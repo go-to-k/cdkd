@@ -147,3 +147,22 @@ export function connectionRevertRefusal(desired: unknown, previous: unknown): st
     : `the desired BASIC AuthenticationConfiguration names no SecretArn, and cdkd never re-sends ` +
         `a template credential. Apply the template with ${deploy}`;
 }
+
+/**
+ * A revert's `properties` without an EMPTY `ConnectionInput.PhysicalConnectionRequirements`.
+ * The read reports `{}` when the connection holds none (a placeholder, so an
+ * out-of-band add is drift), and an `UpdateConnection` carrying even that
+ * empty block is refused on a connection without one ("Attempting to update
+ * non-updatable connection parameters - Physical Connection Requirements",
+ * measured on a MYSQL connection, us-east-1, 2026-12-17). Left out, the
+ * update keeps what AWS holds, which is none. Identity when nothing applies.
+ */
+export function withoutEmptyPhysicalRequirements(properties: Bag): Bag {
+  const input = asRecord(properties['ConnectionInput']);
+  const requirements = asRecord(input?.['PhysicalConnectionRequirements']);
+  if (input === undefined || requirements === undefined || Object.keys(requirements).length > 0) {
+    return properties;
+  }
+  const { PhysicalConnectionRequirements: _empty, ...rest } = input;
+  return { ...properties, ConnectionInput: rest };
+}

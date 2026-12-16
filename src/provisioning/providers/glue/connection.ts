@@ -60,6 +60,7 @@ import {
   authenticationConfigurationAsCfn,
   connectionRevertRefusal,
   withoutConnectionCredentials,
+  withoutEmptyPhysicalRequirements,
 } from './readback-blocks.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
@@ -211,10 +212,11 @@ export async function connectionUpdate(
   const { value: v } = log;
   log.debug(`Updating Glue Connection ${logicalId}: ${v(physicalId)}`);
   // go-to-k/cdkd#8439: a revert never replays a template credential (no read
-  // returns one): the read's `SecretArn` keeps the one AWS stores.
+  // returns one): the read's `SecretArn` keeps the one AWS stores. Nor does it
+  // send the read's empty physical-requirements placeholder, which AWS refuses.
   const sentProperties =
     context?.desiredFromAwsReadback === true
-      ? withoutConnectionCredentials(properties)
+      ? withoutEmptyPhysicalRequirements(withoutConnectionCredentials(properties))
       : properties;
   const connectionInput = sentProperties['ConnectionInput'] as Record<string, unknown> | undefined;
   if (!connectionInput) {
