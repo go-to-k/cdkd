@@ -346,6 +346,8 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   }),
   'AWS::DocDB::DBCluster': Object.freeze({
     ServerlessV2PlatformVersion: new Set(['EngineVersion']),
+    // #8389: ModifyDBCluster moves the port in place.
+    PortAsString: new Set(['Port']),
   }),
   'AWS::EC2::Subnet': Object.freeze({
     Ipv6CidrBlocks: new Set(['Ipv6CidrBlock']),

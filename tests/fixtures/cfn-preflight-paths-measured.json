@@ -2,7 +2,7 @@
   "_comment": ["Additional CREATE change sets, never executed. Recheck with scripts/measure-preflight-paths.ts.","shapes binds all other sorted [path,kind] pairs to one observed refusal verdict.","sites binds the remaining sorted [path,required members,closed] triples to zero validation events.","Each digest is SHA-256 over the JSON array. A combinator probe emptied just that path."],
   "region": "us-east-1",
   "measuredOn": "2026-12-16",
-  "evidence": "#8310, #8330",
+  "evidence": "#8310, #8330, #8389",
   "types": {
     "AWS::ApiGateway::ApiKey": {"shapes":{"count":3,"digest":"ef85d257411ef154dbd2da867a354137a6e3cdf252fb0b00ca5c0fb44634d576","refused":true}},
     "AWS::ApiGateway::Authorizer": {"shapes":{"count":8,"digest":"5cdcd413c46d5879dd6f36bbca6cec26b1f0fccacca6454eae1cd6349681ef84","refused":true}},

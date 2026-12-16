@@ -111,6 +111,7 @@ describe('moved-attribute lifetimes (#7673)', () => {
       'AWS::CodeCommit::Repository.CloneUrlSsh',
       'AWS::CodeCommit::Repository.Name',
       'AWS::Deadline::Monitor.Url',
+      'AWS::DocDB::DBCluster.PortAsString',
       'AWS::DynamoDB::GlobalTable.StreamArn',
       'AWS::DynamoDB::Table.StreamArn',
       'AWS::EC2::GatewayRouteTableAssociation.AssociationId',
