@@ -30,6 +30,10 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
+import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
+import { refuseSecretlessOidc } from './oidc-secret.js';
+
+const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 import {
   getPriorAttempts,
   markRefusedBeforeApplying,
@@ -230,10 +234,37 @@ export function listenerCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  _context?: CreateContext
+  context?: CreateContext
 ): { tags: Tag[] } {
   // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
-  return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
+  const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
+  // go-to-k/cdkd#8399: a replayed create (a rollback re-creating the
+  // listener, as the pre-flight before a delete-first delete) refuses on AWS
+  // Emulator a default action that carries no OIDC secret.
+  if (context?.replayingState === true) refuseSecretlessOidcOnEmulator(logicalId, '', properties);
+  return { tags };
+}
+
+/**
+ * go-to-k/cdkd#8399: on AWS Emulator only, refuse sending a state-borne
+ * `authenticate-oidc` default action without its client secret
+ * (`elbv2/oidc-secret.ts`). On AWS a secret-less one fails the single
+ * `CreateListener` / `ModifyListener` call itself, writing nothing, so cdkd
+ * adds no refusal and no call there.
+ */
+function refuseSecretlessOidcOnEmulator(
+  logicalId: string,
+  physicalId: string,
+  properties: Record<string, unknown>
+): void {
+  if (!awsEndpointOverrideActive()) return;
+  refuseSecretlessOidc(
+    LISTENER_TYPE,
+    'listener',
+    logicalId,
+    physicalId,
+    properties['DefaultActions']
+  );
 }
 
 export async function createListener(
@@ -245,7 +276,12 @@ export async function createListener(
   replayingState = false
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Listener ${logicalId}`);
-  const { tags } = listenerCreatePreflight(logicalId, resourceType, properties);
+  const { tags } = listenerCreatePreflight(
+    logicalId,
+    resourceType,
+    properties,
+    replayingState ? { replayingState: true } : undefined
+  );
 
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the listener this call created.
@@ -456,6 +492,13 @@ export async function updateListener(
   this.logger.debug(`Updating Listener ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  // go-to-k/cdkd#8399: every update sends `DefaultActions` whole, a port-only
+  // revert included, so a state-borne one (a rollback replay, `drift
+  // --revert`, whose read-back never holds the secret) is refused on AWS
+  // Emulator before any write when it would send an OIDC action without it.
+  if (context?.replayingState === true || fromReadback) {
+    refuseSecretlessOidcOnEmulator(logicalId, physicalId, properties);
+  }
 
   // Issue #1160: a removed property ModifyListener is not sent stays live,
   // as CloudFormation leaves it (LISTENER_LEFT_IN_PLACE_ON_REMOVAL).

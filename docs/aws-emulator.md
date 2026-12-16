@@ -697,6 +697,20 @@ A rule that an earlier deploy created through the emulator's Cloud Control
 does not exist. Destroy that stack and deploy it again once, passing
 `--aws-emulator` both times.
 
+### `drift --revert` or a rollback refuses an OIDC action without its secret
+
+An `authenticate-oidc` action's `ClientSecret` is write-only: AWS never
+returns it, and cdkd keeps the one AWS Emulator returns out of state and of
+`cdkd drift` output, for a listener rule's actions and a listener's default
+actions alike. AWS Emulator also accepts an action sent without a secret,
+with or without `UseExistingClientSecret`, and then leaves the secret empty.
+So with `--aws-emulator`, a `cdkd drift --revert` or a rollback that would
+send such an action without its secret is refused before anything is
+changed. For a listener this includes a revert of the port alone, since the
+update sends the default actions with it. To set the secret again, deploy a
+template whose action declares the `ClientSecret` and differs from the
+recorded one; to keep the resource as it is, run `cdkd drift --accept`.
+
 ### The deploy warns that the emulator stores a type without creating it
 
 ```text

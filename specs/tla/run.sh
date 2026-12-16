@@ -100,8 +100,8 @@ BUG_CONFIGS="$BUG_CONFIGS secret-attachment/A-prefix:SecretMatchesSurvivor secre
 CI_CONFIGS="$CI_CONFIGS secret-slot/S"
 BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # rule-revert/CdkdRuleRevert.tla (#8391).
-CI_CONFIGS="$CI_CONFIGS rule-revert/R"
-BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret"
+CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
+BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
 # sibling-recapture/CdkdSiblingRecapture.tla (#8255).
 CI_CONFIGS="$CI_CONFIGS sibling-recapture/R"
 BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-recapture/R-rewrite-prefix:BaselineIsRead"

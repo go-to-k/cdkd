@@ -12,6 +12,7 @@ import {
   type AvailabilityZone,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { inDeclaredOrder } from '../../declared-order.js';
+import { withoutOidcClientSecret, withoutOidcSecretMembers } from './oidc-secret.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import type { ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
@@ -547,8 +548,11 @@ export async function readListener(
   // CDK already uses PascalCase that matches AWS SDK shape; pass through
   // the keys the SDK returns. Cast to unknown via Record so the
   // comparator's deep-equal handles the structured comparison.
+  // go-to-k/cdkd#8399: AWS Emulator returns the write-only OIDC client
+  // secret, which AWS never does; it stays out of state and of a revert's
+  // desired bag (a no-op on AWS).
   result['DefaultActions'] = (listener.DefaultActions ?? []).map(
-    (a) => a as unknown as Record<string, unknown>
+    (a) => withoutOidcClientSecret(a) as unknown as Record<string, unknown>
   );
   // AlpnPolicy / MutualAuthentication are conditional on listener
   // protocol but always-emitted as user-controllable knobs so the v3
@@ -607,4 +611,28 @@ export async function attachTags(
   } catch (err) {
     if (!isElbv2NotFoundName(err)) throw err;
   }
+}
+
+/**
+ * go-to-k/cdkd#8399: a listener comparison side without the OIDC
+ * `ClientSecret` / `UseExistingClientSecret` of its default actions. The
+ * read-back never holds them (AWS never returns the secret, and cdkd strips
+ * the one AWS Emulator returns), while a template baseline, or an
+ * `observedProperties` captured on the emulator before the strip, may: both
+ * sides drop them, so neither reads as drift. The comparator never walks into
+ * a list, so no unknown path can name them. Pure; identity when nothing
+ * applies.
+ */
+export function canonicalizeDriftProperties(
+  this: ELBv2Provider,
+  resourceType: string,
+  properties: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType !== 'AWS::ElasticLoadBalancingV2::Listener') return properties;
+  const actions = properties['DefaultActions'];
+  if (!Array.isArray(actions)) return properties;
+  const folded = actions.map((a) => withoutOidcSecretMembers(a));
+  return folded.every((a, i) => a === actions[i])
+    ? properties
+    : { ...properties, DefaultActions: folded };
 }

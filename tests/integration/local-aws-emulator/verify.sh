@@ -475,7 +475,8 @@ LISTENER_RULE_ARN="$(output_value "${DEPLOY_LOG}" ListenerRuleArn)"
 OIDC_RULE_ARN="$(output_value "${DEPLOY_LOG}" OidcRuleArn)"
 OIDC_LISTENER_B="$(output_value "${DEPLOY_LOG}" OidcListenerBArn)"
 KEEP_RULE_ARN="$(output_value "${DEPLOY_LOG}" KeepSecretRuleArn)"
-for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}" "VERSION_A_ARN=${VERSION_A_ARN}" "VERSION_B_ARN=${VERSION_B_ARN}" "ALIAS_ARN=${ALIAS_ARN}" "RULE_LISTENER=${RULE_LISTENER}" "RULE_TARGET_GROUP=${RULE_TARGET_GROUP}" "LISTENER_RULE_ARN=${LISTENER_RULE_ARN}" "OIDC_RULE_ARN=${OIDC_RULE_ARN}" "OIDC_LISTENER_B=${OIDC_LISTENER_B}" "KEEP_RULE_ARN=${KEEP_RULE_ARN}"; do
+OIDC_DEFAULT_LISTENER="$(output_value "${DEPLOY_LOG}" OidcDefaultListenerArn)"
+for V in "CLUSTER_GROUP=${CLUSTER_GROUP}" "INSTANCE_GROUP=${INSTANCE_GROUP}" "DB_CLUSTER=${DB_CLUSTER}" "DB_INSTANCE=${DB_INSTANCE}" "DB_SECRET=${DB_SECRET}" "DOCDB_SECRET=${DOCDB_SECRET}" "DOCDB_CLUSTER=${DOCDB_CLUSTER}" "ROTATED_SECRET=${ROTATED_SECRET}" "ROTATION_FN=${ROTATION_FN}" "VERSION_A_ARN=${VERSION_A_ARN}" "VERSION_B_ARN=${VERSION_B_ARN}" "ALIAS_ARN=${ALIAS_ARN}" "RULE_LISTENER=${RULE_LISTENER}" "RULE_TARGET_GROUP=${RULE_TARGET_GROUP}" "LISTENER_RULE_ARN=${LISTENER_RULE_ARN}" "OIDC_RULE_ARN=${OIDC_RULE_ARN}" "OIDC_LISTENER_B=${OIDC_LISTENER_B}" "KEEP_RULE_ARN=${KEEP_RULE_ARN}" "OIDC_DEFAULT_LISTENER=${OIDC_DEFAULT_LISTENER}"; do
   case "${V#*=}" in
     '' | None) echo "FAIL: ${V%%=*} output missing from the deploy log" >&2; exit 1 ;;
   esac
@@ -745,6 +746,29 @@ oidc_actions() { # usage: oidc_actions <client id> <secret>; writes the rule's a
 oidc_actions oob oob-dummy
 aws elbv2 modify-rule --rule-arn "${OIDC_RULE_ARN}" --actions "file://${OIDC_ACTIONS}" >/dev/null
 aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priority=6" >/dev/null
+# go-to-k/cdkd#8399: the OIDC default-action listener's deploy captured its
+# read-back with no client secret, and drift compared it clean (the arm
+# above); now an out-of-band PORT-only change, which the revert would send
+# with the whole default action.
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET_EMU}/${STATE_KEY}" -)" || { echo "FAIL: cannot read ${STATE_KEY}" >&2; exit 1; }
+jq -e '[.resources.OidcDefaultListener.observedProperties.DefaultActions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig] as $o |
+  ($o | length) == 1 and $o[0].ClientId == "cdkd" and ($o[0] | has("ClientSecret") | not)' <<<"${STATE_JSON}" >/dev/null \
+  || { echo "FAIL: OidcDefaultListener's captured read-back lost its OIDC action or holds a client secret" >&2; jq -c '.resources.OidcDefaultListener.observedProperties' <<<"${STATE_JSON}" >&2; exit 1; }
+oidc_listener() { # prints the OIDC default-action listener's port, client id and secret
+  local out
+  out="$(aws elbv2 describe-listeners --listener-arns "${OIDC_DEFAULT_LISTENER}" \
+    --query 'Listeners[0].[Port, DefaultActions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientId, DefaultActions[?Type==`authenticate-oidc`] | [0].AuthenticateOidcConfig.ClientSecret]' --output text)" || return 1
+  printf '%s\n' "${out//$'\t'/ }"
+}
+[ "$(oidc_listener)" = "9443 cdkd cdkd-emulator-listener-dummy" ] || { echo "FAIL: the OIDC listener reads '$(oidc_listener)', expected '9443 cdkd cdkd-emulator-listener-dummy'" >&2; exit 1; }
+aws elbv2 modify-listener --listener-arn "${OIDC_DEFAULT_LISTENER}" --port 9444 >/dev/null
+drift_report
+jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .drifted[]; .logicalId == "OidcDefaultListener")' "${DRIFT_JSON}" >/dev/null \
+  || { echo "FAIL: drift did not report the OIDC listener's out-of-band port" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+if grep -qF 'cdkd-emulator-listener-dummy' "${DRIFT_JSON}"; then
+  echo "FAIL: drift printed the OIDC listener's client secret" >&2
+  exit 1
+fi
 REVERT_RC=0
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --aws-emulator="${EMU}" --revert -y >"${DRIFT_LOG}" 2>&1 || REVERT_RC=$?
 strip_ansi "${DRIFT_LOG}"
@@ -752,6 +776,14 @@ strip_ansi "${DRIFT_LOG}"
 grep -qF 'OidcRule: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it' "${DRIFT_LOG}" \
   || { echo "FAIL: drift --revert did not refuse the OIDC rule's secret-less action" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
 [ "$(oidc_rule)" = "6 oob" ] || { echo "FAIL: the refused revert wrote to the OIDC rule: it reads '$(oidc_rule)', expected '6 oob'" >&2; exit 1; }
+grep -qF 'OidcDefaultListener: an authenticate-oidc action would be sent without its client secret, and cdkd cannot prove AWS Emulator still holds it' "${DRIFT_LOG}" \
+  || { echo "FAIL: drift --revert did not refuse the OIDC listener's port-only revert" >&2; tail -30 "${DRIFT_LOG}" >&2; exit 1; }
+[ "$(oidc_listener)" = "9444 cdkd cdkd-emulator-listener-dummy" ] || { echo "FAIL: the refused revert wrote to the OIDC listener: it reads '$(oidc_listener)', expected '9444 cdkd cdkd-emulator-listener-dummy'" >&2; exit 1; }
+if grep -qF 'cdkd-emulator-listener-dummy' "${DRIFT_LOG}"; then
+  echo "FAIL: drift --revert printed the OIDC listener's client secret" >&2
+  exit 1
+fi
+aws elbv2 modify-listener --listener-arn "${OIDC_DEFAULT_LISTENER}" --port 9443 >/dev/null
 # Put the rule back as deployed, so the stack is clean for the later phases,
 # but keep the out-of-band secret: the renamed step's update captures the
 # rule's read-back into state, which must not hold it (Phase 4d).
@@ -761,7 +793,9 @@ aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priori
 drift_report
 jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .clean[]; .logicalId == "OidcRule")' "${DRIFT_JSON}" >/dev/null \
   || { echo "FAIL: drift did not compare the restored OIDC rule clean" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
-echo "    OK: drift --revert refused the OIDC rule's secret-less action and wrote nothing"
+jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .clean[]; .logicalId == "OidcDefaultListener")' "${DRIFT_JSON}" >/dev/null \
+  || { echo "FAIL: drift did not compare the restored OIDC listener clean" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
+echo "    OK: drift --revert refused the OIDC rule's and listener's secret-less actions and wrote nothing"
 # go-to-k/cdkd#8366: `Name` is create-only and has no hand replacement rule,
 # and the emulator's registry answers a stub schema for AWS::Events::EventBus,
 # so only the committed snapshot makes the rename a replacement. Planned in
@@ -965,6 +999,7 @@ OIDC_LISTENER="${OIDC_RULE_ARN/:listener-rule\//:listener/}"
 OIDC_LISTENER="${OIDC_LISTENER%/*}"
 assert_gone "OIDC listener ${OIDC_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_LISTENER}"
 assert_gone "OIDC listener ${OIDC_LISTENER_B} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_LISTENER_B}"
+assert_gone "OIDC default-action listener ${OIDC_DEFAULT_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_DEFAULT_LISTENER}"
 aws acm delete-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
 assert_gone "imported certificate ${CDKD_TEST_OIDC_CERT_ARN} still exists after its delete" aws acm describe-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
 # The listener ARN without its last segment, as a load balancer ARN.
