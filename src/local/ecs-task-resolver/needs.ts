@@ -4,7 +4,7 @@ import type { TemplateResource } from '../../types/resource.js';
 import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } from './image.js';
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
-import { IMAGE_RESOLVER_RULES, walkImageIntrinsic } from '../image-intrinsic-walk.js';
+import { imageIntrinsicRoot, mentionsAccountId } from '../image-intrinsic-walk.js';
 import { imageRepositoryReference } from '../image-repo-pseudo.js';
 
 export function detectEcsImageResolutionNeeds(
@@ -229,42 +229,40 @@ function inspectImageForSubstitutions(
   resources: Record<string, TemplateResource>
 ): { pseudo: boolean; account: boolean; state: boolean } {
   const none = { pseudo: false, account: false, state: false };
-  if (!image || typeof image !== 'object') return none;
-  const obj = image as Record<string, unknown>;
-  // The three shapes the image resolver reduces: `Fn::GetAtt`, `Fn::Join`
-  // (over its element list) and `Fn::Sub`; any other image is not substituted.
-  const join = obj['Fn::Join'];
-  const root =
-    'Fn::GetAtt' in obj || 'Fn::Sub' in obj
-      ? obj
-      : Array.isArray(join) && join.length === 2 && Array.isArray(join[1])
-        ? join[1]
-        : undefined;
+  // The one intrinsic the resolver reads the image as, whatever its other
+  // keys: `Fn::GetAtt`, `Fn::Join` or `Fn::Sub` (`imageIntrinsicRoot`).
+  const root = imageIntrinsicRoot(image);
   if (root === undefined) return none;
   // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
   // builds its pseudo parameters from (go-to-k/cdkd#8440).
   const selected = imageRepositoryReference(image, resources) !== undefined;
-  // The run's pseudo parameters the rest of the image reads, through the same
-  // selection-aware walk (`image-intrinsic-walk.ts`).
-  let pseudo = false;
-  let account = false;
-  const name = (key: string) => {
-    if (key === 'AWS::AccountId') account = true;
-    else if (key.startsWith('AWS::')) pseudo = true;
-  };
-  walkImageIntrinsic(root, { ref: name, placeholder: name }, IMAGE_RESOLVER_RULES);
   const isRepo = (lid: string) => resources[lid]?.Type === 'AWS::ECR::Repository';
-  // The state need is its own question: cdk-local's `Fn::Join` walk refuses
-  // without a state record when ANY arm holds a `Ref` / `Fn::GetAtt` object to
-  // a repository, selected or not (`findEcrRepositoryRefInTree`), so such an
-  // image loads the state too. It never suppresses the pseudo need.
-  const state = selected || (root !== obj && holdsRepositoryObjectRef(root, isRepo));
-  // A SELECTED repository builds with its own pseudo parameters, asked once
-  // its record loaded (`image-repo-pseudo.ts`): never the run's. Only
-  // `${AWS::AccountId}` asks for the account; a region-derived value does not.
-  return selected
-    ? { pseudo: false, account: false, state }
-    : { pseudo: pseudo || account, account, state };
+  // The STATE need mirrors the image resolver (over-asking it refuses runs):
+  // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY Join
+  // arm, which cdk-local's Join walk refuses without a state record
+  // (`findEcrRepositoryRefInTree`).
+  const state = selected || ('Fn::Join' in root && holdsRepositoryObjectRef(root, isRepo));
+  // The pseudo and account needs over-approximate (go-to-k/cdkd#8440): a
+  // missing value breaks the image, an extra read only costs time. Any
+  // `AWS::*` pseudo parameter named anywhere needs the run's pseudo
+  // parameters (free, no AWS call); `AWS::AccountId` named anywhere asks STS
+  // (`mentionsAccountId`). A SELECTED repository builds with its own
+  // (`image-repo-pseudo.ts`), never the run's.
+  if (selected) return { pseudo: false, account: false, state };
+  const account = mentionsAccountId(root);
+  return { pseudo: account || mentionsPseudoParameter(root), account, state };
+}
+
+/** Whether `node` names any `AWS::*` pseudo parameter anywhere (a `Ref` or a `${AWS::...}`). */
+function mentionsPseudoParameter(node: unknown): boolean {
+  if (typeof node === 'string') return node.includes('${AWS::');
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(mentionsPseudoParameter);
+  return Object.entries(node as Record<string, unknown>).some(
+    ([key, value]) =>
+      (key === 'Ref' && typeof value === 'string' && value.startsWith('AWS::')) ||
+      mentionsPseudoParameter(value)
+  );
 }
 
 /** Whether any `Ref` / `Fn::GetAtt` OBJECT under `node` names a repository, in every arm. */

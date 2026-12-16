@@ -797,20 +797,22 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
 
   // A `Ref: Repo` OBJECT in an unselected arm still loads the state: cdk-local's
   // own Join walk refuses without one (`findEcrRepositoryRefInTree` reads every
-  // arm). It asks no account either way, and without a state source it is
-  // cdk-local's refusal, so that row runs with a loaded state only.
+  // arm); without a state source it is cdk-local's refusal, so that row runs
+  // with a loaded state only. The ACCOUNT need over-approximates: an unselected
+  // `${AWS::AccountId}` costs one STS call per run (as on main; it was 0 before
+  // the over-approximation).
   it.each([
-    ['${Repo}', { 'Fn::Sub': '${Repo}' }, true],
-    ['${AWS::AccountId}', { 'Fn::Sub': '${AWS::AccountId}' }, true],
-    ['Ref Repo inside a Sub variable', { 'Fn::Sub': ['${X}', { X: { Ref: 'Repo' } }] }, false],
-  ])('an unselected arm holding %s asks nothing', async (_, unselected, withoutState) => {
+    ['${Repo}', { 'Fn::Sub': '${Repo}' }, true, false],
+    ['${AWS::AccountId}', { 'Fn::Sub': '${AWS::AccountId}' }, true, true],
+    ['Ref Repo inside a Sub variable', { 'Fn::Sub': ['${X}', { X: { Ref: 'Repo' } }] }, false, false],
+  ])('an unselected arm holding %s loads no state for it', async (_, unselected, withoutState, account) => {
     const image = external(unselected);
     const stack = taskStack(image);
     const needs = detectEcsImageResolutionNeeds(stack);
     expect(needs).toMatchObject({
       needsStateResources: !withoutState,
-      needsPseudoParameters: false,
-      needsAccountId: false,
+      needsPseudoParameters: account,
+      needsAccountId: account,
     });
     for (const state of withoutState ? [undefined, noRepo()] : [noRepo()]) {
       const { context } = await buildEcsImageResolutionContext(
@@ -823,7 +825,7 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
         uri: 'public.ecr.aws/x/y:1',
       });
     }
-    expect(sts.calls).toEqual([]);
+    expect(sts.calls).toHaveLength(account ? (withoutState ? 2 : 1) : 0);
   });
 
   it('control: the SELECTED arm holding ${Repo} needs the state', () => {
@@ -915,11 +917,10 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
     expect(() => resolveAgentCoreTargetWithImageContext('Agent', [stack], context)).toThrow(agent);
   });
 
-  // cdk-local's env substitution reads a recorded attribute and never builds
-  // an ARN from the account, so an ARN asks for none, recorded or not, in
-  // either spelling; only `${AWS::AccountId}` does (selected or not: its
-  // `Fn::Select` resolves the whole list), and an unreferenced Sub variable
-  // is never read.
+  // An ARN asks for no account, recorded or not, in either spelling (no
+  // `AWS::AccountId` token); `${AWS::AccountId}` named ANYWHERE asks for it,
+  // an unselected arm or an unused Sub variable included (the account need
+  // over-approximates; the unused-variable row went 0 -> 1, as on main).
   it.each([
     ['Fn::GetAtt Q.Arn, recorded', { 'Fn::GetAtt': ['Q', 'Arn'] }, true, false],
     ['${Q.Arn}, recorded', { 'Fn::Sub': '${Q.Arn}' }, true, false],
@@ -931,7 +932,7 @@ describe('round 4: every image needs probe follows the resolver selection (go-to
       'an unreferenced Sub variable reading it',
       { 'Fn::Sub': ['a-${AWS::Region}', { V: { Ref: 'AWS::AccountId' } }] },
       false,
-      false,
+      true,
     ],
   ])('invoke-agentcore env %s', async (_, value, recorded, asks) => {
     const stack = agentStack('public.ecr.aws/x/y:1');
@@ -1008,7 +1009,9 @@ describe('round 5: shapes the pre-PR head resolved keep resolving (go-to-k/cdkd#
     expect(sts.calls).toEqual([]);
   });
 
-  it('invoke-agentcore: ${AWS::AccountId} only in an unselected arm of an external image asks no STS', async () => {
+  // Over-approximated: an unselected arm naming the account costs one STS call
+  // (0 -> 1, as on main).
+  it('invoke-agentcore: ${AWS::AccountId} only in an unselected arm of an external image asks STS once', async () => {
     const image = {
       'Fn::Join': [
         '',
@@ -1021,7 +1024,7 @@ describe('round 5: shapes the pre-PR head resolved keep resolving (go-to-k/cdkd#
       { ...CFN.options, region: 'us-east-1' } as never,
       'Agent'
     );
-    expect(sts.calls).toEqual([]);
+    expect(sts.calls).toHaveLength(1);
   });
 
   it('a non-repository image naming ${AWS::AccountId} keeps its account: one STS call', async () => {
@@ -1115,12 +1118,13 @@ describe('round 6: each walk reads an Fn::Sub map as its consumer does (go-to-k/
     expect(sts.calls).toHaveLength(1);
   });
 
-  // The two rules differ on these shapes: an image ignores the map, the env
-  // substitution reads the bound variable.
+  // The account need names `AWS::AccountId` anywhere, bound variable or not,
+  // in an env value and in an image alike (the two `nothing` rows of round 6
+  // went 0 -> 1).
   it.each([
     ['env: ${A} bound to Ref AWS::AccountId asks', 'env', { 'Fn::Sub': ['x-${A}', { A: { Ref: 'AWS::AccountId' } }] }, 1],
-    ['env: ${AWS::AccountId} bound to a literal asks nothing', 'env', { 'Fn::Sub': ['${AWS::AccountId}', { 'AWS::AccountId': 'lit' }] }, 0],
-    ['image: ${A} bound to Ref AWS::AccountId asks nothing', 'image', { 'Fn::Sub': ['public.ecr.aws/x/${A}:1', { A: { Ref: 'AWS::AccountId' } }] }, 0],
+    ['env: ${AWS::AccountId} bound to a literal asks', 'env', { 'Fn::Sub': ['${AWS::AccountId}', { 'AWS::AccountId': 'lit' }] }, 1],
+    ['image: ${A} bound to Ref AWS::AccountId asks', 'image', { 'Fn::Sub': ['public.ecr.aws/x/${A}:1', { A: { Ref: 'AWS::AccountId' } }] }, 1],
     ['image: ${AWS::AccountId} bound to a literal asks', 'image', { 'Fn::Sub': ['${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1', { 'AWS::AccountId': 'lit' }] }, 1],
   ])('invoke-agentcore %s', async (_, where, value, calls) => {
     const stack = agentStack(where === 'image' ? value : 'public.ecr.aws/x/y:1');
@@ -1240,7 +1244,8 @@ describe('round 7: a property map is walked value by value (go-to-k/cdkd#8440)',
     }
   );
 
-  it('invoke-agentcore: an env map alone never reads as an expression', async () => {
+  // Over-approximated (0 -> 1): the scan reads no intrinsic shape.
+  it('invoke-agentcore: an env variable named Ref valued AWS::AccountId asks once', async () => {
     const stack = agentStack('public.ecr.aws/x/y:1');
     (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
       Ref: 'AWS::AccountId',
@@ -1251,11 +1256,11 @@ describe('round 7: a property map is walked value by value (go-to-k/cdkd#8440)',
       { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
       'Agent'
     );
-    // `Ref` is the variable's name, `AWS::AccountId` its literal value.
-    expect(sts.calls).toHaveLength(0);
+    expect(sts.calls).toHaveLength(1);
   });
 
-  it('invoke-agentcore: an env VALUE with two keys is no intrinsic and asks nothing', async () => {
+  // Over-approximated (0 -> 1): a multi-key object is scanned like any other.
+  it('invoke-agentcore: an env VALUE with two keys naming the account asks once', async () => {
     const stack = agentStack('public.ecr.aws/x/y:1');
     (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
       ACCOUNT: { Ref: 'AWS::AccountId', Other: 'x' },
@@ -1266,12 +1271,11 @@ describe('round 7: a property map is walked value by value (go-to-k/cdkd#8440)',
       { ...SOURCES[1]!.options, region: 'us-east-1' } as never,
       'Agent'
     );
-    // cdk-local refuses a multi-key object without reading it (`substituteAgainstState`).
-    expect(sts.calls).toHaveLength(0);
+    expect(sts.calls).toHaveLength(1);
   });
 });
 
-describe('round 8: authorizer and artifact structures are walked value by value (go-to-k/cdkd#8440)', () => {
+describe('round 8: an account read anywhere in the authorizer or the artifact asks STS (go-to-k/cdkd#8440)', () => {
   const ACCOUNT_SUB = { 'Fn::Sub': '${AWS::AccountId}-x' };
   type Where = 'authorizer' | 'artifact';
   /** Place `structure` inside the runtime's authorizer or artifact. */
@@ -1313,4 +1317,90 @@ describe('round 8: authorizer and artifact structures are walked value by value 
     );
     expect(sts.calls).toHaveLength(1);
   });
+});
+
+describe('account need over-approximates: shapes the pre-PR head resolved (go-to-k/cdkd#8440)', () => {
+  const ACCOUNT_STACK = { 'Fn::Sub': 'Producer-${AWS::AccountId}' };
+  const STACK_OUTPUT = { 'Fn::GetStackOutput': { StackName: ACCOUNT_STACK, OutputName: 'Out' } };
+  const SOURCES2 = [SOURCES[0]!, SOURCES[1]!];
+
+  async function agentContext(stack: StackInfo, source: Source) {
+    return (
+      await buildAgentCoreImageContext(
+        stack,
+        provider(source, 'us-east-1') as never,
+        { ...source.options, region: 'us-east-1' } as never,
+        'Agent'
+      )
+    ).context;
+  }
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'invoke-agentcore: an env Fn::GetStackOutput whose StackName reads the account has it (%s)',
+    async (_, source) => {
+      const stack = agentStack('public.ecr.aws/x/y:1');
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+        OUT: STACK_OUTPUT,
+      };
+      expect((await agentContext(stack, source))?.pseudoParameters?.accountId).toBe(source.account);
+    }
+  );
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'invoke-agentcore: a fromS3 Code.S3.Bucket reading the account through Fn::GetStackOutput has it (%s)',
+    async (_, source) => {
+      const stack = agentStack('public.ecr.aws/x/y:1');
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['AgentRuntimeArtifact'] = {
+        CodeConfiguration: {
+          Code: { S3: { Bucket: STACK_OUTPUT, Prefix: 'agent.zip' } },
+          Runtime: 'PYTHON_3_12',
+          EntryPoint: ['main.py'],
+        },
+      };
+      expect((await agentContext(stack, source))?.pseudoParameters?.accountId).toBe(source.account);
+    }
+  );
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'invoke-agentcore: an import naming the account inside an UNUSED Sub variable has it (%s)',
+    async (_, source) => {
+      const stack = agentStack('public.ecr.aws/x/y:1');
+      (stack.template.Resources!['Agent']!.Properties as Record<string, unknown>)['EnvironmentVariables'] = {
+        V: { 'Fn::Sub': ['x', { U: { 'Fn::ImportValue': { 'Fn::Sub': 'exp-${AWS::AccountId}' } } }] },
+      };
+      expect((await agentContext(stack, source))?.pseudoParameters?.accountId).toBe(source.account);
+    }
+  );
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'run-task: a top-level image Fn::Sub beside another key keeps its account (%s)',
+    async (_, source) => {
+      const stack = taskStack({
+        'Fn::Sub': '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1',
+        Note: 'x',
+      });
+      const { context } = await buildEcsImageResolutionContext(stack, provider(source, 'us-east-1') as never, {
+        ...source.options,
+        region: 'us-east-1',
+      } as never);
+      expect(resolveEcsTaskTarget('Task', [stack], context).containers[0]!.image).toMatchObject({
+        kind: 'ecr',
+        uri: `${source.account}.dkr.ecr.us-east-1.amazonaws.com/x:1`,
+      });
+    }
+  );
+
+  it.each(SOURCES2.map((s) => [s.name, s] as const))(
+    'invoke-agentcore: a top-level ContainerUri Fn::Join beside another key keeps its account (%s)',
+    async (_, source) => {
+      const stack = agentStack({
+        'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']],
+        Note: 'x',
+      });
+      const context = await agentContext(stack, source);
+      expect(resolveAgentCoreTargetWithImageContext('Agent', [stack], context).containerUri).toBe(
+        `${source.account}.dkr.ecr.us-east-1.amazonaws.com/x:1`
+      );
+    }
+  );
 });

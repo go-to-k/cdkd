@@ -14,12 +14,7 @@ import {
   repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
-import {
-  ENV_SUBSTITUTION_RULES,
-  forEachIntrinsicValue,
-  IMAGE_RESOLVER_RULES,
-  walkImageIntrinsic,
-} from '../../../local/image-intrinsic-walk.js';
+import { mentionsAccountId } from '../../../local/image-intrinsic-walk.js';
 import { getEmbedConfig } from 'cdk-local';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -92,36 +87,6 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
   return containerConfig(resource?.Properties)?.['ContainerUri'];
 }
 
-/**
- * Whether the env substitution of `node` reads `${AWS::AccountId}`: a
- * `Ref AWS::AccountId` or the placeholder in an `Fn::Sub` body. That is the
- * only account it consumes: cdk-local 0.174.1's `resolveGetAtt`
- * (`dist/local-studio-*.js`, `function resolveGetAtt`) reads a recorded
- * attribute and never builds one, and the account enters only through
- * `resolvePseudoParameter` (`Ref`, and the `Fn::Sub` placeholder in
- * `resolveSub`). The walk mirrors that substitution: `resolveSelect` resolves
- * its whole list (every element), and `resolveSub` reads only the variables
- * its body references.
- */
-function substitutionReadsAccount(node: unknown): boolean {
-  let account = false;
-  const name = (key: string) => {
-    if (key === 'AWS::AccountId') account = true;
-  };
-  walkImageIntrinsic(node, { ref: name, placeholder: name }, ENV_SUBSTITUTION_RULES);
-  return account;
-}
-
-/** Whether a (non-repository) image intrinsic reads `${AWS::AccountId}`, in the arm the image resolver selects. */
-function imageReadsAccount(node: unknown): boolean {
-  let account = false;
-  const name = (key: string) => {
-    if (key === 'AWS::AccountId') account = true;
-  };
-  walkImageIntrinsic(node, { ref: name, placeholder: name }, IMAGE_RESOLVER_RULES);
-  return account;
-}
-
 /** The runtimes `--target` names, or every runtime when it names none. */
 function targetRuntimes(
   resources: Record<string, TemplateResource>,
@@ -137,34 +102,26 @@ function targetRuntimes(
  * runtime the resolver substitutes: its env, its authorizer, its artifact
  * (an `Fn::Sub` asset image, a fromS3 bucket), apart from a same-stack
  * repository `ContainerUri`, which builds with its own (go-to-k/cdkd#8440).
- * A `RoleArn` is never substituted, and a recorded or unrecorded ARN asks for
- * none (see {@link substitutionReadsAccount}).
+ * A `RoleArn` is never substituted. The need over-approximates
+ * (`mentionsAccountId`, go-to-k/cdkd#8440): an unselected arm or an unused
+ * `Fn::Sub` variable naming the account costs one STS call, as on main.
  */
 export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: string): boolean {
   const resources = stack.template.Resources ?? {};
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
     const uri = containerConfig(props)?.['ContainerUri'];
-    // The image through the image walk (a repository one builds with its own
-    // account); every other value through the env substitution's.
-    if (uri !== undefined && !imageRepositoryReference(uri, resources) && imageReadsAccount(uri)) {
-      return true;
-    }
-    const artifact = withContainerUri(props, 'image')['AgentRuntimeArtifact'];
-    // Value by value, never a structure as one expression: an env key named
-    // `Ref` or `Fn::Sub` is a variable name (go-to-k/cdkd#8440).
-    const env = props['EnvironmentVariables'];
-    const envValues =
-      env && typeof env === 'object' && !Array.isArray(env)
-        ? Object.values(env as Record<string, unknown>)
-        : [];
-    let reads = envValues.some(substitutionReadsAccount);
-    for (const structure of [props['AuthorizerConfiguration'], artifact]) {
-      forEachIntrinsicValue(structure, (value) => {
-        reads ||= substitutionReadsAccount(value);
-      });
-    }
-    return reads;
+    // A same-stack repository image builds with its own account
+    // (`agentCoreImagePseudoParameters`); everything else the resolver
+    // substitutes is scanned whole (`mentionsAccountId`).
+    const artifact = imageRepositoryReference(uri, resources)
+      ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
+      : props['AgentRuntimeArtifact'];
+    return mentionsAccountId([
+      props['EnvironmentVariables'],
+      props['AuthorizerConfiguration'],
+      artifact,
+    ]);
   });
 }
 

@@ -1,9 +1,9 @@
 /**
- * The ONE walk over a container image intrinsic that every image needs probe
- * shares (go-to-k/cdkd#8440): the state need, the pseudo-parameter and
- * account needs (`ecs-task-resolver/needs.ts`) and the same-stack repository
- * reference (`image-repo-pseudo.ts`). It follows the selection the image
- * resolver makes, so an arm the resolver never evaluates asks for nothing:
+ * The ONE walk over a container image intrinsic that the image STATE need
+ * (`ecs-task-resolver/needs.ts`) and the same-stack repository reference
+ * (`image-repo-pseudo.ts`) share (go-to-k/cdkd#8440). It follows the
+ * selection the image resolver makes, so an arm the resolver never evaluates
+ * loads no state:
  *
  * - `Fn::Select` with a static index (a number or an integer string, as
  *   cdk-local's image walk reads it) over a literal list visits only the
@@ -12,10 +12,8 @@
  *   element is only known once it is built.
  * - `Fn::If` visits both arms: conditions are not evaluated here, and the
  *   image resolver does not reduce `Fn::If` at all, so neither arm resolves.
- * - `Fn::Sub` reports each `${...}` placeholder of its body (`${!Literal}` is
- *   an escape). How its variable map binds is the CONSUMER's rule, passed as
- *   {@link IntrinsicWalkRules}: the image resolver ignores the map, the env
- *   substitution reads the bound variables.
+ * - `Fn::Sub` reports each `${...}` placeholder of its TEMPLATE (`${!Literal}`
+ *   is an escape); the image resolver never reads its variable map.
  *
  * Cross-stack references are NOT probed here: cdk-local pre-resolves every
  * nested `Fn::ImportValue` / `Fn::GetStackOutput` of a value, selected or
@@ -38,47 +36,23 @@ function staticIndex(raw: unknown): number | undefined {
   return undefined;
 }
 
-/** How a walk reads `Fn::Select` and an `Fn::Sub` variable map: its consumer's rules. */
-export interface IntrinsicWalkRules {
-  /** `static`: a static index over a literal list visits only that element; `all`: every element. */
-  select: 'static' | 'all';
-  /** `ignored`: every body placeholder is a template reference, the map is never read; `referenced`: a bound placeholder reads its variable. */
-  subVariables: 'ignored' | 'referenced';
-}
-
 /**
- * cdk-local 0.174.1's IMAGE resolver (`dist/local-studio-C6_8lHG-.js`):
- * `resolveImageIntrinsicAny` picks the static `Fn::Select` element (~3436) and
- * reads only an `Fn::Sub` TEMPLATE (~3469-3476, and `resolveImageUri` ~5156-5158
- * for `invoke-agentcore`), handing it to `substituteImagePlaceholders` (~3479),
- * which never reads the variable map. cdkd's own top-level `Fn::Sub` image
- * (`extractImageString`) takes the template the same way.
+ * cdk-local 0.174.1's IMAGE resolver (`dist/local-studio-C6_8lHG-.js`), which
+ * this walk mirrors: `resolveImageIntrinsicAny` reads only a one-key intrinsic
+ * (~3375), picks the static `Fn::Select` element (~3435), and reads only an
+ * `Fn::Sub` TEMPLATE (~3469-3476; `resolveImageUri` ~5156-5158 for
+ * `invoke-agentcore`), handing it to `substituteImagePlaceholders` (~3479),
+ * which never reads the variable map. The TOP-LEVEL image is read by key
+ * whatever its other keys (`tryResolveImageFnJoin` ~3293, `resolveImageUri`):
+ * a caller hands the walk that one intrinsic ({@link imageIntrinsicRoot}).
+ *
+ * It answers the STATE need, which must mirror the resolver: over-asking it
+ * refuses a run. The ACCOUNT need does not use it ({@link mentionsAccountId}).
  */
-export const IMAGE_RESOLVER_RULES: IntrinsicWalkRules = {
-  select: 'static',
-  subVariables: 'ignored',
-};
-
-/**
- * cdk-local 0.174.1's ENV substitution (`substituteAgainstState`):
- * `resolveSelect` resolves its whole list (~4405) and `resolveSub` resolves a
- * placeholder bound in the map from that variable (~4304), a bare one as a
- * template reference.
- */
-export const ENV_SUBSTITUTION_RULES: IntrinsicWalkRules = {
-  select: 'all',
-  subVariables: 'referenced',
-};
-
-export function walkImageIntrinsic(
-  node: unknown,
-  visit: ImageIntrinsicVisitor,
-  /** The consumer's rules, pinned at each call site. */
-  rules: IntrinsicWalkRules
-): void {
+export function walkImageIntrinsic(node: unknown, visit: ImageIntrinsicVisitor): void {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    for (const item of node) walkImageIntrinsic(item, visit, rules);
+    for (const item of node) walkImageIntrinsic(item, visit);
     return;
   }
   const obj = node as Record<string, unknown>;
@@ -103,64 +77,63 @@ export function walkImageIntrinsic(
   }
   if ('Fn::Select' in obj) {
     const arg = obj['Fn::Select'];
-    if (
-      rules.select === 'static' &&
-      Array.isArray(arg) &&
-      arg.length === 2 &&
-      Array.isArray(arg[1])
-    ) {
+    if (Array.isArray(arg) && arg.length === 2 && Array.isArray(arg[1])) {
       const index = staticIndex(arg[0]);
       if (index !== undefined) {
         // Out of range selects nothing, as the resolver reads it.
-        if (index >= 0 && index < arg[1].length) walkImageIntrinsic(arg[1][index], visit, rules);
+        if (index >= 0 && index < arg[1].length) walkImageIntrinsic(arg[1][index], visit);
         return;
       }
     }
-    walkImageIntrinsic(arg, visit, rules);
+    walkImageIntrinsic(arg, visit);
     return;
   }
   if ('Fn::Sub' in obj) {
     const arg = obj['Fn::Sub'];
     const body = typeof arg === 'string' ? arg : Array.isArray(arg) ? arg[0] : undefined;
-    const vars =
-      Array.isArray(arg) && arg[1] && typeof arg[1] === 'object' && !Array.isArray(arg[1])
-        ? (arg[1] as Record<string, unknown>)
-        : {};
     if (typeof body === 'string') {
       // `${!Literal}` is an escape, not a reference.
       for (const m of body.matchAll(/\$\{([^}!][^}]*)\}/g)) {
         const key = m[1]!;
-        if (rules.subVariables === 'referenced' && Object.hasOwn(vars, key)) {
-          walkImageIntrinsic(vars[key], visit, rules);
-        } else {
-          visit.placeholder?.(key);
-        }
+        visit.placeholder?.(key);
       }
     }
     return;
   }
-  for (const value of Object.values(obj)) walkImageIntrinsic(value, visit, rules);
+  for (const value of Object.values(obj)) walkImageIntrinsic(value, visit);
 }
 
 /**
- * Every intrinsic VALUE inside a property structure (a name -> value map, a
- * list, a nested property object), handed to `visit` one at a time, as
- * cdk-local substitutes them: the env map key by key (~4799-4805), an
- * authorizer's or an artifact's leaves one by one. A structure is never read
- * as an expression, whatever its keys are named (an env key `Ref` is a name).
+ * The one intrinsic a TOP-LEVEL image is read as, whatever its other keys: the
+ * resolvers read `Fn::GetAtt`, `Fn::Join` and `Fn::Sub` by key
+ * (`tryResolveImageGetAtt` / `tryResolveImageFnJoin` ~3293 / the template).
  */
-export function forEachIntrinsicValue(node: unknown, visit: (value: unknown) => void): void {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) {
-    for (const item of node) forEachIntrinsicValue(item, visit);
-    return;
+export function imageIntrinsicRoot(image: unknown): Record<string, unknown> | undefined {
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return undefined;
+  const obj = image as Record<string, unknown>;
+  for (const key of ['Fn::GetAtt', 'Fn::Join', 'Fn::Sub']) {
+    if (key in obj) return { [key]: obj[key] };
   }
-  const keys = Object.keys(node);
-  if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) {
-    visit(node);
-    return;
+  return undefined;
+}
+
+/**
+ * Whether `node` names `${AWS::AccountId}` ANYWHERE: a `Ref: AWS::AccountId`
+ * object or a string holding `${AWS::AccountId}`, in any key, value, arm or
+ * `Fn::Sub` variable, read or not (go-to-k/cdkd#8440). The ACCOUNT need is a
+ * deliberate over-approximation: a missing account breaks a value, an extra
+ * STS call only costs time, and the resolvers read more than any one shape
+ * (multi-key `Fn::GetStackOutput` arguments, an import inside an unused
+ * variable resolved ahead of the template). No intrinsic is interpreted.
+ */
+export function mentionsAccountId(node: unknown): boolean {
+  if (typeof node === 'string') return node.includes('${AWS::AccountId}');
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(mentionsAccountId);
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key.includes('${AWS::AccountId}')) return true;
+    if (key === 'Ref' && value === 'AWS::AccountId') return true;
+    if (mentionsAccountId(value)) return true;
   }
-  for (const value of Object.values(node as Record<string, unknown>)) {
-    forEachIntrinsicValue(value, visit);
-  }
+  return false;
 }

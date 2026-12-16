@@ -25,7 +25,11 @@
 import type { TemplateResource } from '../types/resource.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
 import { injectiveKey } from '../state/record-keys.js';
-import { IMAGE_RESOLVER_RULES, walkImageIntrinsic } from './image-intrinsic-walk.js';
+import {
+  imageIntrinsicRoot,
+  mentionsAccountId,
+  walkImageIntrinsic,
+} from './image-intrinsic-walk.js';
 import {
   derivePseudoParametersFromRegion,
   type ImageResolutionContext,
@@ -55,11 +59,7 @@ export function imageRepositoryReference(
   resources: Record<string, TemplateResource>,
   stateResources?: StateResources
 ): { repoLogicalId: string; needsAccount: boolean } | undefined {
-  if (!image || typeof image !== 'object' || Array.isArray(image)) return undefined;
-  const obj = image as Record<string, unknown>;
-  const join = obj['Fn::Join'];
-  const root =
-    'Fn::GetAtt' in obj || 'Fn::Sub' in obj ? obj : join !== undefined ? join : undefined;
+  const root = imageIntrinsicRoot(image);
   if (root === undefined) return undefined;
   const isRepo = (lid: string) => resources[lid]?.Type === REPO_TYPE;
   const attrNeedsAccount = (lid: string, attr: string) =>
@@ -77,19 +77,18 @@ export function imageRepositoryReference(
     repo ??= lid;
     if (dot !== -1 && attrNeedsAccount(lid, key.slice(dot + 1))) needsAccount = true;
   };
-  walkImageIntrinsic(
-    root,
-    {
-      ref: name,
-      placeholder: name,
-      getAtt: (lid, attr) => {
-        if (!isRepo(lid)) return;
-        repo ??= lid;
-        if (attrNeedsAccount(lid, attr)) needsAccount = true;
-      },
+  walkImageIntrinsic(root, {
+    ref: name,
+    placeholder: name,
+    getAtt: (lid, attr) => {
+      if (!isRepo(lid)) return;
+      repo ??= lid;
+      if (attrNeedsAccount(lid, attr)) needsAccount = true;
     },
-    IMAGE_RESOLVER_RULES
-  );
+  });
+  // The account need over-approximates (`mentionsAccountId`): a missing
+  // account breaks the image, an extra STS call only costs time.
+  if (mentionsAccountId(root)) needsAccount = true;
   return repo === undefined ? undefined : { repoLogicalId: repo, needsAccount };
 }
 
