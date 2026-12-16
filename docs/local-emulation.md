@@ -704,9 +704,12 @@ cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env
 
 The handler's calls follow the same split: `GetSecretValue` reaches real AWS,
 `PutItem` the emulator. An `Fn::GetAtt` value resolves from a copy read from
-cdkd's state, which records the attributes; from a copy read from
-CloudFormation it is not read back yet, so it is dropped with a warning: set it
-with `--env-vars` meanwhile.
+cdkd's state, which records the attributes. From a copy read from
+CloudFormation, `start-service`, `start-alb`, `start-web-function`,
+`start-microvm`, `start-agentcore` and `start-cloudfront` read it from the
+deployed resource on the side the record came from; `run-task`, `invoke`,
+`start-api` and `invoke-agentcore` drop it with a warning, so set it with
+`--env-vars`.
 
 When one side has no copy, the names of its resources cannot be resolved, and
 a warning names the side and why; the excepted resources then keep the

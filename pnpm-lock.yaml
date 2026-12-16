@@ -449,8 +449,8 @@ importers:
         specifier: ^8.0.0
         version: 8.0.0
       cdk-local:
-        specifier: ^0.173.0
-        version: 0.173.0(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
+        specifier: ^0.173.1
+        version: 0.173.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
       commander:
         specifier: ^15.1.0
         version: 15.1.0
@@ -3191,8 +3191,8 @@ packages:
   cdk-from-cfn@0.340.0:
     resolution: {integrity: sha512-MFPx2lEv2z72uoEadtmZJaDlvbQ7t23EX3MIxuKG6ylY8w4SqBfP4i5oZ5AAoD4snILLe6xaygvRVLrgWA4EKA==}
 
-  cdk-local@0.173.0:
-    resolution: {integrity: sha512-AJVK8DMGz5jvrCM+TUl0URCh798CcMHAGK1anJlk63zVCyTJh/ObEpVrlFr4OuQOHGhIupMDsFUQR5sJUT83XA==}
+  cdk-local@0.173.1:
+    resolution: {integrity: sha512-0gJqzFxC0qx0H+eNjW4TSQ+UGjD1qENZyQWqaoEGRbeIdazbiPLcHB+7xj9LhcuaA3X9cILImmykNjHv2yyBHA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -7795,12 +7795,13 @@ snapshots:
 
   cdk-from-cfn@0.340.0: {}
 
-  cdk-local@0.173.0(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
+  cdk-local@0.173.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
     dependencies:
       '@aws-cdk/cloud-assembly-api': 3.0.1(@aws-cdk/cloud-assembly-schema@55.6.0)
       '@aws-cdk/toolkit-lib': 1.46.1(@aws-cdk/cli-plugin-contract@2.182.2)
       '@aws-crypto/sha256-js': 5.2.0
       '@aws-sdk/client-bedrock-agentcore-control': 3.1189.0
+      '@aws-sdk/client-cloudcontrol': 3.1189.0
       '@aws-sdk/client-cloudformation': 3.1189.0
       '@aws-sdk/client-cloudfront': 3.1189.0
       '@aws-sdk/client-cloudfront-keyvaluestore': 3.1169.0

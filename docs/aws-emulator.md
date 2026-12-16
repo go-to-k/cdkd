@@ -333,8 +333,11 @@ The handler's calls follow the same split: `GetSecretValue` goes to real AWS
 and `PutItem` to the emulator, so a test writes only to its own table. `Ref`
 values resolve as above. An `Fn::GetAtt` value (a table's ARN, say) resolves
 from a copy read from cdkd's state, which records the attributes. From a copy
-read from CloudFormation it is not read back yet: it is dropped with a
-warning, so set it with `--env-vars` meanwhile.
+read from CloudFormation, `cdkd local start-service`, `start-alb`,
+`start-web-function`, `start-microvm`, `start-agentcore` and
+`start-cloudfront` read it from the deployed resource on the side the record
+came from. `local run-task`, `invoke`, `start-api` and `invoke-agentcore` do
+not read it back: it is dropped with a warning, so set it with `--env-vars`.
 
 When a copy is missing, a warning says so:
 

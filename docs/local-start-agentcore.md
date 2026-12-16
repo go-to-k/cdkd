@@ -240,7 +240,11 @@ a warning.
 `--from-state` and `--from-cfn-stack` replace the references in the runtime's
 container image and environment variables with values from the deployed
 stack. The references are the intrinsic functions `Ref`, `Fn::GetAtt`,
-`Fn::Sub`, `Fn::ImportValue` and `Fn::GetStackOutput`.
+`Fn::Sub`, `Fn::ImportValue` and `Fn::GetStackOutput`. Under
+`--from-cfn-stack`, an `Fn::GetAtt` is read from the deployed resource through
+Cloud Control, as
+[What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
+describes.
 
 ```bash
 cdkd local start-agentcore MyStack/MyAgent --from-state

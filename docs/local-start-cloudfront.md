@@ -375,7 +375,11 @@ mutually exclusive. With either, cdkd:
   source in `cdk.out`,
 - answers `cf.kvs()` reads from the deployed KeyValueStore,
 - resolves the environment variables of Function URL origin Lambda functions,
-  Web Function endpoint origin revisions and Lambda@Edge functions.
+  Web Function endpoint origin revisions and Lambda@Edge functions. Under
+  `--from-cfn-stack`, an `Fn::GetAtt` in them is read from the deployed
+  resource, as
+  [What each flag can resolve](local-emulation-value-resolution.md#what-each-flag-can-resolve)
+  describes.
 
 ```bash
 cdkd local start-cloudfront MyStack/MyDistribution --from-state
