@@ -153,7 +153,9 @@ export class LocalRunTaskFromStateStack extends cdk.Stack {
     // `--image-override` the task must run; uncovered it must refuse with the
     // resolver's own message.
     if (this.node.tryGetContext('cdkd8418Undeployed') === 'true') {
-      const undeployedRepo = new ecr.Repository(this, 'UndeployedRepo');
+      const undeployedRepo = new ecr.Repository(this, 'UndeployedRepo', {
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+      });
       const undeployedTaskDef = new ecs.TaskDefinition(this, 'UndeployedRepoTaskDef', {
         compatibility: ecs.Compatibility.EC2,
         networkMode: ecs.NetworkMode.BRIDGE,

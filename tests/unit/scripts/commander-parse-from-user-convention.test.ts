@@ -715,6 +715,8 @@ const KNOWN_DARK: Record<string, number> = {
   // A receiver built by `make()`, a factory passed in as a parameter, and
   // `invoke(args)` called with a loop variable after the target operand.
   'tests/unit/cli/local-invoke-assume-role-entry.test.ts': 2,
+  // The argv spreads a generated case table's state-source flags.
+  'tests/unit/cli/local-run-task-image-override-deferred-8418.test.ts': 1,
   // Three `shim()` receivers built with `new Command`, and one subcommand
   // named by a loop variable.
   'tests/unit/cli/local-shim-region-fold.test.ts': 4,
