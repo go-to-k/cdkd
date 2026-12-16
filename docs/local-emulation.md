@@ -773,6 +773,10 @@ guarantee.
 | An AgentCore `fromS3` code bundle | That runtime excepts `S3` |
 | A literal layer ARN | That function excepts `LAMBDA` |
 
+On either side, a value named by its ARN (an ECS task `Secrets` entry, a
+`{{resolve:...}}` reference to a full ARN) is fetched in the ARN's region. Any
+other value is fetched in the workload's region.
+
 To run an image that exists only in real ECR (not pushed to the emulator),
 except ECR for that workload; the image's token and pull then come from real
 ECR with your real identity, while its runtime calls stay on the emulator:

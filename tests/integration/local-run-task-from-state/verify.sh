@@ -543,6 +543,45 @@ fi
 stop_fixture_task
 echo "[verify]   upper-cased AWS_REGION resolved the same state-derived values"
 
+# ─── Issue #8404: the secret is fetched in its ARN's region ─────────────
+#
+# The shell's default region differs from the stack's, and no --region is
+# passed (a CI role with another default region; AWS Emulator's `config`
+# region copied into AWS_REGION). --stack-region finds the state record, so
+# every state-derived value resolves; the Secrets entry's ARN names ${REGION},
+# and cdkd's own GetSecretValue must go there, not to AWS_REGION, where the
+# secret does not exist (ResourceNotFoundException before the fix).
+case "${REGION}" in
+  us-west-2) OTHER_REGION="eu-west-1" ;;
+  *) OTHER_REGION="us-west-2" ;;
+esac
+echo "[verify] step 4c-xregion: AWS_REGION=${OTHER_REGION} --stack-region ${REGION} (no --region), issue #8404"
+XREGION_OUT="$(AWS_REGION="${OTHER_REGION}" AWS_DEFAULT_REGION="${OTHER_REGION}" \
+  ${CDKD} local run-task "${TASK_PATH_ENV}" --cluster "${TASK_CLUSTER}" \
+  --from-state \
+  --stack-region "${REGION}" \
+  --detach \
+  --no-pull \
+  --container-host 127.0.0.1 \
+  --state-bucket "${STATE_BUCKET}" 2>&1)" || {
+  echo "[verify] FAIL: run-task under AWS_REGION=${OTHER_REGION} exited non-zero (issue #8404: the secret was fetched outside its ARN's region):"
+  echo "${XREGION_OUT}" | tail -20
+  exit 1
+}
+echo "${XREGION_OUT}" | tail -5
+sleep 3
+ENV_CONTAINER_ID="$(docker ps -a --filter "name=cdkd-local-cdkd-local-run-task-from-state-env-fixture-printer-" --format '{{.ID}}' | head -n 1)"
+[ -n "${ENV_CONTAINER_ID}" ] || { echo "[verify] FAIL: env-task container not found (AWS_REGION=${OTHER_REGION} run)"; exit 1; }
+ENV_LOGS="$(docker logs "${ENV_CONTAINER_ID}" 2>&1)"
+echo "${ENV_LOGS}" | sed 's/^/[verify]     /'
+assert_in_logs "TABLE_NAME=${DEPLOYED_TABLE}"
+if ! grep -qE 'DB_SECRET_LEN=[0-9]{2,}' <<<"${ENV_LOGS}"; then
+  echo "[verify] FAIL: DB_SECRET was not resolved under AWS_REGION=${OTHER_REGION} (issue #8404)"
+  exit 1
+fi
+stop_fixture_task
+echo "[verify]   the secret resolved in its ARN's region, not AWS_REGION's"
+
 # --- Issue #2189: a `:json-key:` ref to a NON-JSON secret must refuse -----
 #
 # The refusal is the POINT of this arm, so the run is EXPECTED to exit
