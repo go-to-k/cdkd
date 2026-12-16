@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vite-plus/test';
+import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
+import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array-element-members.js';
+
+/**
+ * go-to-k/cdkd#8077 / #8430: every row of the measured filled-default table,
+ * not the instances one issue named. For each member, an element built from
+ * its path: the template omitting the member compares clean against a read
+ * holding the default (on any route: the table is applied by type), and in
+ * every other combination a difference stays drift.
+ */
+type Row = { type: string; path: readonly string[]; value: unknown };
+
+const valueRows: Row[] = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, rows]) =>
+  rows.flatMap((row) => (row.values ?? []).map((value) => ({ type, path: row.path, value })))
+);
+
+/** A bag whose one list element holds `leaf` at `path` beside a `Keep` sibling (absent leaf: omitted). */
+function bagAt(path: readonly string[], leaf: unknown): Record<string, unknown> {
+  const build = (index: number): unknown => {
+    if (index === path.length) return leaf;
+    const segment = path[index]!;
+    if (segment === '*') return [build(index + 1)];
+    const child = build(index + 1);
+    const node: Record<string, unknown> = { Keep: 'k' };
+    if (child !== undefined) node[segment] = child;
+    return node;
+  };
+  return build(0) as Record<string, unknown>;
+}
+
+/** A value of the member that is not the measured default, in the default's type. */
+function otherThan(value: unknown): unknown {
+  if (typeof value === 'string') return `${value}-changed`;
+  if (typeof value === 'number') return value + 1;
+  if (typeof value === 'boolean') return !value;
+  return { Changed: 'yes' };
+}
+
+const drifted = (type: string, state: Record<string, unknown>, aws: Record<string, unknown>) =>
+  calculateResourceDrift(state, aws, { resourceType: type, declaredProperties: state }).length > 0;
+
+describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => {
+  it('reads the table (literal floor per type)', () => {
+    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::Listener').length).toBe(17);
+    expect(valueRows.filter((r) => r.type === 'AWS::ElasticLoadBalancingV2::ListenerRule').length).toBe(17);
+    expect(valueRows.length).toBeGreaterThanOrEqual(35);
+  });
+
+  it.each(valueRows.map((r) => [`${r.type} ${r.path.join('.')}`, r] as const))('%s', (_label, row) => {
+    const omitted = bagAt(row.path, undefined);
+    const atDefault = bagAt(row.path, row.value);
+    const atOther = bagAt(row.path, otherThan(row.value));
+    // Omitted by the template, filled by AWS: not drift.
+    expect(drifted(row.type, omitted, atDefault)).toBe(false);
+    // Declared at the default: not drift.
+    expect(drifted(row.type, atDefault, atDefault)).toBe(false);
+    // A scalar default spelled as the template's string: not drift.
+    if (typeof row.value === 'number' || typeof row.value === 'boolean') {
+      expect(drifted(row.type, bagAt(row.path, String(row.value)), atDefault)).toBe(false);
+    }
+    // Set out of band to another value while undeclared: drift.
+    expect(drifted(row.type, omitted, atOther)).toBe(true);
+    // Declared at another value, AWS back at the default: drift.
+    expect(drifted(row.type, atOther, atDefault)).toBe(true);
+    // A sibling changed beside the stripped default: still drift.
+    const sibling = bagAt(row.path, row.value);
+    const element = (sibling[row.path[0]!] as Array<Record<string, unknown>>)[0]!;
+    element['Keep'] = 'changed';
+    expect(drifted(row.type, omitted, sibling)).toBe(true);
+  });
+
+  it('every derived row strips only the exact one-target forward expansion', () => {
+    const derivedRows = Object.entries(ARRAY_ELEMENT_FILLED_DEFAULTS).flatMap(([type, rows]) =>
+      rows.filter((row) => row.derived !== undefined).map((row) => ({ type, path: row.path }))
+    );
+    expect(derivedRows.map((r) => r.type).sort()).toEqual([
+      'AWS::ElasticLoadBalancingV2::Listener',
+      'AWS::ElasticLoadBalancingV2::ListenerRule',
+    ]);
+    const tg = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/tg/1';
+    const expansion = {
+      TargetGroups: [{ TargetGroupArn: tg, Weight: 1 }],
+      TargetGroupStickinessConfig: { Enabled: false },
+    };
+    for (const { type, path } of derivedRows) {
+      const list = path[0]!;
+      const declared = { [list]: [{ Type: 'forward', TargetGroupArn: tg }] };
+      const read = (config: unknown, extra: Record<string, unknown> = {}) => ({
+        [list]: [{ Type: 'forward', TargetGroupArn: tg, ForwardConfig: config, ...extra }],
+      });
+      expect(drifted(type, declared, read(expansion))).toBe(false);
+      for (const changed of [
+        { ...expansion, TargetGroups: [{ TargetGroupArn: tg, Weight: 2 }] },
+        { ...expansion, TargetGroups: [{ TargetGroupArn: `${tg}0`, Weight: 1 }] },
+        { ...expansion, TargetGroups: [...expansion.TargetGroups, { TargetGroupArn: `${tg}0`, Weight: 1 }] },
+        { ...expansion, TargetGroupStickinessConfig: { Enabled: true } },
+        { ...expansion, Extra: 1 },
+      ]) {
+        expect(drifted(type, declared, read(changed))).toBe(true);
+      }
+      // Not a forward action: the member stays compared.
+      const redirect = { [list]: [{ Type: 'redirect', TargetGroupArn: tg }] };
+      expect(drifted(type, redirect, { [list]: [{ ...redirect[list]![0]!, ForwardConfig: expansion }] })).toBe(
+        true
+      );
+    }
+  });
+});

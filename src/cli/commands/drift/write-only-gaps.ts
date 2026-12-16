@@ -20,6 +20,7 @@
  * Paths are segments under `properties`, `*` for every list element.
  */
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { isPlainRecord } from './revert-merge.js';
@@ -380,16 +381,7 @@ function covers(template: unknown, actual: unknown): boolean {
       template.every((child, index) => covers(child, actual[index]))
     );
   }
-  return scalarText(template) !== undefined
-    ? scalarText(template) === scalarText(actual)
-    : template === actual;
-}
-
-/** A string, number or boolean as text; `undefined` for anything else. */
-function scalarText(value: unknown): string | undefined {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-    ? String(value)
-    : undefined;
+  return template === actual || sameScalarText(template, actual);
 }
 
 /** Every value present at `path` under `node` (`*`: each list element). */

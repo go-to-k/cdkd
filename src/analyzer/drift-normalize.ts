@@ -398,6 +398,9 @@ function canonicalJson(v: unknown): string {
       .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k])}`);
     return `{${entries.join(',')}}`;
   }
+  // go-to-k/cdkd#8430: a number or boolean keys as its text, so an element
+  // holding `"604800"` sorts where its `604800` twin does on the other side.
+  if (typeof v === 'number' || typeof v === 'boolean') return JSON.stringify(String(v));
   return JSON.stringify(v) ?? 'null';
 }
 

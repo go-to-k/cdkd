@@ -29,6 +29,8 @@ import { takeOwnWriteRemovals, type OwnWriteRemovals } from '../../own-write-rem
 import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
   declaredBlockDeviceNames,
+  declaredUnreportedDeviceNames,
+  declaresOnlyUnreportedDevices,
   isInstanceSubReadFailure,
   userDataUnreadable,
 } from './read-instance-state.js';
@@ -84,6 +86,15 @@ export async function readUnsettled(
   return this.readCurrentState(physicalId, logicalId, resourceType, recordedProperties);
 }
 
+/** Whether a recorded mapping holds an `Ebs` block. */
+function hasEbs(mapping: unknown): boolean {
+  const ebs =
+    mapping !== null && typeof mapping === 'object'
+      ? (mapping as Record<string, unknown>)['Ebs']
+      : undefined;
+  return ebs !== undefined && ebs !== null;
+}
+
 /** Collapse only proven spelling equivalents; preserve the AWS bag for drift accept. */
 export async function canonicalizeDriftPair(
   this: EC2Provider,
@@ -103,20 +114,32 @@ export async function canonicalizeDriftPair(
     const declared = declaredBlockDeviceNames(properties);
     const recorded = baseline['BlockDeviceMappings'];
     const live = aws['BlockDeviceMappings'];
+    const nameOf = (m: unknown): unknown =>
+      m !== null && typeof m === 'object'
+        ? (m as Record<string, unknown>)['DeviceName']
+        : undefined;
     const isDeclared = (m: unknown): boolean => {
-      const name = (m as Record<string, unknown> | null)?.['DeviceName'];
+      const name = nameOf(m);
       return declared !== undefined && typeof name === 'string' && declared.has(name);
     };
-    if (Array.isArray(recorded) && Array.isArray(live) && live.some(isDeclared)) {
-      const kept = recorded.filter((m) => {
-        const name = (m as Record<string, unknown> | null)?.['DeviceName'];
-        return typeof name !== 'string' || isDeclared(m);
-      });
-      if (kept.length !== recorded.length) {
-        return { baseline: { ...baseline, BlockDeviceMappings: kept }, aws };
-      }
-    }
-    return { baseline, aws };
+    if (!Array.isArray(recorded) || !Array.isArray(live)) return { baseline, aws };
+    // go-to-k/cdkd#8438: a declared mapping DescribeInstances never reports
+    // (`NoDevice`, `VirtualName`: no `Ebs`) is no removal when the read holds
+    // nothing at its device; a live device there is still compared. A bag
+    // declaring only such mappings narrows the read to its declared devices
+    // as well (`read-instance-state.ts`).
+    const unreported = declaredUnreportedDeviceNames(properties) ?? new Set<string>();
+    const liveNames = new Set(live.map(nameOf));
+    const narrowed = live.some(isDeclared) || declaresOnlyUnreportedDevices(properties);
+    const kept = recorded.filter((m) => {
+      const name = nameOf(m);
+      if (typeof name !== 'string') return true;
+      if (unreported.has(name) && !liveNames.has(name) && !hasEbs(m)) return false;
+      return !narrowed || isDeclared(m);
+    });
+    return kept.length === recorded.length
+      ? { baseline, aws }
+      : { baseline: { ...baseline, BlockDeviceMappings: kept }, aws };
   }
   if (resourceType === 'AWS::EC2::SecurityGroupIngress') {
     // go-to-k/cdkd#7620: the readback leaves out a peer owner the template

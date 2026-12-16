@@ -26,6 +26,7 @@
  * did would read each key as narrowed in `collectNarrowedTopLevelKeys`.
  */
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
 import { hasOwnKey, defineOwnKey } from '../../../utils/own-keys.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import {
@@ -301,7 +302,8 @@ function covers(template: unknown, actual: unknown): boolean {
       template.every((child, index) => covers(child, actual[index]))
     );
   }
-  return deepEqualUnordered(template, actual);
+  // go-to-k/cdkd#8430: a template's `"604800"` partners the read's `604800`.
+  return deepEqualUnordered(template, actual) || sameScalarText(template, actual);
 }
 
 /** True when `value` holds a single-key `Ref` / `Fn::*` object at any depth. */

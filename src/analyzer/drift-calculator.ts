@@ -24,6 +24,8 @@
  *     resized arrays surface as a single drift entry on the parent path
  *     (we do not synthesize per-index drift entries — that's not useful
  *     output).
+ *   - A string and a number or boolean with the same text are one value
+ *     (`drift-scalar-text.ts`, go-to-k/cdkd#8430).
  */
 import { mentionsDynamicReference } from '../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -37,6 +39,7 @@ import { hasPlainPrototype } from '../utils/own-keys.js';
 import { isCapturedEmpty } from '../provisioning/undeclared-unset-recapture.js';
 import { registryDriftUnorderedPaths } from '../provisioning/registry-unordered-paths.js';
 import { stripArrayElementMembers } from './drift-array-element-members.js';
+import { sameScalarText } from './drift-scalar-text.js';
 import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
@@ -445,6 +448,9 @@ function deepEqual(
     const bDoc = parseJsonDocument(b);
     return bDoc !== undefined && deepEqual(a, bDoc, stringLeafEqual);
   }
+  // go-to-k/cdkd#8430: a template's `"604800"` and the read's `604800` are
+  // one value (`drift-scalar-text.ts`); a differing text stays drift.
+  if (sameScalarText(a, b)) return true;
   if (typeof a !== typeof b) return false;
   if (typeof a !== 'object') return false;
 

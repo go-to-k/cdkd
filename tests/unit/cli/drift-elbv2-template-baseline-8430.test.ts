@@ -1,0 +1,256 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { ResourceState } from '../../../src/types/state.js';
+
+// go-to-k/cdkd#8430: an ELBv2 listener (SDK route, DescribeListeners) and a
+// listener rule (Cloud Control route) compared against their TEMPLATE, with no
+// read-back baseline. Every read below is what AWS returned in us-east-1 on
+// 2026-12-16 for actions created without the members it fills.
+
+const elbv2Send = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-elastic-load-balancing-v2')>()),
+  ElasticLoadBalancingV2Client: function ElasticLoadBalancingV2Client() {
+    return { send: elbv2Send, config: { region: async () => 'us-east-1' } };
+  },
+}));
+
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
+import type { ResourceProvider } from '../../../src/types/resource.js';
+
+const LISTENER = 'AWS::ElasticLoadBalancingV2::Listener';
+const RULE = 'AWS::ElasticLoadBalancingV2::ListenerRule';
+const ARN = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:listener/app/lb/0123456789abcdef/fedcba9876543210';
+const LB = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:loadbalancer/app/lb/0123456789abcdef';
+const TG = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:targetgroup/tg/7370e8ffd2ec9621';
+const ENDPOINTS = {
+  Issuer: 'https://idp.example.com',
+  AuthorizationEndpoint: 'https://idp.example.com/authorize',
+  TokenEndpoint: 'https://idp.example.com/token',
+  UserInfoEndpoint: 'https://idp.example.com/userinfo',
+  ClientId: 'probe',
+};
+const FILLED = {
+  SessionCookieName: 'AWSELBAuthSessionCookie',
+  Scope: 'openid',
+  SessionTimeout: 604800,
+  OnUnauthenticatedRequest: 'authenticate',
+};
+
+/** The template: only what CDK's L1 needs, `SessionTimeout` as CDK synthesizes it. */
+const templateActions = (oidc: Record<string, unknown> = {}) => [
+  {
+    Type: 'authenticate-oidc',
+    Order: 1,
+    AuthenticateOidcConfig: { ...ENDPOINTS, ClientSecret: 'literal-oidc-secret', ...oidc },
+  },
+  { Type: 'fixed-response', Order: 2, FixedResponseConfig: { StatusCode: '200' } },
+];
+/** DescribeListeners: the filled members, the second action FIRST, no secret. */
+const describedActions = (oidc: Record<string, unknown> = {}) => [
+  { Type: 'fixed-response', Order: 2, FixedResponseConfig: { StatusCode: '200', ContentType: 'text/plain' } },
+  { Type: 'authenticate-oidc', AuthenticateOidcConfig: { ...ENDPOINTS, ...FILLED, ...oidc }, Order: 1 },
+];
+const forwardRead = (forwardConfig: Record<string, unknown>) => [
+  { Type: 'forward', TargetGroupArn: TG, ForwardConfig: forwardConfig },
+];
+const EXPANSION = {
+  TargetGroups: [{ TargetGroupArn: TG, Weight: 1 }],
+  TargetGroupStickinessConfig: { Enabled: false },
+};
+
+const live = vi.hoisted(() => ({ actions: [] as unknown[] }));
+beforeEach(() => {
+  live.actions = describedActions();
+  elbv2Send.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) => {
+    switch (cmd.constructor.name) {
+      case 'DescribeListenersCommand':
+        return {
+          Listeners: [
+            {
+              ListenerArn: ARN,
+              LoadBalancerArn: LB,
+              Port: 443,
+              Protocol: 'HTTPS',
+              DefaultActions: structuredClone(live.actions),
+            },
+          ],
+        };
+      case 'DescribeListenerAttributesCommand':
+        return { Attributes: [] };
+      case 'DescribeTagsCommand':
+        return { TagDescriptions: [{ ResourceArn: ARN, Tags: [] }] };
+      default:
+        return {};
+    }
+  });
+});
+
+/** Real ELBv2 read, real comparison, the template as the only baseline. */
+async function listenerDrift(defaultActions: unknown[]): Promise<string[]> {
+  const provider = new ELBv2Provider();
+  const properties = { LoadBalancerArn: LB, Port: 443, Protocol: 'HTTPS', DefaultActions: defaultActions };
+  const aws = (await provider.readCurrentState(ARN, 'L', LISTENER, properties)) as Record<string, unknown>;
+  const changes = await computeDriftChanges({
+    resource: { resourceType: LISTENER, physicalId: ARN, properties, attributes: {} } as unknown as ResourceState,
+    logicalId: 'L',
+    provider,
+    comparisonBaseline: properties,
+    aws,
+    resolvePrincipalUniqueId: async () => undefined,
+  });
+  return changes.map((c) => c.path);
+}
+
+describe('SDK-routed listener against its template (go-to-k/cdkd#8430)', () => {
+  it('is clean with every filled member omitted, a string SessionTimeout and the read reordered', async () => {
+    live.actions = describedActions({ SessionTimeout: 3600 });
+    await expect(listenerDrift(templateActions({ SessionTimeout: '3600' }))).resolves.toEqual([]);
+  });
+
+  it('is clean when the template declares the filled values themselves', async () => {
+    await expect(listenerDrift(templateActions({ ...FILLED, SessionTimeout: '604800' }))).resolves.toEqual([]);
+  });
+
+  it('reports an undeclared member AWS holds at another value than its default', async () => {
+    live.actions = describedActions({ Scope: 'openid email' });
+    await expect(listenerDrift(templateActions())).resolves.toEqual(['DefaultActions']);
+  });
+
+  it('reports a declared member AWS holds at its default', async () => {
+    await expect(listenerDrift(templateActions({ OnUnauthenticatedRequest: 'deny' }))).resolves.toEqual([
+      'DefaultActions',
+    ]);
+  });
+
+  it('reports a SessionTimeout whose text differs', async () => {
+    live.actions = describedActions({ SessionTimeout: 7200 });
+    await expect(listenerDrift(templateActions({ SessionTimeout: '3600' }))).resolves.toEqual([
+      'DefaultActions',
+    ]);
+  });
+
+  it('reports a changed action Order (the reorder is only the read order)', async () => {
+    live.actions = describedActions().map((a) => ({ ...a, Order: (a as { Order: number }).Order === 1 ? 2 : 1 }));
+    await expect(listenerDrift(templateActions())).resolves.toEqual(['DefaultActions']);
+  });
+
+  it('is clean for a forward action read back with its one-target ForwardConfig', async () => {
+    live.actions = forwardRead(EXPANSION);
+    await expect(listenerDrift([{ Type: 'forward', TargetGroupArn: TG }])).resolves.toEqual([]);
+  });
+
+  for (const [label, config] of [
+    ['a weight', { ...EXPANSION, TargetGroups: [{ TargetGroupArn: TG, Weight: 2 }] }],
+    ['stickiness', { ...EXPANSION, TargetGroupStickinessConfig: { Enabled: true, DurationSeconds: 60 } }],
+    ['a second group', { ...EXPANSION, TargetGroups: [...EXPANSION.TargetGroups, { TargetGroupArn: `${TG}0`, Weight: 1 }] }],
+  ] as const) {
+    it(`reports ${label} added to the forward action out of band`, async () => {
+      live.actions = forwardRead(config);
+      await expect(listenerDrift([{ Type: 'forward', TargetGroupArn: TG }])).resolves.toEqual([
+        'DefaultActions',
+      ]);
+    });
+  }
+});
+
+describe('Cloud Control-routed listener rule against its template (go-to-k/cdkd#8430)', () => {
+  const RULE_ARN = 'arn:aws:elasticloadbalancing:us-east-1:000000000000:listener-rule/app/lb/0123456789abcdef/fedcba9876543210/1';
+  // Every route's comparison, no provider hook of its own.
+  const ccProvider = {} as ResourceProvider;
+  const drift = async (declared: unknown[], read: unknown[]) =>
+    (
+      await computeDriftChanges({
+        resource: {
+          resourceType: RULE,
+          physicalId: RULE_ARN,
+          properties: { Priority: 10, Actions: declared },
+          attributes: {},
+          provisionedBy: 'cc-api',
+        } as unknown as ResourceState,
+        logicalId: 'R',
+        provider: ccProvider,
+        comparisonBaseline: { Priority: 10, Actions: declared },
+        aws: { Priority: 10, Actions: read },
+        resolvePrincipalUniqueId: async () => undefined,
+      })
+    ).map((c) => c.path);
+  // Cloud Control's read of the measured cognito + forward rule.
+  const cognitoRead = (extra: Record<string, unknown> = {}) => [
+    {
+      Order: 1,
+      AuthenticateCognitoConfig: {
+        OnUnauthenticatedRequest: 'authenticate',
+        UserPoolClientId: 'client',
+        UserPoolDomain: 'domain',
+        SessionTimeout: 604800,
+        Scope: 'openid',
+        SessionCookieName: 'AWSELBAuthSessionCookie',
+        UserPoolArn: 'arn:aws:cognito-idp:us-east-1:000000000000:userpool/us-east-1_x',
+        AuthenticationRequestExtraParams: {},
+        ...extra,
+      },
+      Type: 'authenticate-cognito',
+    },
+    { Order: 2, TargetGroupArn: TG, Type: 'forward', ForwardConfig: EXPANSION },
+  ];
+  const cognitoDeclared = [
+    {
+      Type: 'authenticate-cognito',
+      Order: 1,
+      AuthenticateCognitoConfig: {
+        UserPoolArn: 'arn:aws:cognito-idp:us-east-1:000000000000:userpool/us-east-1_x',
+        UserPoolClientId: 'client',
+        UserPoolDomain: 'domain',
+      },
+    },
+    { Type: 'forward', Order: 2, TargetGroupArn: TG },
+  ];
+
+  it('is clean for cognito and forward actions with every filled member', async () => {
+    await expect(drift(cognitoDeclared, cognitoRead())).resolves.toEqual([]);
+  });
+
+  it('reports a cognito member changed out of band', async () => {
+    await expect(drift(cognitoDeclared, cognitoRead({ SessionTimeout: 60 }))).resolves.toEqual(['Actions']);
+  });
+
+  it('is clean for a redirect read back with its placeholders, and reports a changed one', async () => {
+    const declared = [{ Type: 'redirect', RedirectConfig: { StatusCode: 'HTTP_302', Path: '/elsewhere' } }];
+    const read = (host: string) => [
+      {
+        Type: 'redirect',
+        RedirectConfig: {
+          Path: '/elsewhere',
+          Query: '#{query}',
+          Port: '#{port}',
+          Host: host,
+          Protocol: '#{protocol}',
+          StatusCode: 'HTTP_302',
+        },
+      },
+    ];
+    await expect(drift(declared, read('#{host}'))).resolves.toEqual([]);
+    await expect(drift(declared, read('evil.example.com'))).resolves.toEqual(['Actions']);
+  });
+
+  it('is clean for an OIDC action Cloud Control reads with its flag and empty extra params', async () => {
+    const declared = [
+      { Type: 'authenticate-oidc', Order: 1, AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: 3600 } },
+    ];
+    const read = [
+      {
+        Order: 1,
+        Type: 'authenticate-oidc',
+        AuthenticateOidcConfig: {
+          ...ENDPOINTS,
+          ...FILLED,
+          SessionTimeout: 3600,
+          UseExistingClientSecret: false,
+          AuthenticationRequestExtraParams: {},
+        },
+      },
+    ];
+    await expect(drift(declared, read)).resolves.toEqual([]);
+  });
+});

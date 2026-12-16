@@ -34,13 +34,78 @@
 // the capture gets no element strip until the next refresh.
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameScalarText } from './drift-scalar-text.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
   /** Segments after the top-level property, `*` for every element; the last names the member. */
   readonly path: readonly string[];
-  /** The value(s) the service fills the member with when the template omits it. */
-  readonly values: readonly unknown[];
+  /**
+   * The value(s) the service fills the member with when the template omits
+   * it, compared by JSON form, a scalar by its text (`drift-scalar-text.ts`).
+   */
+  readonly values?: readonly unknown[];
+  /**
+   * For a filled value DERIVED from a sibling member (an ELBv2 forward
+   * action's one-target `ForwardConfig`): whether `value` is exactly what the
+   * service derives from `parent`, the object holding the member.
+   */
+  readonly derived?: (value: unknown, parent: Record<string, unknown>) => boolean;
+}
+
+/**
+ * go-to-k/cdkd#8430: the members AWS fills in an ELBv2 action the template
+ * omitted them from. One `Action` type serves a listener's `DefaultActions`
+ * and a rule's `Actions`, read by DescribeListeners / DescribeRules (SDK) and
+ * Cloud Control alike. Measured us-east-1 (2026-12-16) on a listener and on
+ * rules created without each member, through both reads; Cloud Control alone
+ * adds `AuthenticationRequestExtraParams: {}` and a listener's
+ * `UseExistingClientSecret: false`.
+ */
+function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
+  const authDefaults = (config: string): FilledElementDefault[] => [
+    { path: [list, '*', config, 'Scope'], values: ['openid'] },
+    { path: [list, '*', config, 'SessionCookieName'], values: ['AWSELBAuthSessionCookie'] },
+    // CDK synthesizes the listener's as the string `"604800"`.
+    { path: [list, '*', config, 'SessionTimeout'], values: [604800] },
+    { path: [list, '*', config, 'OnUnauthenticatedRequest'], values: ['authenticate'] },
+    { path: [list, '*', config, 'AuthenticationRequestExtraParams'], values: [{}] },
+  ];
+  return [
+    ...authDefaults('AuthenticateOidcConfig'),
+    { path: [list, '*', 'AuthenticateOidcConfig', 'UseExistingClientSecret'], values: [false] },
+    ...authDefaults('AuthenticateCognitoConfig'),
+    { path: [list, '*', 'FixedResponseConfig', 'ContentType'], values: ['text/plain'] },
+    { path: [list, '*', 'RedirectConfig', 'Protocol'], values: ['#{protocol}'] },
+    { path: [list, '*', 'RedirectConfig', 'Port'], values: ['#{port}'] },
+    { path: [list, '*', 'RedirectConfig', 'Host'], values: ['#{host}'] },
+    { path: [list, '*', 'RedirectConfig', 'Path'], values: ['/#{path}'] },
+    { path: [list, '*', 'RedirectConfig', 'Query'], values: ['#{query}'] },
+    // A forward action to one target group is read back with the
+    // `ForwardConfig` that one target means (go-to-k/cdkd#8332 measured it on
+    // Cloud Control, #8430 on DescribeListeners / DescribeRules). Only that
+    // exact expansion: a weight, a second group or stickiness stays compared.
+    { path: [list, '*', 'ForwardConfig'], derived: isSingleTargetForwardExpansion },
+  ];
+}
+
+/** Whether `value` is the `ForwardConfig` AWS derives from `action`'s one `TargetGroupArn`. */
+function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
+  const target = action['TargetGroupArn'];
+  if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
+  if (!isPlainObject(value) || Object.keys(value).length !== 2) return false;
+  const groups = value['TargetGroups'];
+  const stickiness = value['TargetGroupStickinessConfig'];
+  if (!Array.isArray(groups) || groups.length !== 1 || !isPlainObject(groups[0])) return false;
+  const group = groups[0];
+  return (
+    Object.keys(group).length === 2 &&
+    group['TargetGroupArn'] === target &&
+    sameJsonOrScalarText(group['Weight'], 1) &&
+    isPlainObject(stickiness) &&
+    Object.keys(stickiness).length === 1 &&
+    sameJsonOrScalarText(stickiness['Enabled'], false)
+  );
 }
 
 /**
@@ -61,6 +126,8 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       values: ['INSPECT_REDIRECTION_DOMAIN'],
     },
   ],
+  'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
+  'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
 
 /**
@@ -79,12 +146,15 @@ export function stripArrayElementMembers(
     if (declaresPath(declared, path)) continue;
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
   }
-  for (const { path, values } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
-    const forms = values.map((v) => JSON.stringify(v));
-    out = stripAt(out, path, 0, (value) => forms.includes(JSON.stringify(value))) as Record<
-      string,
-      unknown
-    >;
+  for (const { path, values, derived } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
+    out = stripAt(
+      out,
+      path,
+      0,
+      (value, parent) =>
+        (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
+        (derived !== undefined && derived(value, parent))
+    ) as Record<string, unknown>;
   }
   return out;
 }
@@ -98,7 +168,7 @@ function stripAt(
   node: unknown,
   path: readonly string[],
   index: number,
-  strip: (value: unknown) => boolean
+  strip: (value: unknown, parent: Record<string, unknown>) => boolean
 ): unknown {
   const segment = path[index];
   if (segment === undefined) return node;
@@ -114,7 +184,7 @@ function stripAt(
   }
   if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return node;
   if (index === path.length - 1) {
-    if (!strip(node[segment])) return node;
+    if (!strip(node[segment], node)) return node;
     const next = { ...node };
     delete next[segment];
     return next;
@@ -133,6 +203,11 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
   }
   if (!isPlainObject(properties) || !Object.hasOwn(properties, segment)) return false;
   return declaresPath(properties[segment], path, index + 1);
+}
+
+/** One value by JSON form, or one scalar spelled in two types (`drift-scalar-text.ts`). */
+function sameJsonOrScalarText(a: unknown, b: unknown): boolean {
+  return sameScalarText(a, b) || JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** A plain object (a non-plain one, a `Date`, is left by identity, #3121). */
