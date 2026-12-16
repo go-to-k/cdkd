@@ -334,7 +334,7 @@ describe('a re-import, and the deploy opt-out (#8468)', () => {
     ccSend.mockRejectedValue(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }));
     const row = await run(TYPE, { LogGroupName: 'g', ResourcePolicyDocument: {} });
     expect(row.outcome).toBe('failed');
-    expect(row.reason).toContain('the Cloud Control read failed');
+    expect(row.reason).toContain('its Cloud Control import failed');
     expect(row.reason).toContain('ResourcePolicyDocument');
   });
 

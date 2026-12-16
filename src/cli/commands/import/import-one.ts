@@ -160,7 +160,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       // Named, so a refusal the SDK route never met (a Cloud Control grant)
       // says which read failed; masked by the catch below.
       throw new Error(
-        `${routeCause(route)}, and the Cloud Control read failed: ${describeAwsFailure(error).detail}`,
+        `${routeCause(route)}, and its Cloud Control import failed: ${describeAwsFailure(error).detail}`,
         { cause: error }
       );
     }

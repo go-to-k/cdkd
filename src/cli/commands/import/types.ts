@@ -60,6 +60,8 @@ export interface ImportOptions {
    * the same way. Routing only.
    */
   preferSdkRoute?: string[];
+  /** Deprecated alias for `preferSdkRoute`, merged with it. */
+  allowUnsupportedProperties?: string[];
 }
 
 /**
