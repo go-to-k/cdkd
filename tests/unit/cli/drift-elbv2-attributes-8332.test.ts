@@ -190,3 +190,53 @@ describe.each([
     expect(desired[name]).toEqual(expect.arrayContaining([wanted, extra]));
   });
 });
+
+describe('Cloud Control listener forwarding defaults (#8332)', () => {
+  const target = 'arn:target';
+  const action = { Type: 'forward', TargetGroupArn: target };
+  const config = {
+    TargetGroupStickinessConfig: { Enabled: false },
+    TargetGroups: [{ TargetGroupArn: target, Weight: 1 }],
+  };
+  const resource = {
+    resourceType: 'AWS::ElasticLoadBalancingV2::Listener',
+    physicalId: 'arn',
+    provisionedBy: 'cc-api',
+    properties: { DefaultActions: [action] },
+  } as const;
+  const read = (forward = config) => ({ DefaultActions: [{ ...action, ForwardConfig: forward }] });
+
+  it('also recognizes objects rebuilt without a prototype during reference resolution', async () => {
+    const plain = (value: object) => Object.assign(Object.create(null), value);
+    const properties = { DefaultActions: [plain(action)] };
+    const live = { DefaultActions: [plain({ ...action, ForwardConfig: plain(config) })] };
+    expect((await compare({ ...resource, properties }, live)).kind).toBe('clean');
+  });
+
+  it('ignores only the exact expansion of a single target', async () => {
+    expect((await compare(resource, read())).kind).toBe('clean');
+    const properties = { DefaultActions: [{ ...action, Order: 1 }] };
+    expect((await compare({ ...resource, properties }, read())).kind).toBe('drifted');
+    expect(
+      (await compare({ ...resource, observedProperties: resource.properties }, read())).kind
+    ).toBe('drifted');
+    expect((await compare({ ...resource, provisionedBy: 'sdk' }, read())).kind).toBe('drifted');
+    const result = await reconcileImportedProperties({
+      logicalId: 'Listener',
+      resource,
+      provider: {} as ResourceProvider,
+      observed: read(),
+    });
+    expect(result.recorded).toEqual([]);
+  });
+
+  it.each([
+    { ...config, TargetGroupStickinessConfig: { Enabled: true } },
+    { ...config, TargetGroups: [{ TargetGroupArn: 'other', Weight: 1 }] },
+    { ...config, TargetGroups: [{ TargetGroupArn: target, Weight: 0 }] },
+    { ...config, TargetGroups: [...config.TargetGroups, { TargetGroupArn: 'other', Weight: 1 }] },
+    { ...config, Extra: 'value' },
+  ])('keeps non-default forwarding drift %#', async (forward) => {
+    expect((await compare(resource, read(forward))).kind).toBe('drifted');
+  });
+});
