@@ -26,7 +26,8 @@
 #      emulator's. go-to-k/cdkd#8417: the consumer (its secret only; the
 #      task is synthesized for the run) is deployed to both sides too, and
 #      `JOINED` joins a plain export with `Ref: ConsumerSecret`: `app` must get
-#      the REAL consumer secret's ARN in it, `side` the emulator's.
+#      the REAL consumer secret's ARN in it, `side` the emulator's (F2). F1
+#      runs before the consumer is deployed: the pure imports still resolve.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -115,6 +116,11 @@ CDKD="node ${LOCAL_DIST}"
 . ../s3-versions.sh
 P8409_PREFIX="$(s3_stack_prefix "${P8409}" "${REGION}")"
 C8409_PREFIX="$(s3_stack_prefix "${C8409}" "${REGION}")"
+# The real consumer secret's ARN from its cdkd state (empty when none).
+consumer_secret_8417() {
+  aws s3 cp "s3://cdkd-state-${ACCOUNT:-}/${C8409_PREFIX}state.json" - --region "${REGION}" 2>/dev/null \
+    | jq -r '.resources.ConsumerSecret.physicalId // empty'
+}
 INDEX_KEY_8409="cdkd/_index/${REGION}/exports.json"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-emu-mixed-cfn.XXXXXX")"
@@ -166,6 +172,8 @@ cleanup_body() { (
   cleanup_fixture_task
   # The consumer imports the producer's exports: it goes first.
   if [ "${REAL_CONSUMER_8417}" = 1 ]; then
+    # A deploy that failed after creating the secret left no ARN in the variable.
+    [ -n "${REAL_CONSUMER_SECRET_8417}" ] || REAL_CONSUMER_SECRET_8417="$(consumer_secret_8417)"
     echo "[verify] cleanup: cdkd destroy ${C8409} (real AWS)"
     CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${C8409}" --force --region "${REGION}"
     [ -n "${REAL_CONSUMER_SECRET_8417}" ] && purge_secret "${REAL_CONSUMER_SECRET_8417}"
@@ -423,19 +431,6 @@ OWNS_8409_STATE=1
 REAL_PRODUCER_8409=1
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${P8409}" --region "${REGION}"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${P8409}" --aws-emulator="${EMU}"
-# go-to-k/cdkd#8417: the consumer's own secret on both sides (no task: synthesized for the run).
-REAL_CONSUMER_8417=1
-CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${C8409}" --region "${REGION}"
-REAL_CONSUMER_SECRET_8417="$(aws s3 cp "s3://${STATE_BUCKET_REAL}/${C8409_PREFIX}state.json" - --region "${REGION}" \
-  | jq -r '.resources.ConsumerSecret.physicalId // empty')"
-require REAL_CONSUMER_SECRET_8417
-CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${C8409}" --aws-emulator="${EMU}"
-EMU_CONSUMER_SECRET_8417="$(emu aws s3 cp "s3://${EMU_STATE_BUCKET}/${C8409_PREFIX}state.json" - --region "${REGION}" \
-  | jq -r '.resources.ConsumerSecret.physicalId // empty')"
-require EMU_CONSUMER_SECRET_8417
-[ "${REAL_CONSUMER_SECRET_8417}" != "${EMU_CONSUMER_SECRET_8417}" ] \
-  || fail "the two consumer secrets share an ARN, so JOINED cannot tell the sides apart"
-PLAIN_8417="plain-8417-${CDKD_TEST_RUN_ID}"
 # Premise: the two copies answer differently, so the value names the side.
 REAL_8409="$(aws secretsmanager get-secret-value --secret-id "${SECRET_8409}" --region "${REGION}" \
   --query SecretString --output text | jq -r .password)"
@@ -446,34 +441,63 @@ EMU_8409="$(emu aws secretsmanager get-secret-value --secret-id "${SECRET_8409}"
 # Only app's own section excepts Secrets Manager; Parameters excepts nothing.
 printf '{"app":{"AWS_ENDPOINT_URL_SECRETS_MANAGER":"real-aws"}}' >"${WORK}/env-8409.json"
 docker pull -q public.ecr.aws/docker/library/busybox:1.36 >/dev/null
-CDKD_INTEG_8409=1 node "${LOCAL_DIST}" local run-task "${C8409}/Task" --from-state \
-  --aws-emulator="${EMU}" --env-vars "${WORK}/env-8409.json" --region "${REGION}" \
-  --cluster "${TASK_CLUSTER}" --detach --no-pull --no-interactive-overrides >"${LOG}" 2>&1 \
-  || fail "local run-task ${C8409}/Task exited non-zero"
-sleep 3
-# usage: task_output <container> -- the container's printed line.
+# usage: run_8409 <label> -- run the task detached; APP_OUT / SIDE_OUT get each container's lines.
+run_8409() {
+  CDKD_INTEG_8409=1 node "${LOCAL_DIST}" local run-task "${C8409}/Task" --from-state \
+    --aws-emulator="${EMU}" --env-vars "${WORK}/env-8409.json" --region "${REGION}" \
+    --cluster "${TASK_CLUSTER}" --detach --no-pull --no-interactive-overrides >"${LOG}" 2>&1 \
+    || fail "local run-task ${C8409}/Task ($1) exited non-zero"
+  sleep 3
+  APP_OUT="$(task_output app)"
+  SIDE_OUT="$(task_output side)"
+  echo "[verify]   ($1) app: ${APP_OUT}"
+  echo "[verify]   ($1) side: ${SIDE_OUT}"
+}
+# usage: task_output <container> -- the container's printed lines.
 task_output() {
   local id
   id="$(docker ps -a --filter "name=^/cdkd-local-${FAMILY_8409}-$1-[0-9a-f]+$" --format '{{.ID}}' | head -n 1)"
   [ -n "${id}" ] || fail "no container for $1"
   docker logs "${id}" 2>&1
 }
-APP_OUT="$(task_output app)"
-SIDE_OUT="$(task_output side)"
-echo "[verify]   app: ${APP_OUT}"
-echo "[verify]   side: ${SIDE_OUT}"
-# The container that excepts Secrets Manager read the token on real AWS.
-grep -qxF "APP_IMPORTED=${REAL_8409}" <<<"${APP_OUT}" \
-  || fail "app did not get the real secret: its own real-aws exception was ignored (go-to-k/cdkd#8409)"
-# The one that does not read it in the emulator.
-grep -qxF "SIDE_IMPORTED=${EMU_8409}" <<<"${SIDE_OUT}" || fail "side did not get the emulator's secret"
-# go-to-k/cdkd#8417: the same-stack half of a cross-stack value follows the
-# container's own record: app's names the real consumer secret.
+# usage: expect_imported -- the token each container gets, by its own exceptions (go-to-k/cdkd#8409).
+expect_imported() {
+  # The container that excepts Secrets Manager read the token on real AWS.
+  grep -qxF "APP_IMPORTED=${REAL_8409}" <<<"${APP_OUT}" \
+    || fail "app did not get the real secret: its own real-aws exception was ignored (go-to-k/cdkd#8409)"
+  # The one that does not read it in the emulator.
+  grep -qxF "SIDE_IMPORTED=${EMU_8409}" <<<"${SIDE_OUT}" || fail "side did not get the emulator's secret"
+}
+
+# F1: the consumer deployed nowhere. app has no record of its own, so only the
+# pure imports resolve (go-to-k/cdkd#8417 keeps them: the producer exports are
+# shared by every container).
+run_8409 "consumer not deployed"
+expect_imported
+stop_fixture_task || fail "could not stop the step F1 task"
+
+# F2 (go-to-k/cdkd#8417): the consumer's own secret on both sides (no task:
+# synthesized for the run). JOINED joins a plain export with Ref: ConsumerSecret.
+REAL_CONSUMER_8417=1
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" deploy "${C8409}" --region "${REGION}"
+REAL_CONSUMER_SECRET_8417="$(consumer_secret_8417)"
+require REAL_CONSUMER_SECRET_8417
+CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=emulator node "${LOCAL_DIST}" deploy "${C8409}" --aws-emulator="${EMU}"
+EMU_CONSUMER_SECRET_8417="$(emu aws s3 cp "s3://${EMU_STATE_BUCKET}/${C8409_PREFIX}state.json" - --region "${REGION}" \
+  | jq -r '.resources.ConsumerSecret.physicalId // empty')"
+require EMU_CONSUMER_SECRET_8417
+[ "${REAL_CONSUMER_SECRET_8417}" != "${EMU_CONSUMER_SECRET_8417}" ] \
+  || fail "the two consumer secrets share an ARN, so JOINED cannot tell the sides apart"
+PLAIN_8417="plain-8417-${CDKD_TEST_RUN_ID}"
+run_8409 "consumer deployed"
+expect_imported
+# The same-stack half of a cross-stack value follows the container's own
+# record: app's names the real consumer secret.
 grep -qxF "APP_JOINED=${PLAIN_8417}|${REAL_CONSUMER_SECRET_8417}" <<<"${APP_OUT}" \
   || fail "app's JOINED does not name the real consumer secret: the cross-stack post-pass read the shared record (go-to-k/cdkd#8417)"
 grep -qxF "SIDE_JOINED=${PLAIN_8417}|${EMU_CONSUMER_SECRET_8417}" <<<"${SIDE_OUT}" \
   || fail "side's JOINED does not name the emulator's consumer secret"
-stop_fixture_task || fail "could not stop the step F task"
+stop_fixture_task || fail "could not stop the step F2 task"
 CDKD_INTEG_8409=1 CDKD_INTEG_8409_SIDE=real node "${LOCAL_DIST}" destroy "${C8409}" --force --region "${REGION}"
 REAL_CONSUMER_8417=0
 purge_secret "${REAL_CONSUMER_SECRET_8417}"

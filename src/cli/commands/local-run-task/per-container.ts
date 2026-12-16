@@ -24,24 +24,28 @@ export interface CrossStackPass {
   /** The consumer's region: the exports-index key the resolver was built for. */
   consumerRegion: string;
   /**
-   * The producer resolver, built ONCE from the base provider. In mixed mode
-   * cross-stack references resolve from the AWS Emulator copy only (cdk-local
-   * asks only that side; `mixed-mode-state.ts`), so a group's own provider
-   * would build the same resolver again, with its STS / S3 lookups.
+   * The producer resolver, built at most ONCE, from the base provider, and
+   * only when a pass first needs it: building it reads STS and the state
+   * bucket. In mixed mode cross-stack references resolve from the AWS Emulator
+   * copy only (cdk-local asks only that side; `mixed-mode-state.ts`), so a
+   * group's own provider would build the same resolver again.
    */
-  resolver: NonNullable<Awaited<ReturnType<LocalStateProvider['buildCrossStackResolver']>>>;
+  resolver: () => ReturnType<LocalStateProvider['buildCrossStackResolver']>;
 }
 
-/** The shared producer resolver for the post-pass, or `undefined` when it has none. */
-export async function prepareCrossStackPass(
+/** The post-pass's inputs; the shared resolver is built lazily (see {@link CrossStackPass}). */
+export function prepareCrossStackPass(
   task: EcsTask,
   provider: LocalStateProvider,
   stateRecordRegion: string | undefined,
   options: LocalRunTaskOptions
-): Promise<CrossStackPass | undefined> {
+): CrossStackPass {
   const consumerRegion = resolveEcsConsumerRegion(stateRecordRegion, options, task.stack.region);
-  const resolver = await provider.buildCrossStackResolver(consumerRegion);
-  return resolver ? { consumerRegion, resolver } : undefined;
+  let built: ReturnType<LocalStateProvider['buildCrossStackResolver']> | undefined;
+  return {
+    consumerRegion,
+    resolver: () => (built ??= provider.buildCrossStackResolver(consumerRegion)),
+  };
 }
 
 /**
@@ -59,7 +63,9 @@ export async function runCrossStackPostPass(
   options: LocalRunTaskOptions,
   scope?: { only?: ReadonlySet<string>; except?: ReadonlySet<string> }
 ): Promise<void> {
-  const { consumerRegion, resolver } = pass;
+  const { consumerRegion } = pass;
+  const resolver = await pass.resolver();
+  if (!resolver) return;
   const dynamicRefs = createCallerDynamicReferenceResolver(options.profile);
   const subContext: SubstitutionContext = {
     // The sync passes already consumed `stateResources` / `pseudoParameters`
@@ -155,7 +161,9 @@ export async function applyPerContainerNames(
         adoptOwnResolution(task, into, mine);
         done.add(name);
       }
-      if (crossStack && loaded) {
+      // Without its own record a pure import still resolves (the producer
+      // exports are shared); only the same-stack halves stay dropped.
+      if (crossStack) {
         await runCrossStackPostPass(task, ownContext, crossStack, options, {
           only: new Set(names.filter((n) => done.has(n))),
         });

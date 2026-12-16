@@ -76,7 +76,7 @@ function container(name: string, kind: Kind) {
     environment: kind === 'none' ? {} : { LOCAL: TABLE[kind] },
     secrets: kind === 'none' ? [] : [{ name: 'S', valueFrom: `arn-${kind}` }],
     droppedSecretNames: [`D_${kind}`],
-    warnings: [DROPPED('MIXED'), DROPPED(`ONLY_${kind.toUpperCase()}`)],
+    warnings: [DROPPED('PURE'), DROPPED('MIXED'), DROPPED(`ONLY_${kind.toUpperCase()}`)],
   };
 }
 
@@ -93,6 +93,7 @@ function task(kind: Kind) {
           Name: n,
           Environment: [
             { Name: 'LOCAL', Value: { Ref: 'Table' } },
+            { Name: 'PURE', Value: { 'Fn::ImportValue': 'Shared' } },
             { Name: 'MIXED', Value: { 'Fn::Join': ['/', [{ 'Fn::ImportValue': 'Shared' }, { Ref: 'Table' }]] } },
           ],
         })),
@@ -183,7 +184,7 @@ describe('local run-task mixed mode: a container routed apart is its own record 
       const side: Side = (excepting as readonly string[]).includes(name) ? 'real' : 'emu';
       const c = base.containers.find((x) => x.name === name)!;
       // go-to-k/cdkd#8417: the same-stack half from its own record.
-      expect(c.environment, name).toEqual({ LOCAL: TABLE[side], MIXED: `${EXPORT}/${TABLE[side]}` });
+      expect(c.environment, name).toEqual({ LOCAL: TABLE[side], PURE: EXPORT, MIXED: `${EXPORT}/${TABLE[side]}` });
       expect(c.secrets, name).toEqual([{ name: 'S', valueFrom: `arn-${side}` }]);
       expect(c.droppedSecretNames, name).toEqual([`D_${side}`]);
       // go-to-k/cdkd#8406: its own pass's warnings, the resolved key's gone.
@@ -203,6 +204,7 @@ describe('local run-task mixed mode: a container routed apart is its own record 
     const web = base.containers.find((c) => c.name === 'web')!;
     expect((web.environment as Record<string, string>)['MIXED']).toBeUndefined();
     expect(web.warnings).toContain(DROPPED('MIXED'));
+    expect((web.environment as Record<string, string>)['PURE']).toBe(EXPORT);
     const worker = base.containers.find((c) => c.name === 'worker')!;
     expect((worker.environment as Record<string, string>)['MIXED']).toBe(`${EXPORT}/${TABLE.emu}`);
   });
@@ -216,12 +218,14 @@ describe('local run-task mixed mode: a container routed apart is its own record 
     // Resolved against no record...
     expect(mocks.resolveEcsTaskTarget.mock.calls[0]![2]).not.toHaveProperty('stateResources');
     const web = base.containers.find((c) => c.name === 'web')!;
-    // ...so nothing of the emulator copy's stays, and no cross-stack pass filled it.
-    expect(web.environment).toEqual({});
+    // ...so nothing of the emulator copy's stays. A pure import still resolves
+    // (the producer exports are shared); the same-stack half stays dropped.
+    expect(web.environment).toEqual({ PURE: EXPORT });
     expect(web.secrets).toEqual([]);
     expect(web.warnings).toEqual([DROPPED('MIXED'), DROPPED('ONLY_NONE')]);
     expect(base.containers.find((c) => c.name === 'worker')!.environment).toEqual({
       LOCAL: TABLE.emu,
+      PURE: EXPORT,
       MIXED: `${EXPORT}/${TABLE.emu}`,
     });
   });

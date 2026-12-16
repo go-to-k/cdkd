@@ -14,11 +14,8 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * consumer's `--from-state` run reads the token out of the exports index.
  * verify.sh deploys the producer to real AWS and into AWS Emulator with a
  * different `secretValue` on each side, so which side answered a lookup shows
- * in the value.
- *
- * The consumer is never deployed: `local run-task` runs its task definition
- * from the template. Two containers print the imported value; verify.sh
- * excepts Secrets Manager for `app` only.
+ * in the value. The consumer (below) imports the token into two containers;
+ * verify.sh excepts Secrets Manager for `app` only.
  *
  * covers: AWS::SecretsManager::Secret
  */

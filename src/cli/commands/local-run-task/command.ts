@@ -390,7 +390,7 @@ async function runTask(
     const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
     const crossStack =
       stateProvider && taskNeeds.needsCrossStackResolver
-        ? await prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
+        ? prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
         : undefined;
     // Mixed mode: a container routed apart runs its own post-pass there
     // (go-to-k/cdkd#8417); the base pass below skips it.
