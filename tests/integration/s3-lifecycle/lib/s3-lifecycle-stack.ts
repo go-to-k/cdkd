@@ -198,6 +198,9 @@ export class S3LifecycleStack extends cdk.Stack {
             transition: { storageClass: 'GLACIER', transitionInDays: 90 },
             noncurrentVersionTransition: { storageClass: 'GLACIER', transitionInDays: 30 },
             noncurrentVersionExpirationInDays: 365,
+            // go-to-k/cdkd#8445: a `false` marker the writer never sends.
+            // Phase 2f's settle proof must read it as equal to its absence.
+            expiredObjectDeleteMarker: false,
           },
           {
             id: 'legacy-delete-marker',

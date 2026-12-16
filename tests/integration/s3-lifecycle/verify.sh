@@ -2349,6 +2349,47 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_gone_eventually "[phase 2e] ${RL_OLD_BUCKET} survived the deploy that removed it" \
   aws s3api head-bucket --bucket "${RL_OLD_BUCKET}" --region "${REGION}"
 
+# --- Phase 2f: an unsettled lifecycle the update sent folded settles (go-to-k/cdkd#8445)
+# LegacyBucket's `legacy-singular` rule declares shapes the writer folds
+# before sending (a `false` ExpiredObjectDeleteMarker it omits, the singular
+# `Transition`, `NoncurrentVersionExpirationInDays`). With its
+# LifecycleConfiguration marked unsettled on the record (as a failed update
+# leaves it), the converging deploy's settle proof must compare what it SENT,
+# so the name clears and no "does not yet show" warning is printed. Before the
+# fix it compared the template's spelling and kept the name forever. The mark
+# is put on the record directly: no lifecycle call can be cut short reliably.
+echo "==> Phase 2f: converge an unsettled LifecycleConfiguration whose rules the writer folds (#8445)"
+legacy_unsettled() { # the LegacyBucket record's unsettledProperties, comma-joined
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg name "${LEGACY_BUCKET}" '[.resources[]
+        | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)
+        | (.unsettledProperties // [])[]] | join(",")'
+}
+P2F_DIR="$(mktemp -d)"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P2F_DIR}/state.json" --region "${REGION}" >/dev/null
+jq --arg name "${LEGACY_BUCKET}" '(.resources[] | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)) |= (.unsettledProperties = ["LifecycleConfiguration"])' \
+  "${P2F_DIR}/state.json" > "${P2F_DIR}/state.new.json"
+aws s3 cp "${P2F_DIR}/state.new.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+[ "$(legacy_unsettled)" = "LifecycleConfiguration" ] || {
+  echo "FAIL [phase 2f]: could not mark LifecycleConfiguration unsettled on the LegacyBucket record ('$(legacy_unsettled)')" >&2
+  exit 1
+}
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P2F_DIR}/deploy.log"
+[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "FAIL [phase 2f]: the converging deploy failed" >&2; exit 1; }
+if grep -q "AWS does not yet show" "${P2F_DIR}/deploy.log"; then
+  echo "FAIL [phase 2f]: the converging deploy kept LegacyBucket's LifecycleConfiguration unsettled (go-to-k/cdkd#8445):" >&2
+  grep -n "does not yet show" "${P2F_DIR}/deploy.log" >&2
+  exit 1
+fi
+P2F_LEFT="$(legacy_unsettled)"
+[ -z "${P2F_LEFT}" ] || {
+  echo "FAIL [phase 2f]: the LegacyBucket record still names '${P2F_LEFT}' unsettled after converging (go-to-k/cdkd#8445)" >&2
+  exit 1
+}
+rm -rf "${P2F_DIR}"
+echo "    [phase 2f] the unsettled LifecycleConfiguration converged and cleared (go-to-k/cdkd#8445)"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
