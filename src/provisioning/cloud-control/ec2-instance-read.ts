@@ -1,5 +1,8 @@
 import { DescribeInstancesCommand, type InstanceBlockDeviceMapping } from '@aws-sdk/client-ec2';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { safeMsg } from '../../utils/display-safe.js';
+import { maskCallerIdentity } from './caller-identity.js';
 
 type Bag = Record<string, unknown>;
 
@@ -26,14 +29,16 @@ export async function overlayLiveDeleteOnTermination(
   if (!Array.isArray(mappings) || mappings.length === 0) return;
   let live: InstanceBlockDeviceMapping[];
   try {
-    const client = await this.ec2ClientInCcRegion('AWS::EC2::Instance', physicalId, physicalId);
+    const client = await this.ec2ClientInCcRegion(
+      'AWS::EC2::Instance',
+      'the instance read',
+      physicalId
+    );
     const resp = await client.send(new DescribeInstancesCommand({ InstanceIds: [physicalId] }));
     live = resp.Reservations?.[0]?.Instances?.[0]?.BlockDeviceMappings ?? [];
   } catch (err) {
     this.logger.debug(
-      `Could not read the live DeleteOnTermination flags through EC2; keeping Cloud Control's: ${
-        err instanceof Error ? err.message : typeof err
-      }`
+      safeMsg`Could not read the live DeleteOnTermination flags through EC2; keeping Cloud Control's: ${maskCallerIdentity(describeAwsFailure(err).detail)}`
     );
     return;
   }
