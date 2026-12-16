@@ -86,13 +86,14 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
 const INSTANCE = 'AWS::EC2::Instance';
+const LT = { LaunchTemplateId: 'lt-0123456789abcdef0', Version: '1' };
 const TEMPLATE_BDM = [{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 16, DeleteOnTermination: true } }];
 
 function record(resourceType: string): ResourceState {
   return {
     physicalId: 'i-1',
     resourceType,
-    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, UserData: 'secret-ish' },
+    properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish' },
     // A sparse observed capture: the flag only.
     observedProperties: {
       ImageId: 'ami-1',
@@ -131,7 +132,7 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
   });
 
   it.each([
-    [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: undefined }],
+    [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }],
     ['AWS::EC2::Volume', undefined],
   ])('%s', async (resourceType, expected) => {
     const update = vi.fn().mockResolvedValue({ physicalId: 'i-1' });

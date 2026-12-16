@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { coerceCfnBoolean } from '../../config-shape.js';
-import { scalarsAsStrings } from '../../../analyzer/replacement-rules/predicates.js';
+import {
+  blockDeviceMappingsDifferOnlyInDeleteOnTermination,
+  scalarsAsStrings,
+} from '../../../analyzer/replacement-rules/predicates.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -153,6 +156,46 @@ export async function revertComparedMappings(
     declaresLaunchTemplate(template),
     true
   );
+}
+
+/**
+ * go-to-k/cdkd#8452: on a drift revert, the flips that may be sent. Pairing
+ * by device and comparing the projected read show the mapping is the
+ * template's, not that the volume at the device is the one the record
+ * describes (a volume or root replaced out of band, or swapped while the
+ * revert waits, can match). So only clearing the flag (`false`, which keeps
+ * the volume) goes out on that evidence; setting it `true`, which deletes
+ * the volume when the instance terminates, still needs what it needed before:
+ * the RAW read equal to the baseline member for member, in order
+ * (`blockDeviceMappingsDifferOnlyInDeleteOnTermination`), each device named
+ * once. A withheld flip is
+ * warned with its next step, and the revert's verification reports the
+ * resource as still differing.
+ */
+export function withholdUnprovenArming(
+  flips: DeleteOnTerminationFlip[],
+  read: unknown,
+  desired: unknown,
+  site: DeleteOnTerminationSite
+): DeleteOnTerminationFlip[] {
+  if (!flips.some((f) => f.DeleteOnTermination)) return flips;
+  // A device named twice is ambiguous: which of its mappings is the record's?
+  const named = new Set(flips.map((f) => f.DeviceName));
+  const unique =
+    Array.isArray(desired) &&
+    new Set(desired.map((m) => (isBag(m) ? m['DeviceName'] : undefined))).size === desired.length;
+  if (
+    named.size === flips.length &&
+    unique &&
+    blockDeviceMappingsDifferOnlyInDeleteOnTermination(read, desired)
+  ) {
+    return flips;
+  }
+  const withheld = flips.filter((f) => f.DeleteOnTermination).map((f) => f.DeviceName);
+  site.warn(
+    safeMsg`${site.logicalId} (${site.resourceType}): BlockDeviceMappings Ebs.DeleteOnTermination was not set to true on ${withheld.join(', ')}: the instance's mappings do not match the recorded ones member for member and in order, so cdkd cannot prove the volume there is the recorded one, and true deletes it when the instance terminates. If it is, set the flag with aws ec2 modify-instance-attribute; to keep the current value, run cdkd drift --accept.`
+  );
+  return flips.filter((f) => !f.DeleteOnTermination);
 }
 
 // cfn-verdict: ec2-instance-delete-on-termination-removal (dated in scripts/cfn-verdicts.ts, #8006)

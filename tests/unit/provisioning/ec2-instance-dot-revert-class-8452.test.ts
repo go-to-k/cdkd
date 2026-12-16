@@ -53,9 +53,10 @@ import { revertComparedMappings } from '../../../src/provisioning/providers/ec2/
  * the read as the drift comparison projects it. Over every order of three
  * devices × every declared/live flag combination × rotating member subsets:
  * while each mapping declares every member the launch did not derive
- * (`REQUIRED`), the plan sends exactly the declared flags that differ from
- * the read, never an undeclared one; otherwise, and whenever a declared
- * member changed out of band, it sends nothing at all.
+ * (`REQUIRED`), the plan clears exactly the declared `false` flags that
+ * differ from the read, and sets a declared `true` only when every member is
+ * declared in the read's order; it never sends an undeclared flag; otherwise,
+ * and whenever a declared member changed out of band, it sends nothing.
  */
 
 type Bag = Record<string, unknown>;
@@ -118,18 +119,26 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
     let flipCases = 0;
     let reordered = 0;
     let incomplete = 0;
+    let armed = 0;
+    let withheld = 0;
     for (const order of permutations(DEVICES)) {
       for (const declared of product(DECLARED, 3)) {
-        for (const [live, withRequired] of product(LIVE, 3).flatMap((l) => [
-          [l, true] as const,
-          [l, false] as const,
+        for (const [live, shape] of product(LIVE, 3).flatMap((l) => [
+          [l, 'required'] as const,
+          [l, 'rotated'] as const,
+          [l, 'full'] as const,
         ])) {
           const at = (device: string) => DEVICES.indexOf(device as (typeof DEVICES)[number]);
           const read = DEVICES.map((d, i) => ({ DeviceName: d, Ebs: { DeleteOnTermination: live[i], ...READ[d] } }));
           const desired = order.map((d, pos) => {
             const i = at(d);
             const rotated = MEMBER_SUBSETS[(cases + pos) % MEMBER_SUBSETS.length]!;
-            const members = withRequired ? [...new Set([...rotated, ...REQUIRED[d]!])] : rotated;
+            const members =
+              shape === 'full'
+                ? Object.keys(READ[d]!)
+                : shape === 'required'
+                  ? [...new Set([...rotated, ...REQUIRED[d]!])]
+                  : rotated;
             const ebs: Bag = Object.fromEntries(members.filter((m) => m in READ[d]!).map((m) => [m, READ[d]![m]]));
             if (declared[i] !== undefined) ebs['DeleteOnTermination'] = declared[i];
             return { DeviceName: d, Ebs: ebs };
@@ -139,9 +148,13 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
           const complete = desired.every((m) =>
             REQUIRED[m.DeviceName]!.every((member) => member in m.Ebs)
           );
+          // Setting the flag true (arming the volume for deletion) needs the
+          // old proof: every member declared, in the read's order.
+          const armable = shape === 'full' && order.join() === DEVICES.join();
           const expected = complete
             ? order
                 .filter((d) => declared[at(d)] !== undefined && declared[at(d)] !== live[at(d)])
+                .filter((d) => armable || declared[at(d)] === false)
                 .map((d) => ({ DeviceName: d, DeleteOnTermination: declared[at(d)] }))
             : [];
           const flips = await revertPlan(desired, read);
@@ -151,13 +164,17 @@ describe('drift --revert DeleteOnTermination over the order × declaration space
           if (!complete) incomplete++;
           if (expected.length > 0) flipCases++;
           if (order.join() !== DEVICES.join() && expected.length > 0) reordered++;
+          if (expected.some((f) => f.DeleteOnTermination)) armed++;
+          if (complete && !armable && order.some((d) => declared[at(d)] === true && !live[at(d)])) withheld++;
         }
       }
     }
-    expect(cases).toBe(6 * 27 * 8 * 2);
+    expect(cases).toBe(6 * 27 * 8 * 3);
     expect(incomplete).toBe(1080);
-    expect(flipCases).toBe(1063);
-    expect(reordered).toBe(881);
+    expect(flipCases).toBe(1244);
+    expect(reordered).toBe(983);
+    expect(armed).toBe(91);
+    expect(withheld).toBe(1092);
 });
 
   it('a declared member changed out of band sends nothing, in any order', async () => {

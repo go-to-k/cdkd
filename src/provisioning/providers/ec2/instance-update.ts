@@ -51,6 +51,7 @@ import {
   planDeleteOnTerminationFlips,
   revertComparedMappings,
   revertMappingsDifferOnlyInDeleteOnTermination,
+  withholdUnprovenArming,
 } from './instance-delete-on-termination.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
@@ -697,7 +698,8 @@ export function planInstanceMemberUpdates(
   // what is left here (a readback bag, a direct call) has no API. An omitted
   // member is never sent as a default (go-to-k/cdkd#7905). A drift revert
   // pairs by device the read as its comparison sees it (`revertRead`) and
-  // the baseline (go-to-k/cdkd#8452).
+  // the baseline, and sets a flag true only on the old proof
+  // (go-to-k/cdkd#8452, `withholdUnprovenArming`).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
   if (
@@ -708,12 +710,16 @@ export function planInstanceMemberUpdates(
       ? revertMappingsDifferOnlyInDeleteOnTermination(revertRead ?? beforeBdm, afterBdm)
       : blockDeviceMappingsDifferOnlyInDeleteOnTermination(beforeBdm, afterBdm))
   ) {
-    const flips = planDeleteOnTerminationFlips(
+    const site = { logicalId, physicalId, resourceType, warn: (m: string) => this.logger.warn(m) };
+    let flips = planDeleteOnTerminationFlips(
       afterBdm as unknown[],
       beforeBdm as unknown[],
       context,
-      { logicalId, physicalId, resourceType, warn: (m) => this.logger.warn(m) }
+      site
     );
+    if (context?.desiredFromAwsReadback === true) {
+      flips = withholdUnprovenArming(flips, beforeBdm, afterBdm, site);
+    }
     if (flips.length > 0) plan.deleteOnTermination = flips;
   }
 
