@@ -30,7 +30,7 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:128; update-in-place.ts:324,
+         unsettled-convergence.ts:128; update-in-place.ts:325,
          replay-retry.ts:90): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:190).
        - P is sent when the previous side differs from d, or, Resend = TRUE
@@ -43,10 +43,10 @@
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
          names P (`leftUnsettled`, update.ts:892), and the record marks it
-         (update-in-place.ts:700, :903; replay-retry.ts:571).
+         (update-in-place.ts:701, :904; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:327;
-         update-in-place.ts:687; the revert's withUnprovenUnsettled).
+         update-in-place.ts:688; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
@@ -97,16 +97,37 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:882) instead of keeping it. *)
+         unapplied member (update.ts:882) instead of keeping it.
+
+   REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
+   provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
+   whose read lags the write as the Cloud Control one does.  `Removed` is the
+   value a template that omits P sends; `InitUnsettled` lets an earlier
+   failed update leave P unsettled with the record behind AWS (the SDK path
+   marks names only on a failure, which this model does not run).  An SDK
+   route has no lag detector (`Detect`, #7099's, TRUE on the Cloud Control
+   route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
+   FALSE).  `ProveRemoval` = TRUE (main): a removed
+   unsettled P stays unsettled unless the read shows it gone (the provider's
+   removal verdict, unsettled-convergence.ts:428); FALSE: main before the fix,
+   which skipped a name the template omits.
+     SettledShown  right after a deploy's update of an unsettled P (`fresh`;
+                   the proof runs only then), a record naming P settled
+                   holds what the read showed (the proof's promise).  A
+                   rollback's revert is RollbackRestores' business.
+     SR.cfg holds it; SR-prefix.cfg (ProveRemoval FALSE) violates it: P
+     unsettled, the template removes it, the read still shows the old value,
+     and the record says P is removed and settled. *)
 EXTENDS Naturals
 
-CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm
+CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
+          Detect, Removed, InitUnsettled, ProveRemoval
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
 
-VARIABLES visible, pending, rec, phase, seg, n, rbGoal
-vars == <<visible, pending, rec, phase, seg, n, rbGoal>>
+VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh
+vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 
 \* ------------------------------------------------- one Cloud Control update
 \* <<visible', pending', record'>> of an update of desired d from record r
@@ -121,9 +142,10 @@ Update(d, r, u, lagged, vis, pend) ==
       vis1 == IF writes /\ ~lagged THEN d ELSE vis
       pend1 == IF writes /\ lagged THEN d ELSE IF writes THEN None ELSE pend
       read == vis1                                       \* the read-back
-      flagged == sends /\ read = settled /\ read # d
+      flagged == Detect /\ sends /\ read = settled /\ read # d
       val1 == IF flagged THEN settled ELSE d
-      uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d)
+      \* #8453: before the fix a removed name was proven by the call.
+      uns1 == (MarkUnsettled /\ flagged) \/ (u /\ read # d /\ (ProveRemoval \/ d # Removed))
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
@@ -150,12 +172,15 @@ Revert(prev, cur, lagged, ok, vis, pend) ==
 
 \* ------------------------------------------------- spec
 Init ==
-  /\ \E v \in Vals : visible = v /\ rec = Rec(v, FALSE)
+  /\ \E v \in Vals : /\ visible = v
+                     /\ \/ rec = Rec(v, FALSE)
+                        \/ InitUnsettled /\ \E w \in Vals : rec = Rec(w, TRUE)
   /\ pending = None
   /\ phase = "idle"
   /\ seg = Rec(None, FALSE)
   /\ n = 0
   /\ rbGoal = None
+  /\ fresh = FALSE
 
 \* Also after `--no-rollback`: a redeploy supersedes that journal segment.
 \* A failed
@@ -173,6 +198,7 @@ Deploy(t, out, lag1, lag2, ok1, ok2) ==
         /\ phase' = IF fwd[4] /\ (out = "failNoRb" \/ (rb /\ ~restored)) THEN "noRb" ELSE "idle"
         /\ seg' = IF fwd[4] /\ out # "ok" THEN rec ELSE seg
         /\ rbGoal' = IF restored THEN rec.val ELSE None
+        /\ fresh' = (~rb /\ rec.uns)
 
 ManualRollback(lagged, ok) ==
   /\ phase = "noRb"
@@ -180,12 +206,14 @@ ManualRollback(lagged, ok) ==
      /\ visible' = rv[1] /\ pending' = rv[2] /\ rec' = rv[3]
      /\ phase' = IF rv[4] THEN "idle" ELSE "noRb"
      /\ rbGoal' = IF rv[4] THEN seg.val ELSE None
+  /\ fresh' = FALSE
   /\ UNCHANGED <<seg, n>>
 
 Land ==
   /\ pending # None
   /\ visible' = pending
   /\ pending' = None
+  /\ fresh' = FALSE
   /\ UNCHANGED <<rec, phase, seg, n, rbGoal>>
 
 Next ==
@@ -202,8 +230,11 @@ TypeOK ==
   /\ pending \in Vals \cup {None}
   /\ rec.val \in Vals /\ rec.uns \in BOOLEAN
   /\ rbGoal \in Vals \cup {None}
+  /\ fresh \in BOOLEAN
 
 RollbackRestores == (rbGoal # None /\ pending = None) => visible = rbGoal
 
 RecordTruthful == (pending = None /\ ~rec.uns) => visible = rec.val
+
+SettledShown == (fresh /\ ~rec.uns) => visible = rec.val
 =============================================================================

@@ -324,3 +324,31 @@ describe('a removal the writer sends is judged; one it does not send is not (cla
     }
   });
 });
+
+/**
+ * The property twin of `SettledShown` (specs/tla/late-apply/CdkdLateApply.tla,
+ * SR.cfg): over every S3 property whose removal the writer sends, with the
+ * read right after the update still showing the old value or already showing
+ * the removal, the proof leaves the name settled only when the read shows
+ * what the removal leaves.
+ */
+describe('generated: a removed unsettled S3 property is settled only when the read shows the removal', () => {
+  it('holds over every judged property and both read outcomes', async () => {
+    const provider = new S3BucketProvider();
+    const held = await readBucket(true);
+    const unset = await readBucket(false);
+    let cases = 0;
+    for (const [name, verdict] of S3_REMOVAL_VERDICTS) {
+      if (verdict === 'sends-nothing') continue;
+      for (const lagging of [true, false]) {
+        const read = lagging ? held : unset;
+        if (!Object.hasOwn(read, name)) continue;
+        cases++;
+        const kept = await proof(provider, {}, { [name]: read[name] }, [name]);
+        // Settled (not kept) => the read shows what the removal leaves.
+        expect(kept, `${name} lagging=${lagging}`).toEqual(lagging ? [name] : []);
+      }
+    }
+    expect(cases).toBeGreaterThanOrEqual(30);
+  });
+});
