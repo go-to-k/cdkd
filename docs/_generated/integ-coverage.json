@@ -2258,6 +2258,7 @@
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -2535,6 +2536,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -2744,6 +2748,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -3005,6 +3010,9 @@
         "listener-cert-vgw-propagation": [
           "l2"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2"
         ],
@@ -3262,6 +3270,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -3531,6 +3540,9 @@
         "listener-cert-vgw-propagation": [
           "l2"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -3736,6 +3748,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -4006,6 +4019,9 @@
           "l2"
         ],
         "listener-cert-vgw-propagation": [
+          "l2"
+        ],
+        "local-run-task-wait": [
           "l2"
         ],
         "local-start-alb-from-state": [
@@ -4610,6 +4626,7 @@
         "list-parameters",
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -4945,6 +4962,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -5195,6 +5215,7 @@
         "lambda-vpc-update-while-pending",
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -5455,6 +5476,9 @@
         "listener-cert-vgw-propagation": [
           "l2"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -5681,6 +5705,7 @@
         "list-parameters",
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -6056,6 +6081,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -6324,6 +6352,7 @@
         "launchtemplate-asg-inplace",
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
+        "local-run-task-wait",
         "local-start-alb-from-state",
         "multi-stack-deps",
         "neptune-cluster-port",
@@ -6603,6 +6632,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb-from-state": [
           "l2",
           "literal"
@@ -6754,6 +6786,7 @@
         "destroy-data-guard",
         "ecr",
         "ecr-scanning",
+        "local-run-task",
         "local-run-task-from-state",
         "local-start-service",
         "migrate-from-cfn",
@@ -6784,6 +6817,9 @@
           "literal"
         ],
         "ecr-scanning": [
+          "l2"
+        ],
+        "local-run-task": [
           "l2"
         ],
         "local-run-task-from-state": [
@@ -6835,6 +6871,7 @@
         "ecs-taskdef-tags-launch-type",
         "local-ecs-service-connect",
         "local-engine-role-identity",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-from-state",
         "local-start-service",
@@ -6892,6 +6929,9 @@
         "local-engine-role-identity": [
           "l1"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb": [
           "l1",
           "literal"
@@ -6934,6 +6974,7 @@
         "ecs-taskdef-tags-launch-type",
         "local-ecs-service-connect",
         "local-engine-role-identity",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-from-state",
         "local-start-service",
@@ -6982,6 +7023,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb": [
           "l1",
           "literal"
@@ -7019,12 +7063,14 @@
         "ecs-taskdef-tags-launch-type",
         "local-ecs-service-connect",
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-nested-stack-from-state",
         "local-run-task",
         "local-run-task-awsvpc",
         "local-run-task-cdkd-assets",
         "local-run-task-from-state",
         "local-run-task-multi-container",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-from-state",
         "local-start-service",
@@ -7071,6 +7117,10 @@
         "local-engine-role-identity": [
           "l1"
         ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l1",
+          "l2"
+        ],
         "local-invoke-nested-stack-from-state": [
           "l2",
           "literal"
@@ -7091,6 +7141,9 @@
           "literal"
         ],
         "local-run-task-multi-container": [
+          "l2"
+        ],
+        "local-run-task-wait": [
           "l2"
         ],
         "local-start-alb": [
@@ -7349,6 +7402,7 @@
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
         "local-engine-role-identity",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
@@ -7380,6 +7434,9 @@
         ],
         "local-engine-role-identity": [
           "l1"
+        ],
+        "local-run-task-wait": [
+          "l2"
         ],
         "local-start-alb": [
           "l1",
@@ -7425,6 +7482,7 @@
         "listener-cert-vgw-propagation",
         "local-aws-emulator",
         "local-engine-role-identity",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-cognito-from-state",
         "local-start-alb-from-state",
@@ -7489,6 +7547,9 @@
           "l1",
           "literal"
         ],
+        "local-run-task-wait": [
+          "l2"
+        ],
         "local-start-alb": [
           "l1",
           "literal"
@@ -7543,6 +7604,7 @@
         "import-attribute-readback-network",
         "local-aws-emulator",
         "local-engine-role-identity",
+        "local-run-task-wait",
         "local-start-alb",
         "local-start-alb-from-state",
         "nlb-quic-server-id",
@@ -7585,6 +7647,9 @@
         ],
         "local-engine-role-identity": [
           "l1"
+        ],
+        "local-run-task-wait": [
+          "l2"
         ],
         "local-start-alb": [
           "l1",

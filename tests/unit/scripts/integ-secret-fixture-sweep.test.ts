@@ -420,6 +420,10 @@ describe('a secret-seeding integ fixture must sweep S3 object versions', () => {
       'lambda-esm-self-managed-kafka',
       // #8291: both databases use a dummy NoEcho password in the emulator.
       'local-aws-emulator',
+      // go-to-k/cdkd#8409: step F's producer seeds an `unsafePlainText` secret
+      // behind a `{{resolve:...}}` export; its real state prefix is swept and
+      // asserted on success.
+      'local-invoke-aws-emulator-mixed-cfn',
       // Issue #2056: an `unsafePlainText` secret behind a `{{resolve:...}}`
       // export; both stacks' prefixes are swept and asserted on success.
       'local-invoke-from-state',

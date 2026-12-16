@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
   hookResults: [] as unknown[],
   hookErrors: [] as string[],
   hookPresent: [] as boolean[],
+  workloads: [] as unknown[],
 }));
 
 // Only the caller-identity helper is doubled: a site that bypassed it would
@@ -113,12 +114,17 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   applyCrossStackResolverToTask: vi.fn(
     async (
       _task: unknown,
-      ctx: { resolveDynamicReferences?: (v: string, r: string) => Promise<string> }
+      ctx: {
+        resolveDynamicReferences?: (v: string, r: string, w?: { containerName: string }) => Promise<string>;
+      }
     ) => {
       h.hookPresent.push(ctx.resolveDynamicReferences !== undefined);
       if (ctx.resolveDynamicReferences) {
         try {
-          h.hookResults.push(await ctx.resolveDynamicReferences(TOKEN, 'ap-northeast-1'));
+          // The post-pass hands the container (go-to-k/cdkd#8409).
+          h.hookResults.push(
+            await ctx.resolveDynamicReferences(TOKEN, 'ap-northeast-1', { containerName: 'app' })
+          );
         } catch (err) {
           h.hookErrors.push(err instanceof Error ? err.message : String(err));
         }
@@ -150,6 +156,7 @@ beforeEach(() => {
     essentialContainerName: undefined,
   });
   h.hookResults.length = 0;
+  h.workloads.length = 0;
   h.hookPresent.length = 0;
   h.hookErrors.length = 0;
   h.profiles.length = 0;
@@ -172,6 +179,9 @@ describe('local run-task wires dynamic-reference resolution (#2056)', () => {
 
     expect(h.hookPresent).toEqual([true]);
     expect(h.hookResults).toEqual([PLAINTEXT]);
+    // The command's hook forwards that container, so mixed mode routes the
+    // lookup by its own exceptions (go-to-k/cdkd#8409).
+    expect(h.workloads).toEqual([{ containerName: 'app' }]);
     expect(h.smSend.mock.calls.map((c) => c[0])).toEqual(['ap-northeast-1']);
     expect(h.smSend.mock.calls[0]![1]).toMatchObject({ SecretId: 'producer-secret' });
     // `--stack-region` reaches the runner, which resolves same-stack tokens.

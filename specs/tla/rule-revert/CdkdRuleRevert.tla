@@ -10,8 +10,18 @@
    1.0.1237): `ModifyRule` accepts an OIDC action without a secret, with or
    without `UseExistingClientSecret`, and leaves the rule's secret EMPTY.
 
+   The same model covers an `AWS::ElasticLoadBalancingV2::Listener`'s OIDC
+   default action (go-to-k/cdkd#8399) with `OneCall`: its update sends the
+   port and the default actions in ONE `ModifyListener`, whose emulator
+   semantics are the same, and it refuses on AWS Emulator only. Its
+   `Fix = FALSE` config is the read-back strip without the refusal, a design
+   witness: before #8399 the read-back carried the secret, so a revert
+   resent it.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/elbv2-listener-rule-emulator-provider.ts
+     src/provisioning/providers/elbv2/listener.ts
+     src/provisioning/providers/elbv2/oidc-secret.ts
 
    Code map (the model covers update() only; a replayed create() refuses in
    its `refuseCreate` pre-flight, before a delete-first rollback deletes the
@@ -24,7 +34,7 @@
 
    `Fix = FALSE` is the provider as the first revision of PR #8392 shipped
    it: the state-borne action was sent as it was, with no refusal. *)
-CONSTANTS Fix
+CONSTANTS Fix, OneCall
 
 VARIABLES priority, secret, phase, withSecret
 
@@ -39,10 +49,19 @@ Refuse ==
   /\ phase' = IF Fix /\ ~withSecret THEN "refused" ELSE "sending"
   /\ UNCHANGED <<priority, secret, withSecret>>
 
+\* A rule: `SetRulePriorities`, then `ModifyRule` below.
 Priority ==
-  /\ phase = "sending"
+  /\ phase = "sending" /\ ~OneCall
   /\ priority' = "restored" /\ phase' = "priority"
   /\ UNCHANGED <<secret, withSecret>>
+
+\* A listener: one `ModifyListener` carrying the port and the default actions.
+Listener ==
+  /\ phase = "sending" /\ OneCall
+  /\ priority' = "restored"
+  /\ secret' = IF withSecret THEN "set" ELSE "empty"
+  /\ phase' = "done"
+  /\ UNCHANGED withSecret
 
 \* The emulator accepts the action, and keeps a secret only when it is sent.
 Modify ==
@@ -53,7 +72,7 @@ Modify ==
 
 Done == phase \in {"done", "refused"} /\ UNCHANGED vars
 
-Next == Refuse \/ Priority \/ Modify \/ Done
+Next == Refuse \/ Priority \/ Listener \/ Modify \/ Done
 
 Spec == Init /\ [][Next]_vars
 

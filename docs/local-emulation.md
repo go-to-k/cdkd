@@ -31,7 +31,7 @@ Pick the command by the resource you want to run.
 | --- | --- | --- |
 | A Lambda function | [`cdkd local invoke`](local-invoke.md) | Once, then exits |
 | API Gateway (REST, HTTP, WebSocket) or a Function URL | [`cdkd local start-api`](local-start-api.md) | Until {kbd:ctrl+c} |
-| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits, or until startup completes with `--detach` |
+| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits, or until the task is healthy with `--detach` |
 | An ECS service | [`cdkd local start-service`](local-start-service.md) | Until {kbd:ctrl+c} |
 | An Application Load Balancer | [`cdkd local start-alb`](local-start-alb.md) | Until {kbd:ctrl+c} |
 | A CloudFront distribution | [`cdkd local start-cloudfront`](local-start-cloudfront.md) | Until {kbd:ctrl+c} |
@@ -704,9 +704,12 @@ cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env
 
 The handler's calls follow the same split: `GetSecretValue` reaches real AWS,
 `PutItem` the emulator. An `Fn::GetAtt` value resolves from a copy read from
-cdkd's state, which records the attributes; from a copy read from
-CloudFormation it is not read back yet, so it is dropped with a warning: set it
-with `--env-vars` meanwhile.
+cdkd's state, which records the attributes. From a copy read from
+CloudFormation, `start-service`, `start-alb`, `start-web-function`,
+`start-microvm`, `start-agentcore` and `start-cloudfront` read it from the
+deployed resource on the side the record came from; `run-task`, `invoke`,
+`start-api` and `invoke-agentcore` drop it with a warning, so set it with
+`--env-vars`.
 
 When one side has no copy, the names of its resources cannot be resolved, and
 a warning names the side and why; the excepted resources then keep the
@@ -744,7 +747,7 @@ is refused with the SDK spelling (`AWS_ENDPOINT_URL_SECRETS_MANAGER`).
 
 | What | In mixed mode |
 | --- | --- |
-| A container that keeps an exception | Your real identity: the default chain, `--profile` or `--assume-role`, as env keys. For `run-task`, `--assume-task-role` assumes the role in real AWS and gives it only to a container that also excepts STS. |
+| A container that keeps an exception | Your real identity: the default chain, `--profile` or `--assume-role`, as env keys. With `--profile`, a container that runs as your identity (not as an assumed role) also gets the read-only `--profile` credentials file. `invoke` and `start-api` also set `AWS_PROFILE`; `run-task` sets only `AWS_SHARED_CREDENTIALS_FILE`, so its env keys stay what the default chain resolves. For `run-task`, `--assume-task-role` assumes the role in real AWS and gives it only to a container that also excepts STS. |
 | A bare role flag (`--assume-role`, `--assume-role-auto`, `--assume-task-role`) | The role is assumed in real AWS, so cdkd reads it from the state record only when `Parameters` excepts IAM (`AWS_ENDPOINT_URL_IAM`) AND the state source shows that the records it reads (the role's, or the function's when it names the role directly) came from the real copy of the stack, as must every record a `Fn::Join` / `Fn::Sub` task role ARN reads (an SSM-typed parameter, which carries no such proof, is not used there). A record kept from the emulator copy, or one whose source is unknown, is not used. Otherwise cdkd warns and assumes no role (`--assume-task-role` included), and the container keeps the credentials it would get without the flag: pass the role's real ARN to the flag. cdkd never reads the role back from the deployed function or runtime in mixed mode, since it cannot tell an emulator role from a real one. |
 | A container that keeps none | The emulator's keys only, as with `--aws-emulator` alone: no real credential and no `--profile` credentials file. |
 | Calls to non-excepted services | Through a re-signing sidecar in the workload's network namespace (`AWS_ENDPOINT_URL=https://127.0.0.1:47297`), which drops the request's signature and signs it again with the emulator's keys. No real-key signature reaches the emulator. |
@@ -772,6 +775,12 @@ guarantee.
 | The ECR login and pull of a deployed image | That workload excepts `ECR` (otherwise the pull is refused) |
 | An AgentCore `fromS3` code bundle | That runtime excepts `S3` |
 | A literal layer ARN | That function excepts `LAMBDA` |
+
+On `local run-task`, `local start-service` and `local start-alb`, on either
+side, a value named by its ARN (an ECS task `Secrets` entry, a
+`{{resolve:...}}` reference to a full ARN) is fetched in the ARN's region. A
+`{{resolve:...}}` reference by name is fetched in the region of the stack that
+holds it.
 
 To run an image that exists only in real ECR (not pushed to the emulator),
 except ECR for that workload; the image's token and pull then come from real

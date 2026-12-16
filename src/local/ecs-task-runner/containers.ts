@@ -133,11 +133,9 @@ async function waitForContainerHealthy(containerId: string, displayName: string)
   const logger = getLogger().child('ecs-runner');
   const deadline = Date.now() + 5 * 60 * 1000;
   let lastStatus = '';
-  const inspectArgs = ['inspect', '--format', '{{.State.Health.Status}}', containerId];
   while (Date.now() < deadline) {
     try {
-      const { stdout } = await execFileAsync(getDockerCmd(), inspectArgs);
-      const status = stdout.trim();
+      const status = (await readContainerState(containerId)).health ?? '';
       if (status !== lastStatus) {
         logger.debug(`Container '${displayName}' health status: ${status}`);
         lastStatus = status;
@@ -151,15 +149,58 @@ async function waitForContainerHealthy(containerId: string, displayName: string)
     } catch (err) {
       if (err instanceof EcsTaskRunnerError) throw err;
       // `docker inspect` may transiently fail right after start; log and retry.
-      logger.debug(
-        `docker inspect on '${displayName}' failed: ${describeDockerFailure(err, inspectArgs)}`
-      );
+      logger.debug(`docker inspect on '${displayName}' failed: ${(err as Error).message}`);
     }
     await sleep(1000);
   }
   throw new EcsTaskRunnerError(
     `Container '${displayName}' did not become healthy within 5 minutes.`
   );
+}
+
+/** What one `docker inspect` says about a container's lifecycle and health. */
+export interface ContainerState {
+  /** Docker's `State.Status`: `running`, `exited`, `dead`, ... */
+  status: string;
+  exitCode: number;
+  /** `starting` / `healthy` / `unhealthy`; absent with no health check. */
+  health?: string;
+}
+
+/**
+ * One `docker inspect` of a container's state, shared by the `HEALTHY`
+ * dependency wait above and `run-task --detach`'s health wait
+ * (go-to-k/cdkd#8403). Throws a `DockerRunnerError` when the inspect fails.
+ */
+export async function readContainerState(
+  containerId: string,
+  timeoutMs?: number
+): Promise<ContainerState> {
+  const inspectArgs = [
+    'inspect',
+    '--format',
+    '{{.State.Status}} {{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}',
+    containerId,
+  ];
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(
+      getDockerCmd(),
+      inspectArgs,
+      timeoutMs === undefined ? {} : { timeout: timeoutMs }
+    ));
+  } catch (err) {
+    throw new DockerRunnerError(
+      `docker inspect failed: ${describeDockerFailure(err, inspectArgs)}`
+    );
+  }
+  const [status = '', code = '', health] = stdout.trim().split(/\s+/);
+  const exitCode = Number.parseInt(code, 10);
+  return {
+    status,
+    exitCode: Number.isFinite(exitCode) ? exitCode : 1,
+    ...(health && { health }),
+  };
 }
 
 export async function waitForContainerExit(containerId: string): Promise<number> {

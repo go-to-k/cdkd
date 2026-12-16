@@ -54,7 +54,7 @@ or container logs.
 ### Edge cases
 
 - **Local task management.** `cdkd local run-task --detach --json` writes a
-  single object with the task ID. `cdkd local list-tasks --json` writes an
+  single object with the task ID and the health result. `cdkd local list-tasks --json` writes an
   array of recorded tasks. Both leave stdout to the JSON document. See
   [JSON output](local-run-task.md#json-output).
 - **`cdkd diff --json`.** It keeps stdout to the document by lowering the log

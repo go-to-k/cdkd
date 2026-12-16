@@ -543,6 +543,45 @@ fi
 stop_fixture_task
 echo "[verify]   upper-cased AWS_REGION resolved the same state-derived values"
 
+# ─── Issue #8404: the secret is fetched in its ARN's region ─────────────
+#
+# The shell's default region differs from the stack's, and no --region is
+# passed (a CI role with another default region; AWS Emulator's `config`
+# region copied into AWS_REGION). --stack-region finds the state record, so
+# every state-derived value resolves; the Secrets entry's ARN names ${REGION},
+# and cdkd's own GetSecretValue must go there, not to AWS_REGION, where the
+# secret does not exist (ResourceNotFoundException before the fix).
+case "${REGION}" in
+  us-west-2) OTHER_REGION="eu-west-1" ;;
+  *) OTHER_REGION="us-west-2" ;;
+esac
+echo "[verify] step 4c-xregion: AWS_REGION=${OTHER_REGION} --stack-region ${REGION} (no --region), issue #8404"
+XREGION_OUT="$(AWS_REGION="${OTHER_REGION}" AWS_DEFAULT_REGION="${OTHER_REGION}" \
+  ${CDKD} local run-task "${TASK_PATH_ENV}" --cluster "${TASK_CLUSTER}" \
+  --from-state \
+  --stack-region "${REGION}" \
+  --detach \
+  --no-pull \
+  --container-host 127.0.0.1 \
+  --state-bucket "${STATE_BUCKET}" 2>&1)" || {
+  echo "[verify] FAIL: run-task under AWS_REGION=${OTHER_REGION} exited non-zero:"
+  echo "${XREGION_OUT}" | tail -20
+  exit 1
+}
+echo "${XREGION_OUT}" | tail -5
+sleep 3
+ENV_CONTAINER_ID="$(docker ps -a --filter "name=cdkd-local-cdkd-local-run-task-from-state-env-fixture-printer-" --format '{{.ID}}' | head -n 1)"
+[ -n "${ENV_CONTAINER_ID}" ] || { echo "[verify] FAIL: env-task container not found (AWS_REGION=${OTHER_REGION} run)"; exit 1; }
+ENV_LOGS="$(docker logs "${ENV_CONTAINER_ID}" 2>&1)"
+echo "${ENV_LOGS}" | sed 's/^/[verify]     /'
+assert_in_logs "TABLE_NAME=${DEPLOYED_TABLE}"
+if ! grep -qE 'DB_SECRET_LEN=[0-9]{2,}' <<<"${ENV_LOGS}"; then
+  echo "[verify] FAIL: DB_SECRET was not resolved under AWS_REGION=${OTHER_REGION} (issue #8404)"
+  exit 1
+fi
+stop_fixture_task
+echo "[verify]   the secret resolved in its ARN's region, not AWS_REGION's"
+
 # --- Issue #2189: a `:json-key:` ref to a NON-JSON secret must refuse -----
 #
 # The refusal is the POINT of this arm, so the run is EXPECTED to exit
@@ -922,8 +961,74 @@ if [ "${OVERRIDE_BODY}" != "${OVERRIDE_MARKER}" ]; then
 fi
 echo "[verify]   the task ran the local build, its context set by --image-context"
 
+# ---------------------------------------------------------------------------
+# Issue #8418: WITH --from-state, a same-stack repository the deployed state
+# has no record of (`-c cdkd8418Undeployed=true` adds UndeployedRepo and its
+# task to the synth only; the deploy never saw them).
+#   10c: uncovered, the run refuses before boot with the resolver's message.
+#   10d: covered by --image-override, the task RUNS the local build.
+# Before the fix 10d refused with 10c's "unsupported Fn::Join Image shape"
+# before the override applied.
+# ---------------------------------------------------------------------------
+TASK_PATH_UNDEPLOYED="${STACK}/UndeployedRepoTaskDef"
+HOST_PORT_UNDEPLOYED=18086
+echo "[verify] step 10c: --from-state, repository absent from state, no override: refuses before boot (#8418)"
+set +e
+UNDEPLOYED_OUT="$(${CDKD} local run-task "${TASK_PATH_UNDEPLOYED}" --cluster "${TASK_CLUSTER}" \
+  -c cdkd8418Undeployed=true \
+  --from-state \
+  --state-bucket "${STATE_BUCKET}" \
+  --no-pull \
+  --no-interactive-overrides \
+  --container-host 127.0.0.1 2>&1)"
+UNDEPLOYED_RC=$?
+set -e
+echo "${UNDEPLOYED_OUT}" | tail -3
+if [ "${UNDEPLOYED_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: run-task with an uncovered, undeployed same-stack repository exited 0"
+  exit 1
+fi
+if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' has an unsupported Fn::Join Image shape" <<<"${UNDEPLOYED_OUT}"; then
+  echo "[verify] FAIL: the refusal did not carry the resolver's Fn::Join message"
+  exit 1
+fi
+UNDEPLOYED_LEFTOVER=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
+UNDEPLOYED_NET_LEFTOVER=$(docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | wc -l | tr -d ' ')
+if [[ "${UNDEPLOYED_LEFTOVER}" -ne 0 || "${UNDEPLOYED_NET_LEFTOVER}" -ne 0 ]]; then
+  echo "[verify] FAIL: ${UNDEPLOYED_LEFTOVER} container(s) / ${UNDEPLOYED_NET_LEFTOVER} network(s) left after the refusal"
+  exit 1
+fi
+echo "[verify]   refused before boot with the resolver's message"
+
+echo "[verify] step 10d: --from-state + --image-override run it although the state lacks the repository (#8418)"
+UNDEPLOYED_RUN_RC=0
+${CDKD} local run-task "${TASK_PATH_UNDEPLOYED}" --cluster "${TASK_CLUSTER}" \
+  -c cdkd8418Undeployed=true \
+  --from-state \
+  --state-bucket "${STATE_BUCKET}" \
+  --detach \
+  --no-pull \
+  --no-interactive-overrides \
+  --container-host 127.0.0.1 \
+  --image-override "${TASK_PATH_UNDEPLOYED}=${OVERRIDE_APP}/apps/web/Dockerfile" \
+  --image-context "${OVERRIDE_APP}" || UNDEPLOYED_RUN_RC=$?
+if [ "${UNDEPLOYED_RUN_RC}" -ne 0 ]; then
+  echo "[verify] FAIL: --image-override did not run the task (rc=${UNDEPLOYED_RUN_RC}); the original image was resolved first"
+  exit 1
+fi
+sleep 5
+UNDEPLOYED_BODY="$(curl -s "http://127.0.0.1:${HOST_PORT_UNDEPLOYED}/" || true)"
+echo "[verify]   body: ${UNDEPLOYED_BODY}"
+stop_fixture_task
+sweep_override_images
+if [ "${UNDEPLOYED_BODY}" != "${OVERRIDE_MARKER}" ]; then
+  echo "[verify] FAIL: the task did not serve the --image-override build (want '${OVERRIDE_MARKER}')"
+  exit 1
+fi
+echo "[verify]   the task ran the local build; its original image was never resolved"
+
 # NOTE: no explicit `cleanup` call here. It ends with `exit "${rc}"`, so calling
 # it would terminate the script before anything after it ran -- the trap is what
 # invokes it, and the state-version sweep lives inside it.
 echo ""
-echo "[verify] All checks passed: --from-state substituted ECR Repository ref (Fn::Sub + Fn::Join), env-var / Ref-secret intrinsics (issue #291), the issue #2189 json-key refusal withheld the secret plaintext, the issue #4857 --assume-task-role failure rendered once with its operation, the issue #5756 --env-vars override skipped the secret fetch, the issue #5763 task role reached the container via /creds, the issue #5768 --image-override built and ran a same-stack ECR image locally (and its absence refused before boot), and zero state versions survived - all against deployed cdkd state."
+echo "[verify] All checks passed: --from-state substituted ECR Repository ref (Fn::Sub + Fn::Join), env-var / Ref-secret intrinsics (issue #291), the issue #2189 json-key refusal withheld the secret plaintext, the issue #4857 --assume-task-role failure rendered once with its operation, the issue #5756 --env-vars override skipped the secret fetch, the issue #5763 task role reached the container via /creds, the issue #5768 --image-override built and ran a same-stack ECR image locally (and its absence refused before boot), the issue #8418 --image-override ran a task whose same-stack repository the state lacks, and zero state versions survived - all against deployed cdkd state."

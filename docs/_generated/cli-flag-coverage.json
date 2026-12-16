@@ -930,6 +930,8 @@
         "ecs-fargate",
         "globaltable-stream-view-type",
         "lambda-microvm-image",
+        "local-run-task",
+        "local-run-task-wait",
         "no-wait-agentcore-runtime-endpoint",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
@@ -1599,6 +1601,7 @@
       "flag": "--profile",
       "integs": [
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",
         "local-run-task-multi-container"
       ]
@@ -3950,6 +3953,7 @@
     "--bucket",
     "--budget-name",
     "--build-arg",
+    "--ca-bundle",
     "--cacert",
     "--cache-cluster-id",
     "--cache-subnet-group-name",
@@ -4698,6 +4702,7 @@
     "--vpn-gateway-id",
     "--vpn-gateway-ids",
     "--wait-time-seconds",
+    "--wait-timeout",
     "--watch",
     "--web-authn-configuration",
     "--window-id",

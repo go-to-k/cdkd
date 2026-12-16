@@ -185,12 +185,13 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
 gh pr view <n> -R <owner>/<repo> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'
 gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
 # -R on every gh call below too: "Could not resolve to a PullRequest" is no permissions error
+# SIBLING repo: merge from ITS tree, no -R, first try (cdkd gates
+# read -R as cdkd; a retry without it reads as evasion)
 ```
 
 - **Read the merge state before you watch CI** — at `CONFLICTING` CI never
-  fires, and `--watch` returns at once while no check EXISTS. Wait with THIS, not
-  a hand-written loop; it ends non-zero on anything but green CI, and the merge
-  verdict is still `CLEAN` (next bullet):
+  fires, and `--watch` returns at once while no check EXISTS. Wait with THIS
+  (non-zero on anything but green CI; the verdict is still `CLEAN`, next bullet):
 
   ```bash
   R=<owner>/<repo>; N=<n>; rc=1; i=0
@@ -211,22 +212,21 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   **A push can get NO `pull_request` CI run at all** — only the content
   checks, so the PR sits `BLOCKED`. When
   `gh api "repos/$R/actions/runs?head_sha=<sha>" -q '[.workflow_runs[].name]'`
-  still lacks `CI` a few minutes after the push (`<sha>` = the FULL
+  lacks `CI` minutes after the push (`<sha>` = the FULL
   `git rev-parse HEAD`: a short one returns `[]`), push
   `git commit --allow-empty -m 'chore: retrigger CI'` (#7613).
 
   **PUSH FIRST, then run the post-rebase suite while CI drains** — so its ledger
   test runs only after the push: re-run `vp install --frozen-lockfile &&
-  vp run build` (left stale, gen exits 1 and `version.test.ts` fails), then `vp run gen:all-matrices && vp run format`
+  vp run build` (stale: gen exits 1, `version.test.ts` fails), then `vp run gen:all-matrices && vp run format`
   (it ends in the ledger normalize) after EVERY rebase, then `vp run build` AGAIN
   before any integ: gen rewrites `src/provisioning/property-coverage.generated.ts`,
   which `dist/` bundles (#5829); push once
   `git status --porcelain` is empty (`docs/cli-flag-coverage.md` is outside `_generated/`),
   as `git push origin <branch>` (`--force-with-lease` only after a flatten; a branch rebuilt with
-  `switch -C <b> origin/main` tracks `origin/main`, and a bare push then never
+  `switch -C <b> origin/main` tracks `origin/main`; a bare push never
   reaches the PR), and confirm `gh pr view <n> --json headRefOid` equals the
-  local `HEAD` before arming auto-merge or reading CI: the PR stayed on its old
-  head twice (#6871, #7213).
+  local `HEAD` before arming auto-merge or reading CI (#6871, #7213).
 - **A bot can push onto the PR's own branch mid-merge** (#5123): merge with
   `--match-head-commit <the sha you verified>` (all 40 hex), take a head you did not author
   by the MERGE ARM, never a force-push, and approve its runs —
@@ -240,12 +240,12 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   with `ci-ok` absent stops short of `CLEAN` too: rerun, else repush.
 - **`gh pr merge`'s output is not the verdict — `gh pr view <N> --json state`
   = `MERGED` is**, read in its OWN call before anything presuming the merge:
-  from the PR's own worktree
+  in the PR's worktree
   `--delete-branch` prints `fatal: 'main' is already used by worktree ...` over
   a SUCCESS.
 - **A lane that fixes a full-suite flake merges FIRST**, and the others rebase
-  onto it. A RED check may be a peer's just-merged content: fetch, rebase,
-  re-run. A GREEN one may predate a peer's new ratchet or changed behaviour (no
+  onto it. A RED check may be a peer's just-merged content: fetch,
+  rebase, re-run. A GREEN one may predate a peer's new ratchet or behaviour (no
   up-to-date branch is required): before EVERY merge, trial-merge `origin/main`
   locally, regenerate, require `git status --porcelain` empty, `vp test run` the
   PR's test files (and, over a schema refresh, those reading its snapshots,

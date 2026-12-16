@@ -10,6 +10,7 @@ import {
   forgetTask,
   readTask,
   removeProfile,
+  removeWiringDirs,
   TASK_LABEL,
   taskIds,
   type TaskRecord,
@@ -80,7 +81,7 @@ export async function dockerEngine(): Promise<TaskEngine | undefined> {
 }
 
 /** Project only ownership and status, never the container environment. */
-async function inspect(
+export async function inspect(
   kind: Kind,
   id: string,
   taskId: string
@@ -169,7 +170,7 @@ export async function stopTask(id: string): Promise<void> {
   }
 }
 
-async function removeTaskResources(record: TaskRecord): Promise<void> {
+export async function removeTaskResources(record: TaskRecord): Promise<void> {
   const id = record.taskId;
   const failures: string[] = [];
   const attempt = async (step: () => Promise<void> | void): Promise<void> => {
@@ -185,6 +186,9 @@ async function removeTaskResources(record: TaskRecord): Promise<void> {
     await attempt(() => removeProfile(record));
     for (const f of record.forwarders) await attempt(() => remove('container', f, record));
     await attempt(() => remove('container', record.sidecar, record));
+    // The forwarders mount the wiring files too (CA bundle, sidecar config):
+    // they go only once every container that mounts them is gone (#8401).
+    if (!failures.length) await attempt(() => removeWiringDirs(record));
     await attempt(() => remove('network', record.network, record));
     for (const v of record.volumes) await attempt(() => remove('volume', v, record));
   }

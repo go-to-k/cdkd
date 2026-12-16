@@ -191,14 +191,24 @@ const JSON_PAYLOAD_ESCAPED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
  * `drift` and `list` (go-to-k/cdkd#4045).
  */
 export function stringifyJsonPayload(value: object): string {
-  return JSON.stringify(value, null, 2).replace(JSON_PAYLOAD_ESCAPED, (match) => {
-    if (match === '\n') return match;
-    let out = '';
-    for (let i = 0; i < match.length; i++) {
-      out += `\\u${match.charCodeAt(i).toString(16).padStart(4, '0')}`;
-    }
-    return out;
-  });
+  return JSON.stringify(value, null, 2).replace(JSON_PAYLOAD_ESCAPED, escapePayloadMatch);
+}
+
+function escapePayloadMatch(match: string): string {
+  if (match === '\n') return match;
+  let out = '';
+  for (let i = 0; i < match.length; i++) {
+    out += `\\u${match.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  }
+  return out;
+}
+
+/**
+ * {@link stringifyJsonPayload} on ONE line, for a payload a script reads as a
+ * single line (`cdkd local run-task --detach --json`, go-to-k/cdkd#8403).
+ */
+export function stringifyJsonLine(value: object): string {
+  return JSON.stringify(value).replace(JSON_PAYLOAD_ESCAPED, escapePayloadMatch);
 }
 
 /**

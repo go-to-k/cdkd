@@ -1,16 +1,24 @@
-import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { displayIdent, safeMsg, stringifyJsonLine } from '../../../utils/display-safe.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
-import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { parseContextOptions } from '../../options.js';
 import {
   newTaskIdentity,
-  recordTask,
   type TaskIdentity,
 } from '../../../local/ecs-task-runner/detached-record.js';
+import {
+  keepWiringTempDirs,
+  recordTaskKeepingWiring,
+} from '../../../local/ecs-task-runner/detached-wiring.js';
 import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
+import { assertEndpointSubnetFree } from '../../../local/detached-task-batch.js';
+import {
+  DEFAULT_WAIT_TIMEOUT_SECONDS,
+  waitForDetachedTask,
+  type HealthResult,
+} from '../../../local/detached-health.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal';
+import { UNNAMED_WORKLOAD } from 'cdk-local/internal';
 import {
   activateLocalAwsAndRoleArn,
   getActiveWorkloadAwsWiring,
@@ -33,7 +41,6 @@ import {
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { foldRegionOption } from '../../region-options.js';
 import {
-  applyCrossStackResolverToTask,
   assertEcsTaskCommandsResolved,
   assertEcsTaskImagesResolvable,
   detectEcsImageResolutionNeeds,
@@ -50,7 +57,6 @@ import {
 } from '../../../local/ecs-task-runner.js';
 import { createLocalStateProvider, resolveCfnFallbackRegion } from '../local-state-source.js';
 import type { LocalStateProvider } from '../../../local/local-state-provider.js';
-import type { SubstitutionContext } from '../../../local/state-resolver.js';
 import type { LocalRunTaskOptions } from './types.js';
 import {
   assumeTaskRole,
@@ -61,16 +67,21 @@ import {
   buildEcsImageResolutionContext,
   taskRoleRecordIsEmulatorSide,
   pickCandidateStack,
-  resolveEcsConsumerRegion,
-  stateSsmParametersForImageContext,
 } from './image-context.js';
+import {
+  applyPerContainerNames,
+  prepareCrossStackPass,
+  runCrossStackPostPass,
+} from './per-container.js';
+
+export { applyPerContainerNames };
 import { readEnvOverridesFile } from './env-overrides.js';
 import {
   buildRunEcsTaskOptions,
   planTaskRoleCredentials,
   resolveTaskCredentialChannels,
 } from './credentials.js';
-import { resolveRunTaskImageOverride } from './image-override.js';
+import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
 
 /**
  * `cdkd local run-task <target>` — Phase 1 of the ECS local-execution
@@ -88,6 +99,13 @@ export async function localRunTaskCommand(
   target: string,
   options: LocalRunTaskOptions
 ): Promise<void> {
+  // go-to-k/cdkd#8403: the health wait belongs to --detach.
+  if (!options.detach && options.wait === false) {
+    throw new Error('--no-wait applies only with --detach.');
+  }
+  if (options.waitTimeout !== undefined && (!options.detach || options.wait === false)) {
+    throw new Error('--wait-timeout applies only with --detach, without --no-wait.');
+  }
   if (!options.json) return runTask(target, options);
   reserveStdoutForPayload();
   if (!options.detach) throw new Error('Use --json with --detach to print the task ID.');
@@ -98,8 +116,8 @@ export async function localRunTaskCommand(
   const write = process.stdout.write.bind(process.stdout);
   try {
     process.stdout.write = process.stderr.write.bind(process.stderr);
-    await runTask(target, { ...options, interactiveOverrides: false }, (taskId) => {
-      write(JSON.stringify({ taskId }) + '\n');
+    await runTask(target, { ...options, interactiveOverrides: false }, (taskId, health) => {
+      write(stringifyJsonLine({ taskId, ...(health && { health }) }) + '\n');
     });
   } finally {
     if (original) Object.defineProperty(process.stdout, 'write', original);
@@ -110,7 +128,7 @@ export async function localRunTaskCommand(
 async function runTask(
   target: string,
   options: LocalRunTaskOptions,
-  emitId?: (id: string) => void
+  emitId?: (id: string, health?: HealthResult) => void
 ): Promise<void> {
   let engine: TaskEngine | undefined;
   const logger = getLogger();
@@ -180,6 +198,11 @@ async function runTask(
   // non-optional shape, so emptying this cannot typecheck -- and the dispose
   // reads the same object rather than a copy that can drift from it.
   let channels: Awaited<ReturnType<typeof resolveTaskCredentialChannels>> | undefined;
+  // The resolution while it runs: a first ^C / SIGTERM inside it (the profile
+  // lookup, or the file's `mkdtemp` + `writeFile`) runs the teardown with
+  // `channels` still `undefined`, and the file written after it would outlive
+  // the run (go-to-k/cdkd#8421 review). The teardown awaits it instead.
+  let channelsInFlight: ReturnType<typeof resolveTaskCredentialChannels> | undefined;
   // The credentials tmpdir's path, assigned the INSTANT it exists rather than
   // when `channels` resolves (go-to-k/cdkd#3435 review).
   // `writeProfileCredentialsFile` does `mkdtemp` and then `await writeFile`, and
@@ -202,15 +225,18 @@ async function runTask(
     if (!cleanupPromise) {
       cleanupPromise = (async () => {
         const disposeCreds = async (): Promise<void> => {
-          if (!channels?.profileCredsFile) return;
+          // A rejected resolution already removed its own directory (the
+          // writer's `onDirRemoved`), so there is nothing left to dispose.
+          const settled = channels ?? (await channelsInFlight?.catch(() => undefined));
+          if (!settled?.profileCredsFile) return;
           try {
-            await channels.profileCredsFile.dispose();
+            await settled.profileCredsFile.dispose();
             // Gone now: a second ^C from here on (the log drain, the flush)
             // must not tell the user to delete a file that no longer exists.
             credsHostPath = undefined;
           } catch (err) {
             getLogger().debug(
-              `Failed to remove profile credentials tmpdir ${channels.profileCredsFile.hostPath}: ${
+              `Failed to remove profile credentials tmpdir ${settled.profileCredsFile.hostPath}: ${
                 describeAwsFailure(err).detail
               }`
             );
@@ -223,10 +249,20 @@ async function runTask(
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
-              if (!identity) return true; // Manual cleanup on non-Docker clients.
+              if (!identity) {
+                // Manual cleanup on non-Docker clients. go-to-k/cdkd#8401: the
+                // containers keep mounting the wiring's temp files, and no task
+                // record can remove them: keep and name them. Nothing started,
+                // nothing to keep: the files go at exit.
+                if (state.startedContainers?.length) {
+                  const notice = strandedWiringNotice(keepWiringTempDirs());
+                  if (notice) getLogger().info(notice);
+                }
+                return true;
+              }
               if (!state.startedContainers.length) return false;
               try {
-                recordTask(identity, state, credsHostPath);
+                recordTaskKeepingWiring(identity, state, credsHostPath);
               } catch (err) {
                 getLogger().error(
                   safeMsg`Cannot retain the task for debugging. Removing it now. ${describeAwsFailure(err).detail}`
@@ -290,6 +326,10 @@ async function runTask(
         );
       }
     }
+    // A recorded task's network holds the endpoint subnet (go-to-k/cdkd#8402).
+    // Its Docker context pin, if it took one, lasts until the task starts.
+    const checked = await assertEndpointSubnetFree();
+    engine ??= checked;
 
     const appCmd = resolveApp(options.app);
     if (!appCmd) {
@@ -349,77 +389,10 @@ async function runTask(
       options
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
-    await applyPerContainerNames(task, target, stacks, candidate, options, imageContext);
-    // An uncovered same-stack ECR image that nothing can cover any more (no
-    // `--image-override`, and no boot prompt: not a terminal, or
-    // `--no-interactive-overrides`) refuses HERE, before an `--assume-task-role`
-    // STS call or a credentials file. Otherwise the check after the override
-    // pass below decides (go-to-k/cdkd#5768).
-    const canPrompt =
-      options.interactiveOverrides !== false &&
-      Boolean(process.stdin.isTTY && process.stdout.isTTY);
-    if (!options.imageOverride?.length && !canPrompt) assertEcsTaskImagesResolvable(task);
-    logger.info(
-      `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
-    );
-
-    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
-    // resolution in env vars / secrets. The sync `parseContainerDefinition`
-    // pass dropped these with a warn-and-drop entry; the async post-pass
-    // re-attempts them via the active state provider when the template
-    // actually references a cross-stack output.
-    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
-    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
-    if (stateProvider && taskNeeds.needsCrossStackResolver) {
-      const consumerRegion = resolveEcsConsumerRegion(
-        stateRecordRegion,
-        options,
-        task.stack.region
-      );
-      const resolver = await stateProvider.buildCrossStackResolver(consumerRegion);
-      if (resolver) {
-        const dynamicRefs = createCallerDynamicReferenceResolver(options.profile);
-        const subContext: SubstitutionContext = {
-          // The image / env / secret sync passes already consumed
-          // `imageContext.stateResources` / `imageContext.pseudoParameters`
-          // (when set); the post-pass reuses them so a cross-stack-only
-          // env var doesn't re-build the state map.
-          resources: imageContext?.stateResources ?? {},
-          ...(imageContext?.pseudoParameters && {
-            pseudoParameters: imageContext.pseudoParameters,
-          }),
-          consumerRegion,
-          crossStackResolver: resolver,
-          // Issue #2056: a producer output persisted as its `{{resolve:...}}`
-          // token resolves against the producer's region at this boundary.
-          // cdk-local passes the container the value is for (mixed mode:
-          // routed by that container's own exceptions, go-to-k/cdkd#6150).
-          resolveDynamicReferences: (value, producerRegion, workload) =>
-            dynamicRefs.resolveString(value, {
-              region: producerRegion,
-              consumer: `Task ${task.taskDefinitionLogicalId} cross-stack env value`,
-              workload,
-              // Overrides apply later, at docker-run time, so none can skip this.
-              overridable: false,
-            }),
-        };
-        try {
-          await applyCrossStackResolverToTask(task, subContext);
-        } finally {
-          dynamicRefs.dispose();
-        }
-      }
-    } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
-      logger.warn(
-        'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +
-          'Pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to substitute them against deployed state.'
-      );
-    }
-    // A Command / EntryPoint / HealthCheck.Command element still unresolved
-    // refuses here, before any credential or container work: running without
-    // it runs a different command (go-to-k/cdkd#6271).
-    assertEcsTaskCommandsResolved(task);
-
+    // Registered before the override selection below: its boot prompt can wait
+    // on stdin, and a SIGTERM there must still run `cleanup` (the `--ca-bundle`
+    // temp directory and the state provider), as it did when the prompt ran
+    // later (go-to-k/cdkd#8422).
     // Double-^C exits 130 immediately (matches `cdkd local start-api`).
     // SIGTERM takes the same path and exits 143 (go-to-k/cdkd#6285): before,
     // it skipped this teardown and left the containers and the per-task
@@ -466,6 +439,64 @@ async function runTask(
       void cleanup().then(() => process.exit(shutdownSignalExitCode(signal)));
     };
     removeSignalHandlers = onShutdownSignals(onShutdownSignal);
+
+    // `--image-override` SELECTION (the boot prompt, the orphan check, the image
+    // assertion, `--strict-overrides`) runs before the per-container and
+    // cross-stack reads, the `--assume-task-role` STS call and the credentials
+    // file: an image that cannot be resolved and that no override replaces, on
+    // any container, refuses here with its own message (go-to-k/cdkd#5768,
+    // #8418, #8422). Resolving the task above may already have read the state
+    // record and the caller identity, which the images need.
+    // The `docker build` stays below, after the credential checks.
+    const imageOverrideSelection = await selectRunTaskImageOverride({
+      task,
+      target,
+      options,
+      cwd: process.cwd(),
+    });
+    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
+    // resolution in env vars / secrets. The sync `parseContainerDefinition`
+    // pass dropped these with a warn-and-drop entry; the async post-pass
+    // re-attempts them via the active state provider when the template
+    // actually references a cross-stack output.
+    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
+    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
+    const crossStack =
+      stateProvider && taskNeeds.needsCrossStackResolver
+        ? prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
+        : undefined;
+    // Mixed mode: a container routed apart runs its own post-pass there
+    // (go-to-k/cdkd#8417); the base pass below skips it.
+    const routedApart = await applyPerContainerNames(
+      task,
+      target,
+      stacks,
+      candidate,
+      options,
+      imageContext,
+      crossStack
+    );
+    logger.info(
+      `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
+    );
+
+    if (crossStack) {
+      // Every container routed apart already ran its own pass.
+      if (task.containers.some((c) => !routedApart.has(c.name))) {
+        await runCrossStackPostPass(task, imageContext, crossStack, options, {
+          except: routedApart,
+        });
+      }
+    } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
+      logger.warn(
+        'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +
+          'Pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to substitute them against deployed state.'
+      );
+    }
+    // A Command / EntryPoint / HealthCheck.Command element still unresolved
+    // refuses here, before any credential or container work: running without
+    // it runs a different command (go-to-k/cdkd#6271).
+    assertEcsTaskCommandsResolved(task);
 
     // `--assume-task-role` branches: bare flag (boolean `true`) uses the
     // task definition's resolved `TaskRoleArn`; otherwise the user-supplied
@@ -565,7 +596,13 @@ async function runTask(
     // Both credential channels this task gets, resolved together — see
     // `resolveTaskCredentialChannels` for why they are ONE call (issue
     // go-to-k/cdkd#3378).
-    channels = await resolveTaskCredentialChannels(options, assumedCredentials, {
+    // A signal during the awaits above (the task-role assume, state reads)
+    // began the teardown, whose dispose found neither `channels` nor a
+    // resolution in flight: one started now would write a credentials file
+    // nothing removes (go-to-k/cdkd#8421 review; modelled in
+    // specs/tla/run-task-creds-teardown as `Guard`).
+    if (cleanupPromise || state.closing) return;
+    channelsInFlight = resolveTaskCredentialChannels(options, assumedCredentials, {
       ...(identity && { taskId: identity.taskId }),
       onDirCreated: (hostPath) => {
         credsHostPath = hostPath;
@@ -581,6 +618,7 @@ async function runTask(
         : plan
       ).callerIdentityNeeded,
     });
+    channels = await channelsInFlight;
 
     const runOpts = buildRunEcsTaskOptions(options, channels, {
       ...(envOverrides !== undefined && { envOverrides }),
@@ -596,21 +634,17 @@ async function runTask(
     if (hostGatewayExtraHosts.length > 0) runOpts.hostGatewayExtraHosts = hostGatewayExtraHosts;
     if (stateProvider) runOpts.stateSourceGiven = true;
 
-    // go-to-k/cdkd#5768 — `--image-override`: rebuild a pinned
-    // (deployed-registry) task-def image from a local Dockerfile and thread
-    // the built tag into the run.
-    const imageOverrideResult = await resolveRunTaskImageOverride({
-      task,
-      target,
-      options,
-      cwd: process.cwd(),
-    });
+    // go-to-k/cdkd#5768 — `--image-override`: rebuild the pinned
+    // (deployed-registry) task-def image selected above from a local
+    // Dockerfile and thread the built tag into the run.
+    const imageOverrideResult = await buildRunTaskImageOverride(imageOverrideSelection);
     if (imageOverrideResult.imageOverrideByContainer) {
       runOpts.imageOverrideByContainer = imageOverrideResult.imageOverrideByContainer;
     }
-    // A same-stack ECR image no override covered has no URI to pull: refuse it
-    // before the task network or any container exists (and before the
-    // "local edits will not take effect" warning, which would mislead).
+    // The selection above already refused an image no override covers; this
+    // re-check pins that against the override actually built, before the task
+    // network or any container exists (and before the "local edits will not
+    // take effect" warning, which would mislead).
     assertEcsTaskImagesResolvable(task, runOpts.imageOverrideByContainer);
     if (!imageOverrideResult.imageOverrideByContainer && imageOverrideResult.pinnedUncovered) {
       logger.warn(
@@ -619,6 +653,13 @@ async function runTask(
       );
     }
 
+    // A signal at any await since the credentials began to resolve (their
+    // resolution, the host-gateway probe, `--image-override`'s build) began
+    // the teardown, which disposes the file: start no container on it.
+    // Checked here, with no await before the runner call, so no signal can
+    // fall between the check and the start (go-to-k/cdkd#8421 review;
+    // `SkipStart = "late"` in specs/tla/run-task-creds-teardown).
+    if (cleanupPromise || state.closing) return;
     let result: Awaited<ReturnType<typeof runEcsTask>>;
     try {
       result = await runEcsTask(task, runOpts, state);
@@ -632,12 +673,33 @@ async function runTask(
     }
 
     if (options.detach) {
-      if (identity) recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
+      // go-to-k/cdkd#8401: the containers keep mounting the wiring's temp files.
+      const strandedWiringDirs = identity ? [] : keepWiringTempDirs();
+      if (identity)
+        recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
-      if (identity) {
-        announce(identity);
-        emitId?.(identity.taskId);
+      if (identity) announce(identity);
+      // No task record to remove them with: name them now, before a ^C during
+      // the wait can end the run (go-to-k/cdkd#8401).
+      if (!identity) {
+        if (channels.profileCredsFile)
+          logger.info(strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!);
+        const wiringNotice = strandedWiringNotice(strandedWiringDirs);
+        if (wiringNotice) logger.info(wiringNotice);
       }
+      // go-to-k/cdkd#8403: return once healthy unless --no-wait. A signal from
+      // here on exits at once: the task is already handed off and recorded.
+      let health: HealthResult | undefined;
+      if (options.wait !== false) {
+        removeSignalHandlers?.();
+        removeSignalHandlers = undefined;
+        health = await waitForDetachedTask(task, result.state.startedContainers, {
+          timeoutSeconds: options.waitTimeout ?? DEFAULT_WAIT_TIMEOUT_SECONDS,
+          containerHost: options.containerHost,
+          ...(identity && { stopCommand: cdkdRemedy('cdkd local stop-task', identity.taskId) }),
+        });
+      }
+      if (identity) emitId?.(identity.taskId, health);
       logger.info('Task containers started in detached mode; cdkd is exiting.');
       logger.info(
         safeMsg`Use 'docker ps -a --filter network=${result.state.network?.networkName ?? '<network>'}' to inspect.`
@@ -647,11 +709,9 @@ async function runTask(
       const forwarderNotice = describeDetachedForwarders(result.state);
       if (forwarderNotice) logger.info(forwarderNotice);
       // A manual recovery path remains useful if the task record is lost.
-      if (channels.profileCredsFile) {
+      if (identity && channels.profileCredsFile) {
         logger.info(
-          identity
-            ? safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
-            : strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!
+          safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
         );
       }
       signalCount = 99;
@@ -692,80 +752,6 @@ async function runTask(
 }
 
 /**
- * AWS Emulator mixed mode (go-to-k/cdkd#6150): give each container the names
- * ITS `"real-aws"` exceptions resolve to. The task was resolved against the
- * record of the exceptions every container shares (`Parameters`); a container
- * whose own section excepts a different set (a DynamoDB exception for one
- * container only, or a `null` clearing one) gets its `environment` and
- * `secrets` from a resolution against a record of its own set. Otherwise a
- * container excepting DynamoDB would get the EMULATOR's table name and address
- * it on real AWS, or the reverse. The image stays the base resolution's.
- *
- * The base context is reused: only the state record differs, loaded ONCE
- * per distinct excepted set, so the context's own lookups (STS for the pseudo
- * parameters) and their warnings are not repeated.
- */
-export async function applyPerContainerNames(
-  task: ReturnType<typeof resolveEcsTaskTarget>,
-  target: string,
-  stacks: Parameters<typeof resolveEcsTaskTarget>[1],
-  candidate: Parameters<typeof buildEcsImageResolutionContext>[0],
-  options: LocalRunTaskOptions,
-  baseContext: Parameters<typeof resolveEcsTaskTarget>[2]
-): Promise<void> {
-  // No base context: the template needs no state, so no name differs by routing.
-  if (!getActiveWorkloadAwsWiring()?.mixed || !candidate || !baseContext) return;
-  // cdk-local's grouping (go-to-k/cdk-local#905): the containers whose own
-  // section routes a different set than `UNNAMED_WORKLOAD`, by that set.
-  const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name }));
-  for (const group of groups) {
-    const names = group.items.map((c) => c.name);
-    const provider = createLocalStateProvider(
-      options,
-      candidate.stackName,
-      await resolveCfnFallbackRegion(options, candidate.region),
-      { workload: group.workload }
-    );
-    if (!provider) continue;
-    try {
-      const loaded = await provider.load(candidate.stackName, candidate.region);
-      if (!loaded) continue;
-      const ownContext = { ...baseContext, stateResources: loaded.resources };
-      // The SSM parameters too: this group's exceptions route that read (#6307).
-      delete ownContext.stateParameters;
-      delete ownContext.stateSensitiveParameters;
-      Object.assign(ownContext, await stateSsmParametersForImageContext(provider, candidate));
-      const own = resolveEcsTaskTarget(target, stacks, ownContext);
-      for (const name of names) {
-        const mine = own.containers.find((c) => c.name === name);
-        const into = task.containers.find((c) => c.name === name);
-        if (!mine || !into) continue;
-        into.environment = mine.environment;
-        into.secrets = mine.secrets;
-        // Its plaintext keys follow its own environment (go-to-k/cdkd#6307).
-        if (mine.resolvedDynamicReferenceKeys) {
-          into.resolvedDynamicReferenceKeys = mine.resolvedDynamicReferenceKeys;
-        } else {
-          delete into.resolvedDynamicReferenceKeys;
-        }
-        // An argv element names a deployed resource too (go-to-k/cdkd#6271).
-        // Same template, so each field is present on both or on neither.
-        if (mine.command) into.command = mine.command;
-        if (mine.entryPoint) into.entryPoint = mine.entryPoint;
-        if (mine.healthCheck) into.healthCheck = mine.healthCheck;
-        if (mine.unresolvedCommandElements) {
-          into.unresolvedCommandElements = mine.unresolvedCommandElements;
-        } else {
-          delete into.unresolvedCommandElements;
-        }
-      }
-    } finally {
-      provider.dispose();
-    }
-  }
-}
-
-/**
  * The force-exit line's lead (go-to-k/cdkd#6285): `Force-exit on second ^C` or
  * `... second SIGTERM` when both signals were the same kind, and
  * `Force-exit on a second signal (<this one>)` when a ^C followed a SIGTERM or
@@ -776,4 +762,14 @@ function forceExitLead(signal: ShutdownSignal, first: ShutdownSignal | undefined
   return first !== undefined && first !== signal
     ? `Force-exit on a second signal (${label})`
     : `Force-exit on second ${label}`;
+}
+
+/**
+ * go-to-k/cdkd#8401: with no task record to remove them with (a client with
+ * no Docker engine id), the wiring dirs a retained task's containers mount are
+ * named, under `--detach` and `--keep-running` alike.
+ */
+function strandedWiringNotice(dirs: readonly string[]): string | undefined {
+  if (dirs.length === 0) return undefined;
+  return safeMsg`The task containers mount files from ${dirs.map((d) => displayIdent(d)).join(', ')}; remove them after removing the containers.`;
 }

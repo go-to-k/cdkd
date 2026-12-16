@@ -1,6 +1,7 @@
 import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { rootCertificates } from 'node:tls';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -131,10 +132,65 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
 }));
 
+// The real writer, with a hook a case can set to act the instant its directory
+// exists (a signal mid-write, go-to-k/cdkd#8421 review). Unset, a pass-through.
+const onCredsDirCreated = vi.hoisted(() => ({ hook: undefined as ((hostPath: string) => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-profile-credentials-file.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-profile-credentials-file.js');
+  const actual = await importOriginal<Mod>();
+  const write: Mod['writeProfileCredentialsFile'] = (profile, creds, opts) =>
+    actual.writeProfileCredentialsFile(profile, creds, {
+      ...opts,
+      onDirCreated: (hostPath) => {
+        opts?.onDirCreated?.(hostPath);
+        onCredsDirCreated.hook?.(hostPath);
+      },
+    });
+  return { ...actual, writeProfileCredentialsFile: write };
+});
+
+// `--assume-task-role <arn>`'s STS hop, with a hook a case sets to send a
+// signal during it (go-to-k/cdkd#8421 review); the resolution after it is
+// spied so a case can tell whether it started.
+const assumeHook = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-run-task/stack-account.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  assumeTaskRole: vi.fn(async () => {
+    assumeHook.hook?.();
+    return { accessKeyId: 'cdkd-unit-role-key', secretAccessKey: 'role', sessionToken: 'token' };
+  }),
+}));
+const resolveChannelsSpy = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/cli/commands/local-run-task/credentials.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-run-task/credentials.js');
+  const actual = await importOriginal<Mod>();
+  return {
+    ...actual,
+    resolveTaskCredentialChannels: (...a: Parameters<Mod['resolveTaskCredentialChannels']>) => {
+      resolveChannelsSpy();
+      return actual.resolveTaskCredentialChannels(...a);
+    },
+  };
+});
+
 const restoreContext = vi.fn();
 vi.mock('../../../src/local/detached-tasks.js', () => ({
   dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
 }));
+
+// go-to-k/cdkd#8402: the subnet preflight, read by its calls.
+const subnetPreflightMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
+vi.mock('../../../src/local/detached-task-batch.js', () => ({
+  assertEndpointSubnetFree: subnetPreflightMock,
+}));
+
+// go-to-k/cdkd#8403: the detached health wait, real but observed.
+const waitSpy = vi.hoisted(() => ({ fn: undefined as unknown as ReturnType<typeof vi.fn> }));
+vi.mock('../../../src/local/detached-health.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/local/detached-health.js')>();
+  waitSpy.fn = vi.fn(actual.waitForDetachedTask);
+  return { ...actual, waitForDetachedTask: waitSpy.fn };
+});
 
 vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -429,6 +485,110 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(runEcsTaskMock).not.toHaveBeenCalled();
   });
 
+  it('refuses on the endpoint-subnet preflight before synthesis or any container (go-to-k/cdkd#8402)', async () => {
+    const { Synthesizer } = await import('../../../src/synthesis/synthesizer.js');
+    vi.mocked(Synthesizer).mockClear();
+    subnetPreflightMock.mockClear();
+    subnetPreflightMock.mockRejectedValueOnce(new Error('holds the ECS endpoint subnet'));
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
+    await expect(cmd.parseAsync(['Stack/Task', '--detach'], { from: 'user' })).rejects.toThrow(
+      /endpoint subnet/
+    );
+    expect(subnetPreflightMock).toHaveBeenCalledExactlyOnceWith();
+    expect(Synthesizer).not.toHaveBeenCalled();
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preflight Docker context pin until the run ends, then restores it (go-to-k/cdkd#8402)', async () => {
+    const restore = vi.fn();
+    subnetPreflightMock.mockImplementationOnce((async () => ({ id: 'unit-engine', restore })) as never);
+    let restoredBeforeStart: boolean | undefined;
+    const original = runEcsTaskMock.getMockImplementation()!;
+    runEcsTaskMock.mockImplementationOnce((...args: unknown[]) => {
+      restoredBeforeStart = restore.mock.calls.length > 0;
+      return original(...args);
+    });
+    await runTask([]);
+    expect(restoredBeforeStart).toBe(false);
+    expect(restore).toHaveBeenCalledOnce();
+  });
+
+  it('waits for health under --detach with the default or given timeout, and not with --no-wait (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    waitSpy.fn.mockClear();
+    await runTask(['--detach']);
+    expect(waitSpy.fn).toHaveBeenCalledOnce();
+    expect(waitSpy.fn.mock.calls[0]![2]).toMatchObject({
+      timeoutSeconds: 300,
+      containerHost: '127.0.0.1',
+      stopCommand: expect.stringMatching(/^cdkd local stop-task [a-f0-9]{32}$/),
+    });
+    await runTask(['--detach', '--wait-timeout', '7']);
+    expect(waitSpy.fn.mock.calls[1]![2]).toMatchObject({ timeoutSeconds: 7 });
+    await runTask(['--detach', '--no-wait']);
+    await runTask([]);
+    expect(waitSpy.fn).toHaveBeenCalledTimes(2);
+    await runTask(['--detach', '--container-host', '0.0.0.0']);
+    expect(waitSpy.fn.mock.calls[2]![2]).toMatchObject({ containerHost: '0.0.0.0' });
+  });
+
+  it('a signal during the wait no longer runs the teardown: the task is handed off (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const before = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+    let during: number | undefined;
+    const actual = waitSpy.fn.getMockImplementation() as (...args: unknown[]) => unknown;
+    waitSpy.fn.mockImplementationOnce(async (...args: unknown[]) => {
+      during = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
+      return actual(...args);
+    });
+    cleanupEcsRunMock.mockClear();
+    await runTask(['--detach']);
+    expect(during).toBe(before);
+    expect(cleanupEcsRunMock).not.toHaveBeenCalled();
+  });
+
+  it('--json --no-wait prints only the task ID (go-to-k/cdkd#8403)', async () => {
+    setEnv('HOME', credsDir);
+    const out = vi.spyOn(process.stdout, 'write');
+    try {
+      await runTask(['--detach', '--json', '--no-wait']);
+      const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
+      expect(Object.keys(parsed)).toEqual(['taskId']);
+    } finally {
+      out.mockRestore();
+    }
+  });
+
+  it('refuses the wait flags outside --detach before starting containers (go-to-k/cdkd#8403)', async () => {
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    const c1 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(c1.parseAsync(['Stack/Task', '--no-wait'], { from: 'user' })).rejects.toThrow(
+      '--no-wait applies only with --detach.'
+    );
+    const c2 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(c2.parseAsync(['Stack/Task', '--wait-timeout', '5'], { from: 'user' })).rejects.toThrow(
+      '--wait-timeout applies only with --detach'
+    );
+    const c3 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c3.parseAsync(['Stack/Task', '--detach', '--no-wait', '--wait-timeout', '5'], { from: 'user' })
+    ).rejects.toThrow('--wait-timeout applies only with --detach');
+    const c4 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c4.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '0'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c5 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c5.parseAsync(['Stack/Task', '--detach', '--wait-timeout', '1e2'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    const c6 = createLocalRunTaskCommand().exitOverride().action(localRunTaskCommand);
+    await expect(
+      c6.parseAsync(['Stack/Task', '--detach', '--wait-timeout', 'abc'], { from: 'user' })
+    ).rejects.toThrow(/whole number of seconds/);
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
   it('rejects --json without --detach before starting containers', async () => {
     const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
     const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
@@ -450,7 +610,11 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       await runTask(['--detach', '--json']);
       expect(process.stdout.write).toBe(out);
       const parsed = JSON.parse(out.mock.calls.map(([chunk]) => String(chunk)).join(''));
-      expect(parsed).toEqual({ taskId: expect.stringMatching(/^[a-f0-9]{32}$/) });
+      // One line: the task ID and the health result (go-to-k/cdkd#8403).
+      expect(parsed).toEqual({
+        taskId: expect.stringMatching(/^[a-f0-9]{32}$/),
+        health: { status: 'none', reason: expect.stringMatching(/no essential container/) },
+      });
       expect(err.mock.calls.some(([chunk]) => String(chunk).includes('test build progress'))).toBe(true);
       expect(restoreContext).toHaveBeenCalledOnce();
     } finally {
@@ -492,6 +656,119 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(output).toContain(`cdkd local stop-task ${record.taskId}`);
     // NOT cleaned up here: `afterEach` sweeps every tmpdir the subject created,
     // so this case's deliberate survivor is removed on the failure path too.
+  });
+
+  it.each(['--detach', '--keep-running'])(
+    'KEEPS the wiring files the containers mount under %s, and records them (go-to-k/cdkd#8401)',
+    async (flag) => {
+      setEnv('HOME', credsDir);
+      const ca = path.join(credsDir, 'ca.pem');
+      writeFileSync(ca, rootCertificates[0]!);
+      if (flag === '--keep-running') {
+        // The retain hook records the run's own state: give it a retainable one.
+        const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+        vi.mocked(createEcsRunState).mockReturnValueOnce({
+          network: { networkName: 'n', networkId: 'a'.repeat(64), sidecarContainerId: 'b'.repeat(64) },
+          forwarders: [],
+          startedContainers: [{ name: 'app', id: 'c'.repeat(64) }],
+          dockerVolumeNames: [],
+        } as never);
+      }
+      await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
+      if (flag === '--keep-running') {
+        const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+        expect(options.retainTask()).toBe(true);
+      }
+      const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+      const mount = wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath;
+      // The dispose cdkd's exit hook runs.
+      wiring.setActiveWorkloadAwsWiring(undefined);
+      expect(existsSync(mount)).toBe(true);
+      const { readTask, taskIds, removeWiringDirs } = await import(
+        '../../../src/local/ecs-task-runner/detached-record.js'
+      );
+      const record = readTask(taskIds()[0]!)!;
+      expect(record.wiringDirs).toEqual([path.dirname(mount)]);
+      removeWiringDirs(record);
+      expect(existsSync(path.dirname(mount))).toBe(false);
+    }
+  );
+
+  it.each(['--detach', '--keep-running'])(
+    'KEEPS and NAMES the wiring files under %s when no task record can be written (go-to-k/cdkd#8401)',
+    async (flag) => {
+      setEnv('HOME', credsDir);
+      const ca = path.join(credsDir, 'ca.pem');
+      writeFileSync(ca, rootCertificates[0]!);
+      const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+      vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+      if (flag === '--keep-running') {
+        // The retain hook keeps the files only for a run that started a container.
+        const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+        vi.mocked(createEcsRunState).mockReturnValueOnce({
+          containers: [],
+          entries: new Map(),
+          startedContainers: [{ name: 'app', id: 'c'.repeat(64) }],
+        } as never);
+      }
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const info = vi.spyOn(getLogger(), 'info');
+      // Named before the health wait: a ^C during it exits with no later notice.
+      let atWait = '';
+      waitSpy.fn.mockImplementationOnce(async () => {
+        atWait = info.mock.calls.map(([message]) => message).join('\n');
+        return undefined as never;
+      });
+      let output: string;
+      try {
+        await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
+        if (flag === '--keep-running') {
+          // The retain hook the run's cleanup consults before keeping the containers.
+          const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+          expect(options.retainTask()).toBe(true);
+        }
+        output = info.mock.calls.map(([message]) => message).join('\n');
+      } finally {
+        info.mockRestore();
+      }
+      const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+      const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+      // The dispose cdkd's exit hook runs.
+      wiring.setActiveWorkloadAwsWiring(undefined);
+      expect(existsSync(dir)).toBe(true);
+      expect(output).toContain(dir);
+      if (flag === "--detach") expect(atWait).toContain(dir);
+      wiring.removeKeptWorkloadTempDir(dir);
+    }
+  );
+
+  it('keeps NOTHING under --keep-running when no container started and no task record can be written (go-to-k/cdkd#8401)', async () => {
+    setEnv('HOME', credsDir);
+    const ca = path.join(credsDir, 'ca.pem');
+    writeFileSync(ca, rootCertificates[0]!);
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const info = vi.spyOn(getLogger(), 'info');
+    let output: string;
+    try {
+      await runTask(['--keep-running', '--ca-bundle', ca]);
+      const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+      options.retainTask();
+      output = info.mock.calls.map(([message]) => message).join('\n');
+    } finally {
+      info.mockRestore();
+    }
+    const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+    const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+    // The dispose cdkd's exit hook runs takes the files: nothing mounts them.
+    wiring.setActiveWorkloadAwsWiring(undefined);
+    expect(existsSync(dir)).toBe(false);
+    expect(output).not.toContain(dir);
   });
 
   it('NAMES the credentials file on the double-^C force-exit', async () => {
@@ -1085,6 +1362,87 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
       expect(io.exits[0]).toBe(code);
     }
   );
+
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'a %s while the credentials file is being written: the teardown removes it, and no container starts',
+    async (signal) => {
+      // go-to-k/cdkd#8421 review: the teardown read the file off `channels`,
+      // which is assigned only once the write resolves, so a signal inside the
+      // write left the file behind after the teardown had already finished.
+      const io = captureProcess();
+      let dir: string | undefined;
+      onCredsDirCreated.hook = (hostPath): void => {
+        onCredsDirCreated.hook = undefined;
+        dir = hostPath;
+        fire(signal);
+      };
+      try {
+        await runTask();
+        await io.exitCalled;
+      } finally {
+        onCredsDirCreated.hook = undefined;
+        io.restore();
+      }
+      expect(dir, 'the case never reached the write').toBeDefined();
+      const tmpdirOfFile = path.dirname(dir!);
+      createdCredsDirs.add(tmpdirOfFile);
+      expect(
+        existsSync(tmpdirOfFile),
+        `the credentials tmpdir ${tmpdirOfFile} survived the teardown`
+      ).toBe(false);
+      expect(runEcsTaskMock).not.toHaveBeenCalled();
+      expect(io.exits[0]).toBe(signal === 'SIGINT' ? 130 : 143);
+    }
+  );
+
+  it('a signal before the credentials resolution starts: it never starts, so nothing is written', async () => {
+    // go-to-k/cdkd#8421 review: the teardown found neither `channels` nor a
+    // resolution in flight, and the body then started one anyway.
+    const io = captureProcess();
+    resolveChannelsSpy.mockClear();
+    assumeHook.hook = (): void => {
+      assumeHook.hook = undefined;
+      fire('SIGINT');
+    };
+    try {
+      await runTask(['--assume-task-role', 'arn:aws:iam::000000000000:role/UnitRole']);
+      await io.exitCalled;
+    } finally {
+      assumeHook.hook = undefined;
+      io.restore();
+    }
+    expect(resolveChannelsSpy).not.toHaveBeenCalled();
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(io.exits[0]).toBe(130);
+  });
+
+  it('a signal during an await after the credentials resolved (the host-gateway probe): no container starts, the file goes', async () => {
+    // go-to-k/cdkd#8421 review: the start was guarded right after the
+    // resolution, and the awaits after that guard let a signal through.
+    const io = captureProcess();
+    const { resolveHostGatewayExtraHosts } = await import('../../../src/local/docker-version.js');
+    let hostPath: string | undefined;
+    onCredsDirCreated.hook = (p): void => {
+      onCredsDirCreated.hook = undefined;
+      hostPath = p;
+    };
+    vi.mocked(resolveHostGatewayExtraHosts).mockImplementationOnce(async () => {
+      fire('SIGINT');
+      return [];
+    });
+    try {
+      await runTask();
+      await io.exitCalled;
+    } finally {
+      onCredsDirCreated.hook = undefined;
+      io.restore();
+    }
+    expect(hostPath, 'the case never wrote the file').toBeDefined();
+    createdCredsDirs.add(path.dirname(hostPath!));
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(hostPath!))).toBe(false);
+    expect(io.exits[0]).toBe(130);
+  });
 
   it('removes its SIGTERM listener when the run ends', async () => {
     const before = process.listeners('SIGTERM').length;

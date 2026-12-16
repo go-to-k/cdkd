@@ -495,6 +495,33 @@ export class LocalAwsEmulatorStack extends cdk.Stack {
       });
       new cdk.CfnOutput(this, 'OidcRuleArn', { value: oidcRule.ref });
       new cdk.CfnOutput(this, 'OidcListenerBArn', { value: oidcListenerB.ref });
+      // go-to-k/cdkd#8399: a listener whose DEFAULT action authenticates with
+      // OIDC. Its read-back must hold no client secret, and a `drift --revert`
+      // that would send the action without it (a port-only one too) is
+      // refused before any write.
+      const oidcDefaultListener = new elbv2.CfnListener(this, 'OidcDefaultListener', {
+        loadBalancerArn: ruleLb.ref,
+        port: 9443,
+        protocol: 'HTTPS',
+        certificates: [{ certificateArn: oidcCertificate }],
+        defaultActions: [
+          {
+            type: 'authenticate-oidc',
+            order: 1,
+            authenticateOidcConfig: {
+              issuer: 'https://idp.example.com',
+              authorizationEndpoint: 'https://idp.example.com/authorize',
+              tokenEndpoint: 'https://idp.example.com/token',
+              userInfoEndpoint: 'https://idp.example.com/userinfo',
+              clientId: 'cdkd',
+              // A dummy the emulator holds; nothing authenticates against it.
+              clientSecret: 'cdkd-emulator-listener-dummy',
+            },
+          },
+          { type: 'fixed-response', order: 2, fixedResponseConfig: { statusCode: '200' } },
+        ],
+      });
+      new cdk.CfnOutput(this, 'OidcDefaultListenerArn', { value: oidcDefaultListener.ref });
       // A rule that keeps the listener's existing OIDC secret
       // (`UseExistingClientSecret`, no secret declared). The failing deploy
       // moves it to the second listener (a replacement); verify.sh deletes

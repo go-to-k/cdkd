@@ -67,6 +67,7 @@ import {
   notComparedManagedPolicyArns,
   restoreEntryOrder,
 } from './not-compared-policies.js';
+import { withoutRecordedOidcSecrets } from '../../../provisioning/providers/elbv2/oidc-secret.js';
 
 /**
  * Run drift detection for one stack and shape the per-resource outcomes
@@ -103,6 +104,11 @@ export async function runDriftForStack(
       `No state found for stack '${stackName}' (${region}). Run ${proseQuoted(cdkdRemedy('cdkd state list'))} to see available stacks.`
     );
   }
+  // go-to-k/cdkd#8399: an OIDC client secret an older cdkd captured from AWS
+  // Emulator's read leaves the observed baseline here, so neither `--accept`
+  // (which writes the record back) nor `--revert` (whose desired bag it is)
+  // carries or resends it.
+  result.state = withoutRecordedOidcSecrets(result.state);
 
   // go-to-k/cdkd#5064: detection derives names in the stack's lifetime.
   // `runRevert` runs after this scope closes; every `update()` it reaches

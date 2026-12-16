@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 //   4. realizeDockerVolumes → execFileAsync('docker', ['volume', 'create', ...])
 //   5. Per-container start loop:
 //        - awaitDependencies → execFileAsync('docker', ['wait', id])
-//          OR execFileAsync('docker', ['inspect', '--format', '{{.State.Health.Status}}', id])
+//          OR execFileAsync('docker', ['inspect', '--format', '<status exit health>', id])
 //        - execFileAsync('docker', args) → returns container id
 //        - streamContainerLogs → spawn('docker', ['logs', '-f', id])
 //   6. waitForContainerExit on the essential container
@@ -525,14 +525,27 @@ describe('runEcsTask — image preparation (G1)', () => {
     expect(images.some((a) => a.includes('cdkl-override-x:local'))).toBe(true);
   });
 
-  it('same-stack-ecr image kind with no override → refuses with its reason before any docker run', async () => {
-    const c = makeContainer({
-      image: { kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: 'needs state: Repo' },
-    });
+  it.each([
+    ['same-stack-ecr', { kind: 'same-stack-ecr', repoLogicalId: 'Repo', unresolvedReason: 'needs state: Repo' }],
+    // go-to-k/cdkd#8418: any other image the resolver deferred.
+    ['unresolved', { kind: 'unresolved', unresolvedReason: 'needs state: Repo' }],
+  ] as const)('%s image kind with no override → refuses with its reason before any docker run', async (_k, image) => {
+    const c = makeContainer({ image });
     await expect(
       runEcsTask(makeTask({ containers: [c] }), baseOptions(), createEcsRunState())
     ).rejects.toThrow('needs state: Repo');
     expect(dockerRunCalls()).toHaveLength(0);
+  });
+
+  it('an unresolved image an override covers is never pulled', async () => {
+    captured.responder = happyDockerResponder();
+    const c = makeContainer({ image: { kind: 'unresolved', unresolvedReason: 'needs state: Repo' } });
+    await runEcsTask(
+      makeTask({ containers: [c] }),
+      { ...baseOptions(), imageOverrideByContainer: new Map([[c.name, 'cdkl-override-x:local']]) },
+      createEcsRunState()
+    );
+    expect(dockerRunCalls().some((call) => call.args.includes('cdkl-override-x:local'))).toBe(true);
   });
 
   it('ecr image kind → routes through pullEcrImage and propagates region', async () => {
@@ -1050,7 +1063,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
       if (args[0] === 'wait') return { stdout: '0\n' };
       if (args[0] === 'inspect') {
         healthCalls += 1;
-        return { stdout: healthCalls < 3 ? 'starting\n' : 'healthy\n' };
+        return { stdout: healthCalls < 3 ? 'running 0 starting\n' : 'running 0 healthy\n' };
       }
       return { stdout: '' };
     };
@@ -1069,7 +1082,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
     captured.responder = (_cmd: string, args: string[]) => {
       if (args[0] === 'run') return { stdout: `c${++seq}\n` };
       if (args[0] === 'wait') return { stdout: '0\n' };
-      if (args[0] === 'inspect') return { stdout: 'unhealthy\n' };
+      if (args[0] === 'inspect') return { stdout: 'running 0 unhealthy\n' };
       return { stdout: '' };
     };
     const a = makeContainer({ name: 'a', essential: false });
@@ -1092,7 +1105,7 @@ describe('runEcsTask — awaitDependencies (G1)', () => {
       if (args[0] === 'inspect') {
         inspectCalls += 1;
         if (inspectCalls === 1) return { err: new Error('transient'), stderr: 'no such container' };
-        return { stdout: 'healthy\n' };
+        return { stdout: 'running 0 healthy\n' };
       }
       return { stdout: '' };
     };
