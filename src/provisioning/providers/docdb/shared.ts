@@ -372,6 +372,8 @@ export function clusterAttributes(
   return definedAttributes({
     Endpoint: cluster?.Endpoint,
     Port: stringifyIfAssigned(cluster?.Port),
+    // #8389: the schema's read-only string spelling of the same port.
+    PortAsString: stringifyIfAssigned(cluster?.Port),
     ReadEndpoint: cluster?.ReaderEndpoint,
     'Endpoint.Address': cluster?.Endpoint,
     'Endpoint.Port': stringifyIfAssigned(cluster?.Port),

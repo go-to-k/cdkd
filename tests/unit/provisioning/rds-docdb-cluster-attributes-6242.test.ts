@@ -140,6 +140,11 @@ describe('DocumentDB cluster ServerlessV2PlatformVersion (#6242)', () => {
     expect(Object.hasOwn(clusterAttributes(base), 'ServerlessV2PlatformVersion')).toBe(false);
   });
 
+  it('records PortAsString as the port string, absent with no port (#8389)', () => {
+    expect(clusterAttributes({ Endpoint: 'd', Port: 27018 })).toMatchObject({ PortAsString: '27018' });
+    expect(Object.hasOwn(clusterAttributes({ Endpoint: 'd' }), 'PortAsString')).toBe(false);
+  });
+
   it('import() records it from the describe', async () => {
     mockDocdbSend.mockResolvedValueOnce({
       DBClusters: [

@@ -8,12 +8,6 @@
       ]
     },
     {
-      "resourceType": "AWS::DocDB::DBCluster",
-      "attributes": [
-        "PortAsString"
-      ]
-    },
-    {
       "resourceType": "AWS::EC2::Route",
       "attributes": [
         "CidrBlock"
@@ -42,7 +36,7 @@
     "noArnAttr": 74,
     "gap": 0,
     "knownGap": 0,
-    "refused": 3,
+    "refused": 2,
     "servedIdentifiers": 2
   },
   "types": [

@@ -28943,6 +28943,7 @@ export const CFN_REFUSED_UNDECLARED_TYPES: ReadonlySet<string> = new Set<string>
   'AWS::Cassandra::Keyspace',
   'AWS::Cassandra::Table',
   'AWS::Cassandra::Type',
+  'AWS::CDK::Metadata',
   'AWS::CE::AnomalyMonitor',
   'AWS::CE::AnomalySubscription',
   'AWS::CE::CostCategory',
