@@ -4,6 +4,7 @@ import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure
 import {
   createLocalStateProvider,
   rejectExplicitCfnStackWithMultipleStacks,
+  resolveCfnFallbackRegion,
   withDeployedStackName,
 } from '../local-state-source.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
@@ -221,9 +222,13 @@ export async function loadStateForRoutedStacks(
   for (const [key, { stackName, workload }] of loads) {
     const stack = stacks.find((s) => s.stackName === stackName);
     if (!stack) continue;
-    const provider = createLocalStateProvider(options, stack.stackName, stack.region, {
-      workload,
-    });
+    const provider = createLocalStateProvider(
+      options,
+      stack.stackName,
+      // A profile-only region still reaches the CloudFormation read.
+      await resolveCfnFallbackRegion(options, stack.region),
+      { workload }
+    );
     if (!provider) continue;
     try {
       const loaded = await provider.load(stack.stackName, stack.region);

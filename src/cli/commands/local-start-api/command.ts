@@ -54,6 +54,7 @@ import { bootServers } from './boot-servers.js';
 import {
   targetStackHint,
   pickTargetStacks,
+  fromCfnStackForRedundancyTip,
   tryEmitFromCfnRedundancyTipOnce,
   installFatalShutdownHandlers,
 } from './targets.js';
@@ -357,7 +358,7 @@ export async function localStartApiCommand(
     // server lifetime) — see `tryEmitFromCfnRedundancyTipOnce`.
     const routedStackNames = targetStacks.map((s) => s.stackName);
     tryEmitFromCfnRedundancyTipOnce(
-      options.fromCfnStack,
+      fromCfnStackForRedundancyTip(options.fromCfnStack),
       routedStackNames,
       fromCfnTipEmitted,
       (routedStackName) => {

@@ -47,7 +47,7 @@ import {
   type EcsRunState,
   type RunEcsTaskOptions,
 } from '../../../local/ecs-task-runner.js';
-import { createLocalStateProvider } from '../local-state-source.js';
+import { createLocalStateProvider, resolveCfnFallbackRegion } from '../local-state-source.js';
 import type { LocalStateProvider } from '../../../local/local-state-provider.js';
 import type { SubstitutionContext } from '../../../local/state-resolver.js';
 import type { LocalRunTaskOptions } from './types.js';
@@ -332,7 +332,8 @@ async function runTask(
     stateProvider = createLocalStateProvider(
       options,
       candidate?.stackName ?? '',
-      candidate?.region,
+      // A profile-only region still reaches the CloudFormation read.
+      await resolveCfnFallbackRegion(options, candidate?.region),
       getActiveWorkloadAwsWiring()?.mixed ? { workload: UNNAMED_WORKLOAD } : {}
     );
 
@@ -695,9 +696,12 @@ export async function applyPerContainerNames(
   const groups = groupWorkloadsRoutedApart(task.containers, (c) => ({ containerName: c.name }));
   for (const group of groups) {
     const names = group.items.map((c) => c.name);
-    const provider = createLocalStateProvider(options, candidate.stackName, candidate.region, {
-      workload: group.workload,
-    });
+    const provider = createLocalStateProvider(
+      options,
+      candidate.stackName,
+      await resolveCfnFallbackRegion(options, candidate.region),
+      { workload: group.workload }
+    );
     if (!provider) continue;
     try {
       const loaded = await provider.load(candidate.stackName, candidate.region);

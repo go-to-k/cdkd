@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { setActiveWorkloadAwsWiring } from 'cdk-local/internal';
 import {
   pickTargetStacks,
   targetStackHint,
   shouldEmitFromCfnRedundancyTip,
+  fromCfnStackForRedundancyTip,
   tryEmitFromCfnRedundancyTipOnce,
 } from '../../../src/cli/commands/local-start-api.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
@@ -257,5 +259,23 @@ describe('targetStackHint: a start-api target under a CDK Stage (go-to-k/cdkd#39
   it('is undefined for a target with no slash', () => {
     expect(targetStackHint('HttpApi', [api])).toBeUndefined();
     expect(targetStackHint(undefined, [api])).toBeUndefined();
+  });
+});
+
+describe('fromCfnStackForRedundancyTip (go-to-k/cdkd#8374)', () => {
+  afterEach(() => setActiveWorkloadAwsWiring(undefined));
+
+  it('passes the value through outside AWS Emulator, so the tip can fire', () => {
+    expect(fromCfnStackForRedundancyTip('MyStack')).toBe('MyStack');
+  });
+
+  it('withholds it under --aws-emulator and in mixed mode: the bare flag is a different read there', () => {
+    setActiveWorkloadAwsWiring({ mode: 'emulator', dispose: () => {} } as never);
+    expect(fromCfnStackForRedundancyTip('MyStack')).toBeUndefined();
+    setActiveWorkloadAwsWiring({ mode: 'forward', mixed: { realServices: [] }, dispose: () => {} } as never);
+    expect(fromCfnStackForRedundancyTip('MyStack')).toBeUndefined();
+    // Forward wiring without the emulator reads real AWS: the tip stays.
+    setActiveWorkloadAwsWiring({ mode: 'forward', dispose: () => {} } as never);
+    expect(fromCfnStackForRedundancyTip('MyStack')).toBe('MyStack');
   });
 });

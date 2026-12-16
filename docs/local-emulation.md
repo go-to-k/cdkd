@@ -661,9 +661,55 @@ cdkd deploy                 # the real copy: the excepted services' names
 cdkd local invoke MyStack/Handler --from-state --env-vars env.json --aws-emulator
 ```
 
-With `--from-cfn-stack`, deploy the real copy with `cdk deploy` instead. When
-one side has no copy, the names of its resources cannot be resolved, and a
-warning names the side and why; the excepted resources then keep the
+The state flag names how the REAL copy (the shared stack) was deployed:
+`--from-state` for `cdkd deploy`, `--from-cfn-stack` for `cdk deploy`. The
+emulator copy (the test copy) is found wherever it is, in cdkd's state in the
+emulator or in the emulator's CloudFormation:
+
+| Shared stack (real AWS) | Test copy (AWS Emulator) | Flag | Real side reads | Emulator side reads |
+| --- | --- | --- | --- | --- |
+| `cdk deploy` | `cdk deploy` | `--from-cfn-stack` | CloudFormation | The emulator's CloudFormation |
+| `cdk deploy` | `cdkd deploy --aws-emulator` | `--from-cfn-stack` | CloudFormation | cdkd's state in the emulator |
+| `cdkd deploy` | `cdkd deploy --aws-emulator` | `--from-state` | cdkd's state in real AWS | cdkd's state in the emulator |
+| `cdkd deploy` | `cdk deploy` | `--from-state` | cdkd's state in real AWS | The emulator's CloudFormation |
+
+- The run prints one line per stack naming the copy it read: `Stack MyStack:
+  AWS Emulator copy read as deployed by --from-state.`
+- Both a cdkd copy and a CloudFormation copy in the emulator: the run stops,
+  names both, and says how to remove each (`cdkd destroy --aws-emulator`, or
+  `cdk destroy` against the emulator).
+- An explicit `--from-cfn-stack <name>` names a CloudFormation stack, so the
+  emulator side reads the emulator's CloudFormation only.
+- The same detection applies under `--aws-emulator` with no exception.
+
+A worked example, with `"AWS_ENDPOINT_URL_SECRETS_MANAGER": "real-aws"` in
+`Parameters` and the shared stack deployed with `cdk deploy`:
+
+```ts
+environment: {
+  SECRET_ARN: secret.secretArn, // { Ref: Secret }
+  TABLE_NAME: table.tableName, // { Ref: Table }
+},
+```
+
+```bash
+cdkd deploy MyStack --aws-emulator
+cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env.json
+```
+
+| Variable | Referenced type | Value comes from |
+| --- | --- | --- |
+| `SECRET_ARN` | `AWS::SecretsManager::Secret`: `SECRETS_MANAGER` is marked `"real-aws"` | The shared stack (real AWS) |
+| `TABLE_NAME` | `AWS::DynamoDB::Table`: not marked | The test copy (AWS Emulator) |
+
+The handler's calls follow the same split: `GetSecretValue` reaches real AWS,
+`PutItem` the emulator. An `Fn::GetAtt` value resolves from a copy read from
+cdkd's state, which records the attributes; from a copy read from
+CloudFormation it is not read back yet, so it is dropped with a warning: set it
+with `--env-vars` meanwhile.
+
+When one side has no copy, the names of its resources cannot be resolved, and
+a warning names the side and why; the excepted resources then keep the
 emulator's names.
 
 #### One env.json, with and without the flag

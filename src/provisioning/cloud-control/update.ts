@@ -51,6 +51,7 @@ import {
 import { maskDeep, maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   getTopLevelKeysHoldingUnreadableCreateOnly,
+  getSettledWriteOnlyPropertyPaths,
   getTopLevelWriteOnlyProperties,
   getWriteOnlyKeysKeptWhenOmitted,
   isWriteOnlyKeyRefusedOnUpdate,
@@ -290,6 +291,7 @@ export async function updateInIdLogScope(
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
 
+    let changesBeforeReplay = patch;
     // Issue #809: Cloud Control applies the patch read-modify-write, and
     // the type's read handler cannot return write-only properties — so any
     // write-only property absent from the patch document silently vanishes
@@ -333,6 +335,22 @@ export async function updateInIdLogScope(
       physicalId
     );
     if (writeOnlyProperties.size > 0) {
+      // #8380: revert grafts declared write-only leaves only onto the desired
+      // AWS read. Ignore those leaves in the tag-only comparison, but keep a
+      // changed readable sibling (such as a new standby zone). Volume has
+      // no array write-only paths. Neither copy is used for the wire patch.
+      if (resourceType === 'AWS::EC2::Volume' && context?.desiredFromAwsReadback) {
+        const previous = { ...cleanPreviousProperties };
+        const desired = { ...cleanProperties };
+        const paths = getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path.join('.'));
+        if (dropDeclaredReadOnlyPaths([previous, desired], paths)) {
+          changesBeforeReplay = resender(
+            this.patchGenerator,
+            desired,
+            context.unsettledProperties
+          )(previous);
+        }
+      }
       const keptOnPreviousSide = getTopLevelKeysHoldingUnreadableCreateOnly(
         resourceType,
         cleanProperties
@@ -432,17 +450,16 @@ export async function updateInIdLogScope(
       // Its only op set an empty collection the live model lacks: nothing to send.
       if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
     }
-    // go-to-k/cdkd#6676: the same for a read-back DEFAULT the template never
-    // declared (an OpenSearch domain's `AIMLOptions`); same shared read.
-    // go-to-k/cdkd#7237: a revert's desired bag is the read-back, so the
-    // helper is told (an EBS volume's Iops beside the gp2 type it restores).
+    // #6676, #8335: distinguish undeclared defaults from template values on either route.
     if (hasCcReadBackDefaultPaths(resourceType)) {
       patch = withCcReadBackDefaultRemovals(
         resourceType,
         patch,
         cleanProperties,
         await readLiveModel(),
-        context?.desiredFromAwsReadback === true
+        context?.desiredFromAwsReadback === true,
+        context,
+        changesBeforeReplay
       );
     }
 

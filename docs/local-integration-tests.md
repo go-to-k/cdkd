@@ -39,7 +39,7 @@ What you no longer maintain:
 
 | Copy | Where | Deployed by | The test uses it for |
 | --- | --- | --- | --- |
-| Shared stack | Real AWS | Your team, with `cdkd deploy`, before any test runs | The values of the services you mark `"real-aws"`, such as secrets |
+| Shared stack | Real AWS | Your team, with `cdkd deploy` or `cdk deploy`, before any test runs | The values of the services you mark `"real-aws"`, such as secrets |
 | Test copy | AWS Emulator | The test run, with `cdkd deploy --aws-emulator` | Everything else: the handler's tables, queues and buckets |
 
 The shared stack is the development environment you already work against.
@@ -50,6 +50,21 @@ The two copies hold the same resources under different physical names: CDK
 generates a name such as `MyStack-TableCD117FA1-<suffix>` at each deploy. So
 `--from-state` reads both records, and gives each variable the name from the
 copy its service goes to.
+
+The state flag names how the SHARED stack was deployed. The test copy is
+found in the emulator whichever tool deployed it:
+
+| Shared stack deployed with | Flag | cdkd reads the shared stack from |
+| --- | --- | --- |
+| `cdkd deploy` | `--from-state` | cdkd's state in real AWS |
+| `cdk deploy` | `--from-cfn-stack` | The CloudFormation stack in real AWS |
+
+For a shared stack deployed with `cdk deploy`, swap the flag in every command
+on this page:
+
+```bash
+cdkd local invoke MyStack/Handler --from-cfn-stack --aws-emulator --env-vars env.json --event event.json
+```
 
 Deploy both copies from the same app, with the same stack name and CDK
 context, so the two records describe the same resources. The rules for
@@ -149,7 +164,7 @@ background and send requests to it; see
 
 | Call | Goes to |
 | --- | --- |
-| cdkd reading the shared stack's state | Real AWS, read only |
+| cdkd reading the shared stack (its cdkd state, or its CloudFormation stack) | Real AWS, read only |
 | cdkd's own lookups for a marked service, such as a `{{resolve:...}}` reference | Real AWS; see [cdkd's own calls follow the same routing](local-emulation.md#cdkd-s-own-calls-follow-the-same-routing) |
 | The handler calling a service marked `"real-aws"` | Real AWS, with real credentials, writes included |
 | The handler calling any other service | The emulator |
@@ -166,10 +181,11 @@ The test's identity needs only reads:
 
 | For | Permissions |
 | --- | --- |
-| Reading the shared stack's state | `s3:ListBucket` and `s3:GetBucketLocation` on cdkd's state bucket, `s3:GetObject` on its objects, plus `kms:Decrypt` when a customer managed key encrypts the bucket |
+| Reading a shared stack deployed with `cdkd deploy` (`--from-state`) | `s3:ListBucket` and `s3:GetBucketLocation` on cdkd's state bucket, `s3:GetObject` on its objects, plus `kms:Decrypt` when a customer managed key encrypts the bucket |
 | A secret, with `SECRETS_MANAGER` marked | `secretsmanager:GetSecretValue`, plus `kms:Decrypt` when a customer managed key encrypts it |
 | A `{{resolve:ssm:...}}` reference, with `SSM` marked | `ssm:GetParameter`; `ssm-secure` adds `kms:Decrypt` |
 | An SSM-typed template parameter, with `SSM` marked | `ssm:GetParameters` |
+| Reading a shared stack deployed with `cdk deploy` (`--from-cfn-stack`) | `cloudformation:ListStackResources` and `cloudformation:DescribeStacks` on the stack |
 
 The handler's calls to a service you do not mark go to the emulator, so they
 need no permission in real AWS. The account lookup, `sts:GetCallerIdentity`,

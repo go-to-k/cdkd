@@ -1053,6 +1053,7 @@
         "asg-rolling-signals",
         "asg-update-policy",
         "cc-scheduled-action-rhp-revert",
+        "cc-update-read-back-defaults",
         "drift-revert-vpc",
         "getatt-asg-arn-rule-name",
         "launchtemplate-asg-inplace",
@@ -1074,6 +1075,10 @@
         ],
         "cc-scheduled-action-rhp-revert": [
           "l2"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1",
+          "literal"
         ],
         "drift-revert-vpc": [
           "l1",
@@ -1347,6 +1352,7 @@
       "integs": [
         "bench-cdk-sample",
         "cc-to-sdk-reroute-cloudfront-distribution",
+        "cc-update-read-back-defaults",
         "cloudfront-function-url",
         "drift-revert-cloudfront-dependents",
         "local-engine-role-identity",
@@ -1360,6 +1366,10 @@
           "l2"
         ],
         "cc-to-sdk-reroute-cloudfront-distribution": [
+          "l1",
+          "literal"
+        ],
+        "cc-update-read-back-defaults": [
           "l1",
           "literal"
         ],
@@ -1792,6 +1802,7 @@
     {
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
+        "cc-update-read-back-defaults",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
         "dynamodb-globaltable-replica-settings",
@@ -1807,6 +1818,10 @@
         "tags-propagation"
       ],
       "signals": {
+        "cc-update-read-back-defaults": [
+          "l1",
+          "literal"
+        ],
         "dynamodb-globaltable": [
           "l1",
           "l2",
@@ -1887,6 +1902,7 @@
         "import-heal-prefix-record",
         "lambda",
         "local-aws-emulator",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-run-task-from-state",
         "multi-resource",
@@ -1995,6 +2011,10 @@
           "l2"
         ],
         "local-aws-emulator": [
+          "l2",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
           "l2",
           "literal"
         ],
@@ -4123,6 +4143,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-update-read-back-defaults",
         "codebuild-project",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -4219,6 +4240,9 @@
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "codebuild-project": [
           "l1"
@@ -4497,6 +4521,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-update-read-back-defaults",
         "codebuild-project",
         "creation-policy-cfn-init",
         "deletion-ordering-complex",
@@ -4671,6 +4696,9 @@
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "codebuild-project": [
           "l1"
@@ -5538,6 +5566,7 @@
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
         "cc-to-sdk-reroute-vpc-endpoint",
+        "cc-update-read-back-defaults",
         "cc-write-only-reapplied-inputs",
         "codebuild-project",
         "creation-policy-cfn-init",
@@ -5731,6 +5760,9 @@
         ],
         "cc-to-sdk-reroute-vpc-endpoint": [
           "l2"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "cc-write-only-reapplied-inputs": [
           "l1"
@@ -7503,6 +7535,7 @@
         "cc-patch-read-back-paths",
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
+        "cc-update-read-back-defaults",
         "eventbridge",
         "eventbridge-archive",
         "eventbus-policy",
@@ -7527,6 +7560,9 @@
         "cc-to-sdk-reroute-common-types-4": [
           "l1",
           "literal"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "eventbridge": [
           "l2"
@@ -8307,6 +8343,7 @@
         "lambda-vpc-update-while-pending",
         "lambda-web-function-revision-replace",
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-dotnet",
         "local-invoke-from-cfn-stack",
         "local-invoke-from-state",
@@ -8712,6 +8749,9 @@
         ],
         "local-engine-role-identity": [
           "l2",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
           "literal"
         ],
         "local-invoke-dotnet": [
@@ -9541,6 +9581,7 @@
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-invoke",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-buildkit",
         "local-invoke-container",
         "local-invoke-dotnet",
@@ -9947,6 +9988,10 @@
         ],
         "local-invoke": [
           "l2"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l2",
+          "literal"
         ],
         "local-invoke-buildkit": [
           "l2"
@@ -10396,11 +10441,16 @@
       "resourceType": "AWS::Logs::Delivery",
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
+        "cc-update-read-back-defaults",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-12": [
+          "l1",
+          "literal"
+        ],
+        "cc-update-read-back-defaults": [
           "l1",
           "literal"
         ],
@@ -10418,6 +10468,7 @@
       "resourceType": "AWS::Logs::DeliveryDestination",
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
+        "cc-update-read-back-defaults",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -10425,6 +10476,9 @@
         "cc-to-sdk-reroute-common-types-12": [
           "l1",
           "literal"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "logs-delivery": [
           "l1",
@@ -10440,6 +10494,7 @@
       "resourceType": "AWS::Logs::DeliverySource",
       "integs": [
         "cc-to-sdk-reroute-common-types-12",
+        "cc-update-read-back-defaults",
         "logs-delivery",
         "recreate-renamed-logs-delivery"
       ],
@@ -10447,6 +10502,9 @@
         "cc-to-sdk-reroute-common-types-12": [
           "l1",
           "literal"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "logs-delivery": [
           "l1",
@@ -10467,6 +10525,7 @@
         "cache-streaming",
         "cc-kept-removal-omission",
         "cc-to-sdk-reroute-common-types-12",
+        "cc-update-read-back-defaults",
         "cloudtrail-trail",
         "cloudwatch",
         "cloudwatch-metric-stream-default-name",
@@ -10542,6 +10601,9 @@
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
+        ],
+        "cc-update-read-back-defaults": [
+          "l1"
         ],
         "cloudtrail-trail": [
           "l2"
@@ -11266,6 +11328,7 @@
         "s3-retry-own-bucket",
         "s3-subconfig-removal",
         "s3-tables",
+        "s3-vectors",
         "state-destroy",
         "stream-delete-redeploy",
         "synthetics-canary",
@@ -11551,6 +11614,9 @@
           "literal"
         ],
         "s3-tables": [
+          "l2"
+        ],
+        "s3-vectors": [
           "l2"
         ],
         "state-destroy": [
@@ -13776,6 +13842,7 @@
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
         "local-aws-emulator",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-state",
         "local-run-task-from-state",
         "nested-stack-transform",
@@ -13871,6 +13938,10 @@
         ],
         "local-aws-emulator": [
           "l1",
+          "literal"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l2",
           "literal"
         ],
         "local-invoke-from-state": [

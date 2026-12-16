@@ -3,7 +3,11 @@ import { safeStringify } from '../../../utils/aws-failure-text.js';
 import { stackForConstructPath } from '../../cdk-path.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import { matchStacks } from '../../stack-matcher.js';
-import { topLevelStacks, withNestedDescendants } from 'cdk-local/internal';
+import {
+  getActiveWorkloadAwsWiring,
+  topLevelStacks,
+  withNestedDescendants,
+} from 'cdk-local/internal';
 import { plainOrDescribed } from '../../../utils/pasteable-command.js';
 
 /**
@@ -173,4 +177,20 @@ export function tryEmitFromCfnRedundancyTipOnce(
   if (routedStackName === undefined) return;
   emit(routedStackName);
   emittedRef.value = true;
+}
+
+/**
+ * The `--from-cfn-stack` value the redundancy tip judges: none under AWS
+ * Emulator, where the bare flag is NOT the same read as the routed stack's
+ * name. The bare flag detects the emulator copy (cdkd's state or
+ * CloudFormation); an explicit name reads CloudFormation only
+ * (go-to-k/cdkd#8374).
+ *
+ * @internal exported for unit tests.
+ */
+export function fromCfnStackForRedundancyTip(
+  fromCfnStack: string | boolean | undefined
+): string | boolean | undefined {
+  const wiring = getActiveWorkloadAwsWiring();
+  return wiring?.mode === 'emulator' || wiring?.mixed !== undefined ? undefined : fromCfnStack;
 }

@@ -12,9 +12,9 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **336**
+- Types: **340**
 - clean: **259**
-- refuses: **26**
+- refuses: **30**
 - no-mutable-property: **43**
 - not-measured: **0**
 - excluded: **8**
@@ -24,11 +24,11 @@ Cloud Control-routed types measured against real AWS: one property served by the
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
 - Population: **1861**
-- Measured: **328**
+- Measured: **332**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
-- Not yet measured (baseline): **1182**
+- Not yet measured (baseline): **1178**
 
 <details><summary>No mutable property, read from the schema</summary>
 
@@ -428,6 +428,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::ApplicationAutoScaling::ScalingPolicy | clean | TargetTrackingScalingPolicyConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::Athena::NamedQuery | no-mutable-property | none: all properties createOnly |  | #6676 | 2026-11-20 |  |
 | AWS::Athena::WorkGroup | clean | Description (UpdateWorkGroup); WorkGroupConfiguration.BytesScannedCutoffPerQuery (UpdateWorkGroup ConfigurationUpdates) |  | #6676 | 2026-11-20 |  |
+| AWS::AutoScaling::AutoScalingGroup | refuses | MaxSize (UpdateAutoScalingGroup) | `cc-read-back-default-paths` | #8335 | 2026-12-16 | A pinned group with zero instances refused MaxSize 1 to 2 with SuspendedProcesses: []. Removing the empty list in the same patch succeeded and read back MaxSize 2 and the empty list. |
 | AWS::AutoScaling::LifecycleHook | clean | HeartbeatTimeout (PutLifecycleHook) |  | #7213 | 2026-11-29 |  |
 | AWS::AutoScaling::ScalingPolicy | clean | TargetTrackingConfiguration.TargetValue (PutScalingPolicy) |  | #6676 | 2026-11-20 |  |
 | AWS::AutoScaling::ScheduledAction | refuses | Recurrence / MaxSize (PutScheduledUpdateGroupAction), deploy and drift --revert | `cc-read-back-default-paths` | #7212 | 2026-11-28 | read-back EndTime is the string "null" ("Text 'null' could not be parsed"); the read-back StartTime is the computed next run, refused once past |
@@ -460,6 +461,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Chatbot::SlackChannelConfiguration | clean | LoggingLevel (UpdateSlackChannelConfiguration) |  | #7213 | 2026-11-29 |  |
 | AWS::CloudFront::CachePolicy | clean | Comment (deploy) and DefaultTTL / HeadersConfig (drift --revert) (UpdateCachePolicy) |  | #7212 | 2026-11-28 |  |
 | AWS::CloudFront::CloudFrontOriginAccessIdentity | clean | CloudFrontOriginAccessIdentityConfig.Comment (UpdateCloudFrontOriginAccessIdentity) |  | #8310 | 2026-12-15 |  |
+| AWS::CloudFront::Distribution | refuses | DistributionConfig.Comment (UpdateDistribution) | `cc-read-back-default-paths` | #8337 | 2026-12-16 | The deploy succeeded. The drift revert failed because the default certificate reads back SslSupportMethod vip without a custom certificate. Removing the method in the comment patch succeeded and preserved the default certificate. |
 | AWS::CloudFront::Function | clean | FunctionConfig.Comment (UpdateFunction + PublishFunction) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudFront::KeyGroup | clean | KeyGroupConfig.Comment (UpdateKeyGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::CloudFront::KeyValueStore | clean | Comment (UpdateKeyValueStore) |  | #7213 | 2026-11-29 |  |
@@ -511,6 +513,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::DocDB::DBClusterParameterGroup | clean | Parameters.audit_logs (ModifyDBClusterParameterGroup) |  | #6676 | 2026-11-20 |  |
 | AWS::DocDB::DBInstance | clean | PreferredMaintenanceWindow (ModifyDBInstance) |  | #8310 | 2026-12-15 |  |
 | AWS::DocDB::DBSubnetGroup | clean | DBSubnetGroupDescription (ModifyDBSubnetGroup) |  | #8310 | 2026-12-15 |  |
+| AWS::DynamoDB::GlobalTable | refuses | WriteOnDemandThroughputSettings.MaxWriteRequestUnits (UpdateTable) | `cc-read-back-default-paths` | #8334 | 2026-12-16 | The deploy succeeded. The drift revert failed validation on GlobalTableSettingsReplicationMode ENABLED_WITH_OVERRIDES. Removing it from each replica in the write-limit patch succeeded, with both regions reporting 500 and unchanged table IDs. |
 | AWS::DynamoDB::Table | clean | ProvisionedThroughput.ReadCapacityUnits (UpdateTable) |  | #8310 | 2026-12-15 |  |
 | AWS::EC2::ClientVpnAuthorizationRule | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::ClientVpnEndpoint | excluded | none: prerequisite unavailable |  | #7213 |  | KMS denied endpoint creation for the test principal, including from the AWS CLI. Changing account permissions is outside this test. |
@@ -541,7 +544,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::EC2::VPNConnection | clean | VpnTunnelOptionsSpecifications[1].PreSharedKey (ModifyVpnTunnelOptions) |  | #7213 | 2026-11-29 | the key is write-only, so drift cannot see it and the revert is vacuous; the read model's empty tunnel-option arrays were not refused |
 | AWS::EC2::VPNConnectionRoute | no-mutable-property | none: every property is createOnly |  | #7213 | 2026-11-29 |  |
 | AWS::EC2::VPNGateway | no-mutable-property | none: AmazonSideAsn and Type createOnly, only Tags mutable |  | #6676 | 2026-11-20 |  |
-| AWS::EC2::Volume | refuses | Size / AutoEnableIO / VolumeType gp2<->gp3 / io1 Iops (deploy); AutoEnableIO and an out-of-band gp2->gp3 (drift --revert) (ModifyVolume, ModifyVolumeAttribute) | `cc-read-back-default-paths` | #7237 | 2026-11-29 | read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes") |
+| AWS::EC2::Volume | refuses | Size / AutoEnableIO / VolumeType gp2<->gp3 / io1 Iops (deploy); AutoEnableIO and an out-of-band gp2->gp3 (drift --revert) (ModifyVolume, ModifyVolumeAttribute) | `cc-read-back-default-paths` | #7237 | 2026-11-29 | read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes"). A tag-only gp3 update with both removals failed with "No modifications specified" (#8380). Tag-only patches kept performance and succeeded for gp2 and gp3, including a standby zone with and without its configuration replayed (2026-12-16). |
 | AWS::ECR::Repository | clean | ImageTagMutability (PutImageTagMutability) |  | #8310 | 2026-12-15 |  |
 | AWS::ECS::CapacityProvider | clean | AutoScalingGroupProvider.ManagedScaling.TargetCapacity (UpdateCapacityProvider) |  | #7213 | 2026-11-29 |  |
 | AWS::ECS::Cluster | clean | ClusterSettings (UpdateClusterSettings) |  | #8310 | 2026-12-15 |  |
@@ -623,6 +626,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::Location::PlaceIndex | clean | Description, DataSourceConfiguration (UpdatePlaceIndex): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Location::RouteCalculator | clean | Description (UpdateRouteCalculator): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::Location::Tracker | clean | Description, PositionFiltering (UpdateTracker): deploy and drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::Logs::Delivery | refuses | RecordFields (UpdateDeliveryConfiguration) | `cc-read-back-default-paths` | #8333 | 2026-12-16 | A log-group delivery refused an extra field with the S3 read-back defaults. Removing only S3SuffixPath failed too. Removing both it and S3EnableHiveCompatiblePath succeeded and GetDelivery returned both fields. |
 | AWS::Logs::DeliveryDestination | clean | DeliveryDestinationPolicy (PutDeliveryDestinationPolicy) |  | #8310 | 2026-12-15 | GetDeliveryDestinationPolicy returned the new statement Sid, as on CloudFormation. Reverting an out-of-band tag change preserved the policy and ID. |
 | AWS::Logs::DeliverySource | clean | DeliverySourceConfiguration.verbosity (PutDeliverySource) |  | #8310 | 2026-12-15 | For EventBridge INFO_LOGS, Cloud Control and CloudFormation accepted INFO to ERROR. Neither returned the map in GetDeliverySource. Only acceptance is verified for that field. Reverting a changed tag restored it without replacing the source. |
 | AWS::Logs::Destination | clean | DestinationPolicy (PutDestinationPolicy) |  | #7213 | 2026-11-29 |  |
