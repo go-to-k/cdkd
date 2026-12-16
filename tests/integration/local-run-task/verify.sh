@@ -26,6 +26,7 @@ TARGET="CdkdLocalRunTaskFixture/NginxTask"
 PROFILE_DIR=""
 SHIM_DIR=""
 FILL_DIR=""
+T7_HOME=""
 TASK_PID=""
 
 cleanup() {
@@ -37,6 +38,7 @@ cleanup() {
   [[ -n "${PROFILE_DIR:-}" ]] && rm -rf "${PROFILE_DIR}" || true
   [[ -n "${SHIM_DIR:-}" ]] && rm -rf "${SHIM_DIR}" || true
   [[ -n "${FILL_DIR:-}" ]] && rm -rf "${FILL_DIR}" || true
+  [[ -n "${T7_HOME:-}" ]] && rm -rf "${T7_HOME}" || true
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -89,7 +91,7 @@ assert_task_removed() {
   }
 }
 
-echo "==> [1/6] Starting task via --detach --json with a disposable profile"
+echo "==> [1/7] Starting task via --detach --json with a disposable profile"
 PROFILE_DIR=$(mktemp -d -t cdkd-task-profile-XXXXXX)
 cat > "${PROFILE_DIR}/input" <<'PROFILE'
 [fixture]
@@ -117,7 +119,7 @@ CREDENTIALS=("${TMPDIR:-/tmp}"/cdkd-profile-creds-"${TASK_ID}"-*/credentials)
 NETWORK=$(docker network ls --filter "label=io.cdkd.task-id=${TASK_ID}" --format '{{.Name}}')
 [[ "${NETWORK}" == "${TASK_CLUSTER}-task-"* ]] || { echo "FAIL: missing task network"; exit 1; }
 
-echo "==> [2/6] Curling http://127.0.0.1:18080/"
+echo "==> [2/7] Curling http://127.0.0.1:18080/"
 # Give nginx ~5s to listen.
 sleep 5
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
@@ -154,7 +156,7 @@ echo "==> Teardown clean: 0 containers (incl. exited)"
 # releases it right after the ^C (capped at 60s), so the ^C lands inside it
 # deterministically; only cdkd's node process is signalled, so the shim's run
 # completes either way and the check reads what cdkd left.
-echo "==> [3/6] ^C during the task container's docker run leaves no container"
+echo "==> [3/7] ^C during the task container's docker run leaves no container"
 SHIM_DIR=$(mktemp -d -t cdkd-docker-shim-XXXX)
 TASK_LOG="${SHIM_DIR}/task.log"
 cat > "${SHIM_DIR}/docker-shim" <<'SHIM'
@@ -251,7 +253,7 @@ echo "    [^C during docker run] OK (container removed, exit 130)"
 # Node's default terminate skipped the teardown and left the task container, its
 # sidecar and the per-task network behind; the network's subnet then refused the
 # next run. Only cdkd's node process is signalled, by its exact PID.
-echo "==> [4/6] SIGTERM during a running task leaves no container or network"
+echo "==> [4/7] SIGTERM during a running task leaves no container or network"
 TERM_LOG="${SHIM_DIR}/term.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --no-pull --container-host 127.0.0.1 \
   </dev/null >"${TERM_LOG}" 2>&1 &
@@ -313,7 +315,7 @@ echo "    [SIGTERM] OK (${BEFORE_CONTAINERS} container(s) and ${BEFORE_NETWORKS}
 # own environment reaches the container, and travels the way a secret does:
 # a value-less `-e KEY` on the `docker run` argv, the value in the spawn env. A
 # `CDK_DOCKER` shim records every argv; the assertion reads what was spawned.
-echo "==> [5/6] --env-vars \${NAME} fills from the environment, off the docker run argv"
+echo "==> [5/7] --env-vars \${NAME} fills from the environment, off the docker run argv"
 FILL_DIR=$(mktemp -d -t cdkd-env-vars-fill-XXXX)
 ENV_FILE="${FILL_DIR}/env-vars.json"
 ARGV_LOG="${FILL_DIR}/argv.log"
@@ -384,7 +386,7 @@ if grep -q '^run ' "${ARGV_LOG}"; then
 fi
 echo "    [\${NAME} --env-vars] OK (value in the container, not on the argv; unset refused)"
 
-echo "==> [6/6] --keep-running leaves an exited task listed until stop-task"
+echo "==> [6/7] --keep-running leaves an exited task listed until stop-task"
 KEEP_LOG="${SHIM_DIR}/keep.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --keep-running \
   --no-pull --container-host 127.0.0.1 </dev/null >"${KEEP_LOG}" 2>&1 &
@@ -422,5 +424,75 @@ TASK_ID=$(listed_task_id "${FIXTURE_TASK_ID}" keep-running STOPPED)
 ${CDKD} local stop-task "${TASK_ID}"
 assert_task_removed "${TASK_ID}" keep-running
 FIXTURE_TASK_ID=""
+
+# Test 7 — go-to-k/cdkd#8402: a retained task's network holds the endpoint
+# subnet. The next run-task refuses before synthesis, names it and stops
+# nothing, and `stop-task <target>` removes every task of the target. The task
+# records live under a HOME of
+# this stage's own, so a record another run left for the same target (or one
+# from another Docker engine) is neither stopped nor in the way; DOCKER_CONFIG
+# keeps the Docker context the rest of the fixture uses.
+echo "==> [7/7] a live detached task refuses the next run; stop-task <target> clears it"
+REFUSE_LOG="${SHIM_DIR}/refuse.log"
+T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
+CDKD_OUTER="${CDKD}"
+T7_DOCKER_CONFIG="${DOCKER_CONFIG:-${HOME}/.docker}"
+t7_cdkd() { HOME="${T7_HOME}" DOCKER_CONFIG="${T7_DOCKER_CONFIG}" AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null node ../../../dist/cli.js "$@"; }
+CDKD=t7_cdkd
+start_detached() {
+  local out
+  out=$(${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --json \
+    --no-pull --container-host 127.0.0.1 "$@" </dev/null) || return 1
+  node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0, "utf8")).taskId)' <<<"${out}"
+}
+FIRST_ID=$(start_detached) || { echo "FAIL: the first --detach run failed"; exit 1; }
+listed_task_id "${FIRST_ID}" detach RUNNING >/dev/null
+NETWORKS_BEFORE=$(docker network ls --filter "name=^${TASK_CLUSTER}-task-" --format '{{.ID}}' | wc -l | tr -d ' ')
+if ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --no-pull \
+  --container-host 127.0.0.1 </dev/null >"${REFUSE_LOG}" 2>&1; then
+  echo "FAIL: a second run-task started while ${FIRST_ID} holds the endpoint subnet. Log:"
+  cat "${REFUSE_LOG}"
+  exit 1
+fi
+for needle in "holds the ECS endpoint subnet" "${FIRST_ID} (target ${TARGET})"; do
+  grep -qF "${needle}" "${REFUSE_LOG}" || {
+    echo "FAIL: the refusal does not name '${needle}'. Log:"
+    cat "${REFUSE_LOG}"
+    exit 1
+  }
+done
+# The command sits on a line of its own, so nothing sticks to a pasted target.
+# The logger colours the final line, so compare the text without ANSI codes.
+sed $'s/\x1b\\[[0-9;]*m//g' "${REFUSE_LOG}" | grep -qxF "    cdkd local stop-task ${TARGET}" || {
+  echo "FAIL: the refusal does not print 'cdkd local stop-task ${TARGET}' on its own line. Log:"
+  cat "${REFUSE_LOG}"
+  exit 1
+}
+# Refused up front: no synthesis, and no second network or task record.
+if grep -q 'Synthesizing CDK app' "${REFUSE_LOG}"; then
+  echo "FAIL: the refusal came after synthesis. Log:"
+  cat "${REFUSE_LOG}"
+  exit 1
+fi
+NETWORKS_AFTER=$(docker network ls --filter "name=^${TASK_CLUSTER}-task-" --format '{{.ID}}' | wc -l | tr -d ' ')
+[[ "${NETWORKS_BEFORE}" == 1 && "${NETWORKS_AFTER}" == 1 ]] || {
+  echo "FAIL: expected exactly the first task's network (before=${NETWORKS_BEFORE}, after=${NETWORKS_AFTER})"
+  exit 1
+}
+listed_task_id "${FIRST_ID}" detach RUNNING >/dev/null
+
+# The refusal stopped nothing: the first task is still the one running.
+${CDKD} local stop-task "${TARGET}"
+assert_task_removed "${FIRST_ID}" detach
+SECOND_ID=$(start_detached) || { echo "FAIL: run-task failed after stop-task <target>"; exit 1; }
+listed_task_id "${SECOND_ID}" detach RUNNING >/dev/null
+FIXTURE_TASK_ID="${SECOND_ID}"
+${CDKD} local stop-task "${TARGET}"
+assert_task_removed "${SECOND_ID}" detach
+FIXTURE_TASK_ID=""
+# Idempotent: nothing of the target is left to stop.
+${CDKD} local stop-task "${TARGET}"
+CDKD="${CDKD_OUTER}"
+echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task <target> cleared it)"
 
 echo "==> All local-run-task tests passed"

@@ -7073,6 +7073,7 @@
           "l1"
         ],
         "local-invoke-aws-emulator-mixed-cfn": [
+          "l1",
           "l2"
         ],
         "local-invoke-nested-stack-from-state": [

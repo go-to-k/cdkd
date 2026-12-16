@@ -718,6 +718,8 @@ const KNOWN_DARK: Record<string, number> = {
   // Three `shim()` receivers built with `new Command`, and one subcommand
   // named by a loop variable.
   'tests/unit/cli/local-shim-region-fold.test.ts': 4,
+  // `...args` into a bare `new Command('local')` receiver.
+  'tests/unit/cli/local-stop-task-selectors.test.ts': 1,
   // A receiver built per case, and a spread of a loop variable.
   'tests/unit/cli/options.test.ts': 2,
   // Stack paths built as `${HOSTILE...}/A` templates, which may begin with `-`.

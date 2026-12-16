@@ -379,6 +379,13 @@ exceptions too:
 So an image that exists only in real ECR runs with `ECR` excepted for that
 workload, while the image's own calls stay on the emulator.
 
+On `local run-task`, a value named by its ARN, such as an ECS task secret or a
+`{{resolve:...}}` reference to a full secret ARN, is fetched in the ARN's region, as ECS fetches
+a task secret. A `{{resolve:...}}` reference by name is fetched in the region
+of the stack that holds it. So a stack pinned to `ap-northeast-1` resolves its
+secrets there even when `--region`, your profile or the emulator run says
+`us-east-1`.
+
 The full rules, including credentials, signing and limits, are in
 [AWS Emulator mixed mode](local-emulation.md#aws-emulator-mixed-mode).
 

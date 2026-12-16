@@ -13,10 +13,10 @@ let everything else through:
 
 ```bash
 # CI check: exit 1 if a change would lose a resource
-cdkd diff --all --fail-on=destructive
+cdkd diff --fail-on=destructive
 
 # deploy, but ask first if a change would lose one
-cdkd deploy MyStack --require-approval=destructive
+cdkd deploy --require-approval=destructive
 ```
 
 Both use the same rule for what counts as destructive, so a change the diff
@@ -61,7 +61,7 @@ destructive changes, and exits `1` if any remain after applying
 [`--allow-change`](#allow-change-let-an-expected-change-through) rules:
 
 ```console
-$ cdkd diff --all --fail-on=destructive
+$ cdkd diff --fail-on=destructive
 ...
 ❌  Found 2 destructive change(s) (--fail-on=destructive):
   MyStack: AWS::S3::Bucket MyStack/MyBucket MyBucketF68F3FF0 will be replaced
@@ -154,14 +154,24 @@ Repeat the option for more selectors, or set defaults in `cdk.json`. CLI
 values replace the whole `allowChange` list from the file. The file's list
 serves every check, so prefix a rule with `destructive=` there: a rule with no
 `CHECKS=` prefix also allows changes under `--fail-on=any-change` and
-`--fail-on=broadening`.
+`--fail-on=broadening`. To name more than one check, separate them with
+commas and no spaces:
 
 ```json
 {
   "requireApproval": "destructive",
-  "allowChange": ["destructive=AWS::ApiGateway::Deployment"]
+  "allowChange": [
+    "destructive=AWS::ApiGateway::Deployment",
+    "destructive,broadening=MyStack/Sandbox/**"
+  ]
 }
 ```
+
+| Prefix | The rule allows changes under |
+| --- | --- |
+| `destructive=` | `--fail-on=destructive` and `--require-approval=destructive` |
+| `destructive,broadening=` | The `destructive` and `broadening` checks |
+| None | Every check, `any-change` included |
 
 Some changes stay checked whatever the rules say:
 

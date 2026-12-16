@@ -126,8 +126,11 @@ export async function applyCrossStackResolverToTask(
         const keyContext: SubstitutionContext = hook
           ? {
               ...context,
+              // Mixed mode: the lookup follows THIS container's own "real-aws"
+              // exceptions, as the same reference written in its environment
+              // does (go-to-k/cdkd#8409; cdk-local's engine passes the same).
               resolveDynamicReferences: async (v, producerRegion) => {
-                const plain = await hook(v, producerRegion);
+                const plain = await hook(v, producerRegion, { containerName: container.name });
                 resolvedToken = true;
                 return plain;
               },
