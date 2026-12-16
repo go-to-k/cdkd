@@ -2146,7 +2146,7 @@ export const READ_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
     [
       ['ClusterResourceId'],
       ['Endpoint'],
-      ['Id'],
+      ['PortAsString'],
       ['ReadEndpoint'],
       ['ServerlessV2PlatformVersion'],
     ],

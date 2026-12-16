@@ -849,7 +849,7 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::DMS::ReplicationInstance', ['/properties/ReplicationInstanceArn']],
   ['AWS::DMS::ReplicationSubnetGroup', ['/properties/ReplicationSubnetGroupIdentifier']],
   ['AWS::DMS::ReplicationTask', ['/properties/ReplicationTaskArn']],
-  ['AWS::DocDB::DBCluster', ['/properties/Id']],
+  ['AWS::DocDB::DBCluster', ['/properties/DBClusterIdentifier']],
   ['AWS::DocDB::DBClusterParameterGroup', ['/properties/Name']],
   ['AWS::DocDB::DBInstance', ['/properties/DBInstanceIdentifier']],
   ['AWS::DocDB::DBSubnetGroup', ['/properties/DBSubnetGroupName']],

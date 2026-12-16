@@ -604,7 +604,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": ["/properties/VirtualInterfaceArn"],
     "AWS::DirectoryService::MicrosoftAD": ["/properties/DirectoryId"],
     "AWS::DirectoryService::SimpleAD": ["/properties/DirectoryId"],
-    "AWS::DocDB::DBCluster": ["/properties/Id"],
+    "AWS::DocDB::DBCluster": ["/properties/DBClusterIdentifier"],
     "AWS::DocDB::DBClusterParameterGroup": ["/properties/Name"],
     "AWS::DocDB::DBInstance": ["/properties/DBInstanceIdentifier"],
     "AWS::DocDB::DBSubnetGroup": ["/properties/DBSubnetGroupName"],

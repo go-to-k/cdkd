@@ -2277,6 +2277,10 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
     '{"Alias":"s","CreateAlias":"b","Description":"s","DirectoryId":"s","DnsIpAddresses":{"[]":"s"},"EnableSso":"b","Name":"s","Password":"s","ShortName":"s","Size":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"VpcSettings":{"SubnetIds":{"[]":"s"},"VpcId":"s"}}',
   ],
   [
+    'AWS::DocDB::DBCluster',
+    '{"AvailabilityZones":{"[]":"s"},"BackupRetentionPeriod":"i","ClusterResourceId":"s","CopyTagsToSnapshot":"b","DBClusterIdentifier":"s","DBClusterParameterGroupName":"s","DBSubnetGroupName":"s","DeletionProtection":"b","EnableCloudwatchLogsExports":{"[]":"s"},"Endpoint":"s","EngineVersion":"s","GlobalClusterIdentifier":"s","KmsKeyId":"s","ManageMasterUserPassword":"b","MasterUserPassword":"s","MasterUserSecretKmsKeyId":"s","MasterUsername":"s","NetworkType":"s","Port":"i","PortAsString":"s","PreferredBackupWindow":"s","PreferredMaintenanceWindow":"s","ReadEndpoint":"s","RestoreToTime":"s","RestoreType":"s","RotateMasterUserPassword":"b","ServerlessV2PlatformVersion":"s","ServerlessV2ScalingConfiguration":{"MaxCapacity":"n","MinCapacity":"n"},"SnapshotIdentifier":"s","SourceDBClusterIdentifier":"s","StorageEncrypted":"b","StorageType":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"UseLatestRestorableTime":"b","VpcSecurityGroupIds":{"[]":"s"}}',
+  ],
+  [
     'AWS::DocDB::DBClusterParameterGroup',
     '{"Description":"s","Family":"s","Name":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
   ],

@@ -1078,11 +1078,11 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
       readOnly: new Set<string>([
         'ClusterResourceId',
         'Endpoint',
-        'Id',
+        'PortAsString',
         'ReadEndpoint',
         'ServerlessV2PlatformVersion',
       ]),
-      primaryIdentifier: new Set<string>(['Id']),
+      primaryIdentifier: new Set<string>(['DBClusterIdentifier']),
       ccRouteUnavailable: true,
     },
   ],

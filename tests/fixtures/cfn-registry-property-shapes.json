@@ -604,7 +604,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": {"BgpPeers":"array","BgpPeers[]":"object","Tags":"array","Tags[]":"object"},
     "AWS::DirectoryService::MicrosoftAD": {"DnsIpAddresses":"array","VpcSettings":"object","VpcSettings.SubnetIds":"array"},
     "AWS::DirectoryService::SimpleAD": {"DnsIpAddresses":"array","Tags":"array","Tags[]":"object","VpcSettings":"object","VpcSettings.SubnetIds":"array"},
-    "AWS::DocDB::DBCluster": {},
+    "AWS::DocDB::DBCluster": {"AvailabilityZones":"array","EnableCloudwatchLogsExports":"array","ServerlessV2ScalingConfiguration":"object","Tags":"array","Tags[]":"object","VpcSecurityGroupIds":"array"},
     "AWS::DocDB::DBClusterParameterGroup": {"Parameters":"object","Tags":"array","Tags[]":"object"},
     "AWS::DocDB::DBInstance": {"Tags":"array","Tags[]":"object"},
     "AWS::DocDB::DBSubnetGroup": {"SubnetIds":"array","Tags":"array","Tags[]":"object"},

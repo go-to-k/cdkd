@@ -14,7 +14,6 @@
     "Endpoint",
     "EngineVersion",
     "GlobalClusterIdentifier",
-    "Id",
     "KmsKeyId",
     "ManageMasterUserPassword",
     "MasterUserPassword",
@@ -22,6 +21,7 @@
     "MasterUsername",
     "NetworkType",
     "Port",
+    "PortAsString",
     "PreferredBackupWindow",
     "PreferredMaintenanceWindow",
     "ReadEndpoint",
@@ -41,7 +41,7 @@
   "readOnlyProperties": [
     "ClusterResourceId",
     "Endpoint",
-    "Id",
+    "PortAsString",
     "ReadEndpoint",
     "ServerlessV2PlatformVersion"
   ],
@@ -82,7 +82,7 @@
     ]
   ],
   "primaryIdentifier": [
-    "Id"
+    "DBClusterIdentifier"
   ],
   "nestedProperties": {
     "Tags": [
@@ -110,16 +110,16 @@
       "RestoreToTime": "scalar",
       "SnapshotIdentifier": "scalar",
       "Port": "scalar",
-      "ServerlessV2PlatformVersion": "scalar",
+      "PortAsString": "scalar",
       "DBClusterIdentifier": "scalar",
+      "GlobalClusterIdentifier": "scalar",
       "PreferredBackupWindow": "scalar",
       "ClusterResourceId": "scalar",
+      "ServerlessV2PlatformVersion": "scalar",
       "Endpoint": "scalar",
       "RotateMasterUserPassword": "scalar",
       "VpcSecurityGroupIds": "array",
-      "NetworkType": "scalar",
       "CopyTagsToSnapshot": "scalar",
-      "GlobalClusterIdentifier": "scalar",
       "RestoreType": "scalar",
       "Tags": "array",
       "EngineVersion": "scalar",
@@ -139,8 +139,8 @@
       "ReadEndpoint": "scalar",
       "DBClusterParameterGroupName": "scalar",
       "BackupRetentionPeriod": "scalar",
-      "Id": "scalar",
-      "EnableCloudwatchLogsExports": "array"
+      "EnableCloudwatchLogsExports": "array",
+      "NetworkType": "scalar"
     },
     "ServerlessV2ScalingConfiguration": {
       "MinCapacity": "scalar",
@@ -170,6 +170,59 @@
       "Key",
       "Value"
     ]
+  },
+  "propertyShapes": {
+    "AvailabilityZones": "array",
+    "EnableCloudwatchLogsExports": "array",
+    "ServerlessV2ScalingConfiguration": "object",
+    "Tags": "array",
+    "Tags[]": "object",
+    "VpcSecurityGroupIds": "array"
+  },
+  "propertyTypes": {
+    "AvailabilityZones": "array",
+    "AvailabilityZones[]": "string",
+    "BackupRetentionPeriod": "integer",
+    "ClusterResourceId": "string",
+    "CopyTagsToSnapshot": "boolean",
+    "DBClusterIdentifier": "string",
+    "DBClusterParameterGroupName": "string",
+    "DBSubnetGroupName": "string",
+    "DeletionProtection": "boolean",
+    "EnableCloudwatchLogsExports": "array",
+    "EnableCloudwatchLogsExports[]": "string",
+    "Endpoint": "string",
+    "EngineVersion": "string",
+    "GlobalClusterIdentifier": "string",
+    "KmsKeyId": "string",
+    "ManageMasterUserPassword": "boolean",
+    "MasterUserPassword": "string",
+    "MasterUserSecretKmsKeyId": "string",
+    "MasterUsername": "string",
+    "NetworkType": "string",
+    "Port": "integer",
+    "PortAsString": "string",
+    "PreferredBackupWindow": "string",
+    "PreferredMaintenanceWindow": "string",
+    "ReadEndpoint": "string",
+    "RestoreToTime": "string",
+    "RestoreType": "string",
+    "RotateMasterUserPassword": "boolean",
+    "ServerlessV2PlatformVersion": "string",
+    "ServerlessV2ScalingConfiguration": "object",
+    "ServerlessV2ScalingConfiguration.MaxCapacity": "number",
+    "ServerlessV2ScalingConfiguration.MinCapacity": "number",
+    "SnapshotIdentifier": "string",
+    "SourceDBClusterIdentifier": "string",
+    "StorageEncrypted": "boolean",
+    "StorageType": "string",
+    "Tags": "array",
+    "Tags[]": "object",
+    "Tags[].Key": "string",
+    "Tags[].Value": "string",
+    "UseLatestRestorableTime": "boolean",
+    "VpcSecurityGroupIds": "array",
+    "VpcSecurityGroupIds[]": "string"
   },
   "closedObjectMembers": {
     "ServerlessV2ScalingConfiguration": [

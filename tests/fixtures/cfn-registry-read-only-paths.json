@@ -604,7 +604,7 @@
     "AWS::DirectConnect::TransitVirtualInterface": [["BgpPeers","*","BgpPeerId"],["VirtualInterfaceArn"],["VirtualInterfaceId"]],
     "AWS::DirectoryService::MicrosoftAD": [["Alias"],["DirectoryId"],["DnsIpAddresses"]],
     "AWS::DirectoryService::SimpleAD": [["Alias"],["DirectoryId"],["DnsIpAddresses"]],
-    "AWS::DocDB::DBCluster": [["ClusterResourceId"],["Endpoint"],["Id"],["ReadEndpoint"],["ServerlessV2PlatformVersion"]],
+    "AWS::DocDB::DBCluster": [["ClusterResourceId"],["Endpoint"],["PortAsString"],["ReadEndpoint"],["ServerlessV2PlatformVersion"]],
     "AWS::DocDB::DBClusterParameterGroup": [],
     "AWS::DocDB::DBInstance": [["Endpoint"],["Port"]],
     "AWS::DocDB::DBSubnetGroup": [],
