@@ -43,6 +43,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
+  ['AWS::ApiGateway::ApiKey', [{ child: 'AWS::ApiGateway::Deployment', keys: ['StageKeys'] }]],
   [
     'AWS::ApiGateway::Deployment',
     [{ child: 'AWS::ApiGateway::Stage', keys: ['StageDescription', 'StageName'] }],
@@ -370,10 +371,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::CodeArtifact::Repository', keys: ['PermissionsPolicyDocument'] }],
   ],
   [
-    'AWS::CodePipeline::Pipeline',
-    [{ child: 'AWS::CodePipeline::CustomActionType', keys: ['Stages'] }],
-  ],
-  [
     'AWS::Cognito::UserPool',
     [
       {
@@ -441,6 +438,10 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
         keys: ['EnvironmentBlueprintIdentifier', 'UserParameters'],
       },
     ],
+  ],
+  [
+    'AWS::DataZone::PolicyGrant',
+    [{ child: 'AWS::DataZone::ProjectMembership', keys: ['Principal'] }],
   ],
   [
     'AWS::DataZone::Project',
@@ -544,13 +545,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   ],
   [
     'AWS::EC2::NetworkInsightsAccessScope',
-    [
-      { child: 'AWS::EC2::NetworkInsightsPath', keys: ['ExcludePaths', 'MatchPaths'] },
-      {
-        child: 'AWS::EC2::NetworkPerformanceMetricSubscription',
-        keys: ['ExcludePaths', 'MatchPaths'],
-      },
-    ],
+    [{ child: 'AWS::EC2::NetworkInsightsPath', keys: ['ExcludePaths', 'MatchPaths'] }],
   ],
   [
     'AWS::EC2::NetworkInsightsPath',
@@ -871,10 +866,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       },
     ],
   ],
-  [
-    'AWS::Glue::ConnectionType',
-    [{ child: 'AWS::Glue::SchemaVersionMetadata', keys: ['RestConfiguration'] }],
-  ],
   ['AWS::Glue::Crawler', [{ child: 'AWS::Glue::Trigger', keys: ['Schedule'] }]],
   ['AWS::Glue::Trigger', [{ child: 'AWS::Glue::Job', keys: ['Actions'] }]],
   [
@@ -997,7 +988,13 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::LakeFormation::Tag', keys: ['Resource'] },
     ],
   ],
-  ['AWS::LakeFormation::TagAssociation', [{ child: 'AWS::LakeFormation::Tag', keys: ['LFTags'] }]],
+  [
+    'AWS::LakeFormation::TagAssociation',
+    [
+      { child: 'AWS::LakeFormation::DataCellsFilter', keys: ['Resource'] },
+      { child: 'AWS::LakeFormation::Tag', keys: ['LFTags'] },
+    ],
+  ],
   [
     'AWS::Lambda::Function',
     [
@@ -1042,6 +1039,10 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     ],
   ],
   [
+    'AWS::MediaConnect::DestinationEndpoint',
+    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
+  ],
+  [
     'AWS::MediaConnect::Flow',
     [
       { child: 'AWS::MediaConnect::FlowMediaStream', keys: ['MediaStreams'] },
@@ -1057,9 +1058,18 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
     [{ child: 'AWS::MediaConnect::BridgeSource', keys: ['GatewayBridgeSource'] }],
   ],
   [
+    'AWS::MediaConnect::RouterNetworkInterface',
+    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
+  ],
+  [
+    'AWS::MediaConnect::SourceEndpoint',
+    [{ child: 'AWS::MediaConnect::FlowVpcInterface', keys: ['Configuration'] }],
+  ],
+  [
     'AWS::MediaPackageV2::ChannelGroup',
     [{ child: 'AWS::MediaPackageV2::Channel', keys: ['ChannelGroupName'] }],
   ],
+  ['AWS::MediaTailor::Channel', [{ child: 'AWS::MediaTailor::Program', keys: ['FillerSlate'] }]],
   [
     'AWS::MediaTailor::ChannelPolicy',
     [{ child: 'AWS::MediaTailor::Channel', keys: ['ChannelName'] }],
@@ -1151,7 +1161,7 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
   [
     'AWS::PCS::Cluster',
     [
-      { child: 'AWS::PCS::ComputeNodeGroup', keys: ['SlurmConfiguration'] },
+      { child: 'AWS::PCS::ComputeNodeGroup', keys: ['Networking', 'SlurmConfiguration'] },
       { child: 'AWS::PCS::Queue', keys: ['SlurmConfiguration'] },
     ],
   ],
@@ -1451,10 +1461,6 @@ export const UNREVIEWED_SIBLING_WRITERS: ReadonlyMap<
       { child: 'AWS::SecurityHub::PolicyAssociation', keys: ['ConfigurationPolicy'] },
       { child: 'AWS::SecurityHub::SecurityControl', keys: ['ConfigurationPolicy'] },
     ],
-  ],
-  [
-    'AWS::SecurityLake::Subscriber',
-    [{ child: 'AWS::SecurityLake::AwsLogSource', keys: ['Sources'] }],
   ],
   [
     'AWS::ServiceCatalog::CloudFormationProvisionedProduct',

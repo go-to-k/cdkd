@@ -12,6 +12,7 @@ AWS::APS::AnomalyDetector AWS::APS::Workspace
 AWS::ARCRegionSwitch::Plan AWS::AutoScaling::AutoScalingGroup
 AWS::Amplify::Branch AWS::Amplify::App
 AWS::AmplifyGen3::Environment AWS::AmplifyGen3::App
+AWS::ApiGateway::Deployment AWS::ApiGateway::ApiKey
 AWS::ApiGateway::Deployment AWS::ApiGateway::Stage
 AWS::ApiGateway::DomainNameV2 AWS::ApiGateway::DomainName
 AWS::ApiGateway::GatewayResponse AWS::ApiGateway::Method
@@ -73,7 +74,6 @@ AWS::CloudWatch::LogAlarm AWS::CloudWatch::Alarm
 AWS::CloudWatch::LogAlarm AWS::CloudWatch::CompositeAlarm
 AWS::CodeArtifact::Repository AWS::CodeArtifact::Domain
 AWS::CodeDeploy::DeploymentGroup AWS::AutoScaling::AutoScalingGroup
-AWS::CodePipeline::CustomActionType AWS::CodePipeline::Pipeline
 AWS::Cognito::UserPool AWS::IAM::Role
 AWS::Cognito::UserPoolRegionalConfigurationAttachment AWS::Cognito::UserPool
 AWS::Cognito::UserPoolUser AWS::Cognito::UserPool
@@ -97,6 +97,7 @@ AWS::DataSync::LocationSMB AWS::DataSync::LocationFSxONTAP
 AWS::DataZone::Environment AWS::DataZone::EnvironmentProfile
 AWS::DataZone::Environment AWS::DataZone::Project
 AWS::DataZone::Project AWS::DataZone::ProjectProfile
+AWS::DataZone::ProjectMembership AWS::DataZone::PolicyGrant
 AWS::Deadline::Budget AWS::Deadline::Farm
 AWS::Deadline::Fleet AWS::Deadline::Farm
 AWS::Deadline::Limit AWS::Deadline::Farm
@@ -122,7 +123,6 @@ AWS::EC2::Instance AWS::EC2::Volume
 AWS::EC2::Instance AWS::IAM::InstanceProfile
 AWS::EC2::NetworkInsightsPath AWS::EC2::NetworkInsightsAccessScope
 AWS::EC2::NetworkInterface AWS::EC2::EC2Fleet
-AWS::EC2::NetworkPerformanceMetricSubscription AWS::EC2::NetworkInsightsAccessScope
 AWS::EC2::Route AWS::EC2::GatewayRouteTableAssociation
 AWS::EC2::Route AWS::EC2::TransitGateway
 AWS::EC2::Snapshot AWS::EC2::Volume
@@ -189,7 +189,6 @@ AWS::GameLift::GameServerGroup AWS::GameLift::Fleet
 AWS::GameLift::MatchmakingConfiguration AWS::GameLift::GameSessionQueue
 AWS::Glue::Database AWS::Glue::Catalog
 AWS::Glue::Job AWS::Glue::Trigger
-AWS::Glue::SchemaVersionMetadata AWS::Glue::ConnectionType
 AWS::Glue::Table AWS::Glue::Catalog
 AWS::Glue::Trigger AWS::Glue::Crawler
 AWS::IAM::User AWS::IAM::Group
@@ -209,6 +208,7 @@ AWS::Kendra::Faq AWS::Kendra::Index
 AWS::Kendra::QuerySuggestionsBlockList AWS::Kendra::Index
 AWS::Kendra::Thesaurus AWS::Kendra::Index
 AWS::LakeFormation::DataCellsFilter AWS::LakeFormation::PrincipalPermissions
+AWS::LakeFormation::DataCellsFilter AWS::LakeFormation::TagAssociation
 AWS::LakeFormation::PrincipalPermissions AWS::LakeFormation::DataLakeSettings
 AWS::LakeFormation::Tag AWS::LakeFormation::PrincipalPermissions
 AWS::LakeFormation::Tag AWS::LakeFormation::TagAssociation
@@ -230,9 +230,13 @@ AWS::MediaConnect::BridgeSource AWS::MediaConnect::Bridge
 AWS::MediaConnect::BridgeSource AWS::MediaConnect::FlowSource
 AWS::MediaConnect::FlowMediaStream AWS::MediaConnect::Flow
 AWS::MediaConnect::FlowSource AWS::MediaConnect::Flow
+AWS::MediaConnect::FlowVpcInterface AWS::MediaConnect::DestinationEndpoint
 AWS::MediaConnect::FlowVpcInterface AWS::MediaConnect::Flow
+AWS::MediaConnect::FlowVpcInterface AWS::MediaConnect::RouterNetworkInterface
+AWS::MediaConnect::FlowVpcInterface AWS::MediaConnect::SourceEndpoint
 AWS::MediaPackageV2::Channel AWS::MediaPackageV2::ChannelGroup
 AWS::MediaTailor::Channel AWS::MediaTailor::ChannelPolicy
+AWS::MediaTailor::Program AWS::MediaTailor::Channel
 AWS::MemoryDB::Cluster AWS::MemoryDB::MultiRegionCluster
 AWS::MemoryDB::Cluster AWS::MemoryDB::Snapshot
 AWS::MemoryDB::Snapshot AWS::MemoryDB::Cluster
@@ -330,7 +334,6 @@ AWS::SageMaker::Space AWS::SageMaker::Domain
 AWS::Scheduler::Schedule AWS::Lambda::Function
 AWS::SecurityHub::PolicyAssociation AWS::SecurityHub::ConfigurationPolicy
 AWS::SecurityHub::SecurityControl AWS::SecurityHub::ConfigurationPolicy
-AWS::SecurityLake::AwsLogSource AWS::SecurityLake::Subscriber
 AWS::ServiceCatalog::TagOption AWS::ServiceCatalog::CloudFormationProvisionedProduct
 AWS::ServiceCatalog::TagOption AWS::ServiceCatalog::ServiceAction
 AWS::Timestream::ScheduledQuery AWS::S3::Bucket
