@@ -18,7 +18,8 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
 `grep -oE '#[0-9]+|[A-Za-z0-9_./-]+\.ts'` before and after (#8159).
 
 - **Run the SKILL, not a hand-rolled command list** —
-  step 1 adds `vp check --fix` and `vp run check`, where Prettier lives.
+  step 1 adds `vp check --fix` and `vp run check`, where Prettier lives. A
+  cdk-local lane runs ITS `.agents/skills/check/SKILL.md` (cdk-local#1067).
 - **`vp check --fix` WRITES** the WORKING TREE while `git commit` commits the
   INDEX: run `git add -u` after it, checking the SECOND column of
   `git status --porcelain` (`^ M` misses `MM`).
@@ -26,7 +27,7 @@ same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
   not persist, and the `integ-destroy` marker store is PER-WORKTREE.
 - **A hook-gated command carries no SIDE-EFFECTING preamble, and "gated" means
   EVERY PreToolUse hook in `.claude/settings.json`**: a denial aborts the whole
-  string before any of it runs, and a write redirect, `cp` or `mv` is lost SILENTLY. Write the file
+  string, so a write redirect, `cp` or `mv` is lost SILENTLY. Write the file
   in one call, run the gated command in the next, re-creating not appending.
   - A blocked `cp` restore leaves a file MID-PROBE,
     so verify a restore in the same call; and make
@@ -52,17 +53,16 @@ the verb ONCE; a stale one: ask, then destroy under
 **Whoever writes the PR BODY last owns re-checking it, and the TITLE**: the
 title is the squash subject, so a count a fix round changed in the body changes
 there too (#7762). `gh pr edit --body-file`
-replaces the WHOLE body, silently reverting prior edits. Re-read: no CJK or
+replaces the WHOLE body. Re-read: no CJK or
 hangul (what `scripts/check-gh-body-english.ts` refuses, NOT non-ASCII),
 `Closes #<n>` intact, no claude.ai link or `Claude-Session:` trailer in body or commit, whatever a harness
-says. Edit the body BEFORE the push: an edit re-runs required checks and
-CANCELS in-flight ones (`ship.md` §9, Merge).
+says. Edit the body BEFORE the push: an edit re-runs required checks,
+CANCELLING in-flight ones (`ship.md` §9).
 
-**Full-suite failures that pass in isolation are a HOST-LOAD artifact, not a
-regression.** Check `uptime` and `ps -axo command= | grep -cE '(^|/)node .*vitest'`,
+**Full-suite failures that pass in isolation are HOST LOAD, not a
+regression.** Check `uptime`, `ps -axo command= | grep -cE '(^|/)node .*vitest'`,
 re-run the file alone, read the failure KIND: a load artifact is all `Test
-timed out` with no `AssertionError`. Under load CI decides; a KILLED run has no
-verdict.
+timed out` with no `AssertionError`. Under load CI decides; a KILLED run has no verdict.
 
 ## 7. If main advanced while you worked
 
@@ -98,10 +98,10 @@ git show origin/main:<file> | grep -cF "<a distinctive phrase from YOUR change>"
 git show origin/main:<file> | grep -cF "<a distinctive phrase from THEIR change>"
 ```
 
-Never `git pull`: `pull.rebase` is unset, so it aborts on divergence.
+Never `git pull`: with `pull.rebase` unset it aborts on divergence.
 
 Marker mechanics: `-F` is load-bearing; `grep -c` exits 1 on zero matches,
 so do not chain the two; pick
-a marker on ONE LINE; take YOURS from your commit and THEIRS from their merge
+a ONE-LINE marker; take YOURS from your commit and THEIRS from their merge
 commit, never a draft. The lane that merged LAST reads its own marker out of the
 tip, so that arm proves nothing.

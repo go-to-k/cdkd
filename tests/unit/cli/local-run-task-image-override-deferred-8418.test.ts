@@ -260,7 +260,10 @@ function provider(label: string, loaded: unknown): unknown {
   };
 }
 
-function templateFor(containers: Array<{ name: string; image: unknown; essential?: boolean }>) {
+function templateFor(
+  containers: Array<{ name: string; image: unknown; essential?: boolean; extra?: Record<string, unknown> }>,
+  taskProps: Record<string, unknown> = {}
+) {
   return {
     Parameters: {},
     Resources: {
@@ -276,7 +279,9 @@ function templateFor(containers: Array<{ name: string; image: unknown; essential
             Name: c.name,
             Image: c.image,
             Essential: c.essential ?? true,
+            ...c.extra,
           })),
+          ...taskProps,
         },
       },
     },
@@ -314,7 +319,8 @@ afterEach(() => {
 /** Run the command; the refusal's text, or `undefined` when it did not refuse. */
 async function run(
   source: (typeof SOURCES)[number],
-  overridden: boolean
+  overridden: boolean,
+  extra: string[] = []
 ): Promise<string | undefined> {
   h.provider = source.provider?.();
   h.providerFn = source.providerFn?.();
@@ -333,6 +339,7 @@ async function run(
         'us-east-1',
         ...source.flags,
         ...(overridden ? ['--image-override', `S/TD=${dockerfile}`] : []),
+        ...extra,
       ],
       { from: 'user' }
     );
@@ -461,4 +468,111 @@ describe('run-task: an overridden container never needs its original image (go-t
     ).rejects.toThrow('IMAGE-REASON-8418');
     expect(h.runImageOverrideBuilds).not.toHaveBeenCalled();
   });
+});
+
+/**
+ * go-to-k/cdkd#8422: a run certain to be refused for an image is refused
+ * before anything else is done for it. The `--image-override` selection (and
+ * its image assertion) runs right after the task is resolved, so a sidecar no
+ * override can cover refuses before the cross-stack reads, the
+ * `--assume-task-role` STS call and the credentials file; and an unresolved
+ * Command element no longer hides the image's own refusal.
+ */
+describe('run-task: the image is decided before any other work (go-to-k/cdkd#8422)', () => {
+  const UNRESOLVABLE = SHAPES.filter((s) => s.error.state !== null);
+  const SIDECAR_CASES = UNRESOLVABLE.flatMap((shape) => SOURCES.map((source) => ({ shape, source })));
+  const ROLE = 'arn:aws:iam::123456789012:role/task-role-8422';
+  const assumeRoleCalls = (): unknown[] =>
+    h.stsSend.mock.calls.filter((c) => (c[0] as { input?: { RoleArn?: unknown } })?.input?.RoleArn !== undefined);
+
+  it('covers every unresolvable shape on a sidecar, under every source', () => {
+    expect(SIDECAR_CASES).toHaveLength(UNRESOLVABLE.length * SOURCES.length);
+    expect(UNRESOLVABLE.length).toBeGreaterThanOrEqual(7);
+  });
+
+  const STS_EXCEPTED = { app: { AWS_ENDPOINT_URL_DYNAMODB: 'real-aws', AWS_ENDPOINT_URL_STS: 'real-aws' } };
+  /** The flags that make app except STS in mixed mode (the role plan reads the --env-vars file). */
+  const stsFlags = (source: (typeof SOURCES)[number]): string[] => {
+    if (!source.routing) return [];
+    const file = join(dir, 'env-sts.json');
+    writeFileSync(file, JSON.stringify(STS_EXCEPTED));
+    return ['--env-vars', file];
+  };
+  /** In mixed mode the role is assumed only for a container excepting STS: app does here. */
+  const withSts = (source: (typeof SOURCES)[number]): (typeof SOURCES)[number] =>
+    source.routing
+      ? {
+          ...source,
+          routing: {
+            ...MIXED_ROUTING,
+            envOverrides: STS_EXCEPTED,
+          },
+        }
+      : source;
+
+  it.each(SOURCES.map((s) => [s.name, s] as const))(
+    '%s: control - with every image resolvable, the role IS assumed (the check below can see it)',
+    async (_n, source) => {
+      h.template = templateFor(
+        [
+          { name: 'app', image: fromEcrRepositoryJoin('Repo') },
+          { name: 'sidecar', image: 'public.ecr.aws/docker/library/busybox:latest', essential: false },
+        ],
+        { TaskRoleArn: ROLE }
+      );
+      await run(withSts(source), true, ['--assume-task-role', ROLE, ...stsFlags(source)]);
+      expect(assumeRoleCalls().length).toBeGreaterThan(0);
+    }
+  );
+
+  it.each(SIDECAR_CASES.map((c) => [c.shape.name, c.source.name, c] as const))(
+    'sidecar %s / %s, app overridden, --assume-task-role',
+    async (_s, _src, { shape, source: plain }) => {
+      const source = withSts(plain);
+      h.template = templateFor(
+        [
+          { name: 'app', image: fromEcrRepositoryJoin('Repo') },
+          {
+            name: 'sidecar',
+            image: shape.image,
+            essential: false,
+            // A cross-stack value the post-pass would read.
+            extra: { Environment: [{ Name: 'X', Value: { 'Fn::ImportValue': 'Shared' } }] },
+          },
+        ],
+        { TaskRoleArn: ROLE }
+      );
+      const refusal = await run(source, true, ['--assume-task-role', ROLE, ...stsFlags(plain)]);
+      const expected = source.provider ? shape.error.state : shape.error.noState;
+      expect(refusal).toMatch(expected!);
+      expect(refusal).not.toMatch(/Container 'app'/);
+      // Nothing was done for a run certain to be refused.
+      expect(assumeRoleCalls()).toEqual([]);
+      const p = h.provider as { buildCrossStackResolver?: { mock: { calls: unknown[] } } } | undefined;
+      expect(p?.buildCrossStackResolver?.mock.calls ?? []).toEqual([]);
+      expect(h.runImageOverrideBuilds).not.toHaveBeenCalled();
+      expect(h.runEcsTask).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(SOURCES.map((s) => [s.name, s] as const))(
+    '%s: an unresolved Command element does not hide the image refusal',
+    async (_n, source) => {
+      // The override covers app, so the run cannot refuse before the override
+      // pass on that ground alone: the sidecar's image and its Command are both
+      // unresolvable, and the image's refusal must be the one shown.
+      h.template = templateFor([
+        { name: 'app', image: fromEcrRepositoryJoin('Repo') },
+        {
+          name: 'sidecar',
+          image: { 'Fn::If': ['Cond', 'a', 'b'] },
+          essential: false,
+          extra: { Command: ['run', { 'Fn::ImportValue': 'Missing' }] },
+        },
+      ]);
+      const refusal = await run(source, true);
+      expect(refusal).toMatch(/Container 'sidecar' in task 'TD' has an unparseable Image property/);
+      expect(h.runEcsTask).not.toHaveBeenCalled();
+    }
+  );
 });

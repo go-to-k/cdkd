@@ -1601,6 +1601,7 @@
       "flag": "--profile",
       "integs": [
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",
         "local-run-task-multi-container"
       ]
@@ -3252,6 +3253,7 @@
         "local-invoke",
         "local-invoke-agentcore-from-state",
         "local-invoke-container",
+        "local-invoke-from-cfn-stack",
         "local-invoke-from-state",
         "local-start-alb-from-state",
         "local-start-cloudfront-from-state",
