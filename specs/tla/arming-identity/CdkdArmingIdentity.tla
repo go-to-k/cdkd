@@ -11,16 +11,28 @@
    `ImageId` changes; MEASURED us-east-1 2026-12-17, a
    `CreateReplaceRootVolumeTask` with an `ImageId` changed both).
 
+   The Cloud Control route (`Route = "cc"`, go-to-k/cdkd#8477) writes through
+   the registry handler, which (MEASURED us-east-1 2026-12-17) calls
+   `ModifyInstanceAttribute` with EVERY listed device's flag whenever the list
+   changes: this device is written `true` even when the revert flips only
+   another one (`Flipped = FALSE`). `Gate` says which devices the plan proves:
+   "everyTrue" (main) every device the sent list sets true; "flipped" only the
+   flipped ones; "none" no gate (the route before #8477).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/providers/ec2/read-instance-state.ts
      src/provisioning/providers/ec2/instance-volume-identity.ts
      src/provisioning/providers/ec2/instance-delete-on-termination.ts
      src/provisioning/providers/ec2/instance-apply.ts
+     src/provisioning/cloud-control/read.ts
+     src/provisioning/cloud-control/ec2-instance-arming.ts
 
    Code map:
      Read      read-instance-state.ts: `cdkd drift` reads the instance and
                `recordDetectedInstanceVolumes` records the volume at each
-               device and the image (`detected`, `readImage`)
+               device and the image (`detected`, `readImage`); on the Cloud
+               Control route read.ts `readCurrentState` records them from the
+               model's `Volumes` (`recordDetectedCcInstanceVolumes`)
      ReRead    read-instance-state.ts again, after the prompt (the revert's
                settle step re-reads an instance with unsettled names): one
                more record (`reread`). A swap is either identical in every
@@ -41,18 +53,22 @@
                `Revalidate`, `revalidateArming` re-reads the instance and the
                write goes out only while the planned volume is still at the
                device on the recorded image; the write arms the device's
-               volume at that moment
+               volume at that moment. On the Cloud Control route,
+               ec2-instance-arming.ts `ccInstanceArmingGate` plans and
+               re-reads (per update attempt, from the provider's
+               `updateInIdLogScope`) and withholds the whole list otherwise
      A failed write is retried from Plan (`withRetry` re-runs `update()`).
 
    `Window` lets a swap land between the re-read and the write (the
-   milliseconds between `DescribeInstances` and `ModifyInstanceAttribute`; EC2
-   has no conditional write). It is FALSE in the holding config: an assumption.
+   milliseconds between `DescribeInstances` and `ModifyInstanceAttribute`; on
+   the Cloud Control route also the handler's asynchronous apply; EC2 has no
+   conditional write). It is FALSE in the holding config: an assumption.
 
    Volumes: 0 is the launched one; each swap attaches a new one (1, 2, ...).
    Images: 0 is the recorded one; a root replacement moves to 1. *)
 EXTENDS Naturals
 
-CONSTANTS Revalidate, Bind, Window, Swaps
+CONSTANTS Revalidate, Bind, Window, Swaps, Route, Gate, Flipped
 
 VARIABLES atDevice, image, swaps, enc, detected, readImage, reread, proof, phase, armed, armedImage
 
@@ -111,13 +127,21 @@ ProofFor(h) ==
     [] Bind = "latest" ->
          IF reread # NONE THEN reread ELSE detected
 
+(* Does the write reach this device: the SDK route writes the flipped
+   devices only, the Cloud Control handler every listed one. *)
+Written == Route = "cc" \/ Flipped
+
+(* Does the plan prove this device before the write. *)
+Gated == Route = "sdk" \/ Gate = "everyTrue" \/ (Gate = "flipped" /\ Flipped)
+
 (* The user confirmed what the read showed; the plan withholds or goes on. *)
 Plan ==
   /\ phase = "prompt"
   /\ \E h \in Reads :
-       IF readImage # 0 \/ ProofFor(h) = NONE
-         THEN phase' = "done" /\ proof' = proof
-         ELSE phase' = "check" /\ proof' = ProofFor(h)
+       CASE ~Written -> phase' = "done" /\ proof' = proof
+         [] ~Gated -> phase' = "window" /\ proof' = proof
+         [] readImage # 0 \/ ProofFor(h) = NONE -> phase' = "done" /\ proof' = proof
+         [] OTHER -> phase' = "check" /\ proof' = ProofFor(h)
   /\ UNCHANGED <<atDevice, image, swaps, enc, detected, readImage, reread, armed, armedImage>>
 
 (* The write-time re-read: withhold on a changed volume or image. *)

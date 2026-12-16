@@ -45,6 +45,24 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         ],
         propagateTagsToVolumeOnCreation: phase === 'seed' ? true : undefined,
       });
+      // go-to-k/cdkd#8477: a Cloud Control instance declaring its root (true)
+      // and /dev/sdb, true at the seed (whose recreate terminates the first
+      // instance with both volumes), false from then on (an in-place update).
+      new ec2.CfnInstance(this, 'Armed', {
+        imageId: process.env.CDKD_TEST_AMI,
+        instanceType: 't3.micro',
+        subnetId: subnet.ref,
+        blockDeviceMappings: [
+          {
+            deviceName: '/dev/xvda',
+            ebs: { volumeSize: 8, volumeType: 'gp3', deleteOnTermination: true },
+          },
+          {
+            deviceName: '/dev/sdb',
+            ebs: { volumeSize: 1, volumeType: 'gp3', deleteOnTermination: phase === 'seed' },
+          },
+        ],
+      });
       const volume = new ec2.CfnVolume(this, 'Replicated', {
         availabilityZone: process.env.CDKD_TEST_PRIMARY_AZ,
         size: phase === 'volume' ? 3 : 2,

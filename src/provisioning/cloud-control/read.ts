@@ -21,6 +21,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { withRetry } from '../../deployment/retry.js';
 import { isThrottlingError } from '../../deployment/retryable-errors.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
+import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 
 /**
  * Parse resource model JSON string.
@@ -452,6 +453,11 @@ export async function readCurrentState(
       return undefined;
     }
 
+    // go-to-k/cdkd#8477: which volume this read found at each device, for a
+    // later `drift --revert` whose Cloud Control update sets a flag true.
+    if (resourceType === 'AWS::EC2::Instance') {
+      recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
+    }
     return parsed as Record<string, unknown>;
   } catch (error) {
     const err = error as { name?: string };

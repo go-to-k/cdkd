@@ -52,6 +52,42 @@ export function recordDetectedInstanceVolumes(
   instance: Instance,
   mappings: unknown
 ): void {
+  recordRead(physicalId, {
+    imageId: instance.ImageId,
+    volumes: volumesByDevice(instance),
+    mappings: structuredClone(mappings),
+  });
+}
+
+/**
+ * go-to-k/cdkd#8477: {@link recordDetectedInstanceVolumes} for a Cloud Control
+ * read (`GetResource`'s model of an `AWS::EC2::Instance`): its `Volumes` lists
+ * each attached volume as `{ Device, VolumeId }` (measured us-east-1,
+ * 2026-12-17: every `BlockDeviceMappings` volume, root included), beside the
+ * model's `ImageId` and `BlockDeviceMappings`. A device named twice keeps
+ * both ids, so it is never proved.
+ */
+export function recordDetectedCcInstanceVolumes(
+  physicalId: string,
+  model: Readonly<Record<string, unknown>>
+): void {
+  const volumes = new Map<string, string[]>();
+  const listed = model['Volumes'];
+  for (const v of Array.isArray(listed) ? listed : []) {
+    const bag = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+    const [device, id] = [bag['Device'], bag['VolumeId']];
+    if (typeof device !== 'string' || typeof id !== 'string') continue;
+    volumes.set(device, [...(volumes.get(device) ?? []), id]);
+  }
+  const imageId = model['ImageId'];
+  recordRead(physicalId, {
+    imageId: typeof imageId === 'string' ? imageId : undefined,
+    volumes,
+    mappings: structuredClone(model['BlockDeviceMappings']),
+  });
+}
+
+function recordRead(physicalId: string, read: DetectedInstanceVolumes): void {
   if (overflowed.has(physicalId)) return;
   const reads = detected.get(physicalId) ?? [];
   if (reads.length >= MAX_READS_PER_INSTANCE) {
@@ -59,11 +95,7 @@ export function recordDetectedInstanceVolumes(
     overflowed.add(physicalId);
     return;
   }
-  reads.push({
-    imageId: instance.ImageId,
-    volumes: volumesByDevice(instance),
-    mappings: structuredClone(mappings),
-  });
+  reads.push(read);
   detected.set(physicalId, reads);
 }
 

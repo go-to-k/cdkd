@@ -116,9 +116,9 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
-# arming-identity/CdkdArmingIdentity.tla (#8463; A-window: the assumption off).
-CI_CONFIGS="$CI_CONFIGS arming-identity/A"
-BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-reread-prefix:ArmsOnlyDetected arming-identity/A-mappings-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected"
+# arming-identity/CdkdArmingIdentity.tla (#8463, #8477 on Cloud Control; A-window: the assumption off).
+CI_CONFIGS="$CI_CONFIGS arming-identity/A arming-identity/A-cc"
+BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-identity/A-reread-prefix:ArmsOnlyDetected arming-identity/A-mappings-prefix:ArmsOnlyDetected arming-identity/A-window:ArmsOnlyDetected arming-identity/A-cc-prefix:ArmsOnlyDetected arming-identity/A-cc-flipped-prefix:ArmsOnlyDetected"
 
 module_for() {
   case "$1" in

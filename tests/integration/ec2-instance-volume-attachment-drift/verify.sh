@@ -41,6 +41,11 @@
 #   6. Destroy; assert instances, volumes and the state file are gone.
 #
 #   7. In us-east-1, check two Cloud Control omissions on fresh EC2 resources.
+#   7a. `Armed`, a Cloud Control instance declaring its root true and /dev/sdb
+#      false: flip both out of band; `cdkd drift --revert -y` sets them back
+#      on the volumes the drift read found; with the record's ImageId removed,
+#      the whole list is withheld (Cloud Control writes every listed flag), so
+#      neither flag changes and the revert exits 2 (go-to-k/cdkd#8477).
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -628,28 +633,139 @@ if [ "${REGION}" = us-east-1 ]; then
 
   deploy_phase seed
   SEED_INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
-  deploy_phase seed --recreate-via-cc-api Tagged --force-stateful-recreation
+  SEED_ARMED="$(jq -er '.resources.Armed.physicalId' <<<"${STATE_JSON}")"
+  deploy_phase seed --recreate-via-cc-api Tagged --recreate-via-cc-api Armed --force-stateful-recreation
   INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
   VOLUME="$(jq -er '.resources.Replicated.physicalId' <<<"${STATE_JSON}")"
+  ARMED="$(jq -er '.resources.Armed.physicalId' <<<"${STATE_JSON}")"
   [ "${INSTANCE}" != "${SEED_INSTANCE}" ] || { echo "FAIL: Tagged was not recreated" >&2; exit 1; }
-  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SEED_INSTANCE}"
+  [ "${ARMED}" != "${SEED_ARMED}" ] || { echo "FAIL: Armed was not recreated" >&2; exit 1; }
+  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SEED_INSTANCE}" "${SEED_ARMED}"
   assert_ec2_state true true
   check_phase_tags seed seed
   ROOT="$(root_volume)"
   check_standby 2
 
-  deploy_phase tags --pin-cc-api Tagged
+  deploy_phase tags --pin-cc-api Tagged --pin-cc-api Armed
   assert_ec2_state false true
   check_phase_tags tags seed
   [ "$(root_volume)" = "${ROOT}" ] || { echo "FAIL: EC2 root volume or Name tag changed" >&2; exit 1; }
-  deploy_phase volume --pin-cc-api Tagged
+  # From here Armed's /dev/sdb is declared false: `cleanup` arms it (that volume only).
+  register_arm "${ARMED}" /dev/sdb
+  deploy_phase volume --pin-cc-api Tagged --pin-cc-api Armed
   assert_ec2_state false false
   check_phase_tags tags seed
   check_standby 3
   drift_clean "Phase 7"
+
+  # --- Phase 7a: Cloud Control DeleteOnTermination revert (#8477) -----------
+  echo "==> Phase 7a: drift --revert of a Cloud Control instance arms only the volume the drift read found"
+  jq -e '.resources.Armed.provisionedBy == "cc-api"' <<<"${STATE_JSON}" >/dev/null \
+    || { echo "FAIL: premise (#8477): Armed is not on the Cloud Control route" >&2; exit 1; }
+  armed_dot() { # usage: armed_dot <device> — the live flag
+    aws ec2 describe-instances --region "${REGION}" --instance-ids "${ARMED}" \
+      --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='$1'].Ebs.DeleteOnTermination | [0]" \
+      --output text
+  }
+  # Cloud Control's GetResource lags ModifyInstanceAttribute by minutes
+  # (measured): wait until its model shows the flags drift is to compare.
+  wait_cc_flags() { # usage: wait_cc_flags <root true|false> <sdb true|false>
+    local i model
+    for i in $(seq 1 60); do
+      model="$(aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Instance \
+        --identifier "${ARMED}" --query ResourceDescription.Properties --output text)"
+      if jq -e --argjson r "$1" --argjson s "$2" '.BlockDeviceMappings
+          | (map(select(.DeviceName == "/dev/xvda"))[0].Ebs.DeleteOnTermination == $r)
+            and (map(select(.DeviceName == "/dev/sdb"))[0].Ebs.DeleteOnTermination == $s)' <<<"${model}" >/dev/null; then
+        return 0
+      fi
+      sleep 15
+    done
+    echo "FAIL: Cloud Control never read Armed's root $1 and /dev/sdb $2" >&2
+    exit 1
+  }
+  ARMED_LID=Armed
+  ARMED_ROOT_VOL="$(volume_at "${ARMED}" /dev/xvda)"
+  ARMED_SDB_VOL="$(volume_at "${ARMED}" /dev/sdb)"
+  register_arm "${ARMED}" /dev/xvda
+  [ "$(armed_dot /dev/xvda)" = "True" ] && [ "$(armed_dot /dev/sdb)" = "False" ] \
+    || { echo "FAIL: premise (#8477): Armed does not hold its root true and /dev/sdb false" >&2; exit 1; }
+  wait_cc_flags true false
+  drift_clean "Phase 7a premise"
+  # Flip the root to false and /dev/sdb to true out of band, wait for Cloud
+  # Control to read it, then revert. `$1` names the arm.
+  armed_revert() { # usage: armed_revert proven|unproven
+    aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${ARMED}" \
+      --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}},{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]'
+    wait_cc_flags false true
+    local drift_rc=0 drift_out
+    drift_out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || drift_rc=$?
+    drift_out="$(printf '%s\n' "${drift_out}" | strip_ansi)"
+    if [ "${drift_rc}" -ne 1 ] || ! grep -qE "drift detected on 1 resource$" <<<"${drift_out}" \
+      || ! grep -qE "~ ${ARMED_LID} \(AWS::EC2::Instance\)" <<<"${drift_out}"; then
+      printf '%s\n' "${drift_out}" >&2
+      echo "FAIL: Phase 7a ($1): drift (rc ${drift_rc}) does not report exactly the Armed instance" >&2
+      exit 1
+    fi
+    revert_identity_snapshot "${REVERT_DIR}/revert-ids-7a-$1-before" "${STACK}" "${ARMED_LID}" || exit 1
+    REVERT_RC=0
+    node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${REVERT_DIR}/revert.log" || REVERT_RC=$?
+    revert_identity_verify "${REVERT_DIR}/revert-ids-7a-$1-before" "${REVERT_DIR}/revert-ids-7a-$1-after" 1 "${REVERT_DIR}/revert.log" || exit 1
+    [ "$(volume_at "${ARMED}" /dev/xvda)" = "${ARMED_ROOT_VOL}" ] && [ "$(volume_at "${ARMED}" /dev/sdb)" = "${ARMED_SDB_VOL}" ] \
+      || { echo "FAIL: #8477: Armed's volumes changed during the revert ($1)" >&2; exit 1; }
+  }
+
+  # Proven: the volumes the drift read found are still there; the handler
+  # writes the whole list (root true, /dev/sdb false).
+  armed_revert proven
+  if [ "$(armed_dot /dev/xvda)" != "True" ] || [ "$(armed_dot /dev/sdb)" != "False" ]; then
+    echo "FAIL: #8477: drift --revert did not set Armed's root back to true and /dev/sdb to false on the proven volumes (rc ${REVERT_RC}): root $(armed_dot /dev/xvda), sdb $(armed_dot /dev/sdb)" >&2
+    exit 1
+  fi
+  if [ "${REVERT_RC}" -ne 0 ] || strip_ansi <"${REVERT_DIR}/revert.log" | grep -qF "was not set to true on"; then
+    echo "FAIL: #8477: drift --revert exited ${REVERT_RC} or withheld a DeleteOnTermination it could prove (expected 0, nothing withheld)" >&2
+    exit 1
+  fi
+  wait_cc_flags true false
+  drift_clean "Phase 7a proven"
+
+  # Unproven: the record names no image the instance was launched from, so
+  # the root's true is withheld, and with it the whole list: Cloud Control
+  # writes every listed device's flag, so /dev/sdb's false is not sent either
+  # (the SDK route still clears it, Phase 5a).
+  ARMED_IMAGE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+    jq -c '{p: .resources.Armed.properties.ImageId, o: .resources.Armed.observedProperties.ImageId}')"
+  jq -e '(.p | type) == "string" and (.o | type) == "string"' <<<"${ARMED_IMAGE}" >/dev/null \
+    || { echo "FAIL: premise (#8477): Armed's record holds no template and read ImageId to remove: ${ARMED_IMAGE}" >&2; exit 1; }
+  rewrite_state 'del(.resources.Armed.properties.ImageId, .resources.Armed.observedProperties.ImageId)'
+  armed_revert unproven
+  if [ "$(armed_dot /dev/xvda)" != "False" ]; then
+    echo "FAIL: #8477: drift --revert set Armed's root DeleteOnTermination true with no recorded image to prove the volume" >&2
+    exit 1
+  fi
+  if [ "$(armed_dot /dev/sdb)" != "True" ]; then
+    echo "FAIL: #8477: drift --revert sent Armed's BlockDeviceMappings although it withheld the root (Cloud Control writes every listed flag)" >&2
+    exit 1
+  fi
+  if [ "${REVERT_RC}" -ne 2 ] || ! strip_ansi <"${REVERT_DIR}/revert.log" \
+    | grep -qE "${ARMED_LID} \(AWS::EC2::Instance\): not reverted — cdkd withheld it: .*not set to true on /dev/xvda: the record names no image the instance was launched from.*Cloud Control sets every listed device's flag.*still differs from cdkd state at .*BlockDeviceMappings"; then
+    echo "FAIL: #8477: drift --revert exited ${REVERT_RC}, expected 2 with Armed's BlockDeviceMappings reported as withheld by cdkd" >&2
+    exit 1
+  fi
+  rewrite_state --argjson s "${ARMED_IMAGE}" \
+    '.resources.Armed.properties.ImageId = $s.p | .resources.Armed.observedProperties.ImageId = $s.o'
+  aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${ARMED}" \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":true}},{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":false}}]'
+  wait_cc_flags true false
+  drift_clean "Phase 7a"
+  echo "    set the proven root back through Cloud Control; withheld the unproven list whole; drift clean again"
+
+  # /dev/sdb is declared false: arm it, the volume launched there only, so it goes with the instance.
+  arm_if_same "${ARMED}" /dev/sdb "${ARMED_SDB_VOL}" \
+    || { echo "FAIL: Armed's /dev/sdb is no longer ${ARMED_SDB_VOL}; not arming another volume" >&2; exit 1; }
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${INSTANCE}"
-  for vol in "${ROOT}" "${VOLUME}"; do
+  aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${INSTANCE}" "${ARMED}"
+  for vol in "${ROOT}" "${VOLUME}" "${ARMED_ROOT_VOL}" "${ARMED_SDB_VOL}"; do
     aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}"
     assert_gone "volume ${vol} still exists" aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}"
   done
