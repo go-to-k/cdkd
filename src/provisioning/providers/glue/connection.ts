@@ -375,6 +375,21 @@ export async function connectionGetAttribute(
   return undefined;
 }
 
+/**
+ * go-to-k/cdkd#8427 / #8428: what {@link connectionReadCurrentState} never
+ * builds: the write-only authentication block and the two create-time
+ * validation flags. Left out of both comparison sides, and a revert fills the
+ * template's values back into the `ConnectionInput` that `UpdateConnection`
+ * replaces whole.
+ */
+export function connectionDriftUnknownPaths(_resourceType: string): string[] {
+  return [
+    'ConnectionInput.AuthenticationConfiguration',
+    'ConnectionInput.ValidateCredentials',
+    'ConnectionInput.ValidateForComputeEnvironments',
+  ];
+}
+
 export async function connectionReadCurrentState(
   this: GlueConnectionProvider,
   physicalId: string,
@@ -503,5 +518,6 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
 export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
+  getDriftUnknownPaths: connectionDriftUnknownPaths,
   refuseCreate: connectionCreatePreflight,
 };
