@@ -22,7 +22,11 @@ import { applyUpdateInIdLogScope } from './update.js';
  * makes the handler call `ModifyInstanceAttribute` with EVERY listed device's
  * `DeleteOnTermination` as the model holds it, including devices the patch
  * did not change (a patch clearing `/dev/sdb` also set `/dev/xvda` back to
- * `true`); a listed device whose `Ebs` declares no flag gets none; a patch
+ * `true`); a listed device whose `Ebs` declares no flag gets none (the probe
+ * removed it: the read held the root `true`, `add /BlockDeviceMappings` sent
+ * the root without the member and `/dev/sdb` `false`, the request SUCCEEDED
+ * and only `/dev/sdb` was written; CloudFormation's own update FAILS that
+ * removal, #7905, which a template change reaches and a revert never does); a patch
  * leaving the list as the handler reads it sends no flag; `GetResource` lags
  * `ModifyInstanceAttribute` by minutes, and lists each attached volume under
  * `Volumes` as `{ Device, VolumeId }`.
