@@ -447,7 +447,7 @@ describe('a Snowflake destination appearing on an SDK-managed stream (go-to-k/cd
     await runDrift(['--revert', '--yes']);
     expect(writes()).toEqual([]);
     expect(live.destination['SnowflakeDestinationDescription']).toBeDefined();
-    expect(exitCode()).not.toBe(0);
+    expect(exitCode()).toBe(2);
   });
 
   it('an unchanged stream stays clean', async () => {
