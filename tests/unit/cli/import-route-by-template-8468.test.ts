@@ -228,6 +228,27 @@ describe('a Firehose stream with a Snowflake destination (#8468)', () => {
     expect(row.provisionedBy).toBeUndefined();
   });
 
+  it('masks a name taken from a secret in Cloud Control error text and the listing', async () => {
+    const secretName = 'stream-name-from-secret-8468';
+    const named = {
+      ...bag,
+      DeliveryStreamName: '{{resolve:secretsmanager:stream-name:SecretString:name}}',
+    };
+    sdkImports.get(TYPE)!.mockResolvedValueOnce({ physicalId: secretName, attributes: {} });
+    ccSend.mockRejectedValueOnce(
+      Object.assign(new Error(`throttled reading ${secretName}`), { name: 'ThrottlingException' })
+    );
+    const failed = await run(TYPE, named);
+    expect(failed.outcome).toBe('failed');
+    expect(failed.reason).not.toContain(secretName);
+
+    sdkImports.get(TYPE)!.mockResolvedValueOnce({ physicalId: secretName, attributes: {} });
+    const imported = await run(TYPE, named);
+    expect(imported).toMatchObject({ outcome: 'imported', physicalId: secretName });
+    expect(imported.physicalIdShown).toBeDefined();
+    expect(imported.physicalIdShown).not.toContain(secretName);
+  });
+
   it('is not found when the SDK way finds nothing, as before', async () => {
     sdkImports.get(TYPE)!.mockResolvedValueOnce(null);
     const row = await run(TYPE, bag);
