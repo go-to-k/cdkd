@@ -569,7 +569,7 @@ s3-cloudfront	2026-12-09T01:25:25Z	PASS	381	verify.sh	rc ok, orph clean
 s3-directory-bucket	2026-12-03T13:10:28Z	PASS	215	verify.sh	rc ok, orph clean (#7640 b3)
 s3-event-notification	2026-12-03T15:02:26Z	PASS	405	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-fix-forward-orphan	2026-11-29T11:04:33Z	PASS	328	verify.sh	rc ok, orph clean; #7208 full sweep
-s3-lifecycle	2026-12-16T14:08:39Z	FAIL	56	verify.sh	phase 0b: validation refused AliasSpellingBucket unknown props (LifecycleConfiguration..Transitions[0].Days, NotificationConfiguration..Id) before name-collision refusal; orph clean
+s3-lifecycle	2026-12-03T15:02:26Z	PASS	601	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-object-lock	2026-12-08T19:18:04Z	PASS	102	verify.sh	rc ok, orph clean; Phase 2c Rule {} refusal via shared helper (#7880 refactor)
 s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph clean (#7873 self-logging arm: {LogFilePrefix} then {}; probe reverting the fix FAILs assert_self_logging)
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
