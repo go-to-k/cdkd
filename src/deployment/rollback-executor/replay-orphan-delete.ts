@@ -265,7 +265,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
           safeMsg`${holders.map(shownLogicalId).join(', ')} did not revert and still ${one ? 'uses' : 'use'} it ` +
           safeMsg`(${mask(String(displayPhysicalId(op.resourceType, op.physicalId)))}). ` +
           (onlyRefused
-            ? `State and the rollback journal keep it. `
+            ? `State and the rollback journal keep it.`
             : `State and the rollback journal keep it; re-running ` +
               `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'that resource' : 'them'} first, ` +
               // go-to-k/cdkd#8469: a settled reader (`--orphan`ed, a later
