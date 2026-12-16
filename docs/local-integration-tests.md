@@ -1,16 +1,31 @@
 ---
-title: Run Integration Tests with cdkd local
-description: "Test your handlers in AWS Emulator with the values and secrets of your shared development stack, resolved at run time: no .env file, no secret values in your repository or CI, in GitHub Actions or an AWS Lambda MicroVM."
+title: Integration-Test Your App's Code with cdkd local
+description: "Test the code your CDK app runs, such as Lambda functions and ECS tasks, against a copy of its stack in AWS Emulator, with the secrets of your shared development stack resolved at run time: no .env file, no secret values in your repository or CI."
 ---
 
-# Run Integration Tests with cdkd local
+# Integration-Test Your App's Code with cdkd local
 
-An integration test runs your handler against real services: the table it
-writes to, the secret it reads. With `cdkd local` the test deploys a copy of
-your stack into [AWS Emulator](aws-emulator.md), runs the handler against
+This page is about testing your application code: the code your CDK app
+runs, such as Lambda functions, APIs and ECS tasks. It is not about testing
+the CDK app's infrastructure or how cdkd deploys it.
+
+An integration test runs that code against real services: the table a
+function writes to, the secret it reads. With `cdkd local` the test deploys a
+copy of your stack into [AWS Emulator](aws-emulator.md), runs the code against
 that copy, and takes the values the emulator cannot provide, such as a real
 API key in Secrets Manager, from the development stack your team already
 deployed.
+
+| Code under test, for example | Run it with |
+| --- | --- |
+| A Lambda function's handler | [`cdkd local invoke`](local-invoke.md) |
+| An API Gateway API and its Lambda functions | [`cdkd local start-api`](local-start-api.md) |
+| An ECS task that runs and exits | [`cdkd local run-task`](local-run-task.md) |
+| An ECS service | [`cdkd local start-service`](local-start-service.md) |
+
+The examples below use `cdkd local invoke`. The other commands take the same
+`--from-state`, `--aws-emulator` and `--env-vars` flags; for an ECS task the
+`--env-vars` file is keyed by container name.
 
 ```bash
 # deploy a test copy of the stack into AWS Emulator
