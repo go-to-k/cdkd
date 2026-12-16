@@ -170,6 +170,26 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     ).toBeUndefined();
   });
 
+  it('compares the mapping members beside Ebs, and Ebs presence, too', () => {
+    const read = [readMapping('/dev/sdb', false)];
+    // A declared VirtualName the read does not hold.
+    expect(
+      plan(provider, [{ DeviceName: '/dev/sdb', VirtualName: 'ephemeral0', Ebs: { DeleteOnTermination: true } }], read)
+    ).toBeUndefined();
+    // A bare declared device beside a live volume, and the read's flag not declared.
+    expect(revertMappingsDifferOnlyInDeleteOnTermination(read, [{ DeviceName: '/dev/sdb' }])).toBe(false);
+    // Positional fallback (a repeated name) still compares DeviceName.
+    expect(
+      revertMappingsDifferOnlyInDeleteOnTermination(
+        [readMapping('/dev/sdb', false), readMapping('/dev/sdb', false)],
+        [
+          { DeviceName: '/dev/sdc', Ebs: { DeleteOnTermination: true } },
+          { DeviceName: '/dev/sdc', Ebs: { DeleteOnTermination: true } },
+        ]
+      )
+    ).toBe(false);
+  });
+
   it('falls back to position when a device name repeats', () => {
     const desired = [
       { DeviceName: '/dev/sdb', Ebs: { DeleteOnTermination: true } },
@@ -256,5 +276,21 @@ describe('drift --revert DeleteOnTermination pairing (go-to-k/cdkd#8452)', () =>
     expect(plan(provider, properties.BlockDeviceMappings, aws['BlockDeviceMappings'] as unknown[])).toEqual([
       { DeviceName: '/dev/sdb', DeleteOnTermination: false },
     ]);
+    // Once the flag is back, the out-of-order template compares clean.
+    const reverted = {
+      ...aws,
+      BlockDeviceMappings: (aws['BlockDeviceMappings'] as Bag[]).map((m) =>
+        m['DeviceName'] === '/dev/sdb' ? { ...m, Ebs: { ...(m['Ebs'] as Bag), DeleteOnTermination: false } } : m
+      ),
+    };
+    const after = await computeDriftChanges({
+      resource,
+      logicalId: 'Inst',
+      provider,
+      comparisonBaseline: properties,
+      aws: reverted,
+      resolvePrincipalUniqueId: async () => undefined,
+    });
+    expect(after).toEqual([]);
   });
 });

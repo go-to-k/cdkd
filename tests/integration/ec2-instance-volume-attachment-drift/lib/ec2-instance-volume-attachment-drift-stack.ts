@@ -17,7 +17,9 @@ import type { Construct } from 'constructs';
  *    It also suppresses `/dev/sdb` (`NoDevice`), which no read lists, so its
  *    template baseline never reports that device (go-to-k/cdkd#8438);
  *  - `Suppressed` declares only that suppression, so its template baseline
- *    compares its mappings clean (go-to-k/cdkd#8438).
+ *    compares its mappings clean (go-to-k/cdkd#8438);
+ *  - `SizeOnly` and `Reordered` (no attachment) are template-baseline
+ *    arms for go-to-k/cdkd#8444 and go-to-k/cdkd#8452.
  */
 export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -114,6 +116,33 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
       ],
     });
     new cdk.CfnOutput(this, 'SizeOnlyInstanceId', { value: sizeOnly.instanceId });
+
+    // go-to-k/cdkd#8452: the data device listed BEFORE the root, each
+    // declaring DeleteOnTermination beside a size and type only, so a
+    // template-baseline revert must pair the read by device and compare the
+    // declared members alone.
+    const reordered = new ec2.Instance(this, 'Reordered', {
+      vpc,
+      instanceType,
+      machineImage,
+      blockDevices: [
+        {
+          deviceName: '/dev/sdb',
+          volume: ec2.BlockDeviceVolume.ebs(1, {
+            volumeType: ec2.EbsDeviceVolumeType.GP2,
+            deleteOnTermination: true,
+          }),
+        },
+        {
+          deviceName: '/dev/xvda',
+          volume: ec2.BlockDeviceVolume.ebs(8, {
+            volumeType: ec2.EbsDeviceVolumeType.GP3,
+            deleteOnTermination: true,
+          }),
+        },
+      ],
+    });
+    new cdk.CfnOutput(this, 'ReorderedInstanceId', { value: reordered.instanceId });
 
     for (const [name, instance] of [
       ['Plain', plain],

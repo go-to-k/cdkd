@@ -87,7 +87,7 @@ export function revertMappingsDifferOnlyInDeleteOnTermination(
     const have = partners[i];
     if (!isBag(want)) return false;
     if (have === undefined) return unreported(want);
-    if (!isBag(have) || paired.has(have)) return false;
+    if (!isBag(have)) return false;
     paired.add(have);
     if ((want['Ebs'] == null) !== (have['Ebs'] == null)) return false;
     return Object.entries(want).every(([key, value]) => {

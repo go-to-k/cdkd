@@ -19,6 +19,11 @@
 #      the Plain instance (a declared list is still compared).
 #   5. `cdkd drift --revert -y` restores DeleteOnTermination=true and leaves
 #      /dev/sdf attached; `cdkd drift` exits 0 again.
+#   5a. `Reordered` lists /dev/sdb before the root, each declaring only a
+#      size, a type and DeleteOnTermination; its baseline takes that template
+#      list. Flip /dev/sdb's DeleteOnTermination out of band: `cdkd drift
+#      --revert -y` restores it, pairing the read by device and comparing the
+#      declared members only (go-to-k/cdkd#8452).
 #   5b. Drop the Declared and Suppressed records' read-back baselines: their
 #      templates suppress /dev/sdb (NoDevice, never listed by
 #      DescribeInstances); drift never compares that device, and Suppressed,
@@ -84,6 +89,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REVERT_DIR=""
 SDC_RESTORE_ID="" # set while /dev/sdc's DeleteOnTermination may be flipped (#8444)
+SDB_RESTORE_ID="" # set while Reordered's /dev/sdb DeleteOnTermination may be flipped (#8452)
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -92,6 +98,10 @@ cleanup() {
     # A volume left DeleteOnTermination=false would outlive the destroy.
     aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SDC_RESTORE_ID}" \
       --block-device-mappings '[{"DeviceName":"/dev/sdc","Ebs":{"DeleteOnTermination":true}}]' >/dev/null 2>&1
+  fi
+  if [ -n "${SDB_RESTORE_ID}" ]; then
+    aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${SDB_RESTORE_ID}" \
+      --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":true}}]' >/dev/null 2>&1
   fi
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* "${REVERT_DIR:-/nonexistent}"/revert.log 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
@@ -258,6 +268,61 @@ fi
 drift_clean "Phase 5"
 echo "    reverted; drift clean again"
 
+# --- Phase 5a: DeleteOnTermination revert, devices out of order (#8452) -----
+echo "==> Phase 5a: drift --revert restores Reordered's /dev/sdb DeleteOnTermination"
+REORDERED_ID="$(output_of ReorderedInstanceId)"
+REORDERED_LID="$(jq -r --arg id "${REORDERED_ID}" '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::Instance" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else "" end' <<<"${STATE_JSON}")"
+[ -n "${REORDERED_LID}" ] || { echo "FAIL: no single AWS::EC2::Instance state record for ${REORDERED_ID}" >&2; exit 1; }
+sdb_dot() {
+  aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+    --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdb'].Ebs.DeleteOnTermination | [0]" \
+    --output text
+}
+# The baseline's mappings become the template's (sparse, /dev/sdb first);
+# every other property keeps its read-back baseline, so this record's
+# BlockDeviceMappings is the only drift the revert below acts on.
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings = .resources[$r].properties.BlockDeviceMappings' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -e --arg r "${REORDERED_LID}" '.resources[$r].observedProperties.BlockDeviceMappings
+    | map(.DeviceName) == ["/dev/sdb", "/dev/xvda"]
+      and map(.Ebs | keys) == [["DeleteOnTermination", "VolumeSize", "VolumeType"], ["DeleteOnTermination", "VolumeSize", "VolumeType"]]
+      and all(.[]; .Ebs.DeleteOnTermination == true)' >/dev/null \
+  || { echo "FAIL: premise (#8452): Reordered's baseline does not hold the template's sparse /dev/sdb-first list" >&2; exit 1; }
+READ_ORDER="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+  --query 'Reservations[0].Instances[0].BlockDeviceMappings[].DeviceName' --output text)"
+if [ "${READ_ORDER}" != "/dev/xvda	/dev/sdb" ]; then
+  echo "NOTE: #8452: DescribeInstances lists Reordered's devices as '${READ_ORDER}', not root first: this run proves the declared-members comparison, not the device pairing"
+fi
+drift_clean "Phase 5a premise"
+[ "$(sdb_dot)" = "True" ] || { echo "FAIL: premise (#8452): /dev/sdb did not launch with DeleteOnTermination=true: $(sdb_dot)" >&2; exit 1; }
+SDB_RESTORE_ID="${REORDERED_ID}"
+aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${REORDERED_ID}" \
+  --block-device-mappings '[{"DeviceName":"/dev/sdb","Ebs":{"DeleteOnTermination":false}}]'
+[ "$(sdb_dot)" = "False" ] || { echo "FAIL: the out-of-band /dev/sdb flip did not land: $(sdb_dot)" >&2; exit 1; }
+DRIFT_RC=0
+DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
+DRIFT_OUT="$(printf '%s\n' "${DRIFT_OUT}" | strip_ansi)"
+if [ "${DRIFT_RC}" -ne 1 ] || ! grep -qE "drift detected on 1 resource$" <<<"${DRIFT_OUT}" \
+  || ! grep -qE "~ ${REORDERED_LID} \(AWS::EC2::Instance\)" <<<"${DRIFT_OUT}"; then
+  printf '%s\n' "${DRIFT_OUT}" >&2
+  echo "FAIL: Phase 5a: drift (rc ${DRIFT_RC}) does not report exactly the Reordered instance" >&2
+  exit 1
+fi
+revert_identity_snapshot "${REVERT_DIR}/revert-ids-5a-before" "${STACK}" "${REORDERED_LID}" || exit 1
+REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes 2>&1 | tee "${REVERT_DIR}/revert.log" || REVERT_RC=$?
+revert_identity_verify "${REVERT_DIR}/revert-ids-5a-before" "${REVERT_DIR}/revert-ids-5a-after" 1 "${REVERT_DIR}/revert.log" || exit 1
+if [ "$(sdb_dot)" != "True" ]; then
+  echo "FAIL: #8452: drift --revert did not restore Reordered's /dev/sdb DeleteOnTermination=true (rc ${REVERT_RC}): $(sdb_dot)" >&2
+  exit 1
+fi
+SDB_RESTORE_ID=""
+[ "${REVERT_RC}" -eq 0 ] || { echo "FAIL: Phase 5a: drift --revert exited ${REVERT_RC}, expected 0" >&2; exit 1; }
+drift_clean "Phase 5a"
+echo "    reverted the declared flag of a device listed out of order; drift clean again"
+
 # --- Phase 5b: template baselines with a suppressed /dev/sdb (#8438) --------
 echo "==> Phase 5b: template baselines declaring NoDevice /dev/sdb (#8438)"
 # A record with no read-back baseline (an older cdkd's, or an import that
@@ -349,9 +414,11 @@ echo "    an out-of-band change to an undeclared member is still drift"
 
 # --- Phase 6: destroy --------------------------------------------------------
 echo "==> Phase 6: destroy"
+REORDERED_VOLS="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${REORDERED_ID}" \
+  --query 'Reservations[0].Instances[0].BlockDeviceMappings[].Ebs.VolumeId' --output text)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}" "${SIZEONLY_ID}"; do
+for iid in "${PLAIN_ID}" "${DECLARED_ID}" "${SUPPRESSED_ID}" "${SIZEONLY_ID}" "${REORDERED_ID}"; do
   st="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${iid}" \
     --query 'Reservations[0].Instances[0].State.Name' --output text)"
   case "${st}" in
@@ -370,6 +437,13 @@ aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SIZEONLY
 for vol in "${sizeonly_vols[@]}"; do
   aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}" ||
     { echo "FAIL: SizeOnly's volume ${vol} outlived the instance" >&2; exit 1; }
+done
+# go-to-k/cdkd#8452: Phase 5a flipped /dev/sdb's DeleteOnTermination and the revert put it back.
+read -r -a reordered_vols <<<"${REORDERED_VOLS}"
+aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${REORDERED_ID}"
+for vol in "${reordered_vols[@]}"; do
+  aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${vol}" ||
+    { echo "FAIL: Reordered's volume ${vol} outlived the instance" >&2; exit 1; }
 done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
