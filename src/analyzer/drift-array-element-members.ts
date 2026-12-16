@@ -18,8 +18,8 @@
  * - A writable member holding a value the service is MEASURED to fill when
  *   the template omits it ({@link ARRAY_ELEMENT_FILLED_DEFAULTS}). Only that
  *   value: any other value of the member (set out of band) stays on its side
- *   and is compared, and a member any element of the template's list declares
- *   is never removed (go-to-k/cdkd#8430). Never a value AWS treats differently
+ *   and is compared, and a member every element holding its container
+ *   declares is never removed (go-to-k/cdkd#8430). Never a value AWS treats differently
  *   from the omission (go-to-k/cdkd#6852's rule for folds).
  *
  * Both are decided by schema or measurement per type and position, never by
@@ -148,11 +148,13 @@ export function stripArrayElementMembers(
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
   }
   for (const { path, values, derived } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
-    // go-to-k/cdkd#8430: a member the template declares in any element of the
-    // list stays on both sides, so `--accept` records it and a revert's list
-    // pairing still finds the template's item; the declared value compares
-    // as it is.
-    if (declaresPath(declared, path)) continue;
+    // go-to-k/cdkd#8430: a member EVERY template element holding its
+    // container declares stays on both sides, so `--accept` records it and a
+    // revert's list pairing still finds the template's item; the declared
+    // value compares as it is. A list declaring it in only some elements is
+    // stripped as before (#8077): the elements cannot be paired before the
+    // sort, and keeping it would make the undeclared ones drift.
+    if (declaredByEveryHolder(declared, path)) continue;
     out = stripAt(
       out,
       path,
@@ -209,6 +211,37 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
   }
   if (!isPlainObject(properties) || !Object.hasOwn(properties, segment)) return false;
   return declaresPath(properties[segment], path, index + 1);
+}
+
+/**
+ * Whether `properties` declares the member at `path` in every place its
+ * container exists (`*`: each element holding the container), and in one at
+ * least. The last segment names the member, the one before its container.
+ */
+function declaredByEveryHolder(properties: unknown, path: readonly string[]): boolean {
+  const holders = valuesAt(properties, path.slice(0, -1));
+  const member = path[path.length - 1]!;
+  return (
+    holders.length > 0 &&
+    holders.every(
+      (h) =>
+        isPlainObject(h) &&
+        Object.hasOwn(h, member) &&
+        h[member] !== undefined &&
+        h[member] !== null
+    )
+  );
+}
+
+/** Every value at `path` under `node` (`*`: each list element); a missing segment yields none. */
+function valuesAt(node: unknown, path: readonly string[], index = 0): unknown[] {
+  const segment = path[index];
+  if (segment === undefined) return node === undefined || node === null ? [] : [node];
+  if (segment === '*') {
+    return Array.isArray(node) ? node.flatMap((e) => valuesAt(e, path, index + 1)) : [];
+  }
+  if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return [];
+  return valuesAt(node[segment], path, index + 1);
 }
 
 /** The keys of `value` holding a defined value (an SDK read leaves absent members `undefined`). */

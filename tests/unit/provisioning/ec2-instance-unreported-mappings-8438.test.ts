@@ -171,6 +171,7 @@ describe('EC2 Instance mappings DescribeInstances never reports (go-to-k/cdkd#84
     // SnapshotId) are a separate template-baseline difference.
     liveInstance();
     const changes = await templateChanges([CDK_ROOT, NO_DEVICE, EPHEMERAL]);
+    expect(changes.length).toBeLessThanOrEqual(1);
     for (const change of changes) {
       expect(deviceNames(change.stateValue)).toEqual(['/dev/xvda']);
     }

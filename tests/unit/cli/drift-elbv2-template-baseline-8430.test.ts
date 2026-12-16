@@ -140,7 +140,8 @@ describe('SDK-routed listener against its template (go-to-k/cdkd#8430)', () => {
   });
 
   it('keeps a declared filled member in what --accept records, so a later revert still pairs it', async () => {
-    live.actions = describedActions({ ClientId: 'oob' });
+    // An undeclared member set out of band: the action still pairs with the template's.
+    live.actions = describedActions({ SessionCookieName: 'oob-cookie' });
     const provider = new ELBv2Provider();
     const properties = {
       LoadBalancerArn: LB,
@@ -162,7 +163,21 @@ describe('SDK-routed listener against its template (go-to-k/cdkd#8430)', () => {
       (a) => a.AuthenticateOidcConfig
     );
     expect(oidc!.AuthenticateOidcConfig!['Scope']).toBe('openid');
-    expect(oidc!.AuthenticateOidcConfig!['ClientId']).toBe('oob');
+    expect(oidc!.AuthenticateOidcConfig!['SessionCookieName']).toBe('oob-cookie');
+    // What --accept records pairs with the template on a revert: Cloud Control
+    // grafts the secret item by item, never the template list whole.
+    const grafted = withDeclaredWriteOnlyValues(
+      { DefaultActions: change!.awsValue },
+      { DefaultActions: properties.DefaultActions },
+      ['DefaultActions'],
+      [['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret']]
+    );
+    expect(grafted.wholesale).toEqual([]);
+    const sent = (grafted.properties['DefaultActions'] as Array<{ AuthenticateOidcConfig?: Record<string, unknown> }>).find(
+      (a) => a.AuthenticateOidcConfig
+    );
+    expect(sent!.AuthenticateOidcConfig!['ClientSecret']).toBe('literal-oidc-secret');
+    expect(sent!.AuthenticateOidcConfig!['SessionCookieName']).toBe('oob-cookie');
   });
 
   it('is clean for a forward action read back with its one-target ForwardConfig', async () => {

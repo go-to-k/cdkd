@@ -76,6 +76,20 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
     expect(kept.map((c) => c.path)).toEqual([row.path[0]]);
     expect(JSON.stringify(kept[0]!.awsValue)).toContain(JSON.stringify(row.value));
     expect(JSON.stringify(kept[0]!.stateValue)).toContain(JSON.stringify(row.value));
+    // Declared in one element, omitted in another (#8077's mixed list): AWS
+    // filling the other is still no drift.
+    const list = row.path[0]!;
+    const elementWith = (value: unknown, keep: string) => ({
+      ...(bagAt(row.path, value)[list] as Array<Record<string, unknown>>)[0]!,
+      Keep: keep,
+    });
+    expect(
+      drifted(
+        row.type,
+        { [list]: [elementWith(row.value, 'a'), elementWith(undefined, 'b')] },
+        { [list]: [elementWith(row.value, 'a'), elementWith(row.value, 'b')] }
+      )
+    ).toBe(false);
     // A scalar default the template spells as a string: not drift, against
     // the type's schema (a sent side).
     if (typeof row.value === 'number' || typeof row.value === 'boolean') {
@@ -113,6 +127,10 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
         [list]: [{ Type: 'forward', TargetGroupArn: tg, ForwardConfig: config, ...extra }],
       });
       expect(drifted(type, declared, read(expansion))).toBe(false);
+      // An SDK read leaves absent members `undefined`: still the expansion.
+      expect(
+        drifted(type, declared, read({ ...expansion, TargetGroupStickinessConfig: { Enabled: false, DurationSeconds: undefined } }))
+      ).toBe(false);
       for (const changed of [
         { ...expansion, TargetGroups: [{ TargetGroupArn: tg, Weight: 2 }] },
         { ...expansion, TargetGroups: [{ TargetGroupArn: `${tg}0`, Weight: 1 }] },
