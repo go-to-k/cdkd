@@ -15,6 +15,7 @@ vi.mock('@aws-sdk/client-elastic-load-balancing-v2', async (importOriginal) => (
 }));
 
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { withDeclaredWriteOnlyValues } from '../../../src/cli/commands/drift/revert-write-only.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -252,5 +253,31 @@ describe('Cloud Control-routed listener rule against its template (go-to-k/cdkd#
       },
     ];
     await expect(drift(declared, read)).resolves.toEqual([]);
+  });
+});
+
+describe('the Cloud Control revert pairs a template action whose SessionTimeout is a string (go-to-k/cdkd#8430)', () => {
+  it('grafts the write-only secret into the read action that differs only by the scalar type', () => {
+    const read = [
+      {
+        Order: 1,
+        Type: 'authenticate-oidc',
+        AuthenticateOidcConfig: { ...ENDPOINTS, ...FILLED, SessionTimeout: 3600 },
+      },
+    ];
+    const declared = [
+      {
+        Type: 'authenticate-oidc',
+        Order: 1,
+        AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: '3600', ClientSecret: 'literal-oidc-secret' },
+      },
+    ];
+    const out = withDeclaredWriteOnlyValues({ Actions: read }, { Actions: declared }, ['Actions'], [
+      ['Actions', '*', 'AuthenticateOidcConfig', 'ClientSecret'],
+    ]);
+    expect(out.wholesale).toEqual([]);
+    const [action] = out.properties['Actions'] as Array<{ AuthenticateOidcConfig: Record<string, unknown> }>;
+    expect(action!.AuthenticateOidcConfig['ClientSecret']).toBe('literal-oidc-secret');
+    expect(action!.AuthenticateOidcConfig['Scope']).toBe('openid');
   });
 });
