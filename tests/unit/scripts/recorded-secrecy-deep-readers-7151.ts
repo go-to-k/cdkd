@@ -112,6 +112,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the redacted live readback, not a record: a hit only adds the path to the `--accept` refusal set",
   },
+  "src/cli/commands/drift/write-only-gaps.ts#sendable#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#8427: an SDK revert's write-only fill, the verdict of the Cloud Control resend list: a wider `masked` would leave out a value the record holds in plaintext, which changes what is written",
+  },
   "src/cli/commands/drift/revert-live-values.ts#collect#isMaskLeaf(b)": {
     count: 1,
     why: "the revert's desired bag at uncertified paths: a hit registers the live value as a mask-only needle, which masks more",
