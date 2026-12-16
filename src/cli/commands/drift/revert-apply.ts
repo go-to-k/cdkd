@@ -56,7 +56,7 @@ import {
 import type { ApplyRevertUpdateArgs } from './revert-outcome.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { sentDiffPaths } from './revert-verify.js';
-import { withWriteOnlyGapsFilled } from './write-only-gaps.js';
+import { withWriteOnlyGapsFilled, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   siblingRevertRefusal,
   stackResourceTypes,
@@ -93,8 +93,6 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     revertBaseline,
     newProperties,
   } = args;
-  // What went out: `newProperties` with an SDK route's write-only gaps filled.
-  let sendBag = newProperties;
   try {
     // go-to-k/cdkd#5487: the deploy's convergence step. The
     // previous side is already AWS's; this refuses a name AWS is
@@ -149,7 +147,6 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           `template's. AWS may refuse this update.`
       );
     }
-    sendBag = gaps.desired;
     // go-to-k/cdkd#7896: sent in the schema's scalar types, as a deploy sends a
     // bag: a baseline an older cdkd (or `cdkd import`) recorded as the template
     // spelled it is otherwise refused by Cloud Control and the JSON-protocol
@@ -368,7 +365,16 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // succeeded revert to exit 2.
     try {
       if (updateResult?.effectiveProperties) {
-        const delta = collectNarrowedTopLevelKeys(sendBag, updateResult.effectiveProperties);
+        // go-to-k/cdkd#8427: a filled write-only member is one the read never
+        // returns, so it never enters a baseline from a provider's echo.
+        const effective = args.writeOnlyGaps
+          ? withoutUnreadWriteOnlyLeaves(
+              updateResult.effectiveProperties,
+              {},
+              args.writeOnlyGaps.paths
+            )
+          : updateResult.effectiveProperties;
+        const delta = collectNarrowedTopLevelKeys(newProperties, effective);
         narrowedKeys = Object.keys(delta);
         if (narrowedKeys.length > 0) {
           // Issue #1914: the delta is the provider's echo of a bag we

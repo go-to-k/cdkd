@@ -2,22 +2,22 @@
  * `cdkd drift`: the schema's write-only positions a read cannot return, on
  * every read route (go-to-k/cdkd#8427, go-to-k/cdkd#8428).
  *
- * No read returns a write-only value (an `authenticate-oidc` action's
- * `ClientSecret` under `DefaultActions.*.AuthenticateOidcConfig`), whichever
- * route read it: a Cloud Control read or an SDK provider's `readCurrentState`.
- * Two consumers need the gap closed:
- * - the comparison (`computeDriftChanges`, also `cdkd import`'s): a template
- *   baseline's declared value at such a position, which the read lacks, is not
- *   drift, and must not be printed by `drift --json`
- *   ({@link withoutUnreadWriteOnlyLeaves});
+ * A Cloud Control read never returns a schema write-only value; an SDK
+ * provider's read returns what its provider says it does, so a position it
+ * cannot return is the provider's `getDriftUnknownPaths` entry, `*` for a list
+ * element (an `authenticate-oidc` action's
+ * `DefaultActions.*.AuthenticateOidcConfig.ClientSecret`). Two consumers need
+ * those positions:
+ * - the comparison (`computeDriftChanges`, also `cdkd import`'s): a declared
+ *   value there is not drift and must not be printed by `drift --json`
+ *   ({@link withoutUnreadWriteOnlyLeaves}, {@link unknownListPaths});
  * - an SDK-routed `drift --revert`: its update is built from the read, so a
  *   provider that sends a container whole (`ModifyListener`'s
- *   `DefaultActions`) would send it without the write-only member AWS needs
+ *   `DefaultActions`) would send it without the member AWS needs
  *   ({@link withWriteOnlyGapsFilled}). The Cloud Control route grafts its own
  *   way (`revert-write-only.ts`), as its read-modify-write patch needs.
  *
- * Positions are the type's write-only paths as segments under `properties`
- * (`getSettledWriteOnlyPropertyPaths`), `*` for every list element.
+ * Paths are segments under `properties`, `*` for every list element.
  */
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
@@ -29,44 +29,28 @@ type Paths = ReadonlyArray<readonly string[]>;
 const present = (value: unknown): boolean => value !== undefined && value !== null;
 
 /**
- * Write-only paths an SDK provider's read DOES return, under another key: a
- * CloudFormation legacy spelling whose value the read reports in the current
- * one. Filling the template's legacy member into a container the read built
- * would send both spellings. Dotted, `*` for a list element.
+ * The `*` paths among a provider's `getDriftUnknownPaths`, as segments: a
+ * position inside a list its read cannot return, which no dotted ignore path
+ * can name (the comparator's ignore never crosses a list). Left out of BOTH
+ * comparison sides ({@link withoutUnreadWriteOnlyLeaves} against `{}`).
  */
-const SDK_READ_RESPELLED_WRITE_ONLY_PATHS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  // The read reports `SourceSecurityGroupId`.
-  ['AWS::EC2::SecurityGroup', new Set(['SecurityGroupIngress.*.SourceSecurityGroupName'])],
-  [
-    'AWS::S3::Bucket',
-    new Set([
-      // The read reports `Expiration` / `NoncurrentVersionExpiration` /
-      // `NoncurrentVersionTransitions` / `Transitions`, and a replication
-      // rule's prefix as its `Filter` when it has one.
-      'LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
-      'LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
-      'LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
-      'LifecycleConfiguration.Rules.*.Transition',
-      'ReplicationConfiguration.Rules.*.Prefix',
-    ]),
-  ],
-]);
-
-/** {@link SDK_READ_RESPELLED_WRITE_ONLY_PATHS}, for its staleness test. */
-export function sdkReadRespelledWriteOnlyPaths(): ReadonlyMap<string, ReadonlySet<string>> {
-  return SDK_READ_RESPELLED_WRITE_ONLY_PATHS;
+export function unknownListPaths(unknownPaths: readonly string[]): Paths {
+  return unknownPaths.filter((p) => p.split('.').includes('*')).map((p) => p.split('.'));
 }
 
 /**
  * The write-only paths an SDK-routed revert fills ({@link withWriteOnlyGapsFilled}):
- * NESTED ones, a member of a container the provider may resend whole, minus
- * those the read reports under another key. A top-level write-only key the
- * read lacks was never sent by a revert, and is not now: the class is a
- * container sent without its member (go-to-k/cdkd#8427).
+ * the schema's NESTED write-only paths its provider declares its read cannot
+ * return (`getDriftUnknownPaths`). Only the provider knows what its read
+ * returns: an SDK read can carry a schema write-only member (S3's rule-level
+ * `ExpiredObjectDeleteMarker`), or its current spelling, and filling the
+ * template's value there would send it twice or hide a removal. A top-level
+ * write-only key is never filled: the class is a container sent without its
+ * member (go-to-k/cdkd#8427).
  */
-export function sdkRevertFillPaths(resourceType: string, paths: Paths): Paths {
-  const respelled = SDK_READ_RESPELLED_WRITE_ONLY_PATHS.get(resourceType);
-  return paths.filter((path) => path.length > 1 && !respelled?.has(path.join('.')));
+export function sdkRevertFillPaths(paths: Paths, declaredUnknown: readonly string[]): Paths {
+  const declared = new Set(declaredUnknown);
+  return paths.filter((path) => path.length > 1 && declared.has(path.join('.')));
 }
 
 /**
@@ -125,8 +109,9 @@ function dropUnread(node: unknown, read: unknown, path: readonly string[]): unkn
  * The top-level keys an SDK-routed `drift --revert` fills write-only values
  * into ({@link withWriteOnlyGapsFilled}), in path order: a key holding a
  * write-only position the template (`properties`) declares a sendable value
- * at and the read (`aws`) holds none at. Sendable: no redaction mask and no
- * intrinsic object (a `{{resolve:...}}` reference is sent as the revert
+ * at and the read (`aws`) holds none at, inside a container the read holds
+ * (the bag the fill writes into is built from it). Sendable: no redaction mask
+ * and no intrinsic object (a `{{resolve:...}}` reference is sent as the revert
  * resolved it). Printed by the plan, so the confirmation names the write.
  */
 export function sdkRevertWriteOnlyNames(
@@ -142,6 +127,7 @@ export function sdkRevertWriteOnlyNames(
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
+    if (path.length > 1 && valuesAt(aws, path.slice(0, -1)).length === 0) continue;
     names.push(name);
   }
   return names;
@@ -173,9 +159,10 @@ export interface WriteOnlyGapsResult {
  * `paths` are the caller's choice ({@link sdkRevertFillPaths}); a path of
  * one segment fills a top-level key both sides lack. A container `desired`
  * lacks is never created below the top level; `previous` is filled only
- * where it holds the container too. A `*`
- * pairs `desired`'s items with the template's ({@link pairItems}), then
- * `previous`'s; an unmatched `desired` list is left as it is (`skipped`).
+ * where it holds the container too. A `*` pairs each `desired` item with a
+ * template item ({@link pairItems}), and `previous`'s by the same template
+ * item; an item with no unique partner is left as it is, `skipped` when a
+ * template item holding a value there partners no `desired` item.
  * Never mutates its inputs; identity when nothing was filled.
  */
 export function withWriteOnlyGapsFilled(
@@ -234,15 +221,17 @@ function fill(
   if (segment === '*') {
     if (!Array.isArray(t) || !Array.isArray(d)) return { d, p, skipped: false };
     const dPartners = pairItems(d, t, below);
-    if (!dPartners) return { d, p, skipped: true };
+    // A template item holding a value to fill that no desired item partners.
+    let skipped = t.some((item, k) => valuesAt(item, rest).length > 0 && !dPartners.includes(k));
     const pList = Array.isArray(p) ? p : undefined;
-    const pPartners = pList ? pairItems(pList, t, below) : undefined;
-    let skipped = false;
+    const pPartners = pList ? pairItems(pList, t, below) : [];
     const nextP = pList ? [...pList] : undefined;
     let pChanged = false;
     const nextD = d.map((element, index) => {
-      const partner = dPartners[index];
-      const pIndex = pPartners ? pPartners.indexOf(partner) : -1;
+      const k = dPartners[index];
+      if (k === undefined) return element;
+      const partner = t[k];
+      const pIndex = pPartners.indexOf(k);
       const result = fill(
         element,
         pIndex === -1 ? undefined : pList![pIndex],
@@ -289,31 +278,28 @@ function fill(
 }
 
 /**
- * For each item of `bag`, its partner in `template`, or `undefined` when the
- * lists do not match one to one: a template item partners a bag item when
- * every template leaf outside the write-only paths equals the bag's there,
- * scalars compared by their text (a template's `SessionTimeout: "604800"`
- * reads back as a number); keys only the bag holds (AWS defaults) are
- * ignored. Equal lengths and a unique partner both ways, never a guess.
+ * For each item of `bag`, the index of its partner in `template`, or
+ * `undefined`: a template item partners a bag item when every template leaf
+ * outside the write-only paths equals the bag's there, scalars compared by
+ * their text (a template's `SessionTimeout: "604800"` reads back as a number);
+ * keys only the bag holds (AWS defaults) are ignored. Item by item, so an
+ * `--accept`ed sibling item does not unpair the rest; a partner must be unique
+ * both ways, never a guess.
  */
 function pairItems(
   bag: readonly unknown[],
   template: readonly unknown[],
   writeOnly: Paths
-): unknown[] | undefined {
-  if (bag.length !== template.length) return undefined;
+): Array<number | undefined> {
   const shapes = template.map((item) => withoutPaths(item, writeOnly));
-  const partners: unknown[] = [];
-  const used = new Set<number>();
-  for (const item of bag) {
-    const candidates = shapes
-      .map((shape, index) => (covers(shape, item) ? index : -1))
-      .filter((index) => index !== -1);
-    if (candidates.length !== 1 || used.has(candidates[0]!)) return undefined;
-    used.add(candidates[0]!);
-    partners.push(template[candidates[0]!]);
-  }
-  return partners;
+  const candidates = bag.map((item) =>
+    shapes.flatMap((shape, index) => (covers(shape, item) ? [index] : []))
+  );
+  return candidates.map((own) =>
+    own.length === 1 && candidates.filter((c) => c.includes(own[0]!)).length === 1
+      ? own[0]
+      : undefined
+  );
 }
 
 function withoutPaths(value: unknown, paths: Paths): unknown {

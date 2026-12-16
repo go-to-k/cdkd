@@ -177,6 +177,13 @@ as `AuthParameters` is reverted to the recorded state, including a value you
 took with `--accept`. The plan lists those properties on a line starting
 `+ also sends the template's write-only fields of`.
 
+A resource cdkd updates through its own provider gets the same for a nested
+write-only field the provider cannot read back, such as an
+`authenticate-oidc` listener action's `ClientSecret`, which `ModifyListener`
+requires. Only that field comes from the template, and the plan names it the
+same way. A list item cdkd cannot match to one of the template's is sent as
+read, with a warning.
+
 To know which fields are write-only, cdkd reads the type's schema
 (`cloudformation:DescribeType`). When that read fails twice, for example under
 heavy throttling or without the permission, cdkd warns and takes the fields from

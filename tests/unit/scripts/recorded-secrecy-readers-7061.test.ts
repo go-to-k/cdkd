@@ -1160,7 +1160,8 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/cli/commands/drift/revert-write-only.ts#revertWriteOnlyResendNames#holdsMaskLeaf(value)': {
     count: 1,
     why: 'the write-only resend list: a wider `masked` would drop from the revert a key the record holds in plaintext, which changes what is written',
-  },  'src/deployment/intrinsic-resolver/getatt-heal.ts#usableHealedAttribute#carriesSecretMask(value)': {
+  },
+  'src/deployment/intrinsic-resolver/getatt-heal.ts#usableHealedAttribute#carriesSecretMask(value)': {
     count: 1,
     why: "a live read's attributes (the heal's outcome), not a record: no provenance field is in hand",
   },

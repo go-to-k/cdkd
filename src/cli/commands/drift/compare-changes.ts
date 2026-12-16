@@ -53,7 +53,7 @@ import {
 } from '../../../provisioning/sibling-owned-members.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { hasOwnKey, ownValue, nullPrototypeRecord } from '../../../utils/own-keys.js';
-import { withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
+import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   PATTERN_B_NAME_PROPERTIES,
   derivesPatternBName,
@@ -345,18 +345,25 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
     ...preFixIgnorePaths,
     ...readOnlyIgnorePaths,
   ];
-  // go-to-k/cdkd#6854 / #8428: no read returns a write-only value, on any
-  // route, so against the template baseline a declared one read as removed
-  // (inside a list too: an OIDC action's `ClientSecret`), and `--json`
-  // printed it. Left out of the baseline wherever the read holds nothing
-  // there; only without an observed baseline, which is itself a read.
+  // go-to-k/cdkd#6854 / #8428: a Cloud Control read never returns a
+  // write-only value, so against the template baseline a declared one read
+  // as removed (inside a list too: a rule's OIDC `ClientSecret`), and
+  // `--json` printed it. Left out of the baseline wherever the read holds
+  // nothing there; only without an observed baseline, which is itself a read.
   const writeOnlyPaths =
     !useObserved && writeOnlyPathsLookup ? ((await writeOnlyPathsLookup) ?? []) : [];
-  const comparedBaseline =
+  // go-to-k/cdkd#8428: a provider's unknown path through a list (`*`), which
+  // the comparator's ignore cannot cross, leaves both sides on any baseline.
+  const unreadListPaths = unknownListPaths(ignorePaths);
+  let comparedBaseline =
     writeOnlyPaths.length > 0
       ? withoutUnreadWriteOnlyLeaves(grantBaseline, paired.aws, writeOnlyPaths)
       : grantBaseline;
   let comparedAws = paired.aws;
+  if (unreadListPaths.length > 0) {
+    comparedBaseline = withoutUnreadWriteOnlyLeaves(comparedBaseline, {}, unreadListPaths);
+    comparedAws = withoutUnreadWriteOnlyLeaves(comparedAws, {}, unreadListPaths);
+  }
   if (!useObserved && resource.provisionedBy === 'cc-api') {
     comparedAws = alignDeclaredElbv2Attributes(
       resource.resourceType,

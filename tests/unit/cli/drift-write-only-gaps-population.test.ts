@@ -1,35 +1,37 @@
 /**
  * go-to-k/cdkd#8427 / #8428: drift's write-only handling over EVERY registry
  * type's write-only paths (the committed snapshot), nested and under lists
- * included, whichever route reads the type. For each type a template holding a
- * sentinel at every write-only position, and a read holding the same
- * containers without them (no read returns a write-only value):
- * - the comparison's baseline (`withoutUnreadWriteOnlyLeaves`) equals the read
- *   and holds no sentinel, so nothing drifts and `--json` prints none;
- * - an SDK revert names every top-level key holding a nested one it fills
- *   (`sdkRevertFillPaths`, `sdkRevertWriteOnlyNames`), and fills each on BOTH
- *   sides (`withWriteOnlyGapsFilled`), so the update sees the template's value.
- * A new type, or a new path on an old one, is covered by construction.
+ * included. For each type a template holding a sentinel at every write-only
+ * position, and a read holding the same containers without them:
+ * - a Cloud Control comparison's baseline (`withoutUnreadWriteOnlyLeaves`)
+ *   equals the read and holds no sentinel, so nothing drifts and `--json`
+ *   prints none;
+ * - an SDK revert whose provider declares the nested positions unreadable
+ *   names every top-level key holding one (`sdkRevertFillPaths`,
+ *   `sdkRevertWriteOnlyNames`) and fills each on BOTH sides
+ *   (`withWriteOnlyGapsFilled`).
+ * And every SDK-registered type's write-only list path is DECIDED: its provider
+ * declares it unreadable (`getDriftUnknownPaths`, so it leaves both comparison
+ * sides and a revert fills it), or it is in the shrink-only list of paths an
+ * SDK read compares, so a new type or path fails until someone decides it.
  */
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vite-plus/test';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
 import {
-  sdkReadRespelledWriteOnlyPaths,
   sdkRevertFillPaths,
   sdkRevertWriteOnlyNames,
+  unknownListPaths,
   withWriteOnlyGapsFilled,
   withoutUnreadWriteOnlyLeaves,
 } from '../../../src/cli/commands/drift/write-only-gaps.js';
+import { loadProviderRegistries } from '../_provider-registries.js';
 
 const SENTINEL = 'wo-sentinel-8427';
 type Bag = Record<string, unknown>;
+type Paths = ReadonlyArray<readonly string[]>;
 
-/** The containers of every path, a sentinel leaf at each of `leaves` (`true`: all). */
-function build(
-  paths: ReadonlyArray<readonly string[]>,
-  leafPaths: boolean | ReadonlyArray<readonly string[]>
-): Bag {
+/** The containers of every path, a sentinel leaf at each of `leafPaths` (`true`: all). */
+function build(paths: Paths, leafPaths: boolean | Paths): Bag {
   const root: Bag = {};
   for (const path of paths) {
     const leaves = leafPaths === true || (leafPaths !== false && leafPaths.includes(path));
@@ -60,16 +62,43 @@ function build(
   return root;
 }
 
-/** Each type's paths, those leading through a leaf another path set left out. */
+/** Each type's paths, and the leaves among them (a strict prefix of another names a container). */
 const population = [...WRITE_ONLY_PATHS_SNAPSHOT]
   .filter(([, paths]) => paths.length > 0)
   .map(([type, paths]) => {
-    // A path that is a strict prefix of another names a container, not a leaf.
     const leaves = paths.filter(
       (p) => p.length > 0 && !paths.some((q) => q.length > p.length && p.every((s, i) => q[i] === s))
     );
     return { type, paths, leaves };
   });
+
+/**
+ * SDK-registered types' write-only list paths their read is compared on, as
+ * before go-to-k/cdkd#8428: the provider declares none of them unreadable.
+ * SHRINK-ONLY: a path leaves when its provider declares it (or its read is
+ * shown to return it, then say so here); a new one is decided, not appended.
+ */
+const SDK_LIST_WRITE_ONLY_COMPARED = new Set([
+  'AWS::CertificateManager::Certificate DomainValidationOptions.*.HostedZoneId',
+  'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes.*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+  'AWS::DynamoDB::GlobalTable Replicas.*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+  'AWS::DynamoDB::GlobalTable Replicas.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+  'AWS::EC2::Instance BlockDeviceMappings.*.NoDevice',
+  'AWS::EC2::Instance BlockDeviceMappings.*.VirtualName',
+  'AWS::EC2::SecurityGroup SecurityGroupIngress.*.SourceSecurityGroupName',
+  'AWS::EFS::FileSystem ReplicationConfiguration.Destinations.*.AvailabilityZoneName',
+  'AWS::EFS::FileSystem ReplicationConfiguration.Destinations.*.KmsKeyId',
+  'AWS::EMR::InstanceFleetConfig InstanceTypeConfigs.*.EbsConfiguration.EbsBlockDeviceConfigs.*.VolumesPerInstance',
+  'AWS::EMR::InstanceGroupConfig EbsConfiguration.EbsBlockDeviceConfigs.*.VolumesPerInstance',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ValidationConnection',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
+  'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
+  'AWS::S3::Bucket LifecycleConfiguration.Rules.*.ExpiredObjectDeleteMarker',
+  'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionExpirationInDays',
+  'AWS::S3::Bucket LifecycleConfiguration.Rules.*.NoncurrentVersionTransition',
+  'AWS::S3::Bucket LifecycleConfiguration.Rules.*.Transition',
+  'AWS::S3::Bucket ReplicationConfiguration.Rules.*.Prefix',
+]);
 
 describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, #8428)', () => {
   it('covers the population, nested and list paths included', () => {
@@ -86,19 +115,43 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
     );
   });
 
-  it('covers every SDK-routed type with a nested write-only path', () => {
-    const source = readFileSync('src/provisioning/register-providers.ts', 'utf8');
-    const sdkTypes = new Set([...source.matchAll(/register\(\s*'(AWS::[A-Za-z0-9:]+)'/g)].map((m) => m[1]!));
-    expect(sdkTypes.size).toBeGreaterThan(100);
-    const sdkNested = population.filter(
-      (t) => sdkTypes.has(t.type) && t.leaves.some((p) => p.length > 1)
+  it("decides every SDK-registered type's write-only list path: declared unreadable, or compared", () => {
+    const { realAws } = loadProviderRegistries();
+    const sdkTypes = realAws.getRegisteredTypes().filter((t) => t.startsWith('AWS::'));
+    expect(sdkTypes.length).toBeGreaterThan(100);
+    const declared: string[] = [];
+    const undecided: string[] = [];
+    const compared = new Set<string>();
+    for (const type of sdkTypes) {
+      const listPaths = (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).filter((p) => p.includes('*'));
+      if (listPaths.length === 0) continue;
+      const unknown = new Set(
+        realAws.getProvider(type).getDriftUnknownPaths?.(type, build(listPaths, true)) ?? []
+      );
+      for (const path of listPaths) {
+        const row = `${type} ${path.join('.')}`;
+        if (unknown.has(path.join('.'))) declared.push(row);
+        else if (SDK_LIST_WRITE_ONLY_COMPARED.has(row)) compared.add(row);
+        else undecided.push(row);
+      }
+    }
+    expect(undecided).toEqual([]);
+    expect([...SDK_LIST_WRITE_ONLY_COMPARED].filter((row) => !compared.has(row))).toEqual([]);
+    expect(declared).toContain(
+      'AWS::ElasticLoadBalancingV2::Listener DefaultActions.*.AuthenticateOidcConfig.ClientSecret'
     );
-    expect(sdkNested.length).toBeGreaterThan(15);
-    expect(sdkNested.map((t) => t.type)).toContain('AWS::ElasticLoadBalancingV2::Listener');
+  });
+
+  it('keeps a declared list path off both comparison sides, and fills only declared nested paths', () => {
+    const path = 'DefaultActions.*.AuthenticateOidcConfig.ClientSecret';
+    expect(unknownListPaths(['Top', 'A.B', path])).toEqual([path.split('.')]);
+    expect(
+      sdkRevertFillPaths([path.split('.'), ['Top'], ['Other', 'Leaf']], [path, 'Top'])
+    ).toEqual([path.split('.')]);
   });
 
   for (const { type, leaves } of population) {
-    it(`${type}: compares clean, prints no write-only value, and fills every position`, () => {
+    it(`${type}: compares clean, prints no write-only value, and fills every declared position`, () => {
       const template = build(leaves, true);
       const read = build(leaves, false);
       expect(JSON.stringify(template)).toContain(SENTINEL);
@@ -108,8 +161,11 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
       expect(baseline).toEqual(read);
       expect(JSON.stringify(baseline)).not.toContain(SENTINEL);
 
-      // An SDK revert fills the nested positions it is handed.
-      const fillPaths = sdkRevertFillPaths(type, leaves);
+      // An SDK revert whose provider declares every position unreadable.
+      const fillPaths = sdkRevertFillPaths(
+        leaves,
+        leaves.map((p) => p.join('.'))
+      );
       const names = sdkRevertWriteOnlyNames(template, read, fillPaths);
       expect(names.sort()).toEqual([...new Set(fillPaths.map((p) => p[0]!))].sort());
 
@@ -120,33 +176,4 @@ describe('write-only positions across the registry snapshot (go-to-k/cdkd#8427, 
       expect(filled.previous).toEqual(expected);
     });
   }
-
-  it('fills every nested position but the respelled ones, and no top-level key', () => {
-    const fillable = population.filter((t) => sdkRevertFillPaths(t.type, t.leaves).length > 0);
-    expect(fillable.length).toBeGreaterThan(80);
-    expect(
-      sdkRevertFillPaths('AWS::ElasticLoadBalancingV2::Listener', [
-        ['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret'],
-        ['Top'],
-      ])
-    ).toEqual([['DefaultActions', '*', 'AuthenticateOidcConfig', 'ClientSecret']]);
-    expect(
-      sdkRevertFillPaths('AWS::S3::Bucket', [
-        ['LifecycleConfiguration', 'Rules', '*', 'Transition'],
-        ['MetadataConfiguration', 'JournalTableConfiguration', 'EncryptionConfiguration'],
-      ])
-    ).toEqual([['MetadataConfiguration', 'JournalTableConfiguration', 'EncryptionConfiguration']]);
-  });
-
-  it('names only live rows in the respelled-path table: an SDK type and a snapshot write-only path', () => {
-    const source = readFileSync('src/provisioning/register-providers.ts', 'utf8');
-    const sdkTypes = new Set([...source.matchAll(/register\(\s*'(AWS::[A-Za-z0-9:]+)'/g)].map((m) => m[1]!));
-    const rows = [...sdkReadRespelledWriteOnlyPaths()];
-    expect(rows.length).toBeGreaterThan(0);
-    for (const [type, paths] of rows) {
-      expect(sdkTypes.has(type), type).toBe(true);
-      const snapshot = (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).map((p) => p.join('.'));
-      for (const path of paths) expect(snapshot, `${type} ${path}`).toContain(path);
-    }
-  });
 });

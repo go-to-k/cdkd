@@ -163,8 +163,12 @@ describe('the listener drift comparison (go-to-k/cdkd#8399)', () => {
     await expect(drift({ ...listener(extra), Tags: [] }, live)).resolves.toEqual([]);
   });
 
-  it('compares as before on AWS, where a template secret keeps the default actions in a revert payload', async () => {
-    const changes = await drift({ ...listener({ ClientSecret: 'tmpl' }), Tags: [] }, live);
+  it('leaves a template secret out on AWS too, which the read never returns (go-to-k/cdkd#8428)', async () => {
+    await expect(drift({ ...listener({ ClientSecret: 'tmpl' }), Tags: [] }, live)).resolves.toEqual([]);
+  });
+
+  it('still reports UseExistingClientSecret on AWS, where no canonicalizer folds it', async () => {
+    const changes = await drift({ ...listener({ UseExistingClientSecret: true }), Tags: [] }, live);
     expect(changes.map((c) => c.path)).toEqual(['DefaultActions']);
   });
 

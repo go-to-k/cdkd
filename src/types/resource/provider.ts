@@ -548,6 +548,11 @@ export interface ResourceProvider {
    * `['Code']` and the comparator treats that key as out-of-scope.
    *
    * Paths use dot-notation for nested keys (e.g. `'VpcConfig.SubnetIds'`).
+   * A `*` segment names every element of a list
+   * (`'DefaultActions.*.AuthenticateOidcConfig.ClientSecret'`), which the
+   * comparator's ignore cannot cross: such a path leaves both comparison
+   * sides instead, and a `drift --revert` fills a nested schema write-only
+   * one from the template (go-to-k/cdkd#8427, #8428; `write-only-gaps.ts`).
    *
    * Some paths are unknown only for a SUBSET of a type's resources, decided
    * by the resource's own configuration — API Gateway V2 `TlsConfig` is

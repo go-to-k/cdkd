@@ -807,8 +807,11 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
             resolved: resolvedDeclared,
             names: args.writeOnlyResend,
             paths: sdkRevertFillPaths(
-              outcome.resourceType,
-              getSettledWriteOnlyPropertyPaths(outcome.resourceType)
+              getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+              provider.getDriftUnknownPaths?.(
+                outcome.resourceType,
+                stateResource.properties ?? {}
+              ) ?? []
             ),
           },
         }),

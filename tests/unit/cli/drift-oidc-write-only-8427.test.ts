@@ -45,13 +45,14 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const saved = vi.fn(async (..._args: unknown[]) => '"etag-2"');
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
     listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
     verifyBucketExists: vi.fn(async () => undefined),
-    saveState: vi.fn(async () => '"etag-2"'),
+    saveState: (...args: unknown[]) => saved(...args),
   })),
 }));
 vi.mock('../../../src/state/lock-manager.js', () => ({
@@ -326,6 +327,50 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     expect(logged.lines.join('\n')).toContain(
       "could not send the template's write-only fields of DefaultActions"
     );
+  });
+
+  it('an --accepted sibling action does not keep the OIDC action from its secret', async () => {
+    live.port = 8443;
+    const accepted = observed();
+    (accepted.DefaultActions[1]!.FixedResponseConfig as Record<string, unknown>)['StatusCode'] = '404';
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: accepted })
+    );
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('ModifyListenerCommand');
+    expect(sentSecrets(input)).toEqual([LITERAL]);
+  });
+
+  it('a reference the revert cannot resolve is never sent, with a warning', async () => {
+    live.port = 8443;
+    const unresolvable = '{{resolve:ssm-secure:/cdkd/missing}}';
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(unresolvable), observedProperties: observed() })
+    );
+    const out = await runDrift(['--revert', '--yes']);
+    const sentText = JSON.stringify(sent('ModifyListenerCommand'));
+    expect(sentText).not.toContain('{{resolve:');
+    expect(out + logged.lines.join('\n')).not.toContain('resolved-oidc-secret');
+  });
+
+  it('a provider echoing what it sent as effectiveProperties records no secret in the baseline', async () => {
+    live.port = 8443;
+    const provider = registry.provider as ELBv2Provider;
+    vi.spyOn(provider, 'update').mockImplementation(async (_l, physicalId, _t, desired) => ({
+      physicalId,
+      wasReplaced: false,
+      effectiveProperties: structuredClone(desired),
+    }));
+    saved.mockClear();
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: observed() })
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(saved).toHaveBeenCalled();
+    for (const call of saved.mock.calls) {
+      const state = call[2] as StackState;
+      expect(JSON.stringify(state.resources['L']?.observedProperties ?? {})).not.toContain(LITERAL);
+    }
   });
 
   it('a masked recorded secret is never sent: the payload stays as before', async () => {

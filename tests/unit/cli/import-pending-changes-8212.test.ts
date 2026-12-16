@@ -20,6 +20,7 @@ import {
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
 import { reconcileImportedProperties } from '../../../src/cli/commands/import/pending-changes.js';
+import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -436,11 +437,11 @@ describe('reconcileImportedProperties on an SDK-routed record with a write-only 
       { resourceType: 'AWS::ElasticLoadBalancingV2::Listener', provisionedBy: 'sdk' }
     );
 
-  it("keeps the template's DefaultActions: the read never returns the client secret", async () => {
+  it("keeps the template's DefaultActions: its provider declares the client secret unreadable", async () => {
     const outcome = await reconcileImportedProperties({
       logicalId: 'Listener',
       resource: listener('literal-secret'),
-      provider: {} as never,
+      provider: new ELBv2Provider(),
       observed: { Port: 443, DefaultActions: oidc({}) },
     });
     expect(outcome.recorded).toEqual([]);
@@ -451,7 +452,7 @@ describe('reconcileImportedProperties on an SDK-routed record with a write-only 
     const outcome = await reconcileImportedProperties({
       logicalId: 'Listener',
       resource: listener('literal-secret'),
-      provider: {} as never,
+      provider: new ELBv2Provider(),
       observed: { Port: 443, DefaultActions: [{ ...oidc({})[0]!, Order: 2 }] },
     });
     expect(outcome.recorded).toEqual(['DefaultActions']);

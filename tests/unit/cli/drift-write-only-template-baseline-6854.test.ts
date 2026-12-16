@@ -251,18 +251,21 @@ describe('cdkd drift: declared write-only properties on a template-only Cloud Co
     expect(writeOnly.top).toHaveBeenCalledTimes(1);
   });
 
-  it("an SDK provider's own read leaves them out too (go-to-k/cdkd#8428)", async () => {
+  it("an SDK provider's read is compared as before, without the lookup: only the provider knows what it returns", async () => {
     routing.provisionedBy = 'sdk';
-    const { code, paths } = await runDrift();
-    expect(paths).toEqual([]);
-    expect(code).toBe(0);
-    expect(writeOnly.top).toHaveBeenCalledTimes(1);
+    const { paths } = await runDrift();
+    expect(paths).toEqual(expect.arrayContaining(['Password', 'Config.Secret', 'Items']));
+    expect(writeOnly.top).not.toHaveBeenCalled();
   });
 
-  it('an SDK read that returns a write-only value compares it', async () => {
+  it("an SDK provider's unknown path through a list leaves both sides (go-to-k/cdkd#8428)", async () => {
     routing.provisionedBy = 'sdk';
-    live = { Name: 'thing', Password: 'changed', Config: { Mode: 'a', Secret: 'x' }, Items: [{ Id: '1' }] };
+    mockRegistryGetProvider.mockImplementation(() => ({
+      readCurrentState: async () => structuredClone(live),
+      getDriftUnknownPaths: () => ['Items.*.Token'],
+    }));
     const { paths } = await runDrift();
     expect(paths).toEqual(['Config.Secret', 'Password']);
+    expect(stdout).not.toContain('"Token"');
   });
 });

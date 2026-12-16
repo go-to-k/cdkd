@@ -160,23 +160,26 @@ export async function runRevert(
         };
         if (refuseSiblingWrite([])) return [];
         const scope = regionScope(report.region);
-        const { provisionedBy } = scope.registry.getProviderFor({
+        const { provider, provisionedBy } = scope.registry.getProviderFor({
           resourceType: o.resourceType,
           provisionedBy: record.provisionedBy,
         });
         if (provisionedBy !== 'cc-api') {
           // go-to-k/cdkd#8427: an SDK provider's update is built from the
-          // read too, which holds no write-only value; the keys whose
-          // template value it fills where neither side holds one
-          // (`write-only-gaps.ts`). From the settled paths (the committed
-          // snapshot until a lookup settles): no lookup, and a type it lacks
-          // fills nothing, as before. Not on AWS Emulator, whose OIDC
-          // refusal (go-to-k/cdkd#8399) stands as it is.
+          // read too; the keys whose template value it fills at a nested
+          // write-only position its provider declares unreadable, where
+          // neither side holds one (`write-only-gaps.ts`). From the settled
+          // paths (the committed snapshot until a lookup settles): no
+          // lookup. Not on AWS Emulator, whose OIDC refusal
+          // (go-to-k/cdkd#8399) stands as it is.
           if (awsEndpointOverrideActive()) return [];
           const names = sdkRevertWriteOnlyNames(
             record.properties,
             o.awsProperties,
-            sdkRevertFillPaths(o.resourceType, getSettledWriteOnlyPropertyPaths(o.resourceType))
+            sdkRevertFillPaths(
+              getSettledWriteOnlyPropertyPaths(o.resourceType),
+              provider.getDriftUnknownPaths?.(o.resourceType, record.properties ?? {}) ?? []
+            )
           );
           if (names.length > 0 && !refuseSiblingWrite(names)) writeOnlyResend.set(o, names);
           return [];

@@ -391,6 +391,9 @@ export async function attachRegisteredTargets(
   }
 }
 
+/** The OIDC client secret's position, a schema write-only path (go-to-k/cdkd#8428). */
+const LISTENER_OIDC_CLIENT_SECRET_PATH = 'DefaultActions.*.AuthenticateOidcConfig.ClientSecret';
+
 /**
  * `Targets` is scoped PER RESOURCE (issue
  * [#1602](https://github.com/go-to-k/cdkd/issues/1602)'s seam), not switched
@@ -421,6 +424,12 @@ export function getDriftUnknownPaths(
       // orchestration flag (wait-for-provisioned opt-in) with no AWS-side
       // readback — it is not a resource property on the wire.
       return ['EnableCapacityReservationProvisionStabilize'];
+    case 'AWS::ElasticLoadBalancingV2::Listener':
+      // go-to-k/cdkd#8427 / #8428: DescribeListeners never returns an OIDC
+      // action's write-only client secret (cdkd strips the one AWS Emulator
+      // returns). Left out of both comparison sides, and a revert fills the
+      // template's value back into the action it sends (`write-only-gaps.ts`).
+      return [LISTENER_OIDC_CLIENT_SECRET_PATH];
     case 'AWS::ElasticLoadBalancingV2::TargetGroup':
       if (
         properties !== undefined &&
@@ -623,10 +632,9 @@ export async function attachTags(
  * sides drop them, so neither reads as drift. The comparator never walks into
  * a list, so no unknown path can name them. Identity when nothing applies.
  *
- * On AWS Emulator only. On AWS a template baseline's `ClientSecret` is left
- * out by drift's route-agnostic write-only handling (`write-only-gaps.ts`,
- * go-to-k/cdkd#8428), and a revert fills it back into the payload from the
- * template (go-to-k/cdkd#8427).
+ * On AWS Emulator only. On AWS the `ClientSecret` leaves both sides through
+ * {@link getDriftUnknownPaths} (go-to-k/cdkd#8428), and a revert fills it
+ * back into the payload from the template (go-to-k/cdkd#8427).
  */
 export function canonicalizeDriftProperties(
   this: ELBv2Provider,

@@ -68,7 +68,7 @@ delete_oidc_certificate() {
     set +eu
     [ -n "${OIDC_TMP}" ] && rm -rf "${OIDC_TMP}"
     [ -n "${OIDC_CERT_ARN}" ] || exit 0
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    for _ in $(seq 1 30); do
       aws acm delete-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" >/dev/null 2>&1 && exit 0
       gone_probe aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}" && exit 0
       sleep 10
@@ -130,7 +130,8 @@ OIDC_TMP=$(mktemp -d)
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_TMP}/key.pem" -out "${OIDC_TMP}/cert.pem" \
   -days 2 -subj /CN=cdkd-integ-oidc.example.com 2>/dev/null
 OIDC_CERT_ARN=$(aws acm import-certificate --region "${REGION}" --certificate "fileb://${OIDC_TMP}/cert.pem" \
-  --private-key "fileb://${OIDC_TMP}/key.pem" --query CertificateArn --output text)
+  --private-key "fileb://${OIDC_TMP}/key.pem" --tags Key=cdkd-integ,Value=alb-listener-rule-update \
+  --query CertificateArn --output text)
 case "${OIDC_CERT_ARN}" in arn:aws*:acm:*:certificate/?*) ;; *) echo "FAIL: no imported certificate ARN: '${OIDC_CERT_ARN}'" >&2; exit 1 ;; esac
 export CDKD_TEST_OIDC_CERT_ARN="${OIDC_CERT_ARN}"
 

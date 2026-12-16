@@ -52,6 +52,23 @@ describe('sdkRevertWriteOnlyNames', () => {
     ).toEqual(['DefaultActions']);
   });
 
+  it('never names a position whose container the read lacks: nothing would be filled there', () => {
+    expect(
+      sdkRevertWriteOnlyNames(
+        { LoginProfile: { Password: 'p' } },
+        {},
+        [['LoginProfile', 'Password']]
+      )
+    ).toEqual([]);
+    expect(
+      sdkRevertWriteOnlyNames(
+        { LoginProfile: { Password: 'p' } },
+        { LoginProfile: { PasswordResetRequired: false } },
+        [['LoginProfile', 'Password']]
+      )
+    ).toEqual(['LoginProfile']);
+  });
+
   it('never names a mask, an intrinsic, a value the read holds, or no declaration', () => {
     const paths = [ACTIONS];
     expect(sdkRevertWriteOnlyNames({ DefaultActions: [oidc({ ClientSecret: '***' })] }, read, paths)).toEqual([]);
@@ -92,9 +109,8 @@ describe('withWriteOnlyGapsFilled', () => {
     expect(out.previous).toBe(previous);
   });
 
-  it('skips a list that does not pair one to one, leaving it as it is', () => {
+  it('skips an item with no unique partner, leaving it as it is', () => {
     for (const desired of [
-      { DefaultActions: [oidc()] },
       { DefaultActions: [oidc({ ClientId: 'other' }), fixed] },
       { DefaultActions: [oidc(), oidc()] },
     ]) {
@@ -102,6 +118,26 @@ describe('withWriteOnlyGapsFilled', () => {
       expect(out.skipped).toEqual(['DefaultActions']);
       expect(out.desired).toBe(desired);
     }
+  });
+
+  it('pairs item by item: an --accepted sibling item, or a missing one, unpairs nothing else', () => {
+    const acceptedFixed = { ...fixed, FixedResponseConfig: { StatusCode: '404' } };
+    for (const desired of [
+      { DefaultActions: [oidc(), acceptedFixed] },
+      { DefaultActions: [oidc()] },
+    ]) {
+      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+      expect(out.skipped).toEqual([]);
+      expect((out.desired['DefaultActions'] as unknown[])[0]).toEqual(oidc({ ClientSecret: 's' }));
+    }
+  });
+
+  it("fills the previous side's item by its template partner, not by index", () => {
+    const desired = { DefaultActions: [oidc(), fixed] };
+    const previous = { DefaultActions: [fixed, oidc()] };
+    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS]);
+    expect(out.desired).toEqual({ DefaultActions: [oidc({ ClientSecret: 's' }), fixed] });
+    expect(out.previous).toEqual({ DefaultActions: [fixed, oidc({ ClientSecret: 's' })] });
   });
 
   it('never fills a mask, a surviving reference or an intrinsic', () => {
