@@ -300,4 +300,3 @@ describe('a revert pairs an action whose nested target groups AWS reordered (go-
     expect(out.wholesale).toEqual(['L']);
   });
 });
-
