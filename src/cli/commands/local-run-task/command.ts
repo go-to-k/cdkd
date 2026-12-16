@@ -81,7 +81,7 @@ import {
   planTaskRoleCredentials,
   resolveTaskCredentialChannels,
 } from './credentials.js';
-import { resolveRunTaskImageOverride } from './image-override.js';
+import { buildRunTaskImageOverride, selectRunTaskImageOverride } from './image-override.js';
 
 /**
  * `cdkd local run-task <target>` — Phase 1 of the ECS local-execution
@@ -381,59 +381,10 @@ async function runTask(
       options
     );
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
-    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
-    // resolution in env vars / secrets. The sync `parseContainerDefinition`
-    // pass dropped these with a warn-and-drop entry; the async post-pass
-    // re-attempts them via the active state provider when the template
-    // actually references a cross-stack output.
-    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
-    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
-    const crossStack =
-      stateProvider && taskNeeds.needsCrossStackResolver
-        ? prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
-        : undefined;
-    // Mixed mode: a container routed apart runs its own post-pass there
-    // (go-to-k/cdkd#8417); the base pass below skips it.
-    const routedApart = await applyPerContainerNames(
-      task,
-      target,
-      stacks,
-      candidate,
-      options,
-      imageContext,
-      crossStack
-    );
-    // An uncovered same-stack ECR image that nothing can cover any more (no
-    // `--image-override`, and no boot prompt: not a terminal, or
-    // `--no-interactive-overrides`) refuses HERE, before an `--assume-task-role`
-    // STS call or a credentials file. Otherwise the check after the override
-    // pass below decides (go-to-k/cdkd#5768).
-    const canPrompt =
-      options.interactiveOverrides !== false &&
-      Boolean(process.stdin.isTTY && process.stdout.isTTY);
-    if (!options.imageOverride?.length && !canPrompt) assertEcsTaskImagesResolvable(task);
-    logger.info(
-      `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
-    );
-
-    if (crossStack) {
-      // Every container routed apart already ran its own pass.
-      if (task.containers.some((c) => !routedApart.has(c.name))) {
-        await runCrossStackPostPass(task, imageContext, crossStack, options, {
-          except: routedApart,
-        });
-      }
-    } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
-      logger.warn(
-        'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +
-          'Pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to substitute them against deployed state.'
-      );
-    }
-    // A Command / EntryPoint / HealthCheck.Command element still unresolved
-    // refuses here, before any credential or container work: running without
-    // it runs a different command (go-to-k/cdkd#6271).
-    assertEcsTaskCommandsResolved(task);
-
+    // Registered before the override selection below: its boot prompt can wait
+    // on stdin, and a SIGTERM there must still run `cleanup` (the `--ca-bundle`
+    // temp directory and the state provider), as it did when the prompt ran
+    // later (go-to-k/cdkd#8422).
     // Double-^C exits 130 immediately (matches `cdkd local start-api`).
     // SIGTERM takes the same path and exits 143 (go-to-k/cdkd#6285): before,
     // it skipped this teardown and left the containers and the per-task
@@ -480,6 +431,64 @@ async function runTask(
       void cleanup().then(() => process.exit(shutdownSignalExitCode(signal)));
     };
     removeSignalHandlers = onShutdownSignals(onShutdownSignal);
+
+    // `--image-override` SELECTION (the boot prompt, the orphan check, the image
+    // assertion, `--strict-overrides`) runs before the per-container and
+    // cross-stack reads, the `--assume-task-role` STS call and the credentials
+    // file: an image that cannot be resolved and that no override replaces, on
+    // any container, refuses here with its own message (go-to-k/cdkd#5768,
+    // #8418, #8422). Resolving the task above may already have read the state
+    // record and the caller identity, which the images need.
+    // The `docker build` stays below, after the credential checks.
+    const imageOverrideSelection = await selectRunTaskImageOverride({
+      task,
+      target,
+      options,
+      cwd: process.cwd(),
+    });
+    // Issue #454 — cross-stack `Fn::ImportValue` / `Fn::GetStackOutput`
+    // resolution in env vars / secrets. The sync `parseContainerDefinition`
+    // pass dropped these with a warn-and-drop entry; the async post-pass
+    // re-attempts them via the active state provider when the template
+    // actually references a cross-stack output.
+    const taskStack = stacks.find((s) => s.stackName === task.stack.stackName) ?? task.stack;
+    const taskNeeds = detectEcsImageResolutionNeeds(taskStack);
+    const crossStack =
+      stateProvider && taskNeeds.needsCrossStackResolver
+        ? prepareCrossStackPass(task, stateProvider, stateRecordRegion, options)
+        : undefined;
+    // Mixed mode: a container routed apart runs its own post-pass there
+    // (go-to-k/cdkd#8417); the base pass below skips it.
+    const routedApart = await applyPerContainerNames(
+      task,
+      target,
+      stacks,
+      candidate,
+      options,
+      imageContext,
+      crossStack
+    );
+    logger.info(
+      `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
+    );
+
+    if (crossStack) {
+      // Every container routed apart already ran its own pass.
+      if (task.containers.some((c) => !routedApart.has(c.name))) {
+        await runCrossStackPostPass(task, imageContext, crossStack, options, {
+          except: routedApart,
+        });
+      }
+    } else if (!stateProvider && taskNeeds.needsCrossStackResolver) {
+      logger.warn(
+        'Container Environment / Secrets / Command entries contain Fn::ImportValue / Fn::GetStackOutput intrinsics. ' +
+          'Pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to substitute them against deployed state.'
+      );
+    }
+    // A Command / EntryPoint / HealthCheck.Command element still unresolved
+    // refuses here, before any credential or container work: running without
+    // it runs a different command (go-to-k/cdkd#6271).
+    assertEcsTaskCommandsResolved(task);
 
     // `--assume-task-role` branches: bare flag (boolean `true`) uses the
     // task definition's resolved `TaskRoleArn`; otherwise the user-supplied
@@ -610,21 +619,17 @@ async function runTask(
     if (hostGatewayExtraHosts.length > 0) runOpts.hostGatewayExtraHosts = hostGatewayExtraHosts;
     if (stateProvider) runOpts.stateSourceGiven = true;
 
-    // go-to-k/cdkd#5768 — `--image-override`: rebuild a pinned
-    // (deployed-registry) task-def image from a local Dockerfile and thread
-    // the built tag into the run.
-    const imageOverrideResult = await resolveRunTaskImageOverride({
-      task,
-      target,
-      options,
-      cwd: process.cwd(),
-    });
+    // go-to-k/cdkd#5768 — `--image-override`: rebuild the pinned
+    // (deployed-registry) task-def image selected above from a local
+    // Dockerfile and thread the built tag into the run.
+    const imageOverrideResult = await buildRunTaskImageOverride(imageOverrideSelection);
     if (imageOverrideResult.imageOverrideByContainer) {
       runOpts.imageOverrideByContainer = imageOverrideResult.imageOverrideByContainer;
     }
-    // A same-stack ECR image no override covered has no URI to pull: refuse it
-    // before the task network or any container exists (and before the
-    // "local edits will not take effect" warning, which would mislead).
+    // The selection above already refused an image no override covers; this
+    // re-check pins that against the override actually built, before the task
+    // network or any container exists (and before the "local edits will not
+    // take effect" warning, which would mislead).
     assertEcsTaskImagesResolvable(task, runOpts.imageOverrideByContainer);
     if (!imageOverrideResult.imageOverrideByContainer && imageOverrideResult.pinnedUncovered) {
       logger.warn(
