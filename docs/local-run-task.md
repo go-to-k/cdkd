@@ -546,7 +546,8 @@ so only one task can run at a time. While a recorded task's network still
 exists, `run-task` refuses before synthesis. The error names each such task's
 ID, its target and the `local stop-task` command that removes it. Stop it, or
 pass `--replace` to stop the recorded tasks of the same target first. A task of
-another target still refuses the run. With `--replace`, the old tasks are
+another target still refuses the run. `--replace` skips a task of the target
+recorded on another Docker engine, which does not hold this engine's subnet. With `--replace`, the old tasks are
 stopped before synthesis, so they are gone even if the new run then fails.
 
 Podman, nerdctl and finch retain the manual cleanup workflow. With these

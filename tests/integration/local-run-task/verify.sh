@@ -26,6 +26,7 @@ TARGET="CdkdLocalRunTaskFixture/NginxTask"
 PROFILE_DIR=""
 SHIM_DIR=""
 FILL_DIR=""
+T7_HOME=""
 TASK_PID=""
 
 cleanup() {
@@ -37,6 +38,7 @@ cleanup() {
   [[ -n "${PROFILE_DIR:-}" ]] && rm -rf "${PROFILE_DIR}" || true
   [[ -n "${SHIM_DIR:-}" ]] && rm -rf "${SHIM_DIR}" || true
   [[ -n "${FILL_DIR:-}" ]] && rm -rf "${FILL_DIR}" || true
+  [[ -n "${T7_HOME:-}" ]] && rm -rf "${T7_HOME}" || true
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -427,9 +429,15 @@ FIXTURE_TASK_ID=""
 # subnet. The next run-task refuses before synthesis and names it, and
 # `stop-task --target` / `run-task --replace` remove the target's tasks. Only
 # this fixture's target is ever stopped, never `--all`: that would stop other
-# retained tasks on this Docker engine.
+# retained tasks on this Docker engine. The task records live under a HOME of
+# this stage's own, so a record another run left for the same target (or one
+# from another Docker engine) is neither stopped nor in the way; DOCKER_CONFIG
+# keeps the Docker context the rest of the fixture uses.
 echo "==> [7/7] a live detached task refuses the next run; stop-task --target and --replace clear it"
 REFUSE_LOG="${SHIM_DIR}/refuse.log"
+T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
+CDKD_OUTER="${CDKD}"
+CDKD="env HOME=${T7_HOME} DOCKER_CONFIG=${DOCKER_CONFIG:-${HOME}/.docker} node ../../../dist/cli.js"
 start_detached() {
   local out
   out=$(${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --json \
@@ -480,6 +488,7 @@ assert_task_removed "${THIRD_ID}" detach
 FIXTURE_TASK_ID=""
 # Idempotent: nothing of the target is left to stop.
 ${CDKD} local stop-task --target "${TARGET}"
+CDKD="${CDKD_OUTER}"
 echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task --target and --replace cleared it)"
 
 echo "==> All local-run-task tests passed"

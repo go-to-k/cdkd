@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -143,6 +143,11 @@ describe('stopTasks (go-to-k/cdkd#8402)', () => {
     expect(removed).toEqual([]);
     expect(taskIds()).toHaveLength(1);
   });
+  it('--target makes no Docker call when only other targets are recorded', async () => {
+    task('Stack/B');
+    await stopTasks({ target: 'Stack/A' });
+    expect(run).not.toHaveBeenCalled();
+  });
   it('--target refuses a task of the target on another engine after stopping the rest', async () => {
     const here = task('Stack/A');
     const there = task('Stack/A', 'other');
@@ -193,6 +198,23 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     await assertEndpointSubnetFree('Stack/A');
     expect(run).not.toHaveBeenCalled();
   });
+  it('lets the run proceed when the task directory cannot be read', async () => {
+    mkdirSync(join(home, '.cdkd', 'local'), { recursive: true });
+    writeFileSync(join(home, '.cdkd', 'local', 'tasks'), 'not a directory');
+    await expect(assertEndpointSubnetFree('Stack/A', true)).resolves.toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+  it('keeps the Docker context pinned for the run it lets through, and restores it on a refusal', async () => {
+    const r = task('Stack/A');
+    objects.delete(r.network);
+    const engineHeld = await assertEndpointSubnetFree('Stack/A');
+    expect(process.env['DOCKER_CONTEXT']).toBe('original');
+    engineHeld!.restore();
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+    task('Stack/B');
+    await expect(assertEndpointSubnetFree('Stack/A')).rejects.toThrow(/endpoint subnet/);
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
+  });
   it('refuses while a recorded task network exists, naming the task, its target and stop-task', async () => {
     const live = task('Stack/Other');
     const err = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e);
@@ -202,7 +224,8 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     expect(message).toContain(`${live.taskId} (target Stack/Other)`);
     expect(message).toContain(`cdkd local stop-task ${live.taskId}`);
     // The hint names the HOLDING target: stopping Stack/A would free nothing.
-    expect(message).toContain('run cdkd local stop-task --target Stack/Other.');
+    expect(message).toContain('\n    cdkd local stop-task --target Stack/Other');
+    expect(message).toMatch(/--target Stack\/Other$/m);
     expect(message).not.toContain('--target Stack/A');
     expect(message).not.toContain('--replace');
     expect(taskIds()).toEqual([live.taskId]);
@@ -212,8 +235,9 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
   it('withholds a target that is not paste-safe from the --target command', async () => {
     task('My Stack/$(x)');
     const message = await assertEndpointSubnetFree('Stack/A').catch((e: Error) => e.message);
-    expect(message).toContain("cdkd local stop-task --target '<target>'");
-    expect(message).not.toMatch(/--target [^<\n]*\$\(x\)/);
+    // Left to the per-ID command: a placeholder pasted as is matches nothing.
+    expect(message).not.toContain('--target');
+    expect(message).toMatch(/^    cdkd local stop-task [0-9a-f]{32}$/m);
   });
   it('a stopped task whose containers exited still holds the subnet through its network', async () => {
     const r = task('Stack/A');
@@ -228,7 +252,7 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     expect(message).toContain(`cdkd local stop-task ${b.taskId}`);
     expect(message).toContain('cdkd local stop-task --target Stack/A');
     expect(message).toContain('cdkd local stop-task --target Stack/B');
-    expect(message).toContain('or pass --replace to run-task');
+    expect(message).toContain('Or pass --replace to run-task');
   });
   it.each([
     ['its network is gone', (r: TaskRecord) => objects.delete(r.network)],
@@ -240,7 +264,8 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     ],
   ])('lets the run proceed when %s', async (_label, mutate) => {
     mutate(task('Stack/A'));
-    await expect(assertEndpointSubnetFree('Stack/A')).resolves.toBeUndefined();
+    (await assertEndpointSubnetFree('Stack/A'))?.restore();
+    expect(process.env['DOCKER_CONTEXT']).toBeUndefined();
   });
   it('lets the run proceed when Docker cannot report an engine', async () => {
     task('Stack/A');
@@ -255,6 +280,13 @@ describe('assertEndpointSubnetFree (go-to-k/cdkd#8402)', () => {
     await assertEndpointSubnetFree('Stack/A', true);
     expect(taskIds()).toEqual([]);
     expect(removed).toContain(old.network);
+  });
+  it('with replace, skips a task of the target recorded on another engine', async () => {
+    const there = task('Stack/A', 'other');
+    const here = task('Stack/A');
+    (await assertEndpointSubnetFree('Stack/A', true))?.restore();
+    expect(taskIds()).toEqual([there.taskId]);
+    expect(removed).toContain(here.network);
   });
   it('with replace, still refuses for a live task of ANOTHER target', async () => {
     task('Stack/A');

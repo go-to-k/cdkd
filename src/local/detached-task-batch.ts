@@ -1,7 +1,7 @@
 import { safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import { cdkdRemedy, pasteableCommand } from '../utils/pasteable-command.js';
-import { dockerEngine, inspect, removeTaskResources } from './detached-tasks.js';
+import { dockerEngine, inspect, removeTaskResources, type TaskEngine } from './detached-tasks.js';
 import {
   forgetTask,
   readTask,
@@ -74,17 +74,37 @@ function describe(record: TaskRecord): string {
   return safeMsg`${record.taskId} (target ${record.target})`;
 }
 
+/** How `run-task --replace` differs from `stop-task --target`. */
+export interface StopTasksOptions {
+  /**
+   * Skip, rather than refuse, a task of the target recorded on another Docker
+   * engine: it does not hold this engine's subnet, so it must not block the
+   * replacing run any more than it blocks a plain one.
+   */
+  skipOtherEngine?: boolean;
+  /** Say nothing when no task matched: the replacing run has nothing to report. */
+  quiet?: boolean;
+}
+
+/** Whether a record could be in scope, read before any Docker call. */
+function inScope(entry: ReadEntry, selector: TaskSelector): boolean {
+  return 'all' in selector || ('record' in entry && entry.record.target === selector.target);
+}
+
 /**
  * Stop every selected task with `stop-task <id>`'s per-record semantics: a
  * record with no task left succeeds, a task on another Docker engine is
  * refused, and a failed cleanup keeps its record. Every selected task is
  * attempted before the failures are reported together.
  */
-export async function stopTasks(selector: TaskSelector): Promise<void> {
+export async function stopTasks(
+  selector: TaskSelector,
+  opts: StopTasksOptions = {}
+): Promise<void> {
   const logger = getLogger();
   const entries = readEntries();
-  // No record: no Docker call, as `stop-task <id>` with no record.
-  const engine = entries.length ? await dockerEngine() : undefined;
+  // Nothing in scope: no Docker call, as `stop-task <id>` with no record.
+  const engine = entries.some((e) => inScope(e, selector)) ? await dockerEngine() : undefined;
   try {
     const { stop, otherEngine, unreadable } = selectTasks(entries, selector, engine?.id);
     const failures: string[] = [];
@@ -100,7 +120,7 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
     }
     for (const record of otherEngine) {
       // `--all` means every task on THIS engine; `--target` names the task.
-      if ('all' in selector) {
+      if ('all' in selector || opts.skipOtherEngine) {
         logger.info(safeMsg`Skipped task ${describe(record)}: recorded on another Docker engine.`);
       } else {
         failures.push(
@@ -112,7 +132,7 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
       if ('all' in selector) failures.push(`Task ${id}: ${error}`);
       else logger.warn(safeMsg`Skipping unreadable task record ${id}: ${error}`);
     }
-    if (!stop.length && !failures.length) {
+    if (!stop.length && !failures.length && !opts.quiet) {
       logger.info(
         'target' in selector
           ? safeMsg`No recorded task for target ${selector.target} on this Docker engine.`
@@ -125,23 +145,43 @@ export async function stopTasks(selector: TaskSelector): Promise<void> {
   }
 }
 
+function recordedIds(): string[] {
+  try {
+    return taskIds();
+  } catch {
+    // An unreadable task directory is no evidence that a task holds the subnet.
+    return [];
+  }
+}
+
 /**
  * Refuse a run-task up front while a recorded task's network still exists on
  * this Docker engine: that network holds the endpoint subnet the new run needs
- * (go-to-k/cdkd#8402). With `replace`, the target's own tasks are stopped
- * first. Only positive evidence refuses — a record that cannot be read or a
- * network Docker cannot inspect leaves the decision to `docker network create`,
- * as before. No task record means no Docker call.
+ * (go-to-k/cdkd#8402). With `replace`, the target's own tasks on this engine
+ * are stopped first. Only positive evidence refuses: an unreadable task
+ * directory or record, or a network Docker cannot inspect, leaves the decision
+ * to `docker network create`, as before. No task record means no Docker call.
+ *
+ * When it pins the Docker context it returns that pin UNRESTORED, so the caller
+ * starts the task on the engine it checked and restores the pin itself; on a
+ * refusal it restores the pin before throwing.
  */
-export async function assertEndpointSubnetFree(target: string, replace = false): Promise<void> {
-  if (!taskIds().length) return;
-  if (replace) await stopTasks({ target });
-  const entries = readEntries();
-  if (!entries.length) return;
+export async function assertEndpointSubnetFree(
+  target: string,
+  replace = false
+): Promise<TaskEngine | undefined> {
+  if (!recordedIds().length) return undefined;
   const engine = await dockerEngine().catch(() => undefined);
-  if (!engine) return;
-  const holders: TaskRecord[] = [];
   try {
+    if (replace) await stopTasks({ target }, { skipOtherEngine: true, quiet: true });
+    if (!engine) return undefined;
+    const holders: TaskRecord[] = [];
+    let entries: ReadEntry[] = [];
+    try {
+      entries = readEntries();
+    } catch {
+      // As `recordedIds`: no evidence.
+    }
     for (const entry of entries) {
       if ('error' in entry || entry.record.engine !== engine.id) continue;
       const { record } = entry;
@@ -152,26 +192,33 @@ export async function assertEndpointSubnetFree(target: string, replace = false):
         // Ownership unprovable or the daemon failed: no evidence either way.
       }
     }
-  } finally {
-    engine.restore();
+    if (holders.length) throw new Error(subnetHeldMessage(holders, target));
+    return engine;
+  } catch (err) {
+    engine?.restore();
+    throw err;
   }
-  if (!holders.length) return;
+}
+
+function subnetHeldMessage(holders: readonly TaskRecord[], target: string): string {
   const lines = holders.map(
-    (r) => `  Task ${describe(r)}: ${cdkdRemedy('cdkd local stop-task', r.taskId)}`
+    (r) => `  Task ${describe(r)}:\n    ${cdkdRemedy('cdkd local stop-task', r.taskId)}`
   );
-  // A hint per holding target: stopping the NEW run's target frees nothing
-  // when another target's task holds the subnet.
-  const hints = [...new Set(holders.map((r) => r.target))].map(
-    (t) =>
+  // One command per holding target, each on its own line so no prose sticks to
+  // it; a target that cannot be printed as itself is left to the ID commands.
+  const byTarget = [...new Set(holders.map((r) => r.target))]
+    .map((t) =>
       pasteableCommand('cdkd local stop-task', [{ flag: '--target', value: t, hole: 'target' }])
-        .command
-  );
-  const replaceHint = holders.some((r) => r.target === target)
-    ? ', or pass --replace to run-task to stop this target first'
+    )
+    .filter((c) => c.exact)
+    .map((c) => `    ${c.command}`);
+  const replace = holders.some((r) => r.target === target)
+    ? '\nOr pass --replace to run-task to stop the tasks of this target first.'
     : '';
-  throw new Error(
+  return (
     'A recorded local task still holds the ECS endpoint subnet, so this run cannot create its ' +
-      `Docker network. Stop it first:\n${lines.join('\n')}\n` +
-      `To stop every recorded task of a target, run ${hints.join(' / ')}${replaceHint}.`
+    `Docker network. Stop it first:\n${lines.join('\n')}` +
+    (byTarget.length ? `\nTo stop every recorded task of a target:\n${byTarget.join('\n')}` : '') +
+    replace
   );
 }

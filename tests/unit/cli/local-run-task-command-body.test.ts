@@ -450,6 +450,20 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(runEcsTaskMock).not.toHaveBeenCalled();
   });
 
+  it('keeps the preflight Docker context pin until the run ends, then restores it (go-to-k/cdkd#8402)', async () => {
+    const restore = vi.fn();
+    subnetPreflightMock.mockImplementationOnce((async () => ({ id: 'unit-engine', restore })) as never);
+    let restoredBeforeStart: boolean | undefined;
+    const original = runEcsTaskMock.getMockImplementation()!;
+    runEcsTaskMock.mockImplementationOnce((...args: unknown[]) => {
+      restoredBeforeStart = restore.mock.calls.length > 0;
+      return original(...args);
+    });
+    await runTask([]);
+    expect(restoredBeforeStart).toBe(false);
+    expect(restore).toHaveBeenCalledOnce();
+  });
+
   it('passes --replace to the preflight (go-to-k/cdkd#8402)', async () => {
     subnetPreflightMock.mockClear();
     // The --detach run records its task under HOME.
