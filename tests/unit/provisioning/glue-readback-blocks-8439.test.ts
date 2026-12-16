@@ -156,6 +156,41 @@ describe('completeLegacyGlueBaseline', () => {
     expect(out.baseline).toEqual({ ConnectionInput: { Name: 'c', AuthenticationConfiguration: live } });
   });
 
+  describe('view representations', () => {
+    const ref = '{{resolve:ssm:/view/sql}}';
+    const view = (reps: unknown[]) => ({ TableInput: { Name: 'v', ViewDefinition: { Definer: 'd', Representations: reps } } });
+    const spark = { Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: 'spark sql' };
+    const athena = { Dialect: 'ATHENA', DialectVersion: '3', ViewOriginalText: 'athena sql' };
+    const completedReps = async (liveReps: unknown[], declaredReps: unknown[]) => {
+      const out = await completeLegacyGlueBaseline(
+        'AWS::Glue::Table',
+        { TableInput: { Name: 'v' } },
+        view(liveReps),
+        view(declaredReps)
+      );
+      return ((out.baseline['TableInput'] as Record<string, unknown>)['ViewDefinition'] as Record<string, unknown>)[
+        'Representations'
+      ];
+    };
+
+    it('pairs by Dialect, not position, when AWS returns another order', async () => {
+      expect(
+        await completedReps([athena, spark], [{ ...spark, ViewOriginalText: ref }, athena])
+      ).toEqual([spark, athena]);
+    });
+
+    it('keeps a declared representation the live view lost, without its reference', async () => {
+      expect(await completedReps([athena], [{ ...spark, ViewOriginalText: ref }, athena])).toEqual([
+        { Dialect: 'SPARK', DialectVersion: '1.0' },
+        athena,
+      ]);
+    });
+
+    it('does not take a representation added out of band into the baseline', async () => {
+      expect(await completedReps([spark, athena], [{ ...spark, ViewOriginalText: ref }])).toEqual([spark]);
+    });
+  });
+
   it('returns both inputs by identity for another type', async () => {
     const baseline = { DatabaseInput: {} };
     const out = await completeLegacyGlueBaseline('AWS::Glue::Database', baseline, aws, properties);

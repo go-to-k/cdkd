@@ -127,6 +127,7 @@ const live = vi.hoisted(() => ({
   reps: [] as Array<Record<string, unknown>>,
   version: 0,
   conn: {} as Record<string, unknown>,
+  hideValidation: false,
 }));
 
 const fail = (message: string) => new InvalidInputException({ message, $metadata: {} });
@@ -157,7 +158,11 @@ function getTable(): Record<string, unknown> {
         ViewVersionId: 0,
         SubObjects: [],
         SubObjectVersionIds: [],
-        Representations: live.reps.map((r) => ({ ...r, IsStale: false })),
+        // A read that never returns `ValidationConnection` (unmeasured on a stored view).
+        Representations: live.reps.map((r) => {
+          const { ValidationConnection: _v, ...rest } = r;
+          return { ...(live.hideValidation ? rest : r), IsStale: false };
+        }),
       },
       IsMultiDialectView: true,
       IsMaterializedView: false,
@@ -263,6 +268,7 @@ beforeEach(() => {
   live.description = 'view';
   live.reps = [{ Dialect: 'SPARK', DialectVersion: '1.0', ViewOriginalText: SQL, ViewExpandedText: SQL }];
   live.version = 0;
+  live.hideValidation = false;
   live.conn = {
     Name: 'conn',
     ConnectionType: 'MYSQL',
@@ -447,6 +453,37 @@ describe('AWS::Glue::Table: a baseline captured before the read mapped the view,
     // before any write; whatever it sends carries no reference.
     expect(JSON.stringify(sent('UpdateTableCommand'))).not.toContain('{{resolve:');
     expect(live.reps[0]!['ViewOriginalText']).toBe(SQL);
+  });
+});
+
+describe('AWS::Glue::Table: a representation whose ValidationConnection the read lacks', () => {
+  const athena = { Dialect: 'ATHENA', DialectVersion: '3', ViewOriginalText: SQL, ValidationConnection: 'val-conn' };
+  const props = () => ({
+    DatabaseName: 'db',
+    TableInput: {
+      Name: 'v',
+      Description: 'view',
+      TableType: 'VIRTUAL_VIEW',
+      StorageDescriptor: { Columns: structuredClone(COLUMNS) },
+      ViewDefinition: { Definer: DEFINER, Representations: [athena] },
+    },
+  });
+
+  beforeEach(() => {
+    registry.provider = new GlueProvider();
+    live.reps = [{ ...athena }];
+    live.hideValidation = true;
+  });
+
+  it('compares clean, and a Description-only revert sends the template\'s ValidationConnection back', async () => {
+    mockGetState.mockResolvedValue(record('AWS::Glue::Table', 'db|v', { properties: props() }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    live.description = 'changed';
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('UpdateTableCommand');
+    const vd = (input?.['TableInput'] as Record<string, unknown>)['ViewDefinition'] as { Representations: Rep[] };
+    expect(vd.Representations).toEqual([athena]);
+    expect(exitCode()).toBe(0);
   });
 });
 

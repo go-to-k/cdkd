@@ -112,27 +112,47 @@ export const CONNECTION_UNREADABLE_AUTH_PATHS = [
 
 /**
  * `declared` laid over `live`: plain objects member by member, a list item by
- * item. A declared leaf holding a dynamic reference yields the live value: the
- * record's `properties` hold the reference unresolved, and laid into the
- * baseline it would compare as drift and a revert would send the literal
- * reference. (A redaction mask there is the drift baseline's usual mask,
- * which the comparison's mask rules already handle.)
+ * item, a view's representations paired by `Dialect` (AWS may return them in
+ * another order) and other items by position. A declared leaf holding a
+ * dynamic reference yields the live value: the record's `properties` hold the
+ * reference unresolved, and laid into the baseline it would compare as drift
+ * and a revert would send the literal reference. With no live partner such a
+ * leaf is left out, and a declared item no live item pairs with stays, so a
+ * representation added or removed out of band is still drift. (A redaction
+ * mask there is the drift baseline's usual mask, which the comparison's mask
+ * rules already handle.)
  */
 function declaredOverLive(live: unknown, declared: unknown): unknown {
-  const unsendable = carriesDynamicReference(declared);
-  if (Array.isArray(live) && Array.isArray(declared) && live.length === declared.length) {
-    return declared.map((item, i) => declaredOverLive(live[i], item));
+  if (Array.isArray(declared)) {
+    const partners = pairedItems(Array.isArray(live) ? live : [], declared);
+    return declared
+      .map((item, i) => declaredOverLive(partners[i], item))
+      .filter((item) => item !== undefined);
   }
-  const liveRecord = asRecord(live);
   const declaredRecord = asRecord(declared);
-  if (liveRecord === undefined || declaredRecord === undefined) return unsendable ? live : declared;
-  const out: Bag = { ...liveRecord };
-  for (const [key, value] of Object.entries(declaredRecord)) {
-    const merged = declaredOverLive(liveRecord[key], value);
-    if (merged === undefined) delete out[key];
-    else out[key] = merged;
+  if (declaredRecord !== undefined) {
+    const liveRecord = asRecord(live);
+    const out: Bag = { ...liveRecord };
+    for (const [key, value] of Object.entries(declaredRecord)) {
+      const merged = declaredOverLive(liveRecord?.[key], value);
+      if (merged === undefined) delete out[key];
+      else out[key] = merged;
+    }
+    return out;
   }
-  return out;
+  return carriesDynamicReference(declared) ? live : declared;
+}
+
+/** Each declared item's live partner: the one item of the same `Dialect`, else the item at its position when the lengths agree. */
+function pairedItems(live: readonly unknown[], declared: readonly unknown[]): unknown[] {
+  return declared.map((item, i) => {
+    const dialect = asRecord(item)?.['Dialect'];
+    if (typeof dialect === 'string') {
+      const same = live.filter((candidate) => asRecord(candidate)?.['Dialect'] === dialect);
+      return same.length === 1 ? same[0] : undefined;
+    }
+    return live.length === declared.length ? live[i] : undefined;
+  });
 }
 
 const LEGACY_BLOCKS: ReadonlyMap<
@@ -163,6 +183,12 @@ const LEGACY_BLOCKS: ReadonlyMap<
  * so a declared member changed out of band stays drift; a member the
  * template leaves out is taken as live, as nothing recorded it. The readback
  * is never changed, and both come back by identity when nothing applies.
+ *
+ * Keyed on the baseline's shape, it cannot tell a legacy baseline from one
+ * `drift --accept` wrote after the block was removed out of band (a view or
+ * an authenticating connection replaced under its name by a plain one): when
+ * the block comes back as the template declares it, that compares clean,
+ * which is what a comparison against the template reports too.
  */
 export function completeLegacyGlueBaseline(
   resourceType: string,
