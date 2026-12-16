@@ -10,7 +10,7 @@ acm-certificate	2026-12-15T03:47:21Z	PASS	120	verify.sh	rc ok, orph clean, us-ea
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-16T06:34:19Z	PASS	706	verify.sh	rc ok, orph clean, PR8415
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-16T06:34:19Z	PASS	391	verify.sh	rc ok, orph clean, PR8415
+alb-listener-rule-update	2026-12-16T09:07:07Z	PASS	501	verify.sh	rc ok, orph clean, OIDC revert+baseline ok
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-15T08:24:21Z	PASS	140	verify.sh	rc ok, orph clean
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
