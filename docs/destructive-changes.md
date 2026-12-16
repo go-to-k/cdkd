@@ -126,7 +126,7 @@ Both commands take the same selectors:
 
 ```bash
 # CI check: a replaced API Gateway deployment does not fail it
-cdkd diff --all --fail-on=destructive --allow-change 'AWS::ApiGateway::Deployment'
+cdkd diff --fail-on=destructive --allow-change 'AWS::ApiGateway::Deployment'
 
 # deploy: ask about every destructive change except under MyStack/Cache
 cdkd deploy MyStack --require-approval=destructive --allow-change 'MyStack/Cache/**'
