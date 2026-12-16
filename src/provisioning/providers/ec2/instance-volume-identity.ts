@@ -28,12 +28,13 @@ export interface DetectedInstanceVolumes {
 }
 
 /**
- * Every read of each instance in this process, oldest first. Bounded by
- * {@link MAX_READS_PER_INSTANCE} per instance id; a dropped read can only
- * make a later lookup fail closed, never vouch for another volume, since every
- * kept read that matches must agree.
+ * Every read of each instance in this process, oldest first. An instance read
+ * more than {@link MAX_READS_PER_INSTANCE} times keeps none and is never
+ * proved again in this process: dropping the oldest read (the drift read)
+ * would let later reads of a swapped volume agree among themselves.
  */
 const detected = new Map<string, DetectedInstanceVolumes[]>();
+const overflowed = new Set<string>();
 const MAX_READS_PER_INSTANCE = 32;
 
 function volumesByDevice(instance: Instance): Map<string, string[]> {
@@ -51,18 +52,25 @@ export function recordDetectedInstanceVolumes(
   instance: Instance,
   mappings: unknown
 ): void {
+  if (overflowed.has(physicalId)) return;
   const reads = detected.get(physicalId) ?? [];
+  if (reads.length >= MAX_READS_PER_INSTANCE) {
+    detected.delete(physicalId);
+    overflowed.add(physicalId);
+    return;
+  }
   reads.push({
     imageId: instance.ImageId,
     volumes: volumesByDevice(instance),
     mappings: structuredClone(mappings),
   });
-  detected.set(physicalId, reads.slice(-MAX_READS_PER_INSTANCE));
+  detected.set(physicalId, reads);
 }
 
 /** Test seam: forget every recorded read. */
 export function forgetDetectedInstanceVolumes(): void {
   detected.clear();
+  overflowed.clear();
 }
 
 /** The EBS mappings of a list, device name and `Ebs` only, scalars as text. */

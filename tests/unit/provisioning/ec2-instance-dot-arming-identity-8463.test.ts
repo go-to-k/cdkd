@@ -360,6 +360,17 @@ describe('drift --revert arms DeleteOnTermination only on volume identity (go-to
     expect(detectedVolumesFor('i-1', again['BlockDeviceMappings'])?.volumes.get('/dev/xvda')).toEqual(['vol-root2']);
   });
 
+  it('an instance read more often than the record keeps is never proved again', async () => {
+    const desired = template(true, true);
+    const read = (await provider.readCurrentState('i-1', 'Inst', TYPE, desired)) as Bag;
+    expect(detectedVolumesFor('i-1', read['BlockDeviceMappings'])).toBeDefined();
+    // 32 reads are kept; the 33rd drops them all rather than the drift read.
+    for (let i = 0; i < 32; i++) await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    expect(detectedVolumesFor('i-1', read['BlockDeviceMappings'])).toBeUndefined();
+    await provider.readCurrentState('i-1', 'Inst', TYPE, desired);
+    expect(detectedVolumesFor('i-1', read['BlockDeviceMappings'])).toBeUndefined();
+  });
+
   it('a deploy sends its flips as before, with no identity read', async () => {
     const before = template(true, false);
     const after = template(true, true);
