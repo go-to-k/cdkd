@@ -391,7 +391,7 @@ export async function updateTable(
   if (viewPlan?.kind === 'refuse') {
     throw markNonRetryable(
       new ProvisioningError(
-        `Glue Table ${logicalId}: drift --revert not sent: ${viewPlan.reason}`,
+        `Glue Table ${logicalId}: drift --revert not sent: ${viewPlan.why}`,
         resourceType,
         logicalId,
         physicalId

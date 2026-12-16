@@ -191,15 +191,21 @@ describe('viewRevertPlan (go-to-k/cdkd#8457)', () => {
     const athena = { Dialect: 'ATHENA', DialectVersion: '3' };
     const plan = viewRevertPlan(read([athena], { ViewDefinition: { Definer: DEFINER, IsProtected: false, Representations: [athena] } }), read([athena]));
     expect(plan.kind).toBe('refuse');
-    expect(plan.kind === 'refuse' && plan.reason).toContain('other than SPARK');
-    expect(plan.kind === 'refuse' && plan.reason).toContain("'cdkd drift --accept'");
+    expect(plan.kind === 'refuse' && plan.why).toContain('other than SPARK');
+    expect(plan.kind === 'refuse' && plan.why).toContain("'cdkd drift --accept'");
   });
 
-  it('refuses a baseline without the live view, and a storage descriptor changed without the view', () => {
+  it('refuses a baseline without the live view', () => {
     const live = read([SPARK]);
     const { ViewDefinition: _v, ...noView } = live;
     expect(viewRevertPlan(noView, live)).toMatchObject({ kind: 'refuse' });
-    expect(viewRevertPlan({ ...live, StorageDescriptor: { Columns: [] } }, live)).toMatchObject({ kind: 'refuse' });
+  });
+
+  it('a storage descriptor changed without the view: sent with a SPARK-only view, refused otherwise', () => {
+    const spark = read([SPARK]);
+    expect(viewRevertPlan({ ...spark, StorageDescriptor: { Columns: [] } }, spark)).toEqual({ kind: 'send' });
+    const multi = read([SPARK, { Dialect: 'ATHENA', DialectVersion: '3' }]);
+    expect(viewRevertPlan({ ...multi, StorageDescriptor: { Columns: [] } }, multi)).toMatchObject({ kind: 'refuse' });
   });
 });
 

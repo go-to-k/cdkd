@@ -143,18 +143,18 @@ export function isValidatedViewWithoutSpark(view: unknown): boolean {
 export type ViewRevertPlan =
   | { kind: 'send' }
   | { kind: 'keep-live-view' }
-  | { kind: 'refuse'; reason: string };
+  | { kind: 'refuse'; why: string };
 
-/** `value` serialized with its object keys sorted, for an equality test. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+/** `value` with its object keys in sorted order, for an equality test. */
+function sortedKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortedKeys);
   const record = asRecord(value);
-  if (record === undefined) return JSON.stringify(value) ?? 'undefined';
-  return `{${Object.keys(record)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
-    .join(',')}}`;
+  if (record === undefined) return value;
+  const out: Bag = {};
+  for (const key of Object.keys(record).sort()) out[key] = sortedKeys(record[key]);
+  return out;
 }
+const stableJson = (value: unknown): string => JSON.stringify(sortedKeys(value)) ?? 'undefined';
 /** `value` as drift compares it. */
 const comparableView = (value: unknown): string =>
   stableJson(
@@ -192,22 +192,9 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
   if (want === undefined) {
     return {
       kind: 'refuse',
-      reason:
+      why:
         `the live table is a view the drift baseline records no ViewDefinition for, and ` +
         `UpdateTable cannot turn a view back into a table. Record the live view with ${accept}`,
-    };
-  }
-  if (comparableView(want) === comparableView(live)) {
-    if (
-      sameJson(asRecord(desired)?.['StorageDescriptor'], asRecord(previous)?.['StorageDescriptor'])
-    ) {
-      return { kind: 'keep-live-view' };
-    }
-    return {
-      kind: 'refuse',
-      reason:
-        `a view's StorageDescriptor changes only with its ViewDefinition, which did not drift. ` +
-        `Record the live value with ${accept}, or apply the template with ${deploy}`,
     };
   }
   const reps = asRecord(want)?.['Representations'];
@@ -215,10 +202,26 @@ export function viewRevertPlan(desired: unknown, previous: unknown): ViewRevertP
     Array.isArray(reps) &&
     reps.length > 0 &&
     reps.every((rep) => asRecord(rep)?.['Dialect'] === ROUND_TRIP_DIALECT);
+  if (comparableView(want) === comparableView(live)) {
+    if (
+      sameJson(asRecord(desired)?.['StorageDescriptor'], asRecord(previous)?.['StorageDescriptor'])
+    ) {
+      return { kind: 'keep-live-view' };
+    }
+    // The storage descriptor goes only with the view: a SPARK-only one is
+    // sent in the read's form, which AWS takes (measured).
+    if (sparkOnly) return { kind: 'send' };
+    return {
+      kind: 'refuse',
+      why:
+        `a view's StorageDescriptor changes only with its ViewDefinition, which did not drift. ` +
+        `Record the live value with ${accept}, or apply the template with ${deploy}`,
+    };
+  }
   if (sparkOnly) return { kind: 'send' };
   return {
     kind: 'refuse',
-    reason:
+    why:
       `the view holds a representation other than SPARK, whose SQL GetTable returns in a ` +
       `form UpdateTable refuses, so cdkd cannot put its definition back. Record the live view ` +
       `with ${accept}, or apply the template with ${deploy}`,
