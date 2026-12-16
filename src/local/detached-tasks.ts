@@ -80,7 +80,7 @@ export async function dockerEngine(): Promise<TaskEngine | undefined> {
 }
 
 /** Project only ownership and status, never the container environment. */
-async function inspect(
+export async function inspect(
   kind: Kind,
   id: string,
   taskId: string
@@ -169,7 +169,7 @@ export async function stopTask(id: string): Promise<void> {
   }
 }
 
-async function removeTaskResources(record: TaskRecord): Promise<void> {
+export async function removeTaskResources(record: TaskRecord): Promise<void> {
   const id = record.taskId;
   const failures: string[] = [];
   const attempt = async (step: () => Promise<void> | void): Promise<void> => {

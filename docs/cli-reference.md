@@ -68,8 +68,8 @@ These pages cover behaviour shared across commands:
 
 ## Options every command takes
 
-`cdkd local list-tasks [--json]` and `cdkd local stop-task <task-id>` work
-with local records and Docker. Their only flag besides help is `--json` on
+`cdkd local list-tasks [--json]` and `cdkd local stop-task <task-id-or-target>`
+work with local records and Docker. Their only flag besides help is `--json` on
 `list-tasks`. See [List and stop retained tasks](local-run-task.md#list-and-stop-retained-tasks).
 
 | Flag | Default | Description |

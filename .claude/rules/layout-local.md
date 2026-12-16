@@ -11,10 +11,10 @@ Index: [code-layout.md](code-layout.md).
 - **`invoke`** - lambda / env / state resolvers, runtime image, docker runner and builder, RIE client. Both `ResolvedLambda` variants carry `architecture` (`--platform` pinned on both paths); `ecr-puller.ts` supports cross-account / cross-region (client in the image URI's region); `copyLayerTreeLastWins` is the ONE layer-merge copy it shares with `start-api`.
 - **`start-api`** - route discovery / matching / event building, the warm `container-pool.ts`, `http-server.ts`, authorizers, CORS, stage, watcher, and the boot-time SSRF warning in `rest-v1-integrations.ts` (REST v1 dispatch and VTL run in cdk-local). `route-matcher.ts` precedence: full, greedy `{proxy+}`, `$default`; literal segments break ties. `sigv4-verify.ts` checks the signature only, and warn-and-pass is the DEFAULT (`--strict-sigv4` opts out).
 - **Path-form targets** (`invoke`, `run-task` — its resolver AND its state-source candidate — and `start-api`'s stack hint) pick the stack through `stackForPathFormTarget` / `stackForConstructPath` (`src/cli/cdk-path.ts`), never the Stage id; only a head without a matching path falls back to `matchStacks`. (#3953).
-- **`run-task`** - `ecs-task-runner.ts` owns `ecs-network.ts`. `local-detached-tasks.ts` → `detached-tasks.ts` + `detached-record.ts` list and stop retained tasks.
+- **`run-task`** - `ecs-task-runner.ts` owns `ecs-network.ts`. `local-detached-tasks.ts` → `detached-tasks.ts` + `detached-record.ts` list and stop retained tasks; `detached-task-batch.ts`: stop by target, and the subnet preflight.
 - **Producer secrets** - `cross-stack-secrets.ts` judges each `--from-state` value; `cross-stack-watch.ts` reads any resolver's verdict (cdk-local's CFn one too) for `run-task`, `invoke`, `invoke-agentcore`. For a value that is a NAME or a PATH (a `ValueFrom`, a `Host.SourcePath`), the attribute-NAME heuristic skips a nested stack's outputs: CDK's nested-stack secret reaches a `ValueFrom` as `Outputs.<...>Secret<hash>Ref`, an ARN (#6333).
 - **`start-service` / `start-alb` / `start-cloudfront` / `start-agentcore` / `start-web-function` / `start-microvm`** - thin consumers of cdk-local factories or `runEcsServiceEmulator`, threading cdkd's `--from-state` factory through `extraStateProviders`, consulted on every state-backed path, Lambda targets and start-cloudfront included (go-to-k/cdk-local#699). No Docker-context check on the ECS commands: the engine contains its images (go-to-k/cdkd#3652).
-- **Intrinsic helpers** - `intrinsic-lambda-arn.ts` returns a discriminated union so each call site wraps the unsupported case in its own error class. `intrinsic-image.ts` is NOT a bare re-export: `derivePseudoParametersFromRegion` applies `canonicalizeRegion` first, since cdk-local echoes the region unfolded into `${AWS::Region}`.
+- **Intrinsic helpers** - `intrinsic-lambda-arn.ts` returns a discriminated union so each call site wraps the unsupported case in its own error class. `intrinsic-image.ts` is NOT a bare re-export: `derivePseudoParametersFromRegion` applies `canonicalizeRegion` first (cdk-local echoes the raw region into `${AWS::Region}`).
 - **`local-aws-wiring.ts`** - cdk-local's endpoint / CA / credential / `--aws-emulator` wiring (and #6150's mixed mode): activated before `--role-arn`, applied in `runDetached` and the ECS runner.
 - **`LocalStateProvider`** - cdkd's `s3-local-state-provider.ts` (`--from-state`, over `local-state-loader.ts`) and cdk-local's CFn provider (`--from-cfn-stack`). `local-state-source.ts` (mutual exclusion) is a shim injecting cdkd's S3 factory via `extraStateProviders` (UNFOLDED `--stack-region` as `rawStackRegion`; under `--aws-emulator` marked side-aware, one provider per copy: `mixed-mode-state.ts`, #8374). SSM-typed parameters: `state-ssm-parameters.ts`. Which identity a workload resolves as under `--role-arn`: [local-engine-role-leak.md](local-engine-role-leak.md).
 
@@ -24,8 +24,8 @@ go-to-k/cdkd#3489. Every site here that turns an asset manifest's `source.path`
 / `source.directory` into a real path RESOLVES it against the MANIFEST's own
 directory and CONTAINS it within `StackInfo.assetOutdir`. For a stack inside a
 `cdk.Stage` the manifest is in `cdk.out/assembly-<Stage>/` while its assets are
-staged in the app root, so upstream writes `../asset.<hash>` by design — bind to
-the manifest's directory and every Stage asset is refused as "hand-modified".
+staged in the app root, so upstream writes `../asset.<hash>` by design: bound to
+the manifest's directory, every Stage asset is refused.
 
 - **NEITHER directory is `--output`.** Under `-a <pre-synthesized dir>` the
   synthesizer never reads it. Bound: `StackInfo.assetOutdir` or
@@ -33,8 +33,8 @@ the manifest's directory and every Stage asset is refused as "hand-modified".
   `containWithin` requires). Base: `dirname(stack.assetManifestPath)`.
   cdk-local's `StackInfo` carries both, set by its own `AssemblyReader`.
 - A missing bound FAILS OPEN (falls back to the base, right only top-level), a
-  wrong one FAILS CLOSED (refuses everything) — neither looks like a
-  containment hole to a test that only checks refusals. Fence the WIRING: per
+  wrong one FAILS CLOSED (refuses everything); a refusal-only test sees
+  neither. Fence the WIRING: per
   call site, a case asserting the bound it passes, red under a probe.
 - A Lambda's `Metadata['aws:asset:path']` is the one of these whose value is
   BIND-MOUNTED, and it answers ABSOLUTE and RELATIVE differently

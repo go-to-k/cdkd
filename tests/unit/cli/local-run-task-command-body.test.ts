@@ -136,6 +136,12 @@ vi.mock('../../../src/local/detached-tasks.js', () => ({
   dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
 }));
 
+// go-to-k/cdkd#8402: the subnet preflight, read by its calls.
+const subnetPreflightMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
+vi.mock('../../../src/local/detached-task-batch.js', () => ({
+  assertEndpointSubnetFree: subnetPreflightMock,
+}));
+
 vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createEcsRunState: vi.fn(() => ({ containers: [], entries: new Map() })),
@@ -427,6 +433,35 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
       cmd.parseAsync(['Stack/Task', '--detach', '--json'], { from: 'user' })
     ).rejects.toThrow(/engine ID/);
     expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses on the endpoint-subnet preflight before synthesis or any container (go-to-k/cdkd#8402)', async () => {
+    const { Synthesizer } = await import('../../../src/synthesis/synthesizer.js');
+    vi.mocked(Synthesizer).mockClear();
+    subnetPreflightMock.mockClear();
+    subnetPreflightMock.mockRejectedValueOnce(new Error('holds the ECS endpoint subnet'));
+    const { localRunTaskCommand } = await import('../../../src/cli/commands/local-run-task/command.js');
+    const cmd = createLocalRunTaskCommand().action(localRunTaskCommand);
+    await expect(cmd.parseAsync(['Stack/Task', '--detach'], { from: 'user' })).rejects.toThrow(
+      /endpoint subnet/
+    );
+    expect(subnetPreflightMock).toHaveBeenCalledExactlyOnceWith();
+    expect(Synthesizer).not.toHaveBeenCalled();
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preflight Docker context pin until the run ends, then restores it (go-to-k/cdkd#8402)', async () => {
+    const restore = vi.fn();
+    subnetPreflightMock.mockImplementationOnce((async () => ({ id: 'unit-engine', restore })) as never);
+    let restoredBeforeStart: boolean | undefined;
+    const original = runEcsTaskMock.getMockImplementation()!;
+    runEcsTaskMock.mockImplementationOnce((...args: unknown[]) => {
+      restoredBeforeStart = restore.mock.calls.length > 0;
+      return original(...args);
+    });
+    await runTask([]);
+    expect(restoredBeforeStart).toBe(false);
+    expect(restore).toHaveBeenCalledOnce();
   });
 
   it('rejects --json without --detach before starting containers', async () => {

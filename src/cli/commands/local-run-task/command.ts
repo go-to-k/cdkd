@@ -8,6 +8,7 @@ import {
   type TaskIdentity,
 } from '../../../local/ecs-task-runner/detached-record.js';
 import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
+import { assertEndpointSubnetFree } from '../../../local/detached-task-batch.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal';
@@ -290,6 +291,10 @@ async function runTask(
         );
       }
     }
+    // A recorded task's network holds the endpoint subnet (go-to-k/cdkd#8402).
+    // Its Docker context pin, if it took one, lasts until the task starts.
+    const checked = await assertEndpointSubnetFree();
+    engine ??= checked;
 
     const appCmd = resolveApp(options.app);
     if (!appCmd) {

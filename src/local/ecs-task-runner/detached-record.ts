@@ -52,6 +52,11 @@ export function newTaskIdentity(
 }
 
 const taskPattern = /^[a-f0-9]{32}$/;
+
+/** A local task ID: 32 lowercase hex characters. */
+export function isTaskId(value: string): boolean {
+  return taskPattern.test(value);
+}
 const dockerId = /^[a-f0-9]{64}$/;
 const volumeName = /^cdkd-local-[a-zA-Z0-9_.-]+-[a-f0-9]{8}$/;
 
