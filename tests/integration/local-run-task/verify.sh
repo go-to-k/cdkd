@@ -27,6 +27,7 @@ PROFILE_DIR=""
 SHIM_DIR=""
 FILL_DIR=""
 T7_HOME=""
+CA_DIR=""
 TASK_PID=""
 
 cleanup() {
@@ -39,6 +40,7 @@ cleanup() {
   [[ -n "${SHIM_DIR:-}" ]] && rm -rf "${SHIM_DIR}" || true
   [[ -n "${FILL_DIR:-}" ]] && rm -rf "${FILL_DIR}" || true
   [[ -n "${T7_HOME:-}" ]] && rm -rf "${T7_HOME}" || true
+  [[ -n "${CA_DIR:-}" ]] && rm -rf "${CA_DIR}" || true
 }
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
@@ -91,7 +93,7 @@ assert_task_removed() {
   }
 }
 
-echo "==> [1/7] Starting task via --detach --json with a disposable profile"
+echo "==> [1/8] Starting task via --detach --json with a disposable profile"
 PROFILE_DIR=$(mktemp -d -t cdkd-task-profile-XXXXXX)
 cat > "${PROFILE_DIR}/input" <<'PROFILE'
 [fixture]
@@ -123,7 +125,7 @@ CREDENTIALS=("${TMPDIR:-/tmp}"/cdkd-profile-creds-"${TASK_ID}"-*/credentials)
 NETWORK=$(docker network ls --filter "label=io.cdkd.task-id=${TASK_ID}" --format '{{.Name}}')
 [[ "${NETWORK}" == "${TASK_CLUSTER}-task-"* ]] || { echo "FAIL: missing task network"; exit 1; }
 
-echo "==> [2/7] Curling http://127.0.0.1:18080/"
+echo "==> [2/8] Curling http://127.0.0.1:18080/"
 # Give nginx ~5s to listen.
 sleep 5
 HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/ || true)
@@ -160,7 +162,7 @@ echo "==> Teardown clean: 0 containers (incl. exited)"
 # releases it right after the ^C (capped at 60s), so the ^C lands inside it
 # deterministically; only cdkd's node process is signalled, so the shim's run
 # completes either way and the check reads what cdkd left.
-echo "==> [3/7] ^C during the task container's docker run leaves no container"
+echo "==> [3/8] ^C during the task container's docker run leaves no container"
 SHIM_DIR=$(mktemp -d -t cdkd-docker-shim-XXXX)
 TASK_LOG="${SHIM_DIR}/task.log"
 cat > "${SHIM_DIR}/docker-shim" <<'SHIM'
@@ -257,7 +259,7 @@ echo "    [^C during docker run] OK (container removed, exit 130)"
 # Node's default terminate skipped the teardown and left the task container, its
 # sidecar and the per-task network behind; the network's subnet then refused the
 # next run. Only cdkd's node process is signalled, by its exact PID.
-echo "==> [4/7] SIGTERM during a running task leaves no container or network"
+echo "==> [4/8] SIGTERM during a running task leaves no container or network"
 TERM_LOG="${SHIM_DIR}/term.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --no-pull --container-host 127.0.0.1 \
   </dev/null >"${TERM_LOG}" 2>&1 &
@@ -319,7 +321,7 @@ echo "    [SIGTERM] OK (${BEFORE_CONTAINERS} container(s) and ${BEFORE_NETWORKS}
 # own environment reaches the container, and travels the way a secret does:
 # a value-less `-e KEY` on the `docker run` argv, the value in the spawn env. A
 # `CDK_DOCKER` shim records every argv; the assertion reads what was spawned.
-echo "==> [5/7] --env-vars \${NAME} fills from the environment, off the docker run argv"
+echo "==> [5/8] --env-vars \${NAME} fills from the environment, off the docker run argv"
 FILL_DIR=$(mktemp -d -t cdkd-env-vars-fill-XXXX)
 ENV_FILE="${FILL_DIR}/env-vars.json"
 ARGV_LOG="${FILL_DIR}/argv.log"
@@ -390,7 +392,7 @@ if grep -q '^run ' "${ARGV_LOG}"; then
 fi
 echo "    [\${NAME} --env-vars] OK (value in the container, not on the argv; unset refused)"
 
-echo "==> [6/7] --keep-running leaves an exited task listed until stop-task"
+echo "==> [6/8] --keep-running leaves an exited task listed until stop-task"
 KEEP_LOG="${SHIM_DIR}/keep.log"
 ${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --keep-running \
   --no-pull --container-host 127.0.0.1 </dev/null >"${KEEP_LOG}" 2>&1 &
@@ -436,7 +438,7 @@ FIXTURE_TASK_ID=""
 # this stage's own, so a record another run left for the same target (or one
 # from another Docker engine) is neither stopped nor in the way; DOCKER_CONFIG
 # keeps the Docker context the rest of the fixture uses.
-echo "==> [7/7] a live detached task refuses the next run; stop-task <target> clears it"
+echo "==> [7/8] a live detached task refuses the next run; stop-task <target> clears it"
 REFUSE_LOG="${SHIM_DIR}/refuse.log"
 T7_HOME=$(mktemp -d -t cdkd-8402-home-XXXX)
 CDKD_OUTER="${CDKD}"
@@ -498,5 +500,61 @@ FIXTURE_TASK_ID=""
 ${CDKD} local stop-task "${TARGET}"
 CDKD="${CDKD_OUTER}"
 echo "    [subnet preflight] OK (refused naming ${FIRST_ID}; stop-task <target> cleared it)"
+
+# Test 8 — go-to-k/cdkd#8401: a detached task's containers bind-mount the AWS
+# wiring's temp files (here the --ca-bundle copy). cdkd's exit used to delete
+# them, so the mount source was gone and the container could not restart. The
+# task record now owns the dir until stop-task. Same stage HOME as test 7, so
+# the record read below is this run's own.
+echo "==> [8/8] --ca-bundle files a detached task mounts outlive cdkd until stop-task"
+CDKD=t7_cdkd
+CA_DIR=$(mktemp -d -t cdkd-8401-ca-XXXX)
+node -e "process.stdout.write(require('tls').rootCertificates[0])" > "${CA_DIR}/ca.pem"
+WIRING_LOG="${SHIM_DIR}/wiring.log"
+WIRING_OUT=$(${CDKD} local run-task "${TARGET}" --cluster "${TASK_CLUSTER}" --detach --json --no-wait \
+  --no-pull --container-host 127.0.0.1 --ca-bundle "${CA_DIR}/ca.pem" </dev/null 2>"${WIRING_LOG}") || {
+  echo "FAIL: run-task --detach --ca-bundle failed. Log:"
+  cat "${WIRING_LOG}"
+  exit 1
+}
+WIRING_ID=$(node -e 'console.log(JSON.parse(process.argv[1]).taskId)' "${WIRING_OUT}")
+FIXTURE_TASK_ID="${WIRING_ID}"
+# (a) The record names the wiring dir, which still exists after cdkd exited.
+WIRING_DIR=$(node -e '
+  const r = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+  const dirs = r.wiringDirs ?? [];
+  if (dirs.length !== 1) throw Error("expected one wiringDirs entry, got " + JSON.stringify(dirs));
+  console.log(dirs[0]);
+' "${T7_HOME}/.cdkd/local/tasks/${WIRING_ID}.json") || {
+  echo "FAIL: the task record does not name one wiring dir. Log:"
+  cat "${WIRING_LOG}"
+  exit 1
+}
+[[ -s "${WIRING_DIR}/ca-bundle.pem" ]] || {
+  echo "FAIL: ${WIRING_DIR}/ca-bundle.pem is gone after cdkd exited"
+  ls -la "${WIRING_DIR}" 2>&1 || true
+  exit 1
+}
+# (b) The app container restarts with its mount and still reads the bundle.
+APP_ID=$(docker ps --filter "label=io.cdkd.task-id=${WIRING_ID}" --filter "ancestor=${NGINX_IMAGE}" --format '{{.ID}}')
+[[ -n "${APP_ID}" ]] || { echo "FAIL: no running nginx container for task ${WIRING_ID}"; exit 1; }
+RESTART_ERR=$(docker restart "${APP_ID}" 2>&1 >/dev/null) || {
+  echo "FAIL: the task container could not restart after cdkd exited: ${RESTART_ERR}"
+  exit 1
+}
+# grep inside the container: a pipe from `cat` into `grep -q` dies of SIGPIPE
+# under pipefail once the bundle outgrows the pipe buffer.
+docker exec "${APP_ID}" grep -q 'BEGIN CERTIFICATE' /cdkd-aws/ca-bundle.pem || {
+  echo "FAIL: /cdkd-aws/ca-bundle.pem is not readable in the restarted container"
+  exit 1
+}
+# (c) stop-task removes the dir with the task, and Docker is clean.
+${CDKD} local stop-task "${TARGET}"
+FIXTURE_TASK_ID=""
+assert_task_removed "${WIRING_ID}" detach
+[[ ! -e "${WIRING_DIR}" ]] || { echo "FAIL: stop-task left the wiring dir ${WIRING_DIR}"; exit 1; }
+rm -rf "${CA_DIR}"
+CDKD="${CDKD_OUTER}"
+echo "    [--ca-bundle wiring files] OK (kept in ${WIRING_DIR##*/} until stop-task; container restarted)"
 
 echo "==> All local-run-task tests passed"
