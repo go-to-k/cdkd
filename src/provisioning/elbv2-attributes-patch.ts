@@ -54,7 +54,9 @@ export async function withChangedElbv2Attributes(
   if (!desired?.size) return patch;
   // The drift snapshot can be stale by the first send or a late-apply
   // retry. Each attempt shares the existing GetResource with other corrections.
-  const current = await model.readRequired('compare the current ELBv2 attributes', true);
+  // The complete patch remains valid input when a model is unavailable.
+  // Use the shared throttle refusal instead of guessing which keys changed.
+  const current = await model.readRequired('compare the current ELBv2 attributes');
   const live = attributes(current?.[path.slice(1)]);
   if (!live) return patch;
   const changed = Array.from(desired, ([Key, Value]) => ({ Key, Value })).filter(

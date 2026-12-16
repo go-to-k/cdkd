@@ -28,6 +28,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
   getCreateOnlyPropertyPaths: () => Promise.resolve([]),
 }));
 
+import { updateLiveModel } from '../../../src/provisioning/cloud-control/update-live-read.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { withChangedElbv2Attributes } from '../../../src/provisioning/elbv2-attributes-patch.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
@@ -67,7 +68,7 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
         'arn',
         type,
         desired,
-        current,
+        unsettled ? desired : current,
         revert ? { desiredFromAwsReadback: true, unsettledProperties: unsettled ? new Set([bag]) : undefined } : undefined
       )
     ).rejects.toThrow('stop after UpdateResource');
@@ -87,6 +88,38 @@ describe.each(cases)('%s read-back attribute updates (#8332)', (resource, bag, k
       { op: 'add', path: '/' + bag, value: [siblings[0]] },
     ]);
     expect(mockCcSend.mock.calls.filter(([cmd]) => cmd instanceof GetResourceCommand)).toHaveLength(1);
+  });
+
+  it('reads again after an unsettled attribute moves during confirmation', async () => {
+    const provider = new CloudControlProvider();
+    const late = { [bag]: [{ ...siblings[0]!, Value: 'true' }, ...siblings.slice(1), wanted] };
+    let elapsed = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => elapsed);
+    vi.spyOn(provider, 'sleep').mockImplementation(async (ms) => { elapsed += ms; });
+    const observe = vi.spyOn(provider, 'readCcResourceModel').mockResolvedValue(late);
+    let reads = 0;
+    const sent: JsonPatchOp[] = [];
+    mockCcSend.mockReset().mockImplementation(async (command: unknown) => {
+      if (command instanceof GetResourceCommand) {
+        return { ResourceDescription: { Properties: JSON.stringify(++reads === 1 ? desired : late) } };
+      }
+      if (command instanceof UpdateResourceCommand) {
+        sent.push(...JSON.parse(command.input.PatchDocument as string));
+        throw new Error('stop after a fresh resend');
+      }
+      throw new Error('unexpected command');
+    });
+    try {
+      await expect(provider.update('Resource', 'arn', type, desired, desired, {
+        desiredFromAwsReadback: true,
+        unsettledProperties: new Set([bag]),
+      })).rejects.toThrow('stop after a fresh resend');
+    } finally {
+      now.mockRestore();
+    }
+    expect(observe).toHaveBeenCalled();
+    expect(reads).toBe(2);
+    expect(sent).toEqual([{ op: 'add', path: '/' + bag, value: [siblings[0]] }]);
   });
 
   it('does not send an empty patch when only an unowned attribute differs', async () => {
@@ -143,7 +176,13 @@ describe('read-back attribute patch boundaries', () => {
     }
     expect(readRequired).not.toHaveBeenCalled();
     await expect(withChangedElbv2Attributes(lb, [op], { readRequired })).rejects.toThrow('no model');
-    expect(readRequired).toHaveBeenCalledWith(expect.any(String), true);
+    const ids = { logicalId: 'Alb', physicalId: 'arn', resourceType: lb };
+    const absent = (transient: boolean) => updateLiveModel(
+      async () => ({ failure: 'no model', transient }), ids
+    );
+    const patch = [op, tag];
+    expect(await withChangedElbv2Attributes(lb, patch, absent(false))).toBe(patch);
+    await expect(withChangedElbv2Attributes(lb, patch, absent(true))).rejects.toThrow(/still throttled/);
   });
 
   it.each([
