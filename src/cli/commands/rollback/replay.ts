@@ -99,6 +99,7 @@ import {
   confirm,
   failedRollbackTail,
 } from './render.js';
+import { forgetRevertRefusals } from '../../../deployment/rollback-executor/invalid-refusals.js';
 import type { RollbackOptions } from './options.js';
 import {
   refuseDivergentRecordRegionForRollback,
@@ -647,6 +648,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
     let totalWarnings = 0;
+    // go-to-k/cdkd#8470: the refused reverts the tail names are this run's.
+    forgetRevertRefusals(stackName);
     // go-to-k/cdkd#4633: proven orphans whose delete failed, for `--drop-failed` below.
     const failedOrphanIds: string[] = [];
     // go-to-k/cdkd#4225: ONE record of completed writes across every replay below, so a
@@ -953,7 +956,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     if (totalFailures > 0) {
       throw new PartialFailureError(
         `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          failedRollbackTail(stackName, region, failedOrphanIds)
+          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures)
       );
     }
     if (totalWarnings > 0) {

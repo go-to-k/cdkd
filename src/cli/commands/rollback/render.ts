@@ -33,6 +33,10 @@ import {
 } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { customResourcesFailedWithoutApp } from '../../../local/custom-resource-runtime-gate.js';
+import {
+  keptForRefusedReaders,
+  revertsRefusedAsInvalid,
+} from '../../../deployment/rollback-executor/invalid-refusals.js';
 import { dropFailedHint } from '../../../deployment/rollback-executor/journaled-orphans.js';
 import {
   earlyDeleteWhen,
@@ -65,21 +69,72 @@ export function rerunRollback(stackName: string): string {
  * The tail of `Rollback completed with N failed operation(s). Journal
  * preserved`: the re-run, or (go-to-k/cdkd#6247) when a custom resource failed
  * in AWS Emulator's own runtime for lack of the app, a deploy forward, since
- * a re-run fails the same way. The journaled orphans' drop commands either way.
+ * a re-run fails the same way. When AWS refused a revert as an invalid request
+ * (go-to-k/cdkd#8470), its ways out, and the re-run only while `totalFailures`
+ * holds another failure. The journaled orphans' drop commands either way.
  */
 export function failedRollbackTail(
   stackName: string,
   region: string,
-  failedOrphanIds: readonly string[]
+  failedOrphanIds: readonly string[],
+  totalFailures = 0
 ): string {
   const emulatorFailures = customResourcesFailedWithoutApp();
   const drop = dropFailedHint(stackName, region, failedOrphanIds);
+  // go-to-k/cdkd#8470: a revert AWS refused as an invalid request fails the
+  // same way on every re-run, so its ways out are named. The re-run stays
+  // only while some other failure may still clear.
+  const refused = revertsRefusedAsInvalid(stackName);
+  if (emulatorFailures.length === 0 && refused.length > 0) {
+    const wayOut = refusedRevertsWayOut(stackName, refused);
+    const permanent = refused.length + keptForRefusedReaders(stackName).length;
+    return permanent >= totalFailures
+      ? '.' + wayOut.prose + drop + wayOut.lines
+      : ' — re-run the rollback to retry.' +
+          wayOut.prose +
+          drop +
+          wayOut.lines +
+          rerunRollback(stackName);
+  }
   if (emulatorFailures.length === 0) {
     return ' — re-run the rollback to retry.' + drop + rerunRollback(stackName);
   }
   // The labelled line LAST, after the drop commands, as the re-run's is.
   const forward = deployForwardForEmulatorCustomResources(stackName, emulatorFailures);
   return '.' + forward.prose + drop + forward.line;
+}
+
+/**
+ * go-to-k/cdkd#8470: the ways out of reverts AWS refused as an invalid
+ * request: a deploy forward from the app, or `--orphan` for each, which
+ * leaves it as the failed deploy made it and keeps a created resource it
+ * still uses (#8469). One command per labelled line.
+ */
+export function refusedRevertsWayOut(
+  stackName: string,
+  refused: readonly string[]
+): { prose: string; lines: string } {
+  const stack = { value: stackName, hole: 'stack', opts: { plainIdent: true } } as const;
+  const deploy = pasteableCommand('cdkd deploy', [stack]);
+  const orphan = pasteableCommand('cdkd rollback', [
+    stack,
+    ...refused.map(
+      (id) =>
+        ({ flag: '--orphan', value: id, hole: 'logical id', opts: { plainIdent: true } }) as const
+    ),
+  ]);
+  const one = refused.length === 1;
+  const prose =
+    ` AWS refused the revert of ${refused.map((id) => plainOrDescribed(id, 'logical id')).join(', ')} ` +
+    `as an invalid request, and a re-run sends the same request. Fix forward with a deploy ` +
+    `of the version you want to keep, or leave ${one ? 'it' : 'them'} as the failed deploy made ` +
+    `${one ? 'it' : 'them'} with --orphan, which keeps any resource the rollback created that ` +
+    `${one ? 'it still uses' : 'they still use'}.` +
+    withheldTargetClause(deploy, 'stack', 'cdkd deploy', "This stack's name");
+  return {
+    prose,
+    lines: `\nFix forward with: ${deploy.command}\nOr orphan with: ${orphan.command}`,
+  };
 }
 
 /**

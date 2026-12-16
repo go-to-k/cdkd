@@ -836,6 +836,35 @@ export function orphanRemedy(
 }
 
 /**
+ * go-to-k/cdkd#8470: the ways out when AWS refused `refused`'s revert as an
+ * invalid request, for the created resource they keep: a re-run sends the
+ * same request, so it names a deploy forward, or `--orphan` (which keeps the
+ * created resource for them, #8469). Inside a nested child's revert no
+ * `--orphan` reaches the op, so only the top-level deploy is named.
+ */
+export function refusedReadersWayOut(
+  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
+  refused: readonly string[],
+  onlyRefused: boolean
+): string {
+  const them = refused.length === 1 ? 'it' : 'them';
+  const head =
+    safeMsg` AWS refused the revert of ${refused.map(shownLogicalId).join(', ')} as an invalid request, ` +
+    `which a re-run sends again${onlyRefused ? ', so re-running the rollback cannot delete it' : ''}: ` +
+    safeMsg`fix forward with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}`;
+  if (ctx.nestedChildRevert === true) return `${head} of the top-level stack.`;
+  // An id that is not plain is never put in a flag: it is described above.
+  const flags = refused.every((id) => PASTEABLE_LOGICAL_ID.test(id))
+    ? refused.map((id) => `--orphan ${id}`).join(' ')
+    : `--orphan <id> for ${refused.length === 1 ? 'it' : 'each'}`;
+  return (
+    `${head}, or leave ${them} as the deploy made ${them} with ` +
+    `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} ${flags}, ` +
+    `which keeps this resource for ${them}.`
+  );
+}
+
+/**
  * How a message in this replay names "re-run the rollback". In a nested child
  * engine's OWN rollback a stack-less `cdkd rollback` resolves to the parent,
  * which does not resume this op as the message means (go-to-k/cdkd#3859), so

@@ -1,0 +1,270 @@
+/**
+ * go-to-k/cdkd#8470: a revert AWS refuses as an invalid request (Amazon
+ * Keyspaces' "Drop column is not supported", a Cloud Control `InvalidRequest`)
+ * fails the same way on every re-run. The rollback still fails and keeps the
+ * journal, but its messages name the ways out (`cdkd deploy`, `--orphan`)
+ * instead of only "re-run the rollback".
+ */
+import { beforeEach, describe, it, expect, vi } from 'vite-plus/test';
+import {
+  replayFailedOperations,
+  replayRollback,
+  type CompletedOperation,
+  type FailedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import { refusedAsInvalidRequest } from '../../../src/deployment/rollback-executor/replay-completed-settle.js';
+import {
+  forgetRevertRefusals,
+  keptForRefusedReaders,
+  noteKeptForRefusedReaders,
+  noteRevertFailure,
+  revertsRefusedAsInvalid,
+} from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const T = 'AWS::Cassandra::Table';
+const K = 'AWS::KMS::Key';
+const TBL = 'ks|tbl';
+const KEY = 'k-created-0000000001';
+
+const keyspacesRefusal = (): Error =>
+  new CloudControlOperationFailedError(
+    'Cloud Control UPDATE failed: Invalid request provided: Drop column is not supported in Amazon Keyspaces yet',
+    T,
+    'Tbl',
+    TBL,
+    'InvalidRequest',
+    'UPDATE'
+  );
+
+describe('refusedAsInvalidRequest (#8470)', () => {
+  it('a Cloud Control InvalidRequest is refused as invalid', () => {
+    expect(refusedAsInvalidRequest(keyspacesRefusal())).toBe(true);
+  });
+
+  it('an SDK ValidationException wrapped in a ProvisioningError is refused as invalid', () => {
+    const aws = Object.assign(new Error('1 validation error detected'), { name: 'ValidationException' });
+    expect(refusedAsInvalidRequest(new ProvisioningError('Failed to update R', T, 'R', 'r', aws))).toBe(true);
+  });
+
+  it('an invalid request the retry classifier keeps (a role not assumable yet) is not', () => {
+    const err = new CloudControlOperationFailedError(
+      'Invalid request provided: The role defined for the function cannot be assumed by Lambda.',
+      'AWS::Lambda::Function',
+      'Fn',
+      'fn',
+      'InvalidRequest',
+      'UPDATE'
+    );
+    expect(refusedAsInvalidRequest(err)).toBe(false);
+  });
+
+  it('an auth error, a throttle, a NotFound, a plain error and a non-error are not', () => {
+    const named = (name: string, message = 'x'): Error => Object.assign(new Error(message), { name });
+    expect(refusedAsInvalidRequest(named('AccessDeniedException', 'Invalid request'))).toBe(false);
+    expect(refusedAsInvalidRequest(named('ThrottlingException', 'Rate exceeded'))).toBe(false);
+    expect(
+      refusedAsInvalidRequest(new CloudControlOperationFailedError('gone', T, 'Tbl', TBL, 'NotFound', 'UPDATE'))
+    ).toBe(false);
+    expect(refusedAsInvalidRequest(new Error('Invalid request'))).toBe(false);
+    expect(refusedAsInvalidRequest('InvalidRequest')).toBe(false);
+  });
+
+  it('a Cloud Control InvalidRequest whose cause is an auth error is not', () => {
+    const err = Object.assign(keyspacesRefusal(), {
+      cause: Object.assign(new Error('The security token included in the request is expired'), {
+        name: 'ExpiredTokenException',
+      }),
+    });
+    expect(refusedAsInvalidRequest(err)).toBe(false);
+  });
+});
+
+describe('the failed rollback tail (#8470)', () => {
+  beforeEach(() => forgetRevertRefusals('S'));
+
+  it('every failure is a refused revert or a resource kept for one: no re-run, the ways out named', () => {
+    noteRevertFailure('S', 'Tbl', true);
+    noteKeptForRefusedReaders('S', 'Key');
+    const tail = failedRollbackTail('S', 'us-east-1', [], 2);
+    expect(tail).not.toMatch(/re-run the rollback/);
+    expect(tail).not.toMatch(/Re-run with:/);
+    expect(tail).toMatch(/AWS refused the revert of Tbl as an invalid request, and a re-run sends the same request/);
+    expect(tail).toMatch(/\nFix forward with: cdkd deploy S\b/);
+    expect(tail).toMatch(/\nOr orphan with: cdkd rollback S --orphan Tbl$/);
+  });
+
+  it('another failure may still clear: the re-run stays, last, beside the ways out', () => {
+    noteRevertFailure('S', 'Tbl', true);
+    const tail = failedRollbackTail('S', 'us-east-1', [], 2);
+    expect(tail).toMatch(/^ — re-run the rollback to retry\./);
+    expect(tail).toMatch(/Or orphan with: cdkd rollback S --orphan Tbl\n/);
+    expect(tail).toMatch(/\nRe-run with: cdkd rollback S$/);
+  });
+
+  it('no refused revert: the tail is unchanged', () => {
+    expect(failedRollbackTail('S', 'us-east-1', [], 1)).toMatch(/^ — re-run the rollback to retry\.\nRe-run with: cdkd rollback S$/);
+  });
+
+  it('a refused id that is not a plain logical id is never put in a command', () => {
+    noteRevertFailure('S', 'Tbl;rm', true);
+    const tail = failedRollbackTail('S', 'us-east-1', [], 1);
+    expect(tail).not.toMatch(/--orphan Tbl;rm/);
+    expect(tail).toMatch(/--orphan '<logical id>'/);
+  });
+
+  it('a later failure of another kind, or a success, clears the record; each run starts clean', () => {
+    noteRevertFailure('S', 'Tbl', true);
+    noteRevertFailure('S', 'Tbl', false);
+    expect(revertsRefusedAsInvalid('S')).toEqual([]);
+    noteRevertFailure('S', 'Tbl', true);
+    noteKeptForRefusedReaders('S', 'Key');
+    expect(revertsRefusedAsInvalid('Other')).toEqual([]);
+    forgetRevertRefusals('S');
+    expect(revertsRefusedAsInvalid('S')).toEqual([]);
+    expect(keptForRefusedReaders('S')).toEqual([]);
+  });
+});
+
+describe('a created resource kept for a reader AWS refused as invalid (#8470)', () => {
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => logger,
+  } as unknown as RollbackExecutorContext['logger'];
+  const warned = (): string =>
+    (logger.warn as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0])).join('\n');
+
+  function run(refusal: () => Error) {
+    const del = vi.fn(() => Promise.resolve());
+    const update = vi.fn(() => Promise.reject(refusal()));
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: del, update, create: vi.fn() }, provisionedBy: 'cc-api' }),
+      },
+    } as unknown as RollbackExecutorContext;
+    const ops: CompletedOperation[] = [
+      { logicalId: 'Key', changeType: 'CREATE', resourceType: K, physicalId: KEY } as CompletedOperation,
+      {
+        logicalId: 'Tbl',
+        changeType: 'UPDATE',
+        resourceType: T,
+        physicalId: TBL,
+        previousState: {
+          physicalId: TBL,
+          resourceType: T,
+          properties: { RegularColumns: [{ ColumnName: 'name' }] },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+      } as CompletedOperation,
+    ];
+    const state: Record<string, ResourceState> = {
+      Key: { physicalId: KEY, resourceType: K, properties: {}, attributes: {}, dependencies: [] } as ResourceState,
+      Tbl: {
+        physicalId: TBL,
+        resourceType: T,
+        properties: { RegularColumns: [{ ColumnName: 'name' }, { ColumnName: 'tags' }], Kms: { Ref: KEY } },
+        attributes: {},
+        dependencies: ['Key'],
+      } as ResourceState,
+    };
+    return { ops, state, ctx, del, update };
+  }
+
+  beforeEach(() => {
+    forgetRevertRefusals('S');
+    (logger.warn as ReturnType<typeof vi.fn>).mockClear();
+  });
+
+  it('the Keyspaces shape: the key is kept, the op still fails, and the ways out are named', async () => {
+    const { ops, state, ctx, del } = run(keyspacesRefusal);
+    const result = await replayRollback(ops, state, 'S', ctx, {});
+    expect(del).not.toHaveBeenCalled();
+    expect(state['Key']).toBeDefined();
+    expect(result.failures).toBe(2);
+    expect(revertsRefusedAsInvalid('S')).toEqual(['Tbl']);
+    expect(keptForRefusedReaders('S')).toEqual(['Key']);
+    const text = warned();
+    expect(text).toMatch(/Not deleting created Key yet: Tbl did not revert/);
+    expect(text).not.toMatch(/reverts that resource first, then deletes it/);
+    expect(text).toMatch(/AWS refused the revert of Tbl as an invalid request, which a re-run sends again/);
+    expect(text).toMatch(/fix forward with `cdkd deploy`.*`cdkd rollback` --orphan Tbl, which keeps this resource/);
+    // The CLI tail then names no re-run at all.
+    expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).not.toMatch(/re-run the rollback/);
+  });
+
+  it('`--revert-failed`: a failed UPDATE whose revert AWS refuses as invalid is recorded too', async () => {
+    const update = vi.fn(() => Promise.reject(keyspacesRefusal()));
+    const ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider: { delete: vi.fn(), update, create: vi.fn() }, provisionedBy: 'cc-api' }),
+      },
+    } as unknown as RollbackExecutorContext;
+    const failed: FailedOperation[] = [
+      {
+        logicalId: 'Tbl',
+        changeType: 'UPDATE',
+        resourceType: T,
+        physicalId: TBL,
+        previousState: {
+          physicalId: TBL,
+          resourceType: T,
+          properties: { RegularColumns: [{ ColumnName: 'name' }] },
+          attributes: {},
+          dependencies: [],
+        } as ResourceState,
+        attemptedProperties: { RegularColumns: [{ ColumnName: 'name' }, { ColumnName: 'tags' }] },
+      },
+    ];
+    const state: Record<string, ResourceState> = {
+      Tbl: {
+        physicalId: TBL,
+        resourceType: T,
+        properties: { RegularColumns: [{ ColumnName: 'name' }, { ColumnName: 'tags' }] },
+        attributes: {},
+        dependencies: [],
+      } as ResourceState,
+    };
+    const result = await replayFailedOperations(failed, state, 'S', ctx);
+    expect(update).toHaveBeenCalled();
+    expect(result.failures).toBe(1);
+    expect(revertsRefusedAsInvalid('S')).toEqual(['Tbl']);
+    expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).toMatch(/Or orphan with: cdkd rollback S --orphan Tbl$/);
+  });
+
+  it('a reader whose revert failed otherwise keeps the re-run advice, unchanged', async () => {
+    const { ops, state, ctx } = run(
+      () => new CloudControlOperationFailedError('Rate exceeded', T, 'Tbl', TBL, 'Throttling', 'UPDATE')
+    );
+    const result = await replayRollback(ops, state, 'S', ctx, {});
+    expect(result.failures).toBe(2);
+    expect(revertsRefusedAsInvalid('S')).toEqual([]);
+    expect(keptForRefusedReaders('S')).toEqual([]);
+    expect(warned()).toMatch(/reverts that resource first, then deletes it\./);
+    expect(warned()).not.toMatch(/AWS refused the revert/);
+    expect(failedRollbackTail('S', 'us-east-1', [], result.failures)).toMatch(/re-run the rollback to retry/);
+  });
+});

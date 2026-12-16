@@ -39,6 +39,8 @@ import type { ReplayOpScope } from './replay-scope.js';
 import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orphan-delete.js';
 import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
+import { refusedAsInvalidRequest } from './replay-completed-settle.js';
+import { noteRevertFailure } from './invalid-refusals.js';
 
 export async function replaySingle(
   op: CompletedOperation,
@@ -139,6 +141,7 @@ export async function replaySingle(
   // record, or found it already reverted. Anything else (a throw before the
   // record moved, a skip that left the deploy's record) leaves it unsettled.
   const recordBefore = ownRecord(stateResources, op.logicalId);
+  let refusedAsInvalid = false;
   try {
     // The three records this op can render an id of, as they stand: the op's
     // own, its previous state, and the live one. Inside the `try`, since they
@@ -246,6 +249,7 @@ export async function replaySingle(
     }
   } catch (rollbackError) {
     if (onFailure?.(rollbackError) === true) return;
+    refusedAsInvalid = action === 'revert' && refusedAsInvalidRequest(rollbackError);
     // Best-effort: warn and continue with remaining rollbacks.
     //
     // Issue #2031: masked with THIS op's re-resolved bag. `resolveReplayProps`
@@ -269,6 +273,8 @@ export async function replaySingle(
       error: maskedRollbackEventError(rollbackError, mask),
     });
   } finally {
+    // go-to-k/cdkd#8470: a revert that failed otherwise, or succeeded, clears it.
+    if (action === 'revert') noteRevertFailure(stackName, op.logicalId, refusedAsInvalid);
     inlinePolicyWriters.noteOutcome(
       op,
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore

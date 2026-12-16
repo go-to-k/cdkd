@@ -79,6 +79,8 @@ import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js'
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
+import { refusedAsInvalidRequest } from './replay-completed-settle.js';
+import { noteRevertFailure } from './invalid-refusals.js';
 
 /**
  * Revert a segment's FAILED in-flight operations (issue #1198). Opt-in via
@@ -945,6 +947,10 @@ export async function replayFailedOperationsUnbound(
         // As `replaySingle`'s catch line (go-to-k/cdkd#4214).
         logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask));
         result.failures++;
+        // go-to-k/cdkd#8470: as `replaySingle`'s catch, for the final message.
+        if (action === 'revert-failed-update') {
+          noteRevertFailure(stackName, op.logicalId, refusedAsInvalidRequest(revertError));
+        }
         pending.add(op);
         const failedRoute = createRollbackRoute ?? op.provisionedBy;
         ctx.recordEvent?.({

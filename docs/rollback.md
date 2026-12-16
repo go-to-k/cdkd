@@ -300,7 +300,10 @@ the failed resource's journal entry for this purpose.
 | `2` | Partly rolled back. An operation failed or was skipped, or a resource was left that cdkd no longer tracks. |
 
 After an exit `2` caused by a failed operation, cdkd keeps the journal. Run
-`cdkd rollback` again, and it skips what is already rolled back.
+`cdkd rollback` again, and it skips what is already rolled back. A revert AWS
+refused as an invalid request fails the same way on every run; the message
+then names `cdkd deploy` and `cdkd rollback --orphan <logicalId>` as the ways
+out.
 
 ## Edge cases
 
