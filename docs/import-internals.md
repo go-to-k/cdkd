@@ -144,6 +144,14 @@ including each one it read through Cloud Control. Such a record still routes
 through Cloud Control, and `--recreate-via-cc-api` refuses a type with no SDK
 provider whatever its record says, so it needs no action.
 
+An earlier cdkd version also recorded `sdk` for a resource whose template
+declares a property its SDK provider leaves to Cloud Control, such as a
+Firehose `SnowflakeDestinationConfiguration`
+([#8468](https://github.com/go-to-k/cdkd/issues/8468)). A deploy of that
+template manages it through Cloud Control, while such a record is read and
+reverted through the SDK provider. Re-import it as below; cdkd now records
+`cc-api` for it, as a deploy does.
+
 To correct one anyway, re-import it by its recorded physical id, quoted since
 a composite id contains `|`. A pending change stays pending: the re-import
 records AWS's value wherever AWS differs from the template, except for a

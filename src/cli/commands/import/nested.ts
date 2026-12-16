@@ -39,6 +39,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
+import { parameterIndependentVerdicts } from './nested-preflight.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { collectImportableResources, mergeCfnDerivedOverrides } from './overrides.js';
 import { resolveImportedProperties } from './resolve-properties.js';
@@ -461,6 +462,10 @@ export async function importNestedStackChildrenRecursive(args: {
       );
 
       // Dispatch + collect rows (same shape as the root's dispatch loop).
+      const childRouteConditions = await parameterIndependentVerdicts(
+        childStateTemplate,
+        childRegion
+      );
       const dispatched: ImportRow[] = [];
       for (const { logicalId, resource } of [
         ...withDeployedDefinitions(childResources, childOverlay),
@@ -487,6 +492,7 @@ export async function importNestedStackChildrenRecursive(args: {
           overrideFromCloudFormation: true,
           cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
           overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
+          conditions: childRouteConditions,
         });
         dispatched.push(
           childDeployedOnlyEntry.has(logicalId)

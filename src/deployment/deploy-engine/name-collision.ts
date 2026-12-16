@@ -10,6 +10,7 @@ import {
   looksLikeCdkdGeneratedName,
 } from '../../provisioning/resource-name.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
+import { importRouteFor } from '../../provisioning/provider-registry/import-route.js';
 import type { ChangeType } from '../../types/state.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -216,7 +217,8 @@ export function orphanedNameCollisionAdvice(
   providerRegistry: ProviderRegistry,
   changeType: ChangeType,
   logicalId: string,
-  error: unknown
+  error: unknown,
+  properties?: Record<string, unknown>
 ): string | undefined {
   if (changeType !== 'CREATE') return undefined;
   if (!(error instanceof ProvisioningError)) return undefined;
@@ -311,11 +313,12 @@ export function orphanedNameCollisionAdvice(
   // where they started. Naming a remedy whose precondition the code never
   // checks is the defect class issue
   // [#2610](https://github.com/go-to-k/cdkd/issues/2610) swept, so the
-  // precondition is checked here. `getProvider` is the right call, and a
-  // `getProviderFor` given properties or a recorded layer would be wrong:
-  // `cdkd import` routes on the type alone (`getProviderFor({ resourceType })`,
-  // which is what `getProvider` returns), so this predicts exactly what that
-  // command will do.
+  // precondition is checked here, through the route `cdkd import` takes for
+  // this template (`importRouteFor`, go-to-k/cdkd#8468): a property the
+  // type's SDK provider leaves to Cloud Control imports through Cloud
+  // Control, which adopts the `--resource` id the command below passes, so
+  // this predicts what that command will do. `properties` is the template
+  // side of the failed create.
   //
   // The `catch` is unreachable for the type that got us here, and is kept
   // rather than removed: `provisionResource` already called `getProvider`
@@ -327,7 +330,10 @@ export function orphanedNameCollisionAdvice(
   // nothing can drive it.
   let canImport: boolean;
   try {
-    canImport = typeof providerRegistry.getProvider(error.resourceType).import === 'function';
+    canImport =
+      typeof importRouteFor(providerRegistry, error.resourceType, properties ?? {}, {
+        quiet: true,
+      }).provider.import === 'function';
   } catch {
     canImport = false;
   }

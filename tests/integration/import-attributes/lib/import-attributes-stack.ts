@@ -1,6 +1,10 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
+
+/** The go-to-k/cdkd#8468 log group's pinned name, read by verify.sh. */
+export const LOG_GROUP_NAME = 'cdkd-import-attributes-example-8468';
 
 /**
  * Integ probe for `cdkd import` persisting provider-returned `attributes`
@@ -57,5 +61,30 @@ export class ImportAttributesStack extends cdk.Stack {
     (policy.node.defaultChild as iam.CfnManagedPolicy).overrideLogicalId('Policy');
 
     new cdk.CfnOutput(this, 'PolicyArn', { value: policy.managedPolicyArn });
+
+    // go-to-k/cdkd#8468: a log group whose template declares
+    // `ResourcePolicyDocument`, which the SDK provider leaves to Cloud Control,
+    // so its deploy records `provisionedBy: cc-api`. verify.sh imports it with
+    // no `--resource` id (`--auto`): it is found by its name, the SDK
+    // provider's way, then read through Cloud Control and recorded `cc-api`.
+    // Before the fix it was recorded `sdk`. The policy shape is the one
+    // `sdk-to-cc-autoroute` deploys.
+    const logGroup = new logs.CfnLogGroup(this, 'Logs', {
+      logGroupName: LOG_GROUP_NAME,
+      retentionInDays: 1,
+    });
+    logGroup.overrideLogicalId('Logs');
+    logGroup.addPropertyOverride('ResourcePolicyDocument', {
+      Version: '2012-10-17',
+      Statement: [
+        {
+          Sid: 'CdkdImportAttributes8468',
+          Effect: 'Allow',
+          Principal: { AWS: this.account },
+          Action: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+          Resource: `arn:${this.partition}:logs:${this.region}:${this.account}:log-group:${LOG_GROUP_NAME}:*`,
+        },
+      ],
+    });
   }
 }

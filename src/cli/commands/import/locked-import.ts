@@ -29,6 +29,7 @@ import {
 import { importNestedStackChildrenRecursive, synthesizeNestedStackArn } from './nested.js';
 import { importConditionVerdictsOf, NO_PARENT_FED_PARAMETERS } from './nested-noecho.js';
 import {
+  parameterIndependentVerdicts,
   planNestedImportChecks,
   refuseNestedImportPropertyViolations,
   type NestedImportCheck,
@@ -310,6 +311,9 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
     return settled.rows;
   };
 
+  // go-to-k/cdkd#8468: the conditions each row's route reads, as its deploy's
+  // resolved bag would; one reading a parameter stays undecided.
+  const routeConditions = await parameterIndependentVerdicts(stateTemplate, targetRegion);
   // The dispatch over every template resource. A closure so the Retain
   // update below can re-run it when CloudFormation REPLACED a resource and
   // the ids it read are stale (issue #4873).
@@ -372,6 +376,8 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
           cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
         }),
         overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
+        conditions: routeConditions,
+        previousProperties: existingState?.resources?.[logicalId]?.properties,
       });
       const removed = deployedOnlyResource.get(logicalId);
       return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;

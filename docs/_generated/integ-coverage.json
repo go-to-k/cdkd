@@ -10730,6 +10730,7 @@
         "generated-name-lifecycle",
         "getatt-rds-docdb-attributes",
         "glue-update-hardening",
+        "import-attributes",
         "lambda-vpc-pending-consumers",
         "local-start-alb-from-state",
         "log-pipeline",
@@ -10864,6 +10865,9 @@
           "l2"
         ],
         "glue-update-hardening": [
+          "l1"
+        ],
+        "import-attributes": [
           "l1"
         ],
         "lambda-vpc-pending-consumers": [

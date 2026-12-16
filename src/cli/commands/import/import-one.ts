@@ -16,6 +16,8 @@ import type { ResourceImportInput, ResourceImportResult } from '../../../types/r
 import type { ResourceState } from '../../../types/state.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
+import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
+import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
 import { substituteOverrideRefs } from './overrides.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
@@ -56,21 +58,6 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     };
   }
 
-  // The routing decision carries the layer it chose, which the row records
-  // (go-to-k/cdkd#4706): a type with no SDK provider is read through Cloud
-  // Control, and a record saying `sdk` for it let `--recreate-via-cc-api`
-  // through its already-on-Cloud-Control refusal.
-  const route = providerRegistry.getProviderFor({ resourceType: resource.Type });
-  const provider = route.provider;
-  if (!provider.import) {
-    return {
-      logicalId,
-      resourceType: resource.Type,
-      outcome: 'skipped-no-impl',
-      reason: `provider does not implement import (yet)`,
-    };
-  }
-
   // Pre-resolve `{Ref: <X>}` intrinsics in Properties against the overrides
   // map. For `--migrate-from-cloudformation` this map is pre-populated from
   // CFn's `DescribeStackResources` with every resource's PhysicalResourceId,
@@ -104,7 +91,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         dependencies: [],
       } as ResourceState,
     });
-  const readBag = printingBagWith(override);
+  let readBag = printingBagWith(override);
   if (task.overrideReadsSecret === true && override !== undefined) {
     // go-to-k/cdkd#7422: the id, and the name an ARN or path ends in, which
     // is what AWS's error text quotes.
@@ -118,6 +105,24 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       region
     );
     const properties = substituteOverrideRefs(pseudoResolved, overrides) as Record<string, unknown>;
+    // The routing decision carries the layer it chose, which the row records
+    // (go-to-k/cdkd#4706): a type with no SDK provider is read through Cloud
+    // Control, and a record saying `sdk` for it let `--recreate-via-cc-api`
+    // through its already-on-Cloud-Control refusal. Routed by the template, as
+    // a deploy of it routes (go-to-k/cdkd#8468; `importRouteFor`).
+    const route = importRouteFor(providerRegistry, resource.Type, properties, {
+      conditions: task.conditions,
+      previousProperties: task.previousProperties,
+    });
+    const provider = route.provider;
+    if (!provider.import) {
+      return {
+        logicalId,
+        resourceType: resource.Type,
+        outcome: 'skipped-no-impl',
+        reason: `provider does not implement import (yet)`,
+      };
+    }
     const input: ResourceImportInput = {
       logicalId,
       resourceType: resource.Type,
@@ -129,30 +134,40 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         overrideFromCloudFormation === true && { knownPhysicalIdFromCloudFormation: true }),
       ...(cloudFormationDeployedProperties !== undefined && { cloudFormationDeployedProperties }),
     };
-    const result: ResourceImportResult | null = await withPrintingSecrets(readBag, () =>
-      provider.import!(input)
-    );
-    if (!result) {
-      // The provider could not resolve a physical id: no `--resource`
-      // override, no same-named CloudFormation stack to answer
-      // `DescribeStackResources`, and no physical-name property in the
-      // template. (There is deliberately no `aws:cdk:path` tag lookup — AWS
-      // reserves the `aws:` prefix, so that tag never exists on a real
-      // resource; issue #1134.)
-      return {
-        logicalId,
-        resourceType: resource.Type,
-        outcome: 'skipped-not-found',
-        // The `--resource` fragment names the logical id only when
-        // `isPasteableIdent` admits it, and both placeholders are quoted holes:
-        // a bare `<physicalId>` redirects when the line is pasted
-        // (go-to-k/cdkd#3950).
-        reason:
-          'no matching AWS resource — pass --resource ' +
-          `${remedyLogicalId(logicalId)}=${commandHole('physicalId')} ` +
-          'to adopt it explicitly',
-      };
+    // go-to-k/cdkd#8468: Cloud Control finds a resource only by a known id, so
+    // a template its SDK provider leaves to Cloud Control is found the way the
+    // SDK route finds it (its name property, CloudFormation, its tags), then
+    // read and recorded through Cloud Control by that id.
+    const autoRouted = override === undefined && route.ccRouteReason !== undefined;
+    let ccInput = input;
+    if (autoRouted) {
+      const sdkProvider = providerRegistry.getProvider(resource.Type);
+      const found =
+        sdkProvider.import === undefined
+          ? null
+          : await withPrintingSecrets(readBag, () => sdkProvider.import!(input));
+      if (!found) return notFoundRow(logicalId, resource.Type);
+      readBag = printingBagWith(found.physicalId);
+      ccInput = { ...input, knownPhysicalId: found.physicalId };
     }
+    const result: ResourceImportResult | null = await withPrintingSecrets(readBag, () =>
+      provider.import!(ccInput)
+    );
+    if (!result && autoRouted) {
+      // The SDK provider found the resource, and Cloud Control could not read
+      // it by that id: the two identify this type differently. Refused rather
+      // than recorded `sdk`, which is not the layer a deploy manages it on.
+      const reason = await ccIdentifierRefusal(
+        logicalId,
+        resource.Type,
+        route.ccRouteReason!.properties
+      );
+      logger.error(
+        `Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
+      );
+      return { logicalId, resourceType: resource.Type, outcome: 'failed', reason };
+    }
+    if (!result) return notFoundRow(logicalId, resource.Type);
     return {
       logicalId,
       resourceType: resource.Type,
@@ -179,6 +194,55 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       reason: msg,
     };
   }
+}
+
+/**
+ * The row of a resource no provider found: no `--resource` override, no
+ * same-named CloudFormation stack to answer `DescribeStackResources`, and no
+ * physical-name property in the template. (There is deliberately no
+ * `aws:cdk:path` tag lookup — AWS reserves the `aws:` prefix, so that tag
+ * never exists on a real resource; issue #1134.)
+ */
+function notFoundRow(logicalId: string, resourceType: string): ImportRow {
+  return {
+    logicalId,
+    resourceType,
+    outcome: 'skipped-not-found',
+    // The `--resource` fragment names the logical id only when
+    // `isPasteableIdent` admits it, and both placeholders are quoted holes:
+    // a bare `<physicalId>` redirects when the line is pasted
+    // (go-to-k/cdkd#3950).
+    reason:
+      'no matching AWS resource — pass --resource ' +
+      `${remedyLogicalId(logicalId)}=${commandHole('physicalId')} ` +
+      'to adopt it explicitly',
+  };
+}
+
+/**
+ * Why a resource its SDK provider found is not imported, when the template
+ * routes it to Cloud Control and Cloud Control cannot read it by the SDK
+ * provider's id (go-to-k/cdkd#8468), with the `--resource` remedy and the
+ * identifier Cloud Control takes. The found id is not printed: a name can be
+ * taken from a secret.
+ */
+async function ccIdentifierRefusal(
+  logicalId: string,
+  resourceType: string,
+  ccProperties: readonly string[]
+): Promise<string> {
+  const fields = await getPrimaryIdentifierFields(resourceType);
+  const identifier =
+    fields === undefined || fields.length === 0
+      ? 'its Cloud Control identifier'
+      : safeMsg`its Cloud Control identifier (${fields.join('|')})`;
+  return (
+    safeMsg`the template declares ${ccProperties.join(', ')}, which the type's SDK provider ` +
+    `leaves to Cloud Control, so a deploy manages this resource through Cloud Control; Cloud ` +
+    `Control could not read the resource the SDK provider found by that provider's id — pass ` +
+    `--resource ${remedyLogicalId(logicalId)}=${commandHole('physicalId')} with ${identifier} ` +
+    'to adopt it'
+  );
 }
 
 /**
