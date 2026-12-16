@@ -6,6 +6,8 @@ import { describeLocalAwsFailureForWarn } from '../utils/local-aws-failure.js';
 import { ownValue } from '../utils/own-keys.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
 import { realAwsException } from './local-aws-wiring.js';
+import { regionForWorkloadValue } from './workload-value-region.js';
+import { injectiveKey } from '../state/record-keys.js';
 
 /**
  * Resolve `ContainerDefinitions[].Secrets[].ValueFrom` references to real
@@ -51,7 +53,10 @@ export interface ResolvedSecret extends SecretEntry {
 }
 
 export interface ResolveEcsSecretsOptions {
-  /** Region for the AWS SDK clients. Falls back to env defaults when unset. */
+  /**
+   * Region for an entry whose ARN names none (go-to-k/cdkd#8404): an entry's
+   * own ARN region always wins. Falls back to env defaults when unset.
+   */
   region?: string;
   /**
    * Hook for tests: supply pre-built SDK clients. Production callers
@@ -105,37 +110,48 @@ export async function resolveEcsSecrets(
   // as its runtime calls do. One client per (service, side), built lazily: a
   // container excepting the service shares the real-AWS client, every other
   // one the emulator client.
+  //
+  // REGION (go-to-k/cdkd#8404): the one in the entry's ARN, as the ECS agent
+  // fetches it; `options.region` only when the ARN names none. A secret is
+  // answered only in its own region, so the configured default (the profile's,
+  // or the emulator run's `config` region copied into `AWS_REGION`) failed a
+  // stack pinned elsewhere with `ResourceNotFoundException`. One client per
+  // (side, region).
   const owned: { destroy(): void }[] = [];
-  const secretsClients = new Map<boolean, SecretsManagerClient>();
-  const ssmClients = new Map<boolean, SSMClient>();
-  const secretsFor = (containerName: string): SecretsManagerClient => {
+  const secretsClients = new Map<string, SecretsManagerClient>();
+  const ssmClients = new Map<string, SSMClient>();
+  const secretsFor = (containerName: string, valueFrom: string): SecretsManagerClient => {
     if (options.secretsManagerClient) return options.secretsManagerClient;
     const workload = { containerName };
+    const region = regionForWorkloadValue(valueFrom, options.region);
     // Mixed mode: real AWS only for a `"real-aws"` exception of THIS container.
     const realAws = realAwsException('SECRETS_MANAGER', workload);
-    let client = secretsClients.get(realAws);
+    const key = injectiveKey(String(realAws), region ?? '');
+    let client = secretsClients.get(key);
     if (!client) {
       client = new SecretsManagerClient({
         ...awsClientDefaults({ ignoreAssumedRole: true, realAws }),
-        ...(options.region && { region: options.region }),
+        ...(region && { region }),
       });
-      secretsClients.set(realAws, client);
+      secretsClients.set(key, client);
       owned.push(client);
     }
     return client;
   };
-  const ssmFor = (containerName: string): SSMClient => {
+  const ssmFor = (containerName: string, valueFrom: string): SSMClient => {
     if (options.ssmClient) return options.ssmClient;
     const workload = { containerName };
+    const region = regionForWorkloadValue(valueFrom, options.region);
     // Mixed mode: real AWS only for a `"real-aws"` exception of THIS container.
     const realAws = realAwsException('SSM', workload);
-    let client = ssmClients.get(realAws);
+    const key = injectiveKey(String(realAws), region ?? '');
+    let client = ssmClients.get(key);
     if (!client) {
       client = new SSMClient({
         ...awsClientDefaults({ ignoreAssumedRole: true, realAws }),
-        ...(options.region && { region: options.region }),
+        ...(region && { region }),
       });
-      ssmClients.set(realAws, client);
+      ssmClients.set(key, client);
       owned.push(client);
     }
     return client;
@@ -146,8 +162,8 @@ export async function resolveEcsSecrets(
       entries.map(async (entry) => {
         const value = await resolveOne(
           entry,
-          () => secretsFor(entry.containerName),
-          () => ssmFor(entry.containerName)
+          () => secretsFor(entry.containerName, entry.valueFrom),
+          () => ssmFor(entry.containerName, entry.valueFrom)
         );
         logger.debug(
           `Resolved secret ${displayIdent(entry.containerName)}.${displayIdent(entry.name)} (${displayIdent(entry.valueFrom, { maxCodePoints: SECRET_REF_MAX_CODE_POINTS })})`
