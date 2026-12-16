@@ -992,9 +992,10 @@ if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' has an unsuppo
   echo "[verify] FAIL: the refusal did not carry the resolver's Fn::Join message"
   exit 1
 fi
-UNDEPLOYED_LEFTOVER=$(docker ps -a --filter "name=${TASK_CLUSTER}" --format '{{.ID}}' | wc -l | tr -d ' ')
-if [ "${UNDEPLOYED_LEFTOVER}" -ne 0 ]; then
-  echo "[verify] FAIL: ${UNDEPLOYED_LEFTOVER} container(s) left after the refusal"
+UNDEPLOYED_LEFTOVER=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
+UNDEPLOYED_NET_LEFTOVER=$(docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | wc -l | tr -d ' ')
+if [[ "${UNDEPLOYED_LEFTOVER}" -ne 0 || "${UNDEPLOYED_NET_LEFTOVER}" -ne 0 ]]; then
+  echo "[verify] FAIL: ${UNDEPLOYED_LEFTOVER} container(s) / ${UNDEPLOYED_NET_LEFTOVER} network(s) left after the refusal"
   exit 1
 fi
 echo "[verify]   refused before boot with the resolver's message"

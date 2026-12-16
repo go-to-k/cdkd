@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
   stsSend: vi.fn(),
   template: {} as Record<string, unknown>,
   provider: undefined as unknown,
+  providerFn: undefined as (() => unknown) | undefined,
   wiring: undefined as unknown,
   routing: undefined as unknown,
 }));
@@ -91,7 +92,7 @@ vi.mock('../../../src/synthesis/synthesizer.js', async (importOriginal) => ({
 }));
 vi.mock('../../../src/cli/commands/local-state-source.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  createLocalStateProvider: vi.fn(() => h.provider),
+  createLocalStateProvider: vi.fn(() => (h.providerFn ? h.providerFn() : h.provider)),
 }));
 vi.mock('../../../src/cli/commands/local-state-loader.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -104,7 +105,9 @@ vi.mock('../../../src/local/ecs-task-runner.js', async (importOriginal) => ({
   runEcsTask: h.runEcsTask,
 }));
 
-const { createLocalRunTaskCommand } = await import('../../../src/cli/commands/local-run-task.js');
+const { createLocalRunTaskCommand, resolveRunTaskImageOverride } = await import(
+  '../../../src/cli/commands/local-run-task.js'
+);
 
 const fromEcrRepositoryJoin = (repo: string): unknown => ({
   'Fn::Join': [
@@ -219,6 +222,8 @@ const SOURCES: Array<{
   name: string;
   flags: string[];
   provider?: () => unknown;
+  /** One provider per `createLocalStateProvider` call, in call order. */
+  providerFn?: () => () => unknown;
   wiring?: unknown;
   routing?: unknown;
 }> = [
@@ -311,6 +316,7 @@ async function run(
   overridden: boolean
 ): Promise<string | undefined> {
   h.provider = source.provider?.();
+  h.providerFn = source.providerFn?.();
   h.wiring = source.wiring;
   h.routing = source.routing;
   const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
@@ -385,6 +391,73 @@ describe('run-task: an overridden container never needs its original image (go-t
       expect(refusal).toMatch(/Container 'sidecar' in task 'TD' has an unparseable Image property/);
       expect(refusal).not.toMatch(/Container 'app'/);
       expect(h.runEcsTask).not.toHaveBeenCalled();
+      // Refused before the override's `docker build`.
+      expect(h.runImageOverrideBuilds).not.toHaveBeenCalled();
     }
   );
+
+  it('mixed mode: a container whose own record lacks the repository re-resolves without refusing', async () => {
+    // The base record (every container's shared routing) carries the
+    // repository; `app`'s own record, read for its own exceptions, does not.
+    // The image comes from the base record, so the own record's gap must not
+    // refuse the run.
+    h.template = templateFor([{ name: 'app', image: fromEcrRepositoryJoin('Repo') }]);
+    const base = record({
+      realSideLogicalIds: [],
+      resources: {
+        Repo: {
+          physicalId: 'repo',
+          resourceType: 'AWS::ECR::Repository',
+          properties: {},
+          attributes: { Arn: 'arn:aws:ecr:us-east-1:123456789012:repository/repo' },
+        },
+      },
+    });
+    const own = record({ realSideLogicalIds: [] });
+    const mixed = SOURCES.find((s) => s.name === 'AWS Emulator mixed mode')!;
+    const loads: unknown[] = [];
+    const refusal = await run(
+      {
+        ...mixed,
+        providerFn: () => {
+          let n = 0;
+          return () => {
+            const p = provider('--from-cfn-stack', n++ === 0 ? base : own) as { load: () => unknown };
+            loads.push(p.load);
+            return p;
+          };
+        },
+      },
+      false
+    );
+    expect(refusal).toBeUndefined();
+    // The container's own record was read: the re-resolution ran.
+    expect(loads.length).toBeGreaterThanOrEqual(2);
+    expect(h.runEcsTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('--strict-overrides keeps the image\'s own refusal when nothing covers it', async () => {
+    const task = {
+      stack: { stackName: 'S', region: 'us-east-1' },
+      taskDefinitionLogicalId: 'TD',
+      resource: { Type: 'AWS::ECS::TaskDefinition', Metadata: { 'aws:cdk:path': 'S/TD/Resource' } },
+      family: 'fam',
+      containers: [
+        {
+          name: 'app',
+          essential: true,
+          environment: {},
+          image: { kind: 'unresolved', unresolvedReason: 'IMAGE-REASON-8418' },
+        },
+      ],
+    };
+    await expect(
+      resolveRunTaskImageOverride({
+        task: task as never,
+        target: 'S/TD',
+        options: { strictOverrides: true, interactiveOverrides: false },
+      })
+    ).rejects.toThrow('IMAGE-REASON-8418');
+    expect(h.runImageOverrideBuilds).not.toHaveBeenCalled();
+  });
 });

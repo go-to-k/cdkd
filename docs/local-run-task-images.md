@@ -23,7 +23,7 @@ taskDef.addContainer('web', {
 });
 ```
 
-CDK synthesizes the image URI as an `Fn::Sub` or `Fn::GetAtt` that refers to
+CDK synthesizes the image URI as an `Fn::Join`, `Fn::Sub` or `Fn::GetAtt` that refers to
 the repository, the account and the region. cdkd resolves each part before
 it fetches the image:
 
@@ -51,8 +51,8 @@ cdkd local run-task MyStack/TaskDef --image-override MyStack/TaskDef=./Dockerfil
 ```
 
 This holds with a state flag too, when the deployed stack has no such
-repository yet: cdkd never resolves the original image of a container the
-override replaces. The same goes for any other image cdkd cannot resolve,
+repository yet: a container the override replaces does not need its original
+image to resolve. The same goes for any other image cdkd cannot resolve,
 such as a pseudo parameter left unresolved because STS failed.
 
 A container whose image cannot be resolved and that no override replaces
