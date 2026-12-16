@@ -159,9 +159,10 @@ function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
 }
 
 /**
- * The type and size the launch gave the volume at `device` whose baseline
- * `Ebs` is `declared`, for the members it does not declare; `undefined` for
- * one that is unknown (the AMI unreadable, a snapshot unreadable).
+ * The size the launch gave the volume at `device` whose baseline `Ebs` is
+ * `declared` and declares none: a declared snapshot's other than the AMI's,
+ * else the AMI's at the device; `undefined` when unknown (a snapshot
+ * unreadable, a device the AMI does not map).
  */
 async function launchSize(
   device: string,
