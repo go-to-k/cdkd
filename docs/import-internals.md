@@ -144,14 +144,6 @@ including each one it read through Cloud Control. Such a record still routes
 through Cloud Control, and `--recreate-via-cc-api` refuses a type with no SDK
 provider whatever its record says, so it needs no action.
 
-An import routes as a deploy of the same template does
-([#8458](https://github.com/go-to-k/cdkd/issues/8458)): a template declaring a
-property the type's SDK provider leaves to Cloud Control (a Firehose
-`SnowflakeDestinationConfiguration`) is imported through Cloud Control and
-recorded `cc-api`, and one no route can manage fails its row, as its deploy
-would. An earlier cdkd recorded such a resource `sdk`, so `cdkd drift` reads it
-through the SDK provider until it is re-imported as below.
-
 To correct one anyway, re-import it by its recorded physical id, quoted since
 a composite id contains `|`. A pending change stays pending: the re-import
 records AWS's value wherever AWS differs from the template, except for a

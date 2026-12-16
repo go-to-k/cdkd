@@ -90,6 +90,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 REVERT_DIR=""
+SF_DIR=""
 
 # We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -98,6 +99,7 @@ cleanup() {
   echo "==> Cleanup: destroying any leftover stack + state"
   set +eu
   rm -f "${DRIFT_LOG:-}"
+  rm -rf "${SF_DIR:-/nonexistent}"
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
@@ -461,6 +463,8 @@ for _ in $(seq 1 60); do
   gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" && break
   sleep 5
 done
+gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" ||
+  { echo "FAIL: Phase 9f: ${LEGACY_STREAM} is still there 300 s after its delete" >&2; exit 1; }
 SF_DIR="$(mktemp -d)"
 openssl genrsa 2048 2>/dev/null | openssl pkcs8 -topk8 -nocrypt 2>/dev/null | grep -v -- '-----' | tr -d '\n' >"${SF_DIR}/key"
 SF_KEY_PROBE="$(cut -c 40-80 "${SF_DIR}/key")"
@@ -478,6 +482,12 @@ for _ in $(seq 1 60); do
     --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)" = ACTIVE ] && break
   sleep 5
 done
+SF_STATUS="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)"
+if [ "${SF_STATUS}" != ACTIVE ]; then
+  echo "FAIL: Phase 9f: the re-created ${LEGACY_STREAM} is ${SF_STATUS} after 300 s, want ACTIVE" >&2
+  exit 1
+fi
 SF_VERSION="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
   --query 'DeliveryStreamDescription.VersionId' --output text)"
 run_drift

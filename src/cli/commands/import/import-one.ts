@@ -59,25 +59,8 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
   // The routing decision carries the layer it chose, which the row records
   // (go-to-k/cdkd#4706): a type with no SDK provider is read through Cloud
   // Control, and a record saying `sdk` for it let `--recreate-via-cc-api`
-  // through its already-on-Cloud-Control refusal. Routed by the template, as a
-  // deploy routes it (go-to-k/cdkd#8458): a property the SDK provider leaves to
-  // Cloud Control (a Firehose Snowflake destination) is imported, read and
-  // recorded there, never `sdk`, whose read and revert do not carry it.
-  let route: ReturnType<typeof providerRegistry.getProviderFor>;
-  try {
-    route = providerRegistry.getProviderFor({
-      resourceType: resource.Type,
-      properties: resource.Properties ?? {},
-    });
-  } catch (error) {
-    // No route can manage the template (a property only Cloud Control takes,
-    // on a type Cloud Control cannot provision), which a deploy refuses too.
-    const reason = describeAwsFailure(error).detail;
-    logger.error(
-      safeMsg`Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
-    );
-    return { logicalId, resourceType: resource.Type, outcome: 'failed', reason };
-  }
+  // through its already-on-Cloud-Control refusal.
+  const route = providerRegistry.getProviderFor({ resourceType: resource.Type });
   const provider = route.provider;
   if (!provider.import) {
     return {

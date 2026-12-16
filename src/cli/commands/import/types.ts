@@ -94,9 +94,8 @@ export interface ImportRow {
   attributes?: Record<string, unknown>;
   /**
    * The layer whose provider read the resource (go-to-k/cdkd#4706): `cc-api`
-   * when Cloud Control imported it (a type with no SDK provider, or a template
-   * declaring a property its SDK provider leaves to Cloud Control,
-   * go-to-k/cdkd#8458), `sdk` otherwise. Recorded as the state record's `provisionedBy`, so the record
+   * when Cloud Control imported it (a type with no SDK provider), `sdk`
+   * otherwise. Recorded as the state record's `provisionedBy`, so the record
    * says what a fresh deploy of the type would. Absent on a row no provider
    * imported (a nested stack), which records `sdk`.
    */

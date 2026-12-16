@@ -3,8 +3,8 @@
  *
  * A template declaring `SnowflakeDestinationConfiguration` routes through
  * Cloud Control (`unhandledByDesign`), so the SDK provider meets one only on a
- * record it already manages: a `cdkd import` before the import routed by the
- * template, or a same-named stream re-created out of band. Firehose refuses a
+ * record it already manages: a `cdkd import`, which routes by type alone
+ * (go-to-k/cdkd#8468), or a same-named stream re-created out of band. Firehose refuses a
  * destination-type change to or from Snowflake ("Changing the destination
  * type to or from Snowflake is not supported at this time", measured
  * us-east-1 both ways), so the block never appears on a live stream that had

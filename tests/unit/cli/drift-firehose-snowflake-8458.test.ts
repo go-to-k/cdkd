@@ -350,8 +350,8 @@ const liveSnowflake = () =>
   live.destination['SnowflakeDestinationDescription'] as Record<string, unknown>;
 
 describe('a Snowflake stream the SDK route manages (go-to-k/cdkd#8458)', () => {
-  // Pre-#8458 `cdkd import` recorded such a stream `sdk` (it now routes by the
-  // template, as a deploy does).
+  // `cdkd import` records such a stream `sdk`: it routes by type alone
+  // (go-to-k/cdkd#8468).
   for (const label of ['a template baseline', 'an observed baseline'] as const) {
     const record = async () =>
       label === 'a template baseline'
