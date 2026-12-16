@@ -3,7 +3,9 @@
 # their action or priority changes, and drift --revert restores an
 # out-of-band change (go-to-k/cdkd#6663). An HTTPS listener with an
 # authenticate-oidc default action reverts with its write-only client secret,
-# and compares clean against its template (go-to-k/cdkd#8427, #8428).
+# and compares clean against its template (go-to-k/cdkd#8427, #8428), as does
+# a forward listener, though AWS fills members neither template declares
+# (go-to-k/cdkd#8430).
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -303,28 +305,40 @@ fi
 [ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the OIDC listener's revert: $(drifted_ids)" >&2; exit 1; }
 echo "    OK: drift --revert restored the OIDC listener's port, sending the template's secret"
 
-echo "==> OIDC listener compared against its template: no phantom drift, no secret printed (#8428)"
+echo "==> OIDC and forward listeners compared against their templates: no phantom drift, no secret printed (#8428, #8430)"
 # A record with no read-back baseline (an older cdkd's, or an import that
-# recorded none) is compared against its template, which declares the secret.
-# The template declares every member AWS fills; a recorded SessionTimeout is
-# put in the number AWS returns, since a string one differs on its own (#8430).
-state_json | jq --arg id "${OIDC_ID}" 'del(.resources[$id].observedProperties)
-  | .resources[$id].properties.DefaultActions |= map(
-      if .AuthenticateOidcConfig.SessionTimeout? | type == "string"
-      then .AuthenticateOidcConfig.SessionTimeout |= tonumber else . end)' |
+# recorded none) is compared against its template, which declares the secret,
+# leaves out the members AWS fills and spells SessionTimeout as a string
+# (#8430). The forward listener's template names one target group, which AWS
+# reads back with its ForwardConfig.
+FWD_ARN=$(state_json | jq -r '.outputs.ForwardListenerArn') || exit 1
+FWD_ID=$(state_json | jq -r --arg arn "${FWD_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
+[ -n "${FWD_ID}" ] || { echo "FAIL: no forward listener record in state" >&2; exit 1; }
+state_json | jq --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
+  'del(.resources[$id].observedProperties) | del(.resources[$fwd].observedProperties)' |
   aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
-state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id] | has("observedProperties") | not' >/dev/null \
-  || { echo "FAIL: premise (#8428): the OIDC listener still has a read-back baseline" >&2; exit 1; }
+state_json | jq -e --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
+  '[.resources[$id], .resources[$fwd]] | all(has("observedProperties") | not)' >/dev/null \
+  || { echo "FAIL: premise (#8428): a listener still has a read-back baseline" >&2; exit 1; }
+# Premise (#8430): the template omits what AWS fills and records SessionTimeout as a string.
+state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id].properties.DefaultActions
+  | (map(select(.Type == "authenticate-oidc"))[0].AuthenticateOidcConfig
+      | (.SessionTimeout | type == "string") and (has("Scope") | not) and (has("SessionCookieName") | not))
+    and (map(select(.Type == "fixed-response"))[0].FixedResponseConfig | has("ContentType") | not)' >/dev/null \
+  || { echo "FAIL: premise (#8430): the OIDC listener's template declares the members AWS fills" >&2; exit 1; }
+state_json | jq -e --arg fwd "${FWD_ID}" '.resources[$fwd].properties.DefaultActions
+  | length == 1 and .[0].Type == "forward" and (.[0] | has("ForwardConfig") | not)' >/dev/null \
+  || { echo "FAIL: premise (#8430): the forward listener's template is not one bare forward action" >&2; exit 1; }
 DRIFT_RC=0
 DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
 # Clean is exit 0; any other code is drift or an error, never this arm's pass.
-[ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the template-baseline OIDC listener (#8428): $(drifted_ids)" >&2; exit 1; }
+[ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the template-baseline listeners (#8428, #8430): $(drifted_ids)" >&2; exit 1; }
 if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
   echo "FAIL: drift --json printed the OIDC client secret (#8428)" >&2
   exit 1
 fi
-[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift reports the template-baseline OIDC listener (#8428): $(drifted_ids)" >&2; exit 1; }
-echo "    OK: the template-baseline OIDC listener compares clean"
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift reports a template-baseline listener (#8428, #8430): $(drifted_ids)" >&2; exit 1; }
+echo "    OK: the template-baseline OIDC and forward listeners compare clean"
 aws elbv2 modify-listener --region "${REGION}" --listener-arn "${OIDC_ARN}" --port 8444 >/dev/null
 [ "$(drifted_ids)" = "${OIDC_ID}|0" ] || { echo "FAIL: drift did not report the template-baseline OIDC listener's port: $(drifted_ids)" >&2; exit 1; }
 REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
@@ -344,4 +358,4 @@ CLEANED_UP=1
 delete_oidc_certificate
 assert_gone "imported OIDC certificate still exists" aws acm describe-certificate --region "${REGION}" --certificate-arn "${OIDC_CERT_ARN}"
 trap - EXIT INT TERM
-echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428), clean destroy (#6663)"
+echo "[verify] PASS: listener rule updates with unchanged conditions applied in place, drift --revert restored an out-of-band change, reordered conditions are no drift (#7271), the OIDC listener's revert sends its secret (#8427) and its template baseline compares clean (#8428) beside the members AWS fills, as does a forward listener's (#8430), clean destroy (#6663)"

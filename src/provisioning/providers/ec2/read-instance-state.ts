@@ -306,11 +306,9 @@ async function readInstanceDetails(
   for (const m of instance.BlockDeviceMappings ?? []) {
     const out: Record<string, unknown> = {};
     if (m.DeviceName !== undefined) out['DeviceName'] = m.DeviceName;
-    // VirtualName (ephemeral / instance-store) is not returned by
-    // DescribeInstances — AWS only surfaces EBS-backed mappings here.
-    // Templates that set VirtualName fall back to v2 baseline and may
-    // fire one-time drift on the missing key, which `cdkd state
-    // refresh-observed` clears.
+    // VirtualName (ephemeral / instance-store) and NoDevice are not returned
+    // by DescribeInstances, which surfaces EBS-backed mappings only; drift
+    // leaves a declared one out of its baseline (go-to-k/cdkd#8438).
 
     if (m.Ebs?.VolumeId !== undefined) {
       const ebs: Record<string, unknown> = {};
@@ -339,14 +337,18 @@ async function readInstanceDetails(
   // `UNDECLARED_UNCOMPARED_KEYS`). When no declared name matches a live
   // device (a spelling AWS reports differently, every declared device gone),
   // nothing is narrowed, so the list is still compared rather than emptied.
+  // go-to-k/cdkd#8438: a bag declaring only mappings DescribeInstances never
+  // reports (`NoDevice`, an instance-store `VirtualName`) has no device the
+  // read can match, yet none of the live ones is this property's either.
   const declaredDevices = declaredBlockDeviceNames(properties);
   const isDeclared = (m: Record<string, unknown>): boolean =>
     declaredDevices !== undefined &&
     typeof m['DeviceName'] === 'string' &&
     declaredDevices.has(m['DeviceName']);
-  result['BlockDeviceMappings'] = blockMappings.some(isDeclared)
-    ? blockMappings.filter(isDeclared)
-    : blockMappings;
+  result['BlockDeviceMappings'] =
+    blockMappings.some(isDeclared) || declaresOnlyUnreportedDevices(properties)
+      ? blockMappings.filter(isDeclared)
+      : blockMappings;
 
   // Volumes (go-to-k/cdkd#5630): read for a bag that declares them, as the
   // live attachments of the declared volume ids, in the declared order. A
@@ -489,6 +491,40 @@ export function declaredBlockDeviceNames(
     names.add(name);
   }
   return names;
+}
+
+/**
+ * The declared devices DescribeInstances never reports (go-to-k/cdkd#8438):
+ * each mapping declaring a `NoDevice` suppression or an instance-store
+ * `VirtualName`, and no `Ebs`. `undefined` exactly when
+ * {@link declaredBlockDeviceNames} is.
+ */
+export function declaredUnreportedDeviceNames(
+  properties: Record<string, unknown> | undefined
+): ReadonlySet<string> | undefined {
+  if (declaredBlockDeviceNames(properties) === undefined) return undefined;
+  const names = new Set<string>();
+  for (const entry of properties!['BlockDeviceMappings'] as Array<Record<string, unknown>>) {
+    const present = (key: string): boolean => entry[key] !== undefined && entry[key] !== null;
+    if (!present('Ebs') && (present('NoDevice') || present('VirtualName'))) {
+      names.add(entry['DeviceName'] as string);
+    }
+  }
+  return names;
+}
+
+/** Whether the bag declares mappings, every one of them unreported by DescribeInstances. */
+export function declaresOnlyUnreportedDevices(
+  properties: Record<string, unknown> | undefined
+): boolean {
+  const declared = declaredBlockDeviceNames(properties);
+  const unreported = declaredUnreportedDeviceNames(properties);
+  return (
+    declared !== undefined &&
+    unreported !== undefined &&
+    declared.size > 0 &&
+    unreported.size === declared.size
+  );
 }
 
 /** The {@link EC2Provider} methods this module defines. */

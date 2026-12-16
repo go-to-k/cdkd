@@ -97,8 +97,12 @@ describe('Cloud Control drift: ListenerRule Conditions are a set (go-to-k/cdkd#7
 });
 
 describe('canonicalizeUnorderedArraysAtPaths: numbers (go-to-k/cdkd#7271)', () => {
-  it('sorts a homogeneous finite-number list numerically at a declared path', () => {
-    expect(canonicalizeUnorderedArraysAtPaths({ Gids: [10, 2, 33] }, ['Gids[]'])).toEqual({ Gids: [2, 10, 33] });
+  it('sorts a homogeneous finite-number list by its text at a declared path', () => {
+    // go-to-k/cdkd#8430: by text, as its string twin `["10", "2", "33"]` sorts.
+    expect(canonicalizeUnorderedArraysAtPaths({ Gids: [33, 2, 10] }, ['Gids[]'])).toEqual({ Gids: [10, 2, 33] });
+    expect(canonicalizeUnorderedArraysAtPaths({ Gids: ['33', '2', '10'] }, ['Gids[]'])).toEqual({
+      Gids: ['10', '2', '33'],
+    });
   });
 
   it('leaves a mixed or non-finite list, and an undeclared one, in order', () => {

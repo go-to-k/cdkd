@@ -17,9 +17,10 @@
  *   keeps the member compared in every element.
  * - A writable member holding a value the service is MEASURED to fill when
  *   the template omits it ({@link ARRAY_ELEMENT_FILLED_DEFAULTS}). Only that
- *   value: any other value of the member (set out of band, or declared) stays
- *   on its side and is compared. Never a value AWS treats differently from the
- *   omission (go-to-k/cdkd#6852's rule for folds).
+ *   value: any other value of the member (set out of band) stays on its side
+ *   and is compared, and a member every element holding its container
+ *   declares is never removed (go-to-k/cdkd#8430). Never a value AWS treats differently
+ *   from the omission (go-to-k/cdkd#6852's rule for folds).
  *
  * Both are decided by schema or measurement per type and position, never by
  * the shape of one read, and are removed from both sides through this one
@@ -34,13 +35,88 @@
 // the capture gets no element strip until the next refresh.
 import { READ_ONLY_ELEMENT_PATHS } from '../provisioning/read-only-element-paths.generated.js';
 import { hasPlainPrototype } from '../utils/own-keys.js';
+import { sameScalarText } from './drift-scalar-text.js';
 
 /** One measured filled default inside a list element. */
 interface FilledElementDefault {
   /** Segments after the top-level property, `*` for every element; the last names the member. */
   readonly path: readonly string[];
-  /** The value(s) the service fills the member with when the template omits it. */
-  readonly values: readonly unknown[];
+  /**
+   * The value(s) the service fills the member with when the template omits
+   * it, compared by JSON form, a scalar by its text (`drift-scalar-text.ts`).
+   */
+  readonly values?: readonly unknown[];
+  /**
+   * For a filled value DERIVED from a sibling member (an ELBv2 forward
+   * action's one-target `ForwardConfig`): whether `value` is exactly what the
+   * service derives from `parent`, the object holding the member.
+   */
+  readonly derived?: (value: unknown, parent: Record<string, unknown>) => boolean;
+  /**
+   * Which containers of the member can hold it (an ELBv2 forward action for
+   * `ForwardConfig`); absent: every container. Only those count when deciding
+   * whether the template declares the member everywhere it applies.
+   */
+  readonly holds?: (container: Record<string, unknown>) => boolean;
+}
+
+/**
+ * go-to-k/cdkd#8430: the members AWS fills in an ELBv2 action the template
+ * omitted them from. One `Action` type serves a listener's `DefaultActions`
+ * and a rule's `Actions`, read by DescribeListeners / DescribeRules (SDK) and
+ * Cloud Control alike. Measured us-east-1 (2026-12-16) on a listener and on
+ * rules created without each member, through both reads; Cloud Control alone
+ * adds `AuthenticationRequestExtraParams: {}` and a listener's
+ * `UseExistingClientSecret: false`.
+ */
+function elbv2ActionFilledDefaults(list: string): FilledElementDefault[] {
+  const authDefaults = (config: string): FilledElementDefault[] => [
+    { path: [list, '*', config, 'Scope'], values: ['openid'] },
+    { path: [list, '*', config, 'SessionCookieName'], values: ['AWSELBAuthSessionCookie'] },
+    // CDK synthesizes the listener's as the string `"604800"`.
+    { path: [list, '*', config, 'SessionTimeout'], values: [604800] },
+    { path: [list, '*', config, 'OnUnauthenticatedRequest'], values: ['authenticate'] },
+    { path: [list, '*', config, 'AuthenticationRequestExtraParams'], values: [{}] },
+  ];
+  return [
+    ...authDefaults('AuthenticateOidcConfig'),
+    { path: [list, '*', 'AuthenticateOidcConfig', 'UseExistingClientSecret'], values: [false] },
+    ...authDefaults('AuthenticateCognitoConfig'),
+    { path: [list, '*', 'FixedResponseConfig', 'ContentType'], values: ['text/plain'] },
+    { path: [list, '*', 'RedirectConfig', 'Protocol'], values: ['#{protocol}'] },
+    { path: [list, '*', 'RedirectConfig', 'Port'], values: ['#{port}'] },
+    { path: [list, '*', 'RedirectConfig', 'Host'], values: ['#{host}'] },
+    { path: [list, '*', 'RedirectConfig', 'Path'], values: ['/#{path}'] },
+    { path: [list, '*', 'RedirectConfig', 'Query'], values: ['#{query}'] },
+    // A forward action to one target group is read back with the
+    // `ForwardConfig` that one target means (go-to-k/cdkd#8332 measured it on
+    // Cloud Control, #8430 on DescribeListeners / DescribeRules). Only that
+    // exact expansion: a weight, a second group or stickiness stays compared.
+    {
+      path: [list, '*', 'ForwardConfig'],
+      derived: isSingleTargetForwardExpansion,
+      holds: (action) => action['Type'] === 'forward',
+    },
+  ];
+}
+
+/** Whether `value` is the `ForwardConfig` AWS derives from `action`'s one `TargetGroupArn`. */
+function isSingleTargetForwardExpansion(value: unknown, action: Record<string, unknown>): boolean {
+  const target = action['TargetGroupArn'];
+  if (action['Type'] !== 'forward' || typeof target !== 'string' || target === '') return false;
+  if (!isPlainObject(value) || definedKeyCount(value) !== 2) return false;
+  const groups = value['TargetGroups'];
+  const stickiness = value['TargetGroupStickinessConfig'];
+  if (!Array.isArray(groups) || groups.length !== 1 || !isPlainObject(groups[0])) return false;
+  const group = groups[0];
+  return (
+    definedKeyCount(group) === 2 &&
+    group['TargetGroupArn'] === target &&
+    sameJsonOrScalarText(group['Weight'], 1) &&
+    isPlainObject(stickiness) &&
+    definedKeyCount(stickiness) === 1 &&
+    sameJsonOrScalarText(stickiness['Enabled'], false)
+  );
 }
 
 /**
@@ -61,6 +137,8 @@ export const ARRAY_ELEMENT_FILLED_DEFAULTS: Readonly<
       values: ['INSPECT_REDIRECTION_DOMAIN'],
     },
   ],
+  'AWS::ElasticLoadBalancingV2::Listener': elbv2ActionFilledDefaults('DefaultActions'),
+  'AWS::ElasticLoadBalancingV2::ListenerRule': elbv2ActionFilledDefaults('Actions'),
 };
 
 /**
@@ -79,12 +157,23 @@ export function stripArrayElementMembers(
     if (declaresPath(declared, path)) continue;
     out = stripAt(out, path, 0, () => true) as Record<string, unknown>;
   }
-  for (const { path, values } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ?? []) {
-    const forms = values.map((v) => JSON.stringify(v));
-    out = stripAt(out, path, 0, (value) => forms.includes(JSON.stringify(value))) as Record<
-      string,
-      unknown
-    >;
+  for (const { path, values, derived, holds } of ARRAY_ELEMENT_FILLED_DEFAULTS[resourceType] ??
+    []) {
+    // go-to-k/cdkd#8430: a member EVERY template element holding its
+    // container declares stays on both sides, so `--accept` records it and a
+    // revert's list pairing still finds the template's item; the declared
+    // value compares as it is. A list declaring it in only some elements is
+    // stripped as before (#8077): the elements cannot be paired before the
+    // sort, and keeping it would make the undeclared ones drift.
+    if (declaredByEveryHolder(declared, path, holds)) continue;
+    out = stripAt(
+      out,
+      path,
+      0,
+      (value, parent) =>
+        (values ?? []).some((d) => sameJsonOrScalarText(value, d)) ||
+        (derived !== undefined && derived(value, parent))
+    ) as Record<string, unknown>;
   }
   return out;
 }
@@ -98,7 +187,7 @@ function stripAt(
   node: unknown,
   path: readonly string[],
   index: number,
-  strip: (value: unknown) => boolean
+  strip: (value: unknown, parent: Record<string, unknown>) => boolean
 ): unknown {
   const segment = path[index];
   if (segment === undefined) return node;
@@ -114,7 +203,7 @@ function stripAt(
   }
   if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return node;
   if (index === path.length - 1) {
-    if (!strip(node[segment])) return node;
+    if (!strip(node[segment], node)) return node;
     const next = { ...node };
     delete next[segment];
     return next;
@@ -133,6 +222,54 @@ function declaresPath(properties: unknown, path: readonly string[], index = 0): 
   }
   if (!isPlainObject(properties) || !Object.hasOwn(properties, segment)) return false;
   return declaresPath(properties[segment], path, index + 1);
+}
+
+/**
+ * Whether `properties` declares the member at `path` in every place its
+ * container exists (`*`: each element holding the container) and `holds`
+ * accepts (go-to-k/cdkd#8430: only forward actions hold a `ForwardConfig`),
+ * and in one at least. The last segment names the member, the one before its container.
+ */
+function declaredByEveryHolder(
+  properties: unknown,
+  path: readonly string[],
+  holds: (container: Record<string, unknown>) => boolean = () => true
+): boolean {
+  const holders = valuesAt(properties, path.slice(0, -1)).filter(
+    (h) => !isPlainObject(h) || holds(h)
+  );
+  const member = path[path.length - 1]!;
+  return (
+    holders.length > 0 &&
+    holders.every(
+      (h) =>
+        isPlainObject(h) &&
+        Object.hasOwn(h, member) &&
+        h[member] !== undefined &&
+        h[member] !== null
+    )
+  );
+}
+
+/** Every value at `path` under `node` (`*`: each list element); a missing segment yields none. */
+function valuesAt(node: unknown, path: readonly string[], index = 0): unknown[] {
+  const segment = path[index];
+  if (segment === undefined) return node === undefined || node === null ? [] : [node];
+  if (segment === '*') {
+    return Array.isArray(node) ? node.flatMap((e) => valuesAt(e, path, index + 1)) : [];
+  }
+  if (!isPlainObject(node) || !Object.hasOwn(node, segment)) return [];
+  return valuesAt(node[segment], path, index + 1);
+}
+
+/** The keys of `value` holding a defined value (an SDK read leaves absent members `undefined`). */
+function definedKeyCount(value: Record<string, unknown>): number {
+  return Object.values(value).filter((v) => v !== undefined).length;
+}
+
+/** One value by JSON form, or one scalar spelled in two types (`drift-scalar-text.ts`). */
+function sameJsonOrScalarText(a: unknown, b: unknown): boolean {
+  return sameScalarText(a, b) || JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** A plain object (a non-plain one, a `Date`, is left by identity, #3121). */

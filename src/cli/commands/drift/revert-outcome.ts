@@ -36,6 +36,7 @@ import {
   withRespelledDocumentsDeclared,
 } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
+import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { sdkRevertFillPaths } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
@@ -735,7 +736,9 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       maskPreserved.properties,
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
-      getSettledWriteOnlyPropertyPaths(outcome.resourceType)
+      getSettledWriteOnlyPropertyPaths(outcome.resourceType),
+      // go-to-k/cdkd#8430: a schema-typed scalar pairs by its text.
+      await scalarTypeTreeFor(outcome.resourceType)
     );
     // go-to-k/cdkd#8183: a key the read model respells goes out as the
     // template spells it (or wrapped), never as the refused read-back, also

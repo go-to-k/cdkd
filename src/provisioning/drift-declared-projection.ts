@@ -17,6 +17,7 @@ import {
   isMaskLeaf,
   mentionsDynamicReference,
 } from '../deployment/secret-redaction/recorded-secrecy.js';
+import { sameScalarText } from '../analyzer/drift-scalar-text.js';
 
 /**
  * Whether the undeclared member `key` holding `value` is a default the service
@@ -54,10 +55,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isScalar(value: unknown): value is string | number | boolean {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
-}
-
 /**
  * `actual` restricted to the members `declared` names, recursively:
  *
@@ -69,8 +66,9 @@ function isScalar(value: unknown): value is string | number | boolean {
  *   declared length is kept whole, so an added element is reported.
  * - A declared scalar and an actual scalar of another type whose string forms
  *   are equal (a template's `"7"` and the API's `7`): the declared spelling,
- *   since the API stores one typed value for both. Anything else differing in
- *   string form (`"07"` and `7`) stays as read.
+ *   since the API stores one typed value for both (`sameScalarText`, the
+ *   comparator's own rule). Anything else differing in string form (`"07"`
+ *   and `7`) stays as read.
  * - Anything else (a shape mismatch, an object against a list): `actual`
  *   unchanged, so the difference stays visible.
  *
@@ -109,14 +107,7 @@ export function projectOntoDeclared(
     });
     return changed ? out : actual;
   }
-  if (
-    isScalar(declared) &&
-    isScalar(actual) &&
-    typeof declared !== typeof actual &&
-    String(declared) === String(actual)
-  ) {
-    return declared;
-  }
+  if (sameScalarText(declared, actual)) return declared;
   return actual;
 }
 

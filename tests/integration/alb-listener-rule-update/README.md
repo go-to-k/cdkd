@@ -31,7 +31,12 @@ band and checks `cdkd drift --revert` restores it, sending the template's
 secret (`ModifyListener` refuses an OIDC action without one) and printing it
 nowhere. It then drops the record's read-back baseline, checks `cdkd drift`
 compares the listener clean against its template without printing the secret,
-and reverts another port change from that baseline.
+and reverts another port change from that baseline. That template leaves out
+the members AWS fills (`Scope`, `SessionCookieName`,
+`OnUnauthenticatedRequest`, the fixed response's `ContentType`) and spells
+`SessionTimeout` as a string (Refs #8430). A listener on port 8080 forwarding to
+one target group, read back with the `ForwardConfig` that target means, drops
+its read-back baseline at the same step and compares clean too.
 
 It then destroys the stack and checks that the load balancer, VPC, state and
 the imported certificate are gone.

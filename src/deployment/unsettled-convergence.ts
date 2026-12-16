@@ -29,6 +29,13 @@
  */
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
+import { scalarTypeTreeFor } from '../provisioning/schema-scalar-coerce.js';
+import { getSettledWriteOnlyPropertyPaths } from '../provisioning/write-only-properties.js';
+import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
+import {
+  unknownListPaths,
+  withoutUnreadWriteOnlyLeaves,
+} from '../cli/commands/drift/write-only-gaps.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 
@@ -299,8 +306,25 @@ export async function unsettledAfterUpdate(
     if (live === 'unreadable') return [...names].sort();
     const ignorePaths = provider.getDriftUnknownPaths?.(args.resourceType) ?? [];
     const unorderedPaths = provider.getDriftUnorderedPaths?.(args.resourceType) ?? [];
+    // go-to-k/cdkd#8428: an unknown path through a list (a listener OIDC
+    // action's write-only `ClientSecret`) leaves both sides, as in drift.
+    const listPaths = unknownListPaths(ignorePaths);
+    // A Cloud Control read never returns a write-only value and that provider
+    // declares no unknown paths: there, the schema's write-only positions (list
+    // ones included) leave the sent side wherever the read holds nothing. An
+    // SDK read may return one (S3 `ExpiredObjectDeleteMarker`), whose absence
+    // is then unsettled: its provider's unknown paths above decide.
+    const writeOnlyPaths =
+      provider instanceof CloudControlProvider
+        ? getSettledWriteOnlyPropertyPaths(args.resourceType)
+        : [];
     const canonical = (bag: Record<string, unknown>): Record<string, unknown> =>
-      provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag;
+      withoutUnreadWriteOnlyLeaves(
+        provider.canonicalizeUnsettledProperties?.(args.resourceType, bag) ?? bag,
+        {},
+        listPaths
+      );
+    const sentScalarTypes = await scalarTypeTreeFor(args.resourceType);
     const kept: string[] = [];
     for (const name of names) {
       if (moving.has(name)) {
@@ -313,13 +337,21 @@ export async function unsettledAfterUpdate(
       }
       if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
       const drift = calculateResourceDrift(
-        canonical({ [name]: desired[name] }),
+        canonical(
+          withoutUnreadWriteOnlyLeaves(
+            { [name]: desired[name] },
+            { [name]: live[name] },
+            writeOnlyPaths
+          )
+        ),
         canonical({ [name]: live[name] }),
         {
           ignorePaths,
           unorderedPaths,
           resourceType: args.resourceType,
           declaredProperties: desired,
+          // go-to-k/cdkd#8430: the desired bag is what the update sent.
+          sentScalarTypes,
         }
       );
       if (drift.length > 0) kept.push(name);

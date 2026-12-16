@@ -78,9 +78,11 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
     // go-to-k/cdkd#8427 / #8428: an HTTPS listener whose default action is
     // authenticate-oidc. Its ClientSecret is write-only: AWS never returns it,
     // and ModifyListener refuses an OIDC action without it. The certificate is
-    // a self-signed one verify.sh imports into ACM. Every member AWS reads
-    // back is declared (SessionTimeout as the number AWS returns), so a
-    // template-baseline comparison differs only where the read cannot see.
+    // a self-signed one verify.sh imports into ACM. go-to-k/cdkd#8430: the
+    // members AWS fills when omitted (Scope, SessionCookieName,
+    // OnUnauthenticatedRequest, the fixed response's ContentType) are left
+    // out, and SessionTimeout is the string CDK synthesizes, which AWS reads
+    // back as a number: a template-baseline comparison stays clean anyway.
     const certificateArn = process.env['CDKD_TEST_OIDC_CERT_ARN'];
     if (certificateArn) {
       const oidcListener = new elbv2.CfnListener(this, 'OidcListener', {
@@ -100,21 +102,32 @@ export class AlbListenerRuleUpdateStack extends cdk.Stack {
               clientId: 'cdkd-integ',
               // A dummy: nothing authenticates against it.
               clientSecret: 'cdkd-integ-oidc-dummy-8427',
-              scope: 'openid',
-              sessionCookieName: 'AWSELBAuthSessionCookie',
-              onUnauthenticatedRequest: 'authenticate',
+              sessionTimeout: '3600',
             },
           },
           {
             type: 'fixed-response',
             order: 2,
-            fixedResponseConfig: { statusCode: '200', contentType: 'text/plain', messageBody: 'oidc' },
+            fixedResponseConfig: { statusCode: '200', messageBody: 'oidc' },
           },
         ],
       });
-      oidcListener.addPropertyOverride('DefaultActions.0.AuthenticateOidcConfig.SessionTimeout', 604800);
       new cdk.CfnOutput(this, 'OidcListenerArn', { value: oidcListener.ref });
     }
+
+    // go-to-k/cdkd#8430: a listener forwarding to one target group, which AWS
+    // reads back with the `ForwardConfig` that one target means.
+    const targetGroup = new elbv2.ApplicationTargetGroup(this, 'Tg', {
+      vpc,
+      port: 80,
+      targetType: elbv2.TargetType.IP,
+    });
+    const forwardListener = lb.addListener('Fwd', {
+      port: 8080,
+      open: true,
+      defaultTargetGroups: [targetGroup],
+    });
+    new cdk.CfnOutput(this, 'ForwardListenerArn', { value: forwardListener.listenerArn });
 
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'LoadBalancerArn', { value: lb.loadBalancerArn });

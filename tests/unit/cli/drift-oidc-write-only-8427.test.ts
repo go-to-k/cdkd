@@ -313,9 +313,9 @@ describe('drift of an OIDC listener compared against its template (go-to-k/cdkd#
 describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => {
   for (const [label, record] of [
     ['an observed baseline', (s: string) => ({ properties: templateProps(s), observedProperties: observed() })],
-    // A template baseline declaring SessionTimeout as the read's number: CDK's
-    // string one is phantom drift of its own there (#8430).
-    ['a template baseline', (s: string) => ({ properties: templateProps(s, 604800) })],
+    // A template baseline declaring SessionTimeout as CDK's string: the revert
+    // verification reads it as the read's number (#8430).
+    ['a template baseline', (s: string) => ({ properties: templateProps(s) })],
   ] as const) {
     it(`${label}: a port-only revert sends the template's literal secret`, async () => {
       live.port = 8443;

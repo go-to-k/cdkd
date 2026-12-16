@@ -48,6 +48,8 @@
  */
 
 import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
+import type { ScalarTypeTree } from '../provisioning/schema-scalar-coerce.js';
+import { scalarChildNode, type ScalarNode } from './drift-scalar-text.js';
 
 export function canonicalizeTagListsDeep(v: unknown): unknown {
   if (Array.isArray(v)) {
@@ -337,7 +339,7 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  * FOUR element shapes are sorted, each only when the array is HOMOGENEOUS in it:
  *
  * 1. every element a plain string — sorted lexically;
- * 2. every element a finite number — sorted numerically (a registry schema's
+ * 2. every element a finite number — sorted by its text, then numerically (a registry schema's
  *    `insertionOrder: false` list of ids or ports, go-to-k/cdkd#7271);
  * 3. every element a plain object — sorted by {@link canonicalJson}, a
  *    key-order-independent serialization (issue
@@ -369,9 +371,13 @@ export function matchesPathPrefix(path: string, entries: readonly string[]): boo
  *   `<item>` entry declares it — the inner list's order is a separate question
  *   from its container's, and the schema answers each on its own.
  */
-export function canonicalizeUnorderedArraysAtPaths(v: unknown, paths: readonly string[]): unknown {
+export function canonicalizeUnorderedArraysAtPaths(
+  v: unknown,
+  paths: readonly string[],
+  scalarTypes?: ScalarTypeTree
+): unknown {
   if (paths.length === 0) return v;
-  return walkUnordered(v, '', paths);
+  return walkUnordered(v, '', paths, scalarTypes);
 }
 
 /**
@@ -388,18 +394,25 @@ export function canonicalizeUnorderedArraysAtPaths(v: unknown, paths: readonly s
  * `undefined`) and the other via JSON round-tripped state (where it is simply
  * gone), so without the skip the same target would key two different ways.
  */
-function canonicalJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+function canonicalJson(v: unknown, textScalars: boolean): string {
+  if (Array.isArray(v)) return `[${v.map((el) => canonicalJson(el, textScalars)).join(',')}]`;
   if (v && typeof v === 'object') {
     const bag = v as Record<string, unknown>;
     const entries = Object.keys(bag)
       .filter((k) => bag[k] !== undefined)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k])}`);
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(bag[k], textScalars)}`);
     return `{${entries.join(',')}}`;
+  }
+  // go-to-k/cdkd#8430: with `textScalars`, a number or boolean keys as its
+  // text, so an element holding `"604800"` sorts where its `604800` twin does.
+  if (textScalars && (typeof v === 'number' || typeof v === 'boolean')) {
+    return JSON.stringify(String(v));
   }
   return JSON.stringify(v) ?? 'null';
 }
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 const isPlainObjectElement = (el: unknown): boolean =>
   el !== null && typeof el === 'object' && !Array.isArray(el);
@@ -411,6 +424,8 @@ export const NESTED_ARRAY_SEGMENT = '<item>';
 
 /** The declared paths split for the walk: plain ones, and token ones as segments. */
 interface UnorderedMatcher {
+  /** A sent side's schema scalar tree: a typed list of mixed spellings sorts too. */
+  readonly scalarTypes?: ScalarTypeTree | undefined;
   readonly plain: readonly string[];
   readonly tokened: ReadonlyArray<{
     readonly segments: readonly string[];
@@ -418,7 +433,10 @@ interface UnorderedMatcher {
   }>;
 }
 
-function unorderedMatcher(paths: readonly string[]): UnorderedMatcher {
+function unorderedMatcher(
+  paths: readonly string[],
+  scalarTypes?: ScalarTypeTree
+): UnorderedMatcher {
   const plain: string[] = [];
   const tokened: Array<{ segments: string[]; leafOnly: boolean }> = [];
   for (const entry of paths) {
@@ -429,7 +447,7 @@ function unorderedMatcher(paths: readonly string[]): UnorderedMatcher {
       tokened.push({ segments, leafOnly });
     } else plain.push(entry);
   }
-  return { plain, tokened };
+  return { plain, tokened, scalarTypes };
 }
 
 /**
@@ -459,14 +477,39 @@ function matchesUnordered(
   return false;
 }
 
-function walkUnordered(v: unknown, path: string, paths: readonly string[]): unknown {
+function walkUnordered(
+  v: unknown,
+  path: string,
+  paths: readonly string[],
+  scalarTypes?: ScalarTypeTree
+): unknown {
   return walkUnorderedAt(
     v,
     path,
     path === '' ? [] : path.split('.'),
     false,
-    unorderedMatcher(paths)
+    unorderedMatcher(paths, scalarTypes)
   );
+}
+
+/**
+ * Whether the type's schema types the elements of the list at `segments`
+ * (property names, list levels implied) as ONE scalar (go-to-k/cdkd#8430).
+ */
+function typedScalarList(tree: ScalarTypeTree | undefined, segments: readonly string[]): boolean {
+  let node: ScalarNode = tree;
+  for (const segment of segments) {
+    if (segment === NESTED_ARRAY_SEGMENT) {
+      // An element of an array of arrays: one list level down.
+      node = scalarChildNode(node, '[]');
+      if (node === undefined) return false;
+      continue;
+    }
+    const direct = scalarChildNode(node, segment);
+    node = direct !== undefined ? direct : scalarChildNode(scalarChildNode(node, '[]'), segment);
+    if (node === undefined) return false;
+  }
+  return typeof scalarChildNode(node, '[]') === 'string';
 }
 
 function walkUnorderedAt(
@@ -489,11 +532,32 @@ function walkUnorderedAt(
     if (mapped.length > 1 && matchesUnordered(path, segments, nested, m)) {
       if (mapped.every((el) => typeof el === 'string'))
         return [...(mapped as string[])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      // go-to-k/cdkd#8430: numbers by their text, as a string list is, so
+      // `["2", "10"]` and `[2, 10]` pair alike.
       if (mapped.every((el) => typeof el === 'number' && Number.isFinite(el)))
-        return [...(mapped as number[])].sort((a, b) => a - b);
+        return [...(mapped as number[])].sort((a, b) => compareText(String(a), String(b)) || a - b);
+      // A list the schema types as one scalar, spelled partly as strings on
+      // a sent side (`[2, "10"]` against the read's `[2, 10]`): by text, then
+      // type. Off the tree a mixed list keeps its order.
+      if (
+        mapped.every(
+          (el) => typeof el === 'string' || (typeof el === 'number' && Number.isFinite(el))
+        ) &&
+        typedScalarList(m.scalarTypes, segments)
+      ) {
+        return [...(mapped as Array<string | number>)].sort(
+          (a, b) => compareText(String(a), String(b)) || compareText(typeof a, typeof b)
+        );
+      }
       if (mapped.every(isPlainObjectElement) || mapped.every((el) => Array.isArray(el))) {
-        const keyed = mapped.map((el) => ({ el, key: canonicalJson(el) }));
-        keyed.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        // Scalars keyed by their text first (go-to-k/cdkd#8430), then by type,
+        // so twins differing only in a scalar's type still sort apart.
+        const keyed = mapped.map((el) => ({
+          el,
+          key: canonicalJson(el, true),
+          tie: canonicalJson(el, false),
+        }));
+        keyed.sort((a, b) => compareText(a.key, b.key) || compareText(a.tie, b.tie));
         return keyed.map((k) => k.el);
       }
     }

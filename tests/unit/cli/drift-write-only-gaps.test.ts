@@ -10,6 +10,10 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../../../src/cli/commands/drift/write-only-gaps.js';
 import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
+import { scalarTypeTreeFor } from '../../../src/provisioning/schema-scalar-coerce.js';
+
+/** The listener's schema scalars: a template's string `SessionTimeout` pairs by text (#8430). */
+const LISTENER_TREE = await scalarTypeTreeFor('AWS::ElasticLoadBalancingV2::Listener');
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -113,9 +117,16 @@ describe('sdkRevertWriteOnlyNames', () => {
 describe('withWriteOnlyGapsFilled', () => {
   const template = { DefaultActions: [oidc({ SessionTimeout: '604800', ClientSecret: 's' }), fixed] };
 
+  it("pairs a scalar by its text only where the type's schema types it (#8430)", () => {
+    const readBag = { DefaultActions: [fixed, oidc()] };
+    // No schema: the template's string and the read's number are no match.
+    const untyped = withWriteOnlyGapsFilled(readBag, structuredClone(readBag), template, ['DefaultActions'], [ACTIONS]);
+    expect(untyped.skipped).toEqual(['DefaultActions']);
+  });
+
   it("fills both sides, pairing list items by the template's other leaves, scalars by text", () => {
     const readBag = { Port: 443, DefaultActions: [fixed, oidc()] };
-    const out = withWriteOnlyGapsFilled(readBag, structuredClone(readBag), template, ['DefaultActions'], [ACTIONS]);
+    const out = withWriteOnlyGapsFilled(readBag, structuredClone(readBag), template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
     expect(out.skipped).toEqual([]);
     const expected = { Port: 443, DefaultActions: [fixed, oidc({ ClientSecret: 's' })] };
     expect(out.desired).toEqual(expected);
@@ -127,7 +138,7 @@ describe('withWriteOnlyGapsFilled', () => {
   it('fills the desired side alone where the previous list does not pair (it drifted)', () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     const previous = { DefaultActions: [oidc({ ClientId: 'oob' }), fixed] };
-    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS]);
+    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
     expect(out.desired).toEqual({ DefaultActions: [oidc({ ClientSecret: 's' }), fixed] });
     expect(out.previous).toBe(previous);
   });
@@ -137,7 +148,7 @@ describe('withWriteOnlyGapsFilled', () => {
       { DefaultActions: [oidc({ ClientId: 'other' }), fixed] },
       { DefaultActions: [oidc(), oidc()] },
     ]) {
-      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
       expect(out.skipped).toEqual(['DefaultActions']);
       expect(out.desired).toBe(desired);
     }
@@ -149,7 +160,7 @@ describe('withWriteOnlyGapsFilled', () => {
       { DefaultActions: [oidc(), acceptedFixed] },
       { DefaultActions: [oidc()] },
     ]) {
-      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+      const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
       expect(out.skipped).toEqual([]);
       expect((out.desired['DefaultActions'] as unknown[])[0]).toEqual(oidc({ ClientSecret: 's' }));
     }
@@ -190,7 +201,7 @@ describe('withWriteOnlyGapsFilled', () => {
   it('does not warn for a template item no desired item could stand for', () => {
     // The OIDC action removed and `--accept`ed away: nothing is sent there.
     const desired = { DefaultActions: [fixed] };
-    const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS]);
+    const out = withWriteOnlyGapsFilled(desired, desired, template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
     expect(out.skipped).toEqual([]);
     expect(out.desired).toBe(desired);
   });
@@ -229,7 +240,7 @@ describe('withWriteOnlyGapsFilled', () => {
   it("fills the previous side's item by its template partner, not by index", () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     const previous = { DefaultActions: [fixed, oidc()] };
-    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS]);
+    const out = withWriteOnlyGapsFilled(desired, previous, template, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
     expect(out.desired).toEqual({ DefaultActions: [oidc({ ClientSecret: 's' }), fixed] });
     expect(out.previous).toEqual({ DefaultActions: [fixed, oidc({ ClientSecret: 's' })] });
   });
@@ -238,7 +249,7 @@ describe('withWriteOnlyGapsFilled', () => {
     for (const secret of ['***', '{{resolve:secretsmanager:s}}', { 'Fn::GetAtt': ['A', 'B'] }]) {
       const t = { DefaultActions: [oidc({ ClientSecret: secret })] };
       const desired = { DefaultActions: [oidc()] };
-      const out = withWriteOnlyGapsFilled(desired, desired, t, ['DefaultActions'], [ACTIONS]);
+      const out = withWriteOnlyGapsFilled(desired, desired, t, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE);
       expect(out.skipped).toEqual(['DefaultActions']);
       expect(out.desired).toBe(desired);
     }
@@ -278,7 +289,7 @@ describe('withWriteOnlyGapsFilled', () => {
     const desired = { DefaultActions: [oidc(), fixed] };
     expect(withWriteOnlyGapsFilled(desired, desired, template, [], [ACTIONS]).desired).toBe(desired);
     expect(withWriteOnlyGapsFilled(desired, desired, template, ['Other'], [ACTIONS]).desired).toBe(desired);
-    expect(withWriteOnlyGapsFilled(desired, desired, undefined, ['DefaultActions'], [ACTIONS]).desired).toBe(
+    expect(withWriteOnlyGapsFilled(desired, desired, undefined, ['DefaultActions'], [ACTIONS], [], LISTENER_TREE).desired).toBe(
       desired
     );
   });
