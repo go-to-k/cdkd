@@ -2,8 +2,8 @@
   "specVersion": "0.1.241",
   "summary": {
     "sdkTypes": 134,
-    "sdkPairs": 397,
-    "sdkMoving": 89,
+    "sdkPairs": 396,
+    "sdkMoving": 88,
     "ccTypes": 1623,
     "ccPairs": 5821,
     "ccByRule": {
@@ -602,15 +602,6 @@
       "attribute": "Id",
       "verdict": "never",
       "reason": "the physical id, which an in-place update keeps"
-    },
-    {
-      "type": "AWS::DocDB::DBCluster",
-      "attribute": "PortAsString",
-      "verdict": "moved-by",
-      "properties": [
-        "Port"
-      ],
-      "reason": "ModifyDBCluster moves the cluster to the new port"
     },
     {
       "type": "AWS::DocDB::DBCluster",

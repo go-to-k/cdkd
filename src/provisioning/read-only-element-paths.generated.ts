@@ -86,6 +86,10 @@ export const READ_ONLY_ELEMENT_PATHS: ReadonlyMap<
   ['AWS::DirectConnect::PublicVirtualInterface', [['BgpPeers', '*', 'BgpPeerId']]],
   ['AWS::DirectConnect::TransitVirtualInterface', [['BgpPeers', '*', 'BgpPeerId']]],
   [
+    'AWS::DLM::LifecyclePolicy',
+    [['PolicyDetails', 'CrossRegionCopyConfiguration', 'Destinations', '*', 'TargetRegion']],
+  ],
+  [
     'AWS::DMS::MigrationProject',
     [
       ['SourceDataProviderDescriptors', '*', 'DataProviderArn'],

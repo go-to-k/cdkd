@@ -369,11 +369,13 @@ export const NESTED_REQUIRED: ReadonlyMap<string, ReadonlyMap<string, readonly s
   [
     'AWS::DLM::LifecyclePolicy',
     new Map<string, readonly string[]>([
+      ['CrossRegionCopyConfiguration.CopyInterval', ['Interval', 'IntervalUnit']],
       ['Exclusions.ExcludeTags', ['Key', 'Value']],
       ['PolicyDetails.Actions', ['CrossRegionCopy', 'Name']],
       ['PolicyDetails.Actions.CrossRegionCopy', ['EncryptionConfiguration', 'Target']],
       ['PolicyDetails.Actions.CrossRegionCopy.EncryptionConfiguration', ['Encrypted']],
       ['PolicyDetails.Actions.CrossRegionCopy.RetainRule', ['Interval', 'IntervalUnit']],
+      ['PolicyDetails.CrossRegionCopyConfiguration.CopyInterval', ['Interval', 'IntervalUnit']],
       ['PolicyDetails.EventSource', ['Type']],
       ['PolicyDetails.EventSource.Parameters', ['EventType', 'SnapshotOwner']],
       ['PolicyDetails.Exclusions.ExcludeTags', ['Key', 'Value']],
@@ -4466,14 +4468,7 @@ export const CFN_REFUSED_NESTED_REQUIRED: ReadonlyMap<string, string> = new Map<
     '{"AdminPasswordSourceConfiguration":{"$":["SecretArn"]},"ScheduledOperations":{"$":["DayOfWeek"]},"SourceConfiguration":{"CloneToRefreshable":{"$":["SourceAutonomousDatabaseId"]},"CrossRegionDataGuard":{"$":["SourceAutonomousDatabaseArn"]},"CrossRegionDisasterRecovery":{"$":["RemoteDisasterRecoveryType","SourceAutonomousDatabaseArn"]},"DatabaseClone":{"$":["CloneType","SourceAutonomousDatabaseId"]},"PointInTimeRestore":{"$":["CloneType","SourceAutonomousDatabaseId"]},"RestoreFromBackup":{"$":["AutonomousDatabaseBackupId","CloneType"]}},"Tags":{"$":["Key","Value"]}}',
   ],
   ['AWS::ODB::AutonomousDatabaseBackup', '{"Tags":{"$":["Key","Value"]}}'],
-  ['AWS::ODB::CloudAutonomousVmCluster', '{"Tags":{"$":["Key"]}}'],
-  ['AWS::ODB::CloudExadataInfrastructure', '{"Tags":{"$":["Key"]}}'],
-  [
-    'AWS::ODB::CloudVmCluster',
-    '{"DbNodes":{"$":["DbServerId"],"Tags":{"$":["Key"]}},"Tags":{"$":["Key"]}}',
-  ],
-  ['AWS::ODB::OdbNetwork', '{"Tags":{"$":["Key"]}}'],
-  ['AWS::ODB::OdbPeeringConnection', '{"Tags":{"$":["Key"]}}'],
+  ['AWS::ODB::CloudVmCluster', '{"DbNodes":{"$":["DbServerId"]}}'],
   [
     'AWS::Omics::AnnotationStore',
     '{"Reference":{"$":["ReferenceArn"]},"SseConfig":{"$":["Type"]}}',

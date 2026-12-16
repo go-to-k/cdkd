@@ -1398,7 +1398,7 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
       ['VpcSettings'],
     ],
   ],
-  ['AWS::DLM::LifecyclePolicy', []],
+  ['AWS::DLM::LifecyclePolicy', [['PolicyClass']]],
   ['AWS::DMS::Certificate', [['CertificateIdentifier'], ['CertificatePem'], ['CertificateWallet']]],
   ['AWS::DMS::DataMigration', []],
   ['AWS::DMS::DataProvider', []],
