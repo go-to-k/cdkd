@@ -1,0 +1,242 @@
+/**
+ * go-to-k/cdkd#8440: a MULTI-KEY image object (several of `Fn::GetAtt` /
+ * `Fn::Join` / `Fn::Sub`, or one beside another key) is invalid
+ * CloudFormation CDK never synthesizes. It engages none of the PR's
+ * repository-record machinery and resolves exactly as before the PR: each
+ * shape's outcome (kind, URI, STS calls) is the one origin/main produced,
+ * measured by running this same file against an origin/main extract.
+ */
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const sts = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('cdk-local/internal', async (o) => ({
+  ...(await o<object>()),
+  takeAwsEmulatorStateSourceHint: () => undefined,
+}));
+vi.mock('@aws-sdk/client-sts', () => ({
+  STSClient: vi.fn(() => ({
+    send: async () => {
+      sts.calls += 1;
+      return { Account: '111111111111' };
+    },
+    destroy: () => undefined,
+  })),
+  GetCallerIdentityCommand: vi.fn((i: unknown) => ({ input: i })),
+}));
+vi.mock('../../../src/cli/commands/local-state-loader.js', async (o) => ({
+  ...(await o<object>()),
+  loadBootstrapContainerRepo: async () => undefined,
+}));
+
+import { buildEcsImageResolutionContext } from '../../../src/cli/commands/local-run-task/image-context.js';
+import { resolveEcsTaskTarget } from '../../../src/local/ecs-task-resolver.js';
+import { buildAgentCoreImageContext } from '../../../src/cli/commands/local-invoke-agentcore/image.js';
+import { resolveAgentCoreTarget } from '../../../src/local/agentcore-resolver.js';
+
+const ACCOUNT_SUB = '${AWS::AccountId}.dkr.ecr.us-east-1.amazonaws.com/x:1';
+const arnPart = (i: number) => ({ 'Fn::Select': [i, { 'Fn::Split': [':', { 'Fn::GetAtt': ['Repo', 'Arn'] }] }] });
+const REPO_JOIN = {
+  'Fn::Join': ['', [arnPart(4), '.dkr.ecr.', arnPart(3), '.', { Ref: 'AWS::URLSuffix' }, '/', { Ref: 'Repo' }, ':latest']],
+};
+const IF_JOIN = { 'Fn::Join': ['', [{ 'Fn::If': ['Cond', 'a', 'b'] }]] };
+
+/** Every multi-key shape reviewed in rounds 8-11. */
+const SHAPES: Record<string, unknown> = {
+  'Sub beside a non-intrinsic key': { 'Fn::Sub': ACCOUNT_SUB, Note: 'x' },
+  'Join beside a non-intrinsic key': { 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']], Note: 'x' },
+  'non-repository GetAtt beside an account Sub': { 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Sub': ACCOUNT_SUB },
+  'non-repository GetAtt beside an account Join': { 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }, '.dkr.ecr.us-east-1.amazonaws.com/x:1']] },
+  'account Sub beside a repository Join': { 'Fn::Sub': ACCOUNT_SUB, ...REPO_JOIN },
+  'repository GetAtt beside an external Sub': { 'Fn::GetAtt': ['Repo', 'RepositoryUri'], 'Fn::Sub': 'public.ecr.aws/x/y:1' },
+  'literal Join beside a ${Repo.RepositoryUri} Sub': { 'Fn::Join': ['', ['public.ecr.aws/x/y:1']], 'Fn::Sub': '${Repo.RepositoryUri}:v1' },
+  'region + Ref Repo Join beside an external Sub': { 'Fn::Join': ['', ['123456789012.dkr.ecr.', { Ref: 'AWS::Region' }, '.amazonaws.com/', { Ref: 'Repo' }]], 'Fn::Sub': 'public.ecr.aws/x/y:1' },
+  'pseudo + ${Repo} Sub beside a literal Join': { 'Fn::Sub': '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repo}:v2', 'Fn::Join': ['', ['public.ecr.aws/x/y:1']] },
+  '${Repo.RepositoryUri} Sub beside a non-repository GetAtt': { 'Fn::GetAtt': ['Bucket', 'Arn'], 'Fn::Sub': '${Repo.RepositoryUri}:v1' },
+  'repository GetAtt beside a literal Join': { 'Fn::GetAtt': ['Repo', 'RepositoryUri'], 'Fn::Join': ['', ['public.ecr.aws/x/y:1']] },
+  'empty Sub beside a repository Join': { 'Fn::Sub': '', ...REPO_JOIN },
+  'non-string Sub beside a repository Join': { 'Fn::Sub': 42, ...REPO_JOIN },
+  'not-applicable Join beside an account Sub': { ...IF_JOIN, 'Fn::Sub': ACCOUNT_SUB },
+  'not-applicable Join beside a ${Repo} Sub': { ...IF_JOIN, 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' },
+  'Join holding Ref Repo beside an account Sub': { 'Fn::Join': ['', [{ 'Fn::If': ['Cond', 'a', 'b'] }, { Ref: 'Repo' }]], 'Fn::Sub': ACCOUNT_SUB },
+  'null-element Join beside an account Sub': { 'Fn::Join': ['', [null]], 'Fn::Sub': ACCOUNT_SUB },
+  'region Join beside a ${Repo} Sub': { 'Fn::Join': ['', ['123456789012.dkr.ecr.', { Ref: 'AWS::Region' }, '.amazonaws.com/x:1']], 'Fn::Sub': 'public.ecr.aws/org/${Repo}:1' },
+  'unrecorded ${Repo} Join beside an external Sub': { 'Fn::Join': ['', ['public.ecr.aws/org/', { Ref: 'Repo2' }, ':1']], 'Fn::Sub': 'public.ecr.aws/x/y:1' },
+  'unrecorded GetAtt Repo.Arn beside a not-applicable Join': { 'Fn::GetAtt': ['Repo2', 'Arn'], ...IF_JOIN },
+  'non-string delimiter Join beside an account Sub': { 'Fn::Join': [1, ['a']], 'Fn::Sub': ACCOUNT_SUB },
+  // Shapes where the PR's record-built attribute WOULD change the outcome.
+  'record-built Sub attribute beside a key': { 'Fn::Sub': '${Repo.RepositoryUri}:${AWS::AccountId}', Note: 'x' },
+  'record-built nested Sub attribute in a Join beside a key': {
+    'Fn::Join': ['', [{ 'Fn::Sub': '${Repo.RepositoryUri}' }, '-', { Ref: 'Repo' }, '-', { Ref: 'AWS::AccountId' }]],
+    Note: 'x',
+  },
+  'repository GetAtt beside an account Join': { 'Fn::GetAtt': ['Repo', 'RepositoryUri'], 'Fn::Join': ['', [{ Ref: 'AWS::AccountId' }]] },
+};
+
+const resources = (main: Record<string, unknown>) => ({
+  Repo: { Type: 'AWS::ECR::Repository', Properties: {} },
+  Repo2: { Type: 'AWS::ECR::Repository', Properties: {} },
+  Bucket: { Type: 'AWS::S3::Bucket' },
+  ...main,
+});
+const stack = (main: Record<string, unknown>) =>
+  ({ stackName: 'S', displayName: 'S', artifactId: 'S', region: undefined, dependencyNames: [], template: { Resources: resources(main) } }) as never;
+const provider = () => ({
+  label: 'state',
+  load: vi.fn(async () => ({
+    region: 'us-east-1',
+    outputs: {},
+    resources: { Repo: { physicalId: 'deployed-repo', resourceType: 'AWS::ECR::Repository', properties: {}, attributes: {}, dependencies: [] } },
+  })),
+  buildCrossStackResolver: vi.fn(async () => undefined),
+  dispose: vi.fn(),
+});
+const SOURCES = { 'from-state': { fromState: true }, 'from-cfn-stack': { fromCfnStack: true } };
+
+async function runTask(image: unknown, opts: object): Promise<string> {
+  sts.calls = 0;
+  const s = stack({ Task: { Type: 'AWS::ECS::TaskDefinition', Properties: { ContainerDefinitions: [{ Name: 'app', Image: image }] } } });
+  const { context } = await buildEcsImageResolutionContext(s, provider() as never, { ...opts, region: 'us-east-1' } as never);
+  const img = resolveEcsTaskTarget('Task', [s], context).containers[0]!.image as { kind: string; uri?: string };
+  return `${img.kind} ${img.uri ?? ''} sts=${sts.calls}`;
+}
+
+async function agent(image: unknown, opts: object): Promise<string> {
+  sts.calls = 0;
+  const s = stack({ Agent: { Type: 'AWS::BedrockAgentCore::Runtime', Properties: { AgentRuntimeArtifact: { ContainerConfiguration: { ContainerUri: image } } } } });
+  const { context } = await buildAgentCoreImageContext(s, provider() as never, { ...opts, region: 'us-east-1' } as never);
+  // The command's own call site on the PR head; the plain resolver on main.
+  const wrapper = (await import(
+    '../../../src/cli/commands/local-invoke-agentcore/' + 'image-pseudo.js'
+  ).catch(() => undefined)) as { resolveAgentCoreTargetWithImageContext?: typeof resolveAgentCoreTarget } | undefined;
+  const resolve = wrapper?.resolveAgentCoreTargetWithImageContext ?? resolveAgentCoreTarget;
+  try {
+    return `${resolve('Agent', [s], context as never).containerUri ?? ''} sts=${sts.calls}`;
+  } catch (e) {
+    return `refused sts=${sts.calls}`;
+  }
+}
+
+afterEach(() => {
+  sts.calls = 0;
+});
+
+const RECORD = process.env['CDKD_8440_RECORD'];
+const recorded: Record<string, string> = {};
+
+describe('a multi-key image object resolves as on origin/main (go-to-k/cdkd#8440)', () => {
+  const CASES = Object.entries(SHAPES).flatMap(([shape, image]) =>
+    Object.entries(SOURCES).flatMap(([source, opts]) => [
+      [`run-task | ${shape} | ${source}`, () => runTask(image, opts)] as const,
+      [`invoke-agentcore | ${shape} | ${source}`, () => agent(image, opts)] as const,
+    ])
+  );
+  it.each(CASES)('%s', async (name, run) => {
+    const got = await run();
+    if (RECORD) {
+      recorded[name] = got;
+      (await import('node:fs')).writeFileSync(RECORD, JSON.stringify(recorded, null, 2));
+      return;
+    }
+    expect(got).toBe(MAIN[name]);
+  });
+});
+
+/** origin/main's outcomes, recorded by running this file there with CDKD_8440_RECORD. */
+const MAIN: Record<string, string> = {
+  "run-task | Sub beside a non-intrinsic key | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | Sub beside a non-intrinsic key | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | Sub beside a non-intrinsic key | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | Sub beside a non-intrinsic key | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | Join beside a non-intrinsic key | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | Join beside a non-intrinsic key | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | Join beside a non-intrinsic key | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | Join beside a non-intrinsic key | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | non-repository GetAtt beside an account Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | non-repository GetAtt beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | non-repository GetAtt beside an account Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | non-repository GetAtt beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | non-repository GetAtt beside an account Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | non-repository GetAtt beside an account Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | non-repository GetAtt beside an account Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | non-repository GetAtt beside an account Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | account Sub beside a repository Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | account Sub beside a repository Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | account Sub beside a repository Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | account Sub beside a repository Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | repository GetAtt beside an external Sub | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside an external Sub | from-state": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | repository GetAtt beside an external Sub | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside an external Sub | from-cfn-stack": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | literal Join beside a ${Repo.RepositoryUri} Sub | from-state": "public public.ecr.aws/x/y:1 sts=0",
+  "invoke-agentcore | literal Join beside a ${Repo.RepositoryUri} Sub | from-state": "${Repo.RepositoryUri}:v1 sts=1",
+  "run-task | literal Join beside a ${Repo.RepositoryUri} Sub | from-cfn-stack": "public public.ecr.aws/x/y:1 sts=0",
+  "invoke-agentcore | literal Join beside a ${Repo.RepositoryUri} Sub | from-cfn-stack": "${Repo.RepositoryUri}:v1 sts=1",
+  "run-task | region + Ref Repo Join beside an external Sub | from-state": "ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo sts=1",
+  "invoke-agentcore | region + Ref Repo Join beside an external Sub | from-state": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | region + Ref Repo Join beside an external Sub | from-cfn-stack": "ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo sts=1",
+  "invoke-agentcore | region + Ref Repo Join beside an external Sub | from-cfn-stack": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | pseudo + ${Repo} Sub beside a literal Join | from-state": "public public.ecr.aws/x/y:1 sts=1",
+  "invoke-agentcore | pseudo + ${Repo} Sub beside a literal Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2 sts=1",
+  "run-task | pseudo + ${Repo} Sub beside a literal Join | from-cfn-stack": "public public.ecr.aws/x/y:1 sts=1",
+  "invoke-agentcore | pseudo + ${Repo} Sub beside a literal Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:v2 sts=1",
+  "run-task | ${Repo.RepositoryUri} Sub beside a non-repository GetAtt | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | ${Repo.RepositoryUri} Sub beside a non-repository GetAtt | from-state": "${Repo.RepositoryUri}:v1 sts=1",
+  "run-task | ${Repo.RepositoryUri} Sub beside a non-repository GetAtt | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | ${Repo.RepositoryUri} Sub beside a non-repository GetAtt | from-cfn-stack": "${Repo.RepositoryUri}:v1 sts=1",
+  "run-task | repository GetAtt beside a literal Join | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside a literal Join | from-state": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | repository GetAtt beside a literal Join | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside a literal Join | from-cfn-stack": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | empty Sub beside a repository Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | empty Sub beside a repository Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "run-task | empty Sub beside a repository Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | empty Sub beside a repository Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "run-task | non-string Sub beside a repository Join | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | non-string Sub beside a repository Join | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "run-task | non-string Sub beside a repository Join | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "invoke-agentcore | non-string Sub beside a repository Join | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/deployed-repo:latest sts=1",
+  "run-task | not-applicable Join beside an account Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | not-applicable Join beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | not-applicable Join beside an account Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | not-applicable Join beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | not-applicable Join beside a ${Repo} Sub | from-state": "public public.ecr.aws/org/deployed-repo:1 sts=0",
+  "invoke-agentcore | not-applicable Join beside a ${Repo} Sub | from-state": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | not-applicable Join beside a ${Repo} Sub | from-cfn-stack": "public public.ecr.aws/org/deployed-repo:1 sts=0",
+  "invoke-agentcore | not-applicable Join beside a ${Repo} Sub | from-cfn-stack": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | Join holding Ref Repo beside an account Sub | from-state": "unresolved  sts=0",
+  "invoke-agentcore | Join holding Ref Repo beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | Join holding Ref Repo beside an account Sub | from-cfn-stack": "unresolved  sts=0",
+  "invoke-agentcore | Join holding Ref Repo beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | null-element Join beside an account Sub | from-state": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | null-element Join beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | null-element Join beside an account Sub | from-cfn-stack": "ecr 111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | null-element Join beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | region Join beside a ${Repo} Sub | from-state": "ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | region Join beside a ${Repo} Sub | from-state": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | region Join beside a ${Repo} Sub | from-cfn-stack": "ecr 123456789012.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "invoke-agentcore | region Join beside a ${Repo} Sub | from-cfn-stack": "public.ecr.aws/org/deployed-repo:1 sts=1",
+  "run-task | unrecorded ${Repo} Join beside an external Sub | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | unrecorded ${Repo} Join beside an external Sub | from-state": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | unrecorded ${Repo} Join beside an external Sub | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | unrecorded ${Repo} Join beside an external Sub | from-cfn-stack": "public.ecr.aws/x/y:1 sts=1",
+  "run-task | unrecorded GetAtt Repo.Arn beside a not-applicable Join | from-state": "unresolved  sts=0",
+  "invoke-agentcore | unrecorded GetAtt Repo.Arn beside a not-applicable Join | from-state": "refused sts=1",
+  "run-task | unrecorded GetAtt Repo.Arn beside a not-applicable Join | from-cfn-stack": "unresolved  sts=0",
+  "invoke-agentcore | unrecorded GetAtt Repo.Arn beside a not-applicable Join | from-cfn-stack": "refused sts=1",
+  "run-task | non-string delimiter Join beside an account Sub | from-state": "unresolved  sts=1",
+  "invoke-agentcore | non-string delimiter Join beside an account Sub | from-state": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | non-string delimiter Join beside an account Sub | from-cfn-stack": "unresolved  sts=1",
+  "invoke-agentcore | non-string delimiter Join beside an account Sub | from-cfn-stack": "111111111111.dkr.ecr.us-east-1.amazonaws.com/x:1 sts=1",
+  "run-task | record-built Sub attribute beside a key | from-state": "same-stack-ecr  sts=1",
+  "invoke-agentcore | record-built Sub attribute beside a key | from-state": "${Repo.RepositoryUri}:111111111111 sts=1",
+  "run-task | record-built Sub attribute beside a key | from-cfn-stack": "same-stack-ecr  sts=1",
+  "invoke-agentcore | record-built Sub attribute beside a key | from-cfn-stack": "${Repo.RepositoryUri}:111111111111 sts=1",
+  "run-task | record-built nested Sub attribute in a Join beside a key | from-state": "unresolved  sts=1",
+  "invoke-agentcore | record-built nested Sub attribute in a Join beside a key | from-state": "refused sts=1",
+  "run-task | record-built nested Sub attribute in a Join beside a key | from-cfn-stack": "unresolved  sts=1",
+  "invoke-agentcore | record-built nested Sub attribute in a Join beside a key | from-cfn-stack": "refused sts=1",
+  "run-task | repository GetAtt beside an account Join | from-state": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside an account Join | from-state": "111111111111 sts=1",
+  "run-task | repository GetAtt beside an account Join | from-cfn-stack": "same-stack-ecr  sts=0",
+  "invoke-agentcore | repository GetAtt beside an account Join | from-cfn-stack": "111111111111 sts=1",
+};

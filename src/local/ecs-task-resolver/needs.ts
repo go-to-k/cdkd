@@ -6,10 +6,12 @@ import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
 import {
   holdsRepositoryObjectRef,
-  imageIntrinsicRoots,
+  imageIntrinsicRoot,
+  isMultiKeyImage,
   mentionsAccountId,
 } from '../image-intrinsic-walk.js';
 import { imageRepositoryReference } from '../image-repo-pseudo.js';
+import { legacyImageNeeds } from './legacy-image-needs.js';
 
 export function detectEcsImageResolutionNeeds(
   stack: StackInfo,
@@ -233,28 +235,32 @@ function inspectImageForSubstitutions(
   resources: Record<string, TemplateResource>
 ): { pseudo: boolean; account: boolean; state: boolean } {
   const none = { pseudo: false, account: false, state: false };
-  // The intrinsics the resolver may read the image as, whatever its other
-  // keys, in its fall-through order (`imageIntrinsicRoots`).
-  const roots = imageIntrinsicRoots(image, 'run-task', resources);
-  if (roots.length === 0) return none;
+  // A multi-key image object is passed to cdk-local unchanged: its needs are
+  // the pre-PR ones, every pseudo parameter asking STS (`legacy-image-needs.ts`).
+  if (isMultiKeyImage(image)) {
+    const legacy = legacyImageNeeds(image, resources);
+    return { pseudo: legacy.pseudo, account: legacy.pseudo, state: legacy.state };
+  }
+  // The one-key intrinsic the resolver reads the image as (`imageIntrinsicRoot`).
+  const root = imageIntrinsicRoot(image, 'run-task');
+  if (root === undefined) return none;
   // The repository the image SELECTS: the same answer `image-repo-pseudo.ts`
   // builds its pseudo parameters from (go-to-k/cdkd#8440).
   const selected = imageRepositoryReference(image, resources, 'run-task') !== undefined;
   // The STATE need mirrors the image resolver (over-asking it refuses runs):
   // the selected repository, or a `Ref` / `Fn::GetAtt` object in ANY arm of
-  // a candidate Join, which cdk-local's Join walk refuses without a state
-  // record (`findEcrRepositoryRefInTree`).
-  const state =
-    selected || roots.some((r) => 'Fn::Join' in r && holdsRepositoryObjectRef(r, resources));
+  // a Join, which cdk-local's Join walk refuses without a state record
+  // (`findEcrRepositoryRefInTree`).
+  const state = selected || ('Fn::Join' in root && holdsRepositoryObjectRef(root, resources));
   // The pseudo and account needs over-approximate (go-to-k/cdkd#8440): a
   // missing value breaks the image, an extra read only costs time. Any
-  // `AWS::*` pseudo parameter named anywhere in a candidate needs the run's
-  // pseudo parameters (free, no AWS call); `AWS::AccountId` named anywhere
-  // asks STS (`mentionsAccountId`). A SELECTED repository builds with its own
+  // `AWS::*` pseudo parameter named anywhere needs the run's pseudo
+  // parameters (free, no AWS call); `AWS::AccountId` named anywhere asks STS
+  // (`mentionsAccountId`). A SELECTED repository builds with its own
   // (`image-repo-pseudo.ts`), never the run's.
   if (selected) return { pseudo: false, account: false, state };
-  const account = mentionsAccountId(roots);
-  return { pseudo: account || mentionsPseudoParameter(roots), account, state };
+  const account = mentionsAccountId(root);
+  return { pseudo: account || mentionsPseudoParameter(root), account, state };
 }
 
 /** Whether `node` names any `AWS::*` pseudo parameter anywhere (a `Ref` or a `${AWS::...}`). */

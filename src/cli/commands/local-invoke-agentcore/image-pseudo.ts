@@ -14,7 +14,7 @@ import {
   repositoryImageGap,
 } from '../../../local/image-repo-pseudo.js';
 import { formatSameStackRepoGap } from '../../../local/intrinsic-image.js';
-import { mentionsAccountId } from '../../../local/image-intrinsic-walk.js';
+import { isMultiKeyImage, mentionsAccountId } from '../../../local/image-intrinsic-walk.js';
 import { getEmbedConfig } from 'cdk-local';
 import { displayIdent, displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import {
@@ -111,6 +111,9 @@ export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: st
   return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
     const uri = containerConfig(props)?.['ContainerUri'];
+    // A multi-key ContainerUri goes to cdk-local unchanged, with the run's
+    // account, as before go-to-k/cdkd#8440 (main asked STS on every run).
+    if (isMultiKeyImage(uri)) return true;
     // A same-stack repository image builds with its own account
     // (`agentCoreImagePseudoParameters`); everything else the resolver
     // substitutes is scanned whole (`mentionsAccountId`).

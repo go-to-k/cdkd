@@ -13,6 +13,7 @@ import {
   tryResolveImageFnJoin,
 } from '../intrinsic-image.js';
 import { imageRepositoryReference, repositoryImageGap } from '../image-repo-pseudo.js';
+import { isMultiKeyImage } from '../image-intrinsic-walk.js';
 import type { ResolvedEcsTask, ResolvedEcsImage, EcsImageResolutionContext } from './types.js';
 
 /**
@@ -129,12 +130,15 @@ export function parseContainerImage(
   baseContext?: EcsImageResolutionContext
 ): ResolvedEcsImage {
   const context = imageResolutionContext(raw, resources, baseContext);
+  // A multi-key image object (invalid CloudFormation) is resolved as before
+  // go-to-k/cdkd#8440: no attribute is built from a repository record.
+  const derive = !isMultiKeyImage(raw);
   // Tier 2: handle `Fn::GetAtt: [<Repo>, 'RepositoryUri']` directly — it
   // produces a complete `<acct>.dkr.ecr.<region>.amazonaws.com/<name>` URI
   // we can match against the ECR regex below. The tag is whatever the
   // template provides; for the bare GetAtt shape there is none, which is
   // unusual but we surface the resulting tagless URI rather than guess.
-  const getAttImage = tryResolveImageGetAtt(raw, resources, context);
+  const getAttImage = tryResolveImageGetAtt(raw, resources, context, derive);
   if (getAttImage?.kind === 'resolved') {
     return classifyResolvedImage(getAttImage.uri, context?.cdkAssetContainerRepo);
   }
@@ -151,7 +155,7 @@ export function parseContainerImage(
   // A `${Repo.Attr}` inside a nested `Fn::Sub` builds from the record like the
   // `Fn::GetAtt` element cdk-local's walk derives (go-to-k/cdkd#8440).
   const joinResolved = tryResolveImageFnJoin(
-    withRecordedSubAttributes(raw, resources, context),
+    derive ? withRecordedSubAttributes(raw, resources, context) : raw,
     resources,
     context
   );
@@ -222,11 +226,10 @@ export function parseContainerImage(
   // the flat string when context is supplied. Pure string-rewrite —
   // unresolved placeholders pass through verbatim so the post-walk
   // diagnostics below can route to the precise error message.
-  const substituted = substituteRecordedRepositoryAttributes(
-    substituteImagePlaceholders(flat, resources, context),
-    resources,
-    context
-  );
+  const placeheld = substituteImagePlaceholders(flat, resources, context);
+  const substituted = derive
+    ? substituteRecordedRepositoryAttributes(placeheld, resources, context)
+    : placeheld;
 
   // Unresolved `${...}` placeholders survived substitution. Surface a
   // precise hint BEFORE the ECR regex match — otherwise a leftover
@@ -514,7 +517,9 @@ export function assertEcsTaskImagesResolvable(
 function tryResolveImageGetAtt(
   raw: unknown,
   resources: Record<string, TemplateResource>,
-  context: EcsImageResolutionContext | undefined
+  context: EcsImageResolutionContext | undefined,
+  /** Build a missing attribute from the record (one-key images only). */
+  derive: boolean
 ): { kind: 'resolved'; uri: string } | { kind: 'needs-state'; repoLogicalId: string } | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -544,7 +549,12 @@ function tryResolveImageGetAtt(
   if (refResource?.Type !== 'AWS::ECR::Repository') return undefined;
   if (attr !== 'RepositoryUri' && attr !== 'Arn') return undefined;
 
-  const recorded = recordedRepositoryAttribute(logicalId, attr, context);
+  const cached = context?.stateResources?.[logicalId]?.attributes?.[attr];
+  const recorded = derive
+    ? recordedRepositoryAttribute(logicalId, attr, context)
+    : typeof cached === 'string' && cached.length > 0
+      ? cached
+      : undefined;
   if (recorded !== undefined) return { kind: 'resolved', uri: recorded };
   // A `RepositoryUri` GetAtt with no state-recorded value is the same
   // unresolvable same-stack pin as the `Fn::Join` shape. (`Arn` is not an
