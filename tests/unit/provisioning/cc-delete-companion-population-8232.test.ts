@@ -24,6 +24,7 @@ import {
 } from '../../../src/provisioning/cloud-control/delete-companions.js';
 import { REMNANT_COMPANION_READERS } from '../../../src/provisioning/cloud-control/remnant-companions.js';
 import { STATEFUL_REPLACE_LEFTOVERS } from '../../../src/provisioning/stateful-types.js';
+import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -36,7 +37,11 @@ const measuredElsewhere = new Set([
   ...Object.keys(REMNANT_COMPANION_READERS),
   ...STATEFUL_REPLACE_LEFTOVERS.keys(),
 ]);
-const population = new Set([...capture.keys(), ...measuredElsewhere]);
+// A type whose Cloud Control route is closed (no handlers in the registry) is never sent a
+// `DeleteResource`: its SDK provider deletes it.
+const population = new Set(
+  [...capture.keys(), ...measuredElsewhere].filter((t) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
+);
 const baseline = parseBaseline(read('scripts/cc-delete-companion-unreviewed-baseline.txt'));
 const rows = new Set(Object.keys(DELETE_COMPANION_ROWS));
 const nothing = new Set(Object.keys(DELETE_LEAVES_NOTHING));

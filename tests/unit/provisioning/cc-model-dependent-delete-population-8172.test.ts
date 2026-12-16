@@ -27,6 +27,7 @@ import {
   unclassifiedVerbs,
 } from '../../../scripts/cc-model-dependent-delete-population.ts';
 import { MODEL_DEPENDENT_DELETES } from '../../../src/provisioning/cloud-control/model-dependent-deletes.js';
+import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -42,7 +43,11 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
-const population = modelDependentDeletePopulation(capture);
+// A type whose Cloud Control route is closed (no handlers in the registry) is never sent a
+// `DeleteResource`: its SDK provider deletes it.
+const population = new Map(
+  [...modelDependentDeletePopulation(capture)].filter(([t]) => !SDK_PROVIDER_NON_PROVISIONABLE_TYPES.has(t))
+);
 const baseline = parseBaseline(read('scripts/cc-model-dependent-delete-unreviewed-baseline.txt'));
 const rows = new Set(MODEL_DEPENDENT_DELETES.keys());
 const reviewed = new Set(Object.keys(IDENTIFIER_ONLY_DELETES));
@@ -97,7 +102,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(497);
+    expect(baseline.length).toBe(492);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {
