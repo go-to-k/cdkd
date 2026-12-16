@@ -10,7 +10,7 @@ acm-certificate	2026-12-15T03:47:21Z	PASS	120	verify.sh	rc ok, orph clean, us-ea
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-08T13:54:16Z	PASS	661	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-east-2
 alb-advanced	2026-11-29T14:47:59Z	PASS	145	standard	rc ok, orph clean; #7208 full sweep
-alb-listener-rule-update	2026-12-16T04:01:45Z	PASS	345	verify.sh	sha 58fbaa001, rc ok, destroy 0 errors, orph clean (#8392)
+alb-listener-rule-update	2026-12-16T04:10:27Z	PASS	371	verify.sh	sha 2a4d43070, rc ok, destroy 0 errors, orph clean (#8392)
 api-cognito	2026-11-29T13:01:46Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
 api-gateway-retained-references	2026-12-15T08:24:21Z	PASS	140	verify.sh	rc ok, orph clean
 apigateway	2026-12-06T04:32:03Z	PASS	135	verify.sh	PR #7792 sha 9c2447a97 regression net for the #7784 delete-order edge (us-west-2); rc=0, orph clean
@@ -388,7 +388,7 @@ legacy-synthesizer-assets	2026-11-29T13:39:48Z	PASS	107	verify.sh	rc ok, orph cl
 lightsail-alarm-throttle	2026-12-03T15:38:23Z	PASS	341	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 listener-cert-vgw-propagation	2026-12-15T05:55:59Z	PASS	421	verify.sh	915a62e9a actual AWS with OpenSSL 3.5.9; unsupported output and orphan dry-run refused, drift/revert and both updates correct; destroy 0 errors/0 orphans, dedicated bucket removed
-local-aws-emulator	2026-12-16T04:01:45Z	PASS	171	verify.sh	sha 58fbaa001 listener rule created in emulator without warning (#8391); destroy 0 errors, 0 orphans; Docker sweep clean
+local-aws-emulator	2026-12-16T04:10:27Z	PASS	155	verify.sh	sha 2a4d43070 listener rule created in emulator without warning (#8391); destroy 0 errors, 0 orphans; Docker sweep clean
 local-ecs-service-connect	2026-11-12T13:54:58Z	PASS	25	verify.sh	cdk-local 0.163.0 PR6157; rc ok, orph clean
 local-engine-role-identity	2026-11-29T15:40:26Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke	2026-12-14T09:24:57Z	PASS	23	verify.sh	rc ok, Docker clean, seven local invocation assertions
