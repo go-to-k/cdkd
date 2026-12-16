@@ -369,7 +369,13 @@ describe('a sent string SessionTimeout against the read number, on the other sen
     {
       Type: 'authenticate-oidc',
       Order: 1,
-      AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: timeout, ClientSecret: 'literal-oidc-secret' },
+      AuthenticateOidcConfig: {
+        ...ENDPOINTS,
+        SessionTimeout: timeout,
+        ClientSecret: 'literal-oidc-secret',
+        // Send-only: DescribeListeners never returns it (the provider's unknown path).
+        UseExistingClientSecret: false,
+      },
     },
   ];
   const readActions = [

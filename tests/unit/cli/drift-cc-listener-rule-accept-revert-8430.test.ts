@@ -239,3 +239,84 @@ describe('a Cloud Control listener rule: --accept, then --revert (go-to-k/cdkd#8
     expect(logLines.join('\n')).not.toContain('could not be matched');
   });
 });
+
+describe('a Cloud Control listener whose template spells SessionTimeout as a number: --revert (go-to-k/cdkd#8430)', () => {
+  const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
+  // The listener's schema types SessionTimeout as a string, which Cloud
+  // Control reads back (`"3600"`); a template override may spell a number.
+  const listenerTemplate = {
+    LoadBalancerArn: 'arn:aws:elasticloadbalancing:us-east-1:000000000000:loadbalancer/app/lb/0123456789abcdef',
+    Port: 443,
+    Protocol: 'HTTPS',
+    DefaultActions: [
+      {
+        Type: 'authenticate-oidc',
+        Order: 1,
+        AuthenticateOidcConfig: { ...ENDPOINTS, SessionTimeout: 3600, ClientSecret: SECRET },
+      },
+    ],
+  };
+  const listenerRead = (port: number) => ({
+    ...listenerTemplate,
+    Port: port,
+    DefaultActions: [
+      {
+        Order: 1,
+        Type: 'authenticate-oidc',
+        AuthenticateOidcConfig: {
+          ...ENDPOINTS,
+          OnUnauthenticatedRequest: 'authenticate',
+          UseExistingClientSecret: false,
+          SessionTimeout: '3600',
+          Scope: 'openid',
+          SessionCookieName: 'AWSELBAuthSessionCookie',
+          AuthenticationRequestExtraParams: {},
+        },
+      },
+    ],
+    ListenerArn: LISTENER,
+  });
+
+  beforeEach(() => {
+    logLines.length = 0;
+    stateStore.current = {
+      version: 3,
+      stackName: 'TestStack',
+      region: 'us-east-1',
+      resources: {
+        L: {
+          physicalId: LISTENER,
+          resourceType: LISTENER_TYPE,
+          provisionedBy: 'cc-api',
+          properties: structuredClone(listenerTemplate),
+          observedProperties: listenerRead(443),
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    } as unknown as StackState;
+    provider.update.mockReset().mockImplementation(async (_l: string, physicalId: string) => ({
+      physicalId,
+      wasReplaced: false,
+    }));
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+  });
+  afterEach(() => {
+    exitSpy.mockRestore();
+  });
+
+  it('grafts the secret into the read action, not the template list whole', async () => {
+    provider.readCurrentState.mockResolvedValue(listenerRead(8443));
+    await runDrift(['--revert', '--yes']);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    const sent = provider.update.mock.calls[0]![3] as { Port: unknown; DefaultActions: Array<Record<string, unknown>> };
+    expect(sent.Port).toBe(443);
+    const oidc = sent.DefaultActions[0]!['AuthenticateOidcConfig'] as Record<string, unknown>;
+    expect(oidc['ClientSecret']).toBe(SECRET);
+    // The read's item, grafted: it keeps the members only the read holds.
+    expect(oidc['Scope']).toBe('openid');
+    expect(logLines.join('\n')).not.toContain('could not be matched');
+  });
+});
