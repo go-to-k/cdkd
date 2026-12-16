@@ -1,5 +1,10 @@
 import { getLogger } from '../../../utils/logger.js';
-import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/display-safe.js';
+import {
+  displayIdent,
+  displaySafe,
+  ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
+} from '../../../utils/display-safe.js';
 import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
 import { isIamRoleArn } from '../../../utils/role-arn.js';
 import type { StackState } from '../../../types/state.js';
@@ -172,10 +177,9 @@ export function resolveBareAssumeRoleFromState(
     return arn;
   }
   if (deployedRoleArn !== undefined) return fromDeployed();
-  // cdkd-raw-beside-safe: the conditional picks between a cdkd constant and ''.
   logger.warn(
     safeMsg`--assume-role: could not resolve the execution role ARN from the deployed stack for ${quotedOrDescribed(logicalId, 'logical id')}. ` +
-      safeMsg`${mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : ''}` +
+      safeMsg`${mixedModeActive() ? displaySafe(MIXED_MODE_NO_DEPLOYED_ROLE_READ) : ''}` +
       "Pass the ARN explicitly: --assume-role '<arn>'. Falling back to the developer's shell credentials."
   );
   return undefined;

@@ -205,22 +205,6 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
-    file: 'src/cli/commands/local-invoke-agentcore/env.ts',
-    fn: 'primeDeployedRuntimeRoleArn',
-    count: 1,
-    reason:
-      "the runtime's physical id is SENT to GetAgentRuntime (resolveAgentCoreRuntimeRoleArn), never " +
-      'shown; a call is read as rendering its arguments, which this one does not (go-to-k/cdkd#8382)',
-  },
-  {
-    file: 'src/cli/commands/local-invoke/env-from-state.ts',
-    fn: 'deployedExecutionRoleArn',
-    count: 1,
-    reason:
-      "the function's physical id is SENT to GetFunctionConfiguration (resolveLambdaExecutionRoleArn), " +
-      'never shown; a call is read as rendering its arguments, which this one does not (go-to-k/cdkd#8382)',
-  },
-  {
     file: 'src/cli/commands/drift/revert-apply.ts',
     fn: 'applyRevertUpdateInScope',
     count: 1,

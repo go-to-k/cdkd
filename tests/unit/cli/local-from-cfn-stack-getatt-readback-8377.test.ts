@@ -380,6 +380,18 @@ describe('local start-api --from-cfn-stack (#8377)', () => {
     expect(built.env).not.toHaveProperty('OTHER');
   });
 
+  it('a function record of another type is not read back', async () => {
+    const p = provider({ TABLE_ARN: TABLE_ARN });
+    p.load.mockResolvedValue({
+      region: 'us-east-1',
+      outputs: {},
+      resources: { ...RESOURCES, Fn: { ...RESOURCES.Fn, resourceType: 'Custom::Fn' } },
+    } as never);
+    stateSource.createLocalStateProvider.mockReturnValue(p);
+    await spec();
+    expect(p.resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+  });
+
   it('a literal-only env reads no deployed env', async () => {
     const p = provider({});
     stateSource.createLocalStateProvider.mockReturnValue(p);

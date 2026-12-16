@@ -50,6 +50,27 @@ export function warnDeployedEnvWithheld(label: string, keys: readonly string[]):
   );
 }
 
+/**
+ * The physical id of `logicalId`'s record, only when the record IS a
+ * `resourceType` (an `AWS::Lambda::Function`, an `AWS::BedrockAgentCore::Runtime`):
+ * the id handed to a deployed-resource readback (`GetFunctionConfiguration`,
+ * `GetAgentRuntime`), which cdk-local's provider also names in its warning
+ * when the lookup fails. Those types' physical ids (a function name, a runtime
+ * id) hold no credential (`secretPhysicalIdSegment` names none for them), so
+ * the warning prints nothing secret; a record of any other type is not read.
+ */
+export function physicalIdOfType(
+  resources: Readonly<Record<string, { physicalId?: string; resourceType?: string }>>,
+  logicalId: string,
+  resourceType: 'AWS::Lambda::Function' | 'AWS::BedrockAgentCore::Runtime'
+): string | undefined {
+  const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+  if (record?.resourceType !== resourceType) return undefined;
+  return typeof record.physicalId === 'string' && record.physicalId !== ''
+    ? record.physicalId
+    : undefined;
+}
+
 /** The result of filling unresolved keys from a deployed function's env. */
 export interface DeployedEnvFill {
   /** The env with the filled keys added. */

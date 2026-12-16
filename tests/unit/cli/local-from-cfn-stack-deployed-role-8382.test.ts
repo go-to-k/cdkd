@@ -417,3 +417,69 @@ describe('AWS Emulator mixed mode, IAM excepted, merged --from-state records (#8
     expect(text(warn)).not.toContain('mixed mode');
   });
 });
+
+/**
+ * Only a record of the expected type hands its physical id to a readback: the
+ * provider names that id in its warning on a failed lookup, and a Lambda
+ * function's or an AgentCore runtime's id holds no secret.
+ */
+describe('the readbacks read only records of their own type (#8377, #8382)', () => {
+  it('local invoke-agentcore: a runtime record of another type is not read', async () => {
+    const provider = { resolveAgentCoreRuntimeRoleArn: vi.fn(async () => LIVE) };
+    const state = {
+      ...AGENT_STATE,
+      resources: {
+        ...AGENT_STATE.resources,
+        Runtime: { physicalId: 'rt-8382', resourceType: 'Custom::Runtime', properties: {} },
+      },
+    };
+    await primeDeployedRuntimeRoleArn(
+      { assumeRole: true } as never,
+      { logicalId: 'Runtime', roleArn: undefined } as never,
+      state as never,
+      provider
+    );
+    expect(provider.resolveAgentCoreRuntimeRoleArn).not.toHaveBeenCalled();
+  });
+
+  it('local invoke: a function record of another type reads neither the role nor the env', async () => {
+    const resolveLambdaExecutionRoleArn = vi.fn(async () => LIVE);
+    const resolveDeployedFunctionEnv = vi.fn(async () => ({ X: 'y' }));
+    stateSource.createLocalStateProvider.mockReturnValue({
+      label: '--from-cfn-stack',
+      load: vi.fn(async () => ({
+        region: 'us-east-1',
+        outputs: {},
+        resources: { Fn: { physicalId: 'secret-ish', resourceType: 'Custom::Fn', properties: {} } },
+      })),
+      buildCrossStackResolver: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+      resolveLambdaExecutionRoleArn,
+      resolveDeployedFunctionEnv,
+    });
+    await resolveInvokeTemplateEnv(
+      {
+        logicalId: 'Fn',
+        resource: {
+          Type: 'AWS::Lambda::Function',
+          Properties: { Environment: { Variables: { X: { 'Fn::GetAtt': ['Other', 'Arn'] } } } },
+        },
+        stack: { stackName: 'S', displayName: 'S', region: 'us-east-1', template: { Resources: {} } },
+      } as never,
+      { fromState: false, fromCfnStack: true, statePrefix: 'cdkd', assumeRole: true } as never
+    );
+    expect(resolveLambdaExecutionRoleArn).not.toHaveBeenCalled();
+    expect(resolveDeployedFunctionEnv).not.toHaveBeenCalled();
+  });
+
+  it('physicalIdOfType', async () => {
+    const { physicalIdOfType } = await import('../../../src/local/deployed-env-fill.js');
+    const resources = {
+      Fn: { physicalId: 'fn', resourceType: 'AWS::Lambda::Function' },
+      Key: { physicalId: 'key', resourceType: 'AWS::AppSync::ApiKey' },
+    };
+    expect(physicalIdOfType(resources, 'Fn', 'AWS::Lambda::Function')).toBe('fn');
+    expect(physicalIdOfType(resources, 'Key', 'AWS::Lambda::Function')).toBeUndefined();
+    expect(physicalIdOfType(resources, 'Missing', 'AWS::Lambda::Function')).toBeUndefined();
+  });
+});

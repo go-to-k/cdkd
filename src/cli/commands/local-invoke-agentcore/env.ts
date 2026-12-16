@@ -13,7 +13,12 @@ import {
   mixedModeEmulatorRoleWarning,
 } from '../local-invoke/execution-role.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
-import { displayIdent, ROLE_ARN_MAX_CODE_POINTS, safeMsg } from '../../../utils/display-safe.js';
+import {
+  displayIdent,
+  displaySafe,
+  ROLE_ARN_MAX_CODE_POINTS,
+  safeMsg,
+} from '../../../utils/display-safe.js';
 import { quotedOrDescribed, shellBoundedDisplay } from '../../../utils/pasteable-command.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
@@ -55,6 +60,7 @@ import {
   AWS_CREDENTIAL_ENV_KEYS,
 } from '../../../utils/caller-credentials.js';
 import { readEnvOverridesFile } from './event-input.js';
+import { physicalIdOfType } from '../../../local/deployed-env-fill.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 import { withDeployedStackName } from '../local-state-source.js';
 
@@ -478,9 +484,11 @@ export async function primeDeployedRuntimeRoleArn(
   if (deployedRuntimeRoleArn.has(resolved)) return;
   if (resolved.roleArn !== undefined && isIamRoleArn(resolved.roleArn)) return;
   if (resolveExecutionRoleArnFromState(loaded, resolved.logicalId, 'RoleArn')) return;
-  const physicalId = Object.hasOwn(loaded.resources, resolved.logicalId)
-    ? loaded.resources[resolved.logicalId]?.physicalId
-    : undefined;
+  const physicalId = physicalIdOfType(
+    loaded.resources,
+    resolved.logicalId,
+    'AWS::BedrockAgentCore::Runtime'
+  );
   if (!physicalId) return;
   const liveArn = await stateProvider.resolveAgentCoreRuntimeRoleArn(physicalId);
   if (liveArn === undefined) return;
@@ -558,7 +566,7 @@ function resolveAssumeRoleArnUncached(
         (loaded
           ? 'and could not be resolved from the deployed stack state. '
           : 'and no --from-state or --from-cfn-stack state is available to resolve it. ') +
-        safeMsg`${loaded && mixedModeActive() ? MIXED_MODE_NO_DEPLOYED_ROLE_READ : ''}` +
+        safeMsg`${loaded && mixedModeActive() ? displaySafe(MIXED_MODE_NO_DEPLOYED_ROLE_READ) : ''}` +
         "Pass the ARN explicitly: --assume-role '<arn>'. " +
         "Falling back to the developer's shell credentials."
     );

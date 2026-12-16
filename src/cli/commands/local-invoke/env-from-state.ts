@@ -38,7 +38,7 @@ import {
 } from 'cdk-local/internal';
 import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-reference.js';
 import { templateSsmParameters } from '../../../local/state-ssm-parameters.js';
-import { fillFromDeployedFunctionEnv } from '../../../local/deployed-env-fill.js';
+import { fillFromDeployedFunctionEnv, physicalIdOfType } from '../../../local/deployed-env-fill.js';
 import { classifyExecutionRoleArnFromState } from './execution-role.js';
 import type { LocalStateProvider } from 'cdk-local';
 import {
@@ -251,7 +251,7 @@ async function resolveInvokeTemplateEnvWith(
         // the `docker run` argv: nothing proves a deployed value is not a secret.
         const fill = await fillFromDeployedFunctionEnv(
           stateProvider,
-          loaded.resources[lambda.logicalId]?.physicalId,
+          physicalIdOfType(loaded.resources, lambda.logicalId, 'AWS::Lambda::Function'),
           templateEnv,
           audit.unresolved,
           label
@@ -357,9 +357,7 @@ async function deployedExecutionRoleArn(
   if (options.assumeRole !== true || !stateProvider.resolveLambdaExecutionRoleArn) return undefined;
   if (mixedModeActive()) return undefined;
   if (classifyExecutionRoleArnFromState(state, logicalId).kind !== 'miss') return undefined;
-  const physicalId = Object.hasOwn(state.resources, logicalId)
-    ? state.resources[logicalId]?.physicalId
-    : undefined;
+  const physicalId = physicalIdOfType(state.resources, logicalId, 'AWS::Lambda::Function');
   if (!physicalId) return undefined;
   const arn = await stateProvider.resolveLambdaExecutionRoleArn(physicalId);
   if (arn === undefined) return undefined;

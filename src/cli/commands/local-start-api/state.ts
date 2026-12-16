@@ -26,7 +26,7 @@ import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import type { LocalStartApiOptions } from './types.js';
 import { reachedLambdas, lambdaOwners } from './served-lambdas.js';
 import { getTemplateEnv } from './env.js';
-import { deployedEnvWithheldByFinch } from '../../../local/deployed-env-fill.js';
+import { deployedEnvWithheldByFinch, physicalIdOfType } from '../../../local/deployed-env-fill.js';
 import {
   awsEmulatorRealServices,
   groupWorkloadsRoutedApart,
@@ -311,7 +311,7 @@ export async function loadStateForRoutedStacks(
             (env) => resolveEnvVars(logicalId, l.workload.cdkPath, env, overrides).resolved
           );
           if (!envHasIntrinsicValue(declared && withoutKeys(declared, overridden))) continue;
-          const physicalId = loaded.resources[logicalId]?.physicalId;
+          const physicalId = physicalIdOfType(loaded.resources, logicalId, 'AWS::Lambda::Function');
           if (!physicalId) continue;
           read.add(logicalId);
           const deployedEnv = await provider.resolveDeployedFunctionEnv(physicalId);
