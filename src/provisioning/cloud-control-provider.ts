@@ -100,6 +100,7 @@ import {
 } from './cloud-control/read.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
+import { completeInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
   buildCodeDeployAliasClients,
@@ -779,13 +780,24 @@ export class CloudControlProvider implements ResourceProvider {
    * never rewritten, and a different network stays drift. One table with
    * `EC2Provider` (`EC2_DRIFT_CIDR_KEYS`), so the verdict does not depend on
    * the route.
+   *
+   * go-to-k/cdkd#8444: a Cloud Control read of an `AWS::EC2::Instance` fills
+   * each EBS mapping with the volume's members, as the SDK read does; a
+   * baseline lacking one is completed by the same rule
+   * (`providers/ec2/instance-drift-ebs.ts`).
    */
-  canonicalizeDriftPair(
+  async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return Promise.resolve({ baseline, aws: alignCidrSpellings(resourceType, baseline, aws) });
+    const aligned = alignCidrSpellings(resourceType, baseline, aws);
+    if (resourceType !== 'AWS::EC2::Instance') return { baseline, aws: aligned };
+    const io = {
+      ec2: () => this.ec2ClientInCcRegion(resourceType, 'drift baseline', 'lookup'),
+      debug: (m: string) => this.logger.debug(m),
+    };
+    return { baseline: await completeInstanceEbsBag(io, baseline, aws), aws: aligned };
   }
 
   readCcResourceModel(

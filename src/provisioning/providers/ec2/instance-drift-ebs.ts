@@ -32,9 +32,19 @@
  *     the AMI's sizes the volume (DescribeSnapshots). A lookup that fails
  *     completes nothing, so the difference stays visible.
  */
+import type { EC2Client } from '@aws-sdk/client-ec2';
 import { DescribeImagesCommand, DescribeSnapshotsCommand } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import type { EC2Provider } from '../ec2-provider.js';
+
+/**
+ * Where the read-only lookups go: the EC2 client of the region the instance
+ * was read in (the SDK provider's own, or the Cloud Control route's), and a
+ * debug sink for a lookup that failed.
+ */
+export interface EbsLaunchLookupIo {
+  ec2(): EC2Client | Promise<EC2Client>;
+  debug(message: string): void;
+}
 
 /** How an undeclared member of one EBS mapping is completed. */
 type Completion = 'creation' | 'derived';
@@ -102,11 +112,11 @@ interface LaunchSources {
   snapshotSize(snapshotId: string): Promise<number | undefined>;
 }
 
-function launchSources(provider: EC2Provider, imageId: unknown): LaunchSources {
+function launchSources(io: EbsLaunchLookupIo, imageId: unknown): LaunchSources {
   let ami: Promise<Map<string, Bag> | undefined> | undefined;
   const snapshots = new Map<string, Promise<number | undefined>>();
   const failed = (what: string) => (err: unknown) => {
-    provider.logger.debug(
+    io.debug(
       `Could not read ${what} for an instance's drift baseline: ${describeAwsFailure(err).summary}`
     );
     return undefined;
@@ -114,27 +124,31 @@ function launchSources(provider: EC2Provider, imageId: unknown): LaunchSources {
   return {
     amiMappings() {
       if (typeof imageId !== 'string' || imageId === '') return Promise.resolve(undefined);
-      ami ??= provider.ec2Client.send(new DescribeImagesCommand({ ImageIds: [imageId] })).then(
-        (out) => {
-          const image = out.Images?.find((i) => i.ImageId === imageId);
-          if (image === undefined) return undefined;
-          const byDevice = new Map<string, Bag>();
-          for (const m of image.BlockDeviceMappings ?? []) {
-            if (m.DeviceName !== undefined && m.Ebs !== undefined) {
-              byDevice.set(m.DeviceName, m.Ebs as Bag);
+      ami ??= Promise.resolve()
+        .then(async () => (await io.ec2()).send(new DescribeImagesCommand({ ImageIds: [imageId] })))
+        .then(
+          (out) => {
+            const image = out.Images?.find((i) => i.ImageId === imageId);
+            if (image === undefined) return undefined;
+            const byDevice = new Map<string, Bag>();
+            for (const m of image.BlockDeviceMappings ?? []) {
+              if (m.DeviceName !== undefined && m.Ebs !== undefined) {
+                byDevice.set(m.DeviceName, m.Ebs as Bag);
+              }
             }
-          }
-          return byDevice;
-        },
-        failed(`the AMI ${imageId}`)
-      );
+            return byDevice;
+          },
+          failed(`the AMI ${imageId}`)
+        );
       return ami;
     },
     snapshotSize(snapshotId) {
       let lookup = snapshots.get(snapshotId);
       if (lookup === undefined) {
-        lookup = provider.ec2Client
-          .send(new DescribeSnapshotsCommand({ SnapshotIds: [snapshotId] }))
+        lookup = Promise.resolve()
+          .then(async () =>
+            (await io.ec2()).send(new DescribeSnapshotsCommand({ SnapshotIds: [snapshotId] }))
+          )
           .then(
             (out) => sizeOf(out.Snapshots?.find((s) => s.SnapshotId === snapshotId)?.VolumeSize),
             failed(`the snapshot ${snapshotId}`)
@@ -219,7 +233,7 @@ async function completeEbs(
  * `mappings` itself when nothing is completed.
  */
 export async function completeInstanceEbsBaseline(
-  this: EC2Provider,
+  io: EbsLaunchLookupIo,
   mappings: readonly unknown[],
   live: readonly unknown[],
   imageId: unknown
@@ -230,7 +244,7 @@ export async function completeInstanceEbsBaseline(
       liveByDevice.set(m['DeviceName'], m['Ebs']);
     }
   }
-  const sources = launchSources(this, imageId);
+  const sources = launchSources(io, imageId);
   let changed = false;
   const out: unknown[] = [];
   for (const m of mappings) {
@@ -245,4 +259,21 @@ export async function completeInstanceEbsBaseline(
     out.push(ebs === m['Ebs'] ? m : { ...m, Ebs: ebs });
   }
   return changed ? out : mappings;
+}
+
+/**
+ * `baseline` with its `BlockDeviceMappings` completed against `aws`'s
+ * ({@link completeInstanceEbsBaseline}); `baseline` itself when nothing is.
+ * For a route with no declared-device narrowing of its own (Cloud Control).
+ */
+export async function completeInstanceEbsBag(
+  io: EbsLaunchLookupIo,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const recorded = baseline['BlockDeviceMappings'];
+  const live = aws['BlockDeviceMappings'];
+  if (!Array.isArray(recorded) || !Array.isArray(live)) return baseline;
+  const completed = await completeInstanceEbsBaseline(io, recorded, live, aws['ImageId']);
+  return completed === recorded ? baseline : { ...baseline, BlockDeviceMappings: completed };
 }

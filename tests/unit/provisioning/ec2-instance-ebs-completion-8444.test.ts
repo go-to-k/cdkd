@@ -9,9 +9,10 @@ import {
 const mockSend = vi.fn();
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
-    ec2: { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } },
-  }),
+  getAwsClients: () => {
+    const client = { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } };
+    return { ec2: client, cloudControl: client };
+  },
 }));
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -36,6 +37,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { INSTANCE_EBS_COMPLETION } from '../../../src/provisioning/providers/ec2/instance-drift-ebs.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -489,6 +491,69 @@ describe("EC2 Instance template baseline vs the volume's undeclared members (go-
       const { [key]: _dropped, ...rest } = read!.Ebs;
       liveInstance([m.live]);
       await expect(templateDrift([{ DeviceName: read!.DeviceName, Ebs: rest }])).resolves.toEqual([]);
+    });
+  });
+  describe('the Cloud Control route completes by the same rule', () => {
+    /** A Cloud Control read of an instance (GetResource, us-east-1, 2026-12-16). */
+    const ccRead = (sdbDot: boolean): Record<string, unknown> => ({
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        {
+          DeviceName: '/dev/xvda',
+          Ebs: {
+            SnapshotId: AMI_SNAPSHOT,
+            VolumeType: 'gp3',
+            Encrypted: false,
+            Throughput: 125,
+            Iops: 3000,
+            VolumeSize: 8,
+            DeleteOnTermination: true,
+          },
+        },
+        {
+          DeviceName: '/dev/sdb',
+          Ebs: {
+            SnapshotId: '',
+            VolumeType: 'gp2',
+            Encrypted: false,
+            Iops: 100,
+            VolumeSize: 1,
+            DeleteOnTermination: sdbDot,
+          },
+        },
+      ],
+    });
+    const template = {
+      ImageId: AMI,
+      BlockDeviceMappings: [
+        { DeviceName: '/dev/xvda', Ebs: { VolumeSize: 8, VolumeType: 'gp3', DeleteOnTermination: true } },
+        { DeviceName: '/dev/sdb', Ebs: { VolumeSize: 1 } },
+      ],
+    };
+
+    it('a template baseline is completed to the read', async () => {
+      liveInstance([]);
+      const aws = ccRead(true);
+      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, aws);
+      expect(out.aws).toBe(aws);
+      expect(out.baseline).toEqual(aws);
+    });
+
+    it('an undeclared member changed out of band keeps the launch value', async () => {
+      liveInstance([]);
+      const out = await new CloudControlProvider().canonicalizeDriftPair(TYPE, template, ccRead(false));
+      expect(out.baseline).toEqual(ccRead(true));
+    });
+
+    it('another type is untouched', async () => {
+      const bag = { BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: { VolumeSize: 8 } }] };
+      const out = await new CloudControlProvider().canonicalizeDriftPair(
+        'AWS::EC2::LaunchTemplate',
+        bag,
+        ccRead(true)
+      );
+      expect(out.baseline).toBe(bag);
+      expect(mockSend).not.toHaveBeenCalled();
     });
   });
 });

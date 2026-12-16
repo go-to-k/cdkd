@@ -140,7 +140,12 @@ export async function canonicalizeDriftPair(
     });
     // go-to-k/cdkd#8444: a template baseline lacks the volume members the
     // launch filled (`instance-drift-ebs.ts`).
-    const completed = await completeInstanceEbsBaseline.call(this, kept, live, aws['ImageId']);
+    const completed = await completeInstanceEbsBaseline(
+      { ec2: () => this.ec2Client, debug: (m) => this.logger.debug(m) },
+      kept,
+      live,
+      aws['ImageId']
+    );
     return completed === kept && kept.length === recorded.length
       ? { baseline, aws }
       : { baseline: { ...baseline, BlockDeviceMappings: completed }, aws };
