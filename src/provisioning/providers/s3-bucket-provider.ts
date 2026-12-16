@@ -139,10 +139,10 @@ import {
 } from './s3-bucket/update-delete.js';
 import { create, createPreflight, refuseCreatePreflight } from './s3-bucket/create.js';
 import { replacedSurvivorIdentity } from './s3-bucket/survivor-identity.js';
+import { s3UnsettledValueSettled } from './s3-bucket/unsettled-verdict.js';
 import {
   type DeclaredLifecycle,
   LIFECYCLE_BASELINE_REREAD_DELAYS_MS,
-  lifecycleSettled,
   settleLifecycleRead,
 } from './s3-bucket/lifecycle-baseline.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -827,7 +827,9 @@ export class S3BucketProvider implements ResourceProvider {
     desired: Record<string, unknown>,
     live: unknown
   ): boolean | undefined {
-    return resourceType === 'AWS::S3::Bucket' ? lifecycleSettled(name, desired, live) : undefined;
+    return resourceType === 'AWS::S3::Bucket'
+      ? s3UnsettledValueSettled(name, desired, live)
+      : undefined;
   }
   canonicalizeDriftPair(
     _resourceType: string,

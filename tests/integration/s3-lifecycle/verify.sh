@@ -338,6 +338,7 @@ cleanup() {
   set -eu
 }
 
+P2F_DIR=""   # phase 2f's scratch dir; empty until that phase makes it
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM

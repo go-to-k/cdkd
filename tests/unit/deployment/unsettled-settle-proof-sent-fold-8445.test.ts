@@ -279,6 +279,24 @@ describe('values the fold or AWS supplies (go-to-k/cdkd#8445 review)', () => {
     ).resolves.toEqual([]);
   });
 
+  it('a notification family or EventBridge delivery the update replaced away stays unsettled', async () => {
+    const queue = { Queue: 'arn:aws:sqs:us-east-1:000000000000:q', Event: 's3:ObjectCreated:*' };
+    const names = ['NotificationConfiguration'];
+    const off = { EventBridgeConfiguration: { EventBridgeEnabled: false } };
+    const desired = { NotificationConfiguration: { TopicConfigurations: [] } };
+    await expect(
+      proof(S3, desired, { NotificationConfiguration: { QueueConfigurations: [queue], ...off } }, names)
+    ).resolves.toEqual(names);
+    await expect(
+      proof(S3, desired, { NotificationConfiguration: { EventBridgeConfiguration: { EventBridgeEnabled: true } } }, names)
+    ).resolves.toEqual(names);
+    await expect(proof(S3, desired, { NotificationConfiguration: off }, names)).resolves.toEqual([]);
+    const declaresQueue = { NotificationConfiguration: { QueueConfigurations: [queue] } };
+    await expect(
+      proof(S3, declaresQueue, { NotificationConfiguration: { QueueConfigurations: [queue], ...off } }, names)
+    ).resolves.toEqual([]);
+  });
+
   it('a GlobalTable StreamSpecification the template omits is not compared with the implied one', async () => {
     const desired = { TableName: 't', Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }] };
     const live = { ...desired, StreamSpecification: { StreamViewType: 'KEYS_ONLY' } };
