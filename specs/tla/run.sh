@@ -48,6 +48,7 @@ CI_CONFIGS="$CI_CONFIGS observed-restore/R observed-restore/K1 observed-restore/
 CI_CONFIGS="$CI_CONFIGS create-settle/S"
 CI_CONFIGS="$CI_CONFIGS cc-create-budget/E"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/E-prefix:ObserveBoundedCreate"
+BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/T-prefix:KeepRequest"
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"

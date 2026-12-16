@@ -57,6 +57,7 @@ import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
 import { CC_TOP_LEVEL_REMOVALS, topLevelRequiredDecides } from './cc-top-level-removals.js';
 import { coerceCfnBoolean } from './config-shape.js';
+import { isIntrinsicShaped } from './create-only-properties.js';
 import { BATCH_2, RDS_INSTANCE_OMISSIONS } from './cc-write-only-removals-batch-2.js';
 import { supersedingAlternative } from './cc-write-only-alternatives.js';
 import {
@@ -686,7 +687,8 @@ function nothingRecorded(value: unknown): boolean {
 
 type SiblingKind = 'swap' | 'source' | 'present';
 
-// Prefer the desired bag, then the diff, then the unchanged record.
+// calculateDiff keeps the raw template in desiredProperties, but compares
+// resolved values. A resolved change can prove an intrinsic true or absent.
 function siblingDeclared(
   sibling: string,
   kind: SiblingKind,
@@ -694,9 +696,12 @@ function siblingDeclared(
   record: ResourceState
 ): boolean {
   const desired = change.desiredProperties;
-  if (desired !== undefined) return swapKeyDeclared(desired, sibling, kind);
   const top = sibling.split('.')[0]!;
+  const raw = desired?.[top];
+  if (desired !== undefined && !(raw && typeof raw === 'object' && isIntrinsicShaped(raw)))
+    return swapKeyDeclared(desired, sibling, kind);
   const pc = change.propertyChanges?.find((row) => row.path === top);
+  if (!pc && desired !== undefined) return swapKeyDeclared(desired, sibling, kind);
   const value = pc !== undefined ? pc.newValue : record.properties?.[top];
   return swapKeyDeclared({ [top]: value }, sibling, kind);
 }
@@ -777,7 +782,7 @@ function isNoValue(value: unknown): boolean {
   );
 }
 
-/** Dot-separated path. A false password flag is no swap, but 'false' is a valid S3 key. */
+/** Dot-separated path. A password swap requires proof of management. */
 export function swapKeyDeclared(
   bag: Record<string, unknown> | undefined,
   path: string,
@@ -790,6 +795,12 @@ export function swapKeyDeclared(
   }
   if (kind === 'present') return !isNoValue(value);
   if (kind === 'source') return !mayVanish(value);
+  if (
+    path === 'ManageMasterUserPassword' ||
+    path === 'ManageMasterPassword' ||
+    path === 'ManageAdminPassword'
+  )
+    return coerceCfnBoolean(value) === true;
   return value !== undefined && value !== null && coerceCfnBoolean(value) !== false;
 }
 

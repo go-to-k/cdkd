@@ -34,6 +34,7 @@ export type ResourceOperation = 'CREATE' | 'UPDATE' | 'DELETE';
 
 interface SlowOperationTimeouts {
   create?: number;
+  createHeadroom?: number;
   update?: number;
   delete?: number;
 }
@@ -120,6 +121,9 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
   // control and the Cloud Control create exceeded the 15-minute cap (#8385).
   'AWS::EFS::FileSystem': {
     create: 30 * MINUTE_MS,
+    // Preserve the default gap between the poll and its caller. If the
+    // caller times out first, the journal loses the pending request token.
+    createHeadroom: 15 * MINUTE_MS,
   },
   // EKS control-plane create/delete typically runs 8-15 min and can exceed
   // the flat 15-min inner CC poll cap (issue #1315).
@@ -138,7 +142,8 @@ const SLOW_CC_OPERATION_TIMEOUTS: Record<string, SlowOperationTimeouts> = {
  */
 export function slowCcOperationTimeoutMs(
   resourceType: string,
-  operation: ResourceOperation
+  operation: ResourceOperation,
+  clock: 'poll' | 'deadline' = 'poll'
 ): number {
   const entry = SLOW_CC_OPERATION_TIMEOUTS[resourceType];
   if (!entry) {
@@ -146,7 +151,7 @@ export function slowCcOperationTimeoutMs(
   }
   switch (operation) {
     case 'CREATE':
-      return entry.create ?? 0;
+      return (entry.create ?? 0) + (clock === 'deadline' ? (entry.createHeadroom ?? 0) : 0);
     case 'UPDATE':
       return entry.update ?? 0;
     case 'DELETE':

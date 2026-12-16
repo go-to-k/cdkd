@@ -627,6 +627,53 @@ describe('swapKeyDeclared (#8081)', () => {
     }
   });
 
+  it.each([
+    ['AWS::RDS::DBCluster', 'MasterUserPassword', 'ManageMasterUserPassword'],
+    ['AWS::RDS::DBInstance', 'MasterUserPassword', 'ManageMasterUserPassword'],
+    ['AWS::Redshift::Cluster', 'MasterUserPassword', 'ManageMasterPassword'],
+    ['AWS::RedshiftServerless::Namespace', 'AdminUserPassword', 'ManageAdminPassword'],
+  ])('requires a proven switch to managed credentials on %s', (type, key, flag) => {
+    const ref = { Ref: 'EnableManagement' };
+    const conditional = { 'Fn::If': ['Manage', true, { Ref: 'AWS::NoValue' }] };
+    for (const value of [false, 'false', '***', '', undefined, null, ref, conditional, true, 'True']) {
+      const enabled = value === true || value === 'True';
+      expect(swapKeyDeclared({ [flag]: value }, flag)).toBe(enabled);
+      for (const raw of [value, ref, conditional]) {
+        const change: ResourceChange = {
+          logicalId: 'R', resourceType: type, changeType: 'UPDATE',
+          desiredProperties: { [flag]: raw },
+          propertyChanges: [
+            { path: key, oldValue: '***', newValue: undefined, requiresReplacement: false },
+            { path: flag, oldValue: undefined, newValue: value, requiresReplacement: false },
+          ],
+        };
+        const refused = findCcWriteOnlyRemovalRefusals({
+          changes: new Map([['R', change]]),
+          stateResources: { R: { resourceType: type, physicalId: 'id', properties: { [key]: '***' } } as ResourceState },
+          routesToCloudControl: () => true,
+        });
+        expect(refused.some((item) => item.property === key)).toBe(!enabled);
+      }
+    }
+  });
+
+  it('uses resolved omissions even when the raw restore template contains conditions', () => {
+    const type = 'AWS::RDS::DBInstance';
+    const previous = { SourceDbiResourceId: 'db-original', UseLatestRestorableTime: true };
+    const desiredProperties = Object.fromEntries(Object.entries(previous).map(([k, v]) =>
+      [k, { 'Fn::If': ['Restore', v, { Ref: 'AWS::NoValue' }] }]));
+    const change: ResourceChange = {
+      logicalId: 'R', resourceType: type, changeType: 'UPDATE', desiredProperties,
+      propertyChanges: Object.entries(previous).map(([path, oldValue]) =>
+        ({ path, oldValue, newValue: undefined, requiresReplacement: false })),
+    };
+    expect(findCcWriteOnlyRemovalRefusals({
+      changes: new Map([['R', change]]),
+      stateResources: { R: { resourceType: type, physicalId: 'id', properties: previous } as ResourceState },
+      routesToCloudControl: () => true,
+    })).toEqual([]);
+  });
+
   it('names a real top-level property in every measured row condition', () => {
     const conditioned = [...CC_WRITE_ONLY_REMOVALS].flatMap(([type, props]) =>
       Object.values(props).flatMap((m) =>

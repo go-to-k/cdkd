@@ -121,7 +121,7 @@ the two.
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
-| `AWS::EFS::FileSystem` | 30 minutes for creation |
+| `AWS::EFS::FileSystem` | 45 minutes for creation, including up to 30 minutes of Cloud Control polling |
 | `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
 

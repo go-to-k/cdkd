@@ -13,7 +13,7 @@ describe('slowCcOperationTimeoutMs', () => {
     expect(slowCcOperationTimeoutMs(type, 'CREATE')).toBe(1_800_000);
     expect(slowCcOperationTimeoutMs(type, 'UPDATE')).toBe(0);
     expect(slowCcOperationTimeoutMs(type, 'DELETE')).toBe(0);
-    expect(resourceDeadlineBudget({ providerRegistry, options }, type, 'CREATE').timeoutMs).toBe(1_800_000);
+    expect(resourceDeadlineBudget({ providerRegistry, options }, type, 'CREATE').timeoutMs).toBe(2_700_000);
     const override = { ...options, resourceTimeoutByType: { [type]: 600_000 } };
     expect(resourceDeadlineBudget({ providerRegistry, options: override }, type, 'CREATE').timeoutMs).toBe(600_000);
   });

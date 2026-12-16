@@ -1817,7 +1817,9 @@ leave replication active even when drift reports no changes.
 
 To switch an Aurora cluster to RDS-managed credentials, set
 `ManageMasterUserPassword` to `true` in the same update that drops
-`MasterUserPassword`. On an RDS instance, keep `ApplyImmediately` and
+`MasterUserPassword`. For RDS and Redshift, the management flag must
+resolve to true. An unresolved reference cannot establish a switch to
+managed credentials. On an RDS instance, keep `ApplyImmediately` and
 `CertificateRotationRestart` if you still declare `MasterUserAuthenticationType`.
 RDS asked for a password when the explicit authentication mode remained.
 

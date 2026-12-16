@@ -20,10 +20,10 @@ export function resourceDeadlineBudget(
     DEFAULT_RESOURCE_WARN_AFTER_MS;
   const globalTimeoutMs = engine.options.resourceTimeoutMs ?? DEFAULT_RESOURCE_TIMEOUT_MS;
   // Known-slow types (OpenSearch domains, RDS / Redshift / ElastiCache
-  // clusters) lift the outer deadline to match the CC inner poll cap so a
+  // clusters) lift the outer deadline to cover the CC poll and any headroom so a
   // slow CREATE / UPDATE is not aborted by the 30-min default. A per-type CLI
   // override still wins (explicit escape hatch).
-  const slowTypeMinTimeoutMs = slowCcOperationTimeoutMs(resourceType, operationKind);
+  const slowTypeMinTimeoutMs = slowCcOperationTimeoutMs(resourceType, operationKind, 'deadline');
   const timeoutMs =
     engine.options.resourceTimeoutByType?.[resourceType] ??
     Math.max(providerMinTimeoutMs, slowTypeMinTimeoutMs, globalTimeoutMs);

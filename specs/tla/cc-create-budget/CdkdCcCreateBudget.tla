@@ -13,15 +13,17 @@
    success, rounded up. Bound covers the observed 943 s and one poll of
    slack. It is not an AWS guarantee. Setup charges the outer deadline
    up to two extra ticks before polling starts. No outage, cancellation
-   or explicit per-type override. Both clocks read the same CREATE floor
-   (slow-cc-operation-timeouts.ts:119-123). *)
+   or explicit per-type override. A stalled request outlives the poll.
+   Its timeout carries the request token, but a caller timeout loses it.
+   The caller keeps the original 15-minute margin for setup and reporting
+   (slow-cc-operation-timeouts.ts:120-128). *)
 EXTENDS Naturals
 
-CONSTANTS Bound, Floor, GlobalBudgets
+CONSTANTS Bound, Floor, Headroom, GlobalBudgets
 VARIABLES ready, setup, global, elapsed, status
 vars == <<ready, setup, global, elapsed, status>>
 
-Init == /\ ready \in 0..Bound
+Init == /\ ready \in (0..Bound) \cup {181}
         /\ setup \in 0..2
         /\ global \in GlobalBudgets
         /\ elapsed = 0
@@ -29,20 +31,23 @@ Init == /\ ready \in 0..Bound
 
 Max(a, b) == IF a > b THEN a ELSE b
 \* wait.ts:91-96 and resource-budget.ts:26-30 respectively.
-Expired == \/ elapsed >= Max(90, Floor)
-           \/ setup + elapsed >= Max(global, Floor)
+PollExpired == elapsed >= Max(90, Floor)
+CallerExpired == setup + elapsed >= Max(global, Floor + Headroom)
 
 Poll == /\ status = "polling"
         /\ UNCHANGED <<ready, setup, global>>
-        /\ IF Expired
+        /\ IF CallerExpired
+              THEN /\ status' = "lost" /\ UNCHANGED elapsed
+              ELSE IF PollExpired
               THEN /\ status' = "abandoned" /\ UNCHANGED elapsed
               ELSE IF elapsed = ready
                       THEN /\ status' = "observed" /\ UNCHANGED elapsed
                       ELSE /\ elapsed' = elapsed + 1 /\ UNCHANGED status
 
 Spec == Init /\ [][Poll \/ (status # "polling" /\ UNCHANGED vars)]_vars
-TypeOK == /\ status \in {"polling", "observed", "abandoned"}
+TypeOK == /\ status \in {"polling", "observed", "abandoned", "lost"}
           /\ elapsed \in 0..ready
-ObserveBoundedCreate == /\ status # "abandoned"
+KeepRequest == status # "lost"
+ObserveBoundedCreate == /\ (ready <= Bound => status \notin {"abandoned", "lost"})
                         /\ (status = "observed" => elapsed = ready)
 =============================================================================

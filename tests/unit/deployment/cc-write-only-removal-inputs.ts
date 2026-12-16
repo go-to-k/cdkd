@@ -241,7 +241,7 @@ export const rejectedInputs = [
     },
     cause:
       'CloudFormation deletes the login profile, while Cloud Control can leave the console password active',
-    next: 'keep LoginProfile declared until you delete the login profile through IAM and verify the user no longer has console access',
+    next: 'keep LoginProfile declared on Cloud Control. If the SDK supports the user, remove --pin-cc-api, omit LoginProfile and verify the user no longer has console access',
   },
   {
     type: 'AWS::RDS::DBInstance',
