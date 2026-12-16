@@ -220,7 +220,7 @@ cdkd local run-task MyStack/Worker --profile dev
 
 When you pass both, `--assume-task-role` wins over `--profile`.
 
-Under [`--aws-emulator`](local-emulation.md#aws-emulator) no real
+Under [`--aws-emulator`](local-emulation.md#aws-emulator) alone, no real
 credential reaches the task: no credentials file is mounted, and `--profile`
 adds nothing. The containers get the emulator's keys. With
 `--assume-task-role`, cdkd assumes the role in the emulator (deploy it there
@@ -235,13 +235,15 @@ gets the role as its real identity. A container that marks only other
 services gets your own identity, as without the flag. When no container marks
 STS, cdkd warns that the flag has no effect.
 
-In mixed mode, `--profile <name>` works as it does without `--aws-emulator`
-for a container that keeps an exception and gets your own identity: the
-read-only credentials file is mounted and `AWS_PROFILE` is set to `<name>`, so
-code that calls `fromIni({ profile })` resolves the same credentials as the
-env keys. A container that takes the task role gets no file, since
-`AWS_PROFILE` would win over the role's keys. A container that keeps no
-exception gets no file, no `AWS_PROFILE` and no real keys.
+In mixed mode, `--profile <name>` also mounts the read-only credentials file
+into a container that keeps an exception and runs as your own identity, with
+`AWS_SHARED_CREDENTIALS_FILE` pointing at it, so code that calls
+`fromIni({ profile: '<name>' })` resolves the same credentials as the env keys.
+`AWS_PROFILE` is not set there: the AWS SDK for JavaScript v3 would then skip
+the env keys, and on a native Linux Docker engine a container user with
+another UID cannot read the file, which is mode `0600` and owned by you. A
+container that takes the task role gets no file. A container that keeps no
+exception gets no file, no `AWS_SHARED_CREDENTIALS_FILE` and no real keys.
 
 With a loopback AWS endpoint (`--aws-emulator`, or a forwarded
 `AWS_ENDPOINT_URL` on `127.0.0.1`), cdkd starts each task container's forwarder

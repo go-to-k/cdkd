@@ -131,6 +131,23 @@ vi.mock('../../../src/local/ecs-task-resolver.js', async (importOriginal) => ({
   detectEcsImageResolutionNeeds: vi.fn(() => ({ needsCrossStackResolver: false })),
 }));
 
+// The real writer, with a hook a case can set to act the instant its directory
+// exists (a signal mid-write, go-to-k/cdkd#8421 review). Unset, a pass-through.
+const onCredsDirCreated = vi.hoisted(() => ({ hook: undefined as ((hostPath: string) => void) | undefined }));
+vi.mock('../../../src/cli/commands/local-profile-credentials-file.js', async (importOriginal) => {
+  type Mod = typeof import('../../../src/cli/commands/local-profile-credentials-file.js');
+  const actual = await importOriginal<Mod>();
+  const write: Mod['writeProfileCredentialsFile'] = (profile, creds, opts) =>
+    actual.writeProfileCredentialsFile(profile, creds, {
+      ...opts,
+      onDirCreated: (hostPath) => {
+        opts?.onDirCreated?.(hostPath);
+        onCredsDirCreated.hook?.(hostPath);
+      },
+    });
+  return { ...actual, writeProfileCredentialsFile: write };
+});
+
 const restoreContext = vi.fn();
 vi.mock('../../../src/local/detached-tasks.js', () => ({
   dockerEngine: vi.fn(async () => ({ id: 'unit-engine', restore: restoreContext })),
@@ -1083,6 +1100,38 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
       expect(forceExit).toContain(hostPath!);
       // The force-exit is the FIRST exit: it does not wait for the teardown.
       expect(io.exits[0]).toBe(code);
+    }
+  );
+
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'a %s while the credentials file is being written: the teardown removes it, and no container starts',
+    async (signal) => {
+      // go-to-k/cdkd#8421 review: the teardown read the file off `channels`,
+      // which is assigned only once the write resolves, so a signal inside the
+      // write left the file behind after the teardown had already finished.
+      const io = captureProcess();
+      let dir: string | undefined;
+      onCredsDirCreated.hook = (hostPath): void => {
+        onCredsDirCreated.hook = undefined;
+        dir = hostPath;
+        fire(signal);
+      };
+      try {
+        await runTask();
+        await io.exitCalled;
+      } finally {
+        onCredsDirCreated.hook = undefined;
+        io.restore();
+      }
+      expect(dir, 'the case never reached the write').toBeDefined();
+      const tmpdirOfFile = path.dirname(dir!);
+      createdCredsDirs.add(tmpdirOfFile);
+      expect(
+        existsSync(tmpdirOfFile),
+        `the credentials tmpdir ${tmpdirOfFile} survived the teardown`
+      ).toBe(false);
+      expect(runEcsTaskMock).not.toHaveBeenCalled();
+      expect(io.exits[0]).toBe(signal === 'SIGINT' ? 130 : 143);
     }
   );
 

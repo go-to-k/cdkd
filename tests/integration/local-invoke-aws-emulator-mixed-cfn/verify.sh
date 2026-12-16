@@ -19,9 +19,11 @@
 #   C. shared `cdkd deploy`, test copy `cdkd deploy --aws-emulator`,
 #      `--from-state`.
 #   R. `local run-task --profile` (go-to-k/cdkd#8420), a second, never-deployed
-#      stack: the container keeping an STS exception gets the profile's
-#      credentials file and `AWS_PROFILE` and reaches the real account through
-#      the file alone; the container keeping none gets neither.
+#      stack: the containers keeping an STS exception get the profile's
+#      credentials file (no `AWS_PROFILE` in mixed mode) and reach the real
+#      account through the file alone, from the AWS SDK for JavaScript's
+#      `fromIni({ profile })` and from the AWS CLI; the container keeping none
+#      gets no file.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -228,8 +230,9 @@ chmod 700 "${PROFILE_DIR}"
   printf '[profile cdkd-8420]\nregion = %s\n' "${REGION}" >"${PROFILE_DIR}/config"
 )
 grep -q '^aws_access_key_id = .' "${PROFILE_DIR}/credentials" || fail "could not export this run's credentials"
-# Only `app` keeps an exception (STS): `check` keeps none.
-printf '{"app":{"AWS_ENDPOINT_URL_STS":"real-aws"}}' >"${WORK}/run-task-env.json"
+# `js` and `app` keep an exception (STS): `check` keeps none.
+printf '{"js":{"AWS_ENDPOINT_URL_STS":"real-aws"},"app":{"AWS_ENDPOINT_URL_STS":"real-aws"}}' \
+  >"${WORK}/run-task-env.json"
 RT_LOG="${WORK}/run-task.log"
 if ! env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
   AWS_SHARED_CREDENTIALS_FILE="${PROFILE_DIR}/credentials" AWS_CONFIG_FILE="${PROFILE_DIR}/config" \
@@ -244,9 +247,13 @@ expect_rt() { # usage: expect_rt <fixed text>
   grep -qF -- "$1" "${RT_LOG}" || { tail -60 "${RT_LOG}" >&2; fail "run-task log lacks: $1"; }
 }
 expect_rt '[check] CDKD8420_NO_EXCEPTION=CLEAN'
-expect_rt '[app] CDKD8420_PROFILE=cdkd-8420'
+# The #8420 case: the AWS SDK for JavaScript v3's fromIni({ profile }), through
+# the mounted file alone (the env keys were dropped first).
+expect_rt "[js] CDKD8420_JS_ACCOUNT=${ACCOUNT} "
+# Mixed mode sets no AWS_PROFILE: the env keys stay the default chain's answer.
+expect_rt '[app] CDKD8420_PROFILE=[]'
 expect_rt '[app] CDKD8420_FILE=PRESENT'
-# The real account, through the mounted file alone (the env keys were dropped).
+# The same through the AWS CLI's --profile.
 expect_rt "[app] CDKD8420_ACCOUNT=${ACCOUNT} "
 [ "${ACCOUNT}" != "${EMU_ACCOUNT}" ] || fail "the emulator account equals the real one; step R proves nothing"
 # The credentials file is removed when the synchronous run ends.

@@ -11,6 +11,7 @@
  * AWS gets no file (its `AWS_PROFILE` would outrank its role keys).
  */
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -121,8 +122,18 @@ function containerEnv(built: ReturnType<typeof buildDockerRunArgs>): Record<stri
   return { ...env, ...built.sensitiveEnv };
 }
 
-const fileMounts = (built: ReturnType<typeof buildDockerRunArgs>): string[] =>
-  built.args.filter((a) => a.includes(CONTAINER_AWS_CREDENTIALS_PATH) && a.endsWith(':ro'));
+/**
+ * The credentials-file mounts on the argv the runner really uses: under a
+ * loopback endpoint (mixed mode's re-signing sidecar) that is
+ * `forwarder.args`, the container joined to its forwarder, so both are read.
+ */
+function fileMounts(built: ReturnType<typeof buildDockerRunArgs>): string[] {
+  const of = (argv: string[]): string[] =>
+    argv.filter((a) => a.includes(CONTAINER_AWS_CREDENTIALS_PATH) && a.endsWith(':ro'));
+  const direct = of(built.args);
+  if (built.forwarder) expect(of(built.forwarder.args)).toEqual(direct);
+  return direct;
+}
 
 const realSecrets = [
   HOST_KEYS.secretAccessKey,
@@ -135,6 +146,7 @@ const realSecrets = [
 const written: ProfileCredentialsFile[] = [];
 
 beforeEach(() => {
+  createdDirs.length = 0;
   mocks.hostDefaults.mockReset().mockResolvedValue(HOST_KEYS);
   mocks.profileCreds.mockReset().mockResolvedValue(PROFILE_KEYS);
   setActiveWorkloadAwsWiring(mixedWiring());
@@ -145,12 +157,16 @@ afterEach(async () => {
   for (const f of written.splice(0)) await f.dispose();
 });
 
+const createdDirs: string[] = [];
+
 async function channelsFor(
   options: { profile?: string },
   assumed?: typeof REAL_ROLE,
   callerIdentityNeeded?: boolean
 ): ReturnType<typeof resolveTaskCredentialChannels> {
   const channels = await resolveTaskCredentialChannels(options, assumed, {
+    taskId: 'cdkdunittask8420',
+    onDirCreated: (hostPath) => createdDirs.push(hostPath),
     ...(callerIdentityNeeded !== undefined && { callerIdentityNeeded }),
   });
   if (channels.profileCredsFile) written.push(channels.profileCredsFile);
@@ -170,6 +186,11 @@ describe('resolveTaskCredentialChannels in mixed mode (go-to-k/cdkd#8420)', () =
     expect(ini).toContain(`aws_access_key_id = ${PROFILE_KEYS.accessKeyId}`);
     expect(ini).toContain(`aws_session_token = ${PROFILE_KEYS.sessionToken}`);
     expect(ini).not.toContain(EMULATOR_KEYS.secretAccessKey);
+    // The command's signal-path bookkeeping reaches the writer in mixed mode
+    // too: the task id names the directory, and its path is reported the
+    // instant it exists.
+    expect(path.basename(path.dirname(file.hostPath))).toContain('cdkdunittask8420');
+    expect(createdDirs).toEqual([file.hostPath]);
   });
 
   it('--profile with a real task role: the file still holds the caller, never the role', async () => {
@@ -217,7 +238,7 @@ describe('buildDockerRunArgs in mixed mode: the profile file per container (go-t
     profileName: 'dev',
   };
 
-  it('--profile: an excepting container gets the file, AWS_PROFILE and the same keys', () => {
+  it('--profile: an excepting container gets the file and the same keys, but no AWS_PROFILE', () => {
     const opts = {
       envOverrides: EXCEPTIONS,
       mixedModeRealCredentials: PROFILE_KEYS,
@@ -227,9 +248,11 @@ describe('buildDockerRunArgs in mixed mode: the profile file per container (go-t
       const built = build(name, opts);
       const env = containerEnv(built);
       expect(fileMounts(built)).toEqual([`${FILE.hostPath}:${FILE.containerPath}:ro`]);
-      expect(env['AWS_PROFILE']).toBe('dev');
       expect(env['AWS_SHARED_CREDENTIALS_FILE']).toBe(CONTAINER_AWS_CREDENTIALS_PATH);
       expect(env['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
+      // The JS SDK v3 skips env keys once AWS_PROFILE is set; the file may be
+      // unreadable to the container user, so the env keys must stay in charge.
+      expect(env['AWS_PROFILE']).toBeUndefined();
     }
   });
 
@@ -266,7 +289,7 @@ describe('buildDockerRunArgs in mixed mode: the profile file per container (go-t
     const webEnv = containerEnv(web);
     expect(webEnv['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
     expect(fileMounts(web)).toHaveLength(1);
-    expect(webEnv['AWS_PROFILE']).toBe('dev');
+    expect(webEnv['AWS_SHARED_CREDENTIALS_FILE']).toBe(CONTAINER_AWS_CREDENTIALS_PATH);
   });
 
   it('a refused or absent real task role: the STS-excepting container takes the caller and the file', () => {
@@ -277,6 +300,53 @@ describe('buildDockerRunArgs in mixed mode: the profile file per container (go-t
     });
     expect(containerEnv(api)['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
     expect(fileMounts(api)).toHaveLength(1);
+  });
+
+  it('a task secret that overrides the exception: no file, no real key (judged after secrets)', () => {
+    // The template excepts Secrets Manager; a task secret of the same name
+    // points it back at the emulator, so the container keeps no exception.
+    const built = buildDockerRunArgs({
+      task: { family: 'fam', containers: [], volumes: [] } as unknown as ResolvedEcsTask,
+      container: {
+        ...container('svc'),
+        environment: { AWS_REGION: 'us-east-1', AWS_ENDPOINT_URL_SECRETS_MANAGER: 'real-aws' },
+      } as ResolvedEcsContainer,
+      image: 'img',
+      network: 'net',
+      volumeByName: new Map(),
+      secrets: [{ name: 'AWS_ENDPOINT_URL_SECRETS_MANAGER', value: 'https://127.0.0.1:9297' }],
+      containerHost: '127.0.0.1',
+      region: 'us-east-1',
+      roleArn: 'arn:aws:iam::000000000000:role/TaskRole',
+      platformOverride: undefined,
+      mixedModeRealCredentials: PROFILE_KEYS,
+      profileCredentialsFile: FILE,
+    } as Parameters<typeof buildDockerRunArgs>[0]);
+    const env = containerEnv(built);
+    expect(fileMounts(built)).toEqual([]);
+    expect(built.args.join(' ')).not.toContain(FILE.hostPath);
+    expect(env['AWS_SHARED_CREDENTIALS_FILE']).toBeUndefined();
+    expect(env['AWS_ACCESS_KEY_ID']).toBe(EMULATOR_KEYS.accessKeyId);
+    for (const s of realSecrets) expect(Object.values(env)).not.toContain(s);
+  });
+
+  it('a task secret that makes the exception: the file and the caller keys (judged after secrets)', () => {
+    const built = buildDockerRunArgs({
+      task: { family: 'fam', containers: [], volumes: [] } as unknown as ResolvedEcsTask,
+      container: container('svc'),
+      image: 'img',
+      network: 'net',
+      volumeByName: new Map(),
+      secrets: [{ name: 'AWS_ENDPOINT_URL_SECRETS_MANAGER', value: 'real-aws' }],
+      containerHost: '127.0.0.1',
+      region: 'us-east-1',
+      roleArn: 'arn:aws:iam::000000000000:role/TaskRole',
+      platformOverride: undefined,
+      mixedModeRealCredentials: PROFILE_KEYS,
+      profileCredentialsFile: FILE,
+    } as Parameters<typeof buildDockerRunArgs>[0]);
+    expect(fileMounts(built)).toHaveLength(1);
+    expect(containerEnv(built)['AWS_ACCESS_KEY_ID']).toBe(PROFILE_KEYS.accessKeyId);
   });
 
   it('without --profile: no file anywhere; the excepting container gets the host chain keys only', () => {

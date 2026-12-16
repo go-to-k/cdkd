@@ -150,17 +150,28 @@ interface BuildDockerRunArgs {
 
 /**
  * The env a container will end up with before the AWS wiring and the
- * metadata / credential layers: its template env, then the `--env-vars`
- * `Parameters` and per-container sections. What the mixed-mode decisions
- * (`workloadGetsEmulatorKeysOnly`, `taskRoleAssumedInRealAws`) read, here and
- * in `local run-task`'s command, so both judge the same env.
+ * metadata / credential layers: its template env, then its resolved task
+ * secrets, then the `--env-vars` `Parameters` and per-container sections, in
+ * the precedence `buildDockerRunArgs` gives them. What the mixed-mode
+ * decisions (`workloadGetsEmulatorKeysOnly`, `taskRoleAssumedInRealAws`) read.
+ *
+ * `buildDockerRunArgs` passes the resolved `secrets`, so its decision is made
+ * on the env the container really gets: a secret that overrides a template
+ * `AWS_ENDPOINT_URL_<SERVICE>: "real-aws"` leaves the container with no
+ * exception, and the real credentials file must not be mounted
+ * (go-to-k/cdkd#8421 review). `local run-task`'s command plans before the
+ * secrets resolve and passes none; a disagreement there only costs an unused
+ * caller lookup, or leaves a secret-made exception without the caller's keys
+ * (fails closed).
  */
 export function previewContainerEnv(
   container: Pick<ResolvedEcsContainer, 'name' | 'environment'>,
-  envOverrides: RunEcsTaskOptions['envOverrides']
+  envOverrides: RunEcsTaskOptions['envOverrides'],
+  secrets: ReadonlyArray<{ name: string; value: string }> = []
 ): Record<string, string> {
   const previewEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(container.environment)) defineOwnKey(previewEnv, k, v);
+  for (const s of secrets) defineOwnKey(previewEnv, s.name, s.value);
   if (envOverrides) {
     applyOverrideMap(previewEnv, envOverrides['Parameters']);
     applyOverrideMap(previewEnv, envOverrides[container.name]);
@@ -290,12 +301,16 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
   // file — docker honors mount-order by container path uniqueness;
   // a later mount at the same target would fail or shadow.
   // The process-wide AWS wiring (`local-aws-wiring.ts`): under
-  // `--aws-emulator` no host credentials file reaches the container, and the
-  // CA bundle is mounted read-only unless a MountPoint already owns its path.
+  // `--aws-emulator` alone no host credentials file reaches the container (in
+  // mixed mode, only one that runs as the caller; see below), and the CA
+  // bundle is mounted read-only unless a MountPoint already owns its path.
   const wiring = getActiveWorkloadAwsWiring();
   // A mixed-mode container keeping no "real-aws" exception gets the emulator's
-  // keys only (go-to-k/cdkd#6150), so judge on the env it will end up with.
-  const previewEnv = previewContainerEnv(container, opts.envOverrides);
+  // keys only (go-to-k/cdkd#6150), so judge on the env it will end up with:
+  // the template, the resolved secrets and `--env-vars`, the same layers and
+  // order `finalEnv` gets below. One decision feeds the mount, the real
+  // env keys and the task-role choice.
+  const previewEnv = previewContainerEnv(container, opts.envOverrides, secrets);
   const emulatorKeysOnly = workloadGetsEmulatorKeysOnly(previewEnv, wiring);
   // Mixed mode: this container takes the task role assumed in real AWS
   // (it excepts STS) rather than the caller's identity.
@@ -305,10 +320,10 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
       : undefined;
   // The `--profile` file holds the caller's keys (go-to-k/cdkd#8420), so it
   // reaches only a container whose env keys are the caller's: never one
-  // getting the emulator's keys only, and not one taking the real task role,
-  // whose `AWS_PROFILE` would outrank its role keys in the SDK chain (the
-  // same precedence that writes no file when `--assume-task-role` won
-  // without `--aws-emulator`).
+  // getting the emulator's keys only, and not one taking the real task role:
+  // the AWS SDK for JavaScript v3 prefers a set `AWS_PROFILE` to env keys, so
+  // the file would outrank the role keys there (the same precedence that
+  // writes no file when `--assume-task-role` won without `--aws-emulator`).
   const profileCredentialsFile =
     emulatorKeysOnly || mixedTaskRole ? undefined : opts.profileCredentialsFile;
   if (profileCredentialsFile) {
@@ -381,9 +396,20 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
   // template / secret / --env-vars overrides so a user template that
   // sets its own `AWS_PROFILE` (e.g. for a different in-container
   // chain) still wins.
+  //
+  // Mixed mode sets no `AWS_PROFILE` (go-to-k/cdkd#8421 review): the
+  // container's identity there is the env keys above, and the AWS SDK for
+  // JavaScript v3 skips env keys once `AWS_PROFILE` is set. The file is
+  // mode 0600, owned by the host user, and on a native Linux engine a
+  // container user with another UID cannot read it, so `AWS_PROFILE` would
+  // turn a container that worked on its env keys into one with no
+  // credentials (no metadata-sidecar fallback either: mixed mode removes
+  // `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` above). Without it the default
+  // chain keeps the env keys, and `fromIni({ profile })` / a named
+  // `--profile` still reads the file.
   if (profileCredentialsFile) {
     finalEnv['AWS_SHARED_CREDENTIALS_FILE'] = profileCredentialsFile.containerPath;
-    finalEnv['AWS_PROFILE'] = profileCredentialsFile.profileName;
+    if (!wiring?.mixed) finalEnv['AWS_PROFILE'] = profileCredentialsFile.profileName;
   }
   // Forwarded endpoint / CA entries sit BELOW the template and `--env-vars`,
   // so a value the task declares wins.

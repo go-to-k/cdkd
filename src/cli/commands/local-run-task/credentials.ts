@@ -206,9 +206,9 @@ export async function resolveTaskCredentialChannels(
   // credentials file (go-to-k/cdkd#8420), as without `--aws-emulator`, so app
   // code calling `fromIni({ profile })` works in mixed mode too. The file
   // holds the caller's keys and nothing else, and `buildDockerRunArgs` mounts
-  // it (with `AWS_PROFILE`) only into a container that takes those keys: one
-  // keeping an exception and not taking the real task role. A container with
-  // no exception gets neither. Written only when some container takes the
+  // it (without `AWS_PROFILE` in mixed mode) only into a container that takes
+  // those keys: one keeping an exception and not taking the real task role. A
+  // container with no exception gets no file. Written only when some container takes the
   // caller's identity (`callerIdentityNeeded`), so never for nothing.
   if (getActiveWorkloadAwsWiring()?.mixed) {
     // cdkd-local-env-identity: the caller's own identity, never the `--role-arn` role.
