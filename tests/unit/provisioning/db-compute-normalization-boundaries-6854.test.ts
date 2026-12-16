@@ -437,11 +437,9 @@ describe('ELBv2 attribute bags (elbv2/read-state.ts)', () => {
     expect(empty.baseline).toEqual(bag('a'));
   });
 
-  it('declares Targets and Listener DefaultActions (#8430) unordered', () => {
+  it('declares Targets unordered; Listener DefaultActions come from the registry classification (#8442)', () => {
     expect(elbv2Unordered.call(stub, 'AWS::ElasticLoadBalancingV2::TargetGroup')).toEqual(['Targets']);
-    expect(elbv2Unordered.call(stub, 'AWS::ElasticLoadBalancingV2::Listener')).toEqual([
-      'DefaultActions[]',
-    ]);
+    expect(elbv2Unordered.call(stub, 'AWS::ElasticLoadBalancingV2::Listener')).toEqual([]);
   });
 });
 

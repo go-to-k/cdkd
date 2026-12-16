@@ -1338,12 +1338,10 @@ describe('ELBv2 LoadBalancer + TargetGroup SDK-unwired props (#609)', () => {
   });
 
   describe('getDriftUnorderedPaths (#1620)', () => {
-    it('declares TargetGroup.Targets and Listener.DefaultActions (#8430) unordered, nothing on the LB', () => {
+    it('declares TargetGroup.Targets unordered, nothing on the LB or the listener (registry rows, #8442)', () => {
       expect(provider.getDriftUnorderedPaths(TG_TYPE)).toEqual(['Targets']);
       expect(provider.getDriftUnorderedPaths(LB_TYPE)).toEqual([]);
-      expect(provider.getDriftUnorderedPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([
-        'DefaultActions[]',
-      ]);
+      expect(provider.getDriftUnorderedPaths('AWS::ElasticLoadBalancingV2::Listener')).toEqual([]);
     });
   });
 });

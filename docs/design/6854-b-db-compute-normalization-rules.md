@@ -109,7 +109,7 @@ probe):
 | Rule | Where | Why | Boundary | Verdict |
 | --- | --- | --- | --- | --- |
 | `Targets` unordered | `getDriftUnorderedPaths` | Register / Deregister are set operations. | Only on the target group. | Keep |
-| Listener `DefaultActions` unordered | `getDriftUnorderedPaths` | DescribeListeners returned the actions in another order than sent (#8430, measured); ELBv2 acts on each action's `Order`, required on a list of more than one. | Leaf-only (`DefaultActions[]`); a changed `Order` or member is drift. SDK route only (#8442). | Keep |
+| Listener `DefaultActions` unordered | `POSITIONAL_LIST_CLASSIFICATION` (moved from `getDriftUnorderedPaths`, #8442) | DescribeListeners and Cloud Control returned the actions, and a weighted forward's `TargetGroups`, in another order than sent (#8430, #8442, measured); ELBv2 acts on each action's `Order`, required on a list of more than one. | Leaf-only (`DefaultActions[]`, `DefaultActions.ForwardConfig.TargetGroups[]`); a changed `Order`, weight or member is drift. Every route. | Keep |
 | Target `Port` equal to the group port, AZ `all` | `attachRegisteredTargets` | AWS substitutes both for a target registered without them. | Any other port or zone is kept. | Keep |
 | Attribute key the readback stopped reporting, undeclared | `canonicalizeDriftPair` | No Modify call removes a key; AWS returns some intermittently (#4144, measured). | A declared key that vanished, an empty readback, a key only the readback holds. | Keep |
 | Attribute values as strings | `attributes.ts` `normalizeAttributes` | The Modify APIs take strings. | Update path only; non-scalar values dropped. | Keep |

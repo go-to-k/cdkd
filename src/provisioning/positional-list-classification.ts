@@ -9,6 +9,8 @@
  * - `measured-unordered`: a live read returned the list in an order other than
  *   the one sent. `registryDriftUnorderedPaths` compares it as a set.
  * - `order-significant`: AWS acts on the order. Stays positional.
+ * - `measured-kept`: live reads returned the list in the order sent, through
+ *   every read route, after a reordering update too. Stays positional.
  * - `unmeasured`: not measured yet. Stays positional, so a reorder reports
  *   drift rather than being hidden.
  *
@@ -19,7 +21,11 @@
  * has, so a schema change on a measured type is looked at. Paths are leaf-only,
  * in the drift normalizer's spelling. A LEAF: no imports.
  */
-export type PositionalListVerdict = 'measured-unordered' | 'order-significant' | 'unmeasured';
+export type PositionalListVerdict =
+  | 'measured-unordered'
+  | 'measured-kept'
+  | 'order-significant'
+  | 'unmeasured';
 
 export interface PositionalListRow {
   readonly verdict: PositionalListVerdict;
@@ -59,6 +65,51 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
     'OnPremisesTagSet.OnPremisesTagSetList.OnPremisesTagGroup[]': UNMEASURED,
     'TriggerConfigurations[]': UNMEASURED,
     'TriggerConfigurations.TriggerEvents[]': UNMEASURED,
+  },
+  // go-to-k/cdkd#8442 (us-east-1, 2026-12-16): one HTTPS listener created by
+  // CreateListener then reordered by ModifyListener, one created by Cloud
+  // Control; each list read through DescribeListeners and Cloud Control
+  // GetResource. Each action's `Order` is what ELBv2 acts on, so the action
+  // list is a set whose elements stay compared whole.
+  'AWS::ElasticLoadBalancingV2::Listener': {
+    'Certificates[]': {
+      verdict: 'unmeasured',
+      evidence:
+        "not measured; the list never has two elements to reorder: Cloud Control's create refused two (\"Up to '1' certificate ARNs can be specified\"), and a certificate AddListenerCertificates adds is not read into it",
+    },
+    'DefaultActions[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8430, #8442: authenticate-oidc (Order 1), fixed-response (Order 2) read fixed-response first; fixed-response (2), jwt-validation (1) sent to Cloud Control and forward (2), jwt-validation (1) sent to ModifyListener each read jwt-validation first, through both reads',
+    },
+    'DefaultActions.ForwardConfig.TargetGroups[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#8442: a weighted forward sent tg-z, tg-a read tg-a, tg-z through both reads',
+    },
+    'DefaultActions.JwtValidationConfig.AdditionalClaims[]': {
+      verdict: 'measured-kept',
+      evidence:
+        'go-to-k/cdkd#8442: zzgroups, aaclient, mmscope read as sent, and mmscope, zzgroups, aaclient as sent after ModifyListener, through both reads',
+    },
+    'DefaultActions.JwtValidationConfig.AdditionalClaims.Values[]': {
+      verdict: 'measured-kept',
+      evidence:
+        'go-to-k/cdkd#8442: zeta, alpha, mu and write, read, admin read as sent, and mu, zeta, alpha and admin, write, read as sent after ModifyListener, through both reads',
+    },
+  },
+  // go-to-k/cdkd#8442 (us-east-1, 2026-12-16): a rule created by Cloud Control,
+  // read through DescribeRules and GetResource. Its `Actions` and a weighted
+  // forward's `TargetGroups` are schema-unordered already.
+  'AWS::ElasticLoadBalancingV2::ListenerRule': {
+    'Actions.JwtValidationConfig.AdditionalClaims[]': {
+      verdict: 'measured-kept',
+      evidence: 'go-to-k/cdkd#8442: zzgroups, aaclient read as sent through both reads',
+    },
+    'Actions.JwtValidationConfig.AdditionalClaims.Values[]': {
+      verdict: 'measured-kept',
+      evidence: 'go-to-k/cdkd#8442: zeta, alpha, mu read as sent through both reads',
+    },
   },
   'AWS::Lambda::Function': {
     'Architectures[]': {

@@ -348,6 +348,51 @@ REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket
 [ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: after the template-baseline revert the OIDC listener reads '$(live_oidc)'" >&2; exit 1; }
 echo "    OK: drift --revert restored the template-baseline OIDC listener's port"
 
+echo "==> Cloud Control-routed template-baseline listeners whose lists AWS reads in its own order (#8442)"
+# A Cloud Control record (a --pin-cc-api deploy, or an older cdkd's) with no
+# read-back baseline. Each recorded list is put in the REVERSE of the order
+# AWS reads it, so the comparison meets a reorder whatever order AWS picks:
+# the OIDC listener's two actions and the weighted forward's two target groups.
+WGT_ARN=$(state_json | jq -r '.outputs.WeightedListenerArn') || exit 1
+WGT_ID=$(state_json | jq -r --arg arn "${WGT_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
+[ -n "${WGT_ID}" ] || { echo "FAIL: no weighted listener record in state" >&2; exit 1; }
+LIVE_TYPES=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${OIDC_ARN}" \
+  --query 'Listeners[0].DefaultActions[].Type' --output json) || exit 1
+LIVE_TGS=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${WGT_ARN}" \
+  --query 'Listeners[0].DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn' --output json) || exit 1
+state_json | jq --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
+  del(.resources[$id].observedProperties) | del(.resources[$wgt].observedProperties)
+  | .resources[$id].provisionedBy = "cc-api" | .resources[$wgt].provisionedBy = "cc-api"
+  | .resources[$id].properties.DefaultActions |= (sort_by(.Type as $t | $types | index($t)) | reverse)
+  | .resources[$wgt].properties.DefaultActions[0].ForwardConfig.TargetGroups |=
+      (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+# Premise: both records are Cloud Control's with no baseline, and each list
+# has two elements recorded in the other order than the read.
+state_json | jq -e --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
+  [.resources[$id], .resources[$wgt]] | all(.provisionedBy == "cc-api" and (has("observedProperties") | not))
+  and ($types | length == 2) and ($tgs | length == 2)
+  and ([.[0].properties.DefaultActions[].Type] == ($types | reverse))
+  and ([.[1].properties.DefaultActions[0].ForwardConfig.TargetGroups[].TargetGroupArn] == ($tgs | reverse))' >/dev/null \
+  || { echo "FAIL: premise (#8442): the listener records are not reversed Cloud Control records without a baseline" >&2; exit 1; }
+DRIFT_RC=0
+DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
+[ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the reordered Cloud Control listeners (#8442): $(drifted_ids)" >&2; exit 1; }
+if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
+  echo "FAIL: drift --json printed the OIDC client secret (#8442)" >&2
+  exit 1
+fi
+echo "    OK: the reordered Cloud Control listeners compare clean"
+# The set comparison still sees a weight moved out of band.
+WGT_ACTION=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${WGT_ARN}" \
+  --query 'Listeners[0].DefaultActions' --output json) || exit 1
+aws elbv2 modify-listener --region "${REGION}" --listener-arn "${WGT_ARN}" --default-actions \
+  "$(jq -c '.[0].ForwardConfig.TargetGroups |= map(.Weight = 100 - .Weight)' <<<"${WGT_ACTION}")" >/dev/null
+[ "$(drifted_ids)" = "${WGT_ID}|0" ] || { echo "FAIL: drift did not report the weighted listener's moved weights (#8442): $(drifted_ids)" >&2; exit 1; }
+aws elbv2 modify-listener --region "${REGION}" --listener-arn "${WGT_ARN}" --default-actions "${WGT_ACTION}" >/dev/null
+[ "$(drifted_ids)" = "|0" ] || { echo "FAIL: drift not clean after the weights were put back (#8442): $(drifted_ids)" >&2; exit 1; }
+echo "    OK: a moved weight is drift, and putting it back is clean"
+
 echo "==> Destroy and verify resources and state are gone"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
