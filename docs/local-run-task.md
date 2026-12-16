@@ -235,6 +235,14 @@ gets the role as its real identity. A container that marks only other
 services gets your own identity, as without the flag. When no container marks
 STS, cdkd warns that the flag has no effect.
 
+In mixed mode, `--profile <name>` works as it does without `--aws-emulator`
+for a container that keeps an exception and gets your own identity: the
+read-only credentials file is mounted and `AWS_PROFILE` is set to `<name>`, so
+code that calls `fromIni({ profile })` resolves the same credentials as the
+env keys. A container that takes the task role gets no file, since
+`AWS_PROFILE` would win over the role's keys. A container that keeps no
+exception gets no file, no `AWS_PROFILE` and no real keys.
+
 With a loopback AWS endpoint (`--aws-emulator`, or a forwarded
 `AWS_ENDPOINT_URL` on `127.0.0.1`), cdkd starts each task container's forwarder
 first and waits until it can reach the endpoint. The container then starts in

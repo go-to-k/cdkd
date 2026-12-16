@@ -131,6 +131,10 @@ export function planTaskRoleCredentials(
  *    won, the sidecar's `/creds` endpoint already serves the assumed creds
  *    and the file's env vars must NOT override them.
  *
+ *    In AWS Emulator mixed mode the file carries the caller's identity
+ *    (`mixedModeRealCredentials`), not the sidecar's emulator keys, and is
+ *    mounted per container (go-to-k/cdkd#8420; see the mixed-mode arm below).
+ *
  * ONE helper rather than two, and that is the substance of issue
  * go-to-k/cdkd#3378 rather than a tidying choice. Both of these lived inline in
  * `localRunTaskCommand`'s body, which meant the gate's annotation below was
@@ -196,8 +200,16 @@ export async function resolveTaskCredentialChannels(
   // emulator-issued credentials (above), and a REAL identity reaches only a
   // container that keeps a `"real-aws"` exception, as env keys: the task role
   // assumed in real AWS when the container excepts STS (go-to-k/cdkd#6147),
-  // else `--profile`, else the host's default chain. No credentials file is
-  // written: an excepting container gets the keys, and the others must get none.
+  // else `--profile`, else the host's default chain.
+  //
+  // With `--profile`, the caller's credentials are ALSO written to a
+  // credentials file (go-to-k/cdkd#8420), as without `--aws-emulator`, so app
+  // code calling `fromIni({ profile })` works in mixed mode too. The file
+  // holds the caller's keys and nothing else, and `buildDockerRunArgs` mounts
+  // it (with `AWS_PROFILE`) only into a container that takes those keys: one
+  // keeping an exception and not taking the real task role. A container with
+  // no exception gets neither. Written only when some container takes the
+  // caller's identity (`callerIdentityNeeded`), so never for nothing.
   if (getActiveWorkloadAwsWiring()?.mixed) {
     // cdkd-local-env-identity: the caller's own identity, never the `--role-arn` role.
     const caller =
@@ -206,9 +218,18 @@ export async function resolveTaskCredentialChannels(
         : options.profile
           ? await resolveProfileCredentials(options.profile)
           : await resolveHostDefaultCredentials();
+    let profileCredsFile: ProfileCredentialsFile | undefined;
+    if (options.profile && caller) {
+      // cdkd-local-env-identity: `caller` above is `resolveProfileCredentials`
+      // through `awsClientDefaults({ ignoreAssumedRole: true })` — the caller's
+      // own `--profile` chain, never the `--role-arn` role, never the
+      // emulator's keys (`sidecarCredentials` here) and never a task role. The
+      // same bytes the excepting containers get as env keys.
+      profileCredsFile = await writeProfileCredentialsFile(options.profile, caller, opts);
+    }
     return {
       sidecarCredentials,
-      profileCredsFile: undefined,
+      profileCredsFile,
       ...(caller && { mixedModeRealCredentials: caller }),
       ...(assumedCredentials && { mixedModeRealTaskCredentials: assumedCredentials }),
       ...emulatorTask,

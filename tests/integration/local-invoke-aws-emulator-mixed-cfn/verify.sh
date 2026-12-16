@@ -18,6 +18,10 @@
 #   D. shared `cdkd deploy`, test copy `cdk deploy`, `--from-state`.
 #   C. shared `cdkd deploy`, test copy `cdkd deploy --aws-emulator`,
 #      `--from-state`.
+#   R. `local run-task --profile` (go-to-k/cdkd#8420), a second, never-deployed
+#      stack: the container keeping an STS exception gets the profile's
+#      credentials file and `AWS_PROFILE` and reaches the real account through
+#      the file alone; the container keeping none gets neither.
 #
 # Requires Docker, an AWS Emulator image built per docs/aws-emulator.md "Run
 # the emulator" (default tag `aws-emulator`; override with
@@ -208,6 +212,47 @@ done
 [ "${HEALTHY}" = 1 ] || fail "the emulator did not answer its health check within 60s"
 EMU_ACCOUNT="$(emu aws sts get-caller-identity --query Account --output text)"
 EMU_STATE_BUCKET="cdkd-state-${EMU_ACCOUNT}"
+
+echo "[verify] step R: local run-task --profile in mixed mode (go-to-k/cdkd#8420)"
+# A named profile holding this run's own credentials, in a file of its own,
+# so the step needs no particular profile on the machine.
+PROFILE_DIR="${WORK}/profile"
+RT_TMP="${WORK}/run-task-tmp"
+mkdir -p "${PROFILE_DIR}" "${RT_TMP}"
+chmod 700 "${PROFILE_DIR}"
+(
+  umask 077
+  aws configure export-credentials --format process \
+    | jq -r '"[cdkd-8420]\naws_access_key_id = \(.AccessKeyId)\naws_secret_access_key = \(.SecretAccessKey)" + (if .SessionToken then "\naws_session_token = \(.SessionToken)" else "" end)' \
+      >"${PROFILE_DIR}/credentials"
+  printf '[profile cdkd-8420]\nregion = %s\n' "${REGION}" >"${PROFILE_DIR}/config"
+)
+grep -q '^aws_access_key_id = .' "${PROFILE_DIR}/credentials" || fail "could not export this run's credentials"
+# Only `app` keeps an exception (STS): `check` keeps none.
+printf '{"app":{"AWS_ENDPOINT_URL_STS":"real-aws"}}' >"${WORK}/run-task-env.json"
+RT_LOG="${WORK}/run-task.log"
+if ! env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+  AWS_SHARED_CREDENTIALS_FILE="${PROFILE_DIR}/credentials" AWS_CONFIG_FILE="${PROFILE_DIR}/config" \
+  TMPDIR="${RT_TMP}" \
+  node "${LOCAL_DIST}" local run-task CdkdLocalEmuMixedRunTaskFixture/ProfileTask \
+  --aws-emulator="${EMU}" --env-vars "${WORK}/run-task-env.json" --region "${REGION}" \
+  --profile cdkd-8420 --container-host 127.0.0.1 >"${RT_LOG}" 2>&1; then
+  tail -60 "${RT_LOG}" >&2
+  fail "run-task in mixed mode failed"
+fi
+expect_rt() { # usage: expect_rt <fixed text>
+  grep -qF -- "$1" "${RT_LOG}" || { tail -60 "${RT_LOG}" >&2; fail "run-task log lacks: $1"; }
+}
+expect_rt '[check] CDKD8420_NO_EXCEPTION=CLEAN'
+expect_rt '[app] CDKD8420_PROFILE=cdkd-8420'
+expect_rt '[app] CDKD8420_FILE=PRESENT'
+# The real account, through the mounted file alone (the env keys were dropped).
+expect_rt "[app] CDKD8420_ACCOUNT=${ACCOUNT} "
+[ "${ACCOUNT}" != "${EMU_ACCOUNT}" ] || fail "the emulator account equals the real one; step R proves nothing"
+# The credentials file is removed when the synchronous run ends.
+if compgen -G "${RT_TMP}/cdkd-profile-creds-*" >/dev/null; then
+  fail "run-task left its credentials file under ${RT_TMP}"
+fi
 
 # usage: state_json <real|emu> -- a cdkd state record.
 state_json() {

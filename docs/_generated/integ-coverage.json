@@ -7019,6 +7019,7 @@
         "ecs-taskdef-tags-launch-type",
         "local-ecs-service-connect",
         "local-engine-role-identity",
+        "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-nested-stack-from-state",
         "local-run-task",
         "local-run-task-awsvpc",
@@ -7070,6 +7071,9 @@
         ],
         "local-engine-role-identity": [
           "l1"
+        ],
+        "local-invoke-aws-emulator-mixed-cfn": [
+          "l2"
         ],
         "local-invoke-nested-stack-from-state": [
           "l2",

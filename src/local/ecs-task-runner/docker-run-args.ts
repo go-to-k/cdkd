@@ -297,7 +297,20 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
   // keys only (go-to-k/cdkd#6150), so judge on the env it will end up with.
   const previewEnv = previewContainerEnv(container, opts.envOverrides);
   const emulatorKeysOnly = workloadGetsEmulatorKeysOnly(previewEnv, wiring);
-  const profileCredentialsFile = emulatorKeysOnly ? undefined : opts.profileCredentialsFile;
+  // Mixed mode: this container takes the task role assumed in real AWS
+  // (it excepts STS) rather than the caller's identity.
+  const mixedTaskRole =
+    wiring?.mixed && taskRoleAssumedInRealAws(previewEnv, wiring)
+      ? opts.mixedModeRealTaskCredentials
+      : undefined;
+  // The `--profile` file holds the caller's keys (go-to-k/cdkd#8420), so it
+  // reaches only a container whose env keys are the caller's: never one
+  // getting the emulator's keys only, and not one taking the real task role,
+  // whose `AWS_PROFILE` would outrank its role keys in the SDK chain (the
+  // same precedence that writes no file when `--assume-task-role` won
+  // without `--aws-emulator`).
+  const profileCredentialsFile =
+    emulatorKeysOnly || mixedTaskRole ? undefined : opts.profileCredentialsFile;
   if (profileCredentialsFile) {
     both('-v', `${profileCredentialsFile.hostPath}:${profileCredentialsFile.containerPath}:ro`);
   }
@@ -347,9 +360,7 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
   // Mixed mode: the real identity reaches only a container that keeps an
   // exception, as env keys — the task role assumed in real AWS when this
   // container excepts STS, else the caller's (go-to-k/cdkd#6147).
-  const mixedReal =
-    (taskRoleAssumedInRealAws(previewEnv, wiring) && opts.mixedModeRealTaskCredentials) ||
-    opts.mixedModeRealCredentials;
+  const mixedReal = mixedTaskRole || opts.mixedModeRealCredentials;
   if (mixedReal && wiring?.mixed && !emulatorKeysOnly) {
     delete finalEnv['AWS_CONTAINER_CREDENTIALS_RELATIVE_URI'];
     // cdkd-local-env-identity: `resolveTaskCredentialChannels`' real identity:
