@@ -165,7 +165,12 @@ export function parseContainerImage(
   // element before the repository, or a record or account missing) is the
   // same-stack refusal naming that cause, not an unsupported shape
   // (go-to-k/cdkd#8440).
-  if (joinResolved.kind === 'unsupported-join' || joinResolved.kind === 'not-applicable') {
+  // A malformed Join (its delimiter, its argument shape) keeps its own message.
+  const elementsUnresolved =
+    joinResolved.kind === 'not-applicable' ||
+    (joinResolved.kind === 'unsupported-join' &&
+      joinResolved.reason === 'one or more Fn::Join elements could not be resolved');
+  if (elementsUnresolved) {
     const repo = imageRepositoryReference(raw, resources, context?.stateResources);
     const records = context?.stateResources;
     if (

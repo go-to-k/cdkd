@@ -572,8 +572,9 @@ if ! grep -qF "Skipping ECR pull (--no-pull). Verifying " "${ECR_ERR}"; then
   rm -f "${ECR_ERR}"
   exit 1
 fi
-if ! grep -qF "Skipping ECR pull (--no-pull). Verifying ${EXPECTED_URI}:latest is in local cache" "${ECR_ERR}" &&
-  ! grep -qF "Skipping ECR pull (--no-pull). Verifying ${EXPECTED_URI} is in local cache" "${ECR_ERR}"; then
+# A GetAtt RepositoryUri carries no tag: the puller names it `:latest`, the tag
+# Docker and ECS default an untagged reference to.
+if ! grep -qF "Skipping ECR pull (--no-pull). Verifying ${EXPECTED_URI}:latest is in local cache" "${ECR_ERR}"; then
   echo "[verify] FAIL (#8440): expected the image ${EXPECTED_URI}; got:"
   grep -F "Skipping ECR pull (--no-pull). Verifying " "${ECR_ERR}" || true
   rm -f "${ECR_ERR}"
