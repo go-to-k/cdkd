@@ -635,13 +635,23 @@ if [ "${REGION}" = us-east-1 ]; then
   deploy_phase seed
   SEED_INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
   SEED_ARMED="$(jq -er '.resources.Armed.physicalId' <<<"${STATE_JSON}")"
+  # Armed's /dev/sdb is declared false: arm the seed copy's (that volume only)
+  # so the recreate below deletes it with the instance; `cleanup` too.
+  register_arm "${SEED_ARMED}" /dev/sdb
+  SEED_ARMED_SDB="$(volume_at "${SEED_ARMED}" /dev/sdb)"
+  arm_if_same "${SEED_ARMED}" /dev/sdb "${SEED_ARMED_SDB}" \
+    || { echo "FAIL: could not arm the seed Armed's /dev/sdb before the recreate" >&2; exit 1; }
   deploy_phase seed --recreate-via-cc-api Tagged --recreate-via-cc-api Armed --force-stateful-recreation
   INSTANCE="$(jq -er '.resources.Tagged.physicalId' <<<"${STATE_JSON}")"
   VOLUME="$(jq -er '.resources.Replicated.physicalId' <<<"${STATE_JSON}")"
   ARMED="$(jq -er '.resources.Armed.physicalId' <<<"${STATE_JSON}")"
+  # Armed's /dev/sdb is declared false: `cleanup` arms it (that volume only).
+  register_arm "${ARMED}" /dev/sdb
   [ "${INSTANCE}" != "${SEED_INSTANCE}" ] || { echo "FAIL: Tagged was not recreated" >&2; exit 1; }
   [ "${ARMED}" != "${SEED_ARMED}" ] || { echo "FAIL: Armed was not recreated" >&2; exit 1; }
   aws ec2 wait instance-terminated --region "${REGION}" --instance-ids "${SEED_INSTANCE}" "${SEED_ARMED}"
+  aws ec2 wait volume-deleted --region "${REGION}" --volume-ids "${SEED_ARMED_SDB}" \
+    || { echo "FAIL: the seed Armed's /dev/sdb outlived its instance" >&2; exit 1; }
   assert_ec2_state true true
   check_phase_tags seed seed
   ROOT="$(root_volume)"
@@ -651,8 +661,6 @@ if [ "${REGION}" = us-east-1 ]; then
   assert_ec2_state false true
   check_phase_tags tags seed
   [ "$(root_volume)" = "${ROOT}" ] || { echo "FAIL: EC2 root volume or Name tag changed" >&2; exit 1; }
-  # From here Armed's /dev/sdb is declared false: `cleanup` arms it (that volume only).
-  register_arm "${ARMED}" /dev/sdb
   deploy_phase volume --pin-cc-api Tagged --pin-cc-api Armed
   assert_ec2_state false false
   check_phase_tags tags seed

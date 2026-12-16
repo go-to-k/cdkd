@@ -25,8 +25,8 @@ import { applyUpdateInIdLogScope } from './update.js';
  * `true`); a listed device whose `Ebs` declares no flag gets none (the probe
  * removed it: the read held the root `true`, `add /BlockDeviceMappings` sent
  * the root without the member and `/dev/sdb` `false`, the request SUCCEEDED
- * and only `/dev/sdb` was written; CloudFormation's own update FAILS that
- * removal, #7905, which a template change reaches and a revert never does); a patch
+ * and only `/dev/sdb` was written; the template-path removal is the separate
+ * #7905 verdict, which a template change reaches and a revert never does); a patch
  * leaving the list as the handler reads it sends no flag; `GetResource` lags
  * `ModifyInstanceAttribute` by minutes, and lists each attached volume under
  * `Volumes` as `{ Device, VolumeId }`.
