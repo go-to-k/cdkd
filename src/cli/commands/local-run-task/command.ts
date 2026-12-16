@@ -9,6 +9,11 @@ import {
 } from '../../../local/ecs-task-runner/detached-record.js';
 import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
 import { assertEndpointSubnetFree } from '../../../local/detached-task-batch.js';
+import {
+  DEFAULT_WAIT_TIMEOUT_SECONDS,
+  waitForDetachedTask,
+  type HealthResult,
+} from '../../../local/detached-health.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { groupWorkloadsRoutedApart, UNNAMED_WORKLOAD } from 'cdk-local/internal';
@@ -89,6 +94,13 @@ export async function localRunTaskCommand(
   target: string,
   options: LocalRunTaskOptions
 ): Promise<void> {
+  // go-to-k/cdkd#8403: the health wait belongs to --detach.
+  if (!options.detach && options.wait === false) {
+    throw new Error('--no-wait applies only with --detach.');
+  }
+  if (options.waitTimeout !== undefined && (!options.detach || options.wait === false)) {
+    throw new Error('--wait-timeout applies only with --detach, without --no-wait.');
+  }
   if (!options.json) return runTask(target, options);
   reserveStdoutForPayload();
   if (!options.detach) throw new Error('Use --json with --detach to print the task ID.');
@@ -99,8 +111,8 @@ export async function localRunTaskCommand(
   const write = process.stdout.write.bind(process.stdout);
   try {
     process.stdout.write = process.stderr.write.bind(process.stderr);
-    await runTask(target, { ...options, interactiveOverrides: false }, (taskId) => {
-      write(JSON.stringify({ taskId }) + '\n');
+    await runTask(target, { ...options, interactiveOverrides: false }, (taskId, health) => {
+      write(JSON.stringify({ taskId, ...(health && { health }) }) + '\n');
     });
   } finally {
     if (original) Object.defineProperty(process.stdout, 'write', original);
@@ -111,7 +123,7 @@ export async function localRunTaskCommand(
 async function runTask(
   target: string,
   options: LocalRunTaskOptions,
-  emitId?: (id: string) => void
+  emitId?: (id: string, health?: HealthResult) => void
 ): Promise<void> {
   let engine: TaskEngine | undefined;
   const logger = getLogger();
@@ -639,10 +651,20 @@ async function runTask(
     if (options.detach) {
       if (identity) recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
-      if (identity) {
-        announce(identity);
-        emitId?.(identity.taskId);
+      if (identity) announce(identity);
+      // go-to-k/cdkd#8403: return once healthy unless --no-wait. A signal from
+      // here on exits at once: the task is already handed off and recorded.
+      let health: HealthResult | undefined;
+      if (options.wait !== false) {
+        removeSignalHandlers?.();
+        removeSignalHandlers = undefined;
+        health = await waitForDetachedTask(task, result.state.startedContainers, {
+          timeoutSeconds: options.waitTimeout ?? DEFAULT_WAIT_TIMEOUT_SECONDS,
+          containerHost: options.containerHost,
+          ...(identity && { stopCommand: cdkdRemedy('cdkd local stop-task', identity.taskId) }),
+        });
       }
+      if (identity) emitId?.(identity.taskId, health);
       logger.info('Task containers started in detached mode; cdkd is exiting.');
       logger.info(
         safeMsg`Use 'docker ps -a --filter network=${result.state.network?.networkName ?? '<network>'}' to inspect.`

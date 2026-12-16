@@ -105,8 +105,12 @@ DETACHED=$(AWS_SHARED_CREDENTIALS_FILE="${PROFILE_DIR}/input" \
   --app cdk.out --profile fixture --detach --json --no-pull --container-host 127.0.0.1)
 TASK_ID=$(node -e '
   const row = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-  if (Object.keys(row).length !== 1 || typeof row.taskId !== "string" ||
-      !/^[0-9a-f]{32}$/.test(row.taskId)) throw Error("Expected a single taskId");
+  // go-to-k/cdkd#8403: the line carries the health result. nginx defines no
+  // health source, so there was nothing to wait on.
+  if (Object.keys(row).join() !== "taskId,health" || typeof row.taskId !== "string" ||
+      !/^[0-9a-f]{32}$/.test(row.taskId)) throw Error("Expected taskId and health");
+  if (row.health.status !== "none" || !/no essential container defines a HealthCheck/.test(row.health.reason))
+    throw Error("Expected nothing to wait on, got " + JSON.stringify(row.health));
   console.log(row.taskId);
 ' <<<"${DETACHED}")
 FIXTURE_TASK_ID=$(fixture_task_id)

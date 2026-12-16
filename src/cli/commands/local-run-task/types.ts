@@ -44,6 +44,10 @@ export interface LocalRunTaskOptions {
   keepRunning: boolean;
   detach: boolean;
   json?: boolean;
+  /** `--no-wait` sets false: under --detach, skip the health wait (go-to-k/cdkd#8403). */
+  wait?: boolean;
+  /** `--wait-timeout <seconds>`: the health wait's cap under --detach. */
+  waitTimeout?: number;
   /**
    * Issue #264: read cdkd's S3 state for the target stack so the resolver
    * can substitute `Fn::Sub` placeholders that reference a same-stack
