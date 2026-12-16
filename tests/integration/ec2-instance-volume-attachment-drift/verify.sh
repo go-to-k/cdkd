@@ -128,7 +128,7 @@ cleanup() {
   # A flip the arming above could not undo leaves its volume behind the
   # terminated instance: delete it once it detaches. A volume still attached
   # to an instance the destroy left running is left alone.
-  local owner state
+  local owner state probe
   for entry in "${ARM_ON_EXIT[@]}"; do
     read -r owner _ vol <<<"${entry}"
     state="$(aws ec2 describe-instances --region "${REGION}" --instance-ids "${owner}" \
@@ -144,8 +144,12 @@ cleanup() {
       echo "LEFTOVER?: ${owner} did not terminate; ${vol} not deleted" >&2
       continue
     fi
-    # Gone with its instance (armed) is the usual end: nothing to delete.
-    aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 || continue
+    # Gone with its instance (armed) is the usual end: nothing to delete. Any
+    # other failed read is reported, never taken as gone.
+    if ! probe="$(aws ec2 describe-volumes --region "${REGION}" --volume-ids "${vol}" 2>&1)"; then
+      grep -q 'InvalidVolume.NotFound' <<<"${probe}" || echo "LEFTOVER?: could not read ${vol}: ${probe}" >&2
+      continue
+    fi
     aws ec2 wait volume-available --region "${REGION}" --volume-ids "${vol}" >/dev/null 2>&1 &&
       aws ec2 delete-volume --region "${REGION}" --volume-id "${vol}" >/dev/null 2>&1 ||
       echo "LEFTOVER: could not delete ${vol} after ${owner} terminated" >&2
