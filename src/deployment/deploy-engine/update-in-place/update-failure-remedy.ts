@@ -1,3 +1,4 @@
+import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { createOnlyLookupFellBack } from '../../../provisioning/create-only-properties.js';
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { usesOnlineResharding } from '../../../analyzer/diff-calculator/elasticache-online-resharding.js';
@@ -74,6 +75,51 @@ export function replacementRuleIssueUrl(
       `Resource type: ${resourceType}\nProperty: ${shown}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
   });
   return `${NEW_ISSUE_URL}?${params.toString()}`;
+}
+
+/** The prefilled new-issue link for an in-place change Cloud Control refused; as {@link replacementRuleIssueUrl}. */
+export function inPlaceRefusalIssueUrl(
+  resourceType: string,
+  properties: readonly string[]
+): string | undefined {
+  if (!/^(AWS|Alexa)::/.test(resourceType)) return undefined;
+  const shown = properties.join(', ');
+  const params = new URLSearchParams({
+    title: `Cloud Control refuses an in-place update: ${resourceType} ${shown}`,
+    body:
+      `Cloud Control refused an update that CloudFormation applies in place.\n\n` +
+      `Resource type: ${resourceType}\nProperty: ${shown}\nError code: ${CC_NOT_UPDATABLE_CODE}\n`,
+  });
+  return `${NEW_ISSUE_URL}?${params.toString()}`;
+}
+
+let rules: ReplacementRulesRegistry | undefined;
+
+/** Every changed property has a conditional rule that judged this change in place. */
+function inPlaceByRule(
+  input: {
+    resourceType: string;
+    record: ResourceState;
+    desiredProperties?: Record<string, unknown> | undefined;
+  },
+  properties: readonly string[]
+): boolean {
+  if (properties.length === 0 || input.desiredProperties === undefined) return false;
+  rules ??= new ReplacementRulesRegistry();
+  const siblings = {
+    oldProperties: input.record.properties,
+    newProperties: input.desiredProperties,
+  };
+  return properties.every(
+    (p) =>
+      rules!.conditionalReplacementVerdict(
+        input.resourceType,
+        p,
+        input.record.properties[p],
+        input.desiredProperties![p],
+        siblings
+      ) === false
+  );
 }
 
 /**
@@ -157,6 +203,22 @@ export function notUpdatableRemedy(input: {
       ' cdkd has no online-resharding path, and never replaces the group here.' +
       ' Reshard it with `aws elasticache modify-replication-group-shard-configuration`' +
       ' (or `increase-replica-count` / `decrease-replica-count`), then deploy the matching template.'
+    );
+  }
+  // go-to-k/cdkd#8484: cdkd's own conditional rule keeps every changed
+  // property in place (as CloudFormation applies it), so "CloudFormation
+  // replaces" and "no replacement rule" would both be false here.
+  if (inPlaceByRule(input, properties)) {
+    const url = inPlaceRefusalIssueUrl(input.resourceType, properties);
+    return (
+      safeMsg`\n${input.logicalId} (${input.resourceType}): Cloud Control refused this update in place (${CC_NOT_UPDATABLE_CODE})${changes}, which CloudFormation applies in place without replacing the resource, so cdkd did not replace it.` +
+      how.replace(
+        ' To replace it in this deploy, as CloudFormation does: ',
+        ' To replace it in this deploy instead: '
+      ) +
+      (url === undefined
+        ? ''
+        : `\nReport it so cdkd sends the change in a shape Cloud Control applies: ${url}`)
     );
   }
   // go-to-k/cdkd#8007: when this type's create-only lookup failed, the diff

@@ -88,6 +88,7 @@ import { restoreCognitoVerification, withCognitoRemovals } from '../cc-cognito-r
 import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
+import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -318,17 +319,10 @@ export async function applyUpdateInIdLogScope(
     // Control refuses that too (no patch can express it), and the `add`
     // gets its refusal naming the create-only path (go-to-k/cdkd#4423).
     //
-    // go-to-k/cdkd#6709: nor is an UNCHANGED key the type's handler keeps
-    // without it and acts on when re-sent (a Lambda function's `Code`, which
-    // made the handler call `UpdateFunctionCode` on an update that left it alone).
-    // It IS re-added when the patch also changes `Architectures`, which Lambda
-    // takes on `UpdateFunctionCode`: a patch changing it without `Code` fails
-    // with Lambda's "Please provide a source for function code" (measured on
-    // an inline zip function, x86_64 -> arm64, go-to-k/cdkd#6709).
-    // go-to-k/cdkd#6788 measured more such keys (passwords re-set, a canary's
-    // code redeployed, re-sends a handler refuses); see the table. A key
-    // whose declared sibling is itself write-only and re-added here is
-    // re-added with it: that pairing was never measured apart.
+    // go-to-k/cdkd#6709, #6788: nor is an UNCHANGED key the type's handler keeps
+    // without it and acts on when re-sent (a Lambda function's `Code`, unless
+    // `Architectures` changes); see the table. A key whose declared sibling is
+    // itself write-only and re-added here is re-added with it.
     // See `create()`: started alongside the update, awaited at its end.
     const attributeNamesLookup = getTopLevelDeployAttributeNames(resourceType);
     const writeOnlyProperties = await writeOnlyPropertiesOrRefuse(
@@ -412,6 +406,11 @@ export async function applyUpdateInIdLogScope(
         return { physicalId, wasReplaced: false, ...sentNothing };
       }
     }
+    // go-to-k/cdkd#8482, #8484: an instance's DeleteOnTermination; see the helper.
+    const sides = { desired: cleanProperties, previous: cleanPreviousProperties };
+    const site = { logicalId, physicalId, resourceType, warn: (m: string) => idLog.warn(m) };
+    patch = await withInstanceDeleteOnTerminationOps(patch, sides, context, live, site);
+    if (patch.length === 0) return { physicalId, wasReplaced: false, ...sentNothing };
 
     // go-to-k/cdkd#4910: a GuardDuty detector's read model carries keys
     // UpdateDetector refuses beside the declared ones; see the helper.

@@ -769,7 +769,38 @@ if [ "${REGION}" = us-east-1 ]; then
   drift_clean "Phase 7a"
   echo "    set the proven root back through Cloud Control; left the unproven root's flag out and cleared /dev/sdb; drift clean again"
 
-  # /dev/sdb is declared false: arm it, the volume launched there only, so it goes with the instance.
+  # --- Phase 7b: deploys of a Cloud Control instance (#8482, #8484) --------
+  echo "==> Phase 7b: a deploy writes only the DeleteOnTermination the template changed"
+  # The user keeps the root volume: clear its flag out of band, and wait
+  # until Cloud Control reads it (the handler compares the list with its read).
+  aws ec2 modify-instance-attribute --region "${REGION}" --instance-id "${ARMED}" \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"DeleteOnTermination":false}}]'
+  wait_cc_flags false false
+  # #8482: a Tags-only deploy leaves the cleared root alone (CloudFormation sends no list).
+  CDKD_TEST_ARMED_TAG=7b deploy_phase volume --pin-cc-api Tagged --pin-cc-api Armed
+  [ "$(aws ec2 describe-tags --region "${REGION}" --filters "Name=resource-id,Values=${ARMED}" "Name=key,Values=Phase" --query 'Tags[0].Value' --output text)" = "7b" ] \
+    || { echo "FAIL: premise (#8482): the Tags-only deploy did not tag Armed" >&2; exit 1; }
+  [ "$(armed_dot /dev/xvda)" = "False" ] \
+    || { echo "FAIL: #8482: a Tags-only deploy set Armed's cleared root DeleteOnTermination back to $(armed_dot /dev/xvda)" >&2; exit 1; }
+  # #8484: a DeleteOnTermination-only deploy (/dev/sdb false -> true) applies
+  # in place, on the same volumes, and still leaves the cleared root alone.
+  CDKD_TEST_ARMED_TAG=7b CDKD_TEST_ARMED_SDB_DOT=true deploy_phase volume --pin-cc-api Tagged --pin-cc-api Armed
+  [ "$(jq -er '.resources.Armed.physicalId' <<<"${STATE_JSON}")" = "${ARMED}" ] \
+    || { echo "FAIL: #8484: the DeleteOnTermination-only deploy replaced Armed" >&2; exit 1; }
+  [ "$(volume_at "${ARMED}" /dev/xvda)" = "${ARMED_ROOT_VOL}" ] && [ "$(volume_at "${ARMED}" /dev/sdb)" = "${ARMED_SDB_VOL}" ] \
+    || { echo "FAIL: #8484: Armed's volumes changed during the DeleteOnTermination-only deploy" >&2; exit 1; }
+  [ "$(armed_dot /dev/sdb)" = "True" ] \
+    || { echo "FAIL: #8484: the DeleteOnTermination-only deploy did not set Armed's /dev/sdb to true" >&2; exit 1; }
+  [ "$(armed_dot /dev/xvda)" = "False" ] \
+    || { echo "FAIL: #8484: the DeleteOnTermination-only deploy re-armed Armed's cleared root" >&2; exit 1; }
+  # The template declares the root true: set it back (same volume) so it goes with the instance.
+  arm_if_same "${ARMED}" /dev/xvda "${ARMED_ROOT_VOL}" \
+    || { echo "FAIL: Armed's root is no longer ${ARMED_ROOT_VOL}; not arming another volume" >&2; exit 1; }
+  wait_cc_flags true true
+  drift_clean "Phase 7b"
+  echo "    a Tags-only deploy kept the cleared root; a DeleteOnTermination-only deploy set /dev/sdb in place without re-arming it"
+
+  # /dev/sdb is armed: confirm it is still the volume launched there, so only it goes with the instance.
   arm_if_same "${ARMED}" /dev/sdb "${ARMED_SDB_VOL}" \
     || { echo "FAIL: Armed's /dev/sdb is no longer ${ARMED_SDB_VOL}; not arming another volume" >&2; exit 1; }
   node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
