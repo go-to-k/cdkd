@@ -180,7 +180,7 @@ export async function buildEcsImageResolutionContext(
   let imageRecord:
     | { region: string; realSideLogicalIds?: readonly string[] | undefined }
     | undefined;
-  // One STS call per (side, partition), shared by the image and env pseudo
+  // One STS call per (side, region), shared by the image and env pseudo
   // parameters (go-to-k/cdkd#8440).
   const accountLookup = createRunTaskAccountLookup(options);
 

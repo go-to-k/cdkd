@@ -42,7 +42,7 @@ export type AgentCoreImageContext = ImageResolutionContext & {
   imageRealSideLogicalIds?: readonly string[];
 };
 
-/** `${AWS::AccountId}` per (side, partition), one STS call and one warning per pair. */
+/** `${AWS::AccountId}` per (side, region), one STS call and one warning per pair. */
 export type AgentCoreAccountLookup = (
   realAws: boolean,
   region: string | undefined

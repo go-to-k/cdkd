@@ -152,7 +152,7 @@ export function repositoryImageGap(
  * The image pseudo parameters per referenced repository with a record, for
  * the images given. Per repository, the account is the run's own (already
  * asked on that side, in the record's partition) or, only when an image needs it,
- * `lookupAccount(side, region)`, which the caller memoizes per (side, partition).
+ * `lookupAccount(side, region)`, which the caller memoizes per (side, region).
  */
 export async function buildImageRepoPseudoParameters(args: {
   images: readonly unknown[];

@@ -516,7 +516,7 @@ export async function buildAgentCoreImageContext(
       emulatorDefaultRegion()
   );
 
-  // One STS call per (side, partition), shared with the repository images, and
+  // One STS call per (side, region), shared with the repository images, and
   // only when something reads the run's account (go-to-k/cdkd#8440).
   const lookup = createAgentCoreAccountLookup(options, stateProvider.label);
   const accountId = agentCoreRunNeedsAccount(candidate, runtimeLogicalId, loaded?.resources)

@@ -26,7 +26,7 @@ import { resolveStackAccountId } from './stack-account.js';
 
 type AccountOptions = Pick<LocalRunTaskOptions, 'profile' | 'fromState' | 'fromCfnStack'>;
 
-/** `${AWS::AccountId}` per (side, partition), one STS call and one warning per pair. */
+/** `${AWS::AccountId}` per (side, region), one STS call and one warning per pair. */
 export type RunTaskAccountLookup = (
   realAws: boolean,
   region: string | undefined
@@ -35,7 +35,7 @@ export type RunTaskAccountLookup = (
 /**
  * The run's account lookup, shared by the image pseudo parameters and the
  * env / secret ones (go-to-k/cdkd#8440): the side's account as
- * {@link resolveStackAccountId} asks it, memoized per (side, partition).
+ * {@link resolveStackAccountId} asks it, memoized per (side, region).
  */
 export function createRunTaskAccountLookup(options: AccountOptions): RunTaskAccountLookup {
   return memoizeAccountLookup(async (realAws, region) => {
