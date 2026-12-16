@@ -55,6 +55,8 @@ BUS_NAME="cdkd-test-bus-${ACCOUNT_ID}"
 SOURCE_KEY_FN="cdkd-test-source-key-fn-${ACCOUNT_ID}"
 # Phase 1.9 puts this rule on the bus from outside the stack (issue #6479).
 FOREIGN_RULE="cdkd-foreign-rule-6479"
+# Phase 1.1 points the source key at this alias of the fixture key (issue #8454).
+SOURCE_KEY_ALIAS="alias/cdkd-test-source-key-8454"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -67,6 +69,7 @@ cleanup() {
   destroy_rc=0
   # A leftover Phase 1.9 rule would keep the bus, so it goes first.
   aws events delete-rule --name "${FOREIGN_RULE}" --event-bus-name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws kms delete-alias --alias-name "${SOURCE_KEY_ALIAS}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -x "${LOCAL_DIST}" ]; then
     env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
@@ -163,6 +166,84 @@ source_key_sha() {
 }
 assert_source_key "create"
 SOURCE_KEY_SHA_P1=$(source_key_sha)
+
+# --- Phase 1.1: drift sees the source key changed out of band (#8454) ---
+# GetFunction returns Code.SourceKMSKeyArn as sent, and an empty key removes
+# it (measured). Swap the key to an alias ARN of the same key: drift reports
+# it, and the revert uploads the template's inline code with the recorded
+# key. Then remove the key: the revert has no code source to send it with
+# (no read returns a ZIP function's code), so it is refused before any write.
+# Phase 1.5's code change puts the key back.
+echo "==> Phase 1.1: source key swapped, then removed, out of band (issue #8454)"
+cdkd_eb() {
+  env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" "$@" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+}
+if ! cdkd_eb drift "${STACK}"; then
+  echo "FAIL: the stack is not drift-clean after create (output above); the issue #8454 arm needs a clean baseline" >&2
+  exit 1
+fi
+OOB_DIR=$(mktemp -d)
+python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("index.py", "def handler(event, context):\n    return \"oob\"\n")' "${OOB_DIR}/oob.zip"
+# usage: oob_upload <SourceKMSKeyArn, empty to remove the key>
+oob_upload() {
+  aws lambda update-function-code --function-name "${SOURCE_KEY_FN}" --region "${REGION}" \
+    --zip-file "fileb://${OOB_DIR}/oob.zip" --source-kms-key-arn "$1" >/dev/null
+  aws lambda wait function-updated-v2 --function-name "${SOURCE_KEY_FN}" --region "${REGION}"
+}
+live_source_key() {
+  aws lambda get-function --function-name "${SOURCE_KEY_FN}" --region "${REGION}" \
+    --query 'Code.SourceKMSKeyArn' --output text
+}
+# usage: assert_drift_path <path> <label>
+assert_drift_path() {
+  local out
+  out=$(cdkd_eb drift "${STACK}" --json || true)
+  if ! echo "${out}" | jq -e --arg p "$1" '[.[].drifted[].changes[].path] | index($p) != null' >/dev/null; then
+    echo "FAIL: $2: drift does not report ${1} on ${SOURCE_KEY_FN} (issue #8454: the source key is not read); drift --json: ${out}" >&2
+    exit 1
+  fi
+}
+aws kms create-alias --alias-name "${SOURCE_KEY_ALIAS}" --target-key-id "${BUS_KEY_ARN}" --region "${REGION}"
+ALIAS_ARN="arn:aws:kms:${REGION}:${ACCOUNT_ID}:${SOURCE_KEY_ALIAS}"
+oob_upload "${ALIAS_ARN}"
+if [ "$(live_source_key)" != "${ALIAS_ARN}" ]; then
+  echo "FAIL: the out-of-band key swap did not take: Code.SourceKMSKeyArn='$(live_source_key)', expected ${ALIAS_ARN} (the arm would be vacuous)" >&2
+  exit 1
+fi
+assert_drift_path "Code.SourceKMSKeyArn" "swap"
+REVERT_RC=0
+cdkd_eb drift "${STACK}" --revert --yes || REVERT_RC=$?
+if [ "${REVERT_RC}" != "0" ]; then
+  echo "FAIL: drift --revert of the swapped source key exited ${REVERT_RC} (output above)" >&2
+  exit 1
+fi
+assert_source_key "drift --revert of a swapped key"
+aws kms delete-alias --alias-name "${SOURCE_KEY_ALIAS}" --region "${REGION}"
+
+oob_upload ""
+if [ "$(live_source_key)" != "None" ]; then
+  echo "FAIL: the out-of-band key removal did not take: Code.SourceKMSKeyArn='$(live_source_key)' (the arm would be vacuous)" >&2
+  exit 1
+fi
+assert_drift_path "Code" "removal"
+SHA_BEFORE_REFUSAL=$(source_key_sha)
+REFUSE_OUT="${OOB_DIR}/refuse.log"
+REVERT_RC=0
+cdkd_eb drift "${STACK}" --revert --yes >"${REFUSE_OUT}" 2>&1 || REVERT_RC=$?
+cat "${REFUSE_OUT}"
+if [ "${REVERT_RC}" = "0" ] || ! grep -q "holds no code source" "${REFUSE_OUT}"; then
+  echo "FAIL: drift --revert of a removed source key exited ${REVERT_RC} without the pre-write refusal (issue #8454: UpdateFunctionCode needs a code source)" >&2
+  exit 1
+fi
+if [ "$(live_source_key)" != "None" ] || [ "$(source_key_sha)" != "${SHA_BEFORE_REFUSAL}" ]; then
+  echo "FAIL: the refused revert changed ${SOURCE_KEY_FN} (key '$(live_source_key)', CodeSha256 '$(source_key_sha)'); it must refuse before any write" >&2
+  exit 1
+fi
+rm -rf "${OOB_DIR}"
+echo "    OK: drift reads the source key; a swap reverts, a removal's revert is refused before any write (issue #8454)"
 
 # --- Assertion: Ref on AWS::Events::Rule resolves to the rule name ----
 # (bug found by /hunt-bugs 2026-07-02: cdkd returned the rule ARN; CFn's Ref

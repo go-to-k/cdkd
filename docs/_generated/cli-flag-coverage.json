@@ -4593,6 +4593,7 @@
     "--source-db-instance-arn",
     "--source-file-system-id",
     "--source-identifier",
+    "--source-kms-key-arn",
     "--source-type",
     "--sql",
     "--stack-name",
