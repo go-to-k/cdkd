@@ -393,8 +393,8 @@ export function orphanedNameCollisionAdvice(
     adopt.withheld.length === 0
       ? ''
       : ` The command below prints a quoted hole in place of a value cdkd will not name on a ` +
-        `command line; replace it whole, quotes included, with your stack name or ` +
-        `'<logicalId>=<name>', shell-quoted.`;
+        `command line; replace it whole, quotes included, with your stack name, ` +
+        `'<logicalId>=<name>' or your --prefer-sdk-route entries, shell-quoted.`;
   return (
     `${diagnosis} To recover, adopt it back into state instead of re-creating it, with the ` +
     `command below (a selective import merges into existing state and needs no --force while ` +

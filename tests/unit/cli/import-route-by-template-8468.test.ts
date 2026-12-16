@@ -263,6 +263,26 @@ describe('an Fn::If on a condition import cannot decide (#8468)', () => {
     }
   });
 
+  it('keeps a container beside an unresolved branch, so its members still route', async () => {
+    const row = await run('AWS::Route53::HostedZone', {
+      Name: 'example.com',
+      HostedZoneConfig: {
+        'Fn::If': ['P', { Ref: 'SomeParam' }, { Comment: 'c', HostedZoneTier: 'x' }],
+      },
+    });
+    expect(row.provisionedBy).toBe('cc-api');
+  });
+
+  it('compares neither of two different leaves against the record (#3713 baseline)', () => {
+    const decision = importRouteFor(
+      registry,
+      'AWS::SQS::Queue',
+      { Bogus8468: { 'Fn::If': ['IsProd', 'a', 'b'] } },
+      { previous: { properties: { Bogus8468: 'b' }, provisionedBy: 'sdk' }, quiet: true }
+    );
+    expect(decision.provisionedBy).toBe('sdk');
+  });
+
   it('routes a hosted zone block behind an undecided Fn::If to Cloud Control', async () => {
     const row = await run('AWS::Route53::HostedZone', {
       Name: 'example.com',

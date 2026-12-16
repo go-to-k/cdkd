@@ -189,7 +189,14 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         logicalId,
         resourceType: resource.Type,
         outcome: 'skipped-not-found',
-        reason: await ccIdentifierRefusal(logicalId, resource.Type, routeCause(route), 'that id'),
+        reason: await ccIdentifierRefusal(
+          logicalId,
+          resource.Type,
+          routeCause(route),
+          overrideFromCloudFormation === true
+            ? "CloudFormation's physical id (gone, or not its Cloud Control identifier)"
+            : 'that id (gone, or not its Cloud Control identifier)'
+        ),
       };
     }
     if (!result) return notFoundRow(logicalId, resource.Type);

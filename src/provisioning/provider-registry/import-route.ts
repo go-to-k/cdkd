@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   ProviderRegistry,
   ProviderRoutingDecision,
@@ -73,8 +74,14 @@ function isPlainBag(value: unknown): value is Record<string, unknown> {
   return !(keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::')));
 }
 
-/** Both branches of an undecided `Fn::If`: objects merged key by key, lists joined. */
-function union(a: unknown, b: unknown): unknown {
+/**
+ * Both branches of an undecided `Fn::If`: objects merged key by key, lists
+ * joined, and a container beside anything else kept whole, so no member under
+ * either branch is hidden. Two different leaves stay an `Fn::If`, an
+ * unresolved intrinsic to routing, so neither is compared as if it were the
+ * value (a recorded baseline, an `aws-cn` ARN).
+ */
+function union(condition: string, a: unknown, b: unknown): unknown {
   if (a === NO_VALUE) return b;
   if (b === NO_VALUE) return a;
   if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
@@ -82,7 +89,7 @@ function union(a: unknown, b: unknown): unknown {
     const merged: Record<string, unknown> = Object.fromEntries(Object.entries(a));
     for (const [key, value] of Object.entries(b)) {
       Object.defineProperty(merged, key, {
-        value: Object.hasOwn(merged, key) ? union(merged[key], value) : value,
+        value: Object.hasOwn(merged, key) ? union(condition, merged[key], value) : value,
         enumerable: true,
         writable: true,
         configurable: true,
@@ -90,7 +97,11 @@ function union(a: unknown, b: unknown): unknown {
     }
     return merged;
   }
-  return a;
+  const aContainer = Array.isArray(a) || isPlainBag(a);
+  const bContainer = Array.isArray(b) || isPlainBag(b);
+  if (aContainer !== bContainer) return aContainer ? a : b;
+  if (isDeepStrictEqual(a, b)) return a;
+  return { 'Fn::If': [condition, a, b] };
 }
 
 function resolveDecided(
@@ -117,7 +128,7 @@ function resolveDecided(
       return resolveDecided(conditions[args[0]] ? args[1] : args[2], conditions);
     }
     if (!Array.isArray(args) || args.length !== 3 || typeof args[0] !== 'string') return value;
-    return union(resolveDecided(args[1], conditions), resolveDecided(args[2], conditions));
+    return union(args[0], resolveDecided(args[1], conditions), resolveDecided(args[2], conditions));
   }
   if (keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'))) return value;
   // `Object.fromEntries` defines own keys, so a template key `__proto__` stays a key.
