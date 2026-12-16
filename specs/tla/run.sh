@@ -108,6 +108,7 @@ BUG_CONFIGS="$BUG_CONFIGS sibling-recapture/R-prefix:NoPhantomDrift sibling-reca
 # wiring-lifetime/CdkdWiringLifetime.tla (#8401).
 CI_CONFIGS="$CI_CONFIGS wiring-lifetime/W"
 BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-prefix:MountedImpliesExists wiring-lifetime/W-order-prefix:MountedImpliesExists wiring-lifetime/W-keep-prefix:MountedImpliesExists"
+BUG_CONFIGS="$BUG_CONFIGS wiring-lifetime/W-fwd-prefix:MountedImpliesExists wiring-lifetime/W-notice-prefix:NamedBeforeEnd"
 
 module_for() {
   case "$1" in

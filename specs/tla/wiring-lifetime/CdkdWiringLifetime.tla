@@ -3,10 +3,12 @@
    cdkd process (go-to-k/cdkd#8401): `--detach`, or a `--keep-running` task
    retained for debugging.  cdk-local's wiring writes a CA bundle, a Java
    trust store or a sidecar config into a temp dir it owns (on its dispose
-   list, `owner.pid` naming this process) and the task's containers
-   bind-mount it.  The wiring's `process.once('exit')` hook disposes every
-   dir still on the list.  One dir and one container stand for all of them:
-   each dir is handled alike.
+   list, `owner.pid` naming this process).  The task's app containers
+   bind-mount it, and so do its forwarders and metadata sidecar (the CA
+   bundle, `resign.json`).  The wiring's `process.once('exit')` hook disposes
+   every dir still on the list.  One dir, one app container and one
+   forwarder (standing for every forwarder and the sidecar) stand for all of
+   them: each is handled alike.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/local/ecs-task-runner/detached-wiring.ts
@@ -16,152 +18,203 @@
 
    Code map:
      Retain       the run keeps its containers.  `--detach`:
-                  command.ts:663-665; `--keep-running`: the `retainTask`
-                  callback, command.ts:241-260.  With Fix, a Docker client
+                  command.ts:666-679, then the health wait (command.ts:685);
+                  `--keep-running`: the `retainTask` callback,
+                  command.ts:241-265, no wait.  With Fix, a Docker client
                   (`identity` set) calls `recordTaskKeepingWiring`
-                  (detached-wiring.ts:21): `keepWiringTempDirs()` hands the
-                  dirs over first (cdk-local's `keepTempFiles`: writes the
-                  `kept` marker, drops `owner.pid`, takes them off the dispose
-                  list), then `recordTask` lists them (detached-record.ts:118).
-                  A record that cannot be written (`recordFails`) releases
-                  the dirs at once (detached-wiring.ts:28-36) and the run
-                  removes its containers (`doomed`).  A client with no
-                  engine id (`identity` unset) keeps the dirs and prints
-                  them (`--detach`: command.ts:663, :698); `NoEngineKeep`
-                  says whether the `--keep-running` arm does so too
-                  (command.ts:246, added in review: it first returned with
-                  the dirs still on the dispose list).
-                  Without Fix, nothing is handed over.
+                  (detached-wiring.ts:29): `keepWiringTempDirs()` hands the
+                  dirs over (cdk-local's `keepTempFiles`: writes the `kept`
+                  marker, drops `owner.pid`, takes them off the dispose
+                  list), a dir whose marker could not be written
+                  (`markerFails`) is warned about and left out of the record
+                  (detached-wiring.ts:36), and `recordTask` lists the rest
+                  (detached-record.ts:119).  A record that cannot be written
+                  (`recordFails`) releases the recorded dirs at once
+                  (detached-wiring.ts:45) and the run removes its containers
+                  (`doomed`).  A client with no engine id (`identity` unset)
+                  keeps the dirs and names them: under `--detach` at
+                  command.ts:666 and :676, BEFORE the wait when
+                  `NoticeBeforeWait` (else after it, the pre-review order);
+                  under `--keep-running` at command.ts:247 when
+                  `NoEngineKeep` (else the fix's first version: nothing
+                  kept).  Without Fix, nothing is handed over.
+     WaitEnd      the `--detach` health wait ends; a notice still pending is
+                  printed.
+     Interrupt    a ^C during the wait: the process exits at once (the exit
+                  hook runs), no later notice.
      TearDown     a doomed run's containers are removed (cleanupEcsRun).
      End          a run that is not retained removes its containers first.
      Exit         the process exits: the exit hook disposes every dir still
                   on the list (cdk-local `setActiveWorkloadAwsWiring`).
      Kill         the process dies with no exit hook (kill -9), its pid now
-                  dead: the dir keeps `owner.pid`.
+                  dead: an owned dir keeps `owner.pid`.
      Sweep        cdk-local's `sweepStaleResignDirs` at a later run: removes
                   a dir with a dead owner pid and no `kept` marker.
-     Stop/Restart a retained container stops, or restarts (needs its mount).
+     Stop/Restart a retained app container stops, or restarts.
      StopTask     `cdkd local stop-task`, `removeTaskResources`
-                  (detached-tasks.ts:173): every container removal first, any
-                  of which may fail (the record is then kept for a retry);
-                  only when all succeed (detached-tasks.ts:185) does `removeWiringDirs`
-                  (detached-record.ts:218) remove the recorded dirs.  With
-                  `Order = FALSE` the dirs go whatever the containers did.
+                  (detached-tasks.ts:173): the app containers first, each of
+                  which may fail; only if all are gone (detached-tasks.ts:185;
+                  `Order`, else the dirs go anyway) the forwarders and the
+                  sidecar (detached-tasks.ts:187-188), each of which may
+                  fail; and only if those are gone too (detached-tasks.ts:191;
+                  `FwdFirst`, else the pre-review order: the dirs before the
+                  forwarders) `removeWiringDirs` (detached-record.ts:219)
+                  removes the recorded dirs.  Any failure keeps the record
+                  for a retry.
 
    Assumptions:
-     - Retain is one step: `keepWiringTempDirs` and `recordTask` are
-       synchronous, so no exit runs between them.
+     - Each of Retain and StopTask is one step: what lies between its parts
+       is synchronous code, or a removal whose failure the step's outcome
+       already covers; the state it ends in is the one the invariants see.
      - Exit and Kill come after the run decided (retained, ended or doomed):
        a run killed before that leaves unrecorded containers whatever the
-       wiring does, outside this model. *)
-CONSTANTS Fix, Order, NoEngineKeep
+       wiring does, outside this model.
+     - A dir whose `kept` marker could not be written still loses its
+       `owner.pid` (`keepTempFiles` runs both steps), so the sweep skips it.
+     - A recorded dir already gone counts as removed (detached-record.ts:219),
+       a value-level rule left to the unit tests. *)
+CONSTANTS Fix, Order, NoEngineKeep, FwdFirst, NoticeBeforeWait
 
-VARIABLES dir, container, proc, phase, recorded, printed, mode, engine,
-          recordFails
+VARIABLES dir, app, fwd, proc, phase, recorded, printed, pending, mode,
+          engine, recordFails, markerFails
 
-vars == <<dir, container, proc, phase, recorded, printed, mode, engine,
-          recordFails>>
+vars == <<dir, app, fwd, proc, phase, recorded, printed, pending, mode,
+          engine, recordFails, markerFails>>
 
 Init ==
   /\ dir = "owned"            \* on the wiring's dispose list, owner.pid set
-  /\ container = "live"
+  /\ app = "live" /\ fwd = "live"
   /\ proc = "running"
   /\ phase = "run"
-  /\ recorded = FALSE /\ printed = FALSE
+  /\ recorded = FALSE /\ printed = FALSE /\ pending = FALSE
   /\ mode \in {"detach", "keepRunning"}
   /\ engine \in BOOLEAN        \* a Docker client with an engine id (`identity`)
   /\ recordFails \in BOOLEAN
+  /\ markerFails \in BOOLEAN
 
 \* Whether this run hands its dirs over (keepWiringTempDirs).
 HandsOver == Fix /\ (engine \/ mode = "detach" \/ NoEngineKeep)
+\* What a hand-over leaves.
+Kept == IF markerFails THEN "unmarked" ELSE "kept"
+\* The phase a retained run goes to: `--detach` waits for health.
+After == IF mode = "detach" THEN "waiting" ELSE "retained"
+\* The no-engine notice is printed with the keep (else after the wait).
+NoticeNow == mode = "keepRunning" \/ NoticeBeforeWait
 
 Retain ==
   /\ phase = "run"
   /\ IF engine /\ recordFails
-       THEN \* the record write fails: dirs released, containers removed
-            /\ dir' = IF HandsOver THEN "gone" ELSE dir
-            /\ container' = "doomed" /\ phase' = "doomed"
-            /\ UNCHANGED <<recorded, printed>>
-       ELSE /\ dir' = IF HandsOver THEN "kept" ELSE dir
-            /\ recorded' = (engine /\ HandsOver)
-            /\ printed' = (~engine /\ HandsOver)
-            /\ phase' = "retained"
-            /\ UNCHANGED container
-  /\ UNCHANGED <<proc, mode, engine, recordFails>>
+       THEN \* the record write fails: recorded dirs released, containers removed
+            /\ dir' = IF HandsOver THEN (IF markerFails THEN "unmarked" ELSE "gone") ELSE dir
+            /\ printed' = (HandsOver /\ markerFails)
+            /\ app' = "doomed" /\ fwd' = "doomed" /\ phase' = "doomed"
+            /\ UNCHANGED <<recorded, pending>>
+       ELSE /\ dir' = IF HandsOver THEN Kept ELSE dir
+            /\ recorded' = (engine /\ HandsOver /\ ~markerFails)
+            /\ printed' = (HandsOver /\ IF engine THEN markerFails ELSE NoticeNow)
+            /\ pending' = (HandsOver /\ ~engine /\ ~NoticeNow)
+            /\ phase' = After
+            /\ UNCHANGED <<app, fwd>>
+  /\ UNCHANGED <<proc, mode, engine, recordFails, markerFails>>
+
+WaitEnd ==
+  /\ phase = "waiting" /\ proc = "running"
+  /\ phase' = "retained"
+  /\ printed' = (printed \/ pending) /\ pending' = FALSE
+  /\ UNCHANGED <<dir, app, fwd, proc, recorded, mode, engine, recordFails, markerFails>>
+
+Interrupt ==
+  /\ phase = "waiting" /\ proc = "running"
+  /\ phase' = "retained" /\ proc' = "exited" /\ pending' = FALSE
+  /\ dir' = IF dir = "owned" THEN "gone" ELSE dir
+  /\ UNCHANGED <<app, fwd, recorded, printed, mode, engine, recordFails, markerFails>>
 
 TearDown ==
-  /\ container = "doomed"
-  /\ container' = "removed"
-  /\ UNCHANGED <<dir, proc, phase, recorded, printed, mode, engine, recordFails>>
+  /\ app = "doomed"
+  /\ app' = "removed" /\ fwd' = "removed"
+  /\ UNCHANGED <<dir, proc, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
 End ==
   /\ phase = "run"
-  /\ container' = "removed" /\ phase' = "ended"
-  /\ UNCHANGED <<dir, proc, recorded, printed, mode, engine, recordFails>>
+  /\ app' = "removed" /\ fwd' = "removed" /\ phase' = "ended"
+  /\ UNCHANGED <<dir, proc, recorded, printed, pending, mode, engine, recordFails,
+                 markerFails>>
 
 Exit ==
-  /\ proc = "running" /\ phase # "run"
+  /\ proc = "running" /\ phase \in {"retained", "doomed", "ended"}
   /\ proc' = "exited"
   /\ dir' = IF dir = "owned" THEN "gone" ELSE dir
-  /\ UNCHANGED <<container, phase, recorded, printed, mode, engine, recordFails>>
+  /\ UNCHANGED <<app, fwd, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
 Kill ==
-  /\ proc = "running" /\ phase # "run"
+  /\ proc = "running" /\ phase \in {"retained", "doomed", "ended"}
   /\ proc' = "killed"
-  /\ UNCHANGED <<dir, container, phase, recorded, printed, mode, engine, recordFails>>
+  /\ UNCHANGED <<dir, app, fwd, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
 \* Only an owned dir carries owner.pid and lacks the `kept` marker.
 Sweep ==
   /\ proc # "running" /\ dir = "owned"
   /\ dir' = "gone"
-  /\ UNCHANGED <<container, proc, phase, recorded, printed, mode, engine, recordFails>>
+  /\ UNCHANGED <<app, fwd, proc, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
 Stop ==
-  /\ phase = "retained" /\ container = "live"
-  /\ container' = "stopped"
-  /\ UNCHANGED <<dir, proc, phase, recorded, printed, mode, engine, recordFails>>
+  /\ phase = "retained" /\ app = "live"
+  /\ app' = "stopped"
+  /\ UNCHANGED <<dir, fwd, proc, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
 Restart ==
-  /\ phase = "retained" /\ container = "stopped"
-  /\ container' = "live"
-  /\ UNCHANGED <<dir, proc, phase, recorded, printed, mode, engine, recordFails>>
+  /\ phase = "retained" /\ app = "stopped"
+  /\ app' = "live"
+  /\ UNCHANGED <<dir, fwd, proc, phase, recorded, printed, pending, mode, engine,
+                 recordFails, markerFails>>
 
-\* A container removal that fails keeps the record; with Order = FALSE the
-\* recorded dirs are removed anyway.
-StopTaskFails ==
-  /\ phase = "retained" /\ engine /\ container \in {"live", "stopped"}
-  /\ dir' = IF ~Order /\ recorded THEN "gone" ELSE dir
-  /\ UNCHANGED <<container, proc, phase, recorded, printed, mode, engine, recordFails>>
+\* One `stop-task`: `appOk` / `fwdOk` say whether each removal succeeded.
+StopTask(appOk, fwdOk) ==
+  /\ phase = "retained" /\ engine /\ (app \in {"live", "stopped"} \/ fwd = "live")
+  /\ LET appGone == appOk \/ app = "removed"
+         fwdGone == appGone /\ (fwdOk \/ fwd = "removed")
+         dirsGo  == recorded /\ IF ~appGone THEN ~Order
+                                ELSE IF FwdFirst THEN fwdGone ELSE TRUE
+     IN /\ app' = IF appGone THEN "removed" ELSE app
+        /\ fwd' = IF fwdGone THEN "removed" ELSE fwd
+        /\ dir' = IF dirsGo THEN "gone" ELSE dir
+        /\ IF appGone /\ fwdGone
+             THEN recorded' = FALSE /\ phase' = "stopped"
+             ELSE UNCHANGED <<recorded, phase>>
+  /\ UNCHANGED <<proc, printed, pending, mode, engine, recordFails, markerFails>>
 
-StopTask ==
-  /\ phase = "retained" /\ engine /\ container \in {"live", "stopped"}
-  /\ container' = "removed"
-  /\ dir' = IF recorded THEN "gone" ELSE dir
-  /\ recorded' = FALSE /\ phase' = "stopped"
-  /\ UNCHANGED <<proc, printed, mode, engine, recordFails>>
-
-Next == Retain \/ TearDown \/ End \/ Exit \/ Kill \/ Sweep \/ Stop \/ Restart
-        \/ StopTaskFails \/ StopTask
+Next == Retain \/ WaitEnd \/ Interrupt \/ TearDown \/ End \/ Exit \/ Kill
+        \/ Sweep \/ Stop \/ Restart
+        \/ \E a, f \in BOOLEAN : StopTask(a, f)
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ dir \in {"owned", "kept", "gone"}
-  /\ container \in {"live", "stopped", "doomed", "removed"}
+  /\ dir \in {"owned", "kept", "unmarked", "gone"}
+  /\ app \in {"live", "stopped", "doomed", "removed"}
+  /\ fwd \in {"live", "doomed", "removed"}
   /\ proc \in {"running", "exited", "killed"}
-  /\ phase \in {"run", "retained", "doomed", "ended", "stopped"}
-  /\ recorded \in BOOLEAN /\ printed \in BOOLEAN
+  /\ phase \in {"run", "waiting", "retained", "doomed", "ended", "stopped"}
+  /\ recorded \in BOOLEAN /\ printed \in BOOLEAN /\ pending \in BOOLEAN
   /\ mode \in {"detach", "keepRunning"} /\ engine \in BOOLEAN
-  /\ recordFails \in BOOLEAN
+  /\ recordFails \in BOOLEAN /\ markerFails \in BOOLEAN
 
-\* A container that is live, or stopped and restartable, still finds the
-\* files it mounts.
-MountedImpliesExists == container \in {"live", "stopped"} => dir # "gone"
+\* A container that mounts the dir (an app container live or stopped and
+\* restartable, a forwarder, the sidecar) still finds the files.
+MountedImpliesExists ==
+  (app \in {"live", "stopped"} \/ fwd = "live") => dir # "gone"
 
-\* A dir taken off the dispose list has an owner: the task record that
-\* `stop-task` removes it with, or the notice that names it.
-NoLeak == dir = "kept" => (recorded \/ printed)
+\* Once the run is over, a dir taken off the dispose list has an owner: the
+\* task record `stop-task` removes it with, or a notice that named it.
+NamedBeforeEnd ==
+  (proc # "running" /\ dir \in {"kept", "unmarked"}) => (recorded \/ printed)
 
-\* `stop-task` leaves nothing of the wiring behind.
-StopReleases == phase = "stopped" => dir = "gone"
+\* `stop-task` leaves nothing of the wiring behind but a dir it named.
+StopReleases ==
+  phase = "stopped" => (dir = "gone" \/ (dir = "unmarked" /\ printed))
 =============================================================================
