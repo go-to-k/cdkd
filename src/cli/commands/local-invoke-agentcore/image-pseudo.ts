@@ -246,11 +246,15 @@ export function resolveAgentCoreTargetWithImageContext(
   // The image alone: the authorizer is not read under the image's context.
   // Attempted first; only a Join that did not reduce is named by its cause,
   // as `run-task` names it (`repositoryImageGap`, go-to-k/cdkd#8440).
-  const refuse = (via: string, gap: NonNullable<ReturnType<typeof repositoryImageGap>>) => {
+  const refuse = (
+    via: 'Fn::Join' | 'Fn::Sub',
+    gap: NonNullable<ReturnType<typeof repositoryImageGap>>
+  ) => {
     const cause =
       gap.cause === 'no-account'
         ? 'The loaded stack state records the repository, but its URI could not be built: no account or region was resolved (check the AWS credentials and --region)'
         : formatSameStackRepoGap(imageContext, gap.repoLogicalId, getEmbedConfig().cliName);
+    // cdkd-raw-beside-safe: `via` is one of two literal intrinsic names.
     return new AgentCoreResolutionError(
       `AgentCore Runtime ${displayIdent(rest.logicalId)} in ${displayIdent(original.stackName)} references same-stack ECR repository ${displayIdent(gap.repoLogicalId)} via ${via}. ` +
         `${displaySafe(cause)}, build via Runtime.fromAsset, or pin a literal / imported ECR image URI.`
