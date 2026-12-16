@@ -226,8 +226,11 @@ export function withholdUnprovenArming(
   return { flips: flips.filter((f) => !f.DeleteOnTermination), withheld };
 }
 
-/** Why arming `devices` is unproven, or `undefined` when it is proven. */
-function armingUnprovenBecause(
+/**
+ * Why arming `devices` is unproven, or `undefined` when it is proven. Shared
+ * with the Cloud Control route (go-to-k/cdkd#8477, `ccInstanceArmingGate`).
+ */
+export function armingUnprovenBecause(
   devices: readonly string[],
   desired: unknown,
   { detected, recordedImageId, readImageId }: ArmingEvidence

@@ -157,7 +157,7 @@ export async function update(
   );
 }
 
-export async function updateInIdLogScope(
+export async function applyUpdateInIdLogScope(
   this: CloudControlProvider,
   logicalId: string,
   physicalId: string,

@@ -38,10 +38,10 @@ import { create, createInIdLogScope, cleanupFailedCreateRemnant } from './cloud-
 import { declaredCreateKey, refuseHeldCreateKey } from './cloud-control/create-held-key.js';
 import {
   update,
-  updateInIdLogScope,
   reimportApiGatewayV2,
   readApiGatewayV2DefinitionObject,
 } from './cloud-control/update.js';
+import { gatedUpdateInIdLogScope } from './cloud-control/ec2-instance-arming.js';
 import {
   deleteImpl,
   deleteInIdLogScope,
@@ -378,7 +378,8 @@ export class CloudControlProvider implements ResourceProvider {
     context: UpdateContext | undefined,
     idLog: IdScrubLog
   ): Promise<ResourceUpdateResult> {
-    return updateInIdLogScope.call(
+    // go-to-k/cdkd#8477: an instance's DeleteOnTermination arming gate first.
+    return gatedUpdateInIdLogScope.call(
       this,
       logicalId,
       physicalId,
