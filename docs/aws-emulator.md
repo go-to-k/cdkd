@@ -382,7 +382,8 @@ exceptions too:
 So an image that exists only in real ECR runs with `ECR` excepted for that
 workload, while the image's own calls stay on the emulator.
 
-On `local run-task`, a value named by its ARN, such as an ECS task secret or a
+On `local run-task`, `local start-service` and `local start-alb`, a value named
+by its ARN, such as an ECS task secret or a
 `{{resolve:...}}` reference to a full secret ARN, is fetched in the ARN's region, as ECS fetches
 a task secret. A `{{resolve:...}}` reference by name is fetched in the region
 of the stack that holds it. So a stack pinned to `ap-northeast-1` resolves its

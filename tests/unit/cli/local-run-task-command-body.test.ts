@@ -1,6 +1,7 @@
 import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { rootCertificates } from 'node:tls';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -614,6 +615,119 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     expect(output).toContain(`cdkd local stop-task ${record.taskId}`);
     // NOT cleaned up here: `afterEach` sweeps every tmpdir the subject created,
     // so this case's deliberate survivor is removed on the failure path too.
+  });
+
+  it.each(['--detach', '--keep-running'])(
+    'KEEPS the wiring files the containers mount under %s, and records them (go-to-k/cdkd#8401)',
+    async (flag) => {
+      setEnv('HOME', credsDir);
+      const ca = path.join(credsDir, 'ca.pem');
+      writeFileSync(ca, rootCertificates[0]!);
+      if (flag === '--keep-running') {
+        // The retain hook records the run's own state: give it a retainable one.
+        const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+        vi.mocked(createEcsRunState).mockReturnValueOnce({
+          network: { networkName: 'n', networkId: 'a'.repeat(64), sidecarContainerId: 'b'.repeat(64) },
+          forwarders: [],
+          startedContainers: [{ name: 'app', id: 'c'.repeat(64) }],
+          dockerVolumeNames: [],
+        } as never);
+      }
+      await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
+      if (flag === '--keep-running') {
+        const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+        expect(options.retainTask()).toBe(true);
+      }
+      const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+      const mount = wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath;
+      // The dispose cdkd's exit hook runs.
+      wiring.setActiveWorkloadAwsWiring(undefined);
+      expect(existsSync(mount)).toBe(true);
+      const { readTask, taskIds, removeWiringDirs } = await import(
+        '../../../src/local/ecs-task-runner/detached-record.js'
+      );
+      const record = readTask(taskIds()[0]!)!;
+      expect(record.wiringDirs).toEqual([path.dirname(mount)]);
+      removeWiringDirs(record);
+      expect(existsSync(path.dirname(mount))).toBe(false);
+    }
+  );
+
+  it.each(['--detach', '--keep-running'])(
+    'KEEPS and NAMES the wiring files under %s when no task record can be written (go-to-k/cdkd#8401)',
+    async (flag) => {
+      setEnv('HOME', credsDir);
+      const ca = path.join(credsDir, 'ca.pem');
+      writeFileSync(ca, rootCertificates[0]!);
+      const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+      vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+      if (flag === '--keep-running') {
+        // The retain hook keeps the files only for a run that started a container.
+        const { createEcsRunState } = await import('../../../src/local/ecs-task-runner.js');
+        vi.mocked(createEcsRunState).mockReturnValueOnce({
+          containers: [],
+          entries: new Map(),
+          startedContainers: [{ name: 'app', id: 'c'.repeat(64) }],
+        } as never);
+      }
+      const { getLogger } = await import('../../../src/utils/logger.js');
+      const info = vi.spyOn(getLogger(), 'info');
+      // Named before the health wait: a ^C during it exits with no later notice.
+      let atWait = '';
+      waitSpy.fn.mockImplementationOnce(async () => {
+        atWait = info.mock.calls.map(([message]) => message).join('\n');
+        return undefined as never;
+      });
+      let output: string;
+      try {
+        await (flag === '--detach'
+        ? runTask(['--detach', '--ca-bundle', ca])
+        : runTask(['--keep-running', '--ca-bundle', ca]));
+        if (flag === '--keep-running') {
+          // The retain hook the run's cleanup consults before keeping the containers.
+          const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+          expect(options.retainTask()).toBe(true);
+        }
+        output = info.mock.calls.map(([message]) => message).join('\n');
+      } finally {
+        info.mockRestore();
+      }
+      const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+      const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+      // The dispose cdkd's exit hook runs.
+      wiring.setActiveWorkloadAwsWiring(undefined);
+      expect(existsSync(dir)).toBe(true);
+      expect(output).toContain(dir);
+      if (flag === "--detach") expect(atWait).toContain(dir);
+      wiring.removeKeptWorkloadTempDir(dir);
+    }
+  );
+
+  it('keeps NOTHING under --keep-running when no container started and no task record can be written (go-to-k/cdkd#8401)', async () => {
+    setEnv('HOME', credsDir);
+    const ca = path.join(credsDir, 'ca.pem');
+    writeFileSync(ca, rootCertificates[0]!);
+    const { dockerEngine } = await import('../../../src/local/detached-tasks.js');
+    vi.mocked(dockerEngine).mockRejectedValueOnce(new Error('unsupported format'));
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const info = vi.spyOn(getLogger(), 'info');
+    let output: string;
+    try {
+      await runTask(['--keep-running', '--ca-bundle', ca]);
+      const options = cleanupEcsRunMock.mock.calls[0]![1] as { retainTask: () => boolean };
+      options.retainTask();
+      output = info.mock.calls.map(([message]) => message).join('\n');
+    } finally {
+      info.mockRestore();
+    }
+    const wiring = await vi.importActual<CdkLocalInternal>('cdk-local/internal');
+    const dir = path.dirname(wiring.getActiveWorkloadAwsWiring()!.mounts[0]!.hostPath);
+    // The dispose cdkd's exit hook runs takes the files: nothing mounts them.
+    wiring.setActiveWorkloadAwsWiring(undefined);
+    expect(existsSync(dir)).toBe(false);
+    expect(output).not.toContain(dir);
   });
 
   it('NAMES the credentials file on the double-^C force-exit', async () => {

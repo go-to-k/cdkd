@@ -776,7 +776,8 @@ guarantee.
 | An AgentCore `fromS3` code bundle | That runtime excepts `S3` |
 | A literal layer ARN | That function excepts `LAMBDA` |
 
-On `local run-task`, on either side, a value named by its ARN (an ECS task `Secrets` entry, a
+On `local run-task`, `local start-service` and `local start-alb`, on either
+side, a value named by its ARN (an ECS task `Secrets` entry, a
 `{{resolve:...}}` reference to a full ARN) is fetched in the ARN's region. A
 `{{resolve:...}}` reference by name is fetched in the region of the stack that
 holds it.

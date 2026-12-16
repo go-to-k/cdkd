@@ -4,9 +4,12 @@ import { createCallerDynamicReferenceResolver } from '../../../local/dynamic-ref
 import { parseContextOptions } from '../../options.js';
 import {
   newTaskIdentity,
-  recordTask,
   type TaskIdentity,
 } from '../../../local/ecs-task-runner/detached-record.js';
+import {
+  keepWiringTempDirs,
+  recordTaskKeepingWiring,
+} from '../../../local/ecs-task-runner/detached-wiring.js';
 import { dockerEngine, type TaskEngine } from '../../../local/detached-tasks.js';
 import { assertEndpointSubnetFree } from '../../../local/detached-task-batch.js';
 import {
@@ -236,10 +239,20 @@ async function runTask(
           await cleanupEcsRun(state, {
             keepRunning: options.keepRunning && !options.detach,
             retainTask: () => {
-              if (!identity) return true; // Manual cleanup on non-Docker clients.
+              if (!identity) {
+                // Manual cleanup on non-Docker clients. go-to-k/cdkd#8401: the
+                // containers keep mounting the wiring's temp files, and no task
+                // record can remove them: keep and name them. Nothing started,
+                // nothing to keep: the files go at exit.
+                if (state.startedContainers?.length) {
+                  const notice = strandedWiringNotice(keepWiringTempDirs());
+                  if (notice) getLogger().info(notice);
+                }
+                return true;
+              }
               if (!state.startedContainers.length) return false;
               try {
-                recordTask(identity, state, credsHostPath);
+                recordTaskKeepingWiring(identity, state, credsHostPath);
               } catch (err) {
                 getLogger().error(
                   safeMsg`Cannot retain the task for debugging. Removing it now. ${describeAwsFailure(err).detail}`
@@ -649,9 +662,20 @@ async function runTask(
     }
 
     if (options.detach) {
-      if (identity) recordTask(identity, result.state, channels.profileCredsFile?.hostPath);
+      // go-to-k/cdkd#8401: the containers keep mounting the wiring's temp files.
+      const strandedWiringDirs = identity ? [] : keepWiringTempDirs();
+      if (identity)
+        recordTaskKeepingWiring(identity, result.state, channels.profileCredsFile?.hostPath);
       detachedSuccessfully = true;
       if (identity) announce(identity);
+      // No task record to remove them with: name them now, before a ^C during
+      // the wait can end the run (go-to-k/cdkd#8401).
+      if (!identity) {
+        if (channels.profileCredsFile)
+          logger.info(strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!);
+        const wiringNotice = strandedWiringNotice(strandedWiringDirs);
+        if (wiringNotice) logger.info(wiringNotice);
+      }
       // go-to-k/cdkd#8403: return once healthy unless --no-wait. A signal from
       // here on exits at once: the task is already handed off and recorded.
       let health: HealthResult | undefined;
@@ -674,11 +698,9 @@ async function runTask(
       const forwarderNotice = describeDetachedForwarders(result.state);
       if (forwarderNotice) logger.info(forwarderNotice);
       // A manual recovery path remains useful if the task record is lost.
-      if (channels.profileCredsFile) {
+      if (identity && channels.profileCredsFile) {
         logger.info(
-          identity
-            ? safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
-            : strandedProfileCredentialsNotice(channels.profileCredsFile.hostPath)!
+          safeMsg`The mounted AWS credentials file stays at ${displayIdent(channels.profileCredsFile.hostPath)} until stop-task removes it.`
         );
       }
       signalCount = 99;
@@ -803,4 +825,14 @@ function forceExitLead(signal: ShutdownSignal, first: ShutdownSignal | undefined
   return first !== undefined && first !== signal
     ? `Force-exit on a second signal (${label})`
     : `Force-exit on second ${label}`;
+}
+
+/**
+ * go-to-k/cdkd#8401: with no task record to remove them with (a client with
+ * no Docker engine id), the wiring dirs a retained task's containers mount are
+ * named, under `--detach` and `--keep-running` alike.
+ */
+function strandedWiringNotice(dirs: readonly string[]): string | undefined {
+  if (dirs.length === 0) return undefined;
+  return safeMsg`The task containers mount files from ${dirs.map((d) => displayIdent(d)).join(', ')}; remove them after removing the containers.`;
 }
