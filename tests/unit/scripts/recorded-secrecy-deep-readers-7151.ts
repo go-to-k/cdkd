@@ -176,6 +176,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a parent template row's `Parameters` value, not a record: no provenance field is in hand, and a hit only treats the child parameter as secret (go-to-k/cdkd#7449)",
   },
+  "src/cli/commands/import/pseudo-parameters.ts#walk#mentionsDynamicReference(resolved)": {
+    count: 1,
+    why: "a string the pass built from the template's own pseudo-parameter intrinsics, not a record: the existing record reaches `importOne` only as the routing baseline (go-to-k/cdkd#8468), and a hit leaves the intrinsic unresolved",
+  },
   "src/cli/commands/import/stack-state.ts#reimportedAttributes#holdsMaskLeaf(prior[key])": {
     count: 2,
     why: "keeps the prior value over a masked row value, and `withDeclaredNoEchoMasked` then masks every `noEchoAttributeNames` key; the other site only names still-masked keys, never values",

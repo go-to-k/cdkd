@@ -163,7 +163,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         route.ccRouteReason!.properties
       );
       logger.error(
-        `Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
+        safeMsg`Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
       );
       return { logicalId, resourceType: resource.Type, outcome: 'failed', reason };
     }

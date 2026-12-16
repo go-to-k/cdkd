@@ -164,8 +164,12 @@ async function expectAsDeploy(type: string, bag: Bag, conditions: Record<string,
   }
   expect(sdk, label).toHaveBeenCalledTimes(1);
   if (row.outcome === 'failed') {
-    // A composite identifier the template cannot complete: refused with the remedy.
+    // A composite identifier the template cannot complete: refused with the
+    // remedy before any read. The mocked Cloud Control reads every id, so the
+    // could-not-read refusal is never right here.
     expect(row.reason, label).toMatch(/--resource/);
+    expect(row.reason, label).not.toMatch(/could not read/);
+    expect(ccSend, label).not.toHaveBeenCalled();
     return;
   }
   expect(row.outcome, `${label} ${row.reason}`).toBe('imported');
