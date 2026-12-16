@@ -191,7 +191,11 @@ export function parseContainerImage(
   // the flat string when context is supplied. Pure string-rewrite —
   // unresolved placeholders pass through verbatim so the post-walk
   // diagnostics below can route to the precise error message.
-  const substituted = substituteImagePlaceholders(flat, resources, context);
+  const substituted = substituteRecordedRepositoryAttributes(
+    substituteImagePlaceholders(flat, resources, context),
+    resources,
+    context
+  );
 
   // Unresolved `${...}` placeholders survived substitution. Surface a
   // precise hint BEFORE the ECR regex match — otherwise a leftover
@@ -254,6 +258,48 @@ export function parseContainerImage(
  * Returns the logical ID of the offending repo for a precise error
  * message; `undefined` otherwise.
  */
+/**
+ * A same-stack repository's attribute from the loaded state: the recorded
+ * value, else one derived from the record's physical id (the repository name)
+ * and the pseudo parameters, as cdk-local's `Fn::Join` walk does. A
+ * `--from-cfn-stack` record carries no attributes, so without the derivation a
+ * `Fn::GetAtt` / `Fn::Sub` image never resolved there.
+ */
+function recordedRepositoryAttribute(
+  logicalId: string,
+  attr: string,
+  context: EcsImageResolutionContext | undefined
+): string | undefined {
+  const record = context?.stateResources?.[logicalId];
+  const cached = record?.attributes?.[attr];
+  if (typeof cached === 'string' && cached.length > 0) return cached;
+  const name = record?.physicalId;
+  if (!name) return undefined;
+  if (attr === 'RepositoryName') return name;
+  const p = context?.pseudoParameters;
+  if (!p?.accountId || !p.region) return undefined;
+  if (attr === 'RepositoryUri' && p.urlSuffix) {
+    return `${p.accountId}.dkr.ecr.${p.region}.${p.urlSuffix}/${name}`;
+  }
+  if (attr === 'Arn' && p.partition) {
+    return `arn:${p.partition}:ecr:${p.region}:${p.accountId}:repository/${name}`;
+  }
+  return undefined;
+}
+
+/** {@link recordedRepositoryAttribute} for every `${Repo.Attr}` a substitution left. */
+function substituteRecordedRepositoryAttributes(
+  substituted: string,
+  resources: Record<string, TemplateResource>,
+  context: EcsImageResolutionContext | undefined
+): string {
+  return substituted.replace(/\$\{([^}.]+)\.([^}]+)\}/g, (whole, lid: string, attr: string) =>
+    resources[lid]?.Type === 'AWS::ECR::Repository'
+      ? (recordedRepositoryAttribute(lid, attr, context) ?? whole)
+      : whole
+  );
+}
+
 function findUnresolvedEcrRepositoryRef(
   substituted: string,
   resources: Record<string, TemplateResource>
@@ -307,8 +353,8 @@ function sameStackEcrImage(
 ): ResolvedEcsImage {
   // A state that loaded without the repository's record is a different cause
   // from no state at all (go-to-k/cdk-local#1067): name it, in cdk-local's words.
-  // A record that holds no `RepositoryUri` is a third cause: a state was
-  // passed and has the repository, so asking for a state flag would mislead.
+  // A record the URI cannot be built from (no account or region resolved) is a
+  // third cause: a state was passed and has the repository.
   const noStateCause =
     'cdkd local run-task cannot resolve the repository URI without state — ' +
     'pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed), ';
@@ -317,8 +363,8 @@ function sameStackEcrImage(
     ? noStateCause
     : !Object.hasOwn(records, repoLogicalId)
       ? `${formatSameStackRepoGap(context, repoLogicalId, 'cdkd local run-task')}. Otherwise `
-      : 'The loaded stack state records the repository but not its RepositoryUri — ' +
-        'redeploy the stack so the record carries it. Otherwise ';
+      : 'The loaded stack state records the repository, but its URI could not be built: no account or ' +
+        'region was resolved (check the AWS credentials and --region). Otherwise ';
   return {
     kind: 'same-stack-ecr',
     repoLogicalId,
@@ -415,8 +461,8 @@ function tryResolveImageGetAtt(
   if (refResource?.Type !== 'AWS::ECR::Repository') return undefined;
   if (attr !== 'RepositoryUri' && attr !== 'Arn') return undefined;
 
-  const cached = context?.stateResources?.[logicalId]?.attributes?.[attr];
-  if (typeof cached === 'string' && cached.length > 0) return { kind: 'resolved', uri: cached };
+  const recorded = recordedRepositoryAttribute(logicalId, attr, context);
+  if (recorded !== undefined) return { kind: 'resolved', uri: recorded };
   // A `RepositoryUri` GetAtt with no state-recorded value is the same
   // unresolvable same-stack pin as the `Fn::Join` shape. (`Arn` is not an
   // image URI, so it keeps falling through to the unparseable-Image error.)

@@ -225,7 +225,9 @@ function inspectImageForSubstitutions(
     if (Array.isArray(getAtt) && typeof getAtt[0] === 'string') lid = getAtt[0];
     else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
     if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') {
-      return { pseudo: false, state: true };
+      // Pseudo too: a record without the attribute (every --from-cfn-stack
+      // one) builds the URI from the repository name, account and region.
+      return { pseudo: true, state: true };
     }
   }
 
@@ -260,7 +262,10 @@ function inspectImageForSubstitutions(
     }
     const dot = key.indexOf('.');
     const lid = dot === -1 ? key : key.slice(0, dot);
-    if (resources[lid]?.Type === 'AWS::ECR::Repository') state = true;
+    if (resources[lid]?.Type === 'AWS::ECR::Repository') {
+      state = true;
+      if (dot !== -1) pseudo = true; // an attribute: built like the GetAtt shape
+    }
   }
   return { pseudo, state };
 }

@@ -735,25 +735,45 @@ describe('resolveEcsTaskTarget', () => {
     }
   });
 
-  it('names a recorded repository whose record carries no RepositoryUri, never asking for a state flag', () => {
+  // A --from-cfn-stack record carries no attributes: the URI is built from the
+  // repository name, account and region, on the GetAtt and the Fn::Sub shape alike.
+  const attributeLessRecord = (): Record<string, ResourceState> => ({
+    MyRepo: {
+      physicalId: 'deployed-repo-name',
+      resourceType: 'AWS::ECR::Repository',
+      properties: {},
+      attributes: {},
+      dependencies: [],
+    },
+  });
+  const pseudo = { accountId: '123456789012', region: 'us-east-1', partition: 'aws', urlSuffix: 'amazonaws.com' };
+  it.each([
+    ['Fn::GetAtt', { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] }, '123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name'],
+    ['Fn::Sub', { 'Fn::Sub': '${MyRepo.RepositoryUri}:v1' }, '123456789012.dkr.ecr.us-east-1.amazonaws.com/deployed-repo-name:v1'],
+  ])('builds the %s RepositoryUri from an attribute-less record', (_, image, uri) => {
+    const stack = buildStack('S1', {
+      MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
+      TD: makeTaskDef({ image }),
+    });
+    const r = resolveEcsTaskTarget('TD', [stack], {
+      stateResources: attributeLessRecord(),
+      pseudoParameters: pseudo,
+    });
+    const img = r.containers[0]!.image;
+    expect(img.kind).toBe('ecr');
+    if (img.kind === 'ecr') expect(img.uri).toBe(uri);
+  });
+
+  it('names the unresolved account / region, never a missing state flag, when the URI cannot be built', () => {
     const stack = buildStack('S1', {
       MyRepo: { Type: 'AWS::ECR::Repository', Properties: {} },
       TD: makeTaskDef({ image: { 'Fn::GetAtt': ['MyRepo', 'RepositoryUri'] } }),
     });
-    const stateResources: Record<string, ResourceState> = {
-      MyRepo: {
-        physicalId: 'deployed-repo-name',
-        resourceType: 'AWS::ECR::Repository',
-        properties: {},
-        attributes: {},
-        dependencies: [],
-      },
-    };
-    const r = resolveEcsTaskTarget('TD', [stack], { stateResources });
+    const r = resolveEcsTaskTarget('TD', [stack], { stateResources: attributeLessRecord() });
     const img = r.containers[0]!.image;
     expect(img.kind).toBe('same-stack-ecr');
     const reason = img.kind === 'same-stack-ecr' ? img.unresolvedReason : '';
-    expect(reason).toContain('records the repository but not its RepositoryUri');
+    expect(reason).toContain('its URI could not be built');
     expect(reason).not.toContain('without state');
   });
 
