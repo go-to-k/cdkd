@@ -139,9 +139,11 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     // provider (its template, or a `cc-api` record it replaces) is found the
     // way the SDK route finds it (its name property, CloudFormation, its
     // tags), then read and recorded through Cloud Control by that id.
-    const sdkProvider = providerRegistry.getProvider(resource.Type);
-    const bridged =
-      override === undefined && route.provisionedBy === 'cc-api' && sdkProvider !== provider;
+    const sdkProvider =
+      override === undefined && route.provisionedBy === 'cc-api'
+        ? providerRegistry.getProvider(resource.Type)
+        : provider;
+    const bridged = sdkProvider !== provider;
     let ccInput = input;
     if (bridged) {
       const found =
