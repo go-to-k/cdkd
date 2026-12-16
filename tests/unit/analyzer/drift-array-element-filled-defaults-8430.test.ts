@@ -131,6 +131,14 @@ describe('the measured list-element filled defaults (go-to-k/cdkd#8430)', () => 
       expect(
         drifted(type, declared, read({ ...expansion, TargetGroupStickinessConfig: { Enabled: false, DurationSeconds: undefined } }))
       ).toBe(false);
+      expect(
+        drifted(
+          type,
+          declared,
+          read({ ...expansion, TargetGroups: [{ TargetGroupArn: tg, Weight: 1, Extra: undefined }] })
+        )
+      ).toBe(false);
+      expect(drifted(type, declared, read({ ...expansion, Extra: undefined }))).toBe(false);
       for (const changed of [
         { ...expansion, TargetGroups: [{ TargetGroupArn: tg, Weight: 2 }] },
         { ...expansion, TargetGroups: [{ TargetGroupArn: `${tg}0`, Weight: 1 }] },
