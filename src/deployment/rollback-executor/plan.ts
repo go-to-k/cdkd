@@ -282,3 +282,39 @@ export function sortRollbackCreates(
   logger?.debug(`Rollback CREATE deletion order: ${sorted.map((op) => op.logicalId).join(' → ')}`);
   return sorted;
 }
+
+/**
+ * go-to-k/cdkd#8469: each op `--orphan` leaves in place (`classifyRollbackOp`
+ * answers `orphan-flag` for every op its set names), with the logical ids its
+ * CURRENT record lists as dependencies: what the resource left in AWS uses.
+ * Its old record is not read: the orphan never writes it back.
+ */
+export function orphanedReaderRefs(
+  operations: readonly CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: ReadonlySet<string>
+): Map<string, ReadonlySet<string>> {
+  const out = new Map<string, ReadonlySet<string>>();
+  for (const op of operations) {
+    if (!orphanLogicalIds.has(op.logicalId)) continue;
+    const record = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
+    const deps = Array.isArray(record?.dependencies) ? record.dependencies : [];
+    out.set(op.logicalId, new Set(deps.filter((id): id is string => typeof id === 'string')));
+  }
+  return out;
+}
+
+/** {@link orphanedReaderRefs} over every segment's completed ops (go-to-k/cdkd#8469). */
+export function orphanReaders(
+  segments: ReadonlyArray<{ readonly operations: readonly CompletedOperation[] }>,
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: ReadonlySet<string>
+): Map<string, ReadonlySet<string>> {
+  return orphanedReaderRefs(
+    segments.flatMap((s) => s.operations),
+    stateResources,
+    orphanLogicalIds
+  );
+}

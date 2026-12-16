@@ -6,7 +6,11 @@ import {
 } from '../../../provisioning/refuse-create.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
-import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
+import {
+  refuseRemovingOrphanReadersCopy,
+  replayStackMask,
+  withReplayDeletePrinting,
+} from '../replay-scope.js';
 import type { ResourceCreateResult } from '../../../types/resource.js';
 import { reverseReplacementNewHoldsName } from '../../replacement-name-holder.js';
 import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
@@ -82,6 +86,8 @@ export async function recreateOldResource(
   // is dropped, so state still points at the live new resource and the
   // journal is kept for a re-run.
   const deleteNewResourceFirst = async (purpose: string): Promise<void> => {
+    // go-to-k/cdkd#8469: never under a reader `--orphan` left on it.
+    refuseRemovingOrphanReadersCopy(s, current, true);
     // go-to-k/cdkd#5628: before the delete, which is what would lose the source
     // the old record restores from. The RESOLVED bag the re-create sends: a
     // record keeps a dynamic reference as its `{{resolve:...}}` token.
