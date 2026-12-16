@@ -1201,6 +1201,7 @@ export const UNORDERED_PATHS_SNAPSHOT: ReadonlyMap<string, readonly string[]> = 
   ],
   ['AWS::Config::AggregationAuthorization', ['Tags[]']],
   ['AWS::Config::Connector', ['Tags[]']],
+  ['AWS::Config::OrganizationConfigRule', ['Tags[]']],
   ['AWS::Connect::AgentStatus', ['Tags[]']],
   ['AWS::Connect::ContactFlow', ['Tags[]']],
   ['AWS::Connect::ContactFlowModule', ['Tags[]']],

@@ -718,6 +718,7 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     Tags: '#7538',
   },
   'AWS::S3Vectors::VectorBucket': {
+    LoggingConfiguration: '#8389',
     Tags: '#7538',
   },
   'AWS::SNS::Subscription': {

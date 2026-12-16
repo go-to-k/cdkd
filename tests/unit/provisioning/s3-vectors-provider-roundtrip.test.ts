@@ -43,6 +43,8 @@ describe('S3VectorsProvider read-update round-trip', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     provider = new S3VectorsProvider();
+    // GetVectorBucketLogging (PR #8389) answers logging off unless a test primes it.
+    mockSend.mockResolvedValue({ vectorBucketLoggingStatus: {} });
   });
 
   it('round-trip on no-drift snapshot is a logical no-op (zero AWS calls)', async () => {

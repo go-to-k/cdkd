@@ -217,8 +217,8 @@ function backoffSleep(ms: number, signal: AbortSignal, urgency: TaskUrgency): Pr
 }
 
 /**
- * Resource types that have NO CloudFormation registry schema, so
- * `DescribeType` can only ever fail for them:
+ * Resource types cdkd never asks `DescribeType` about: all but one have NO
+ * CloudFormation registry schema, so the call can only ever fail for them:
  *
  * - `Custom::<Name>` — the two-segment form the `TypeName` parameter
  *   rejects outright at validation time.
@@ -228,9 +228,11 @@ function backoffSleep(ms: number, signal: AbortSignal, urgency: TaskUrgency): Pr
  *   synth-only sentinel that cdkd never provisions (the deploy pre-flight,
  *   the diff, `synth`, `import` and `export` all filter it), yet the
  *   create-only schema PREFETCH iterated the raw template type set and so
- *   issued a guaranteed-to-fail `DescribeType` for it on EVERY deploy —
+ *   issued a `DescribeType` for it on EVERY deploy (one that then always failed) —
  *   burning one API call and emitting a "Grant cloudformation:DescribeType"
- *   warning that named a pseudo-resource the user cannot act on.
+ *   warning that named a pseudo-resource the user cannot act on. The registry
+ *   publishes a schema for it since the 2026-12-16 capture; it stays here
+ *   because cdkd never provisions it, so its schema is never needed.
  *
  * - `AWS::Route53::RecordSetGroup` — a CloudFormation-native type with no
  *   registry entry; its replacement rules are hand-authored.

@@ -6,7 +6,7 @@
     "noComputedAttr": 19,
     "unenrichedGap": 0,
     "sdkFallbackGap": 82,
-    "allowListedTypes": 94
+    "allowListedTypes": 93
   },
   "types": [
     {
@@ -988,7 +988,7 @@
       "readOnlyProperties": [
         "ClusterResourceId",
         "Endpoint",
-        "Id",
+        "PortAsString",
         "ReadEndpoint",
         "ServerlessV2PlatformVersion"
       ],
@@ -1003,9 +1003,8 @@
           "status": "gap"
         },
         {
-          "name": "Id",
-          "status": "allow-listed",
-          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+          "name": "PortAsString",
+          "status": "gap"
         },
         {
           "name": "ReadEndpoint",
@@ -1019,6 +1018,7 @@
       "gaps": [
         "ClusterResourceId",
         "Endpoint",
+        "PortAsString",
         "ReadEndpoint",
         "ServerlessV2PlatformVersion"
       ]

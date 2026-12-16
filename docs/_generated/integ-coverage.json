@@ -11328,6 +11328,7 @@
         "s3-retry-own-bucket",
         "s3-subconfig-removal",
         "s3-tables",
+        "s3-vectors",
         "state-destroy",
         "stream-delete-redeploy",
         "synthetics-canary",
@@ -11613,6 +11614,9 @@
           "literal"
         ],
         "s3-tables": [
+          "l2"
+        ],
+        "s3-vectors": [
           "l2"
         ],
         "state-destroy": [

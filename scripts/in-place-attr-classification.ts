@@ -519,6 +519,7 @@ const HAND_CLASSIFICATION: Classification = {
       ['EngineVersion'],
       'unmeasured, taken conservatively: an engine upgrade may move the serverless platform'
     ),
+    PortAsString: movedBy(['Port'], 'ModifyDBCluster moves the cluster to the new port'),
   },
   'AWS::DocDB::DBInstance': {
     Endpoint: FIXED_ENDPOINT,
@@ -799,7 +800,7 @@ const HAND_CLASSIFICATION: Classification = {
     Status: OPERATIONAL_STATUS,
     StatusReason: OPERATIONAL_STATUS,
   },
-  'AWS::Logs::LogGroup': { Arn: ARN },
+  'AWS::Logs::LogGroup': { Arn: ARN, LogGroupArn: ARN },
   'AWS::Neptune::DBCluster': {
     ClusterResourceId: ID,
     Endpoint: FIXED_ENDPOINT,

@@ -183,6 +183,7 @@ export const HAND_MOVED_ATTR_LIFETIMES: Readonly<
   },
   'AWS::DocDB::DBCluster': {
     ServerlessV2PlatformVersion: status('a platform level'),
+    PortAsString: PORT,
   },
   'AWS::EC2::Subnet': {
     // A list: no token to match, so its readers are neither moved nor named.

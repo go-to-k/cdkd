@@ -512,6 +512,7 @@ const NOT_A_ROLE: Readonly<Record<string, { readonly paths: string; readonly is:
   'AWS::Bedrock::Prompt': { paths: 'Variants[].TemplateConfiguration.Chat.Messages[].Role', is: 'a chat message role (user / assistant)' },
   'AWS::Bedrock::PromptVersion': { paths: 'Variants[].TemplateConfiguration.Chat.Messages[].Role', is: 'a chat message role (user / assistant)' },
   'AWS::Cognito::IdentityPoolRoleAttachment': { paths: 'RoleMappings{}.Type', is: 'the role-mapping type enum (Token / Rules)' },
+  'AWS::Connect::EvaluationForm': { paths: 'TargetConfiguration.AutomatedParticipantRole', is: 'an automated participant enum (LEX_BOT / AI_AGENT / SYSTEM): the live DescribeType schema, us-east-1, 2026-12-16, definitions.EvaluationFormTargetConfiguration.properties.AutomatedParticipantRole' },
   'AWS::DataZone::Connection': { paths: 'Props.GlueProperties.GlueConnectionInput.AuthenticationConfiguration.CustomAuthenticationCredentials{}', is: 'custom authentication credential values' },
   'AWS::DynamoDB::GlobalTable': { paths: 'GlobalSecondaryIndexes[].KeySchema[].KeyType KeySchema[].KeyType LocalSecondaryIndexes[].KeySchema[].KeyType', is: 'a key type enum (HASH / RANGE)' },
   'AWS::DynamoDB::Table': { paths: 'GlobalSecondaryIndexes[].KeySchema[].KeyType KeySchema[].KeyType LocalSecondaryIndexes[].KeySchema[].KeyType VectorIndexes[].SearchSchema[].SearchSchemaElementType', is: 'a key or search-schema element type enum (HASH / RANGE)' },

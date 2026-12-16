@@ -352,6 +352,19 @@ export const CFN_ENFORCED_COMBINATOR_PATHS: ReadonlyMap<string, ReadonlySet<stri
       'AuthorizerConfiguration.CustomJWTAuthorizer.PrivateEndpointOverrides.PrivateEndpoint.SelfManagedLatticeResource',
     ]),
   ],
+  // #8389: an empty block at each of these paths failed early validation.
+  [
+    'AWS::CleanRooms::IntermediateTable',
+    new Set([
+      'AnalysisRules.Policy.V1.Custom',
+      'AnalysisRules.Policy.V1.Custom.AggregationThresholds',
+      'AnalysisRules.Policy.V1.Custom.AggregationThresholds.OutputColumnThresholds',
+      'AnalysisRules.Policy.V1.Custom.ComparisonControls',
+      'AnalysisRules.Policy.V1.Custom.DifferentialPrivacy',
+      'AnalysisRules.Policy.V1.Custom.DifferentialPrivacy.Columns',
+      'PopulationAnalysisConfiguration.JobParameters',
+    ]),
+  ],
 ]);
 
 /**

@@ -81,7 +81,6 @@ export const REVERT_NO_PLACEHOLDERS: Record<string, string> = {
   'AWS::Route53::RecordSet': ONLY_REPORTED,
   'AWS::Route53::RecordSetGroup': ONLY_REPORTED,
   'AWS::S3::BucketPolicy': ONLY_REPORTED,
-  'AWS::S3Vectors::VectorBucket': ONLY_REPORTED,
   'AWS::SNS::Subscription': ONLY_REPORTED,
   'AWS::SNS::TopicPolicy': ONLY_REPORTED,
   'AWS::SQS::QueuePolicy': ONLY_REPORTED,

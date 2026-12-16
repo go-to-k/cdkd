@@ -1,7 +1,7 @@
 {
   "summary": {
-    "types": 340,
-    "clean": 259,
+    "types": 341,
+    "clean": 260,
     "refuses": 30,
     "no-mutable-property": 43,
     "not-measured": 0,
@@ -2061,6 +2061,13 @@
       "measured": "2026-12-06"
     },
     {
+      "type": "AWS::S3Vectors::VectorBucket",
+      "probe": "LoggingConfiguration.TargetPrefix (PutVectorBucketLogging): drift --revert",
+      "result": "clean",
+      "issue": 8389,
+      "measured": "2026-12-16"
+    },
+    {
       "type": "AWS::S3Vectors::VectorBucketPolicy",
       "probe": "Policy (PutVectorBucketPolicy): drift --revert",
       "result": "clean",
@@ -2485,7 +2492,7 @@
   ],
   "population": {
     "types": 1860,
-    "measured": 332,
+    "measured": 333,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",
@@ -2776,7 +2783,6 @@
       "AWS::S3::MultiRegionAccessPoint",
       "AWS::S3Files::AccessPoint",
       "AWS::S3Tables::Namespace",
-      "AWS::S3Vectors::VectorBucket",
       "AWS::SES::EmailIdentityCertificate",
       "AWS::SES::MailManagerAddonInstance",
       "AWS::SES::MailManagerAddonSubscription",

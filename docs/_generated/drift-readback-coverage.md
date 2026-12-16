@@ -13,8 +13,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 ## Summary
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
-- Handled properties classified: **1626**
-- Named on the readback path: **1474**
+- Handled properties classified: **1627**
+- Named on the readback path: **1475**
 - Declared unreadable by `getDriftUnknownPaths`: **128**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
@@ -195,7 +195,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::S3Tables::Namespace` | `S3TablesProvider` | Namespace, TableBucketARN |  |
 | `AWS::S3Tables::Table` | `S3TablesProvider` | Compaction, Format, Name, Namespace, OpenTableFormat, SnapshotManagement, TableBucketARN, TableName, Tags | IcebergMetadata, StorageClassConfiguration, WithoutMetadata |
 | `AWS::S3Tables::TableBucket` | `S3TablesProvider` | EncryptionConfiguration, LoggingConfiguration, MetricsConfiguration, ReplicationConfiguration, StorageClassConfiguration, TableBucketName, Tags, UnreferencedFileRemoval |  |
-| `AWS::S3Vectors::VectorBucket` | `S3VectorsProvider` | EncryptionConfiguration, Tags, VectorBucketName |  |
+| `AWS::S3Vectors::VectorBucket` | `S3VectorsProvider` | EncryptionConfiguration, LoggingConfiguration, Tags, VectorBucketName |  |
 | `AWS::Scheduler::Schedule` | `SchedulerScheduleProvider` | Description, EndDate, FlexibleTimeWindow, GroupName, KmsKeyArn, Name, ScheduleExpression, ScheduleExpressionTimezone, StartDate, State, Target |  |
 | `AWS::SecretsManager::Secret` | `SecretsManagerSecretProvider` | Description, KmsKeyId, Name, ReplicaRegions, Tags, Type | GenerateSecretString, SecretString |
 | `AWS::ServiceDiscovery::HttpNamespace` | `ServiceDiscoveryProvider` | Description, Name, Tags |  |

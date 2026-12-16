@@ -128,6 +128,10 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
     'AWS::DLM::LifecyclePolicy',
     '{"CrossRegionCopyTargets":"array","CrossRegionCopyTargets[]":"object","Exclusions":"object","Exclusions.ExcludeTags":"array","Exclusions.ExcludeTags[]":"object","Exclusions.ExcludeVolumeTypes":"array","PolicyDetails":"object","PolicyDetails.Actions":"array","PolicyDetails.Actions[]":"object","PolicyDetails.Actions[].CrossRegionCopy":"array","PolicyDetails.Actions[].CrossRegionCopy[]":"object","PolicyDetails.Actions[].CrossRegionCopy[].EncryptionConfiguration":"object","PolicyDetails.Actions[].CrossRegionCopy[].RetainRule":"object","PolicyDetails.CrossRegionCopyTargets":"array","PolicyDetails.CrossRegionCopyTargets[]":"object","PolicyDetails.EventSource":"object","PolicyDetails.EventSource.Parameters":"object","PolicyDetails.EventSource.Parameters.SnapshotOwner":"array","PolicyDetails.Exclusions":"object","PolicyDetails.Exclusions.ExcludeTags":"array","PolicyDetails.Exclusions.ExcludeTags[]":"object","PolicyDetails.Exclusions.ExcludeVolumeTypes":"array","PolicyDetails.Parameters":"object","PolicyDetails.Parameters.ExcludeDataVolumeTags":"array","PolicyDetails.Parameters.ExcludeDataVolumeTags[]":"object","PolicyDetails.ResourceLocations":"array","PolicyDetails.ResourceTypes":"array","PolicyDetails.Schedules":"array","PolicyDetails.Schedules[]":"object","PolicyDetails.Schedules[].ArchiveRule":"object","PolicyDetails.Schedules[].ArchiveRule.RetainRule":"object","PolicyDetails.Schedules[].ArchiveRule.RetainRule.RetentionArchiveTier":"object","PolicyDetails.Schedules[].CreateRule":"object","PolicyDetails.Schedules[].CreateRule.Scripts":"array","PolicyDetails.Schedules[].CreateRule.Scripts[]":"object","PolicyDetails.Schedules[].CreateRule.Scripts[].Stages":"array","PolicyDetails.Schedules[].CreateRule.Times":"array","PolicyDetails.Schedules[].CrossRegionCopyRules":"array","PolicyDetails.Schedules[].CrossRegionCopyRules[]":"object","PolicyDetails.Schedules[].CrossRegionCopyRules[].DeprecateRule":"object","PolicyDetails.Schedules[].CrossRegionCopyRules[].RetainRule":"object","PolicyDetails.Schedules[].DeprecateRule":"object","PolicyDetails.Schedules[].FastRestoreRule":"object","PolicyDetails.Schedules[].FastRestoreRule.AvailabilityZoneIds":"array","PolicyDetails.Schedules[].FastRestoreRule.AvailabilityZones":"array","PolicyDetails.Schedules[].RetainRule":"object","PolicyDetails.Schedules[].ShareRules":"array","PolicyDetails.Schedules[].ShareRules[]":"object","PolicyDetails.Schedules[].ShareRules[].TargetAccounts":"array","PolicyDetails.Schedules[].TagsToAdd":"array","PolicyDetails.Schedules[].TagsToAdd[]":"object","PolicyDetails.Schedules[].VariableTags":"array","PolicyDetails.Schedules[].VariableTags[]":"object","PolicyDetails.TargetTags":"array","PolicyDetails.TargetTags[]":"object","Tags":"array","Tags[]":"object"}',
   ],
+  [
+    'AWS::DocDB::DBCluster',
+    '{"AvailabilityZones":"array","EnableCloudwatchLogsExports":"array","ServerlessV2ScalingConfiguration":"object","Tags":"array","Tags[]":"object","VpcSecurityGroupIds":"array"}',
+  ],
   ['AWS::DocDB::DBInstance', '{"Tags":"array","Tags[]":"object"}'],
   ['AWS::DocDB::DBSubnetGroup', '{"SubnetIds":"array","Tags":"array","Tags[]":"object"}'],
   [
@@ -393,7 +397,7 @@ export const PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<string, stri
   ],
   [
     'AWS::S3Vectors::VectorBucket',
-    '{"EncryptionConfiguration":"object","Tags":"array","Tags[]":"object"}',
+    '{"EncryptionConfiguration":"object","LoggingConfiguration":"object","LoggingConfiguration.TargetObjectKeyFormat":"object","LoggingConfiguration.TargetObjectKeyFormat.PartitionedPrefix":"object","Tags":"array","Tags[]":"object"}',
   ],
   [
     'AWS::Scheduler::Schedule',
@@ -1232,7 +1236,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ],
   [
     'AWS::CleanRooms::IntermediateTable',
-    '{"AnalysisRules":{"$":"array","[]":{"$":"object","Policy":{"$":"object","V1":{"$":"object","Custom":{"$":"object","AggregationThresholds":{"$":"array","[]":{"$":"object","IdentityColumns":{"$":"array"},"OutputColumnThresholds":{"$":"array","[]":{"$":"object"}}}},"AllowedAnalyses":{"$":"array"},"AllowedAnalysisProviders":{"$":"array"},"AllowedResultReceivers":{"$":"array"},"ComparisonControls":{"$":"object","AllowedColumnComparisonColumns":{"$":"array"},"AllowedLiteralComparisonColumns":{"$":"array"}},"DifferentialPrivacy":{"$":"object","Columns":{"$":"array","[]":{"$":"object"}}},"DisallowedOutputColumns":{"$":"array"}}}}}},"PopulationAnalysisConfiguration":{"$":"object","SqlParameters":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
+    '{"AnalysisRules":{"$":"array","[]":{"$":"object","Policy":{"$":"object","V1":{"$":"object","Custom":{"$":"object","AggregationThresholds":{"$":"array","[]":{"$":"object","IdentityColumns":{"$":"array"},"OutputColumnThresholds":{"$":"array","[]":{"$":"object"}}}},"AllowedAnalyses":{"$":"array"},"AllowedAnalysisProviders":{"$":"array"},"AllowedResultReceivers":{"$":"array"},"ComparisonControls":{"$":"object","AllowedColumnComparisonColumns":{"$":"array"},"AllowedLiteralComparisonColumns":{"$":"array"}},"DifferentialPrivacy":{"$":"object","Columns":{"$":"array","[]":{"$":"object"}}},"DisallowedOutputColumns":{"$":"array"}}}}}},"PopulationAnalysisConfiguration":{"$":"object","JobParameters":{"$":"object"},"SqlParameters":{"$":"object"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::CleanRooms::Membership',
@@ -1534,7 +1538,7 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
   ['AWS::Config::DeliveryChannel', '{"ConfigSnapshotDeliveryProperties":{"$":"object"}}'],
   [
     'AWS::Config::OrganizationConfigRule',
-    '{"ExcludedAccounts":{"$":"array"},"OrganizationCustomPolicyRuleMetadata":{"$":"object","DebugLogDeliveryAccounts":{"$":"array"},"OrganizationConfigRuleTriggerTypes":{"$":"array"},"ResourceTypesScope":{"$":"array"}},"OrganizationCustomRuleMetadata":{"$":"object","OrganizationConfigRuleTriggerTypes":{"$":"array"},"ResourceTypesScope":{"$":"array"}},"OrganizationManagedRuleMetadata":{"$":"object","ResourceTypesScope":{"$":"array"}}}',
+    '{"ExcludedAccounts":{"$":"array"},"OrganizationCustomPolicyRuleMetadata":{"$":"object","DebugLogDeliveryAccounts":{"$":"array"},"OrganizationConfigRuleTriggerTypes":{"$":"array"},"ResourceTypesScope":{"$":"array"}},"OrganizationCustomRuleMetadata":{"$":"object","OrganizationConfigRuleTriggerTypes":{"$":"array"},"ResourceTypesScope":{"$":"array"}},"OrganizationManagedRuleMetadata":{"$":"object","ResourceTypesScope":{"$":"array"}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
     'AWS::Config::RemediationConfiguration',

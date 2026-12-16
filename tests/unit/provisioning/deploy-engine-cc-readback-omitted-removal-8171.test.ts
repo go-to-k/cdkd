@@ -531,6 +531,14 @@ describe('a generated sample of the population through both entry points (#8171)
         .filter((p) => p.length === 1)
         .map((p) => p[0]!)
     );
+  const holdsCreateOnly = (type: string): Set<string> =>
+    new Set(
+      (
+        (readJson('tests/fixtures/cfn-registry-create-only-paths.json')['types'] as Record<string, string[][]>)[
+          type
+        ] ?? []
+      ).map((p) => p[0]!)
+    );
   const { FALLBACK_NAME_RULES } = await import('../../../src/provisioning/resource-name/fallback-rules.js');
   const VALUE = 'cdkd-8171-sample';
   // Every 150th row the module would refuse once proven: spread over the population.
@@ -543,8 +551,12 @@ describe('a generated sample of the population through both entry points (#8171)
     // another path (seen once the sample shifted onto OpenSearchServerless
     // SecurityConfig, go-to-k/cdkd#8169).
     if (Object.hasOwn(FALLBACK_NAME_RULES, type)) continue;
+    // A key holding a create-only path, nested ones included, is skipped: removing it
+    // replaces the resource, so a stateful type's plan stops at
+    // STATEFUL_REPLACE_BLOCKED first (seen once a schema refresh moved the
+    // sample onto `AWS::MSK::Channel` S3DestinationConfiguration, PR #8389).
     const skip = new Set([
-      ...fixed('cfn-registry-create-only-paths.json', type),
+      ...holdsCreateOnly(type),
       ...fixed('cfn-registry-read-only-paths.json', type),
     ]);
     for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {
@@ -593,5 +605,25 @@ describe('a generated sample of the population through both entry points (#8171)
       }
     }
     expect(missed).toEqual([]);
+  });
+
+  it('skips a key holding a nested create-only path: its removal is a replacement, refused as one', async () => {
+    // The excluded shape, pinned so the skip cannot hide a regression: a
+    // stateful type's key holding only nested create-only paths.
+    const type = 'AWS::MSK::Channel';
+    const property = 'S3DestinationConfiguration';
+    expect(holdsCreateOnly(type).has(property)).toBe(true);
+    expect(fixed('cfn-registry-create-only-paths.json', type).has(property)).toBe(false);
+    expect(rows.some((r) => r.type === type && r.property === property)).toBe(false);
+    const rec = record(type, { [property]: VALUE }, { observedProperties: {}, ccReadModelOmittedKeys: [property] });
+    const p = provider();
+    let code: string | undefined;
+    try {
+      await makeEngine(p, backend({ R: rec })).deploy(STACK, template(type, {}));
+    } catch (error) {
+      code = (error as { code?: string }).code;
+    }
+    expect(code).toBe('STATEFUL_REPLACE_BLOCKED');
+    expect(p['update']!.mock.calls.length).toBe(0);
   });
 });

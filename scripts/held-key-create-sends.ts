@@ -144,7 +144,7 @@ export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::S3Tables::Namespace': ['CreateNamespaceCommand'],
   'AWS::S3Tables::Table': ['CreateTableCommand', 'PutTableMaintenanceConfigurationCommand'],
   'AWS::S3Tables::TableBucket': ['CreateTableBucketCommand', 'PutTableBucketLoggingCommand', 'PutTableBucketMaintenanceConfigurationCommand', 'PutTableBucketMetricsConfigurationCommand', 'PutTableBucketReplicationCommand'],
-  'AWS::S3Vectors::VectorBucket': ['CreateVectorBucketCommand'],
+  'AWS::S3Vectors::VectorBucket': ['CreateVectorBucketCommand', 'PutVectorBucketLoggingCommand'],
   'AWS::Scheduler::Schedule': ['CreateScheduleCommand'],
   'AWS::SecretsManager::Secret': ['CreateSecretCommand'],
   'AWS::ServiceDiscovery::HttpNamespace': ['CreateHttpNamespaceCommand'],

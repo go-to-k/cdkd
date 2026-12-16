@@ -23,8 +23,8 @@
     "regenerations of the `types` block."
   ],
   "types": {
-    "AWS::IAM::Role": [
-      "MaxSigninSessionDuration"
+    "AWS::S3Vectors::VectorBucket": [
+      "LoggingConfiguration"
     ]
   },
   "bogusTolerated": {

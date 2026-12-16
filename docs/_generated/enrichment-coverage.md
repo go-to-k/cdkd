@@ -21,7 +21,7 @@ Gap severity depends on the tier. A gap on an **SDK-backed** type (`sdk-fallback
 - No computed attribute (Ref == physicalId is correct): **19**
 - **Pure-CC latent gaps (unenriched-computed, blocks CI): 0**
 - SDK-fallback gaps (informational, #614 path only): **82**
-- Types with allow-listed (not-a-gap) attributes: **94**
+- Types with allow-listed (not-a-gap) attributes: **93**
 
 ## Pure-CC latent gaps
 
@@ -51,7 +51,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Cognito::UserPool` | `Arn`, `ProviderName`, `ProviderURL` |
 | `AWS::Connect::Instance` | `CreatedTime`, `Id`, `InstanceStatus`, `ServiceRole` |
 | `AWS::DLM::LifecyclePolicy` | `Arn` |
-| `AWS::DocDB::DBCluster` | `ClusterResourceId`, `Endpoint`, `ReadEndpoint`, `ServerlessV2PlatformVersion` |
+| `AWS::DocDB::DBCluster` | `ClusterResourceId`, `Endpoint`, `PortAsString`, `ReadEndpoint`, `ServerlessV2PlatformVersion` |
 | `AWS::DocDB::DBInstance` | `Endpoint`, `Port` |
 | `AWS::DynamoDB::GlobalTable` | `Arn`, `StreamArn`, `TableId` |
 | `AWS::DynamoDB::Table` | `Arn` |
@@ -159,7 +159,7 @@ SDK-backed types whose computed attribute is unenriched: only exposed on the #61
 | `AWS::Cognito::UserPool` | yes | sdk-fallback-gap | `Arn` (GAP), `ProviderName` (GAP), `ProviderURL` (GAP), `UserPoolId` (allow) |
 | `AWS::Connect::Instance` | yes | sdk-fallback-gap | `Arn` (allow), `CreatedTime` (GAP), `Id` (GAP), `InstanceStatus` (GAP), `ServiceRole` (GAP) |
 | `AWS::DLM::LifecyclePolicy` | yes | sdk-fallback-gap | `Arn` (GAP), `PolicyId` (allow) |
-| `AWS::DocDB::DBCluster` | yes | sdk-fallback-gap | `ClusterResourceId` (GAP), `Endpoint` (GAP), `Id` (allow), `ReadEndpoint` (GAP), `ServerlessV2PlatformVersion` (GAP) |
+| `AWS::DocDB::DBCluster` | yes | sdk-fallback-gap | `ClusterResourceId` (GAP), `Endpoint` (GAP), `PortAsString` (GAP), `ReadEndpoint` (GAP), `ServerlessV2PlatformVersion` (GAP) |
 | `AWS::DocDB::DBInstance` | yes | sdk-fallback-gap | `Endpoint` (GAP), `Port` (GAP) |
 | `AWS::DocDB::DBSubnetGroup` | yes | no-computed-attr | _(none)_ |
 | `AWS::DynamoDB::GlobalTable` | yes | sdk-fallback-gap | `Arn` (GAP), `StreamArn` (GAP), `TableId` (GAP) |
