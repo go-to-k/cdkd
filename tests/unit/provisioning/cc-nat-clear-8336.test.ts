@@ -5,6 +5,7 @@ import {
 } from '@aws-sdk/client-cloudcontrol';
 import fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { withRetry } from '../../../src/deployment/retry.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { waitUnlessInterrupted } from '../../../src/provisioning/cloud-control/handler-settle.js';
 import { confirmNatClear } from '../../../src/provisioning/cloud-control/nat-clear.js';
@@ -35,8 +36,8 @@ const ADDRESSES = ['10.0.1.42'];
 const STALE = { ...EMPTY, SecondaryPrivateIpAddressCount: 1, SecondaryPrivateIpAddresses: ADDRESSES };
 
 describe('Cloud Control NAT clear observations (#8336)', () => {
-  // ConfirmVisible (CdkdNatClear.tla:66) -> every readable clear within the budget succeeds.
-  // ConfirmedRead (CdkdNatClear.tla:72) -> stale, unknown and interrupted reads cannot confirm.
+  // ConfirmVisible (CdkdNatClear.tla:67) -> every readable clear within the budget succeeds.
+  // ConfirmedRead (CdkdNatClear.tla:73) -> stale, unknown and interrupted reads cannot confirm.
   it('matches nat-clear/N for every visibility tick and first fault, with bounded waits and reads', async () => {
     const faults = [
       { tick: 0, kind: 'none' },
@@ -186,13 +187,20 @@ describe('CloudControlProvider.update NAT clear (#8336)', () => {
     expect(result.attributes).not.toHaveProperty('SecondaryPrivateIpAddresses');
   });
 
-  it('fails a stale clear after three reads and never resends the write', async () => {
+  it('never resends a stale clear even when the logical ID matches a retry pattern', async () => {
     const { provider, afterSuccess } = serve(STALE);
+    const id = 'DependencyViolationNat';
+    const retrySleep = vi.fn().mockResolvedValue(undefined);
     await expect(
-      provider.update('Nat', ID, TYPE, desired, oldProperties, { desiredFromAwsReadback: true })
+      withRetry(
+        () => provider.update(id, ID, TYPE, desired, oldProperties, { desiredFromAwsReadback: true }),
+        id,
+        { maxRetries: 1, sleep: retrySleep }
+      )
     ).rejects.toThrow(/could not confirm removal.*Check the gateway in EC2/);
 
     expect(writes()).toHaveLength(1);
+    expect(retrySleep).not.toHaveBeenCalled();
     expect(afterSuccess).toEqual(['5000', 'GetResource', '5000', 'GetResource', '5000', 'GetResource']);
   });
 

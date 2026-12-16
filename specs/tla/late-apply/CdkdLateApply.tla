@@ -42,7 +42,7 @@
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
          unapplied-update.ts:140).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:890), and the record marks it
+         names P (`leftUnsettled`, update.ts:892), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:272;
@@ -97,7 +97,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:880) instead of keeping it. *)
+         unapplied member (update.ts:882) instead of keeping it. *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm

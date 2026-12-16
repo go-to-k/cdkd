@@ -814,11 +814,13 @@ export async function updateInIdLogScope(
             (ms) => this.sleep(ms)
           );
           if (!cleared)
-            throw new ProvisioningError(
-              `Failed to update resource ${logicalId}: Cloud Control reported success but cdkd could not confirm removal of the secondary NAT gateway addresses. Check the gateway in EC2, then repeat the drift check.`,
-              resourceType,
-              logicalId,
-              physicalId
+            throw markNonRetryable(
+              new ProvisioningError(
+                `Failed to update resource ${logicalId}: Cloud Control reported success but cdkd could not confirm removal of the secondary NAT gateway addresses. Check the gateway in EC2, then repeat the drift check.`,
+                resourceType,
+                logicalId,
+                physicalId
+              )
             );
           result.attributes = cleared;
         }

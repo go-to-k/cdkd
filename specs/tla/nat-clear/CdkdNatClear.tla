@@ -14,8 +14,9 @@
      ReadAgain  nat-clear.ts:28-32 waits 5 seconds, then makes one GetResource
                 call. An interruption or an unreadable response ends polling.
      Finish     nat-clear.ts:16-31 stops on a clear read, an unknown read, an
-                interruption, or exhaustion. update.ts:804-825 requires a clear read
-                to confirm the update. No action sends a second update.
+                interruption, or exhaustion. update.ts:804-827 requires a clear read
+                to confirm the update. Failure is non-retryable, even if
+                the logical ID matches a retry pattern.
 
    visibleAt is the first tick with a readable observation of the clear,
    from 0 (already visible at SUCCESS) through 4 (still stale at the last
