@@ -167,13 +167,9 @@ live_value() { # usage: live_value <logicalId> <physicalId>
     *) echo "FAIL: live_value has no arm for $1" >&2; return 1 ;;
   esac
 }
-# The value (a|b) a phase declares on a subject, as the stack's
-# VALUE_BY_PHASE / DELIVERY_VALUE_BY_PHASE do: the delivery keeps its value at
-# `pinned`, because Cloud Control cannot update it.
+# The value each phase declares for all four subjects.
 value_of() { # usage: value_of <logicalId> <phase>
   case "$1:$2" in
-    RerouteDelivery:pinned) printf 'b' ;;
-    RerouteDelivery:flip) printf 'a' ;;
     *:base | *:announce | *:pinned) printf 'a' ;;
     *:seed | *:flip) printf 'b' ;;
     *) echo "FAIL: value_of has no arm for $1:$2" >&2; return 1 ;;
@@ -432,9 +428,7 @@ fi
 echo "    OK: plan says 'returning to SDK provider' for all four"
 
 echo "==> Phase 4: --pin-cc-api DECLINES each flip"
-# The delivery is unchanged here: Cloud Control's update handler refuses every
-# update of a delivery to a log group (see DELIVERY_VALUE_BY_PHASE in the
-# stack), so only the other three exercise the pin.
+# #8333: a tag-only delivery update must omit the S3 defaults for this log group.
 env CDKD_TEST_PHASE=pinned \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     "${PIN_FLAGS[@]}" --yes
@@ -450,10 +444,9 @@ for i in "${!SUBJECTS[@]}"; do
     exit 1
   }
 done
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy (as
-# it is, by design, for the delivery).
+# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_live_values "phase 4 (CC update)" pinned
-echo "    OK: all four still on Cloud Control, the three updates applied via CC"
+echo "    OK: all four still on Cloud Control, all four updates applied via CC"
 
 # The source and the destination keep their names, and so their ARNs, across a
 # recreate: a tag cdkd does not manage, set now, is what a recreate in phase 5

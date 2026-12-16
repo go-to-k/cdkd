@@ -247,7 +247,7 @@ export async function runRevert(
     )
   );
 
-  // A drifted key unset at capture needs a known reset or an SDK update
+  // A drifted key unset at capture needs a known reset or an update
   // that restores its alternate (#8266). Otherwise refuse the resource in
   // the plan and before any update. No AWS call.
   const unsetKeys = new Map<DriftedOutcome, UnsetKeyRevert>();

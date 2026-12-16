@@ -240,6 +240,9 @@ value out of band, reverting, and reading it back.
 - When AWS cannot represent the unset state, the revert refuses the resource
   and says why. S3 cannot turn versioning off once it has been enabled; it can
   only be suspended.
+- If you changed an EBS volume from gp2 to gp3 outside cdkd, Cloud Control
+  restores gp2 and drops the gp3-only `Throughput` in the same update.
+  Removing `Throughput` alone would keep its value on gp3.
 - An SDK update can also restore a different setting that takes the place
   of the live one. For example, if you changed an EC2 route from a transit
   gateway to an internet gateway, `--revert` restores the transit gateway

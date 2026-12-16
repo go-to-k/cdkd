@@ -3,7 +3,7 @@
 # the L2-synthesized types to every Cloud Control-routed one. Regenerating only removes lines
 # (a type measured, derived from its schema, or gone) and lowers the ceiling with them; a type
 # a registry or coverage refresh adds is measured into scripts/cc-update-measurements.ts.
-# Ceiling: 1182
+# Ceiling: 1178
 AWS::ACMPCA::CertificateAuthority
 AWS::ACMPCA::CertificateAuthorityActivation
 AWS::AIOps::InvestigationGroup
@@ -85,7 +85,6 @@ AWS::Athena::DataCatalog
 AWS::Athena::PreparedStatement
 AWS::AuditManager::Assessment
 AWS::AuditManager::AssessmentFramework
-AWS::AutoScaling::AutoScalingGroup
 AWS::AutoScalingPlans::ScalingPlan
 AWS::B2BI::Capability
 AWS::B2BI::Partnership
@@ -195,7 +194,6 @@ AWS::CloudFront::AnycastIpList
 AWS::CloudFront::ConnectionFunction
 AWS::CloudFront::ConnectionGroup
 AWS::CloudFront::ContinuousDeploymentPolicy
-AWS::CloudFront::Distribution
 AWS::CloudFront::DistributionTenant
 AWS::CloudFront::FieldLevelEncryptionConfig
 AWS::CloudFront::FieldLevelEncryptionProfile
@@ -379,7 +377,6 @@ AWS::DirectoryService::SimpleAD
 AWS::DocDB::EventSubscription
 AWS::DocDB::GlobalCluster
 AWS::DocDBElastic::Cluster
-AWS::DynamoDB::GlobalTable
 AWS::EC2::ApplicationStatusCheck
 AWS::EC2::CapacityReservation
 AWS::EC2::CapacityReservationFleet
@@ -680,7 +677,6 @@ AWS::Lightsail::StaticIp
 AWS::Location::APIKey
 AWS::Location::Map
 AWS::Logs::AccountPolicy
-AWS::Logs::Delivery
 AWS::Logs::LogAnomalyDetector
 AWS::Logs::ScheduledQuery
 AWS::Logs::StorageTierPolicy

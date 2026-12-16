@@ -407,6 +407,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-20',
   },
   {
+    type: 'AWS::AutoScaling::AutoScalingGroup',
+    probe: 'MaxSize (UpdateAutoScalingGroup)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8335,
+    measured: '2026-12-16',
+    note: 'A pinned group with zero instances refused MaxSize 1 to 2 with SuspendedProcesses: []. Removing the empty list in the same patch succeeded and read back MaxSize 2 and the empty list.',
+  },
+  {
     type: 'AWS::AutoScaling::LifecycleHook',
     probe: 'HeartbeatTimeout (PutLifecycleHook)',
     result: 'clean',
@@ -644,6 +653,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 8310,
     measured: '2026-12-15',
+  },
+  {
+    type: 'AWS::CloudFront::Distribution',
+    probe: 'DistributionConfig.Comment (UpdateDistribution)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8337,
+    measured: '2026-12-16',
+    note: 'The deploy succeeded. The drift revert failed because the default certificate reads back SslSupportMethod vip without a custom certificate. Removing the method in the comment patch succeeded and preserved the default certificate.',
   },
   {
     type: 'AWS::CloudFront::Function',
@@ -1017,6 +1035,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-12-15',
   },
   {
+    type: 'AWS::DynamoDB::GlobalTable',
+    probe: 'WriteOnDemandThroughputSettings.MaxWriteRequestUnits (UpdateTable)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8334,
+    measured: '2026-12-16',
+    note: 'The deploy succeeded. The drift revert failed validation on GlobalTableSettingsReplicationMode ENABLED_WITH_OVERRIDES. Removing it from each replica in the write-limit patch succeeded, with both regions reporting 500 and unchanged table IDs.',
+  },
+  {
     type: 'AWS::DynamoDB::Table',
     probe: 'ProvisionedThroughput.ReadCapacityUnits (UpdateTable)',
     result: 'clean',
@@ -1236,7 +1263,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     fix: 'cc-read-back-default-paths',
     issue: 7237,
     measured: '2026-11-29',
-    note: 'read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes")',
+    note: 'read-back Iops (gp2 baseline, gp3 3000) and gp3 Throughput (125) the template omits; ModifyVolume refuses them beside gp2 ("The parameter iops is not supported for gp2 volumes"). A tag-only gp3 update with both removals failed with "No modifications specified" (#8380). Tag-only patches kept performance and succeeded for gp2 and gp3, including a standby zone with and without its configuration replayed (2026-12-16).',
   },
   {
     type: 'AWS::ECR::Repository',
@@ -1826,6 +1853,15 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 7798,
     measured: '2026-12-06',
+  },
+  {
+    type: 'AWS::Logs::Delivery',
+    probe: 'RecordFields (UpdateDeliveryConfiguration)',
+    result: 'refuses',
+    fix: 'cc-read-back-default-paths',
+    issue: 8333,
+    measured: '2026-12-16',
+    note: 'A log-group delivery refused an extra field with the S3 read-back defaults. Removing only S3SuffixPath failed too. Removing both it and S3EnableHiveCompatiblePath succeeded and GetDelivery returned both fields.',
   },
   {
     type: 'AWS::Logs::DeliveryDestination',
