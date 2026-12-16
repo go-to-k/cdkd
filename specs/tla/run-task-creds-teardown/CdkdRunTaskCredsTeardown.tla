@@ -17,14 +17,23 @@
      Begin    :581-582 (Guard: `if (cleanupPromise || state.closing) return;`
               before `channelsInFlight = resolveTaskCredentialChannels(...)`)
      Mkdir    local-profile-credentials-file.ts:175 (`mkdtemp`, then the write)
-     Resolve  :598 (`channels = await channelsInFlight`)
-     Start    :601 (SkipStart: `if (cleanupPromise) return;`), then :642
+     Resolve  :598 (`channels = await channelsInFlight`); with SkipStart =
+              "early" (e2961c05c..19ef07023) a start check followed it here
+     Prepare  :610 and :617, the awaits between the resolution and the start
+              (the host-gateway probe, `--image-override`'s build)
+     Start    :643 (SkipStart = "late": the check with no await before the
+              runner), then :646 `runEcsTask`
      Signal   :474 (`void cleanup().then(() => process.exit(...))`)
-     Finish   :699 (the `finally`'s `await cleanup()`)
+     Finish   :703 (the `finally`'s `await cleanup()`)
      Dispose  :212 (Await: `channels ?? await channelsInFlight`; off:
               `channels` only)
      Exit     the `process.exit` at :474 once the teardown's later awaits
               (to :258, `flushStdio`) return: the body may still run first
+
+   Configs: R is the code now. R-prefix is the code before the review rounds
+   (no fix). R-guard-prefix is e2961c05c (Await, the early start check, no
+   Guard). R-start-prefix is 19ef07023 (Await, Guard, the early check).
+   R-await-prefix switches off Await alone.
 
    Assumptions: a rejected resolution removes its own directory (the writer's
    `onDirRemoved`), so only the success path is modelled; one signal (the
@@ -32,7 +41,7 @@
    awaits before `Begin` (the task-role assume, state reads) are one step. *)
 EXTENDS Naturals
 
-CONSTANTS Await, Guard, SkipStart
+CONSTANTS Await, Guard, SkipStart  \* SkipStart \in {"none", "early", "late"}
 VARIABLES body, dir, teardown, inFlight, lateStart
 vars == <<body, dir, teardown, inFlight, lateStart>>
 
@@ -57,8 +66,17 @@ Resolve == /\ Alive /\ body = "resolving" /\ dir = "exists"
            /\ body' = "resolved"
            /\ UNCHANGED <<dir, teardown, inFlight, lateStart>>
 
-Start == /\ Alive /\ body = "resolved"
-         /\ (SkipStart => teardown = "idle")
+\* The awaits after the resolution, each a point a signal can fall in. With
+\* SkipStart = "early" a check before them stops the body (not enabled).
+Prepare == /\ Alive /\ body = "resolved"
+           /\ (SkipStart = "early" => teardown = "idle")
+           /\ body' = "prepared"
+           /\ UNCHANGED <<dir, teardown, inFlight, lateStart>>
+
+\* With SkipStart = "late" the check and the runner call are one step: no
+\* await sits between them.
+Start == /\ Alive /\ body = "prepared"
+         /\ (SkipStart = "late" => teardown = "idle")
          /\ body' = "running"
          /\ lateStart' = (teardown # "idle")
          /\ UNCHANGED <<dir, teardown, inFlight>>
@@ -75,7 +93,7 @@ Finish == /\ body = "running" /\ teardown = "idle"
 \* flight is awaited (not enabled until it returns) and its file disposed.
 Dispose == /\ teardown = "running"
            /\ (Await /\ inFlight => body # "resolving")
-           /\ dir' = IF (body \in {"resolved", "running"}) /\ dir = "exists"
+           /\ dir' = IF (body \in {"resolved", "prepared", "running"}) /\ dir = "exists"
                         THEN "removed" ELSE dir
            /\ teardown' = "disposed"
            /\ UNCHANGED <<body, inFlight, lateStart>>
@@ -84,10 +102,10 @@ Exit == /\ teardown = "disposed"
         /\ teardown' = "exited"
         /\ UNCHANGED <<body, dir, inFlight, lateStart>>
 
-Next == Begin \/ Mkdir \/ Resolve \/ Start \/ Signal \/ Finish \/ Dispose \/ Exit
+Next == Begin \/ Mkdir \/ Resolve \/ Prepare \/ Start \/ Signal \/ Finish \/ Dispose \/ Exit
 Spec == Init /\ [][Next \/ (~Alive /\ UNCHANGED vars)]_vars
 
-TypeOK == /\ body \in {"pre", "resolving", "resolved", "running"}
+TypeOK == /\ body \in {"pre", "resolving", "resolved", "prepared", "running"}
           /\ dir \in {"none", "exists", "removed"}
           /\ teardown \in {"idle", "running", "disposed", "exited"}
 \* Once the process exits, no credentials file is left on disk.

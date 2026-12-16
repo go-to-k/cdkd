@@ -1180,6 +1180,34 @@ describe('localRunTaskCommand body: SIGTERM tears down what SIGINT does (go-to-k
     expect(io.exits[0]).toBe(130);
   });
 
+  it('a signal during an await after the credentials resolved (the host-gateway probe): no container starts, the file goes', async () => {
+    // go-to-k/cdkd#8421 review: the start was guarded right after the
+    // resolution, and the awaits after that guard let a signal through.
+    const io = captureProcess();
+    const { resolveHostGatewayExtraHosts } = await import('../../../src/local/docker-version.js');
+    let hostPath: string | undefined;
+    onCredsDirCreated.hook = (p): void => {
+      onCredsDirCreated.hook = undefined;
+      hostPath = p;
+    };
+    vi.mocked(resolveHostGatewayExtraHosts).mockImplementationOnce(async () => {
+      fire('SIGINT');
+      return [];
+    });
+    try {
+      await runTask();
+      await io.exitCalled;
+    } finally {
+      onCredsDirCreated.hook = undefined;
+      io.restore();
+    }
+    expect(hostPath, 'the case never wrote the file').toBeDefined();
+    createdCredsDirs.add(path.dirname(hostPath!));
+    expect(runEcsTaskMock).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(hostPath!))).toBe(false);
+    expect(io.exits[0]).toBe(130);
+  });
+
   it('removes its SIGTERM listener when the run ends', async () => {
     const before = process.listeners('SIGTERM').length;
     let during: number | undefined;

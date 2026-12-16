@@ -80,9 +80,12 @@ export async function resolveSidecarCredentials(
  *   no emulator-side role is assumed for the others; `ignoredInMixedMode`
  *   reports that no container takes the role at all.
  *
- * `callerIdentityNeeded` is whether a mixed-mode container keeping an
- * exception still takes the caller's real identity: none when the task role
- * covers every such container.
+ * `callerIdentityNeeded` is whether a mixed-mode container MAY take the
+ * caller's real identity: one keeping an exception that the task role does
+ * not cover, or any container when a task secret names an
+ * `AWS_ENDPOINT_URL_*` variable (the plan cannot see secret values, so such a
+ * run resolves the caller, and writes the `--profile` file, even when no
+ * container ends up taking either).
  *
  * It reads the env before dynamic references resolve, and `buildDockerRunArgs`
  * after; the two agree unless a reference resolves to `"real-aws"`.
@@ -187,9 +190,9 @@ export async function resolveTaskCredentialChannels(
     /** The task role assumed in AWS Emulator (go-to-k/cdkd#6147). */
     emulatorTaskCredentials?: TaskCredentials | undefined;
     /**
-     * Mixed mode: whether a container takes the caller's real identity — one
-     * that keeps an exception and gets no real task role. `false` skips the
-     * lookup; omitted, it runs.
+     * Mixed mode: whether a container may take the caller's real identity
+     * ({@link planTaskRoleCredentials}). `false` skips the lookup and the
+     * file; omitted, both run.
      */
     callerIdentityNeeded?: boolean;
   }
@@ -222,8 +225,10 @@ export async function resolveTaskCredentialChannels(
   // holds the caller's keys and nothing else, and `buildDockerRunArgs` mounts
   // it (without `AWS_PROFILE` in mixed mode) only into a container that takes
   // those keys: one keeping an exception and not taking the real task role. A
-  // container with no exception gets no file. Written only when some container takes the
-  // caller's identity (`callerIdentityNeeded`), so never for nothing.
+  // container with no exception gets no file. Written only when some container
+  // may take the caller's identity (`callerIdentityNeeded`). A task secret
+  // naming an `AWS_ENDPOINT_URL_*` variable makes that a may: the file can then
+  // be written and mounted nowhere, and is disposed with the run as usual.
   if (getActiveWorkloadAwsWiring()?.mixed) {
     // cdkd-local-env-identity: the caller's own identity, never the `--role-arn` role.
     const caller =

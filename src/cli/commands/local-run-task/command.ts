@@ -596,9 +596,6 @@ async function runTask(
       ).callerIdentityNeeded,
     });
     channels = await channelsInFlight;
-    // A signal arrived while the credentials resolved: the teardown has begun
-    // (and disposes the file), so start no container on it.
-    if (cleanupPromise) return;
 
     const runOpts = buildRunEcsTaskOptions(options, channels, {
       ...(envOverrides !== undefined && { envOverrides }),
@@ -637,6 +634,13 @@ async function runTask(
       );
     }
 
+    // A signal at any await since the credentials began to resolve (their
+    // resolution, the host-gateway probe, `--image-override`'s build) began
+    // the teardown, which disposes the file: start no container on it.
+    // Checked here, with no await before the runner call, so no signal can
+    // fall between the check and the start (go-to-k/cdkd#8421 review;
+    // `SkipStart = "late"` in specs/tla/run-task-creds-teardown).
+    if (cleanupPromise || state.closing) return;
     let result: Awaited<ReturnType<typeof runEcsTask>>;
     try {
       result = await runEcsTask(task, runOpts, state);
