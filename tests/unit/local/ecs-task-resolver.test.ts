@@ -1570,10 +1570,10 @@ describe('resolveEcsTaskTarget --from-state env / secret substitution', () => {
     expect(r.containers[0]!.environment).toEqual({});
     expect(r.containers[0]!.secrets).toEqual([]);
     expect(r.containers[0]!.warnings).toContain(
-      "Environment 'TABLE_NAME' dropped: intrinsic-valued; pass --from-state to substitute against deployed state"
+      "Environment 'TABLE_NAME' dropped: intrinsic-valued and no deployed state was loaded: deploy the stack and pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to substitute it against that state"
     );
     expect(r.containers[0]!.warnings).toContain(
-      "Secret 'DB_PASSWORD' dropped: intrinsic-valued ValueFrom; pass --from-state to resolve the deployed ARN"
+      "Secret 'DB_PASSWORD' dropped: intrinsic-valued ValueFrom and no deployed state was loaded: deploy the stack and pass --from-state (cdkd-deployed) or --from-cfn-stack (cdk-deployed) to resolve the deployed ARN"
     );
     // go-to-k/cdkd#5756: the runner keeps an --env-vars value for it off argv.
     expect(r.containers[0]!.droppedSecretNames).toEqual(['DB_PASSWORD']);

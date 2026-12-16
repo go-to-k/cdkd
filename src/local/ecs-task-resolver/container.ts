@@ -99,7 +99,7 @@ export function parseContainerDefinition(
       } else {
         droppedEnvKeys.push({
           key,
-          reason: 'intrinsic-valued; pass --from-state to substitute against deployed state',
+          reason: NO_STATE_ENV_REASON,
         });
       }
     }
@@ -141,7 +141,7 @@ export function parseContainerDefinition(
       } else {
         droppedSecretKeys.push({
           key: sName,
-          reason: 'intrinsic-valued ValueFrom; pass --from-state to resolve the deployed ARN',
+          reason: NO_STATE_SECRET_REASON,
         });
       }
     }
@@ -548,6 +548,19 @@ function refReads(node: unknown, out: string[] = []): string[] {
   }
   return out;
 }
+
+/**
+ * The drop reasons when no deployed state was loaded. They name both state
+ * flags: the run may already carry one (`--from-cfn-stack`) whose record was
+ * missing or not read, so naming `--from-state` alone pointed at the wrong
+ * remedy (go-to-k/cdkd#8406).
+ */
+const NO_STATE_ENV_REASON =
+  'intrinsic-valued and no deployed state was loaded: deploy the stack and pass --from-state (cdkd-deployed) or ' +
+  '--from-cfn-stack (cdk-deployed) to substitute it against that state';
+const NO_STATE_SECRET_REASON =
+  'intrinsic-valued ValueFrom and no deployed state was loaded: deploy the stack and pass --from-state ' +
+  '(cdkd-deployed) or --from-cfn-stack (cdk-deployed) to resolve the deployed ARN';
 
 const NO_STATE_ARGV_REASON =
   'intrinsic-valued and no deployed state was loaded: deploy the stack and pass --from-state (cdkd-deployed) or ' +
