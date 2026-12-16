@@ -154,14 +154,24 @@ Repeat the option for more selectors, or set defaults in `cdk.json`. CLI
 values replace the whole `allowChange` list from the file. The file's list
 serves every check, so prefix a rule with `destructive=` there: a rule with no
 `CHECKS=` prefix also allows changes under `--fail-on=any-change` and
-`--fail-on=broadening`.
+`--fail-on=broadening`. To name more than one check, separate them with
+commas and no spaces:
 
 ```json
 {
   "requireApproval": "destructive",
-  "allowChange": ["destructive=AWS::ApiGateway::Deployment"]
+  "allowChange": [
+    "destructive=AWS::ApiGateway::Deployment",
+    "destructive,broadening=MyStack/Sandbox/**"
+  ]
 }
 ```
+
+| Prefix | The rule allows changes under |
+| --- | --- |
+| `destructive=` | `--fail-on=destructive` and `--require-approval=destructive` |
+| `destructive,broadening=` | The `destructive` and `broadening` checks |
+| None | Every check, `any-change` included |
 
 Some changes stay checked whatever the rules say:
 
