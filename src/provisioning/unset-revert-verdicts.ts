@@ -100,6 +100,18 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::EC2::RouteTable', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::NetworkAcl', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::EIP', { Tags: BY_OPERATION_8283 }],
+    // PR #8389: the removal path's PutVectorBucketLogging with an empty
+    // status turned logging off (GetVectorBucketLogging answered `{}`).
+    [
+      'AWS::S3Vectors::VectorBucket',
+      {
+        LoggingConfiguration: {
+          measuredOn: '2026-12-16',
+          evidence: '#8389',
+          verdict: 'reset-by-operation',
+        },
+      },
+    ],
     // A removed scalar is left as it is (CloudFormation parity); patched to
     // "" API Gateway clears it.
     [

@@ -119,6 +119,27 @@ vector_logging() { # usage: vector_logging <bucket name>
       });
   ' || return 1
 }
+# PR #8389: enable logging out of band (Phase 1.7), through the same SDK.
+vector_logging_enable() { # usage: vector_logging_enable <bucket name> <target bucket>
+  VB_NAME="$1" LOG_TARGET="$2" REGION="${REGION}" REPO_ROOT="${REPO_ROOT}" node -e '
+    const sdk = require(require.resolve("@aws-sdk/client-s3vectors", {
+      paths: [process.env.REPO_ROOT],
+    }));
+    new sdk.S3VectorsClient({ region: process.env.REGION })
+      .send(new sdk.PutVectorBucketLoggingCommand({
+        vectorBucketName: process.env.VB_NAME,
+        vectorBucketLoggingStatus: { loggingEnabled: {
+          targetBucket: process.env.LOG_TARGET,
+          targetPrefix: "oob/",
+          targetObjectKeyFormat: { partitionedPrefix: { partitionDateSource: "EventTime" } },
+        } },
+      }))
+      .catch((e) => {
+        console.error(`FAIL: PutVectorBucketLogging ${process.env.VB_NAME}: ${e.name}: ${e.message}`);
+        process.exit(1);
+      });
+  ' || return 1
+}
 # The expected status for a logging configuration (PR #8389).
 expected_logging() { # usage: expected_logging <target bucket> <prefix> <date source>
   jq -cn --arg b "$1" --arg p "$2" --arg d "$3" \
@@ -344,7 +365,7 @@ CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STAC
   --region "${REGION}" \
   --yes
 RM_LOGGING="$(vector_logging "${BUCKET_NAME}")" || exit 1
-if [ "$(jq -c 'if . == null then {} else . end' <<<"${RM_LOGGING}")" != "{}" ]; then
+if [ "$(jq -c . <<<"${RM_LOGGING}")" != "{}" ]; then
   echo "FAIL: after the removal, VectorBucket logging is ${RM_LOGGING}, expected an empty status (logging off, as CloudFormation leaves it; PR #8389)" >&2
   exit 1
 fi
@@ -361,6 +382,35 @@ if [ "${DRIFT_RM}" != "clean" ]; then
   exit 1
 fi
 echo "    OK: LoggingConfiguration removal turned logging off, tags kept, drift clean (PR #8389)"
+
+# --- Phase 1.7: drift --revert of logging enabled out of band (PR #8389) ----
+# The record captured logging unset; an out-of-band PutVectorBucketLogging is
+# drift, and `cdkd drift --revert` turns it off again (the SDK route's
+# measured reset-by-operation verdict, unset-revert-verdicts.ts).
+echo "==> Phase 1.7: drift --revert of out-of-band logging (PR #8389)"
+vector_logging_enable "${BUCKET_NAME}" "${LOG_BUCKET}" || exit 1
+OOB_LOGGING="$(vector_logging "${BUCKET_NAME}")" || exit 1
+if [ "$(jq -c 'has("loggingEnabled")' <<<"${OOB_LOGGING}")" != "true" ]; then
+  echo "FAIL: the out-of-band PutVectorBucketLogging did not enable logging (${OOB_LOGGING}; premise, PR #8389)" >&2
+  exit 1
+fi
+DRIFT_OOB="$(vector_bucket_drift)" || exit 1
+if [ "${DRIFT_OOB}" != "drifted" ]; then
+  echo "FAIL: cdkd drift reports the VectorBucket ${DRIFT_OOB} with logging enabled out of band, expected drifted (PR #8389)" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+REV_LOGGING="$(vector_logging "${BUCKET_NAME}")" || exit 1
+if [ "$(jq -c . <<<"${REV_LOGGING}")" != "{}" ]; then
+  echo "FAIL: after drift --revert, VectorBucket logging is ${REV_LOGGING}, expected an empty status (PR #8389)" >&2
+  exit 1
+fi
+DRIFT_REV="$(vector_bucket_drift)" || exit 1
+if [ "${DRIFT_REV}" != "clean" ]; then
+  echo "FAIL: cdkd drift reports the VectorBucket ${DRIFT_REV} after drift --revert (PR #8389)" >&2
+  exit 1
+fi
+echo "    OK: drift reported out-of-band logging, drift --revert turned it off, drift clean (PR #8389)"
 
 # --- Phase 1.9: an out-of-stack index refuses the destroy (#6749) ------
 # CloudFormation's delete handler holds only s3vectors:DeleteVectorBucket, so a

@@ -12,8 +12,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 ## Summary
 
-- Types: **340**
-- clean: **259**
+- Types: **341**
+- clean: **260**
 - refuses: **30**
 - no-mutable-property: **43**
 - not-measured: **0**
@@ -23,8 +23,8 @@ Cloud Control-routed types measured against real AWS: one property served by the
 
 Every Cloud Control-routed type: no SDK provider, or an SDK provider whose resources auto-route through Cloud Control on an SDK-unwired property (`scripts/cc-update-population.ts`, go-to-k/cdkd#7213, #8241). `--check` fails on one with no row, no schema verdict, no frozen entry and no line in `scripts/cc-update-unmeasured-baseline.txt`; the frozen list and the baseline only shrink, and a type with no SDK provider that an `aws-cdk-lib` L2 construct synthesizes may not wait in the baseline.
 
-- Population: **1861**
-- Measured: **332**
+- Population: **1860**
+- Measured: **333**
 - Excluded from measurement (see each row for the missing prerequisite): **8**
 - No mutable property, read from the schema (no row): **341**
 - Not yet measured, attempted (frozen): **0**
@@ -664,6 +664,7 @@ Every top-level property except the tag list (`AccessPointTags` on EFS access po
 | AWS::S3::Bucket | clean | LifecycleConfiguration.Rules (PutBucketLifecycleConfiguration) |  | #8310 | 2026-12-15 |  |
 | AWS::S3::BucketPolicy | clean | PolicyDocument (PutBucketPolicy) |  | #8310 | 2026-12-15 |  |
 | AWS::S3Tables::TableBucketPolicy | clean | ResourcePolicy (PutTableBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
+| AWS::S3Vectors::VectorBucket | clean | LoggingConfiguration.TargetPrefix (PutVectorBucketLogging): drift --revert |  | #8389 | 2026-12-16 |  |
 | AWS::S3Vectors::VectorBucketPolicy | clean | Policy (PutVectorBucketPolicy): drift --revert |  | #7798 | 2026-12-06 |  |
 | AWS::SES::ConfigurationSet | clean | SendingOptions.SendingEnabled (PutConfigurationSetSendingOptions) |  | #6676 | 2026-11-20 | Drift revert also covered ReputationOptions (PutConfigurationSetReputationOptions) |
 | AWS::SES::ConfigurationSetEventDestination | clean | EventDestination.Enabled (UpdateConfigurationSetEventDestination) |  | #7213 | 2026-11-29 |  |

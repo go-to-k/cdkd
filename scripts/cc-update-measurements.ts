@@ -2130,6 +2130,17 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-12-06',
   },
   {
+    // PR #8389: LoggingConfiguration (added by the 2026-12-16 schema refresh)
+    // made the type mutable beyond Tags. A cc-api record (--recreate-via-cc-api,
+    // then --pin-cc-api) took a TargetPrefix change and a drift --revert of an
+    // out-of-band PutVectorBucketLogging.
+    type: 'AWS::S3Vectors::VectorBucket',
+    probe: 'LoggingConfiguration.TargetPrefix (PutVectorBucketLogging): drift --revert',
+    result: 'clean',
+    issue: 8389,
+    measured: '2026-12-16',
+  },
+  {
     type: 'AWS::S3Vectors::VectorBucketPolicy',
     probe: 'Policy (PutVectorBucketPolicy): drift --revert',
     result: 'clean',

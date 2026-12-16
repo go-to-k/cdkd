@@ -531,6 +531,14 @@ describe('a generated sample of the population through both entry points (#8171)
         .filter((p) => p.length === 1)
         .map((p) => p[0]!)
     );
+  const holdsCreateOnly = (type: string): Set<string> =>
+    new Set(
+      (
+        (readJson('tests/fixtures/cfn-registry-create-only-paths.json')['types'] as Record<string, string[][]>)[
+          type
+        ] ?? []
+      ).map((p) => p[0]!)
+    );
   const { FALLBACK_NAME_RULES } = await import('../../../src/provisioning/resource-name/fallback-rules.js');
   const VALUE = 'cdkd-8171-sample';
   // Every 150th row the module would refuse once proven: spread over the population.
@@ -543,8 +551,12 @@ describe('a generated sample of the population through both entry points (#8171)
     // another path (seen once the sample shifted onto OpenSearchServerless
     // SecurityConfig, go-to-k/cdkd#8169).
     if (Object.hasOwn(FALLBACK_NAME_RULES, type)) continue;
+    // A key holding a create-only path, nested ones included, is skipped: removing it
+    // replaces the resource, so a stateful type's plan stops at
+    // STATEFUL_REPLACE_BLOCKED first (seen once a schema refresh moved the
+    // sample onto `AWS::MSK::Channel` S3DestinationConfiguration, PR #8389).
     const skip = new Set([
-      ...fixed('cfn-registry-create-only-paths.json', type),
+      ...holdsCreateOnly(type),
       ...fixed('cfn-registry-read-only-paths.json', type),
     ]);
     for (const property of TOP_LEVEL_PROPERTIES.get(type) ?? []) {

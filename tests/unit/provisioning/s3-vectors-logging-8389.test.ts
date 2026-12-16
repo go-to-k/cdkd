@@ -33,7 +33,12 @@ import {
   PutVectorBucketLoggingCommand,
 } from '@aws-sdk/client-s3vectors';
 import { S3VectorsProvider } from '../../../src/provisioning/providers/s3-vectors-provider.js';
-import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
+import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
+import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { createdBeforeFailure, isAuxiliaryFailure } from '../../../src/provisioning/auxiliary-failure.js';
 
 /**
  * PR #8389: `AWS::S3Vectors::VectorBucket` `LoggingConfiguration`, added by
@@ -173,6 +178,7 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/Failed to create S3 VectorBucket VB/);
       expect(createdBeforeFailure(error, 'VB', TYPE)).toBe(NAME);
+      expect(isAuxiliaryFailure(error)).toBe(true);
     });
 
     it('a failed CreateVectorBucket marks nothing', async () => {
@@ -183,6 +189,7 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
         .create('VB', TYPE, { VectorBucketName: NAME, LoggingConfiguration: LOGGING })
         .catch((e: unknown) => e);
       expect(createdBeforeFailure(error, 'VB', TYPE)).toBeUndefined();
+      expect(isAuxiliaryFailure(error)).toBe(false);
     });
   });
 
@@ -369,8 +376,96 @@ describe('S3VectorsProvider LoggingConfiguration (PR #8389)', () => {
       await expect(provider.readCurrentState(NAME, 'VB', TYPE)).rejects.toThrow(/denied/);
     });
 
+    const loggingReads = () =>
+      mockSend.mock.calls.filter(([c]) => c instanceof GetVectorBucketLoggingCommand).length;
+
+    it('on the capture after its own write, takes a declared configuration without a read', async () => {
+      arm({});
+      const state = (await provider.readCurrentState(
+        NAME,
+        'VB',
+        TYPE,
+        { VectorBucketName: NAME, LoggingConfiguration: LOGGING },
+        { afterOwnWrite: true }
+      )) as Record<string, unknown>;
+      expect(loggingReads()).toBe(0);
+      expect(state['LoggingConfiguration']).toEqual(LOGGING);
+    });
+
+    it('on the capture after its own write, an absent configuration is off without a read', async () => {
+      arm(SDK_LOGGING);
+      const state = await provider.readCurrentState(NAME, 'VB', TYPE, { VectorBucketName: NAME }, {
+        afterOwnWrite: true,
+      });
+      expect(loggingReads()).toBe(0);
+      expect(state).not.toHaveProperty('LoggingConfiguration');
+    });
+
+    it('on the capture after its own write, an unusable (skipped) configuration is read from AWS', async () => {
+      arm(SDK_LOGGING);
+      const state = (await provider.readCurrentState(
+        NAME,
+        'VB',
+        TYPE,
+        { VectorBucketName: NAME, LoggingConfiguration: 'logs' },
+        { afterOwnWrite: true }
+      )) as Record<string, unknown>;
+      expect(loggingReads()).toBe(1);
+      expect(state['LoggingConfiguration']).toEqual(LOGGING);
+    });
+
+    it('every other read (drift, import) reads AWS even with a declared configuration', async () => {
+      arm({});
+      const state = await provider.readCurrentState(NAME, 'VB', TYPE, {
+        VectorBucketName: NAME,
+        LoggingConfiguration: LOGGING,
+      });
+      expect(loggingReads()).toBe(1);
+      expect(state).not.toHaveProperty('LoggingConfiguration');
+    });
+
     it('names LoggingConfiguration among the drift read-back keys', () => {
       expect(provider.getDriftReadbackKeys(TYPE)).toContain('LoggingConfiguration');
+    });
+  });
+
+  describe('cdkd drift --revert of logging enabled out of band (unset at capture)', () => {
+    // Through the real capture stamp, comparison, unset-key split and payload:
+    // without the SDK `reset-by-operation` verdict (unset-revert-verdicts.ts)
+    // the split refuses the key and the revert never reaches update().
+    async function revertPlan(observed: Record<string, unknown>, aws: Record<string, unknown>) {
+      const resource: ResourceState = {
+        physicalId: NAME,
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        properties: { VectorBucketName: NAME },
+        observedProperties: observed,
+      };
+      stampCcUnsetKeysAtCapture(resource, provider);
+      expect(resource.ccUnsetKeysAtCapture).toContain('LoggingConfiguration');
+      const changes = await computeDriftChanges({
+        resource,
+        logicalId: 'VB',
+        provider,
+        comparisonBaseline: observed,
+        aws,
+        resolvePrincipalUniqueId: async () => undefined,
+      });
+      const split = unsetKeyRevertSplit(TYPE, resource, changes, aws, { ccRead: false, provider });
+      const send = buildRevertNewProperties(changes, observed, aws, { absentMeansDefault: split.reset });
+      return { changes, split, send };
+    }
+
+    it('reports the drift, resets the key, and update() turns logging off', async () => {
+      const observed = { VectorBucketName: NAME, Tags: [] };
+      const aws = { ...observed, LoggingConfiguration: LOGGING };
+      const { changes, split, send } = await revertPlan(observed, aws);
+      expect(changes.map((c) => c.path)).toContain('LoggingConfiguration');
+      expect(split).toEqual({ reset: ['LoggingConfiguration'], refused: [] });
+      expect(send).not.toHaveProperty('LoggingConfiguration');
+      mockSend.mockClear();
+      await provider.update('VB', NAME, TYPE, send, aws, { desiredFromAwsReadback: true });
+      expect(putInputs()).toEqual([{ vectorBucketName: NAME, vectorBucketLoggingStatus: {} }]);
     });
   });
 

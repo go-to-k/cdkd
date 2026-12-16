@@ -1624,7 +1624,8 @@
       "guard": "",
       "outside": "",
       "sends": [
-        "CreateVectorBucketCommand"
+        "CreateVectorBucketCommand",
+        "PutVectorBucketLoggingCommand"
       ]
     },
     {
