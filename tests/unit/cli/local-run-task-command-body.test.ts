@@ -495,7 +495,7 @@ describe('localRunTaskCommand body: --profile credentials file (issue #3394)', (
     setEnv('HOME', credsDir);
     const before = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
     let during: number | undefined;
-    const actual = waitSpy.fn.getMockImplementation()!;
+    const actual = waitSpy.fn.getMockImplementation() as (...args: unknown[]) => unknown;
     waitSpy.fn.mockImplementationOnce(async (...args: unknown[]) => {
       during = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM');
       return actual(...args);
