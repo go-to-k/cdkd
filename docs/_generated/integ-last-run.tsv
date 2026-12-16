@@ -398,7 +398,7 @@ local-invoke-aws-emulator-mixed-cfn	2026-12-16T08:27:30Z	PASS	352	verify.sh	rc o
 local-invoke-buildkit	2026-11-05T06:49:09Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; BuildKit features all fired
 local-invoke-container	2026-11-13T07:02:34Z	PASS	40	verify.sh	rc ok, docker sweep clean (#6192)
 local-invoke-dotnet	2026-11-05T06:48:54Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
-local-invoke-from-cfn-stack	2026-12-16T09:35:05Z	PASS	591	verify.sh	rc ok, destroy 0 errors, AWS and Docker orph clean; #8431 steps 9c/9d
+local-invoke-from-cfn-stack	2026-12-16T09:54:08Z	PASS	581	verify.sh	rc ok, destroy 0 errors, AWS and Docker orph clean; #8431 steps 6b/9c/9d at 2c202a103
 local-invoke-from-cfn-stack-multi-stack	2026-12-16T08:13:59Z	PASS	115	verify.sh	rc ok, orph clean; cdk-local 0.173.1 bump
 local-invoke-from-state	2026-11-29T11:12:56Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 local-invoke-java	2026-11-05T06:48:29Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
