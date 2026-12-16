@@ -431,6 +431,12 @@ export interface ResourceProvider {
    * bag), when drift's comparator cannot tell (a value AWS generates, such as
    * an S3 lifecycle rule's `Id`). `undefined`: no verdict, so the comparator
    * decides. It must never answer `true` for a sent value AWS does not hold.
+   *
+   * go-to-k/cdkd#8453: also asked for a name `desired` OMITS (the update sent
+   * the provider's removal): `false` while `live` still holds what the
+   * removal clears or resets, so the name stays unsettled. `undefined` there
+   * means the removal sends nothing (CloudFormation keeps the value), and
+   * the name is proven by the call.
    */
   unsettledValueSettled?(
     resourceType: string,

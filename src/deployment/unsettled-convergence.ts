@@ -321,7 +321,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * sent (the template folded by `canonicalizeDesiredProperties`, go-to-k/cdkd#8445)
  * under drift's comparator (`Tags`: a desired tag missing from the resource). A name
  * the read does not report (a write-only property) is proven by the call that
- * sent it. A failed read keeps every name.
+ * sent it. A name `desired` omits is proven by the provider's removal verdict
+ * (go-to-k/cdkd#8453), else by the call. A failed read keeps every name.
  */
 export async function unsettledAfterUpdate(
   args: Identity & {
@@ -387,7 +388,23 @@ export async function unsettledAfterUpdate(
         if (!tagsHeld(desired[name], live[name])) kept.push(name);
         continue;
       }
-      if (!Object.hasOwn(live, name) || desired[name] === undefined) continue;
+      if (!Object.hasOwn(live, name)) continue;
+      // go-to-k/cdkd#8453: a name the desired side omits was REMOVED, which
+      // the update sent as the provider's removal (S3: `DeleteBucketLifecycle`,
+      // an empty notification Put). Only the provider knows what a read shows
+      // once that landed: its verdict keeps the name while the read still
+      // holds it. No verdict (a removal that sends nothing, as CloudFormation
+      // keeps the value) proves it, as before.
+      if (desired[name] === undefined) {
+        const removed = provider.unsettledValueSettled?.(
+          args.resourceType,
+          name,
+          desired,
+          live[name]
+        );
+        if (removed === false) kept.push(name);
+        continue;
+      }
       // A name or member the fold drops is never sent: settled only while AWS
       // holds nothing there (an emptied S3 notification list still holding
       // the old targets is not).

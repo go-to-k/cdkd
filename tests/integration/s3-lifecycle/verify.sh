@@ -214,7 +214,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # go-to-k/cdkd#8445 phase 2f's state copies and deploy log.
+  # go-to-k/cdkd#8445 phase 2f's (and 2g-2i's) state copies and deploy log.
   if [ -n "${P2F_DIR:-}" ]; then
     rm -rf "${P2F_DIR}"
   fi
@@ -338,7 +338,7 @@ cleanup() {
   set -eu
 }
 
-P2F_DIR=""   # phase 2f's scratch dir; empty until that phase makes it
+P2F_DIR=""   # phases 2f-2i's scratch dir; empty until a phase makes it
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -2415,6 +2415,133 @@ P2F_LEFT="$(legacy_unsettled)"
 rm -rf "${P2F_DIR}"
 P2F_DIR=""
 echo "    [phase 2f] the unsettled LifecycleConfiguration converged and cleared (go-to-k/cdkd#8445)"
+
+# --- Phases 2g-2i: AliasSpellingBucket's generated Ids and removals (go-to-k/cdkd#8451, #8453)
+alias_unsettled() { # the AliasSpellingBucket record's unsettledProperties, sorted and comma-joined
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg name "${ALIAS_BUCKET}" '[.resources[]
+        | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)
+        | (.unsettledProperties // [])[]] | sort | join(",")'
+}
+alias_record() { # "<logicalId>/<route>" of every record naming ALIAS_BUCKET
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+    | jq -r --arg name "${ALIAS_BUCKET}" '[.resources | to_entries[]
+        | select(.value.resourceType == "AWS::S3::Bucket" and .value.physicalId == $name)
+        | "\(.key)/\(.value.provisionedBy // "sdk")"] | join(",")'
+}
+alias_rewrite() { # $1 = phase label, $2 = jq update applied to the AliasSpellingBucket record
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P2F_DIR}/state.json" --region "${REGION}" >/dev/null
+  jq --arg name "${ALIAS_BUCKET}" "(.resources[] | select(.resourceType == \"AWS::S3::Bucket\" and .physicalId == \$name)) |= ($2)" \
+    "${P2F_DIR}/state.json" > "${P2F_DIR}/state.new.json"
+  aws s3 cp "${P2F_DIR}/state.new.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
+}
+alias_deploy() { # $1 = phase label, then env assignments; the log lands in ${P2F_DIR}/deploy.log
+  local label="$1"; shift
+  set +e
+  env CDKD_TEST_UPDATE=true ${@+"$@"} node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes > "${P2F_DIR}/deploy.log" 2>&1
+  local rc=$?
+  set -e
+  cat "${P2F_DIR}/deploy.log"
+  [ "${rc}" -eq 0 ] || { echo "FAIL [${label}]: the deploy failed (rc=${rc})" >&2; exit 1; }
+  [ "$(alias_record)" = "AliasSpellingBucket/sdk" ] || {
+    echo "FAIL [${label}]: expected one SDK-routed AliasSpellingBucket record for ${ALIAS_BUCKET}, found '$(alias_record)'" >&2
+    exit 1
+  }
+}
+P2F_DIR="$(mktemp -d)"
+
+# Phase 2g (#8453): the CFn TopicConfiguration has no `Id`, so the topic reads
+# back with the one S3 generated. With NotificationConfiguration marked
+# unsettled (as a failed update leaves it), the converging deploy must accept
+# that `Id`; before the fix it kept the name and warned on every deploy.
+echo "==> Phase 2g: converge an unsettled NotificationConfiguration whose topic S3 gave an Id (#8453)"
+alias_rewrite "phase 2g" '.unsettledProperties = ["NotificationConfiguration"]'
+[ "$(alias_unsettled)" = "NotificationConfiguration" ] || {
+  echo "FAIL [phase 2g]: could not mark NotificationConfiguration unsettled ('$(alias_unsettled)')" >&2
+  exit 1
+}
+P2G_IDS="$(aws s3api get-bucket-notification-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
+  --query 'length(TopicConfigurations[?Id != null])' --output text)"
+[ "${P2G_IDS}" = "1" ] || {
+  echo "FAIL [phase 2g]: premise: expected AliasSpellingBucket's one topic to carry an S3-generated Id, got '${P2G_IDS}'" >&2
+  exit 1
+}
+alias_deploy "phase 2g"
+if grep -q "AWS does not yet show" "${P2F_DIR}/deploy.log"; then
+  echo "FAIL [phase 2g]: the converging deploy kept a property unsettled (go-to-k/cdkd#8453):" >&2
+  grep -n "does not yet show" "${P2F_DIR}/deploy.log" >&2
+  exit 1
+fi
+[ -z "$(alias_unsettled)" ] || {
+  echo "FAIL [phase 2g]: AliasSpellingBucket still names '$(alias_unsettled)' unsettled (go-to-k/cdkd#8453)" >&2
+  exit 1
+}
+echo "    [phase 2g] the unsettled NotificationConfiguration converged on the S3-generated Id"
+
+# Phase 2h (#8451): with no observed baseline, `cdkd drift` compares the
+# template, whose topic has no `Id`, against the read; it must not report the
+# Id S3 generated.
+echo "==> Phase 2h: drift against the template baseline accepts the S3-generated topic Id (#8451)"
+alias_rewrite "phase 2h" 'del(.observedProperties)'
+P2H_BASELINE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
+  | jq -r --arg name "${ALIAS_BUCKET}" '[.resources[]
+      | select(.resourceType == "AWS::S3::Bucket" and .physicalId == $name)
+      | (has("observedProperties") | tostring) + ":" + ((.properties.NotificationConfiguration.TopicConfigurations // [])[0] | has("Id") | tostring)]
+      | join(",")')"
+[ "${P2H_BASELINE}" = "false:false" ] || {
+  echo "FAIL [phase 2h]: premise: expected a template-baseline record whose topic declares no Id, got '${P2H_BASELINE}'" >&2
+  exit 1
+}
+set +e
+P2H_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
+P2H_RC=$?
+set -e
+P2H_PATHS="$(jq -r --arg stack "${STACK}" '
+  [.[] | select(.stack == $stack)] as $r |
+  if ($r | length) != 1 then error("no single report for the stack") else
+  [$r[0].drifted[] | select(.logicalId == "AliasSpellingBucket") | (.changes // [])[].path] | join(",") end
+' <<<"${P2H_REPORT}")" || { echo "FAIL [phase 2h]: unreadable drift report (rc=${P2H_RC}): ${P2H_REPORT}" >&2; exit 1; }
+if [[ "${P2H_PATHS}" == *NotificationConfiguration* ]]; then
+  echo "FAIL [phase 2h]: drift reports AliasSpellingBucket's notification against its template (go-to-k/cdkd#8451): '${P2H_PATHS}'" >&2
+  exit 1
+fi
+# Other template-baseline differences are not this arm's; they are named, not failed.
+[ -z "${P2H_PATHS}" ] || echo "    NOTE [phase 2h]: drift reports other AliasSpellingBucket paths against its template: ${P2H_PATHS}"
+echo "    [phase 2h] the template-baseline AliasSpellingBucket notification compares clean"
+
+# Phase 2i (#8453): the update REMOVES both configurations while both are
+# unsettled. The proof used to skip a removed name, settling it whatever AWS
+# read back. Now it settles only once the read shows no topic, no rule and
+# EventBridge off; a read still lagging keeps the name and the next deploy
+# clears it. Which way the first read goes is AWS's timing, so the arm checks
+# what the record and AWS end at; the unit tests pin the verdict.
+echo "==> Phase 2i: remove AliasSpellingBucket's unsettled notification and lifecycle configurations (#8453)"
+alias_rewrite "phase 2i" '.unsettledProperties = ["LifecycleConfiguration", "NotificationConfiguration"]'
+[ "$(alias_unsettled)" = "LifecycleConfiguration,NotificationConfiguration" ] || {
+  echo "FAIL [phase 2i]: could not mark both configurations unsettled ('$(alias_unsettled)')" >&2
+  exit 1
+}
+alias_deploy "phase 2i" CDKD_TEST_REMOVE_ALIAS_CONFIGS=true
+P2I_LEFT="$(alias_unsettled)"
+if [ -n "${P2I_LEFT}" ]; then
+  echo "    [phase 2i] the first read still held '${P2I_LEFT}'; converging again"
+  alias_deploy "phase 2i (again)" CDKD_TEST_REMOVE_ALIAS_CONFIGS=true
+  [ -z "$(alias_unsettled)" ] || {
+    echo "FAIL [phase 2i]: AliasSpellingBucket still names '$(alias_unsettled)' unsettled after the second deploy" >&2
+    exit 1
+  }
+fi
+P2I_TOPICS="$(aws s3api get-bucket-notification-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" \
+  --query 'length(TopicConfigurations || `[]`)' --output text)"
+[ "${P2I_TOPICS}" = "0" ] || { echo "FAIL [phase 2i]: ${ALIAS_BUCKET} still holds ${P2I_TOPICS} topic target(s)" >&2; exit 1; }
+if aws s3api get-bucket-lifecycle-configuration --bucket "${ALIAS_BUCKET}" --region "${REGION}" >/dev/null 2>&1; then
+  echo "FAIL [phase 2i]: ${ALIAS_BUCKET} still holds a lifecycle configuration" >&2
+  exit 1
+fi
+rm -rf "${P2F_DIR}"
+P2F_DIR=""
+echo "    [phase 2i] both removals reached AWS and the record names nothing unsettled"
 
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"

@@ -334,9 +334,14 @@ export class S3LifecycleStack extends cdk.Stack {
     // CFn spelling back.
     // No `Id`: the CFn `TopicConfiguration` has none, and cdkd refuses an
     // undeclared nested member pre-flight as CloudFormation does (#7947).
-    aliasBucket.addPropertyOverride('NotificationConfiguration.TopicConfigurations', [
-      { Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
-    ]);
+    // go-to-k/cdkd#8453 phase 2i: the update REMOVES the whole notification
+    // and lifecycle configurations (an empty Put, `DeleteBucketLifecycle`).
+    const removeAliasConfigs = update && process.env.CDKD_TEST_REMOVE_ALIAS_CONFIGS === 'true';
+    if (!removeAliasConfigs) {
+      aliasBucket.addPropertyOverride('NotificationConfiguration.TopicConfigurations', [
+        { Topic: topic.topicArn, Event: 's3:ObjectCreated:*' },
+      ]);
+    }
     // `TransitionInDays`, the CFn spelling: the SDK alias `Days` the applier
     // also reads is not a CFn `Transition` member, so it is refused pre-flight
     // since #7947. The day count CHANGES in UPDATE mode so phase 2 exercises the
@@ -365,13 +370,15 @@ export class S3LifecycleStack extends cdk.Stack {
         },
       },
     ]);
-    aliasBucket.addPropertyOverride('LifecycleConfiguration.Rules', [
-      {
-        Id: 'alias-transitions',
-        Status: 'Enabled',
-        Prefix: 'alias/',
-        Transitions: [{ TransitionInDays: update ? 60 : 90, StorageClass: 'GLACIER' }],
-      },
-    ]);
+    if (!removeAliasConfigs) {
+      aliasBucket.addPropertyOverride('LifecycleConfiguration.Rules', [
+        {
+          Id: 'alias-transitions',
+          Status: 'Enabled',
+          Prefix: 'alias/',
+          Transitions: [{ TransitionInDays: update ? 60 : 90, StorageClass: 'GLACIER' }],
+        },
+      ]);
+    }
   }
 }

@@ -45,7 +45,7 @@
          names P (`leftUnsettled`, update.ts:892), and the record marks it
          (update-in-place.ts:700, :903; replay-retry.ts:571).
        - an already-unsettled P stays unsettled unless a read after the
-         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:326;
+         update shows d (unsettledAfterUpdate, unsettled-convergence.ts:327;
          update-in-place.ts:687; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
