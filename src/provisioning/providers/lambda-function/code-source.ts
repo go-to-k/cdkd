@@ -55,19 +55,21 @@ export function hasCodeSource(code: unknown): boolean {
 /**
  * go-to-k/cdkd#8454: `UpdateFunctionCode` without the code itself is refused
  * ("Please provide a source for function code", measured us-east-1), and so is
- * the update after any change it made before that call. A template's `Code`
- * always names its source, so a deploy never reaches this. `drift --revert`
- * builds its update from the function's read, which returns no ZIP source: a
- * revert of `Code.SourceKMSKeyArn` (the key changes only with a code upload)
- * or of `Architectures` sends the template's S3 object or inline code when
- * the read's `Code` is the template's (`write-only-gaps.ts`), and otherwise
- * has none to send: the live function holds no key, or `--accept` recorded
- * another one than the template declares.
+ * the update after any change it made before that call. A complete template
+ * `Code` names its source. `drift --revert` builds its update from the
+ * function's read, which returns no ZIP source: a revert of
+ * `Code.SourceKMSKeyArn` (the key changes only with a code upload) or of
+ * `Architectures` sends the template's S3 object or inline code where the
+ * write-only fill can use it (`write-only-gaps.ts`: the read's `Code` matches
+ * the template's, or a template baseline restores `Code` whole), and otherwise
+ * has none to send: on an observed baseline, the live function holds no key,
+ * or `--accept` recorded another one than the template declares.
  *
- * Refused here, before any write, naming the cause and the next step. A
- * state replay (`replayingState`) cannot edit its bag: it warns and returns
- * `false`, and the caller sends no code update (the next deploy or drift
- * check shows it). Returns whether the code update may be sent.
+ * Refused here, before any write, naming the cause and the next step. A state
+ * replay (`replayingState`) is refused too, not downgraded to a warning: AWS
+ * rejects this call on every route (the replay rules' first exception), and a
+ * skipped code upload would report a rollback that left the key and code
+ * unrestored as done, with a re-read that records them.
  */
 export function refuseCodeUpdateWithoutSource(
   logicalId: string,
@@ -75,11 +77,10 @@ export function refuseCodeUpdateWithoutSource(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined,
-  warn: (message: string) => void
-): boolean {
+  context: UpdateContext | undefined
+): void {
   const plan = planCodeUpdate(properties, previousProperties);
-  if (!plan.needed || hasCodeSource(properties['Code'])) return true;
+  if (!plan.needed || hasCodeSource(properties['Code'])) return;
   const what = plan.architecturesChanged
     ? 'its Architectures (the instruction set changes only with a code upload)'
     : 'its Code (Code.SourceKMSKeyArn changes only with a code upload)';
@@ -87,25 +88,25 @@ export function refuseCodeUpdateWithoutSource(
     `Lambda function ${logicalId}: applying ${what} needs UpdateFunctionCode, which Lambda ` +
     `refuses without the code itself, and this update holds no code source ` +
     `(S3Bucket and S3Key, ZipFile or ImageUri)`;
-  if (context?.replayingState === true) {
-    warn(
-      `${head}. This replay restores a record and sends no code update; the next deploy ` +
-        `or drift check shows it.`
-    );
-    return false;
-  }
   const restore = plan.architecturesChanged
     ? ''
     : `, or deploy a change to the function's code: that update sends the template's ` +
       `code source with the SourceKMSKeyArn it declares`;
-  const next =
-    context?.desiredFromAwsReadback === true
-      ? `: a read never returns a ZIP function's code, and the template's is used only ` +
-        `where the function's read Code matches the template's (it does not when no key is ` +
-        `live, or when --accept recorded another key than the template declares). Nothing ` +
-        `was changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} to record ` +
-        `what the function holds${restore}.`
-      : `. Nothing was changed; declare the function's code source in Code.`;
+  let next: string;
+  if (context?.desiredFromAwsReadback === true) {
+    next =
+      `: a read never returns a ZIP function's code, and the template's is used only ` +
+      `where the function's read Code matches the template's (it does not when no key is ` +
+      `live, or when --accept recorded another key than the template declares). Nothing ` +
+      `was changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} to record ` +
+      `what the function holds${restore}.`;
+  } else if (context?.replayingState === true) {
+    next =
+      `: the record this replay restores names no code source, so its code and key cannot ` +
+      `be put back. Nothing was changed on this function.`;
+  } else {
+    next = `. Nothing was changed; declare the function's code source in Code.`;
+  }
   throw markNonRetryable(
     new ProvisioningError(`${head}${next}`, resourceType, logicalId, physicalId)
   );

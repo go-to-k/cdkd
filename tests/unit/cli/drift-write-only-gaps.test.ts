@@ -362,3 +362,38 @@ describe('an SDK provider declaring a write-only member its read never returns (
     ]);
   });
 });
+
+describe('an object whose write-only members are filled together (go-to-k/cdkd#8454)', () => {
+  const paths = [
+    ['Code', 'S3Bucket'],
+    ['Code', 'S3Key'],
+    ['Code', 'S3ObjectVersion'],
+  ];
+  const read = { Code: { SourceKMSKeyArn: 'k' } };
+  const template = (version: string) => ({
+    Code: { S3Bucket: 'b', S3Key: 'z.zip', S3ObjectVersion: version, SourceKMSKeyArn: 'k' },
+  });
+
+  it('fills every member when each is sendable', () => {
+    const names = sdkRevertWriteOnlyNames(template('v1'), read, paths);
+    expect(names).toEqual(['Code']);
+    const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template('v1'), names, paths);
+    expect(filled.desired['Code']).toEqual(template('v1').Code);
+    expect(filled.skipped).toEqual([]);
+  });
+
+  for (const [label, version] of [
+    ['a masked sibling', '***'],
+    ['an unresolved reference sibling', '{{resolve:ssm:/v}}'],
+  ] as const) {
+    it(`${label}: fills none of the object, and says so`, () => {
+      const filled = withWriteOnlyGapsFilled(read, structuredClone(read), template(version), ['Code'], paths);
+      expect(filled.desired).toBe(read);
+      expect(filled.skipped).toEqual(['Code']);
+    });
+  }
+
+  it('a masked sibling: the plan names no fill', () => {
+    expect(sdkRevertWriteOnlyNames(template('***'), read, paths)).toEqual([]);
+  });
+});

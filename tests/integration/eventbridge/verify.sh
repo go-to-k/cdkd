@@ -55,8 +55,11 @@ BUS_NAME="cdkd-test-bus-${ACCOUNT_ID}"
 SOURCE_KEY_FN="cdkd-test-source-key-fn-${ACCOUNT_ID}"
 # Phase 1.9 puts this rule on the bus from outside the stack (issue #6479).
 FOREIGN_RULE="cdkd-foreign-rule-6479"
-# Phase 1.1 points the source key at this alias of the fixture key (issue #8454).
-SOURCE_KEY_ALIAS="alias/cdkd-test-source-key-8454"
+# Phase 1.1 points the source key at this run's alias of the fixture key
+# (issue #8454); cleanup deletes it only once this run created it.
+SOURCE_KEY_ALIAS="alias/cdkd-test-source-key-8454-$$-${RANDOM}"
+SOURCE_KEY_ALIAS_CREATED=0
+OOB_DIR=""
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -69,7 +72,10 @@ cleanup() {
   destroy_rc=0
   # A leftover Phase 1.9 rule would keep the bus, so it goes first.
   aws events delete-rule --name "${FOREIGN_RULE}" --event-bus-name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  aws kms delete-alias --alias-name "${SOURCE_KEY_ALIAS}" --region "${REGION}" >/dev/null 2>&1 || true
+  if [ "${SOURCE_KEY_ALIAS_CREATED}" = "1" ]; then
+    aws kms delete-alias --alias-name "${SOURCE_KEY_ALIAS}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${OOB_DIR}" ]; then rm -rf "${OOB_DIR}"; fi
   if [ -x "${LOCAL_DIST}" ]; then
     env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
@@ -77,6 +83,8 @@ cleanup() {
   fi
   # Fixed name: a leftover would collide with the next run's CreateFunction.
   aws lambda delete-function --function-name "${SOURCE_KEY_FN}" --region "${REGION}" >/dev/null 2>&1 || true
+  # Phase 1.1 invokes it, and Lambda creates this log group outside the stack.
+  aws logs delete-log-group --log-group-name "/aws/lambda/${SOURCE_KEY_FN}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -207,6 +215,7 @@ assert_drift_path() {
   fi
 }
 aws kms create-alias --alias-name "${SOURCE_KEY_ALIAS}" --target-key-id "${BUS_KEY_ARN}" --region "${REGION}"
+SOURCE_KEY_ALIAS_CREATED=1
 ALIAS_ARN="arn:aws:kms:${REGION}:${ACCOUNT_ID}:${SOURCE_KEY_ALIAS}"
 oob_upload "${ALIAS_ARN}"
 if [ "$(live_source_key)" != "${ALIAS_ARN}" ]; then
@@ -221,7 +230,15 @@ if [ "${REVERT_RC}" != "0" ]; then
   exit 1
 fi
 assert_source_key "drift --revert of a swapped key"
+# The revert uploaded the template's inline code, not the out-of-band one.
+aws lambda invoke --function-name "${SOURCE_KEY_FN}" --region "${REGION}" \
+  "${OOB_DIR}/invoke.json" >/dev/null
+if [ "$(cat "${OOB_DIR}/invoke.json")" != '"v1"' ]; then
+  echo "FAIL: after drift --revert ${SOURCE_KEY_FN} returns '$(cat "${OOB_DIR}/invoke.json")', expected the template code's \"v1\" (issue #8454: the revert must upload the template's code)" >&2
+  exit 1
+fi
 aws kms delete-alias --alias-name "${SOURCE_KEY_ALIAS}" --region "${REGION}"
+SOURCE_KEY_ALIAS_CREATED=0
 
 oob_upload ""
 if [ "$(live_source_key)" != "None" ]; then
@@ -243,6 +260,7 @@ if [ "$(live_source_key)" != "None" ] || [ "$(source_key_sha)" != "${SHA_BEFORE_
   exit 1
 fi
 rm -rf "${OOB_DIR}"
+OOB_DIR=""
 echo "    OK: drift reads the source key; a swap reverts, a removal's revert is refused before any write (issue #8454)"
 
 # --- Assertion: Ref on AWS::Events::Rule resolves to the rule name ----

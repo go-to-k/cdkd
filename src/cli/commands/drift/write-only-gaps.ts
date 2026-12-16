@@ -141,6 +141,11 @@ export function sdkRevertWriteOnlyNames(
   for (const path of paths) {
     const name = path[0];
     if (name === undefined || names.includes(name)) continue;
+    // Filled together or not at all (withWriteOnlyGapsFilled, go-to-k/cdkd#8454).
+    const unsendableSibling = paths.some(
+      (p) => p[0] === name && !p.includes('*') && !valuesAt(properties, p).every(sendable)
+    );
+    if (unsendableSibling) continue;
     const declared = valuesAt(properties, path);
     if (declared.length === 0 || !declared.every(sendable)) continue;
     if (valuesAt(aws, path).length > 0) continue;
@@ -212,9 +217,21 @@ export function withWriteOnlyGapsFilled(
   // provider declares its read never returns (a send-only flag such as
   // `UseExistingClientSecret`, declared or not in the template).
   const ignored = [...paths, ...unreadable];
+  // go-to-k/cdkd#8454: an object's write-only members are filled together or
+  // not at all. One the template holds unsendable (a NoEcho mask, an
+  // unresolved reference) would otherwise leave its siblings sent without it:
+  // a Lambda `Code` uploading `S3Bucket` and `S3Key` without the declared
+  // `S3ObjectVersion` deploys whatever version is latest.
+  const partial = names.filter((name) =>
+    paths.some(
+      (p) =>
+        p[0] === name && !p.includes('*') && valuesAt(resolved, p).some((value) => !wireSafe(value))
+    )
+  );
+  skipped.push(...partial);
   let pair: Filled = { d: desired, p: previous, skipped: false };
   for (const path of paths) {
-    if (path.length === 0 || !names.includes(path[0]!)) continue;
+    if (path.length === 0 || !names.includes(path[0]!) || partial.includes(path[0]!)) continue;
     const result = fill(
       pair.d,
       pair.p,

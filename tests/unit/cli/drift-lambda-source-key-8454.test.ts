@@ -221,12 +221,13 @@ const lastSaved = (): { state: StackState; etag: string } => {
   return { state: structuredClone(calls[calls.length - 1]![2] as StackState), etag: '"etag-2"' };
 };
 
-const templateProps = (key: string | undefined = KEY): Record<string, unknown> => ({
+/** The template's properties; `null` declares no source key. */
+const templateProps = (key: string | null = KEY): Record<string, unknown> => ({
   Runtime: 'nodejs20.x',
   Handler: 'index.handler',
   Role: ROLE,
   Timeout: 3,
-  Code: { ...SOURCE, ...(key !== undefined && { SourceKMSKeyArn: key }) },
+  Code: { ...SOURCE, ...(key !== null && { SourceKMSKeyArn: key }) },
 });
 
 /** What a deploy's capture records: the provider's own read of the live function. */
@@ -292,7 +293,7 @@ afterEach(() => {
 
 describe('AWS::Lambda::Function Code.SourceKMSKeyArn (go-to-k/cdkd#8454)', () => {
   for (const label of ['a template baseline', 'an observed baseline'] as const) {
-    const state = async (key: string | undefined = KEY) =>
+    const state = async (key: string | null = KEY) =>
       stackOf(templateProps(key), label === 'an observed baseline' ? { observedProperties: await capture() } : {});
 
     it(`${label}: nothing changed is clean`, async () => {
@@ -332,7 +333,7 @@ describe('AWS::Lambda::Function Code.SourceKMSKeyArn (go-to-k/cdkd#8454)', () =>
 
   it('a keyless function is clean, and a key added out of band is not drift (the template declares none, as CloudFormation compares)', async () => {
     live.fn.key = undefined;
-    const s = stackOf(templateProps(undefined), { observedProperties: await capture() });
+    const s = stackOf(templateProps(null), { observedProperties: await capture() });
     expect(s.state.resources['Fn']!.observedProperties).not.toHaveProperty('Code');
     mockGetState.mockResolvedValue(s);
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
@@ -353,12 +354,55 @@ describe('AWS::Lambda::Function Code.SourceKMSKeyArn (go-to-k/cdkd#8454)', () =>
     mockGetState.mockResolvedValue(s);
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['Code']);
     lambdaSend.mockClear();
+    exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
     expect(writes()).toEqual([]);
     expect(live.fn.key).toBeUndefined();
     expect(exitCode()).not.toBe(0);
     expect(logged.lines.join('\n')).toContain('holds no code source');
     expect(logged.lines.join('\n')).toContain("cdkd drift --accept");
+  });
+
+  it('a key removed out of band, on a template baseline: the revert uploads the template Code whole', async () => {
+    const s = stackOf(templateProps());
+    live.fn.key = undefined;
+    mockGetState.mockResolvedValue(s);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Code']);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateFunctionCodeCommand')).toEqual([
+      expect.objectContaining({ ...SOURCE, SourceKMSKeyArn: KEY }),
+    ]);
+    expect(live.fn.key).toBe(KEY);
+    expect(exitCode()).toBe(0);
+  });
+
+  it('a template S3ObjectVersion held masked: the source is not filled without it, so the revert is refused', async () => {
+    const props = templateProps();
+    (props['Code'] as Record<string, unknown>)['S3ObjectVersion'] = '***';
+    const s = stackOf(props, { observedProperties: await capture() });
+    live.fn.key = OTHER_KEY;
+    mockGetState.mockResolvedValue(s);
+    lambdaSend.mockClear();
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(writes()).toEqual([]);
+    expect(live.fn.key).toBe(OTHER_KEY);
+    expect(exitCode()).not.toBe(0);
+  });
+
+  it('an unrelated revert after --accept of another key sends no code update', async () => {
+    mockGetState.mockResolvedValue(stackOf(templateProps(), { observedProperties: await capture() }));
+    live.fn.key = OTHER_KEY;
+    await runDrift(['--accept', '--yes']);
+    mockGetState.mockResolvedValue(lastSaved());
+    live.fn.timeout = 30;
+    logged.lines.length = 0;
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(live.fn.timeout).toBe(3);
+    expect(sent('UpdateFunctionCodeCommand')).toEqual([]);
+    expect(exitCode()).toBe(0);
   });
 
   it('a key accepted, then swapped again: the revert is refused before any write', async () => {
@@ -373,6 +417,7 @@ describe('AWS::Lambda::Function Code.SourceKMSKeyArn (go-to-k/cdkd#8454)', () =>
     mockGetState.mockResolvedValue(accepted);
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['Code.SourceKMSKeyArn']);
     lambdaSend.mockClear();
+    exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
     expect(writes()).toEqual([]);
     expect(live.fn.key).toBe(THIRD_KEY);
@@ -382,11 +427,12 @@ describe('AWS::Lambda::Function Code.SourceKMSKeyArn (go-to-k/cdkd#8454)', () =>
 
   it('an architecture switched out of band on a keyless function: its revert is refused before any write', async () => {
     live.fn.key = undefined;
-    const s = stackOf(templateProps(undefined), { observedProperties: await capture() });
+    const s = stackOf(templateProps(null), { observedProperties: await capture() });
     live.fn.architectures = ['arm64'];
     mockGetState.mockResolvedValue(s);
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['Architectures']);
     lambdaSend.mockClear();
+    exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
     expect(writes()).toEqual([]);
     expect(live.fn.architectures).toEqual(['arm64']);

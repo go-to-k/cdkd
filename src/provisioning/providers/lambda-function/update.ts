@@ -182,14 +182,13 @@ export async function update(
     context
   );
   // go-to-k/cdkd#8454: before any write, so a refused code update changes nothing.
-  const sendCodeUpdate = refuseCodeUpdateWithoutSource(
+  refuseCodeUpdateWithoutSource(
     logicalId,
     physicalId,
     resourceType,
     properties,
     previousProperties,
-    context,
-    log.warn
+    context
   );
   try {
     // Whether this function is Managed Instances is AWS's to say, not the
@@ -448,15 +447,14 @@ export async function update(
     // Normalize BOTH comparison sides: an absent property means the Lambda
     // default (['x86_64']), so an explicit-x86_64 <-> absent template edit
     // is NOT a real change and must not fire a needless code redeploy.
-    // A needed update without a code source was refused (or, on a replay,
-    // skipped) before any write above.
+    // A needed update without a code source was refused before any write above.
     const newCode = properties['Code'] as Record<string, unknown> | undefined;
     const { needed: codeUpdateNeeded, architecturesChanged } = planCodeUpdate(
       properties,
       previousProperties
     );
 
-    if (newCode && codeUpdateNeeded && sendCodeUpdate) {
+    if (newCode && codeUpdateNeeded) {
       const builtCode = this.buildCode(newCode, properties['Runtime'] as string | undefined);
       const codeParams: UpdateFunctionCodeCommandInput = {
         FunctionName: physicalId,

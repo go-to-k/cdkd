@@ -2,9 +2,9 @@
  * go-to-k/cdkd#8454: Lambda refuses `UpdateFunctionCode` without the code
  * itself ("Please provide a source for function code", measured us-east-1),
  * and the source key and the instruction set change only with one. `update()`
- * refuses a code update holding no code source before any write; a state
- * replay warns and sends no code update instead. A template's Code always
- * names its source, so a deploy is never refused.
+ * refuses a code update holding no code source before any write, on a state
+ * replay too. A complete template Code names its source, so such a deploy is
+ * never refused.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -136,19 +136,18 @@ describe('a Lambda code update without a code source (go-to-k/cdkd#8454)', () =>
       expect(names().filter((n) => WRITES.test(n))).toEqual([]);
     });
 
-    it(`${label}: a state replay warns and sends no code update`, async () => {
-      await provider.update(
-        'Fn',
-        'fn',
-        TYPE,
-        { ...BASE, Timeout: 30, ...desired },
-        { ...BASE, ...previous },
-        { replayingState: true }
-      );
-      expect(names()).not.toContain('UpdateFunctionCodeCommand');
-      // The rest of the replay still applies.
-      expect(names()).toContain('UpdateFunctionConfigurationCommand');
-      expect(warn.mock.calls.flat().join('\n')).toContain('sends no code update');
+    it(`${label}: a state replay is refused before any write too (AWS rejects it on every route)`, async () => {
+      await expect(
+        provider.update(
+          'Fn',
+          'fn',
+          TYPE,
+          { ...BASE, Timeout: 30, ...desired },
+          { ...BASE, ...previous },
+          { replayingState: true }
+        )
+      ).rejects.toThrow(/holds no code source[\s\S]*the record this replay restores names no code source/);
+      expect(names().filter((n) => WRITES.test(n))).toEqual([]);
     });
   }
 });
