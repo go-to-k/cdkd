@@ -16,16 +16,24 @@ that copy, and takes the values the emulator cannot provide, such as a real
 API key in Secrets Manager, from the development stack your team already
 deployed.
 
-| Code under test, for example | Run it with |
+Each `cdkd local` command runs one kind of code:
+
+| Code under test | Run it with |
 | --- | --- |
-| A Lambda function's handler | [`cdkd local invoke`](local-invoke.md) |
-| An API Gateway API and its Lambda functions | [`cdkd local start-api`](local-start-api.md) |
+| A Lambda function, invoked once | [`cdkd local invoke`](local-invoke.md) |
+| An API Gateway API or Function URL and its Lambda functions | [`cdkd local start-api`](local-start-api.md) |
 | An ECS task that runs and exits | [`cdkd local run-task`](local-run-task.md) |
 | An ECS service | [`cdkd local start-service`](local-start-service.md) |
+| An Application Load Balancer and the services behind it | [`cdkd local start-alb`](local-start-alb.md) |
+| A CloudFront distribution and its origins | [`cdkd local start-cloudfront`](local-start-cloudfront.md) |
+| A Bedrock AgentCore Runtime, invoked once | [`cdkd local invoke-agentcore`](local-invoke-agentcore.md) |
+| A Bedrock AgentCore Runtime, kept running | [`cdkd local start-agentcore`](local-start-agentcore.md) |
+| A Lambda Web Function | [`cdkd local start-web-function`](local-start-web-function.md) |
+| A Lambda MicroVM | [`cdkd local start-microvm`](local-start-microvm.md) |
 
-The examples below use `cdkd local invoke`. The other commands take the same
-`--from-state`, `--aws-emulator` and `--env-vars` flags; for an ECS task the
-`--env-vars` file is keyed by container name.
+The examples below use `cdkd local invoke`. Every command in the table takes
+the same `--from-state`, `--aws-emulator` and `--env-vars` flags; for an ECS
+task the `--env-vars` file is keyed by container name.
 
 ```bash
 # deploy a test copy of the stack into AWS Emulator
