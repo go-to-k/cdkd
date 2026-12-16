@@ -49,6 +49,7 @@ import { loadSchemaFixture } from './_property-coverage-utils.js';
 const TYPE = 'AWS::Lambda::Function';
 const ACCOUNT = '123456789012';
 const KEY_ARN = `arn:aws:kms:us-east-1:${ACCOUNT}:key/durable`;
+const SOURCE_KEY_ARN = `arn:aws:kms:us-east-1:${ACCOUNT}:key/source`;
 
 /**
  * Template members `readCurrentState` does not read, each with its reason.
@@ -61,8 +62,6 @@ const NOT_READ: Record<string, string> = {
     'GetFunction returns a pre-signed URL (Code.Location), not the source location',
   'Code.S3ObjectStorageMode': 'no member on the read shape (FunctionCodeLocation)',
   'Code.ZipFile': 'inline source, never echoed',
-  'Code.SourceKMSKeyArn':
-    'changes only with a code upload, whose source no read returns, so drift --revert could not send it back',
   PublishToLatestPublished: 'a write-only directive: no read returns it',
 };
 
@@ -161,7 +160,12 @@ function armFull(packageType: 'Zip' | 'Image'): void {
     if (command instanceof GetFunctionCommand) {
       return Promise.resolve({
         Configuration: fullConfiguration(packageType),
-        Code: packageType === 'Image' ? { ImageUri: `${ACCOUNT}.dkr.ecr/repo:tag` } : {},
+        // A ZIP function's customer managed source key comes back as sent;
+        // an Image function cannot hold one (go-to-k/cdkd#8454).
+        Code:
+          packageType === 'Image'
+            ? { ImageUri: `${ACCOUNT}.dkr.ecr/repo:tag` }
+            : { RepositoryType: 'S3', Location: 'https://presigned', SourceKMSKeyArn: SOURCE_KEY_ARN },
         Tags: { k: 'v' },
       });
     }
@@ -248,6 +252,10 @@ describe('Lambda Function readback covers every written member (go-to-k/cdkd#788
         S3FilesConfig: { DirectS3Read: 'ENABLED' },
       },
     ]);
+  });
+
+  it('reads Code.SourceKMSKeyArn on a ZIP function, beside no source location (go-to-k/cdkd#8454)', async () => {
+    expect((await readFull('Zip'))['Code']).toEqual({ SourceKMSKeyArn: SOURCE_KEY_ARN });
   });
 
   it('omits both when AWS reports neither (an AWS-owned key, an EFS mount)', async () => {

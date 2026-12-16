@@ -20,7 +20,6 @@ import {
   type UpdateFunctionConfigurationCommandInput,
   type UpdateFunctionCodeCommandInput,
   type Runtime,
-  type Architecture,
   type TracingConfig,
   type EphemeralStorage,
   type DeadLetterConfig,
@@ -45,6 +44,11 @@ import { functionAttributes } from './attributes.js';
 import { handlerToSend } from './handler-restore.js';
 import { runtimeConfigToRestore } from './runtime-config-restore.js';
 import { refuseInlineCodeRuntimeRemoval } from './runtime-removal.js';
+import {
+  normalizeArchitectures,
+  planCodeUpdate,
+  refuseCodeUpdateWithoutSource,
+} from './code-source.js';
 import { maskDeep, type MaskedLogSinks, type MaskerFn } from '../../masked-retry-logger.js';
 import { withRemovalDefaults } from '../../update-removal.js';
 import { UPDATE_CONFIGURATION_FIELDS, withMemberResets } from './member-resets.js';
@@ -176,6 +180,16 @@ export async function update(
     properties,
     previousProperties,
     context
+  );
+  // go-to-k/cdkd#8454: before any write, so a refused code update changes nothing.
+  const sendCodeUpdate = refuseCodeUpdateWithoutSource(
+    logicalId,
+    physicalId,
+    resourceType,
+    properties,
+    previousProperties,
+    context,
+    log.warn
   );
   try {
     // Whether this function is Managed Instances is AWS's to say, not the
@@ -431,18 +445,18 @@ export async function update(
     // change since state recorded the new value). CFn applies it in place
     // ("Update requires: No interruption") by re-sending the code with the
     // new Architectures.
-    const newCode = properties['Code'] as Record<string, unknown> | undefined;
-    const oldCode = previousProperties['Code'] as Record<string, unknown> | undefined;
     // Normalize BOTH comparison sides: an absent property means the Lambda
     // default (['x86_64']), so an explicit-x86_64 <-> absent template edit
     // is NOT a real change and must not fire a needless code redeploy.
-    const normalizeArchitectures = (v: unknown): Architecture[] =>
-      Array.isArray(v) && v.length > 0 ? (v as Architecture[]) : (['x86_64'] as Architecture[]);
-    const architecturesChanged =
-      JSON.stringify(normalizeArchitectures(properties['Architectures'])) !==
-      JSON.stringify(normalizeArchitectures(previousProperties['Architectures']));
+    // A needed update without a code source was refused (or, on a replay,
+    // skipped) before any write above.
+    const newCode = properties['Code'] as Record<string, unknown> | undefined;
+    const { needed: codeUpdateNeeded, architecturesChanged } = planCodeUpdate(
+      properties,
+      previousProperties
+    );
 
-    if (newCode && (architecturesChanged || JSON.stringify(newCode) !== JSON.stringify(oldCode))) {
+    if (newCode && codeUpdateNeeded && sendCodeUpdate) {
       const builtCode = this.buildCode(newCode, properties['Runtime'] as string | undefined);
       const codeParams: UpdateFunctionCodeCommandInput = {
         FunctionName: physicalId,
