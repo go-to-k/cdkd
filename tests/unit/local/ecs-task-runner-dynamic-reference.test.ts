@@ -354,7 +354,7 @@ describe('applyCrossStackResolverToTask: the cross-stack boundary (#2056)', () =
     const c = task.containers[0]!;
     expect(c.environment).toEqual({ IMPORTED: PLAINTEXT, PLAIN_IMPORT: 'plain-value' });
     expect(c.resolvedDynamicReferenceKeys).toEqual(['IMPORTED']);
-    expect(hook).toHaveBeenCalledWith(TOKEN, 'eu-west-1');
+    expect(hook).toHaveBeenCalledWith(TOKEN, 'eu-west-1', { containerName: 'app' });
   });
 
   it('a Secrets ValueFrom never reaches the hook: it is an ARN, echoed as one', async () => {
