@@ -312,6 +312,22 @@ describe('drift --revert of an OIDC listener on AWS (go-to-k/cdkd#8427)', () => 
     expect(previous['Port']).toBe(8443);
   });
 
+  it('an action list that does not pair with the template is sent as it is, with a warning', async () => {
+    live.port = 8443;
+    // An `--accept` recorded another client id: no template action matches.
+    const accepted = observed();
+    (accepted.DefaultActions[0]!.AuthenticateOidcConfig as Record<string, unknown>)['ClientId'] = 'accepted';
+    mockGetState.mockResolvedValue(
+      stack({ properties: templateProps(LITERAL), observedProperties: accepted })
+    );
+    await runDrift(['--revert', '--yes']);
+    const [input] = sent('ModifyListenerCommand');
+    expect(sentSecrets(input)).toEqual([undefined]);
+    expect(logged.lines.join('\n')).toContain(
+      "could not send the template's write-only fields of DefaultActions"
+    );
+  });
+
   it('a masked recorded secret is never sent: the payload stays as before', async () => {
     live.port = 8443;
     mockGetState.mockResolvedValue(
