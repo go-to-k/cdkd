@@ -161,6 +161,29 @@ export function parseContainerImage(
       ' via Fn::Join'
     );
   }
+  // A Join over a same-stack repository that did not reduce (an account
+  // element before the repository, or a record or account missing) is the
+  // same-stack refusal naming that cause, not an unsupported shape
+  // (go-to-k/cdkd#8440).
+  if (joinResolved.kind === 'unsupported-join' || joinResolved.kind === 'not-applicable') {
+    const repo = imageRepositoryReference(raw, resources, context?.stateResources);
+    const records = context?.stateResources;
+    if (
+      repo &&
+      'Fn::Join' in (raw as object) &&
+      (!records ||
+        !Object.hasOwn(records, repo.repoLogicalId) ||
+        (repo.needsAccount && !context?.pseudoParameters?.accountId))
+    ) {
+      return sameStackEcrImage(
+        containerName,
+        taskLogicalId,
+        repo.repoLogicalId,
+        context,
+        ' via Fn::Join'
+      );
+    }
+  }
   if (joinResolved.kind === 'unsupported-join') {
     return unresolvedImage(
       `Container '${containerName}' in task '${taskLogicalId}' has an unsupported Fn::Join Image shape: ${joinResolved.reason}. ` +

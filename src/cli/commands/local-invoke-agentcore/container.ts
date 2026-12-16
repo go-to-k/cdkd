@@ -1,5 +1,8 @@
 import { getLogger } from '../../../utils/logger.js';
-import { resolveAgentCoreTargetWithImageContext } from './image-pseudo.js';
+import {
+  agentCoreTargetRuntimeId,
+  resolveAgentCoreTargetWithImageContext,
+} from './image-pseudo.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { Synthesizer, type SynthesisOptions } from '../../../synthesis/synthesizer.js';
@@ -296,7 +299,12 @@ export async function rebuildAgentCoreContainer(args: {
   refuseFailedLookups(newCandidate ? [newCandidate] : [], newStacks, newFailed);
   const { context: newImageContext, loaded: newLoaded } =
     stateProvider && newCandidate
-      ? await buildAgentCoreImageContext(newCandidate, stateProvider, options)
+      ? await buildAgentCoreImageContext(
+          newCandidate,
+          stateProvider,
+          options,
+          agentCoreTargetRuntimeId(resolvedTarget, newStacks)
+        )
       : { context: undefined, loaded: undefined };
   const newResolved = resolveAgentCoreTargetWithImageContext(
     resolvedTarget,

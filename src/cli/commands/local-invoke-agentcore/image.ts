@@ -499,7 +499,9 @@ function describeIntrinsic(value: unknown): string {
 export async function buildAgentCoreImageContext(
   candidate: StackInfo,
   stateProvider: LocalStateProvider,
-  options: LocalInvokeAgentCoreOptions
+  options: LocalInvokeAgentCoreOptions,
+  /** The runtime being invoked (`agentCoreTargetRuntimeId`): only its values ask for an account. */
+  runtimeLogicalId?: string
 ): Promise<{ context: AgentCoreImageContext | undefined; loaded: LocalStateRecord | undefined }> {
   // Loaded first: an env-agnostic stack has no synth region, and the state
   // record's region is where it was deployed (go-to-k/cdkd#6325).
@@ -513,10 +515,10 @@ export async function buildAgentCoreImageContext(
       emulatorDefaultRegion()
   );
 
-  // One STS call per (side, region), shared with the repository images, and
+  // One STS call per (side, partition), shared with the repository images, and
   // only when something reads the run's account (go-to-k/cdkd#8440).
   const lookup = createAgentCoreAccountLookup(options, stateProvider.label);
-  const accountId = agentCoreRunNeedsAccount(candidate)
+  const accountId = agentCoreRunNeedsAccount(candidate, runtimeLogicalId)
     ? await lookup(realAwsException('STS'), region)
     : undefined;
 
@@ -535,7 +537,8 @@ export async function buildAgentCoreImageContext(
       candidate,
       loaded,
       context.pseudoParameters,
-      lookup
+      lookup,
+      runtimeLogicalId
     );
     if (stateProvider.resolveTemplateSsmParameters) {
       const ssm = await stateProvider.resolveTemplateSsmParameters(candidate.template);

@@ -7,6 +7,7 @@ import {
 import {
   derivePartitionAndUrlSuffix,
   detectEcsImageResolutionNeeds,
+  ecsTaskLogicalIdInStack,
   type EcsImageResolutionContext,
 } from '../../../local/ecs-task-resolver.js';
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
@@ -143,7 +144,11 @@ export async function buildEcsImageResolutionContext(
   const logger = getLogger();
   if (!candidate) return {};
 
-  const needs = detectEcsImageResolutionNeeds(candidate);
+  // Only the task being run asks for state or an account (go-to-k/cdkd#8440).
+  const needs = detectEcsImageResolutionNeeds(
+    candidate,
+    target === undefined ? undefined : ecsTaskLogicalIdInStack(target, candidate)
+  );
   // The bare `--assume-task-role` reads the task role's deployed ARN from the
   // state record (go-to-k/cdkd#6189); no other path reads the task role.
   const roleRecordUsable = !taskRoleRecordIsEmulatorSide();
@@ -174,7 +179,7 @@ export async function buildEcsImageResolutionContext(
   let imageRecord:
     | { region: string; realSideLogicalIds?: readonly string[] | undefined }
     | undefined;
-  // One STS call per (side, region), shared by the image and env pseudo
+  // One STS call per (side, partition), shared by the image and env pseudo
   // parameters (go-to-k/cdkd#8440).
   const accountLookup = createRunTaskAccountLookup(options);
 

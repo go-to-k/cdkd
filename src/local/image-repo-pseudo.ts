@@ -24,6 +24,7 @@
 
 import type { TemplateResource } from '../types/resource.js';
 import { derivePartitionAndUrlSuffix } from '../utils/aws-partition.js';
+import { injectiveKey } from '../state/record-keys.js';
 import {
   derivePseudoParametersFromRegion,
   type ImageResolutionContext,
@@ -131,7 +132,7 @@ export function imageRepositoryReference(
  * The image pseudo parameters per referenced repository with a record, for
  * the images given. Per repository, the account is the run's own (already
  * asked on that side, in the record's partition) or, only when an image needs it,
- * `lookupAccount(side, region)`, which the caller memoizes per (side, region).
+ * `lookupAccount(side, region)`, which the caller memoizes per (side, partition).
  */
 export async function buildImageRepoPseudoParameters(args: {
   images: readonly unknown[];
@@ -179,15 +180,19 @@ function samePartition(a: string | undefined, b: string): boolean {
 }
 
 /**
- * Memoize an account lookup per (side, region): the image and the run's own
- * pseudo parameters share one STS call (and one failure warning) per pair.
+ * Memoize an account lookup per (side, partition): the image and the run's
+ * own pseudo parameters share one STS call (and one failure warning) per
+ * pair, and a failed call is not retried in another region of the partition.
  */
 export function memoizeAccountLookup(
   lookup: (realAws: boolean, region: string | undefined) => Promise<string | undefined>
 ): (realAws: boolean, region: string | undefined) => Promise<string | undefined> {
   const seen = new Map<string, Promise<string | undefined>>();
   return (realAws, region) => {
-    const key = `${realAws}|${region ?? ''}`;
+    const key = injectiveKey(
+      String(realAws),
+      region === undefined ? '' : derivePartitionAndUrlSuffix(region).partition
+    );
     let hit = seen.get(key);
     if (!hit) seen.set(key, (hit = lookup(realAws, region)));
     return hit;

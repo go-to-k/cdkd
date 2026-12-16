@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { resolveAgentCoreTargetWithImageContext } from './image-pseudo.js';
+import {
+  agentCoreTargetRuntimeId,
+  resolveAgentCoreTargetWithImageContext,
+} from './image-pseudo.js';
 import { parseContextOptions } from '../../options.js';
 import { getLogger, reserveStdoutForPayload } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -400,7 +403,12 @@ export async function localInvokeAgentCoreCommand(
     );
     const { context: imageContext, loaded: loadedState } =
       stateProvider && candidate
-        ? await buildAgentCoreImageContext(candidate, stateProvider, options)
+        ? await buildAgentCoreImageContext(
+            candidate,
+            stateProvider,
+            options,
+            agentCoreTargetRuntimeId(resolvedTarget, stacks)
+          )
         : { context: undefined, loaded: undefined };
 
     const resolved = resolveAgentCoreTargetWithImageContext(resolvedTarget, stacks, imageContext);

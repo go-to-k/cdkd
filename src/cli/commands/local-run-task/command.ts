@@ -72,6 +72,8 @@ import {
   applyPerContainerImages,
   applyPerContainerNames,
   prepareCrossStackPass,
+  routingGroupRecords,
+  type RoutingGroupRecords,
   runCrossStackPostPass,
 } from './per-container.js';
 
@@ -184,6 +186,8 @@ async function runTask(
   // Hoisted so the outer `finally` can dispose it even if the body
   // throws between provider creation and the normal exit path.
   let stateProvider: LocalStateProvider | undefined;
+  // Mixed mode: the routing groups' own records (go-to-k/cdkd#8440), disposed with it.
+  let routingGroups: RoutingGroupRecords | undefined;
   // ECS analogue of PR #670: synthesized AWS shared credentials file
   // (one INI section) bind-mounted into every user container so
   // handlers using `fromIni({ profile })` resolve to the same creds.
@@ -392,6 +396,12 @@ async function runTask(
     const task = resolveEcsTaskTarget(target, stacks, imageContext);
     // Mixed mode: a container routing ECR apart takes its own record's image
     // (go-to-k/cdkd#8440), before the override selection reads the images.
+    // Each routing group's record is read once, on first need, and shared
+    // with the names pass below (go-to-k/cdkd#8440).
+    routingGroups =
+      candidate && imageContext && getActiveWorkloadAwsWiring()?.mixed
+        ? routingGroupRecords(task, candidate, options)
+        : undefined;
     await applyPerContainerImages(
       task,
       target,
@@ -399,7 +409,8 @@ async function runTask(
       candidate,
       options,
       imageContext,
-      accountLookup
+      accountLookup,
+      routingGroups
     );
     // Registered before the override selection below: its boot prompt can wait
     // on stdin, and a SIGTERM there must still run `cleanup` (the `--ca-bundle`
@@ -486,7 +497,8 @@ async function runTask(
       candidate,
       options,
       imageContext,
-      crossStack
+      crossStack,
+      routingGroups
     );
     logger.info(
       `Target: ${task.stack.stackName}/${task.taskDefinitionLogicalId} (family=${task.family}, containers=${task.containers.length})`
@@ -742,6 +754,7 @@ async function runTask(
   } finally {
     try {
       if (stateProvider) stateProvider.dispose();
+      routingGroups?.dispose();
       // `detachedSuccessfully`, not `options.detach` (go-to-k/cdkd#3390 round 2).
       // The flag is what `--detach` MEANS here -- the containers were handed off
       // and outlive this process, so tearing down their network and unlinking the

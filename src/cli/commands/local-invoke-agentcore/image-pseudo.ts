@@ -33,7 +33,7 @@ export type AgentCoreImageContext = ImageResolutionContext & {
   imagePseudoParameters?: Record<string, PseudoParameters>;
 };
 
-/** `${AWS::AccountId}` per (side, region), one STS call and one warning per pair. */
+/** `${AWS::AccountId}` per (side, partition), one STS call and one warning per pair. */
 export type AgentCoreAccountLookup = (
   realAws: boolean,
   region: string | undefined
@@ -82,29 +82,80 @@ function containerUriOf(resource: TemplateResource | undefined): unknown {
   return containerConfig(resource?.Properties)?.['ContainerUri'];
 }
 
-function hasIntrinsic(node: unknown): boolean {
+/**
+ * Whether `node` reads the account when substituted: `Ref AWS::AccountId`,
+ * `${AWS::AccountId}` in an `Fn::Sub`, or a `Fn::GetAtt ... Arn` (an ARN an
+ * attribute-less record builds from the account).
+ */
+function readsAccount(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(hasIntrinsic);
+  if (Array.isArray(node)) return node.some(readsAccount);
   const o = node as Record<string, unknown>;
-  if (Object.keys(o).some((k) => k === 'Ref' || k.startsWith('Fn::'))) return true;
-  return Object.values(o).some(hasIntrinsic);
+  if (o['Ref'] === 'AWS::AccountId') return true;
+  const sub = o['Fn::Sub'];
+  const body = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
+  if (typeof body === 'string' && body.includes('${AWS::AccountId}')) return true;
+  const getAtt = o['Fn::GetAtt'];
+  if (
+    Array.isArray(getAtt)
+      ? getAtt[1] === 'Arn'
+      : typeof getAtt === 'string' && getAtt.endsWith('.Arn')
+  ) {
+    return true;
+  }
+  return Object.values(o).some(readsAccount);
+}
+
+/** The runtimes `--target` names, or every runtime when it names none. */
+function targetRuntimes(
+  resources: Record<string, TemplateResource>,
+  runtimeLogicalId: string | undefined
+): TemplateResource[] {
+  const hit = runtimeLogicalId === undefined ? undefined : resources[runtimeLogicalId];
+  if (hit?.Type === AGENTCORE_RUNTIME_TYPE) return [hit];
+  return Object.values(resources).filter((r) => r.Type === AGENTCORE_RUNTIME_TYPE);
 }
 
 /**
- * Whether the run's own `${AWS::AccountId}` can be read by anything: an
- * intrinsic in a runtime's properties (env, authorizer, an `Fn::Sub` asset
- * image, a fromS3 bucket), apart from a same-stack repository `ContainerUri`,
- * which builds with its own (go-to-k/cdkd#8440).
+ * Whether the run's own `${AWS::AccountId}` is read by a value of the target
+ * runtime the resolver substitutes: its env, its authorizer, its artifact
+ * (an `Fn::Sub` asset image, a fromS3 bucket), apart from a same-stack
+ * repository `ContainerUri`, which builds with its own (go-to-k/cdkd#8440).
+ * A `RoleArn` is never substituted.
  */
-export function agentCoreRunNeedsAccount(stack: StackInfo): boolean {
+export function agentCoreRunNeedsAccount(stack: StackInfo, runtimeLogicalId?: string): boolean {
   const resources = stack.template.Resources ?? {};
-  return Object.values(resources).some((r) => {
-    if (r.Type !== AGENTCORE_RUNTIME_TYPE) return false;
+  return targetRuntimes(resources, runtimeLogicalId).some((r) => {
     const props = r.Properties ?? {};
     const uri = containerConfig(props)?.['ContainerUri'];
-    if (!imageRepositoryReference(uri, resources)) return hasIntrinsic(props);
-    return hasIntrinsic(withContainerUri(props, 'image'));
+    const artifact = imageRepositoryReference(uri, resources)
+      ? withContainerUri(props, 'image')['AgentRuntimeArtifact']
+      : props['AgentRuntimeArtifact'];
+    return [props['EnvironmentVariables'], props['AuthorizerConfiguration'], artifact].some(
+      readsAccount
+    );
   });
+}
+
+/**
+ * The logical id of the runtime `target` names, found by the resolver itself
+ * (every target form it accepts), or `undefined` when it names none. The
+ * image and the authorizer are taken out first, so nothing is substituted or
+ * warned about here.
+ */
+export function agentCoreTargetRuntimeId(target: string, stacks: StackInfo[]): string | undefined {
+  try {
+    return resolveAgentCoreTarget(
+      target,
+      editRuntimes(stacks, (_s, _l, props) => {
+        const { AuthorizerConfiguration: _auth, ...rest } = props;
+        return containerConfig(rest) ? withContainerUri(rest, PLACEHOLDER_URI) : rest;
+      }),
+      undefined
+    ).logicalId;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -116,14 +167,13 @@ export async function agentCoreImagePseudoParameters(
   candidate: StackInfo,
   loaded: LocalStateRecord,
   runPseudo: PseudoParameters | undefined,
-  lookup: AgentCoreAccountLookup
+  lookup: AgentCoreAccountLookup,
+  runtimeLogicalId?: string
 ): Promise<Record<string, PseudoParameters>> {
   const resources = candidate.template.Resources ?? {};
   const { realSideLogicalIds } = stateRecordProvenance(loaded);
   return buildImageRepoPseudoParameters({
-    images: Object.values(resources)
-      .filter((r) => r.Type === AGENTCORE_RUNTIME_TYPE)
-      .map(containerUriOf),
+    images: targetRuntimes(resources, runtimeLogicalId).map(containerUriOf),
     resources,
     stateResources: loaded.resources,
     recordRegion: canonicalizeRegion(loaded.region),

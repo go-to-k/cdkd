@@ -5,8 +5,16 @@ import { CDK_ASSET_IMAGE_REPO_RE, extractEcrRepoComponent, extractImageString } 
 import { sameStackRoleLogicalId } from './role-arn.js';
 import type { EcsImageResolutionNeeds } from './types.js';
 
-export function detectEcsImageResolutionNeeds(stack: StackInfo): EcsImageResolutionNeeds {
+export function detectEcsImageResolutionNeeds(
+  stack: StackInfo,
+  /** The task being run: only its needs count when it names one (go-to-k/cdkd#8440). */
+  onlyTask?: string
+): EcsImageResolutionNeeds {
   const resources = stack.template.Resources ?? {};
+  const only =
+    onlyTask !== undefined && resources[onlyTask]?.Type === 'AWS::ECS::TaskDefinition'
+      ? onlyTask
+      : undefined;
   let needsPseudoParameters = false;
   let needsStateResources = false;
   let needsEnvOrSecretSubstitution = false;
@@ -14,8 +22,8 @@ export function detectEcsImageResolutionNeeds(stack: StackInfo): EcsImageResolut
   let needsAssetRepoMarker = false;
   let needsTaskRoleState = false;
 
-  for (const res of Object.values(resources)) {
-    if (res.Type !== 'AWS::ECS::TaskDefinition') continue;
+  for (const [lid, res] of Object.entries(resources)) {
+    if (res.Type !== 'AWS::ECS::TaskDefinition' || (only !== undefined && lid !== only)) continue;
     const props = res.Properties ?? {};
     const containers = Array.isArray(props['ContainerDefinitions'])
       ? props['ContainerDefinitions']
@@ -306,6 +314,19 @@ function inspectIntrinsicNeeds(
     else if (typeof getAtt === 'string') lid = getAtt.split('.')[0];
     if (lid && resources[lid]?.Type === 'AWS::ECR::Repository') scan.state = true;
     return;
+  }
+
+  // A nested `Fn::Sub` names its references inside the string body
+  // (go-to-k/cdkd#8440): `${Repo}` needs the state, `${AWS::*}` the pseudo
+  // parameters, as the top-level `Fn::Sub` shape does.
+  const sub = obj['Fn::Sub'];
+  const body = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
+  if (typeof body === 'string') {
+    for (const m of body.matchAll(/\$\{([^}]+)\}/g)) {
+      const key = m[1]!;
+      if (key.startsWith('AWS::')) scan.pseudo = true;
+      else if (resources[key.split('.')[0]!]?.Type === 'AWS::ECR::Repository') scan.state = true;
+    }
   }
 
   // For every other intrinsic shape, descend into its arguments so a

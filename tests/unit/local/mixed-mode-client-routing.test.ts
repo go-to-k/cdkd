@@ -387,13 +387,23 @@ function passesRealAws(c: { args: string; above: string }, decision: RegExp): bo
 }
 /** The decision a Secrets Manager / SSM site must take: its service's exception. */
 const routedDecision = (svc: string): RegExp => new RegExp(`realAwsException\\('${svc}'`);
+/** The decision an STS site on the local surface must take: a hop, or an account lookup. */
+const STS_DECISION = /mixedModeActive\(\)|realAwsException\('STS'\)/;
 /**
- * The decision an STS site on the local surface must take: a hop, or an
- * account lookup. A lookup may take the side the caller knows first (a
- * repository image's record, go-to-k/cdkd#8440), by these two spellings only:
- * `realAwsSide ?? realAwsException('STS')`, `source.realAws ?? realAwsException('STS')`.
+ * The two account lookups that take the side their caller knows first (a
+ * repository image's record, go-to-k/cdkd#8440), each by its own parameter's
+ * spelling and only in the file that declares it.
  */
-const STS_DECISION = /mixedModeActive\(\)|(?:(?:realAwsSide|source\.realAws) \?\? )?realAwsException\('STS'\)/;
+const CALLER_SIDE_LOOKUPS: Record<string, string> = {
+  'src/cli/commands/local-invoke-agentcore/env.ts': 'realAwsSide',
+  'src/cli/commands/local-run-task/stack-account.ts': 'source\\.realAws',
+};
+const stsDecisionFor = (rel: string): RegExp => {
+  const side = CALLER_SIDE_LOOKUPS[rel];
+  return side === undefined
+    ? STS_DECISION
+    : new RegExp(`${STS_DECISION.source}|${side} \\?\\? realAwsException\\('STS'\\)`);
+};
 /**
  * `local run-task --assume-task-role` (go-to-k/cdkd#6147): the route is decided
  * PER CONTAINER by the caller (`planTaskRoleCredentials` →
@@ -401,7 +411,9 @@ const STS_DECISION = /mixedModeActive\(\)|(?:(?:realAwsSide|source\.realAws) \?\
  * parameter — the test below pins that it has no default.
  */
 const TASK_ROLE_ROUTE_FILE = 'src/cli/commands/local-run-task/stack-account.ts';
-const TASK_ROLE_ROUTE_DECISION = new RegExp(`${STS_DECISION.source}|route\\.realAws\\b`);
+const TASK_ROLE_ROUTE_DECISION = new RegExp(
+  `${stsDecisionFor('src/cli/commands/local-run-task/stack-account.ts').source}|route\\.realAws\\b`
+);
 /**
  * Role-permission emulation (go-to-k/cdkd#6201) REPLACES a refused assume-role
  * hop, so its STS and IAM clients take that hop's route from the caller
@@ -411,20 +423,25 @@ const TASK_ROLE_ROUTE_DECISION = new RegExp(`${STS_DECISION.source}|route\\.real
 const ROLE_EMULATION_FILE = 'src/local/role-permission-emulation.ts';
 const ROLE_EMULATION_DECISION = /args\.realAws\b/;
 
-describe('the STS decision accepts a caller-known side by its exact spellings only', () => {
+describe('the STS decision accepts a caller-known side only where it is declared', () => {
   const site = (args: string) => ({ args, above: '' });
+  const ENV = 'src/cli/commands/local-invoke-agentcore/env.ts';
+  const STACK = 'src/cli/commands/local-run-task/stack-account.ts';
   it.each([
-    "{ profile, realAws: realAwsException('STS') }",
-    "{ profile, realAws: realAwsSide ?? realAwsException('STS') }",
-    "{ profile, realAws: source.realAws ?? realAwsException('STS') }",
-  ])('accepts %s', (args) => {
-    expect(passesRealAws(site(args), STS_DECISION)).toBe(true);
+    ['any', "{ profile, realAws: realAwsException('STS') }"],
+    [ENV, "{ profile, realAws: realAwsSide ?? realAwsException('STS') }"],
+    [STACK, "{ profile, realAws: source.realAws ?? realAwsException('STS') }"],
+  ])('accepts in %s: %s', (rel, args) => {
+    expect(passesRealAws(site(args), stsDecisionFor(rel))).toBe(true);
   });
   it.each([
-    "{ profile, realAws: true ?? realAwsException('STS') }",
-    "{ profile, realAws: anything.else ?? realAwsException('STS') }",
-  ])('refuses %s', (args) => {
-    expect(passesRealAws(site(args), STS_DECISION)).toBe(false);
+    [ENV, "{ profile, realAws: true ?? realAwsException('STS') }"],
+    [ENV, "{ profile, realAws: source.realAws ?? realAwsException('STS') }"],
+    [STACK, "{ profile, realAws: realAwsSide ?? realAwsException('STS') }"],
+    ['src/local/other.ts', "{ profile, realAws: realAwsSide ?? realAwsException('STS') }"],
+    ['src/local/other.ts', "{ profile, realAws: source.realAws ?? realAwsException('STS') }"],
+  ])('refuses in %s: %s', (rel, args) => {
+    expect(passesRealAws(site(args), stsDecisionFor(rel))).toBe(false);
   });
 });
 
@@ -456,7 +473,7 @@ describe('population: every AWS SDK client in src/ is accounted for', () => {
         continue;
       }
       if (c.cls === 'STSClient') {
-        const decision = rel === TASK_ROLE_ROUTE_FILE ? TASK_ROLE_ROUTE_DECISION : STS_DECISION;
+        const decision = rel === TASK_ROLE_ROUTE_FILE ? TASK_ROLE_ROUTE_DECISION : stsDecisionFor(rel);
         if (!c.args.startsWith('{') || !passesRealAws(c, decision)) {
           offenders.push(`${where}: an STS site needs realAws: mixedModeActive() (hop) or realAwsException('STS') (lookup)`);
         } else stsSeen++;
