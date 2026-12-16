@@ -677,7 +677,9 @@ export async function finishReverseReplacement(
   // new resource is kept and recorded as superseded, as the split reversal's
   // deferred delete keeps it (`usedByFailedRevert`).
   const leftByOrphan =
-    retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.();
+    retained || deletedNewFirst || adoptedLiveNewResource || s.orphanLogicalIds.size === 0
+      ? undefined
+      : s.readersOnNewCopy?.(true);
   if (
     leftByOrphan?.recordSuperseded !== undefined &&
     (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
