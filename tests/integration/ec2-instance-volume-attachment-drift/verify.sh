@@ -202,6 +202,9 @@ DECLARED_ID="$(output_of DeclaredInstanceId)"
 PLAIN_VOL="$(output_of PlainVolumeId)"
 DECLARED_VOL="$(output_of DeclaredVolumeId)"
 REORDERED_ID="$(output_of ReorderedInstanceId)"
+# The volume Reordered launched at /dev/sdb: Phase 5a registers this one only.
+SDB_VOL="$(volume_at "${REORDERED_ID}" /dev/sdb)"
+case "${SDB_VOL}" in vol-*) ;; *) echo "FAIL: no volume at Reordered's /dev/sdb" >&2; exit 1 ;; esac
 
 for pair in "${PLAIN_ID}:${PLAIN_VOL}" "${DECLARED_ID}:${DECLARED_VOL}"; do
   iid="${pair%%:*}"
@@ -334,8 +337,9 @@ REORDERED_LID="$(jq -r --arg id "${REORDERED_ID}" '[.resources | to_entries[] | 
 # true): a flag-only change, applied in place. From here `cleanup` arms the
 # volume, only while it is still at /dev/sdb, and deletes it if it outlives
 # the instance.
-register_arm "${REORDERED_ID}" /dev/sdb
-SDB_VOL="$(volume_at "${REORDERED_ID}" /dev/sdb)"
+[ "$(volume_at "${REORDERED_ID}" /dev/sdb)" = "${SDB_VOL}" ] \
+  || { echo "FAIL: Reordered's /dev/sdb is no longer ${SDB_VOL}" >&2; exit 1; }
+ARM_ON_EXIT+=("${REORDERED_ID} /dev/sdb ${SDB_VOL}")
 CDKD_TEST_REORDERED_SDB_DOT=false node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 [ "$(output_of ReorderedInstanceId)" = "${REORDERED_ID}" ] \
