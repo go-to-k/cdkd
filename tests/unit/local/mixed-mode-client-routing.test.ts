@@ -387,8 +387,12 @@ function passesRealAws(c: { args: string; above: string }, decision: RegExp): bo
 }
 /** The decision a Secrets Manager / SSM site must take: its service's exception. */
 const routedDecision = (svc: string): RegExp => new RegExp(`realAwsException\\('${svc}'`);
-/** The decision an STS site on the local surface must take: a hop, or an account lookup. */
-const STS_DECISION = /mixedModeActive\(\)|realAwsException\('STS'\)/;
+/**
+ * The decision an STS site on the local surface must take: a hop, or an
+ * account lookup. A lookup may take the side the caller knows first (a
+ * repository image's record, go-to-k/cdkd#8440): `<side> ?? realAwsException('STS')`.
+ */
+const STS_DECISION = /mixedModeActive\(\)|(?:[\w.]+ \?\? )?realAwsException\('STS'\)/;
 /**
  * `local run-task --assume-task-role` (go-to-k/cdkd#6147): the route is decided
  * PER CONTAINER by the caller (`planTaskRoleCredentials` →

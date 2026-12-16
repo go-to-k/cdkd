@@ -1,4 +1,5 @@
 import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { imageRecordIsRealSide } from '../../../local/local-aws-wiring.js';
@@ -42,7 +43,7 @@ export async function imagePseudoParametersForTask(
         });
       } catch (err) {
         getLogger().warn(
-          `A same-stack ECR repository image needs \${AWS::AccountId} but STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
+          safeMsg`A same-stack ECR repository image needs \${AWS::AccountId} but STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
             'Its image URI cannot be built.'
         );
         return undefined;

@@ -1,5 +1,6 @@
 import { listTargets, type LocalStateRecord } from 'cdk-local';
 import { getLogger } from '../../../utils/logger.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import { describeLocalAwsFailureForWarn } from '../../../utils/local-aws-failure.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
@@ -73,7 +74,7 @@ export async function agentCoreImagePseudoParameters(
         );
       } catch (err) {
         getLogger().warn(
-          `A same-stack ECR repository image needs \${AWS::AccountId} but STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
+          safeMsg`A same-stack ECR repository image needs \${AWS::AccountId} but STS GetCallerIdentity failed: ${describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity')}. ` +
             'Its image URI cannot be built.'
         );
         return undefined;
