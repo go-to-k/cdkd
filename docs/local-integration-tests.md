@@ -345,22 +345,23 @@ needs no permission either.
 
 ## Credentials inside the container
 
-In mixed mode, `cdkd local run-task` hands an ECS container your real
-credentials as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus
-`AWS_SESSION_TOKEN` for temporary credentials, and sets no `AWS_PROFILE`. The
-container looks the same whether cdkd got the credentials from `--profile` on
-your machine or from an IAM role in CI. A Lambda function run with `--profile`
-gets that profile instead; see
-[`cdkd local invoke`](local-invoke.md).
+In mixed mode, a container that keeps a `"real-aws"` exception gets your real
+credentials. A container with no exception gets only the emulator's keys.
 
-| Setup | Result |
+| cdkd run with | The container gets |
 | --- | --- |
-| The app reads credentials with the SDK's default chain | Works locally and in CI. |
-| The app requires a named profile, such as `fromNodeProviderChain({ profile })` | Fails inside the container, where no profile exists. |
-| A CI step unsets the `AWS_*` variables before running cdkd | cdkd finds no credentials when they included the role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`. |
+| `--profile <name>`, on your machine | The access-key variables, plus a credentials file and `AWS_PROFILE=<name>` |
+| No `--profile`, such as an IAM role in CI | The access-key variables only: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials |
 
-Read credentials with the default chain in the app, and leave the role's
-variables set when running cdkd.
+So read credentials with the SDK's default chain in the app, not a fixed
+profile such as `fromNodeProviderChain({ profile })`: the default chain works
+in both rows. Pass `--profile` on your machine from the same setting the app
+uses locally, such as the environment variable holding your development
+profile name, and omit it in CI so the role's credentials are used.
+
+A CI step that unsets the `AWS_*` variables before running cdkd also removes
+an IAM role's `AWS_CONTAINER_CREDENTIALS_*` or `AWS_WEB_IDENTITY_TOKEN_FILE`,
+and cdkd then finds no credentials. Leave them set.
 
 ## Run the tests in GitHub Actions
 

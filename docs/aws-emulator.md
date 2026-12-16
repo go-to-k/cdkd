@@ -849,6 +849,14 @@ of `CognitoJwtVerifier`. In the test, point both at the emulator through
 `https://127.0.0.1:<port>/<userPoolId>/.well-known/jwks.json`, in mixed mode
 too.
 
+To change neither the image nor the app's code, load a preload module in the
+test only, with `NODE_OPTIONS=--import=data:text/javascript;base64,<module>`
+in the `--env-vars` file. The module replaces
+`CognitoJwtVerifier.parseUserPoolId` so that it returns the emulator's issuer
+and JWKS URL. This relies on the library's internals: `aws-jwt-verify` 5.2 and
+later call it a second time with an issuer argument, and the replacement must
+pass that call to the original, or the verifier refuses the duplicate issuer.
+
 ## Related
 
 - [Local Execution](local-emulation.md): every `cdkd local` command, and the
