@@ -564,7 +564,7 @@ XREGION_OUT="$(AWS_REGION="${OTHER_REGION}" AWS_DEFAULT_REGION="${OTHER_REGION}"
   --no-pull \
   --container-host 127.0.0.1 \
   --state-bucket "${STATE_BUCKET}" 2>&1)" || {
-  echo "[verify] FAIL: run-task under AWS_REGION=${OTHER_REGION} exited non-zero (issue #8404: the secret was fetched outside its ARN's region):"
+  echo "[verify] FAIL: run-task under AWS_REGION=${OTHER_REGION} exited non-zero:"
   echo "${XREGION_OUT}" | tail -20
   exit 1
 }

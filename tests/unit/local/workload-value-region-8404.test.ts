@@ -66,8 +66,10 @@ import {
 } from '../../../src/utils/aws-client-defaults.js';
 
 const ARN_REGION = 'ap-northeast-1';
-/** The configured region: the profile's / the emulator run's `config` default. */
+/** The region the caller hands the site (`--region`, or the workload's for a `{{resolve:}}`). */
 const DEFAULT_REGION = 'us-east-1';
+/** The SDK default (`AWS_REGION`, as `--aws-emulator` copies the emulator's `config` region): never the answer. */
+const ENV_REGION = 'eu-central-1';
 const ACCOUNT = '123456789012';
 const EMULATOR = {
   endpoint: 'https://127.0.0.1:9381',
@@ -149,8 +151,7 @@ const savedRegion = process.env['AWS_REGION'];
 beforeEach(() => {
   h.sent.length = 0;
   resetAwsClientDefaults();
-  // The run's default, as `--aws-emulator` copies the emulator's `config` region.
-  process.env['AWS_REGION'] = DEFAULT_REGION;
+  process.env['AWS_REGION'] = ENV_REGION;
 });
 afterEach(() => {
   setAwsEmulatorServiceRouting(undefined);

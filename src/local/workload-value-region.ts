@@ -9,8 +9,8 @@ import { canonicalizeRegion } from '../utils/aws-partition.js';
  * `ResourceNotFoundException` / `ParameterNotFound`, and the ECS agent fetches
  * a task `Secrets` entry from the region its ARN names. So the ARN's region
  * outranks every configured one (`--region`, `AWS_REGION`, the emulator run's
- * `config` default, the profile's). `fallback` is the workload's region, for a
- * value with no ARN (or an ARN with an empty region segment).
+ * `config` default, the profile's). `fallback` is the region the caller would
+ * otherwise use, for a value with no ARN (or an ARN with an empty region segment).
  *
  * cdk-local's `{{resolve:...}}` resolver applies the same order
  * (`firstUsableRegion(ref.arnRegion, opts.region)`); this is cdkd's spelling of
