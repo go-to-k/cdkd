@@ -58,7 +58,7 @@ old resource held:
 
 Run the diff as a pull-request check. It prints the full diff, lists the
 destructive changes, and exits `1` if any remain after applying
-[`--allow-change`](#let-an-expected-change-through-allow-change) rules:
+[`--allow-change`](#allow-change-let-an-expected-change-through) rules:
 
 ```console
 $ cdkd diff --all --fail-on=destructive
@@ -117,10 +117,10 @@ A `--recreate-via-*` target counts as a replacement, so it asks too.
 use the
 [`broadening` level](cli-deploy-safety-ci-flags.md#broadening).
 
-## Let an expected change through: `--allow-change`
+## `--allow-change`: let an expected change through
 
-Some destructive changes are routine, such as an API Gateway deployment that
-is replaced on every API change. `--allow-change` pre-approves them: the change
+Some destructive changes are routine, such as the API Gateway deployment CDK
+replaces whenever the REST API's model changes. `--allow-change` pre-approves them: the change
 stays in the diff, but it no longer fails the check or triggers the question.
 Both commands take the same selectors:
 
@@ -134,14 +134,16 @@ cdkd deploy MyStack --require-approval=destructive --allow-change 'destructive=M
 
 | Selector | Destructive changes it allows |
 | --- | --- |
-| `destructive=AWS::ApiGateway::Deployment` | Every replacement, removal or orphaning of that resource type. |
-| `destructive=MyStack/Cache/**` | Every destructive change under that construct path. |
+| `destructive=AWS::ApiGateway::Deployment` | Replacement, removal or orphaning of that resource type. |
+| `destructive=MyStack/Cache/**` | Destructive changes under that construct path. |
 | `destructive=MyStack/MyQueue#QueueName` | A replacement caused only by a `QueueName` change; a removal still counts. |
 
-A selector without `destructive=` also applies to `any-change` and
-`broadening`; scope it to `destructive=` so it allows nothing else. A property
-rule must cover every property that forces the replacement. Logical IDs are
-not accepted: use the construct path or the resource type.
+A selector with no `CHECKS=` prefix applies to all three checks, including
+`any-change` and `broadening`; prefix it with `destructive=` so it allows
+nothing else. A property rule must cover every property that forces the
+replacement. When a resource's type changes, a type rule must match both the
+old and the new type. Logical IDs are unsupported: use the construct path or
+the resource type.
 
 Repeat the option for more selectors, or set defaults in `cdk.json`. CLI
 values replace the whole `allowChange` list from the file:
@@ -153,11 +155,18 @@ values replace the whole `allowChange` list from the file:
 }
 ```
 
-A rule cannot allow a deploy refusal, or the removal or replacement of a
-nested stack, whose children would go without their own check. `cdkd diff` warns when a CLI selector matches no
-resource in the selected stacks.
-[`--allow-change`](cli-diff.md#allow-change) describes the full selector
-syntax, globs and masked values.
+Some changes stay checked whatever the rules say:
+
+- a deploy refusal;
+- the removal or replacement of a nested stack, whose children would go
+  without their own check;
+- the cleanup of an old copy an earlier deploy replaced;
+- a replacement cdkd discovers only during the deploy.
+
+While `--fail-on` selects a check, `cdkd diff` warns when a CLI selector
+matches no resource in the selected stacks.
+[`cdkd diff`](cli-diff.md#allow-change) describes the full selector syntax,
+globs and masked values.
 
 ## Related
 
