@@ -417,3 +417,14 @@ describe('the together-or-not rule is per holding object (go-to-k/cdkd#8454)', (
     expect(filled.skipped).toEqual(['Instances']);
   });
 });
+
+describe('top-level write-only keys are not grouped together (go-to-k/cdkd#8454)', () => {
+  it('a masked top-level key blocks only itself; a sibling top-level key still fills', () => {
+    const paths = [['Password'], ['ApiKey']];
+    const template = { Password: '***', ApiKey: 'key-value' };
+    const filled = withWriteOnlyGapsFilled({}, {}, template, ['Password', 'ApiKey'], paths);
+    expect(filled.desired).toEqual({ ApiKey: 'key-value' });
+    expect(filled.previous).toEqual({ ApiKey: 'key-value' });
+    expect(filled.skipped).toEqual(['Password']);
+  });
+});

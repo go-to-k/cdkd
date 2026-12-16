@@ -66,10 +66,11 @@ export function hasCodeSource(code: unknown): boolean {
  * or `--accept` recorded another one than the template declares.
  *
  * Refused here, before any write, naming the cause and the next step. A state
- * replay (`replayingState`) is refused too, not downgraded to a warning: AWS
- * rejects this call on every route (the replay rules' first exception), and a
- * skipped code upload would report a rollback that left the key and code
- * unrestored as done, with a re-read that records them.
+ * replay (`replayingState`) restores a record it cannot edit (an imported
+ * record holds the read's `Code`, the key without a source): it warns, naming
+ * what stays unrestored and how to restore it, and returns `false`, so the
+ * caller sends the rest of the update (the configuration) without the code
+ * upload. Returns whether the code update may be sent.
  */
 export function refuseCodeUpdateWithoutSource(
   logicalId: string,
@@ -77,10 +78,11 @@ export function refuseCodeUpdateWithoutSource(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  context: UpdateContext | undefined
-): void {
+  context: UpdateContext | undefined,
+  warn: (message: string) => void
+): boolean {
   const plan = planCodeUpdate(properties, previousProperties);
-  if (!plan.needed || hasCodeSource(properties['Code'])) return;
+  if (!plan.needed || hasCodeSource(properties['Code'])) return true;
   const what = plan.architecturesChanged
     ? 'its Architectures (the instruction set changes only with a code upload)'
     : 'its Code (Code.SourceKMSKeyArn changes only with a code upload)';
@@ -101,9 +103,14 @@ export function refuseCodeUpdateWithoutSource(
       `was changed. Run ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))} to record ` +
       `what the function holds${restore}.`;
   } else if (context?.replayingState === true) {
-    next =
-      `: the record this replay restores names no code source, so its code and key cannot ` +
-      `be put back. Nothing was changed on this function.`;
+    warn(
+      `${head}: the record this replay restores names no code source (an imported record ` +
+        `holds only what a read returns), so the replay restores the rest of the function ` +
+        `and leaves its code, key and architecture as AWS holds them. The next drift check ` +
+        `compares against a re-read and does not show them; deploy a change to the ` +
+        `function's code to send the template's code source with its SourceKMSKeyArn.`
+    );
+    return false;
   } else {
     next = `. Nothing was changed; declare the function's code source in Code.`;
   }

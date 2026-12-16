@@ -2,9 +2,10 @@
  * go-to-k/cdkd#8454: Lambda refuses `UpdateFunctionCode` without the code
  * itself ("Please provide a source for function code", measured us-east-1),
  * and the source key and the instruction set change only with one. `update()`
- * refuses a code update holding no code source before any write, on a state
- * replay too. A complete template Code names its source, so such a deploy is
- * never refused.
+ * refuses a code update holding no code source before any write; a state
+ * replay (an imported record holds the read's key without a source) restores
+ * the rest and skips only the upload, with a warning. A complete template Code
+ * names its source, so such a deploy is never refused.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -136,18 +137,38 @@ describe('a Lambda code update without a code source (go-to-k/cdkd#8454)', () =>
       expect(names().filter((n) => WRITES.test(n))).toEqual([]);
     });
 
-    it(`${label}: a state replay is refused before any write too (AWS rejects it on every route)`, async () => {
-      await expect(
-        provider.update(
-          'Fn',
-          'fn',
-          TYPE,
-          { ...BASE, Timeout: 30, ...desired },
-          { ...BASE, ...previous },
-          { replayingState: true }
-        )
-      ).rejects.toThrow(/holds no code source[\s\S]*the record this replay restores names no code source/);
-      expect(names().filter((n) => WRITES.test(n))).toEqual([]);
+    it(`${label}: a state replay restores the configuration and skips only the code upload, with a warning`, async () => {
+      await provider.update(
+        'Fn',
+        'fn',
+        TYPE,
+        { ...BASE, Timeout: 30, ...desired },
+        { ...BASE, ...previous },
+        { replayingState: true }
+      );
+      expect(names()).not.toContain('UpdateFunctionCodeCommand');
+      expect(names()).toContain('UpdateFunctionConfigurationCommand');
+      const warned = warn.mock.calls.flat().join('\n');
+      expect(warned).toContain('names no code source');
+      expect(warned).toContain("deploy a change to the function's code");
     });
   }
+
+  it('a rollback of an imported keyed function (record Code holds only the read key) puts its Timeout back', async () => {
+    // The import recorded the read: `Code` is the key alone. The failed deploy
+    // sent the template's code with another key and a new Timeout.
+    await provider.update(
+      'Fn',
+      'fn',
+      TYPE,
+      { ...BASE, Timeout: 3, Code: { SourceKMSKeyArn: KEY } },
+      { ...BASE, Timeout: 30, Code: { ...SOURCE, SourceKMSKeyArn: OTHER } },
+      { replayingState: true }
+    );
+    const config = mockSend.mock.calls
+      .map((c) => c[0] as { constructor: { name: string }; input: Record<string, unknown> })
+      .filter((c) => c.constructor.name === 'UpdateFunctionConfigurationCommand');
+    expect(config.map((c) => c.input['Timeout'])).toEqual([3]);
+    expect(names()).not.toContain('UpdateFunctionCodeCommand');
+  });
 });
