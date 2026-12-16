@@ -74,7 +74,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     // on a type Cloud Control cannot provision), which a deploy refuses too.
     const reason = describeAwsFailure(error).detail;
     logger.error(
-      `Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
+      safeMsg`Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
     );
     return { logicalId, resourceType: resource.Type, outcome: 'failed', reason };
   }

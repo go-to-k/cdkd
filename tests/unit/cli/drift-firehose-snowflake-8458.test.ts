@@ -440,12 +440,15 @@ describe('a Snowflake destination appearing on an SDK-managed stream (go-to-k/cd
     expect(out).not.toMatch(SECRET_TEXT);
   });
 
-  it('its revert is refused before any write (a switch from Snowflake is no in-place update)', async () => {
+  it('its revert is refused before any write, naming why (a switch from Snowflake is refused)', async () => {
     const resource = await captured(extendedS3Template());
     live.destination = { SnowflakeDestinationDescription: snowflakeDescription() };
     mockGetState.mockResolvedValue(stack(resource));
     await runDrift(['--revert', '--yes']);
     expect(writes()).toEqual([]);
+    // The integ arm's needle (drift-revert-firehose Phase 9f).
+    expect(logged.lines.join('\n')).toContain('could not revert');
+    expect(logged.lines.join('\n')).toContain('to or from Snowflake');
     expect(live.destination['SnowflakeDestinationDescription']).toBeDefined();
     expect(exitCode()).toBe(2);
   });
