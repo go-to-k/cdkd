@@ -961,8 +961,74 @@ if [ "${OVERRIDE_BODY}" != "${OVERRIDE_MARKER}" ]; then
 fi
 echo "[verify]   the task ran the local build, its context set by --image-context"
 
+# ---------------------------------------------------------------------------
+# Issue #8418: WITH --from-state, a same-stack repository the deployed state
+# has no record of (`-c cdkd8418Undeployed=true` adds UndeployedRepo and its
+# task to the synth only; the deploy never saw them).
+#   10c: uncovered, the run refuses before boot with the resolver's message.
+#   10d: covered by --image-override, the task RUNS the local build.
+# Before the fix 10d refused with 10c's "unsupported Fn::Join Image shape"
+# before the override applied.
+# ---------------------------------------------------------------------------
+TASK_PATH_UNDEPLOYED="${STACK}/UndeployedRepoTaskDef"
+HOST_PORT_UNDEPLOYED=18086
+echo "[verify] step 10c: --from-state, repository absent from state, no override: refuses before boot (#8418)"
+set +e
+UNDEPLOYED_OUT="$(${CDKD} local run-task "${TASK_PATH_UNDEPLOYED}" --cluster "${TASK_CLUSTER}" \
+  -c cdkd8418Undeployed=true \
+  --from-state \
+  --state-bucket "${STATE_BUCKET}" \
+  --no-pull \
+  --no-interactive-overrides \
+  --container-host 127.0.0.1 2>&1)"
+UNDEPLOYED_RC=$?
+set -e
+echo "${UNDEPLOYED_OUT}" | tail -3
+if [ "${UNDEPLOYED_RC}" -eq 0 ]; then
+  echo "[verify] FAIL: run-task with an uncovered, undeployed same-stack repository exited 0"
+  exit 1
+fi
+if ! grep -qF -- "Container 'web' in task 'UndeployedRepoTaskDef' has an unsupported Fn::Join Image shape" <<<"${UNDEPLOYED_OUT}"; then
+  echo "[verify] FAIL: the refusal did not carry the resolver's Fn::Join message"
+  exit 1
+fi
+UNDEPLOYED_LEFTOVER=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
+UNDEPLOYED_NET_LEFTOVER=$(docker network ls --filter "name=cdkd-local-task-" --format '{{.ID}}' | wc -l | tr -d ' ')
+if [[ "${UNDEPLOYED_LEFTOVER}" -ne 0 || "${UNDEPLOYED_NET_LEFTOVER}" -ne 0 ]]; then
+  echo "[verify] FAIL: ${UNDEPLOYED_LEFTOVER} container(s) / ${UNDEPLOYED_NET_LEFTOVER} network(s) left after the refusal"
+  exit 1
+fi
+echo "[verify]   refused before boot with the resolver's message"
+
+echo "[verify] step 10d: --from-state + --image-override run it although the state lacks the repository (#8418)"
+UNDEPLOYED_RUN_RC=0
+${CDKD} local run-task "${TASK_PATH_UNDEPLOYED}" --cluster "${TASK_CLUSTER}" \
+  -c cdkd8418Undeployed=true \
+  --from-state \
+  --state-bucket "${STATE_BUCKET}" \
+  --detach \
+  --no-pull \
+  --no-interactive-overrides \
+  --container-host 127.0.0.1 \
+  --image-override "${TASK_PATH_UNDEPLOYED}=${OVERRIDE_APP}/apps/web/Dockerfile" \
+  --image-context "${OVERRIDE_APP}" || UNDEPLOYED_RUN_RC=$?
+if [ "${UNDEPLOYED_RUN_RC}" -ne 0 ]; then
+  echo "[verify] FAIL: --image-override did not run the task (rc=${UNDEPLOYED_RUN_RC}); the original image was resolved first"
+  exit 1
+fi
+sleep 5
+UNDEPLOYED_BODY="$(curl -s "http://127.0.0.1:${HOST_PORT_UNDEPLOYED}/" || true)"
+echo "[verify]   body: ${UNDEPLOYED_BODY}"
+stop_fixture_task
+sweep_override_images
+if [ "${UNDEPLOYED_BODY}" != "${OVERRIDE_MARKER}" ]; then
+  echo "[verify] FAIL: the task did not serve the --image-override build (want '${OVERRIDE_MARKER}')"
+  exit 1
+fi
+echo "[verify]   the task ran the local build; its original image was never resolved"
+
 # NOTE: no explicit `cleanup` call here. It ends with `exit "${rc}"`, so calling
 # it would terminate the script before anything after it ran -- the trap is what
 # invokes it, and the state-version sweep lives inside it.
 echo ""
-echo "[verify] All checks passed: --from-state substituted ECR Repository ref (Fn::Sub + Fn::Join), env-var / Ref-secret intrinsics (issue #291), the issue #2189 json-key refusal withheld the secret plaintext, the issue #4857 --assume-task-role failure rendered once with its operation, the issue #5756 --env-vars override skipped the secret fetch, the issue #5763 task role reached the container via /creds, the issue #5768 --image-override built and ran a same-stack ECR image locally (and its absence refused before boot), and zero state versions survived - all against deployed cdkd state."
+echo "[verify] All checks passed: --from-state substituted ECR Repository ref (Fn::Sub + Fn::Join), env-var / Ref-secret intrinsics (issue #291), the issue #2189 json-key refusal withheld the secret plaintext, the issue #4857 --assume-task-role failure rendered once with its operation, the issue #5756 --env-vars override skipped the secret fetch, the issue #5763 task role reached the container via /creds, the issue #5768 --image-override built and ran a same-stack ECR image locally (and its absence refused before boot), the issue #8418 --image-override ran a task whose same-stack repository the state lacks, and zero state versions survived - all against deployed cdkd state."

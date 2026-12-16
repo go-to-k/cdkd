@@ -3,7 +3,7 @@
  * `./local-run-task/*.ts`; this module keeps the command factory and re-exports
  * every name it exported before the split, so importers and tests are unchanged.
  */
-import { Command, Option } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 import {
   appOptions,
   commonOptions,
@@ -105,6 +105,16 @@ export function createLocalRunTaskCommand(): Command {
       ).default(false)
     )
     .option('--json', 'With Docker and --detach, print the task ID as JSON on stdout.')
+    .option(
+      '--no-wait',
+      'With --detach, return as soon as the containers start instead of waiting until the task is healthy.'
+    )
+    .addOption(
+      new Option(
+        '--wait-timeout <seconds>',
+        'With --detach, how long to wait for the task to become healthy (default: 300).'
+      ).argParser(parseWaitTimeout)
+    )
     .addOption(
       new Option(
         '--from-state',
@@ -144,4 +154,13 @@ export function createLocalRunTaskCommand(): Command {
   // the same spelling the cdk-local engine commands register.
   addAwsEndpointOptions(cmd);
   return cmd;
+}
+
+/** `--wait-timeout`: a whole number of seconds, at least 1. */
+function parseWaitTimeout(value: string): number {
+  const n = Number(value);
+  if (!/^\d+$/.test(value.trim()) || !Number.isSafeInteger(n) || n < 1) {
+    throw new InvalidArgumentError('Expected a whole number of seconds, at least 1.');
+  }
+  return n;
 }

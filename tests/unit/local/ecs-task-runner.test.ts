@@ -15,6 +15,7 @@ import type {
   ResolvedEcsTask,
   ResolvedEcsVolume,
 } from '../../../src/local/ecs-task-resolver.js';
+import { healthCmd } from '../../../src/local/ecs-task-runner/docker-run-args.js';
 
 function makeContainer(over: Partial<ResolvedEcsContainer> = {}): ResolvedEcsContainer {
   return {
@@ -441,8 +442,19 @@ describe('buildDockerRunArgs', () => {
     expect(args).toContain('--ulimit');
     expect(args[args.indexOf('--ulimit') + 1]).toBe('nofile=1024:2048');
     expect(args).toContain('--health-cmd');
+    // The ECS marker is not part of the command Docker runs (go-to-k/cdkd#8419).
+    expect(args[args.indexOf('--health-cmd') + 1]).toBe('curl -f http://localhost/');
     expect(args[args.indexOf('--health-interval') + 1]).toBe('5s');
     expect(args[args.indexOf('--health-retries') + 1]).toBe('3');
+  });
+
+  it.each([
+    [['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1/ || exit 1'], 'wget -q -O /dev/null http://127.0.0.1/ || exit 1'],
+    [['CMD', 'curl', '-f', 'http://x/a b'], "curl -f 'http://x/a b'"],
+    [['CMD', 'sh', '-c', "echo 'hi'"], "sh -c 'echo '\\''hi'\\'''"],
+    [['curl', '-f'], 'curl -f'],
+  ])('maps HealthCheck.Command %j to --health-cmd without the ECS marker (go-to-k/cdkd#8419)', (command, expected) => {
+    expect(healthCmd(command)).toBe(expected);
   });
 
   it('handles EntryPoint by passing first arg via --entrypoint, rest before CMD', () => {

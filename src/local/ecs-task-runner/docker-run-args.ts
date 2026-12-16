@@ -503,7 +503,7 @@ export function buildDockerRunArgs(opts: BuildDockerRunArgs): {
   }
 
   if (container.healthCheck) {
-    both('--health-cmd', shellJoin(container.healthCheck.command));
+    both('--health-cmd', healthCmd(container.healthCheck.command));
     if (container.healthCheck.interval !== undefined) {
       both('--health-interval', `${container.healthCheck.interval}s`);
     }
@@ -562,6 +562,19 @@ function applyOverrideMap(
       defineOwnKey(acc, k, String(v));
     }
   }
+}
+
+/**
+ * An ECS `HealthCheck.Command` as `docker run --health-cmd`, which Docker runs
+ * through `/bin/sh -c` (go-to-k/cdkd#8419). The ECS marker is not part of the
+ * command: `["CMD-SHELL", "<cmd>"]` is the shell string itself, and
+ * `["CMD", "<exe>", ...]` its arguments quoted for that shell. A command with
+ * no marker is taken as `CMD`'s arguments.
+ */
+export function healthCmd(command: readonly string[]): string {
+  const [marker, ...rest] = command;
+  if (marker === 'CMD-SHELL') return rest.join(' ');
+  return shellJoin(marker === 'CMD' ? rest : [...command]);
 }
 
 /**

@@ -31,7 +31,7 @@ Pick the command by the resource you want to run.
 | --- | --- | --- |
 | A Lambda function | [`cdkd local invoke`](local-invoke.md) | Once, then exits |
 | API Gateway (REST, HTTP, WebSocket) or a Function URL | [`cdkd local start-api`](local-start-api.md) | Until {kbd:ctrl+c} |
-| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits, or until startup completes with `--detach` |
+| An ECS task definition | [`cdkd local run-task`](local-run-task.md) | Until the task exits, or until the task is healthy with `--detach` |
 | An ECS service | [`cdkd local start-service`](local-start-service.md) | Until {kbd:ctrl+c} |
 | An Application Load Balancer | [`cdkd local start-alb`](local-start-alb.md) | Until {kbd:ctrl+c} |
 | A CloudFront distribution | [`cdkd local start-cloudfront`](local-start-cloudfront.md) | Until {kbd:ctrl+c} |

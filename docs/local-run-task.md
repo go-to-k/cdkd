@@ -58,7 +58,7 @@ cdkd local run-task MyStack/TaskDef --from-state
 # containers run as the task role
 cdkd local run-task MyStack/Worker --assume-task-role
 
-# start and return with a task ID for cleanup
+# start, wait until healthy, and return with a task ID for cleanup
 cdkd local run-task MyStack/Worker --detach
 
 # stream logs and keep the task containers for inspection
@@ -75,8 +75,10 @@ Docker is required. The first run also pulls the ECS metadata sidecar image,
 | `<target>` | — | The `AWS::ECS::TaskDefinition` to run. Required. |
 | `--assume-task-role [arn]` | off | Give the containers the task role's credentials, or those of the ARN you pass. See [AWS credentials in containers](#aws-credentials-in-containers). |
 | `--emulate-role-via <arn>` | — | Role to emulate the task role through when its assume is refused. See [When the role does not trust you](local-emulation.md#when-the-role-does-not-trust-you). |
-| `--detach` | off | Start the containers, report the task ID and exit. |
-| `--json` | off | Write the task ID as JSON. Requires `--detach`. |
+| `--detach` | off | Start the containers, wait until the task is healthy, report the task ID and exit. See [Waiting until the task is healthy](#waiting-until-the-task-is-healthy). |
+| `--no-wait` | off | With `--detach`, exit as soon as the containers start. |
+| `--wait-timeout <seconds>` | `300` | With `--detach`, how long to wait for the task to become healthy. |
+| `--json` | off | Write the task ID and the health result as JSON. Requires `--detach`. |
 | `--keep-running` | off | Wait for the task to exit and leave its containers in place. |
 | `--cluster <name>` | `cdkd-local` | Cluster name the metadata endpoint reports, and the prefix of the Docker network name. |
 | `--platform <platform>` | from `RuntimePlatform.CpuArchitecture` | Force `linux/amd64` or `linux/arm64` for both the image build or pull and `docker run`. |
@@ -539,7 +541,7 @@ and skips the remaining cleanup. See [Stopping a server](local-emulation.md#stop
 
 | Flag | What `run-task` does |
 | --- | --- |
-| `--detach` | Exits as soon as the containers start, leaving the task resources in place and skipping log streaming. |
+| `--detach` | Waits until the task is healthy, then exits, leaving the task resources in place and skipping log streaming. With `--no-wait`, exits as soon as the containers start. |
 | `--keep-running` | Streams logs, waits for the essential container to exit, and returns its exit code while leaving the task containers in place. |
 
 With Docker, both modes report the task ID and the `cdkd local stop-task` command for
@@ -563,6 +565,48 @@ clients, or if the Docker engine ID cannot be read at launch, cdkd warns
 that the task is untracked and rejects `--detach --json`
 before starting containers. Remove the containers, network, volumes and any
 temporary credentials file yourself after use.
+
+### Waiting until the task is healthy
+
+With `--detach`, `run-task` returns only once the task is healthy, so a script
+can test against it right away. It takes the health from:
+
+1. Each essential container that defines a `HealthCheck`. cdkd polls it as it
+   polls a `HEALTHY` dependency, until every such container reports `healthy`.
+2. Otherwise, the health check of the load balancer target group the task is
+   registered in: the `AWS::ECS::Service` in the same template whose
+   `TaskDefinition` is the target, its `LoadBalancers[].TargetGroupArn`, and
+   that target group's `HealthCheckPath`, `HealthCheckPort`,
+   `HealthCheckProtocol` and `Matcher.HttpCode`. A property the template leaves
+   out takes the Elastic Load Balancing default: path `/` and the traffic
+   port. An Application Load Balancer target group (`HTTP`, `HTTPS`) checks `HTTP`
+   for code `200`. A Network Load Balancer one (`TCP`, `TLS`,
+   `UDP`, `TCP_UDP`, `QUIC`, `TCP_QUIC`) checks `TCP`, and codes `200-399` when its check is set to
+   HTTP(S). `traffic-port` is the service's `ContainerPort`. cdkd requests that
+   path on the port published on `--container-host`, the port Docker assigned
+   when the host port is `0`, until the code matches. Each request gives up
+   at the wait's deadline. HTTPS skips certificate checks, as a target group
+   does. A TCP check needs a connection that stays
+   open, because Docker's port publisher accepts a connection even while
+   nothing listens in the container. When more than one registration could be
+   waited on, or one cannot be, a warning names the one cdkd waits on.
+
+A container `HealthCheck` wins over the target group. With neither, or when
+the target group's settings are not literal values in the template, cdkd prints
+one info line saying there was nothing to wait on and why, and returns as soon
+as the containers start. A service in another stack is not followed. The
+probe runs on this machine, so with `DOCKER_HOST` pointing at another
+machine there is no target group to wait on.
+
+The wait fails, and `run-task` exits `1`, when a container reports
+`unhealthy`, an essential container exits, or `--wait-timeout` passes. Every
+container `HealthCheck` must report `healthy` in the same poll. The
+error names the container and is followed by its last 20 log lines. The task
+stays running for inspection, and the message gives the `local stop-task`
+command that removes it. A signal during the wait exits at once and also
+leaves the task in place.
+
+`--no-wait` returns as soon as the containers start.
 
 ## List and stop retained tasks
 
@@ -616,13 +660,24 @@ use the original temporary directory (`TMPDIR`) when stopping the task.
 
 ### JSON output
 
-On success, `cdkd local run-task <target> --detach --json` writes a single
-JSON object to stdout, with `taskId` as its string field. Progress and
+`cdkd local run-task <target> --detach --json` writes a single JSON object to
+stdout once the wait ends, healthy or not, with `taskId` as its string field
+and a `health` object. With `--no-wait`, `taskId` is the only field. Progress and
 diagnostics go to stderr. `run-task` accepts `--json` only with `--detach`.
 
 ```json
-{"taskId":"0123456789abcdef0123456789abcdef"}
+{"taskId":"0123456789abcdef0123456789abcdef","health":{"status":"healthy","source":"target-group","containers":["web"],"url":"http://127.0.0.1:8080/health"}}
 ```
+
+| `health` field | Meaning |
+| --- | --- |
+| `status` | `healthy`; `none` when there was nothing to wait on; `unhealthy`, `exited` or `timeout` when the wait failed. |
+| `source` | `container-health-check` or `target-group`. Absent for `none`. |
+| `containers` | With `healthy`, the containers waited on. |
+| `container` | With a failure, the container it names. |
+| `exitCode` | With `exited`, that container's exit code. |
+| `url` | With `target-group`, the address cdkd probed. |
+| `reason` | With `none`, why there was nothing to wait on. |
 
 `cdkd local list-tasks --json` writes a single JSON array to stdout. Each
 entry describes one recorded task, and an empty list is `[]`.
@@ -662,8 +717,11 @@ trap 'exit 143' TERM
 
 # clear what an earlier run of this script left behind
 cdkd local stop-task MyStack/Worker || exit 1
-task=$(cdkd local run-task MyStack/Worker --detach --json) || exit 1
+# a failed health wait exits 1 but keeps the task: read its ID first
+task=$(cdkd local run-task MyStack/Worker --detach --json)
+started=$?
 task_id=$(printf '%s\n' "$task" | jq -er '.taskId') || exit 1
+[ "$started" -eq 0 ] || exit "$started"
 cdkd local list-tasks --json
 ```
 
@@ -687,8 +745,8 @@ cdkd local list-tasks --json
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The essential container exited `0`, or `--detach` started the containers and returned. |
-| `1` | The essential container exited `1`, or cdkd failed: Docker unavailable, target not found, network creation failed, a secret could not be fetched, an unsupported volume type. |
+| `0` | The essential container exited `0`, or `--detach` started the containers and they became healthy, or had nothing to wait on. |
+| `1` | The essential container exited `1`, or cdkd failed: Docker unavailable, target not found, network creation failed, a secret could not be fetched, an unsupported volume type, or the `--detach` health wait failed. |
 | `130` | {kbd:ctrl+c}. |
 | `143` | Stopped by `SIGTERM`, after the same teardown. |
 | `N` | Any other code the essential container exited with. |
