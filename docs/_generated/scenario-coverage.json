@@ -659,6 +659,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-aoss-index-refresh-interval",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-api-fallback",
       "annotated": false,
       "scenarios": []
@@ -4963,6 +4968,7 @@
     "bootstrap-free-region",
     "bucket-deployment",
     "cc-abandoned-create-resume",
+    "cc-aoss-index-refresh-interval",
     "cc-api-fallback",
     "cc-api-fallback-transitions",
     "cc-api-lookup",

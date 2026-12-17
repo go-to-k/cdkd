@@ -450,7 +450,7 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
   ): string[] => [...getWriteOnlyKeysKeptWhenOmitted(type, properties, previous)].sort();
 
   it.each([
-    ['AWS::AmazonMQ::Broker', ['Configuration', 'EngineVersion', 'Users']],
+    ['AWS::AmazonMQ::Broker', ['Configuration', 'EngineVersion', 'LdapServerMetadata', 'Users']],
     ['AWS::AppFabric::AppAuthorization', ['Credential']],
     ['AWS::Backup::BackupVault', ['LockConfiguration']],
     ['AWS::Batch::ComputeEnvironment', ['ComputeResources', 'ReplaceComputeEnvironment', 'UpdatePolicy']],
@@ -459,6 +459,8 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::Bedrock::Flow', ['DefinitionString']],
     ['AWS::CloudFront::KeyValueStore', ['ImportSource']],
     ['AWS::Connect::User', ['Password']],
+    ['AWS::Connect::Workspace', ['Media']],
+    ['AWS::DataSync::LocationFSxONTAP', ['Protocol']],
     ['AWS::Cassandra::Keyspace', ['ReplicationSpecification']],
     [
       'AWS::DynamoDB::GlobalTable',
@@ -475,6 +477,7 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
         'OracleSettings',
         'Password',
         'RedisSettings',
+        'RedshiftSettings',
         'S3Settings',
       ],
     ],
@@ -489,12 +492,16 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::ElasticBeanstalk::Environment', ['OptionSettings']],
     ['AWS::FSx::StorageVirtualMachine', ['SvmAdminPassword']],
     ['AWS::KinesisAnalyticsV2::Application', ['ApplicationConfiguration', 'RunConfiguration']],
+    ['AWS::MediaLive::Input', ['Destinations']],
     ['AWS::MemoryDB::User', ['AccessString', 'AuthenticationMode']],
+    ['AWS::OpenSearchServerless::Index', ['Settings']],
     ['AWS::OpenSearchService::Domain', ['AdvancedSecurityOptions']],
     ['AWS::Redshift::Cluster', ['MasterUserPassword']],
+    ['AWS::RedshiftServerless::ExpressConfiguration', ['LoggingConfiguration']],
     ['AWS::RedshiftServerless::Namespace', ['AdminUserPassword']],
     ['AWS::Route53Resolver::FirewallDomainList', ['Domains']],
-    ['AWS::S3::Bucket', ['LifecycleConfiguration', 'ReplicationConfiguration']],
+    ['AWS::S3::Bucket', ['LifecycleConfiguration', 'MetadataConfiguration', 'ReplicationConfiguration']],
+    ['AWS::SageMaker::InferenceComponent', ['RuntimeConfig', 'Specifications']],
     ['AWS::SES::EmailIdentity', ['DkimSigningAttributes']],
     ['AWS::StepFunctions::StateMachineAlias', ['DeploymentPreference']],
     ['AWS::Synthetics::Canary', ['Code']],

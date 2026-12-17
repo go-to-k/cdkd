@@ -90,9 +90,9 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     const count = (kind: Pair['kind']): number => PAIRS.filter((p) => p.kind === kind).length;
     // Literals: a snapshot refresh or a row change that moves one shows here.
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
-      measured: 14,
-      held: 12,
-      unmeasured: 34,
+      measured: 16,
+      held: 13,
+      unmeasured: 33,
     });
   });
 
@@ -145,7 +145,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
   );
 
   it('counts the row pairs measured apart exactly', () => {
-    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([92, 1]);
+    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([115, 1]);
   });
 
   it.each(ROW_PAIRS)(
