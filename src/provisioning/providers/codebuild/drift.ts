@@ -84,9 +84,8 @@ function withSecondaryAuthFromTemplate(
     const id = element['SourceIdentifier'];
     const declaredAuth = byId(declared, id)?.['Auth'];
     if (!isPlainObject(declaredAuth)) return element;
-    const text = JSON.stringify(declaredAuth);
     const auth =
-      mentionsDynamicReference(text) || mentionsMask(declaredAuth)
+      holdsDynamicReference(declaredAuth) || mentionsMask(declaredAuth)
         ? byId(aws['SecondarySources'], id)?.['Auth']
         : declaredAuth;
     if (!isPlainObject(auth)) return element;
@@ -118,7 +117,7 @@ function withTriggersFromTemplate(
   if ('Triggers' in bag) return bag;
   const declared = template['Triggers'];
   if (!isPlainObject(declared) || declared['Webhook'] == null) return bag;
-  if (mentionsDynamicReference(JSON.stringify(declared)) || mentionsMask(declared)) return bag;
+  if (holdsDynamicReference(declared) || mentionsMask(declared)) return bag;
   const live = aws['Triggers'];
   const webhook = coerceCfnBoolean(declared['Webhook']);
   // Object members merge member-wise: a declared `ScopeConfiguration` naming
@@ -207,6 +206,14 @@ function withoutSecondaryDefaults(source: unknown): unknown {
     }
   }
   return out;
+}
+
+/** A `{{resolve:...}}` reference in any string leaf of `value`. */
+function holdsDynamicReference(value: unknown): boolean {
+  if (typeof value === 'string') return mentionsDynamicReference(value);
+  if (Array.isArray(value)) return value.some(holdsDynamicReference);
+  if (isPlainObject(value)) return Object.values(value).some(holdsDynamicReference);
+  return false;
 }
 
 function withoutOAuthResource(source: unknown): unknown {
