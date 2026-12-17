@@ -656,6 +656,16 @@ function addRetainedId(
   key: string,
   value: unknown
 ): void {
+  // go-to-k/cdkd#8543: a DocumentDB cluster keeps its security groups when the
+  // template removes VpcSecurityGroupIds, so it is deleted before them.
+  if (resource.resourceType === 'AWS::DocDB::DBCluster' && key === 'VpcSecurityGroupIds') {
+    for (const id of Array.isArray(value) ? value : [value]) {
+      if (typeof id === 'string' && /^sg-[a-f0-9]+$/.test(id)) {
+        result.add(typedId('AWS::EC2::SecurityGroup', id));
+      }
+    }
+    return;
+  }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
     case 'AWS::EC2::VPNConnection.TransitGatewayId':

@@ -145,6 +145,7 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::NetworkManager::Device.SiteId', ['AWS::NetworkManager::Site', site, `${network}|${site}`]],
       ['AWS::KinesisVideo::Stream.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::Logs::LogAnomalyDetector.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::DocDB::DBCluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
@@ -180,6 +181,15 @@ describe('delete a retained reference before its target (#8260)', () => {
       }
     }
     expect([...cases.keys()]).toEqual([]);
+  });
+
+  it('reads every kept DocDB security group of a list, and none while the template declares them (#8543)', () => {
+    const cluster = (properties: Record<string, unknown>) => ({
+      resourceType: 'AWS::DocDB::DBCluster', physicalId: 'c', properties,
+      observedProperties: { VpcSecurityGroupIds: ['sg-0a1b', 'sg-0c2d', 'not-a-group'] },
+    });
+    expect([...retainedReferences(cluster({}))].length).toBe(2);
+    expect(retainedReferences(cluster({ VpcSecurityGroupIds: ['sg-0a1b'] }))).toEqual(new Set());
   });
 
   it.each(apiPairs)('orders %s by the observed child and parent API (#8328)', (type, parent, key, prefix, childType) => {

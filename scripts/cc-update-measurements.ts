@@ -1023,7 +1023,7 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     result: 'clean',
     issue: 8543,
     measured: '2026-12-17',
-    note: 'Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged',
+    note: 'Cloud Control UpdateResource in the shape cdkd sends, on a cluster created with ManageMasterUserPassword: the read model holds MasterUserSecretKmsKeyId but never the write-only ManageMasterUserPassword, so a patch of BackupRetentionPeriod alone is refused ("A ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId is specified"); with the declared write-only key re-added (#809) the update 3 -> 5 and the revert 5 -> 3 succeed and the managed secret is unchanged. Turning RotateMasterUserPassword on is refused with the same message even with ManageMasterUserPassword re-added (CloudFormation rotates)',
   },
   {
     type: 'AWS::DocDB::DBClusterParameterGroup',

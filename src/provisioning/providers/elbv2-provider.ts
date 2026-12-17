@@ -168,7 +168,15 @@ export { capacityReservationDelays, loadBalancerProtectionSite } from './elbv2/s
 export class ELBv2Provider implements ResourceProvider {
   elbv2Client?: ElasticLoadBalancingV2Client;
 
-  readonly providerRegion = ambientRegion();
+  readonly providerRegion: string | undefined;
+  /**
+   * `region` pins the client instead of the ambient region: the Cloud Control
+   * `--remove-protection` delete hand-off (go-to-k/cdkd#8543) passes its OWN
+   * client's region, the one its recorded-region pre-flight vetted.
+   */
+  constructor(options?: { region?: string }) {
+    this.providerRegion = options?.region ?? ambientRegion();
+  }
 
   logger: ConsoleLogger = getLogger().child('ELBv2Provider');
 

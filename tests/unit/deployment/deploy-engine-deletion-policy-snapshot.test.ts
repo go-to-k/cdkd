@@ -336,6 +336,14 @@ describe('DeployEngine DELETE branch — DeletionPolicy: Snapshot (#1352)', () =
     expect(deleteContextArg()['finalSnapshotIdentifier']).toBeUndefined();
   });
 
+  it('go-to-k/cdkd#8543: cc-api-routed DocDB cluster: the identifier reaches the Cloud Control provider', async () => {
+    await invokeDelete(makeEngine(), 'AWS::DocDB::DBCluster', {
+      deletionPolicy: 'Snapshot',
+      provisionedBy: 'cc-api',
+    });
+    expect(deleteContextArg()['finalSnapshotIdentifier']).toMatch(/^phys-target-final-/);
+  });
+
   it('go-to-k/cdkd#7906: cc-api-routed RDS instance: the identifier reaches the Cloud Control provider', async () => {
     await invokeDelete(makeEngine(), 'AWS::RDS::DBInstance', {
       deletionPolicy: 'Snapshot',

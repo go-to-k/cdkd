@@ -44,6 +44,7 @@ import {
 import {
   SDK_DELETE_FAMILIES,
   SNAPSHOT_SDK_DELETE_FAMILIES,
+  REMOVE_PROTECTION_SDK_DELETE_FAMILIES,
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
@@ -63,7 +64,7 @@ import { clientCertificateRefusal } from './apigw-stage-referent.js';
 import { assertRecordedIdentityBeforeCcDelete } from './delete-identity.js';
 import { getAccountInfo } from '../../deployment/intrinsic-function-resolver.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { ccSdkHandOffAccepts } from '../final-snapshot.js';
+import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snapshot.js';
 import {
   IPAM_CIDR_HAS_ALLOCATIONS,
   ipamPoolCidrReleaseBudgetMs,
@@ -136,9 +137,9 @@ export async function deleteInIdLogScope(
   // Fail closed on `DeletionPolicy: Snapshot` (issue #1352): Cloud Control
   // `DeleteResource` has no final-snapshot parameter, so this provider
   // CANNOT honor `finalSnapshotIdentifier` itself. An RDS cluster or
-  // instance, a Neptune cluster or a cache cluster its SDK provider can
-  // delete is handed to it below with the identifier (go-to-k/cdkd#7906,
-  // go-to-k/cdkd#7915); the call sites refuse
+  // instance, a Neptune cluster, a cache cluster or a DocumentDB cluster its
+  // SDK provider can delete is handed to it below with the identifier
+  // (go-to-k/cdkd#7906, go-to-k/cdkd#7915, go-to-k/cdkd#8543); the call sites refuse
   // every other cc-api-routed atomic type before the delete, so this is
   // defense-in-depth against a call site passing the field to a provider
   // that would silently ignore it — the exact silent data loss the field
@@ -396,9 +397,9 @@ export async function deleteInIdLogScope(
   // A live RDS read replica or cluster member (go-to-k/cdkd#6047) carries
   // no identifier and reaches `DeleteResource` below: the handler takes no
   // snapshot of either.
-  // go-to-k/cdkd#7915: a cache cluster goes to its SDK provider only for the
-  // final snapshot; its handler takes none of its own, so any other delete
-  // stays on `DeleteResource`.
+  // go-to-k/cdkd#7915, #8543: a cache cluster or DocumentDB cluster goes to its
+  // SDK provider only for the final snapshot; its handler takes none of its
+  // own, so any other delete stays on `DeleteResource`.
   if (
     context?.finalSnapshotIdentifier !== undefined &&
     SNAPSHOT_SDK_DELETE_FAMILIES.has(resourceType)
@@ -470,6 +471,25 @@ export async function deleteInIdLogScope(
   // instance destroyed WITHOUT the flag still fails fast.
   const isProtectedEc2Instance =
     context?.removeProtection === true && resourceType === 'AWS::EC2::Instance';
+
+  // go-to-k/cdkd#8543: `--remove-protection` for a type whose protection only
+  // its SDK provider can lift (`REMOVE_PROTECTION_SDK_DELETE_FAMILIES`). The
+  // delegate is pinned to this provider's Cloud Control client region, as the
+  // final-snapshot hand-off's is, and its verdict is propagated. A cluster
+  // whose recorded `GlobalClusterIdentifier` the SDK provider cannot detach
+  // from stays here, as it does for the final snapshot.
+  if (
+    context?.removeProtection === true &&
+    REMOVE_PROTECTION_SDK_DELETE_FAMILIES.has(resourceType) &&
+    (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType) ||
+      ccSdkHandOffAccepts(resourceType, properties))
+  ) {
+    const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
+    return withIndeterminateGuard(
+      await delegate.delete(logicalId, physicalId, resourceType, properties, context),
+      indeterminateGuard
+    );
+  }
 
   // `--remove-protection` for CC-routed types whose deletion protection is
   // an ordinary top-level property (issues #1312 / #1314, e.g.

@@ -45,9 +45,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8460: +4 cc-api keys a schema refresh added beside unmeasured siblings (DLM
 // LifecyclePolicy CrossRegionCopyConfiguration and create-only PolicyClass, RDS
 // DBCluster EnableInternetAccessGateway and EnableVPCNetworking).
-const BASELINE_PAIRS = 12175;
+// #8543: -2 cc-api DocDB cluster Port and Tags, measured to reset on removal when
+// the cluster's Cloud Control route opened.
+const BASELINE_PAIRS = 12173;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = 'af715f70dfcc9e5e5c682aec0bb5c21ca8e092bfaaf2ee60c13d939373755264';
+const BASELINE_DIGEST = '3531e03ad6e2d172ec66254df5b168bb5016673710c87756c688c008a92139b5';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

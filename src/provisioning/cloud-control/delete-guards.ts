@@ -225,12 +225,39 @@ export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache' | '
   ['AWS::DocDB::DBCluster', 'docdb'],
 ]);
 
-/** The SDK provider family a Cloud Control-routed delete is handed to. */
-export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache' | 'docdb';
+/**
+ * go-to-k/cdkd#8543: the types whose `--remove-protection` delete on the Cloud
+ * Control route is handed to their SDK provider. Their protection is a flag
+ * `DeleteResource` cannot lift and the Cloud Control registry
+ * (`cc-protection-properties.ts`) does not flip; the SDK provider owns the flip
+ * and its #2204 compensation, and addresses the resource by the identifier
+ * Cloud Control records. `remove-protection-cc-handoff-8543.test.ts` binds
+ * every `SDK_REMOVE_PROTECTION_TYPES` type to this table or to the branch
+ * that already covers it.
+ */
+export const REMOVE_PROTECTION_SDK_DELETE_FAMILIES: ReadonlyMap<
+  string,
+  'docdb' | 'neptune' | 'cognito' | 'elbv2'
+> = new Map<string, 'docdb' | 'neptune' | 'cognito' | 'elbv2'>([
+  ['AWS::DocDB::DBCluster', 'docdb'],
+  ['AWS::Neptune::DBInstance', 'neptune'],
+  ['AWS::Cognito::UserPool', 'cognito'],
+  ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'elbv2'],
+]);
 
-/** {@link SDK_DELETE_FAMILIES} then {@link SNAPSHOT_SDK_DELETE_FAMILIES}. */
+/** The SDK provider family a Cloud Control-routed delete is handed to. */
+export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache' | 'docdb' | 'cognito' | 'elbv2';
+
+/**
+ * {@link SDK_DELETE_FAMILIES}, then {@link SNAPSHOT_SDK_DELETE_FAMILIES}, then
+ * {@link REMOVE_PROTECTION_SDK_DELETE_FAMILIES}.
+ */
 export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undefined {
-  return SDK_DELETE_FAMILIES.get(resourceType) ?? SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType);
+  return (
+    SDK_DELETE_FAMILIES.get(resourceType) ??
+    SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType) ??
+    REMOVE_PROTECTION_SDK_DELETE_FAMILIES.get(resourceType)
+  );
 }
 
 /**

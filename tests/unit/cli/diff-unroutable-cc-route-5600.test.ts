@@ -46,7 +46,6 @@ vi.mock('../../../src/provisioning/property-coverage.generated.js', async (impor
     ),
     sdkUnwired: new Map(restoreKeys.map((key) => [key, 'not yet implemented by cdkd'])),
     createOnlyDrops: new Set(['SnapshotIdentifier', 'SourceDBClusterIdentifier']),
-    ccRouteUnavailable: true,
   });
   return { ...orig, PROPERTY_COVERAGE_BY_TYPE: coverage };
 });

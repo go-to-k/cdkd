@@ -606,6 +606,11 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     it.each([
       ['a standalone DBInstance', res({ provisionedBy: 'cc-api' })],
       ['a DBCluster', res({ resourceType: 'AWS::RDS::DBCluster', provisionedBy: 'cc-api' })],
+      // go-to-k/cdkd#8543: CloudFormation's default is Delete for it, so the policy is explicit.
+      [
+        'a DocDB cluster',
+        res({ resourceType: 'AWS::DocDB::DBCluster', provisionedBy: 'cc-api', deletionPolicy: 'Snapshot' }),
+      ],
     ])(
       'go-to-k/cdkd#7906: cc-api-routed %s: the identifier goes to the Cloud Control provider, which hands it to the SDK provider',
       async (_label, resource) => {
