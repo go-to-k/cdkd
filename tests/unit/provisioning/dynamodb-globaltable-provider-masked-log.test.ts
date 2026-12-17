@@ -623,7 +623,7 @@ describe('DynamoDBGlobalTableProvider masked log sinks (issue #2177)', () => {
           t.split(TINY).join(SECRET_MASK)
         )
       );
-      expect(failure.message).toContain(`Replica eu-west-1 for table ${SECRET_MASK} did not`);
+      expect(failure.message).toContain(`Replica or witness eu-west-1 for table ${SECRET_MASK} did not`);
       expect(failure.message).not.toContain(TINY);
       expect(watchLabels).toContain(`DynamoDB replica eu-west-1 teardown on ${SECRET_MASK}`);
       expect(watchLabels.join('\n')).not.toContain(TINY);
