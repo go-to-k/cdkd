@@ -565,4 +565,103 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
     ]);
     expect(exitCode()).toBe(0);
   });
+
+  describe('parent review of PR #8499', () => {
+    const withProps = (props: Record<string, unknown>, extra: Partial<ResourceState> = {}) => {
+      const state = stack(extra);
+      state.state.resources['C']!.properties = props;
+      return state;
+    };
+
+    for (const password of [KDC_PASSWORD, '{{resolve:secretsmanager:emr-kdc:SecretString:password}}']) {
+      it(`a template KdcAdminPassword (${password.startsWith('{{') ? 'a dynamic reference' : 'a literal'}) never prints when the read returns no KerberosAttributes`, async () => {
+        delete live.cluster['KerberosAttributes'];
+        const props = template();
+        props['KerberosAttributes'] = { Realm: 'EC2.INTERNAL', KdcAdminPassword: password };
+        mockGetState.mockResolvedValue(withProps(props));
+        const json = await runDrift(['--json']);
+        expect(driftedPaths(json)).toEqual(['KerberosAttributes']);
+        const text = await runDrift([]);
+        const printed = json + text + logged.lines.join('\n');
+        expect(printed).not.toContain(password);
+        expect(printed).not.toContain('KdcAdminPassword');
+      });
+    }
+
+    it("a task group resized by its own scaling policy is no drift; one without a policy is", async () => {
+      const observedProperties = await capture();
+      task()['RequestedInstanceCount'] = 2;
+      master()['Configurations'] = yarnSite('true');
+      mockGetState.mockResolvedValue(stack({ observedProperties }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([
+        'Instances.MasterInstanceGroup.Configurations',
+      ]);
+      // A group with no scaling policy keeps its count compared.
+      delete task()['AutoScalingPolicy'];
+      const props = template();
+      delete ((props['Instances'] as any).TaskInstanceGroups[0] as Record<string, unknown>)['AutoScalingPolicy'];
+      task()['RequestedInstanceCount'] = 1;
+      master()['Configurations'] = yarnSite('false');
+      const unscaled = await capture();
+      task()['RequestedInstanceCount'] = 2;
+      mockGetState.mockResolvedValue(withProps(props, { observedProperties: unscaled }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TaskInstanceGroups']);
+    });
+
+    it('a cluster with a managed scaling policy: every task group count is the scaler\'s', async () => {
+      delete task()['AutoScalingPolicy'];
+      const props = template();
+      delete ((props['Instances'] as any).TaskInstanceGroups[0] as Record<string, unknown>)['AutoScalingPolicy'];
+      props['ManagedScalingPolicy'] = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 3 } };
+      const policy = { ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 3 } };
+      const base = emrSend.getMockImplementation()!;
+      emrSend.mockImplementation(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) =>
+        cmd.constructor.name === 'GetManagedScalingPolicyCommand' ? { ManagedScalingPolicy: policy } : base(cmd)
+      );
+      const observedProperties = (await new EMRClusterProvider().readCurrentState(ID, 'C', 'AWS::EMR::Cluster', props)) as Record<string, unknown>;
+      task()['RequestedInstanceCount'] = 3;
+      mockGetState.mockResolvedValue(withProps(props, { observedProperties }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+
+    it("a baseline captured before the read in AWS's order compares clean against a template in another order", async () => {
+      live.groups.push({
+        Id: 'ig-task-b',
+        Name: 'task-b',
+        Market: 'ON_DEMAND',
+        InstanceGroupType: 'TASK',
+        InstanceType: 'm5.2xlarge',
+        RequestedInstanceCount: 1,
+        Status: { State: 'RUNNING' },
+      });
+      const props = template();
+      (props['Instances'] as any).TaskInstanceGroups.unshift({ Name: 'task-b', InstanceType: 'm5.2xlarge', InstanceCount: 1, Market: 'ON_DEMAND' });
+      const legacy = legacyObserved();
+      (legacy['Instances'] as any).TaskInstanceGroups.push({ InstanceType: 'm5.2xlarge', InstanceCount: 1, Name: 'task-b', Market: 'ON_DEMAND' });
+      mockGetState.mockResolvedValue(withProps(props, { observedProperties: legacy }));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+
+    it('an application EMR installed by itself is no drift; a declared one missing is', async () => {
+      const props = template();
+      props['Applications'] = [{ Name: 'AmazonCloudWatchAgent' }];
+      mockGetState.mockResolvedValue(withProps(props));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      props['Applications'] = [{ Name: 'AmazonCloudWatchAgent' }, { Name: 'Spark' }];
+      mockGetState.mockResolvedValue(withProps(props));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['Applications']);
+    });
+
+    it('two declared EBS configs of one volume spec compare clean against the folded read', async () => {
+      const props = template();
+      (props['Instances'] as any).MasterInstanceGroup.EbsConfiguration = {
+        EbsBlockDeviceConfigs: [
+          { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, VolumesPerInstance: 1 },
+          { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, VolumesPerInstance: 1 },
+        ],
+      };
+      mockGetState.mockResolvedValue(withProps(props));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  });
 });

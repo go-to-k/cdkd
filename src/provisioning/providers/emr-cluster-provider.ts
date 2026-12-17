@@ -85,7 +85,14 @@ import {
   reverseInstanceFleet,
 } from './emr-cluster/read-state.js';
 import { completeEmrDriftBaseline, KERBEROS_UNREAD_PATHS } from './emr-cluster/readback.js';
-import { toSdkInstanceGroupAutoScalingPolicy } from '../emr-configuration.js';
+import {
+  inTemplateOrder,
+  withEbsFolded,
+  withoutUnnamedApplications,
+  withoutUnreadKerberos,
+  withScalerOwnedSizes,
+  withScalingPoliciesAsSent,
+} from './emr-cluster/drift-pair.js';
 export {
   resetEMRClusterCreateRetryStateForTests,
   emrClusterProtectionSite,
@@ -513,7 +520,12 @@ export class EMRClusterProvider implements ResourceProvider {
    * sent); a readback whose `Get*Policy` failed takes the baseline's, so the
    * key is not compared on that read.
    *
-   * go-to-k/cdkd#8448: the baseline is first completed from the read where it
+   * go-to-k/cdkd#8448 (`./emr-cluster/drift-pair.ts`): the baseline drops the
+   * Kerberos members no read returns, takes the template's list order, and
+   * takes the live size of a group or fleet a scaler of the cluster owns
+   * (#7510's rule); the read drops the applications EMR installed by itself;
+   * both fold neighbouring equal EBS volume configs. The baseline is then
+   * completed from the read where it
    * lacks a member EMR fills, or (captured before the read returned them) a
    * group or fleet sub-spec, `Placement` or `KeepJobFlowAliveWhenNoSteps`
    * (`completeEmrDriftBaseline`); and a group auto-scaling rule's
@@ -526,13 +538,17 @@ export class EMRClusterProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    const completed = completeEmrDriftBaseline(withScalingPoliciesAsSent(baseline), aws);
+    const base = withEbsFolded(
+      inTemplateOrder(withScalingPoliciesAsSent(withoutUnreadKerberos(baseline)), properties)
+    );
+    const read = withEbsFolded(withoutUnnamedApplications(aws, base));
+    const completed = withScalerOwnedSizes(completeEmrDriftBaseline(base, read), read, properties);
     return Promise.resolve(
       // A removed policy reads as `{}`, so a missing key is an unread one.
       projectDeclaredDriftPair(
         EMR_DECLARED_POLICY_KEYS,
         completed,
-        aws,
+        read,
         properties,
         undefined,
         true
@@ -589,38 +605,4 @@ export class EMRClusterProvider implements ResourceProvider {
   reverseInstanceFleet(f: InstanceFleet): Record<string, unknown> {
     return reverseInstanceFleet.call(this, f);
   }
-}
-
-const GROUP_ROLE_KEYS = ['MasterInstanceGroup', 'CoreInstanceGroup'] as const;
-
-/**
- * `baseline` with each instance group's `AutoScalingPolicy` as cdkd sends it
- * (`toSdkInstanceGroupAutoScalingPolicy`: each rule's `Action.Market` dropped,
- * go-to-k/cdkd#7912), so a template baseline does not report the member EMR
- * keeps none of. By identity when nothing changes.
- */
-function withScalingPoliciesAsSent(baseline: Record<string, unknown>): Record<string, unknown> {
-  const instances = baseline['Instances'];
-  if (typeof instances !== 'object' || instances === null || Array.isArray(instances)) {
-    return baseline;
-  }
-  const bag = instances as Record<string, unknown>;
-  const asSent = (group: unknown): unknown => {
-    if (typeof group !== 'object' || group === null || Array.isArray(group)) return group;
-    const g = group as Record<string, unknown>;
-    if (g['AutoScalingPolicy'] === undefined) return group;
-    const policy = toSdkInstanceGroupAutoScalingPolicy(g['AutoScalingPolicy']);
-    return policy === g['AutoScalingPolicy'] ? group : { ...g, AutoScalingPolicy: policy };
-  };
-  let next: Record<string, unknown> | undefined;
-  for (const key of GROUP_ROLE_KEYS) {
-    const sent = asSent(bag[key]);
-    if (sent !== bag[key]) (next ??= { ...bag })[key] = sent;
-  }
-  const tasks = bag['TaskInstanceGroups'];
-  if (Array.isArray(tasks)) {
-    const sent = tasks.map(asSent);
-    if (sent.some((t, i) => t !== tasks[i])) (next ??= { ...bag })['TaskInstanceGroups'] = sent;
-  }
-  return next === undefined ? baseline : { ...baseline, Instances: next };
 }
