@@ -144,7 +144,12 @@ function ipv6Addresses(ni: InstanceNetworkInterface | undefined, declared: unkno
     ipv6Key,
     declaredEntries.map((d) => ipv6Key(declaredAddress(d)))
   ).map((address) => {
-    const match = declaredEntries.map(declaredAddress).find((d) => ipv6Key(d) === ipv6Key(address));
+    // An address that parses on both sides only: a token or mask never does.
+    const key = ipv6Key(address);
+    const match =
+      key === undefined
+        ? undefined
+        : declaredEntries.map(declaredAddress).find((d) => ipv6Key(d) === key);
     return { Ipv6Address: match ?? address };
   });
 }
