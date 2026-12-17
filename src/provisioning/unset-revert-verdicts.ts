@@ -72,14 +72,16 @@ const S3_VERSIONING: UnsetRevertVerdict = {
 
 /**
  * go-to-k/cdkd#8448: an ExtendedS3 stream's UpdateDestination to each of
- * these destinations was refused; no Firehose call changes a stream's source.
+ * these destinations was refused (a switch inside the Elasticsearch /
+ * OpenSearch family was not measured: it stays refused, the fail-safe
+ * direction); no Firehose call changes a stream's source.
  */
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
 const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
   ...M_8448,
   verdict: 'irreversible',
   reason:
-    'Firehose refuses a destination-type change to or from Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless, so the destination the stream was recorded with cannot be put back in place',
+    'Firehose refuses a destination-type change between Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless and any other destination type, so the destination the stream was recorded with cannot be put back in place',
 };
 const FIREHOSE_SOURCE: UnsetRevertVerdict = {
   ...M_8448,

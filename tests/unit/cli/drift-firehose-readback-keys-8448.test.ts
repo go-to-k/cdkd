@@ -271,7 +271,8 @@ afterEach(() => {
   exitSpy.mockRestore();
 });
 
-const OPENSEARCH_REFUSAL = 'to or from Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless';
+const OPENSEARCH_REFUSAL =
+  'between Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless and any other destination type';
 const SOURCE_REFUSAL = "no call that changes a delivery stream's source";
 
 /**

@@ -43,6 +43,10 @@
 #      (Elasticsearch / Amazonopensearchservice / AmazonOpenSearchServerless /
 #      Iceberg destinations, Kinesis / MSK sources) and never
 #      S3DestinationConfiguration, which AWS describes as ExtendedS3 too.
+#  9g. go-to-k/cdkd#8448: out of band, `Legacy` is re-created again under its
+#      name as a Kinesis-source stream reading `Source`; `cdkd drift` exits 1
+#      naming KinesisStreamSourceConfiguration; `--revert -y` exits 2 and
+#      writes nothing (no Firehose call changes a stream's source).
 #  10. Destroy + gone-probes.
 #
 # Required env vars:
@@ -197,8 +201,9 @@ L2_ID="$(logical_id_at "${STACK}/L2/Resource")"
 LEGACY_ID="$(logical_id_at "${STACK}/Legacy")"
 PROCESSOR_ID="$(logical_id_at "${STACK}/Processor/Resource")"
 BUCKET_ID="$(logical_id_at "${STACK}/Bucket/Resource")"
-if [ -z "${L2_ID}" ] || [ -z "${LEGACY_ID}" ] || [ -z "${PROCESSOR_ID}" ] || [ -z "${BUCKET_ID}" ]; then
-  echo "FAIL: Phase 1: the state lacks the L2 / Legacy stream, processor or bucket record" >&2
+SOURCE_ID="$(logical_id_at "${STACK}/Source/Resource")"
+if [ -z "${L2_ID}" ] || [ -z "${LEGACY_ID}" ] || [ -z "${PROCESSOR_ID}" ] || [ -z "${BUCKET_ID}" ] || [ -z "${SOURCE_ID}" ]; then
+  echo "FAIL: Phase 1: the state lacks the L2 / Legacy stream, processor, bucket or Kinesis source record" >&2
   exit 1
 fi
 pid_of() { jq -r --arg id "$1" '.resources[$id].physicalId // empty' <<<"${STATE_JSON}"; }
@@ -206,6 +211,7 @@ L2_STREAM="$(pid_of "${L2_ID}")"
 LEGACY_STREAM="$(pid_of "${LEGACY_ID}")"
 PROCESSOR="$(pid_of "${PROCESSOR_ID}")"
 BUCKET="$(pid_of "${BUCKET_ID}")"
+SOURCE_STREAM="$(pid_of "${SOURCE_ID}")"
 for id in "${L2_ID}" "${LEGACY_ID}"; do
   if [ "$(jq -r --arg id "${id}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "sdk" ]; then
     echo "FAIL: premise: ${id} is not SDK provisioned" >&2
@@ -543,6 +549,58 @@ if [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-st
 fi
 echo "    ok: Phase 9f: the Snowflake destination is drift, printed without its key, and its revert writes nothing"
 
+# --- Phase 9g: a Kinesis source appears (go-to-k/cdkd#8448) -----------------
+# No call changes a stream's source, so the block appears only on a same-named
+# stream re-created out of band. A Kinesis-source stream reading a one-shard
+# stream goes ACTIVE (measured 2026-12-17). Pre-fix the key is not declared read
+# back, so the capture never lists it and drift does not name it.
+echo "==> Phase 9g: Legacy re-created out of band as a Kinesis-source stream"
+SOURCE_ARN="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${SOURCE_STREAM}" \
+  --query 'StreamDescriptionSummary.StreamARN' --output text)"
+aws firehose delete-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" >/dev/null
+for _ in $(seq 1 60); do
+  gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" && break
+  sleep 5
+done
+gone_probe aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" ||
+  { echo "FAIL: Phase 9g: ${LEGACY_STREAM} is still there 300 s after its delete" >&2; exit 1; }
+KS_DIR="$(mktemp -d)"
+jq -n --arg arn "${SOURCE_ARN}" --arg role "${SF_ROLE}" '{ KinesisStreamARN: $arn, RoleARN: $role }' >"${KS_DIR}/source.json"
+jq -n --arg role "${SF_ROLE}" --arg bucket "${SF_BUCKET}" \
+  '{ RoleARN: $role, BucketARN: $bucket, Prefix: "kinesis/" }' >"${KS_DIR}/dest.json"
+aws firehose create-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --delivery-stream-type KinesisStreamAsSource \
+  --kinesis-stream-source-configuration "file://${KS_DIR}/source.json" \
+  --extended-s3-destination-configuration "file://${KS_DIR}/dest.json" >/dev/null
+rm -rf "${KS_DIR}"
+for _ in $(seq 1 60); do
+  [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+    --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)" = ACTIVE ] && break
+  sleep 5
+done
+KS_STATUS="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text)"
+if [ "${KS_STATUS}" != ACTIVE ]; then
+  echo "FAIL: Phase 9g: the re-created ${LEGACY_STREAM} is ${KS_STATUS} after 300 s, want ACTIVE" >&2
+  exit 1
+fi
+KS_VERSION="$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.VersionId' --output text)"
+run_drift
+expect_drift_rc 1 "Phase 9g drift after the Kinesis-source re-create"
+grep -qF "KinesisStreamSourceConfiguration" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9g: drift does not name KinesisStreamSourceConfiguration (go-to-k/cdkd#8448)" >&2; exit 1; }
+run_drift --revert -y
+expect_drift_rc 2 "Phase 9g drift --revert (no call changes a stream's source)"
+grep -qF "could not revert" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9g: the revert does not say it could not revert Legacy" >&2; exit 1; }
+if [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
+  --query 'DeliveryStreamDescription.[VersionId,DeliveryStreamType]' --output text)" != "${KS_VERSION}	KinesisStreamAsSource" ]; then
+  echo "FAIL: Phase 9g: the refused revert wrote to or replaced the stream" >&2
+  exit 1
+fi
+echo "    ok: Phase 9g: the Kinesis source is drift, and its revert writes nothing"
+
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for stream in "${L2_STREAM}" "${LEGACY_STREAM}" "${SPLUNK_STREAM}" "${HTTP_STREAM}"; do
@@ -550,6 +608,7 @@ for stream in "${L2_STREAM}" "${LEGACY_STREAM}" "${SPLUNK_STREAM}" "${HTTP_STREA
 done
 assert_gone "function ${PROCESSOR} leaked" aws lambda get-function --region "${REGION}" --function-name "${PROCESSOR}"
 assert_gone "bucket ${BUCKET} leaked" aws s3api head-bucket --bucket "${BUCKET}"
+assert_gone "Kinesis stream ${SOURCE_STREAM} leaked" aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${SOURCE_STREAM}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 trap - EXIT INT TERM
