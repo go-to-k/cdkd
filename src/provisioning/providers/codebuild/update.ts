@@ -198,8 +198,8 @@ export async function update(
 
     const liveWebhook = updated.project?.webhook;
     await this.reconcileWebhook(physicalId, triggersRead, liveWebhook != null);
-    // `UpdateWebhook` has no scope member and drift does not read `Triggers`,
-    // so name a declared scope the live webhook does not hold. Compared with
+    // `UpdateWebhook` has no scope member, so name a declared scope the live
+    // webhook does not hold (drift reports it too, go-to-k/cdkd#8510). Compared with
     // the webhook itself, never the record: a scope removed and declared again
     // never left it. Declared fields only: AWS may fill in others.
     if (

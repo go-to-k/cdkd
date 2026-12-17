@@ -14,6 +14,7 @@ import {
   warnUnsettledMember,
 } from '../../settle-after-own-write.js';
 import { readAbsenceInRegion } from '../../resource-absence.js';
+import { cfnRegistryCredential, cfnSourceAuth, cfnTriggers } from './readback-members.js';
 
 /**
  * Adopt an existing CodeBuild project into cdkd state.
@@ -40,8 +41,9 @@ import { readAbsenceInRegion } from '../../resource-absence.js';
  *    placeholder.
  *  - `Cache` (Type / Location / Modes): always-emit placeholder.
  *
- * Not read back: `Triggers`, which is write-only in the CloudFormation
- * schema (see {@link getDriftUnknownPaths}).
+ * `Triggers`, `Source.Auth` (and each secondary source's) and
+ * `Environment.RegistryCredential` are read too (go-to-k/cdkd#8510), see
+ * `readback-members.ts`.
  *
  * Tags are surfaced from the same `BatchGetProjects` response (CodeBuild
  * uses lower-case `key`/`value` shape; `normalizeAwsTagsToCfn` re-shapes
@@ -162,12 +164,9 @@ async function readProject(
       }
       src['BuildStatusConfig'] = bsc;
     }
-    // `Source.Auth` is deliberately NOT reverse-mapped: it is the source
-    // credential authorization block, and BatchGetProjects returns it
-    // partially (the `resource` value is not echoed back for every auth
-    // type). Emitting a partial shape would fire phantom drift on every
-    // project that sets it, so the write side wires it while the read side
-    // leaves it out — same policy as the v1-omitted keys listed above.
+    // go-to-k/cdkd#8510: the connection or secret ARN, as sent.
+    const auth = cfnSourceAuth(project.source?.auth);
+    if (auth !== undefined) src['Auth'] = auth;
     result['Source'] = src;
   }
 
@@ -230,6 +229,9 @@ async function readProject(
       }
       env['DockerServer'] = ds;
     }
+    // go-to-k/cdkd#8510: the secret's ARN or name, as sent.
+    const registryCredential = cfnRegistryCredential(project.environment?.registryCredential);
+    if (registryCredential !== undefined) env['RegistryCredential'] = registryCredential;
     env['EnvironmentVariables'] = (project.environment?.environmentVariables ?? []).map((ev) => {
       const out: Record<string, unknown> = {};
       if (ev.name !== undefined) out['Name'] = ev.name;
@@ -329,6 +331,8 @@ async function readProject(
       }
       out['BuildStatusConfig'] = bsc;
     }
+    const secondaryAuth = cfnSourceAuth(s.auth);
+    if (secondaryAuth !== undefined) out['Auth'] = secondaryAuth;
     return out;
   });
 
@@ -406,6 +410,9 @@ async function readProject(
   if (project.projectVisibility !== undefined) {
     result['Visibility'] = project.projectVisibility;
   }
+
+  // go-to-k/cdkd#8510: the webhook, `{ Webhook: false }` when there is none.
+  result['Triggers'] = cfnTriggers(project.webhook);
 
   // Tags from the same BatchGetProjects response (CodeBuild uses lower-case
   // {key, value} shape).

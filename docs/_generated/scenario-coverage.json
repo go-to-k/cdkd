@@ -946,6 +946,11 @@
       "scenarios": []
     },
     {
+      "name": "codebuild-drift-readback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "codebuild-project",
       "annotated": false,
       "scenarios": []
@@ -4993,6 +4998,7 @@
     "cdk-cross-account-lookup-role",
     "cloudtrail-trail",
     "cloudwatch-metric-stream-default-name",
+    "codebuild-drift-readback",
     "codebuild-project",
     "codebuild-webhook",
     "codedeploy-lambda-deployment-group",
