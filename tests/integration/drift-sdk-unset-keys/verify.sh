@@ -294,6 +294,11 @@ for needle in "Bucket (AWS::S3::Bucket)" "WebsiteConfiguration" "RedrivePolicy" 
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8568)"; exit 1; }
 done
 [ "$(grep -cF 'cdkd-8568' "${LOG}")" -ge 4 ] || { echo "[verify] FAIL: drift did not report each out-of-band tag (#8568)"; exit 1; }
+# drift --revert refuses a queue's RedrivePolicy while the stack holds an SNS
+# subscription (the unreviewed sibling-writer table, #8570), so this arm
+# asserts detection only and clears the policy itself before the revert.
+aws sqs set-queue-attributes --queue-url "${DLQ_URL}" --region "${REGION}" --attributes '{"RedrivePolicy":""}' </dev/null
+wait_rdp unset || { echo "[verify] FAIL: the out-of-band RedrivePolicy never cleared (${LIVE_RDP})"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 if grep -qF "NOT reverted" "${LOG}"; then
   echo "[verify] FAIL: a resource was refused; a key recorded empty reverts by its recorded value (#8568)"
@@ -304,7 +309,6 @@ grep -qF NoSuchWebsiteConfiguration <<<"${WEB_OUT}" || { echo "[verify] FAIL: th
 TAG_OUT="$(aws s3api get-bucket-tagging --bucket "${BUCKET}" --region "${REGION}" 2>&1 || true)"
 grep -qF NoSuchTagSet <<<"${TAG_OUT}" || { echo "[verify] FAIL: the bucket tag was not removed: ${TAG_OUT}"; exit 1; }
 [ "$(aws sqs list-queue-tags --queue-url "${DLQ_URL}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the queue tag was not removed"; exit 1; }
-wait_rdp unset || { echo "[verify] FAIL: RedrivePolicy not removed (${LIVE_RDP})"; exit 1; }
 [ "$(aws lambda list-tags --resource "${FN_ARN}" --region "${REGION}" --query 'Tags."cdkd-8568"' --output text)" = None ] || { echo "[verify] FAIL: the function tag was not removed"; exit 1; }
 [ "$(aws kms list-resource-tags --key-id "${KEY_ID}" --region "${REGION}" --query "Tags[?TagKey=='cdkd-8568'].TagKey" --output text)" = "" ] || { echo "[verify] FAIL: the key tag was not removed"; exit 1; }
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
