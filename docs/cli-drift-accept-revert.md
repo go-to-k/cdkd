@@ -309,6 +309,8 @@ resource alone. The refusals are:
 - `AWS::EC2::Route`: a bag that names another route than the physical id.
 - `AWS::IAM::Policy`: a PolicyName other than the one the policy is recorded
   under (a rename would put the policy under the new name and remove the old).
+- `AWS::S3Tables::Table`: a `StorageClassConfiguration` that differs from the
+  live one. No API changes a table's storage class after creation.
 
 If a provider still reports a replacement or a different physical id, the
 revert counts the resource as failed and names both ids; state records what
