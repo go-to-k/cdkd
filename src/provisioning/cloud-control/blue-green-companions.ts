@@ -1,0 +1,124 @@
+import { GetResourceCommand } from '@aws-sdk/client-cloudcontrol';
+import { pasteableAwsCommand } from '../replacement-protection-advice.js';
+import type {
+  CompanionSink,
+  DeleteCompanionDeps,
+  DeleteCompanionRow,
+} from './delete-companions.js';
+
+/**
+ * go-to-k/cdkd#8558: what deleting an `AWS::RDS::Deployment` (a blue/green
+ * deployment) leaves. Measured on Cloud Control, the route cdkd deletes it
+ * through (a MySQL instance, us-east-1):
+ *
+ * - before a switchover, the handler sends `DeleteBlueGreenDeployment` with
+ *   `DeleteTarget`, and the green copy goes with it: nothing is left;
+ * - after a switchover, the handler sends it without `DeleteTarget`, and the
+ *   old blue instance, which the switchover renamed (`<name>-old1`), stays
+ *   and keeps billing. The deployment's `SwitchoverDetails` name it as the
+ *   source member.
+ *
+ * The old instance holds the data from before the switchover, so it is named
+ * to check before deleting, and its command keeps a final snapshot.
+ */
+
+const SWITCHED_OVER = 'SWITCHOVER_COMPLETED';
+
+interface Member {
+  kind: 'db' | 'cluster';
+  id: string;
+  region: string;
+}
+
+/** `arn:<partition>:rds:<region>:<account>:(db|cluster):<id>` */
+function memberOf(arn: unknown): Member | undefined {
+  if (typeof arn !== 'string') return undefined;
+  const parts = arn.split(':');
+  if (parts.length !== 7 || parts[2] !== 'rds' || !parts[3]) return undefined;
+  const kind = parts[5];
+  const id = parts[6];
+  if ((kind !== 'db' && kind !== 'cluster') || !id) return undefined;
+  return { kind, id, region: parts[3] };
+}
+
+/** The old blue members a switched-over deployment's model names, instances first. */
+export function oldBlueMembers(model: Record<string, unknown> | undefined): Member[] {
+  if (model?.['Status'] !== SWITCHED_OVER) return [];
+  const details = model['SwitchoverDetails'];
+  if (!Array.isArray(details)) return [];
+  const members = details
+    .map((d) => memberOf((d as { SourceMember?: unknown } | null)?.SourceMember))
+    .filter((m): m is Member => m !== undefined);
+  return [
+    ...members.filter((m) => m.kind === 'db'),
+    ...members.filter((m) => m.kind === 'cluster'),
+  ];
+}
+
+async function blueGreenCompanions(
+  physicalId: string,
+  _properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  let response: { ResourceDescription?: { Properties?: unknown } };
+  try {
+    response = (await deps.clients.cloudControl.send(
+      new GetResourceCommand({ TypeName: 'AWS::RDS::Deployment', Identifier: physicalId }),
+      deps.signal !== undefined ? { abortSignal: deps.signal } : undefined
+    )) as typeof response;
+  } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === 'ResourceNotFoundException') return;
+    throw error;
+  }
+  const raw = response.ResourceDescription?.Properties;
+  const model = typeof raw === 'string' ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
+  const members = oldBlueMembers(model);
+  if (members.length === 0) return;
+  const cmd = pasteableAwsCommand(deps.mask);
+  sink.billing = 'the old instances keep billing until they are deleted';
+  if (members.some((m) => m.kind === 'cluster')) {
+    sink.order = "Delete a cluster's instances before the cluster.";
+  }
+  for (const m of members) {
+    const final = `${m.id}-final`;
+    sink.survivors.push(
+      m.kind === 'db'
+        ? {
+            what:
+              `RDS DB instance ${m.id} in ${m.region}, the old blue instance the switchover ` +
+              `renamed, which holds the data from before it: check it before deleting it`,
+            commands: [
+              cmd`aws rds delete-db-instance --db-instance-identifier ${m.id} --final-db-snapshot-identifier ${final} --region ${m.region}`,
+            ],
+          }
+        : {
+            what:
+              `RDS DB cluster ${m.id} in ${m.region}, the old blue cluster the switchover ` +
+              `renamed, which holds the data from before it: check it before deleting it`,
+            commands: [
+              cmd`aws rds delete-db-cluster --db-cluster-identifier ${m.id} --final-db-snapshot-identifier ${final} --region ${m.region}`,
+            ],
+          }
+    );
+  }
+}
+
+const hint = pasteableAwsCommand();
+
+/** The #8558 row, spread into `DELETE_COMPANION_ROWS`. */
+export const BLUE_GREEN_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
+  'AWS::RDS::Deployment': {
+    service: 'RDS',
+    read: blueGreenCompanions,
+    findBy: (region) =>
+      `the old blue instances a switchover renamed with an -old suffix ` +
+      `(${hint`aws rds describe-db-instances --region ${region}`.render()})`,
+    evidence:
+      '#8558: Cloud Control delete before a switchover sent DeleteBlueGreenDeployment ' +
+      'DeleteTarget=true and the green instance went; after one it sent DeleteTarget=false ' +
+      'and the renamed <name>-old1 instance stayed',
+    namesSameServiceCopy: true,
+    survivorsMayBeTheUsers: true,
+  },
+};

@@ -1,0 +1,131 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+/**
+ * go-to-k/cdkd#8558: deleting an `AWS::RDS::Deployment` after a switchover
+ * leaves the old blue members the switchover renamed (`<name>-old1`); before
+ * one, the green copy goes with the delete and nothing is named.
+ */
+
+const calls = vi.hoisted(() => [] as string[]);
+const mockCloudControlSend = vi.hoisted(() => vi.fn());
+const warnSpy = vi.hoisted(() => vi.fn());
+
+vi.mock('../../../src/utils/ambient-client-defaults.js', () => ({
+  ambientClientDefaults: () => ({ credentials: async () => ({ accessKeyId: 'B', secretAccessKey: 'b' }) }),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: {
+      send: mockCloudControlSend,
+      config: {
+        region: () => Promise.resolve('us-east-1'),
+        credentials: async () => ({ accessKeyId: 'A', secretAccessKey: 'a' }),
+      },
+    },
+  }),
+}));
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const child = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: warnSpy,
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({ child: () => child, debug: vi.fn(), info: vi.fn(), warn: warnSpy, error: vi.fn() }),
+  };
+});
+
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { oldBlueMembers } from '../../../src/provisioning/cloud-control/blue-green-companions.js';
+
+const TYPE = 'AWS::RDS::Deployment';
+const ACCT = '123456789012';
+const ARN = `arn:aws:rds:us-east-1:${ACCT}:deployment:bgd-abc`;
+const db = (id: string) => `arn:aws:rds:us-east-1:${ACCT}:db:${id}`;
+const cluster = (id: string) => `arn:aws:rds:us-east-1:${ACCT}:cluster:${id}`;
+
+function cc(model: Record<string, unknown> | undefined): void {
+  mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+    const name = cmd.constructor.name;
+    calls.push(name);
+    if (name === 'DeleteResourceCommand') return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
+    if (name === 'GetResourceRequestStatusCommand') {
+      return Promise.resolve({ ProgressEvent: { OperationStatus: 'SUCCESS', Operation: 'DELETE' } });
+    }
+    if (name === 'GetResourceCommand' && model !== undefined) {
+      return Promise.resolve({ ResourceDescription: { Properties: JSON.stringify(model) } });
+    }
+    return Promise.reject(Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' }));
+  });
+}
+
+function provider(): CloudControlProvider {
+  const p = new CloudControlProvider();
+  (p as unknown as { sleep: () => Promise<void> }).sleep = () => Promise.resolve();
+  return p;
+}
+
+const warnings = (): string[] => warnSpy.mock.calls.map((c) => String(c[0]));
+
+describe('RDS blue/green deployment delete names the old blue members (#8558)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    calls.length = 0;
+  });
+
+  it('after a switchover: reads before the delete and names the renamed old instance, keeping a final snapshot', async () => {
+    cc({
+      Arn: ARN,
+      Status: 'SWITCHOVER_COMPLETED',
+      SwitchoverDetails: [{ SourceMember: db('app-old1'), TargetMember: db('app'), SwitchoverDetailStatus: 'SWITCHOVER_COMPLETED' }],
+    });
+    await provider().delete('Bg', ARN, TYPE, { Source: db('app') });
+    expect(calls.indexOf('GetResourceCommand')).toBeLessThan(calls.indexOf('DeleteResourceCommand'));
+    const text = warnings().find((w) => w.includes('may have created'))!;
+    expect(text).toContain('RDS DB instance app-old1 in us-east-1, the old blue instance the switchover renamed');
+    expect(text).toContain(
+      'aws rds delete-db-instance --db-instance-identifier app-old1 --final-db-snapshot-identifier app-old1-final --region us-east-1'
+    );
+    expect(text).toContain('Each may also be one of yours: check it before deleting it');
+    expect(text).not.toContain('--skip-final-snapshot');
+    // The new production instance is never named.
+    expect(text).not.toContain('--db-instance-identifier app ');
+    expect(text).not.toContain(ACCT);
+  });
+
+  it('before a switchover (the delete removes the green copy) names nothing', async () => {
+    cc({
+      Arn: ARN,
+      Status: 'AVAILABLE',
+      SwitchoverDetails: [{ SourceMember: db('app'), TargetMember: db('app-green-x'), SwitchoverDetailStatus: 'AVAILABLE' }],
+    });
+    await provider().delete('Bg', ARN, TYPE, {});
+    expect(calls).toContain('GetResourceCommand');
+    expect(warnings().filter((w) => w.includes('RDS'))).toEqual([]);
+  });
+
+  it('a switched-over Aurora deployment lists its instances before its cluster, with the order', () => {
+    const members = oldBlueMembers({
+      Status: 'SWITCHOVER_COMPLETED',
+      SwitchoverDetails: [
+        { SourceMember: cluster('aur-old1'), TargetMember: cluster('aur') },
+        { SourceMember: db('aur-1-old1'), TargetMember: db('aur-1') },
+        // Not a member kind cdkd names (a custom endpoint).
+        { SourceMember: `arn:aws:rds:us-east-1:${ACCT}:cluster-endpoint:ep-old1` },
+      ],
+    });
+    expect(members.map((m) => `${m.kind}:${m.id}`)).toEqual(['db:aur-1-old1', 'cluster:aur-old1']);
+  });
+
+  it('a malformed or missing member ARN names nothing', () => {
+    expect(oldBlueMembers({ Status: 'SWITCHOVER_COMPLETED', SwitchoverDetails: [{ SourceMember: 'not-an-arn' }, {}] })).toEqual([]);
+    expect(oldBlueMembers({ Status: 'SWITCHOVER_COMPLETED' })).toEqual([]);
+    expect(oldBlueMembers(undefined)).toEqual([]);
+  });
+});

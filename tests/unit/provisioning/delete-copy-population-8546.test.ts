@@ -123,6 +123,8 @@ describe('same-service copy population (#8546)', () => {
       // go-to-k/cdkd#8557: the copied snapshots stay in the destination region.
       'AWS::Redshift::Cluster',
       'AWS::RedshiftServerless::Namespace',
+      // go-to-k/cdkd#8558: a switched-over deployment leaves the renamed old instance.
+      'AWS::RDS::Deployment',
     ]) {
       expect(copyRows.has(type), type).toBe(true);
     }
@@ -137,7 +139,7 @@ describe('same-service copy population (#8546)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(3);
+    expect(baseline.length).toBeLessThanOrEqual(2);
   });
 
   it("a cross-service verdict is a type #8232's population decides", () => {

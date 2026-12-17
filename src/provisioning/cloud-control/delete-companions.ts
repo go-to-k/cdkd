@@ -34,6 +34,7 @@ import {
   everyDestinationDeclared,
   readEfsReplication,
 } from './efs-replica-companions.js';
+import { BLUE_GREEN_ROWS } from './blue-green-companions.js';
 import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
 
 /**
@@ -679,6 +680,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
     namesSameServiceCopy: true,
   },
   ...SNAPSHOT_COPY_ROWS,
+  ...BLUE_GREEN_ROWS,
 };
 
 /**
