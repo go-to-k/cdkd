@@ -13,6 +13,7 @@ import {
 } from './common.js';
 import { narrowRouteDestinations } from './network-support.js';
 import { alignCidrSpellings } from './cidr-spelling.js';
+import { withoutLegacyIpv6DefaultEgress } from './security-group-default-egress.js';
 import {
   canonicalizeSgInlineRuleProtocols,
   canonicalizeSgRuleProtocol,
@@ -184,6 +185,11 @@ export async function canonicalizeDriftPair(
   // go-to-k/cdkd#7980: EC2 reports a CIDR in its own spelling, the baseline
   // can hold the template's (a record with no observed capture).
   const alignedAws = alignCidrSpellings(resourceType, baseline, aws);
+  if (resourceType === 'AWS::EC2::SecurityGroup') {
+    // go-to-k/cdkd#8533: a baseline an earlier cdkd captured with AWS's `::/0`
+    // default the template's egress replaces (baseline side only).
+    return { baseline: withoutLegacyIpv6DefaultEgress(baseline, properties), aws: alignedAws };
+  }
   const key = 'Ipv6CidrBlock';
   if (resourceType === 'AWS::EC2::Subnet') {
     const old = baseline[key];
