@@ -235,6 +235,24 @@ export async function updateDBCluster(
   // modifyDbClusterRequest`) nor promotes the replica, so an addition, change or
   // removal leaves the live replication as it is; the record keeps the template's
   // value, as CloudFormation's model does.
+  // go-to-k/cdkd#8448: `drift --revert` now reads the source back, so a
+  // replica promoted (or re-pointed) out of band is a reported difference no
+  // call can restore: refused before any write, naming the remedies.
+  if (
+    context?.desiredFromAwsReadback === true &&
+    replicationSourceOf(properties) !== undefined &&
+    readableGlobalClusterId(previousProperties['ReplicationSourceIdentifier']) &&
+    replicationSourceOf(properties) !== replicationSourceOf(previousProperties)
+  ) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        `${resourceType} ${logicalId}: drift --revert cannot restore ReplicationSourceIdentifier: ModifyDBCluster has no such member, so a cluster promoted or re-pointed out of band cannot be made a replica of its recorded source again. Replace the cluster, or record the live value with cdkd drift --accept`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
   if (
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true &&
@@ -805,9 +823,12 @@ export async function updateDBCluster(
  * - An unchanged one the live cluster does not show (a forward update that
  *   failed after its detach) is `drop`: the record loses the key, as the
  *   cluster did.
- * - A `drift --revert` desired bag lacks the key where drift does not compare
- *   it (an undeclared membership, go-to-k/cdkd#8448), so its ABSENCE there is
- *   no change: `keep`, silently.
+ * - A `drift --revert` desired bag lacks the key only where neither the
+ *   baseline nor the live read holds one, so its ABSENCE there is no change:
+ *   `keep`, silently. One naming a membership the live read lacks (a detach
+ *   out of band, which drift reports since go-to-k/cdkd#8448) is refused like a
+ *   forward add, before any write: a warning and `keep` would record the
+ *   read's absence and hide the reported difference.
  */
 export async function planGlobalClusterUpdate(
   this: RDSProvider,
@@ -831,6 +852,9 @@ export async function planGlobalClusterUpdate(
   const previousId = recordedGlobalClusterIdentifier(previousProperties);
   if (readable && desiredId === previousId) {
     if (!stateBorne || desiredId === undefined) return { kind: 'none' };
+    // go-to-k/cdkd#8448: a revert's previous side is the live read, which
+    // carries the membership: nothing to look up.
+    if (context?.desiredFromAwsReadback === true) return { kind: 'none' };
     const live = await liveGlobalClusterMembership.call(this, physicalId, desiredId);
     if (live.kind !== 'answered' || live.member) return { kind: 'none' };
     // go-to-k/cdkd#5639: a restore (point in time or snapshot) never joined it, so the key
@@ -866,7 +890,10 @@ export async function planGlobalClusterUpdate(
       unreadable = ` (cdkd could not read the cluster's global cluster membership: ${live.summary})`;
     }
   }
-  if (!stateBorne) {
+  // go-to-k/cdkd#8448: a revert of a membership AWS no longer holds (a detach
+  // out of band, which drift now reports) is refused like a forward add:
+  // keeping the previous side would record the read's absence and hide it.
+  if (!stateBorne || context?.desiredFromAwsReadback === true) {
     throw markNonRetryable(
       new ProvisioningError(
         `${resourceType} ${logicalId}: ${readable ? GLOBAL_CLUSTER_CHANGE_REFUSED : 'GlobalClusterIdentifier must be a string'}${unreadable}`,

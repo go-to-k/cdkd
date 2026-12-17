@@ -380,4 +380,51 @@ describe('AWS::RDS::DBCluster members DescribeDBClusters returns (go-to-k/cdkd#8
     expect(logged.lines.join('\n')).not.toMatch(/never adds an existing cluster/);
     expect(exitCode()).toBe(0);
   });
+
+  it('a revert of a membership detached out of band is refused before any write, and the baseline keeps it', async () => {
+    const extra = current({ GlobalClusterIdentifier: 'g-1', EnableGlobalWriteForwarding: true });
+    mockGetState.mockResolvedValue(
+      cluster({ GlobalClusterIdentifier: 'g-1', EnableGlobalWriteForwarding: true }, extra)
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBClusterCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toMatch(/GlobalClusterIdentifier cannot be added or changed/);
+    expect(exitCode()).not.toBe(0);
+    // Nothing recorded the read's absence: the next run still reports it.
+    const written = saved.mock.calls.map((call) => call[2] as StackState);
+    for (const state of written) {
+      expect(state.resources['C']?.observedProperties?.['GlobalClusterIdentifier']).toBe('g-1');
+    }
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'EnableGlobalWriteForwarding',
+      'GlobalClusterIdentifier',
+    ]);
+  });
+
+  it('a revert of a replica promoted out of band is refused before any write, naming the remedies', async () => {
+    mockGetState.mockResolvedValue(
+      cluster({ ReplicationSourceIdentifier: SOURCE_ARN }, current({ ReplicationSourceIdentifier: SOURCE_ARN }))
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBClusterCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toMatch(
+      /cannot restore ReplicationSourceIdentifier.*cdkd drift --accept/
+    );
+    expect(exitCode()).not.toBe(0);
+  });
+
+  it('a revert of a member cluster whose membership did not move lists no global clusters', async () => {
+    live.cluster['GlobalClusterIdentifier'] = 'g-1';
+    live.cluster['GlobalWriteForwardingRequested'] = false;
+    mockGetState.mockResolvedValue(
+      cluster(
+        { GlobalClusterIdentifier: 'g-1', EnableGlobalWriteForwarding: true },
+        current({ GlobalClusterIdentifier: 'g-1', EnableGlobalWriteForwarding: true })
+      )
+    );
+    await runDrift(['--revert', '--yes']);
+    expect(sent('DescribeGlobalClustersCommand')).toEqual([]);
+    expect(live.cluster['GlobalWriteForwardingRequested']).toBe(true);
+    expect(exitCode()).toBe(0);
+  });
 });
