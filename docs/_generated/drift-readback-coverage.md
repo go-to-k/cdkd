@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1481**
-- Declared unreadable by `getDriftUnknownPaths`: **122**
+- Named on the readback path: **1484**
+- Declared unreadable by `getDriftUnknownPaths`: **119**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
