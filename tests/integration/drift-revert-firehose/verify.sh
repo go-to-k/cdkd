@@ -538,6 +538,8 @@ run_drift --revert -y
 expect_drift_rc 2 "Phase 9f drift --revert (a switch from Snowflake is no in-place update)"
 grep -qF "could not revert" "${DRIFT_LOG}" ||
   { echo "FAIL: Phase 9f: the revert does not say it could not revert Legacy" >&2; exit 1; }
+grep -qF "to or from Snowflake" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9f: the refusal does not name the measured reason (go-to-k/cdkd#8458)" >&2; exit 1; }
 if grep -qF -e "${SF_KEY_PROBE}" -e "PrivateKey" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 9f: drift --revert printed the Snowflake private key" >&2
   exit 1
@@ -594,6 +596,8 @@ run_drift --revert -y
 expect_drift_rc 2 "Phase 9g drift --revert (no call changes a stream's source)"
 grep -qF "could not revert" "${DRIFT_LOG}" ||
   { echo "FAIL: Phase 9g: the revert does not say it could not revert Legacy" >&2; exit 1; }
+grep -qF "no call that changes a delivery stream's source" "${DRIFT_LOG}" ||
+  { echo "FAIL: Phase 9g: the refusal does not name the measured reason (go-to-k/cdkd#8448)" >&2; exit 1; }
 if [ "$(aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${LEGACY_STREAM}" \
   --query 'DeliveryStreamDescription.[VersionId,DeliveryStreamType]' --output text)" != "${KS_VERSION}	KinesisStreamAsSource" ]; then
   echo "FAIL: Phase 9g: the refused revert wrote to or replaced the stream" >&2
