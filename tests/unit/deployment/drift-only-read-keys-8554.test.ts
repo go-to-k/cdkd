@@ -176,14 +176,22 @@ describe('an accepted undeclared EMR policy survives an in-place update (#8554)'
 });
 
 describe("the rollback replay's refresh carries it too (#8554)", () => {
-  const refresh = (record: ResourceState, recreated?: true) =>
+  const refresh = (
+    record: ResourceState,
+    recreated?: true,
+    forward?: { held?: ResourceState; properties?: Record<string, unknown> }
+  ) =>
     withRefreshedObservedBaseline(record, {
       provider: new EMRClusterProvider(),
       routedTo: 'sdk',
-      op: { logicalId: 'C', resourceType: TYPE },
+      op: {
+        logicalId: 'C',
+        resourceType: TYPE,
+        ...(forward?.properties && { properties: forward.properties }),
+      },
       desiredProps: record.properties,
       restored: record,
-      stateResources: {},
+      stateResources: forward?.held ? { C: forward.held } : {},
       secrets: new Map(),
       noEcho: { substituted: [] },
       mask: (text: string) => text,
@@ -201,6 +209,22 @@ describe("the rollback replay's refresh carries it too (#8554)", () => {
     const out = await refresh(accepted);
     expect(policyReads()).toEqual([]);
     expect(out.observedProperties?.['ManagedScalingPolicy']).toEqual(MSP);
+  });
+
+  it('a forward deploy that declared the policy (the revert removed it) carries nothing (parent review of #8556)', async () => {
+    const accepted = await acceptedRecord();
+    const forwardTemplate = template(1, {
+      ManagedScalingPolicy: { ComputeLimits: { ...MSP.ComputeLimits, MaximumCapacityUnits: 4 } },
+    });
+    // The revert sent RemoveManagedScalingPolicy: AWS holds none.
+    live.msp = undefined;
+    for (const forward of [
+      { held: { ...accepted, properties: forwardTemplate } },
+      { properties: forwardTemplate },
+    ]) {
+      const out = await refresh(accepted, undefined, forward);
+      expect(out.observedProperties).not.toHaveProperty('ManagedScalingPolicy');
+    }
   });
 
   it('a re-created record carries nothing (a new cluster)', async () => {

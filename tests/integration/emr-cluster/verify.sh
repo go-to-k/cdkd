@@ -69,6 +69,9 @@
 #   3f. (go-to-k/cdkd#8554) A ManagedScalingPolicy the template never
 #      declares, put out of band on the core-group cluster, is reported by
 #      `cdkd drift`, and `drift --revert` removes it.
+#   3g. (go-to-k/cdkd#8554) The same policy put again and accepted
+#      (`drift --accept`) survives an in-place deploy: drift stays clean and
+#      the policy stays live.
 #   4. Destroy + assert the cluster is TERMINATED (an EMR cluster bills per
 #      instance-hour, so a leftover is never acceptable) with no ACTIVE
 #      cluster carrying the fixture tag, and the cdkd state file is removed.
@@ -1673,9 +1676,9 @@ echo "    OK: ${CID_P3E} kept; UnhealthyNodeReplacement reset to True"
 # and compares it against unset (the deploy still makes no Get call). Here, on
 # the core-group cluster 3c-3e left: nothing reported after the deploy; a
 # policy put out of band is reported at ManagedScalingPolicy; `drift --revert`
-# removes it (RemoveManagedScalingPolicy); clean again. MIN = MAX = the core
-# group's 2 nodes (the limits count core and task nodes only), so the policy
-# moves no node while it is attached.
+# removes it (RemoveManagedScalingPolicy); clean again. MIN is the core
+# group's 2 nodes (the limits count core and task nodes only; EMR refuses
+# MAX = MIN), so the idle cluster never scales below what it runs.
 echo "==> Phase 3f: an undeclared ManagedScalingPolicy put out of band is drift, and --revert removes it (#8554)"
 msp_drift_paths() {
   local out err rc=0
@@ -1694,6 +1697,7 @@ live_msp() {
   aws emr get-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
     --query 'ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits' --output text
 }
+MSP_LIMITS='ComputeLimits={UnitType=Instances,MinimumCapacityUnits=2,MaximumCapacityUnits=3}'
 MSP_BEFORE="$(msp_drift_paths)" || exit 1
 if [ "${MSP_BEFORE}" != "[]" ]; then
   echo "FAIL [8554]: ManagedScalingPolicy reported on a cluster whose template never declared it: ${MSP_BEFORE}" >&2
@@ -1710,7 +1714,7 @@ if [ "${REFRESHED_MSP}" != "null" ]; then
   exit 1
 fi
 aws emr put-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
-  --managed-scaling-policy 'ComputeLimits={UnitType=Instances,MinimumCapacityUnits=2,MaximumCapacityUnits=2}' \
+  --managed-scaling-policy "${MSP_LIMITS}" \
   || { echo "FAIL [8554]: put-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
 MSP_AFTER="$(msp_drift_paths)" || exit 1
 if [ "${MSP_AFTER}" = "[]" ]; then
@@ -1739,6 +1743,59 @@ if [ "${MSP_RESTORED}" != "[]" ]; then
   exit 1
 fi
 echo "    OK: clean after deploy; out-of-band policy reported at ${MSP_AFTER}; --revert removed it; clean again"
+
+# --- Phase 3g: an accepted undeclared policy survives an in-place deploy (go-to-k/cdkd#8554) ---
+# The deploy's own-write capture never reads an undeclared policy (no extra
+# call), so it carries the value `drift --accept` recorded. Without that carry
+# the capture drops the key and the next drift reports the accepted policy
+# again. Put the policy, accept it, deploy an unrelated in-place change
+# (CDKD_TEST_UPDATE: StepConcurrencyLevel, AutoTerminationPolicy, tags), then
+# drift must report no ManagedScalingPolicy and the policy must still be live.
+echo "==> Phase 3g: an accepted undeclared ManagedScalingPolicy survives an in-place deploy (#8554)"
+aws emr put-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
+  --managed-scaling-policy "${MSP_LIMITS}" \
+  || { echo "FAIL [8554]: put-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
+MSP_ACCEPT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --accept --yes >/dev/null 2>&1 || MSP_ACCEPT_RC=$?
+if [ "${MSP_ACCEPT_RC}" -ne 0 ]; then
+  echo "FAIL [8554]: drift --accept exited ${MSP_ACCEPT_RC}" >&2
+  exit 1
+fi
+MSP_ACCEPTED="$(msp_drift_paths)" || exit 1
+if [ "${MSP_ACCEPTED}" != "[]" ]; then
+  echo "FAIL [8554]: ManagedScalingPolicy still reported after drift --accept: ${MSP_ACCEPTED}" >&2
+  exit 1
+fi
+P3G_LOG="$(mktemp)"
+P3G_RC=0
+env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true CDKD_TEST_INSTANCES_REPLACE=true \
+  CDKD_TEST_INSTANCES_IN_PLACE=true CDKD_TEST_INSTANCES_REMOVAL=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P3G_LOG}" 2>&1 || P3G_RC=$?
+if [ "${P3G_RC}" -ne 0 ]; then
+  sed 's/^/  /' "${P3G_LOG}"
+  echo "FAIL [8554]: the in-place deploy exited ${P3G_RC}" >&2
+  rm -f "${P3G_LOG}"
+  exit 1
+fi
+rm -f "${P3G_LOG}"
+CID_P3G="$(state_query 'st.resources["Cluster"]?.physicalId')"
+if [ "${CID_P3G}" != "${CID_P3E}" ]; then
+  echo "FAIL [8554]: the cluster was REPLACED (${CID_P3E} -> ${CID_P3G}); the deploy is in place" >&2
+  exit 1
+fi
+MSP_KEPT="$(msp_drift_paths)" || exit 1
+if [ "${MSP_KEPT}" != "[]" ]; then
+  echo "FAIL [8554]: the accepted ManagedScalingPolicy was reported again after an in-place deploy: ${MSP_KEPT}" >&2
+  exit 1
+fi
+MSP_LIVE_P3G="$(live_msp)" || { echo "FAIL [8554]: get-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
+if [ "${MSP_LIVE_P3G}" != "3" ]; then
+  echo "FAIL [8554]: the in-place deploy changed the accepted ManagedScalingPolicy (MaximumCapacityUnits '${MSP_LIVE_P3G}')" >&2
+  exit 1
+fi
+echo "    OK: accepted policy kept through the in-place deploy; drift clean; policy still live"
 
 # --- Phase 4: destroy ----------------------------------------------------
 # Phase 3c's replacement terminated the cluster Phase 3 re-adopted, through its

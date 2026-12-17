@@ -438,7 +438,9 @@ async function readDeclaredPolicies(
     send().then(
       (value) => ({ value }),
       (err: unknown) => {
-        // The cluster left between the Describe and this read: fail the read.
+        // A declared read fails the cluster's read on an InvalidRequestException
+        // (the cluster left between the Describe and this read); an undeclared
+        // one only leaves its key out, as on any other error.
         if (err instanceof InvalidRequestException && mode === 'declared') throw err;
         const name = (err as { name?: unknown } | null)?.name;
         const errorClass =

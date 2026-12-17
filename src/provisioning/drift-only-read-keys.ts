@@ -47,8 +47,10 @@ function driftOnlyReadKeysOf(
 
 /**
  * `observed` with each drift-only key it lacks taken from
- * `previous.observedProperties`, when the provider names the key for both
- * `properties` (the new template intent) and `previous.properties`. `observed`
+ * `previous.observedProperties`, when the provider names the key for
+ * `properties` (the new template intent), `previous.properties` and every
+ * `forward` bag (a rollback's reverted templates: a forward deploy that
+ * declared the key wrote it, and the revert removed it). `observed`
  * by identity when nothing is carried. Pure.
  */
 export function withDriftOnlyKeysCarried(
@@ -61,16 +63,19 @@ export function withDriftOnlyKeysCarried(
         properties?: Record<string, unknown> | undefined;
         observedProperties?: Record<string, unknown> | undefined;
       }
-    | undefined
+    | undefined,
+  forward: readonly (Record<string, unknown> | undefined)[] = []
 ): Record<string, unknown> {
   const baseline = previous?.observedProperties;
   if (baseline === undefined) return observed;
   const now = driftOnlyReadKeysOf(provider, resourceType, properties ?? {});
   if (now.length === 0) return observed;
-  const before = driftOnlyReadKeysOf(provider, resourceType, previous?.properties ?? {});
+  const before = [previous?.properties, ...forward].map((bag) =>
+    driftOnlyReadKeysOf(provider, resourceType, bag ?? {})
+  );
   let out = observed;
   for (const key of now) {
-    if (!before.includes(key) || hasOwnKey(observed, key)) continue;
+    if (!before.every((keys) => keys.includes(key)) || hasOwnKey(observed, key)) continue;
     if (!hasOwnKey(baseline, key) || baseline[key] === undefined) continue;
     if (out === observed) out = { ...observed };
     out[key] = structuredClone(baseline[key]);
