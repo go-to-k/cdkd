@@ -1,4 +1,5 @@
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 
 /**
  * go-to-k/cdkd#4911: the name half of {@link isCertificateInUseError}, the one
@@ -74,4 +75,18 @@ export function dnsValidationZones(properties: Record<string, unknown>): Map<str
     }
   }
   return zones;
+}
+
+/**
+ * The keys whose declared value carries a dynamic reference (`{{resolve:...}}`).
+ * State records such a value as the reference and a deploy reads it resolved,
+ * so the capture and `cdkd drift` would scope the read differently: the key
+ * is drift-unknown for that resource (`getDriftUnknownPaths`) and not read.
+ */
+export function referencedValidationKeys(
+  properties: Record<string, unknown> | undefined
+): string[] {
+  return ['ValidationMethod', 'DomainValidationOptions'].filter((key) =>
+    carriesDynamicReference(properties?.[key])
+  );
 }

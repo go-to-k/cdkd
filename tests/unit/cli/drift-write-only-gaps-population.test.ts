@@ -144,6 +144,11 @@ const SDK_NESTED_WRITE_ONLY_COMPARED = new Set([
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewExpandedText',
   'AWS::Glue::Table TableInput.ViewDefinition.Representations.*.ViewOriginalText',
   'AWS::Glue::Table TableInput.ViewDefinition.SubObjects',
+  // go-to-k/cdkd#8510: DescribeCertificate returns each validation entry but
+  // never its zone; the provider's canonicalizeDriftPair strips it from the
+  // baseline (the read never holds it), and a revert never fills it: ACM's
+  // update never sends the list, and refuses a changed one.
+  'AWS::CertificateManager::Certificate DomainValidationOptions.*.HostedZoneId',
   // go-to-k/cdkd#8458: the Snowflake description returns it, and the read maps it.
   'AWS::KinesisFirehose::DeliveryStream SnowflakeDestinationConfiguration.SnowflakeVpcConfiguration',
   // Unhandled by design on the SDK provider (`unhandledByDesign`): a resource declaring the container is routed through Cloud Control, whose schema lookup covers it.
