@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EFS replication source stabilization on Cloud Control (#8385).
+# EFS replication source stabilization on Cloud Control (#8385); the destroy names a service-created replica it leaves (#8546).
 set -euo pipefail
 
 # --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
@@ -222,8 +222,26 @@ aws efs describe-replication-configurations --region "${REGION}" --file-system-i
   { echo "FAIL [#8485]: OzSource lost its One Zone replica" >&2; exit 1; }
 echo "    OzSource tag b landed; replica ${OZ_DEST} kept"
 
-CDKD_TEST_OZ=b node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+DESTROY_LOG="$(mktemp)"
+CDKD_TEST_OZ=b node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
 STACK_PHASE=destroyed
+# --- #8546: the destroy names the replica it leaves -------------------------
+# Deleting OzSource deletes its replication and leaves the One Zone replica
+# EFS created (CloudFormation leaves it too); the destroy must name it with its
+# region and the delete command. Destination, which the template declares by
+# FileSystemId, is the stack's own and deleted by it: never named.
+# The replica outlives the destroy; delete_oz_replica below removes it.
+aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}" >/dev/null ||
+  { echo "FAIL: #8546 premise: the destroy removed OzSource's replica ${OZ_DEST}" >&2; exit 1; }
+grep -Fq "EFS file system ${OZ_DEST} in ${REGION} (the replication destination)" "${DESTROY_LOG}" &&
+  grep -Eq "aws( --profile [^ ]+)? efs delete-file-system --file-system-id ${OZ_DEST} --region ${REGION}" "${DESTROY_LOG}" ||
+  { echo "FAIL [#8546]: the destroy did not name the One Zone replica ${OZ_DEST} it leaves" >&2; exit 1; }
+if grep -Fq "EFS file system ${DESTINATION} in" "${DESTROY_LOG}"; then
+  echo "FAIL [#8546]: the destroy named the declared destination ${DESTINATION} as left behind" >&2
+  exit 1
+fi
+rm -f "${DESTROY_LOG}"
+echo "    destroy named the One Zone replica ${OZ_DEST}; the declared destination was not named"
 delete_oz_replica
 assert_empty
 
@@ -232,4 +250,4 @@ for id in "${SOURCE}" "${DESTINATION}" "${OZ_SOURCE}" "${OZ_DEST}"; do
 done
 preflight
 cleanup
-echo "[verify] PASS — EFS replication pair created and removed, and a One Zone replica survives a tags-only update (#8485)"
+echo "[verify] PASS — EFS replication pair created and removed, a One Zone replica survives a tags-only update (#8485), and the destroy names the replica it leaves (#8546)"

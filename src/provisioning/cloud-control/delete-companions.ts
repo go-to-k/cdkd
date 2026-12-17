@@ -13,6 +13,12 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
+import {
+  EFS_REPLICA_BILLING,
+  efsReplicaOrder,
+  efsReplicaSurvivors,
+  readEfsReplication,
+} from './efs-replica-companions.js';
 
 /**
  * What an ORDINARY delete leaves in AWS that the service created on the
@@ -103,6 +109,23 @@ export interface DeleteCompanionRow {
   findBy: (region: string) => string;
   /** The measurement that put the type here. */
   evidence: string;
+  /**
+   * The delete erases the link to the survivors BEFORE it can fail (EFS
+   * deletes the replication, then the file system): a delete that fails or
+   * is abandoned still warns, once, naming them, since a re-run reads nothing.
+   */
+  warnIfDeleteFails?: true;
+  /**
+   * For a type with an SDK provider: the properties that route it to Cloud
+   * Control (its provider's `unhandledByDesign`), the only way a row's
+   * delete reaches `CloudControlProvider`.
+   */
+  routedToCloudControlBy?: readonly string[];
+  /**
+   * The survivors are a same-service copy (a replication destination), the
+   * #8546 population (`scripts/delete-copy-population.ts`).
+   */
+  namesSameServiceCopy?: true;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -458,6 +481,26 @@ async function canaryCompanions(
 }
 
 /**
+ * `AWS::EFS::FileSystem` (replication source): measured on #8546. Read
+ * before the delete, which removes the replication and with it the only
+ * link from the source to its destination.
+ */
+async function efsReplicaCompanions(
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  const read = await readEfsReplication(deps.clients.efs(), physicalId, deps.signal);
+  const found = efsReplicaSurvivors(read, physicalId, properties, deps.region, deps.mask);
+  if (found.survivors.length === 0 && found.unidentified.length === 0) return;
+  sink.billing = EFS_REPLICA_BILLING;
+  if (found.survivors.length > 0) sink.order = efsReplicaOrder(found.survivors);
+  for (const s of found.survivors) sink.survivors.push({ what: s.what, commands: s.commands });
+  sink.unidentified.push(...found.unidentified);
+}
+
+/**
  * The types whose ordinary delete is MEASURED to leave a service-created
  * resource. `tests/unit/provisioning/cc-delete-companion-population-8232.test.ts`
  * fails when a type of the population has neither a row here, a
@@ -496,6 +539,19 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
       `the canary's earlier code layer versions (${hint`aws lambda list-layers --region ${region}`.render()}; ` +
       `Synthetics names the layer cwsyn-<canary name>-<canary Id>)`,
     evidence: '#8232: Cloud Control delete after a code update left layer version 1 of 2',
+  },
+  'AWS::EFS::FileSystem': {
+    service: 'EFS',
+    read: efsReplicaCompanions,
+    findBy: (region) =>
+      `the replication destination file system (${hint`aws efs describe-file-systems --region ${region}`.render()}, ` +
+      `and the destination region's): EFS names no link to the source once the replication is gone`,
+    evidence:
+      '#8546: CloudTrail DeleteReplicationConfiguration then DeleteFileSystem on both Cloud Control ' +
+      'and CloudFormation; the destination file system left in its region',
+    warnIfDeleteFails: true,
+    routedToCloudControlBy: ['ReplicationConfiguration'],
+    namesSameServiceCopy: true,
   },
 };
 
@@ -602,17 +658,24 @@ export async function captureDeleteCompanions(
 
 /**
  * Warns naming each survivor and the commands that delete it, or how to
- * find them, once the delete succeeded. Never throws.
+ * find them, once the delete succeeded. Never throws. With `failure` (the
+ * failed delete's summary; only for a `warnIfDeleteFails` row), says the
+ * delete did not finish, since a re-run can no longer read the link.
  */
 export async function reportDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
   logicalId: string,
-  logger: Logger
+  logger: Logger,
+  failure?: string
 ): Promise<void> {
   const row = DELETE_COMPANION_ROWS[resourceType];
   if (row === undefined) return;
   const service = row.service;
+  if (failure !== undefined) {
+    await reportAfterFailedDelete(capture, row, resourceType, logicalId, logger, failure);
+    return;
+  }
   if (capture.kind === 'unidentified') {
     logger.warn(
       safeMsg`Deleted ${logicalId} (${resourceType}), but could not read beforehand what ${service} ` +
@@ -639,7 +702,22 @@ export async function reportDeleteCompanions(
     logger.debug(safeMsg`Deleted ${logicalId}; nothing ${service} created for it remains`);
     return;
   }
-  const lines = [
+  const lines = survivorLines(survivors, unidentified);
+  logger.warn(
+    safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
+      safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
+      safeMsg`and ${captured.billing}. Delete them yourself if nothing else uses them:\n` +
+      // Each line is built by `safeMsg` above; only cdkd's own breaks join them.
+      safeMsg`${asIsMessage(lines.join('\n'))}` +
+      (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
+  );
+}
+
+function survivorLines(
+  survivors: readonly DeleteSurvivor[],
+  unidentified: readonly string[]
+): string[] {
+  return [
     ...survivors.map(
       (s) =>
         safeMsg`  - ${s.what}` +
@@ -648,12 +726,50 @@ export async function reportDeleteCompanions(
     ),
     ...unidentified.map((u) => safeMsg`  - not identified: ${u}`),
   ];
+}
+
+/**
+ * go-to-k/cdkd#8546: the delete failed or was abandoned, possibly after it
+ * removed the only link to the survivors (EFS deletes the replication
+ * first), so a re-run reads nothing. Names them now, as known before the
+ * delete. Only a pre-delete list: an after-the-delete read cannot run here.
+ */
+async function reportAfterFailedDelete(
+  capture: CompanionCapture,
+  row: DeleteCompanionRow,
+  resourceType: string,
+  logicalId: string,
+  logger: Logger,
+  failure: string
+): Promise<void> {
+  const service = row.service;
+  if (capture.kind === 'unidentified') {
+    logger.warn(
+      safeMsg`The delete of ${logicalId} (${resourceType}) did not finish (${failure}), and cdkd ` +
+        safeMsg`could not read beforehand what ${service} created for it (${capture.summary}). ` +
+        safeMsg`The delete may already have removed what links it to them, so a re-run cannot ` +
+        safeMsg`name them; what is left can keep billing. To find it, ` +
+        safeMsg`${asIsMessage(row.findBy(capture.region))}.`
+    );
+    return;
+  }
+  const captured = capture.captured;
+  let survivors: readonly DeleteSurvivor[];
+  try {
+    survivors = await captured.survivors();
+  } catch {
+    survivors = [];
+  }
+  const unidentified = captured.unidentified ?? [];
+  if (survivors.length === 0 && unidentified.length === 0) return;
   logger.warn(
-    safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
-      safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
-      safeMsg`and ${captured.billing}. Delete them yourself if nothing else uses them:\n` +
-      // Each line is built by `safeMsg` above; only cdkd's own breaks join them.
-      safeMsg`${asIsMessage(lines.join('\n'))}` +
+    safeMsg`The delete of ${logicalId} (${resourceType}) did not finish (${failure}). It may ` +
+      safeMsg`already have removed what links it to resources ${service} created for it, so a ` +
+      safeMsg`re-run cannot name them: they stay in AWS once ${logicalId} is deleted, as ` +
+      safeMsg`CloudFormation's delete leaves them; cdkd does not delete them, and ` +
+      safeMsg`${captured.billing}. Delete them yourself, once ${logicalId} is gone, if nothing ` +
+      safeMsg`else uses them:\n` +
+      safeMsg`${asIsMessage(survivorLines(survivors, unidentified).join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
   );
 }

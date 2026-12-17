@@ -1613,6 +1613,7 @@
     {
       "flag": "--profile",
       "integs": [
+        "efs-replication",
         "local-engine-role-identity",
         "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",

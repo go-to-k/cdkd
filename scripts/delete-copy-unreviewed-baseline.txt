@@ -1,0 +1,17 @@
+# go-to-k/cdkd#8546: types whose create may make a same-service copy
+# (scripts/delete-copy-population.ts) that nobody has measured yet: does an
+# ordinary delete leave the copy? A RATCHET: it only shrinks.
+# Measure the type's delete on AWS, then add a DELETE_COMPANION_ROWS row
+# (src/provisioning/cloud-control/delete-companions.ts) when it leaves the
+# copy, or a DELETE_COPY_VERDICTS entry (scripts/delete-copy-population.ts)
+# when it does not; remove its line here either way. A type new to the schema
+# capture fails the test until decided.
+#
+# AWS::ECR::ReplicationConfiguration: ECR creates each destination repository
+# on the first replicated push; the delete only puts an empty configuration.
+AWS::ECR::ReplicationConfiguration
+# AWS::RDS::DBInstance: AutomaticBackupReplicationRegion replicates automated
+# backups to another region (SDK route).
+AWS::RDS::DBInstance
+# AWS::Synthetics::Canary: Replicas copies the canary to other regions.
+AWS::Synthetics::Canary

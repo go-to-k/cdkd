@@ -10,6 +10,7 @@ import {
   UpdateFileSystemProtectionCommand,
   DescribeReplicationConfigurationsCommand,
   DeleteReplicationConfigurationCommand,
+  type DescribeReplicationConfigurationsCommandOutput,
   FileSystemNotFound,
   type ThroughputMode,
   type LifecyclePolicy,
@@ -31,7 +32,12 @@ import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
 } from '../../../deployment/resource-deadline.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
+import {
+  EFS_REPLICA_BILLING,
+  efsReplicaOrder,
+  efsReplicaSurvivors,
+} from '../../cloud-control/efs-replica-companions.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -467,13 +473,18 @@ function isReplicationRefusal(error: unknown): boolean {
  * system that is only a DESTINATION belongs to another source's
  * configuration, so its refusal stands. Returns whether one was deleted.
  */
-async function deleteOwnReplication(this: EFSProvider, fileSystemId: string): Promise<boolean> {
+async function deleteOwnReplication(
+  this: EFSProvider,
+  fileSystemId: string,
+  onRead: (read: DescribeReplicationConfigurationsCommandOutput) => void
+): Promise<boolean> {
   // A failed read leaves the delete's own refusal as the reported cause.
   const resp = await this.getClient()
     .send(new DescribeReplicationConfigurationsCommand({ FileSystemId: fileSystemId }))
     .catch(() => undefined);
   const own = (resp?.Replications ?? []).find((r) => r.SourceFileSystemId === fileSystemId);
   if (!own) return false;
+  onRead(resp!);
   // A re-run while an earlier delete is still tearing it down: only wait.
   const destinations = own.Destinations ?? [];
   if (destinations.length > 0 && destinations.every((d) => d.Status === 'DELETING')) return true;
@@ -505,12 +516,15 @@ export async function deleteFileSystem(
   // Set once cdkd deleted the replication configuration: a later refusal
   // then leaves a file system that is no longer as recorded (#4946).
   let replicationDeleted = false;
+  let replication: DescribeReplicationConfigurationsCommandOutput | undefined;
   try {
     try {
       await send();
     } catch (error) {
       if (!isReplicationRefusal(error)) throw error;
-      replicationDeleted = await deleteOwnReplication.call(this, physicalId);
+      replicationDeleted = await deleteOwnReplication.call(this, physicalId, (read) => {
+        replication = read;
+      });
       if (!replicationDeleted) throw error;
       const watch = startInterruptWatch(`EFS FileSystem ${logicalId} (replication teardown)`);
       // The per-resource deadline does not cancel this call, so the wait never
@@ -538,6 +552,8 @@ export async function deleteFileSystem(
       }
     }
     this.logger.debug(`Successfully deleted EFS FileSystem ${logicalId}`);
+    if (replicationDeleted)
+      await warnReplicaLeft.call(this, logicalId, physicalId, replication, context);
   } catch (error) {
     // A Ctrl-C ends the wait as itself, not as an AWS delete failure.
     if (isInterruptedWaitError(error)) throw replicationDeleted ? markDeleteStarted(error) : error;
@@ -566,6 +582,48 @@ export async function deleteFileSystem(
           cause
         )
     );
+    if (replicationDeleted) {
+      await warnReplicaLeft.call(this, logicalId, physicalId, replication, context, true);
+    }
     throw replicationDeleted ? markDeleteStarted(thrown) : thrown;
   }
+}
+
+/**
+ * go-to-k/cdkd#8546: cdkd deleted the replication configuration of a file
+ * system on the SDK route (one set up outside the template), as Cloud
+ * Control's and CloudFormation's deletes do, which leaves each destination
+ * file system in AWS. Named now: once the replication is gone, nothing links
+ * the source to it. `failed`: the file system's own delete did not finish.
+ */
+async function warnReplicaLeft(
+  this: EFSProvider,
+  logicalId: string,
+  physicalId: string,
+  read: DescribeReplicationConfigurationsCommandOutput | undefined,
+  context: DeleteContext | undefined,
+  failed = false
+): Promise<void> {
+  const region =
+    (await this.getClient()
+      .config.region()
+      .catch(() => undefined)) ?? '<region>';
+  const found = efsReplicaSurvivors(read, physicalId, undefined, region, context?.maskSecrets);
+  if (found.survivors.length === 0 && found.unidentified.length === 0) return;
+  const lines = [
+    ...found.survivors.map(
+      (s) =>
+        safeMsg`  - ${s.what}:` + s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
+    ),
+    ...found.unidentified.map((u) => safeMsg`  - not identified: ${u}`),
+  ];
+  this.logger.warn(
+    (failed
+      ? safeMsg`The delete of ${logicalId} (AWS::EFS::FileSystem) did not finish, after cdkd deleted its replication configuration`
+      : safeMsg`Deleted ${logicalId} (AWS::EFS::FileSystem) after deleting its replication configuration`) +
+      safeMsg`, as CloudFormation's delete does, which leaves the destination file system in AWS; ` +
+      safeMsg`cdkd does not delete it, and ${EFS_REPLICA_BILLING}. Delete it yourself if nothing ` +
+      safeMsg`else uses it:\n${asIsMessage(lines.join('\n'))}` +
+      (found.survivors.length > 0 ? safeMsg`\n  ${efsReplicaOrder(found.survivors)}` : '')
+  );
 }

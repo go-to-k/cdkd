@@ -25,6 +25,7 @@ import {
 import { REMNANT_COMPANION_READERS } from '../../../src/provisioning/cloud-control/remnant-companions.js';
 import { STATEFUL_REPLACE_LEFTOVERS } from '../../../src/provisioning/stateful-types.js';
 import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
+import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -95,6 +96,26 @@ describe('ordinary-delete companion population (#8232)', () => {
   it('every row is a Cloud Control type with no SDK provider, so CloudControlProvider.delete reaches it', () => {
     const sdk = new Set(coverage.tier1.map(typeOf));
     const cc = new Set(coverage.tier2.map(typeOf));
-    expect([...rows].filter((t) => sdk.has(t) || !cc.has(t))).toEqual([]);
+    // go-to-k/cdkd#8546: an SDK type reaches it only through the properties its
+    // provider routes to Cloud Control, which the row names.
+    expect(
+      [...rows].filter(
+        (t) => !cc.has(t) && !(sdk.has(t) && (DELETE_COMPANION_ROWS[t]!.routedToCloudControlBy ?? []).length > 0)
+      )
+    ).toEqual([]);
+  });
+
+  it("an SDK type's row names properties its provider routes to Cloud Control (#8546)", () => {
+    const providers: Record<string, { unhandledByDesign: ReadonlyMap<string, ReadonlyMap<string, string>> }> = {
+      'AWS::EFS::FileSystem': new EFSProvider(),
+    };
+    for (const [type, row] of Object.entries(DELETE_COMPANION_ROWS)) {
+      if (row.routedToCloudControlBy === undefined) continue;
+      const byDesign = providers[type]?.unhandledByDesign.get(type);
+      expect(byDesign, `${type}: add its SDK provider to this map`).toBeDefined();
+      for (const property of row.routedToCloudControlBy) {
+        expect(byDesign!.has(property), `${type}.${property}`).toBe(true);
+      }
+    }
   });
 });
