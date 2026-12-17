@@ -294,10 +294,14 @@ echo "==> Arm 5 (removal-confirm): Description unsettled and absent, a late writ
 mw_desc() { # the window's Description as AWS returns it ("None" when it has none)
   aws ssm get-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --query 'Description' --output text
 }
-# Clear the description: --replace resets every optional field not given.
-aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
-  --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
-for _ in $(seq 1 45); do
+mw_clear_desc() { # clear the description out of band: --replace resets every optional field not given
+  aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
+    --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
+}
+# SSM applies a write late, and an earlier write can land after this one, so
+# the clear is sent again every 30 s until a read shows it (at most 3 min).
+for i in $(seq 1 90); do
+  [ $((i % 15)) -eq 1 ] && mw_clear_desc
   [ "$(mw_desc)" = "None" ] && break
   sleep 2
 done
@@ -350,10 +354,6 @@ echo "    OK: the removal was confirmed and sent again over the late write"
 
 # --- Arm 6: forward-removal-revert ---------------------------------------
 echo "==> Arm 6 (forward-removal-revert): a --no-rollback deploy removes the description; cdkd rollback re-adds it while the removal lands late"
-mw_clear_desc() { # clear the description out of band: --replace resets every optional field not given
-  aws ssm update-maintenance-window --window-id "$(mw_id)" --region "${REGION}" --name "${MW_NAME}" \
-    --schedule 'cron(0 2 ? * SAT *)' --duration 2 --cutoff 1 --no-allow-unassociated-targets --replace >/dev/null
-}
 wait_desc() { # usage: wait_desc "<what>" "<expected>" -- poll AWS up to 90 s
   for _ in $(seq 1 45); do
     [ "$(mw_desc)" = "$2" ] && return 0
@@ -367,8 +367,12 @@ expect_failed_deploy "arm 6" nodescfail --no-rollback
 wait_desc "arm 6: AWS description after the forward removal (premise)" "None"
 # The removal has not landed yet, as the revert's own read would see it: the
 # description is back, so the revert's re-add is a handler no-op.
-oob_set 'cron(0 2 ? * SAT *)' 2 false 'mw base'
-wait_desc "arm 6: AWS description restored out of band (premise)" "mw base"
+for i in $(seq 1 90); do
+  [ $((i % 15)) -eq 1 ] && oob_set 'cron(0 2 ? * SAT *)' 2 false 'mw base'
+  [ "$(mw_desc)" = "mw base" ] && break
+  sleep 2
+done
+assert_eq "arm 6: AWS description restored out of band (premise)" "mw base" "$(mw_desc)"
 ROLLBACK_LOG="$(mktemp)"
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
   >"${ROLLBACK_LOG}" 2>&1 &
