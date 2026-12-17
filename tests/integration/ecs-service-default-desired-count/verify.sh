@@ -17,6 +17,11 @@
 #   1c. (go-to-k/cdkd#8552) Register the service in a Cloud Map service out
 #      of band. Assert drift reports ServiceRegistries and `drift --revert`
 #      clears it (a build before #8552 refuses that revert).
+#   1d. (go-to-k/cdkd#8554) Set Monitoring out of band on the service, whose
+#      template declares none. Assert drift reports it (a build before #8554
+#      never compared it), `drift --revert` clears it, then set it again and
+#      `--accept` it; Phase 2 asserts the accepted value survives the in-place
+#      update's capture.
 #   2. Set the desired count to 2 out of band (as Application Auto Scaling
 #      would), then deploy a new task definition revision with DesiredCount
 #      still omitted. Assert the service moved to the new revision and kept 2.
@@ -305,6 +310,76 @@ case ",${P1C_AFTER}," in
 esac
 echo "    OK: drift --revert cleared the service registry, and drift no longer reports it"
 
+# --- Phase 1d: an undeclared Monitoring set out of band (go-to-k/cdkd#8554) ---
+# Monitoring lives on the service REVISION, which a build before #8554 read
+# only for a template declaring it: an undeclared one was drift-unknown, so
+# one set out of band was never reported. Drift now reads it (drift only, no
+# deploy call) and compares it against unset; `--revert` clears it.
+# primary_resolution prints the PRIMARY deployment's revision's first metric
+# resolution ("none" when it holds no metric configuration).
+primary_resolution() {
+  local svc primary rev
+  svc=$(aws ecs describe-services --cluster "${CLUSTER}" --services "${SVC}" --region "${REGION}" --output json) || return 1
+  primary=$(echo "${svc}" | jq -r '[.services[0].deployments[] | select(.status == "PRIMARY")] | if length == 1 then .[0].id | split("/") | last else "" end') || return 1
+  rev=$(echo "${svc}" | jq -r --arg p "${primary}" '[.services[0].currentServiceRevisions[]?.arn | select(endswith("/" + $p))] | first // ""') || return 1
+  if [ -z "${primary}" ] || [ -z "${rev}" ]; then
+    echo "FAIL: go-to-k/cdkd#8554 -- no PRIMARY deployment / matching service revision on ${SVC}" >&2
+    return 1
+  fi
+  aws ecs describe-service-revisions --service-revision-arns "${rev}" --region "${REGION}" --output json \
+    | jq -r '.serviceRevisions[0].monitoring.metricConfigurations[0].resolutionSeconds // "none"'
+}
+set_monitoring_out_of_band() {
+  aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --region "${REGION}" \
+    --monitoring '{"metricConfigurations":[{"metricNames":["CPUUtilization"],"resolutionSeconds":20}]}' \
+    --output json >/dev/null
+}
+echo "==> Phase 1d: Monitoring set out of band on a service that declares none (go-to-k/cdkd#8554)"
+if [ "$(primary_resolution)" != "none" ]; then
+  echo "FAIL: go-to-k/cdkd#8554 -- premise: the service starts with Monitoring resolution '$(primary_resolution)', expected none" >&2
+  exit 1
+fi
+set_monitoring_out_of_band
+if [ "$(primary_resolution)" != "20" ]; then
+  echo "FAIL: go-to-k/cdkd#8554 -- the out-of-band update left Monitoring resolution '$(primary_resolution)', expected 20" >&2
+  exit 1
+fi
+# The assertion a build before #8554 fails: it never compared the key.
+P1D_DRIFTED="$(drift_svc_paths)"
+case ",${P1D_DRIFTED}," in
+  *,Monitoring,*) ;;
+  *)
+    echo "FAIL: go-to-k/cdkd#8554 -- drift reports '${P1D_DRIFTED}' after Monitoring was set out of band, without Monitoring" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift reports ${P1D_DRIFTED}"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+if [ "$(primary_resolution)" != "none" ]; then
+  echo "FAIL: go-to-k/cdkd#8554 -- after drift --revert the service holds Monitoring resolution '$(primary_resolution)', expected none" >&2
+  exit 1
+fi
+P1D_AFTER="$(drift_svc_paths)"
+case ",${P1D_AFTER}," in
+  *,Monitoring,*)
+    echo "FAIL: go-to-k/cdkd#8554 -- drift still reports Monitoring ('${P1D_AFTER}') after the revert" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift --revert cleared Monitoring, and drift no longer reports it"
+# The carry: an ACCEPTED out-of-band Monitoring must survive Phase 2's
+# in-place update, whose capture does not read the revision (no deploy call).
+set_monitoring_out_of_band
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --accept --yes
+P1D_ACCEPTED="$(drift_svc_paths)"
+case ",${P1D_ACCEPTED}," in
+  *,Monitoring,*)
+    echo "FAIL: go-to-k/cdkd#8554 -- drift reports Monitoring ('${P1D_ACCEPTED}') right after --accept" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: Monitoring accepted (resolution 20); Phase 2's update must keep it recorded"
+
 # --- Phase 2: an update omitting DesiredCount keeps the live count -------
 echo "==> Phase 2: set desiredCount 2 out of band, then deploy a new task definition"
 aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --desired-count 2 \
@@ -321,6 +396,20 @@ if [ "${SHAPE_P2%%|*}" != "2" ]; then
   echo "FAIL: an update omitting DesiredCount must keep the live count 2 (CloudFormation parity), got '${SHAPE_P2%%|*}'" >&2
   exit 1
 fi
+# go-to-k/cdkd#8554: the accepted Monitoring is still live and still recorded
+# after the in-place update (the drift-only key's carry): drift is clean on it.
+if [ "$(primary_resolution)" != "20" ]; then
+  echo "FAIL: go-to-k/cdkd#8554 -- premise: after Phase 2 the service holds Monitoring resolution '$(primary_resolution)', expected the accepted 20" >&2
+  exit 1
+fi
+P2_DRIFTED="$(drift_svc_paths)"
+case ",${P2_DRIFTED}," in
+  *,Monitoring,*)
+    echo "FAIL: go-to-k/cdkd#8554 -- drift reports the accepted Monitoring ('${P2_DRIFTED}') after Phase 2's in-place update: its capture dropped it" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: the accepted Monitoring stays recorded through the in-place update"
 
 # --- Phase 2b: an undeclared Service Connect set out of band (go-to-k/cdkd#8545) ---
 # A regression arm, not #8545's proof (Phase 1b is): a build before #8545

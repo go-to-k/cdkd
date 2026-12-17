@@ -27,6 +27,7 @@ import {
   type ImmutableProperty,
 } from '../../immutable-property-guard.js';
 import { clearOnUpdateRemoval } from '../../update-removal.js';
+import { markKeptRemovalRead } from './service-readback.js';
 import { readConfigString } from '../../config-shape.js';
 import { withKeptServiceRemovals, type ServiceRemovedReferents } from './service-removal-keep.js';
 import { resetRemovedDeploymentAlarms } from './convert-service.js';
@@ -66,7 +67,9 @@ export async function updateService(
   /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
   restoredObservedProperties?: Readonly<Record<string, unknown>>,
   /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
-  referents?: ServiceRemovedReferents
+  referents?: ServiceRemovedReferents,
+  /** go-to-k/cdkd#8554: on a revert, the keys the record's template declares. */
+  templateDeclares?: ReadonlySet<string>
 ): Promise<ResourceUpdateResult> {
   // go-to-k/cdkd#8115: a drift --revert baseline omitting ServiceName.
   return warnImmutablesKeptOnRevert(
@@ -87,7 +90,8 @@ export async function updateService(
         desiredFromAwsReadback,
         replayingState,
         restoredObservedProperties,
-        referents
+        referents,
+        templateDeclares
       )
   );
 }
@@ -107,7 +111,8 @@ async function updateServiceInPlace(
   /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
   restoredObservedProperties?: Readonly<Record<string, unknown>>,
   /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
-  referents?: ServiceRemovedReferents
+  referents?: ServiceRemovedReferents,
+  templateDeclares?: ReadonlySet<string>
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating ECS service ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
@@ -162,6 +167,24 @@ async function updateServiceInPlace(
       resourceType,
       logicalId,
       physicalId
+    );
+  }
+
+  // go-to-k/cdkd#8554: a deploy KEEPS a connector the template stops declaring
+  // (#5634), so an undeclared recorded one may not be cdkd's: never reverted.
+  if (
+    desiredFromAwsReadback &&
+    templateDeclares !== undefined &&
+    !templateDeclares.has('GatewayConnectors') &&
+    gatewayConnectorsGateKey(previousProperties['GatewayConnectors']) !==
+      gatewayConnectorsGateKey(properties['GatewayConnectors'])
+  ) {
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `drift --revert does not change a service's GatewayConnectors the template does not declare (a deploy keeps a connector the template stops declaring, so the recorded value may not be what cdkd set), so nothing on this service was reverted, its other drift (such as Monitoring) included. Change the connector with aws ecs update-service --gateway-connectors ... and re-run ${cdkdRemedy('cdkd drift', '--revert')}, or run ${cdkdRemedy('cdkd drift', '--accept')} to record what AWS holds (it also accepts the service's other drift)`
+      )
     );
   }
 
@@ -855,6 +878,16 @@ async function updateServiceInPlace(
     }
 
     const service = response.service;
+    // go-to-k/cdkd#8554: a dropped declared connector was kept; the capture reads it.
+    if (
+      !desiredFromAwsReadback &&
+      !replayingState &&
+      service?.serviceArn !== undefined &&
+      previousProperties['GatewayConnectors'] != null &&
+      properties['GatewayConnectors'] == null
+    ) {
+      markKeptRemovalRead(service.serviceArn);
+    }
 
     // Apply tag diff. ECS Service ARN comes from the UpdateService response.
     if (service?.serviceArn) {

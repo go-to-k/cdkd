@@ -433,6 +433,37 @@ assert_kept_connectors() {
     "$CHANGED_CONNECTORS"
 }
 assert_kept_connectors "phase 3" "$DEPLOYMENT_AFTER_PHASE_2"
+# go-to-k/cdkd#8554: drift reads an undeclared connector and compares it
+# against unset. The deploy above KEPT the connector it stopped declaring, so
+# its capture (that one deploy) reads the kept connector into the baseline:
+# drift must not report it, and the connector must stay live. Without that
+# read the baseline lacks it, drift reports a connector cdkd's own deploy kept,
+# and a revert of it would delete it.
+P3_DRIFT="$(mktemp)"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${P3_DRIFT}"
+P3_RC=$?
+set -e
+if [ "${P3_RC}" != "0" ] && [ "${P3_RC}" != "1" ] && [ "${P3_RC}" != "2" ]; then
+  echo "FAIL: phase 3: go-to-k/cdkd#8554 -- cdkd drift --json exited ${P3_RC}" >&2
+  cat "${P3_DRIFT}" >&2
+  exit 1
+fi
+P3_COMPARED="$(jq '[.[] | (.drifted[]?, .clean[]?) | select(.type == "AWS::ECS::Service")] | length' "${P3_DRIFT}")"
+P3_PATHS="$(jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${P3_DRIFT}")"
+rm -f "${P3_DRIFT}"
+if [ "${P3_COMPARED}" != "1" ]; then
+  echo "FAIL: phase 3: go-to-k/cdkd#8554 -- drift did not compare the service exactly once" >&2
+  exit 1
+fi
+case ",${P3_PATHS}," in
+  *,GatewayConnectors,*)
+    echo "FAIL: phase 3: go-to-k/cdkd#8554 -- drift reports the GatewayConnectors the deploy kept ('${P3_PATHS}')" >&2
+    exit 1
+    ;;
+esac
+assert_revision_connectors "phase 3 (after drift)" "$CHANGED_CONNECTORS"
+echo "    OK: phase 3: drift does not report the kept connector, and it is still live"
 
 # --- Phase 4: declared empty list ------------------------------------------------
 echo "==> Phase 4: redeploy with CDKD_TEST_UPDATE=true,remove,clear (DECLARE GatewayConnectors: [])"

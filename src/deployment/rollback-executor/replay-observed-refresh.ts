@@ -167,7 +167,10 @@ export async function withRefreshedObservedBaseline(
   // go-to-k/cdkd#8554: a key this read never makes (drift-only) keeps the
   // value the restored record's baseline recorded, unless the revert left a
   // new resource behind (a re-created record, or a replacing revert) or a
-  // reverted template declared it (the forward deploy wrote it).
+  // reverted template declared it (the forward deploy wrote it). A key the
+  // revert's removal KEEPS (an ECS gateway connector the forward deploy added)
+  // takes what the COMPLETED forward op wrote (`op.properties`), which AWS
+  // still holds; an attempted (failed) op's bag is no evidence it landed.
   if (refresh.recreated !== true && !isReplacedByRevert(record)) {
     observed = withDriftOnlyKeysCarried(
       observed,
@@ -181,7 +184,8 @@ export async function withRefreshedObservedBaseline(
           : undefined,
         refresh.op.properties,
         refresh.op.attemptedProperties,
-      ]
+      ],
+      refresh.op.properties
     );
   }
   // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
