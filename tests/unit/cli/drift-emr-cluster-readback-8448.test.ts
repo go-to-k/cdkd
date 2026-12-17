@@ -471,8 +471,7 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
         'Instances.MasterInstanceGroup.Configurations',
       ]);
       exitSpy.mockClear();
-      exitSpy.mockClear();
-    await runDrift(['--revert', '--yes']);
+      await runDrift(['--revert', '--yes']);
       expect(writes()).toEqual([]);
       expect(logged.lines.join('\n')).toContain('Instances.MasterInstanceGroup');
       expect(exitCode()).not.toBe(0);
@@ -486,8 +485,7 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
         'Instances.KeepJobFlowAliveWhenNoSteps',
       ]);
       exitSpy.mockClear();
-      exitSpy.mockClear();
-    await runDrift(['--revert', '--yes']);
+      await runDrift(['--revert', '--yes']);
       expect(writes()).toEqual([]);
       expect(exitCode()).not.toBe(0);
     });
@@ -517,6 +515,42 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
         },
       },
     });
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TaskInstanceGroups']);
+  });
+
+  it('a template baseline whose task group omits Market (EMR reports ON_DEMAND) is clean', async () => {
+    const props = template();
+    delete ((props['Instances'] as any).TaskInstanceGroups[0] as Record<string, unknown>)['Market'];
+    const state = stack();
+    state.state.resources['C']!.properties = props;
+    mockGetState.mockResolvedValue(state);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a template baseline listing its applications and task groups in another order than EMR is clean', async () => {
+    const props = template();
+    props['Applications'] = [{ Name: 'AmazonCloudWatchAgent' }, { Name: 'Hadoop' }];
+    const tasks = (props['Instances'] as any).TaskInstanceGroups as Array<Record<string, unknown>>;
+    tasks.unshift({ Name: 'task-b', InstanceType: 'm5.2xlarge', InstanceCount: 1, Market: 'ON_DEMAND' });
+    live.groups.push({
+      Id: 'ig-task-b',
+      Name: 'task-b',
+      Market: 'ON_DEMAND',
+      InstanceGroupType: 'TASK',
+      InstanceType: 'm5.2xlarge',
+      RequestedInstanceCount: 1,
+      Status: { State: 'RUNNING' },
+    });
+    const state = stack();
+    state.state.resources['C']!.properties = props;
+    mockGetState.mockResolvedValue(state);
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it("a template baseline omitting a scaling rule's Statistic: a non-default one EMR holds is drift", async () => {
+    const rule = (task()['AutoScalingPolicy'] as { Rules: Array<Record<string, any>> }).Rules[0]!;
+    rule['Trigger']['CloudWatchAlarmDefinition']['Statistic'] = 'MAXIMUM';
+    mockGetState.mockResolvedValue(stack());
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TaskInstanceGroups']);
   });
 

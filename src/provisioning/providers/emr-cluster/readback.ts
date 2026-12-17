@@ -145,16 +145,26 @@ export function fleetSubSpecsOf(fleet: InstanceFleet, recorded: unknown): Bag {
 }
 
 /**
- * The read configs in the record's order, matched by `InstanceType` (unique
- * within a fleet), then any the record does not hold, in read order.
+ * `read` in `recorded`'s order, each recorded entry matched to the first read
+ * entry equal to it on every one of `keys` (`InstanceType`, unique within a
+ * fleet, by default), then any the record does not hold, in read order. EMR
+ * documents no order for its lists, and a list is compared by position.
  */
-export function inRecordedOrder(read: Bag[], recorded: unknown): Bag[] {
+export function inRecordedOrder<T>(
+  read: T[],
+  recorded: unknown,
+  keys: readonly string[] = ['InstanceType'],
+  keyOf: (entry: T) => unknown = (entry) => entry
+): T[] {
   if (!Array.isArray(recorded)) return read;
   const left = [...read];
-  const out: Bag[] = [];
+  const out: T[] = [];
   for (const entry of recorded as unknown[]) {
-    const type = isBag(entry) ? entry['InstanceType'] : undefined;
-    const i = left.findIndex((r) => r['InstanceType'] === type);
+    if (!isBag(entry)) continue;
+    const i = left.findIndex((r) => {
+      const bag = keyOf(r);
+      return isBag(bag) && keys.every((k) => bag[k] === entry[k]);
+    });
     if (i >= 0) out.push(...left.splice(i, 1));
   }
   return [...out, ...left];
@@ -236,7 +246,8 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
  *
  *  - `ConfigurationProperties: {}` in any `Configurations` entry (measured:
  *    an entry declared with nested `Configurations` only);
- *  - an application's `Version` (measured; applications are create-only);
+ *  - an application's `Version` (measured; applications are create-only),
+ *    and a placement group's documented default `PlacementStrategy: SPREAD`;
  *  - a group's `EbsConfiguration` and its `EbsOptimized` (EMR attaches its
  *    default volumes to an EBS-only instance type; no API changes a group's
  *    volumes), and the same inside a fleet's instance type config, beside the
@@ -244,7 +255,13 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
  *    `BidPriceAsPercentageOfOnDemandPrice: 100`;
  *  - an auto-scaling rule's documented defaults (`AdjustmentType`, `CoolDown`,
  *    `EvaluationPeriods`, `Namespace`, `Statistic`, and the one `JobFlowId`
- *    dimension EMR adds).
+ *    dimension EMR adds);
+ *  - a group's `Market: ON_DEMAND` (fixed at creation), a fleet's
+ *    `TargetOnDemandCapacity: 0` / `TargetSpotCapacity: 0`, and a fleet's
+ *    `LaunchSpecifications` (fixed at creation) and `ResizeSpecifications`
+ *    (EMR picks per-strategy defaults), which a task group or fleet, compared
+ *    as a whole list element, would otherwise report against a template that
+ *    omits them.
  */
 function filledDefault(path: readonly string[], value: unknown): boolean {
   const key = path[path.length - 1];
@@ -252,9 +269,13 @@ function filledDefault(path: readonly string[], value: unknown): boolean {
     return path.includes('Configurations') && sameJson(value, {});
   }
   if (path.length === 2 && path[0] === 'Applications' && key === 'Version') return true;
+  if (path.length === 2 && path[0] === 'PlacementGroupConfigs' && key === 'PlacementStrategy') {
+    return value === 'SPREAD';
+  }
   if (path[0] !== 'Instances' || path.length < 3) return false;
   const rest = path.slice(2);
   if (GROUP_KEYS.has(path[1]!)) {
+    if (sameJson(rest, ['Market'])) return value === 'ON_DEMAND';
     if (sameJson(rest, ['EbsConfiguration'])) return true;
     if (sameJson(rest, ['EbsConfiguration', 'EbsOptimized'])) return true;
     if (rest[0] !== 'AutoScalingPolicy' || rest[1] !== 'Rules') return false;
@@ -276,6 +297,11 @@ function filledDefault(path: readonly string[], value: unknown): boolean {
       );
     }
     return false;
+  }
+  if (FLEET_KEYS.has(path[1]!) && rest.length === 1) {
+    if (rest[0] === 'TargetOnDemandCapacity' || rest[0] === 'TargetSpotCapacity')
+      return value === 0;
+    return rest[0] === 'LaunchSpecifications' || rest[0] === 'ResizeSpecifications';
   }
   if (FLEET_KEYS.has(path[1]!) && rest[0] === 'InstanceTypeConfigs') {
     if (sameJson(rest, ['InstanceTypeConfigs', 'EbsConfiguration'])) return true;

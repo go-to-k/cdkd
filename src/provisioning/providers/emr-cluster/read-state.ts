@@ -26,6 +26,7 @@ import {
   configurationsOf,
   ebsConfigurationOf,
   fleetSubSpecsOf,
+  inRecordedOrder,
   kerberosAttributesOf,
   placementGroupConfigsOf,
 } from './readback.js';
@@ -280,7 +281,10 @@ export async function readCurrentState(
     StepConcurrencyLevel: cluster.StepConcurrencyLevel,
     VisibleToAllUsers: cluster.VisibleToAllUsers ?? false,
     JobFlowRole: cluster.Ec2InstanceAttributes?.IamInstanceProfile ?? '',
-    Applications: cluster.Applications ?? [],
+    // In the record's order, by Name: compared by position.
+    Applications: inRecordedOrder(cluster.Applications ?? [], properties?.['Applications'], [
+      'Name',
+    ]),
     Tags: normalizeAwsTagsToCfn(cluster.Tags),
     Instances: this.reverseInstancesToCfn(
       cluster,
@@ -493,9 +497,17 @@ export function reverseInstancesToCfn(
         break;
     }
   }
-  if (taskGroups.length > 0) instances['TaskInstanceGroups'] = taskGroups;
+  // Task groups and fleets compare by position: in the record's order, a group
+  // matched by Name and InstanceType, a fleet by Name.
+  if (taskGroups.length > 0) {
+    instances['TaskInstanceGroups'] = inRecordedOrder(
+      taskGroups,
+      recordedInstances['TaskInstanceGroups'],
+      ['Name', 'InstanceType']
+    );
+  }
 
-  const taskFleets: Record<string, unknown>[] = [];
+  const taskFleets: InstanceFleet[] = [];
   const recordedTaskFleets = Array.isArray(recordedInstances['TaskInstanceFleets'])
     ? (recordedInstances['TaskInstanceFleets'] as unknown[])
     : [];
@@ -515,11 +527,28 @@ export function reverseInstancesToCfn(
         };
         break;
       case 'TASK':
-        taskFleets.push({ ...cfn, ...fleetSubSpecsOf(f, recordedTaskFleets[taskFleets.length]) });
+        taskFleets.push(f);
         break;
     }
   }
-  if (taskFleets.length > 0) instances['TaskInstanceFleets'] = taskFleets;
+  if (taskFleets.length > 0) {
+    instances['TaskInstanceFleets'] = inRecordedOrder(
+      taskFleets,
+      recordedTaskFleets,
+      ['Name'],
+      (f) => ({
+        Name: f.Name,
+      })
+    ).map((f, i) => {
+      const named = recordedTaskFleets.find(
+        (r) => typeof r === 'object' && r !== null && (r as { Name?: unknown }).Name === f.Name
+      );
+      return {
+        ...this.reverseInstanceFleet(f),
+        ...fleetSubSpecsOf(f, named ?? recordedTaskFleets[i]),
+      };
+    });
+  }
 
   if (ec2?.Ec2KeyName !== undefined) instances['Ec2KeyName'] = ec2.Ec2KeyName;
   if (ec2?.Ec2SubnetId !== undefined) instances['Ec2SubnetId'] = ec2.Ec2SubnetId;

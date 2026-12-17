@@ -434,7 +434,105 @@ describe('completeEmrDriftBaseline (go-to-k/cdkd#8448)', () => {
     ]);
   });
 
+  it("completes a template task fleet's filled capacities and specifications, and a task group's ON_DEMAND market", () => {
+    const base = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceGroups: [{ InstanceType: 'm5.xlarge', InstanceCount: 1 }],
+        TaskInstanceFleets: [{ TargetSpotCapacity: 2 }],
+      },
+    };
+    const aws = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceGroups: [{ InstanceType: 'm5.xlarge', InstanceCount: 1, Market: 'ON_DEMAND' }],
+        TaskInstanceFleets: [
+          {
+            TargetSpotCapacity: 2,
+            TargetOnDemandCapacity: 0,
+            LaunchSpecifications: { SpotSpecification: { TimeoutDurationMinutes: 60, TimeoutAction: 'SWITCH_TO_ON_DEMAND' } },
+            ResizeSpecifications: { SpotResizeSpecification: { TimeoutDurationMinutes: 60 } },
+          },
+        ],
+      },
+    };
+    expect(completeEmrDriftBaseline(base, aws)).toEqual(aws);
+    // A SPOT market or a non-zero capacity is no default: still compared.
+    const spot = structuredClone(aws);
+    spot.Instances.TaskInstanceGroups[0]!.Market = 'SPOT';
+    spot.Instances.TaskInstanceFleets[0]!.TargetOnDemandCapacity = 1;
+    const completed = completeEmrDriftBaseline(base, spot) as typeof aws;
+    expect('Market' in completed.Instances.TaskInstanceGroups[0]!).toBe(false);
+    expect('TargetOnDemandCapacity' in completed.Instances.TaskInstanceFleets[0]!).toBe(false);
+  });
+
+  it("completes a declared EBS block's EbsOptimized and a placement group's SPREAD strategy", () => {
+    const base = {
+      PlacementGroupConfigs: [{ InstanceRole: 'MASTER' }],
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        MasterInstanceGroup: {
+          EbsConfiguration: { EbsBlockDeviceConfigs: [{ VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 } }] },
+        },
+      },
+    };
+    const aws = {
+      PlacementGroupConfigs: [{ InstanceRole: 'MASTER', PlacementStrategy: 'SPREAD' }],
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        MasterInstanceGroup: {
+          EbsConfiguration: {
+            EbsBlockDeviceConfigs: [{ VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 } }],
+            EbsOptimized: true,
+          },
+        },
+      },
+    };
+    expect(completeEmrDriftBaseline(base, aws)).toEqual(aws);
+    const other = structuredClone(aws);
+    other.PlacementGroupConfigs[0]!.PlacementStrategy = 'CLUSTER';
+    expect(completeEmrDriftBaseline(base, other)['PlacementGroupConfigs']).toEqual(base.PlacementGroupConfigs);
+  });
+
+  it("completes a fleet's newly read specifications on a baseline captured before the read", () => {
+    const fleet = {
+      TargetOnDemandCapacity: 1,
+      InstanceTypeConfigs: [{ InstanceType: 'm5.xlarge', WeightedCapacity: 1 }],
+      LaunchSpecifications: { OnDemandSpecification: { AllocationStrategy: 'lowest-price' } },
+      ResizeSpecifications: { OnDemandResizeSpecification: { TimeoutDurationMinutes: 10 } },
+    };
+    const aws = { Instances: { KeepJobFlowAliveWhenNoSteps: true, MasterInstanceFleet: fleet } };
+    const legacy = { Instances: { MasterInstanceFleet: { TargetOnDemandCapacity: 1 } } };
+    expect(completeEmrDriftBaseline(legacy, aws)).toEqual(aws);
+    // Captured by the new read without InstanceTypeConfigs: one EMR now reports is drift.
+    const captured = { Instances: { KeepJobFlowAliveWhenNoSteps: true, MasterInstanceFleet: { TargetOnDemandCapacity: 1 } } };
+    const completed = completeEmrDriftBaseline(captured, aws) as any;
+    expect('InstanceTypeConfigs' in completed.Instances.MasterInstanceFleet).toBe(false);
+  });
+
   it('returns the baseline by identity when nothing is missing', () => {
     expect(completeEmrDriftBaseline(live, live)).toBe(live);
+  });
+});
+
+
+describe('canonicalizeDriftPair (go-to-k/cdkd#7912, #8448)', () => {
+  it("compares a master or core group's scaling rule Action.Market as sent (dropped)", async () => {
+    const rule = { Name: 'r', Action: { Market: 'ON_DEMAND', SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } } };
+    const asRead = { Name: 'r', Action: { SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } } };
+    const baseline = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        CoreInstanceGroup: { InstanceCount: 1, AutoScalingPolicy: { Rules: [rule] } },
+      },
+    };
+    const aws = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        CoreInstanceGroup: { InstanceCount: 1, AutoScalingPolicy: { Rules: [asRead] } },
+      },
+    };
+    const pair = await new EMRClusterProvider().canonicalizeDriftPair(TYPE, baseline, aws, baseline);
+    expect(pair.baseline['Instances']).toEqual(aws.Instances);
   });
 });
