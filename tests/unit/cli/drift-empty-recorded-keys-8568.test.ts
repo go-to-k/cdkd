@@ -27,8 +27,8 @@ import {
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { unsetKeyRevertSplit } from '../../../src/cli/commands/drift/revert-unset-keys.js';
 import { customWriterRevertRefusal } from '../../../src/cli/commands/drift/revert-sibling.js';
+import { customResourceWrittenDriftKeys } from '../../../src/cli/commands/drift/custom-resource-written-keys.js';
 import {
-  customResourceWrittenDriftKeys,
   undeclaredEmptyComparedDriftKeys,
   undeclaredUncomparedDriftKeys,
 } from '../../../src/cli/commands/drift/baseline-keys.js';

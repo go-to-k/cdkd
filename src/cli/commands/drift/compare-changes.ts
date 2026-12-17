@@ -35,8 +35,8 @@ import {
   preFixBaselineUncomparedDriftKeys,
   readOnlyUncomparedDriftPaths,
   stripDerivedEchoMembers,
-  customResourceWrittenDriftKeys,
 } from './baseline-keys.js';
+import { customResourceWrittenDriftKeys } from './custom-resource-written-keys.js';
 import { withAbsentDefaultKeys, driftAbsentMeansDefaultKeys } from './revert-payload.js';
 import { alignDeclaredElbv2Attributes } from '../../../provisioning/elbv2-attributes-patch.js';
 import { unsetKeysForRead } from '../../../provisioning/cc-unset-at-capture.js';
