@@ -480,7 +480,7 @@ export async function applySubConfigDiffs(
       if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
         await this.s3Client.send(new DeleteBucketWebsiteCommand({ Bucket: bucketName }));
         this.logger.debug(
-          `Deleted website configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
+          safeMsg`Deleted website configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
         );
         return;
       }
@@ -564,7 +564,7 @@ export async function applySubConfigDiffs(
       if (context?.desiredFromAwsReadback === true && isEmptyObject(cfg)) {
         await this.s3Client.send(new DeleteBucketReplicationCommand({ Bucket: bucketName }));
         this.logger.debug(
-          `Deleted replication configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
+          safeMsg`Deleted replication configuration on bucket ${this.shown(bucketName)} (reverting to an unset baseline)`
         );
         return;
       }
