@@ -2325,6 +2325,7 @@
     {
       "flag": "--replace",
       "integs": [
+        "cc-late-apply-rollback",
         "elasticache-replicationgroup-getatt",
         "elbv2-same-name-replacement",
         "eventbridge-pipes",
@@ -3202,6 +3203,7 @@
         "budgets-action",
         "cache-streaming",
         "cc-api-fallback",
+        "cc-late-apply-rollback",
         "cc-write-only-secret-version",
         "cdk-cross-account-lookup-role",
         "cognito",
@@ -4035,6 +4037,7 @@
     "--current-deployment-group-name",
     "--current-version",
     "--custom-headers",
+    "--cutoff",
     "--data-binary",
     "--data-catalog-encryption-settings",
     "--data-retention-change-in-hours",
