@@ -286,6 +286,12 @@ export function packageReadCommands(commands: readonly ReadCommand[]): ReadComma
 const SDK_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'AWS::CodeBuild::Project': { Triggers: 'webhook' },
   'AWS::EC2::Instance': { LicenseSpecifications: 'Licenses' },
+  'AWS::Glue::Connection': { ConnectionInput: 'Connection' },
+  'AWS::KinesisFirehose::DeliveryStream': {
+    HttpEndpointDestinationConfiguration: 'HttpEndpointDestinationDescription',
+    RedshiftDestinationConfiguration: 'RedshiftDestinationDescription',
+  },
+  'AWS::S3::Bucket': { MetadataConfiguration: 'MetadataConfigurationResult' },
 };
 
 /** The path, plus its SDK spelling when {@link SDK_SPELLINGS} renames its first segment. */

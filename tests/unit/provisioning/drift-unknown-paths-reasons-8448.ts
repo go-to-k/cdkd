@@ -62,6 +62,9 @@ const ev = (issue: number, note?: string): Evidence => ({
   ...(note !== undefined && { note }),
 });
 
+/** `#<issue>`, measured on AWS. */
+const measuredEv = (issue: number, note?: string): Evidence => ({ ...ev(issue, note), measured: true });
+
 const notReturned = (
   read: string,
   evidence: Evidence,
@@ -206,7 +209,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ...(['CostTypes', 'CostFilters'] as const).map(
       (m): [string, DriftUnknownReason] => [
         `Budget.${m}`,
-        notReturned('DescribeBudget', ev(5188, 'measured'),
+        notReturned('DescribeBudget', measuredEv(5188),
           [`DescribeBudgetCommand: DescribeBudgetResponse.Budget.${m}`],
           'declared only beside FilterExpression or Metrics, where DescribeBudget leaves the legacy member out'
         ),
@@ -251,10 +254,16 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ],
   ]),
   ...rows('AWS::DynamoDB::GlobalTable', [
-    ['TableType', notReturned('DescribeTable', ev(2762, 'measured: no API member'))],
+    ['TableType', notReturned('DescribeTable', measuredEv(2762, 'no API member'))],
+    [
+      // The table-level write settings have no read-side root of that name:
+      // the walk cannot vouch for the member, so the row does.
+      'WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+      notReturned('DescribeTable', ev(8428, 'a write-only seed no read returns (read-support.ts)')),
+    ],
     [
       'ReadProvisionedThroughputSettings',
-      notReturned('DescribeTable', ev(2762, 'measured: on an on-demand table CloudFormation ignores it')),
+      notReturned('DescribeTable', measuredEv(2762, 'on an on-demand table CloudFormation ignores it')),
     ],
   ]),
   ...rows('AWS::EC2::Instance', [
@@ -279,7 +288,7 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       'LicenseSpecifications',
       notReturned(
         'DescribeInstances',
-        ev(5630, 'measured: Licenses is null on every licensed instance'),
+        measuredEv(5630, 'Licenses is null on every licensed instance'),
         ['DescribeInstancesCommand: Instance.Licenses'],
         'Licenses is modelled but left empty; launch templates and import tasks are other resources'
       ),

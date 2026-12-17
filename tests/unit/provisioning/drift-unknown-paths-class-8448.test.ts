@@ -120,6 +120,14 @@ const hitsOf = (d: { type: string; path: string }): string[] =>
 const wideHitsOf = (d: { type: string; path: string }): string[] =>
   walk(d.type, d.path, WIDE_COMMANDS.get(d.type) ?? []);
 
+/**
+ * A nested path's top-level property is matched by some read of the client:
+ * otherwise the walk never reached the object the path lives in (a parent the
+ * SDK names differently), and an empty answer below it proves nothing.
+ */
+const rootIsRead = (d: Declared): boolean =>
+  !d.path.includes('.') || wideHitsOf({ type: d.type, path: d.path.split('.')[0]! }).length > 0;
+
 function derived(d: Declared): Verdict | undefined {
   if (!d.declaredWhenDeclared && d.declaredBySibling.length === 0) return { kind: 'DECLARED_ONLY' };
   const facts = schemaFacts(d.type, d.path);
@@ -127,7 +135,8 @@ function derived(d: Declared): Verdict | undefined {
     d.declaredWhenDeclared &&
     facts.writeOnly &&
     facts.member !== false &&
-    wideHitsOf(d).length === 0
+    wideHitsOf(d).length === 0 &&
+    rootIsRead(d)
   ) {
     return { kind: 'WRITE_ONLY_NOT_RETURNED' };
   }
