@@ -148,7 +148,13 @@ export async function readDeclaredLists(
             );
             return { items: resp.Steps, marker: resp.Marker };
           });
-          if (stepHistoryCut(summaries, clusterReadyAt)) {
+          if (
+            stepHistoryCut(
+              summaries,
+              Array.isArray(declaredSteps) ? declaredSteps.length : 0,
+              clusterReadyAt
+            )
+          ) {
             this.logger.warn(
               safeMsg`EMR cluster ${clusterId}: Steps not compared (ListSteps no longer lists the steps the cluster was created with).`
             );
@@ -184,18 +190,29 @@ export async function readDeclaredLists(
 }
 
 /**
- * Whether `steps` (newest first) has lost the steps `RunJobFlow` submitted:
- * none is listed, or the oldest listed one was created after the cluster
- * became ready. `RunJobFlow`'s steps are created with the cluster, minutes
- * before it is ready (measured: 0.2 s after its creation, ready 4 min later),
- * and EMR keeps a capped step history, dropping the oldest records. Unknown
- * times (a cluster not ready yet) prove no cut.
+ * Whether `steps` has lost some of the `declaredCount` steps `RunJobFlow`
+ * submitted: none is listed, or fewer than `declaredCount` were created by
+ * the time the cluster became ready. `RunJobFlow`'s steps are created with
+ * the cluster, minutes before it is ready (measured: 0.2 s after its
+ * creation, ready 4 min later), and EMR keeps a capped step history, dropping
+ * the oldest records first. A step with no creation time, or a cluster not
+ * ready yet, proves no cut. A cluster created with other steps (one adopted
+ * by `cdkd import`) lists as many, so its difference stays reported.
  */
-export function stepHistoryCut(steps: readonly StepSummary[], clusterReadyAt?: Date): boolean {
+export function stepHistoryCut(
+  steps: readonly StepSummary[],
+  declaredCount: number,
+  clusterReadyAt?: Date
+): boolean {
   if (steps.length === 0) return true;
-  const oldest = steps[steps.length - 1]?.Status?.Timeline?.CreationDateTime;
-  if (!(oldest instanceof Date) || !(clusterReadyAt instanceof Date)) return false;
-  return oldest.getTime() > clusterReadyAt.getTime();
+  if (!(clusterReadyAt instanceof Date)) return false;
+  let atCreation = 0;
+  for (const step of steps) {
+    const created = step.Status?.Timeline?.CreationDateTime;
+    if (!(created instanceof Date)) return false;
+    if (created.getTime() <= clusterReadyAt.getTime()) atCreation += 1;
+  }
+  return atCreation < declaredCount;
 }
 
 async function listAll<T>(

@@ -256,7 +256,8 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
   });
 
   it('leaves out a declared step the read lacks, so the list is shorter', async () => {
-    routes.steps = [{ items: measuredSteps().filter((s) => s.Name !== 's2') }];
+    // Created with another step in its place (as many creation steps as declared).
+    routes.steps = [{ items: measuredSteps().map((s) => (s.Name === 's2' ? { ...s, Name: 'other' } : s)) }];
     const steps = (await read(template()))['Steps'] as Array<{ Name: string }>;
     expect(steps.map((s) => s.Name)).toEqual(['s1', 's3']);
   });
@@ -297,9 +298,17 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions read (go-to-k/cdkd#8510)', 
     // An empty history proves nothing either.
     routes.steps = [{ items: [] }];
     expect('Steps' in (await read(template()))).toBe(false);
-    // The creation steps still listed: a declared one missing is reported.
-    routes.steps = [{ items: [later('x', []), ...measuredSteps().filter((s) => s.Name !== 's2')] }];
+    // Only the oldest creation step dropped, the next ones still listed: a cut too.
+    routes.steps = [{ items: [later('x', []), ...measuredSteps().filter((s) => s.Name !== 's1')] }];
+    expect('Steps' in (await read(template()))).toBe(false);
+    // As many creation steps as declared, one of another name (a cluster
+    // created with other steps): the declared one missing is reported.
+    const other = measuredSteps().map((s) => (s.Name === 's2' ? { ...s, Name: 'other' } : s));
+    routes.steps = [{ items: [later('x', []), ...other] }];
     expect(((await read(template()))['Steps'] as Array<{ Name: string }>).map((s) => s.Name)).toEqual(['s1', 's3']);
+    // A step with no creation time proves no cut.
+    routes.steps = [{ items: [{ ...later('x', []), Status: { State: 'COMPLETED' } }, ...measuredSteps().filter((s) => s.Name !== 's1')] }];
+    expect(((await read(template()))['Steps'] as Array<{ Name: string }>).map((s) => s.Name)).toEqual(['s2', 's3']);
   });
 
   it('matchByName pairs each declared entry with the OLDEST read entry of its name', () => {
@@ -331,7 +340,7 @@ describe('AWS::EMR::Cluster Steps / BootstrapActions drift pair (go-to-k/cdkd#85
     const observed = await read(template());
     let p = await pair(observed);
     expect(p.aws['Steps']).toEqual(p.baseline['Steps']);
-    routes.steps = [{ items: measuredSteps().filter((s) => s.Name !== 's1') }];
+    routes.steps = [{ items: measuredSteps().map((s) => (s.Name === 's1' ? { ...s, Name: 'other' } : s)) }];
     p = await pair(observed);
     expect(p.aws['Steps']).not.toEqual(p.baseline['Steps']);
   });
