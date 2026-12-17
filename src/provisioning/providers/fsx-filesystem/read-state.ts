@@ -519,10 +519,13 @@ export async function readCurrentState(
     case 'OpenZFSConfiguration': {
       const openzfs = this.readOpenZFSConfiguration(fs.OpenZFSConfiguration ?? {});
       // go-to-k/cdkd#8510: one DescribeVolumes, only when the template
-      // declares the root volume's settings.
+      // declares a member of the root volume's settings. A block declared
+      // with none reads as `{}`, the template's own value, with no call.
       const declared = declaredRootVolumeConfiguration(properties);
       const rootVolumeId = fs.OpenZFSConfiguration?.RootVolumeId;
-      if (declared !== undefined && rootVolumeId !== undefined) {
+      if (declared !== undefined && Object.keys(declared).length === 0) {
+        openzfs['RootVolumeConfiguration'] = {};
+      } else if (declared !== undefined && rootVolumeId !== undefined) {
         const root = await this.readOpenZFSRootVolumeConfiguration(rootVolumeId, declared);
         if (root !== undefined) openzfs['RootVolumeConfiguration'] = root;
       }

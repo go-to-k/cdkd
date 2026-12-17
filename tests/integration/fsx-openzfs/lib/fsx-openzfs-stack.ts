@@ -106,6 +106,22 @@ export class FsxOpenZfsStack extends cdk.Stack {
           // refuse the stateful replacement. Never deployed.
           recordSizeKiB: isRecordSize ? 64 : 128,
           dataCompressionType: 'LZ4',
+          // go-to-k/cdkd#8510: two clients and two quotas, so the drift read of
+          // the root volume meets what AWS does to them: clients and quotas
+          // returned in an order of its own, and a zero quota for user and
+          // group 0 added beside the declared ones (verify.sh Phase 2.6).
+          nfsExports: [
+            {
+              clientConfigurations: [
+                { clients: '10.0.0.0/8', options: ['sync', 'rw', 'crossmnt'] },
+                { clients: '*', options: ['ro'] },
+              ],
+            },
+          ],
+          userAndGroupQuotas: [
+            { type: 'USER', id: 1001, storageCapacityQuotaGiB: 3 },
+            { type: 'GROUP', id: 1001, storageCapacityQuotaGiB: 7 },
+          ],
         },
       },
     });

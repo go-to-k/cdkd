@@ -211,6 +211,8 @@ cleanup() {
   [ -n "${PHASE2B_LOG:-}" ] && rm -f "${PHASE2B_LOG}"
   [ -n "${PHASE2C_LOG:-}" ] && rm -f "${PHASE2C_LOG}"
   [ -n "${DESTROY_LOG:-}" ] && rm -f "${DESTROY_LOG}"
+  [ -n "${ORIG_8510_STATE:-}" ] && rm -f "${ORIG_8510_STATE}"
+  [ -n "${SEEDED_8510:-}" ] && rm -f "${SEEDED_8510}"
   # A child volume still CREATING (a run interrupted in Phase 2d) makes FSx
   # refuse the file system delete below, so let it settle first (#5431).
   if [ -n "${CHILD_VOLUME_ID:-}" ]; then
@@ -493,7 +495,7 @@ echo "    observedProperties carries the reverse-mapped OpenZFS block (readCurre
 echo "==> Phase 2.6: an out-of-band root volume change is drift and its revert is refused (#8510)"
 fs_observed_root_8510() {
   state_json | jq -r '[.state.resources[] | select(.resourceType=="AWS::FSx::FileSystem")][0].observedProperties.OpenZFSConfiguration.RootVolumeConfiguration
-    | if . == null then "MISSING" else "\(.DataCompressionType)/\(.RecordSizeKiB)" end'
+    | if . == null then "MISSING" else "\(.DataCompressionType)/\(.RecordSizeKiB)/clients=\([.NfsExports[]?.ClientConfigurations[]?] | length)/quotas=\(.UserAndGroupQuotas | length)" end'
 }
 wait_root_compression_8510() { # usage: wait_root_compression_8510 <type> [max-seconds, default 900]
   local deadline=$((SECONDS + ${2:-900})) got busy
@@ -508,8 +510,10 @@ wait_root_compression_8510() { # usage: wait_root_compression_8510 <type> [max-s
   done
 }
 OBS_8510="$(fs_observed_root_8510)"
-if [ "${OBS_8510}" != "LZ4/128" ]; then
-  echo "FAIL: observedProperties.OpenZFSConfiguration.RootVolumeConfiguration is '${OBS_8510}', expected LZ4/128 (go-to-k/cdkd#8510: the root volume's settings were not read back)" >&2
+# Two declared clients and two declared quotas: AWS's own zero quotas for
+# user and group 0 must not be in the capture.
+if [ "${OBS_8510}" != "LZ4/128/clients=2/quotas=2" ]; then
+  echo "FAIL: observedProperties.OpenZFSConfiguration.RootVolumeConfiguration is '${OBS_8510}', expected LZ4/128/clients=2/quotas=2 (go-to-k/cdkd#8510: the root volume's settings were not read back as declared)" >&2
   exit 1
 fi
 aws fsx update-volume --region "${REGION}" --volume-id "${ROOTVOL_OUT}" \

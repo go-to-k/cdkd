@@ -40,8 +40,9 @@ export const ROOT_VOLUME_MEMBERS = [
 
 /**
  * `properties`' `OpenZFSConfiguration.RootVolumeConfiguration`, limited to the
- * members that hold a value, or `undefined` when the template declares no
- * such block (or none of its members).
+ * members that hold a value (`{}` for a block declared with none, as CDK's
+ * `rootVolumeConfiguration: {}` synthesizes), or `undefined` when the
+ * template declares no such block.
  */
 export function declaredRootVolumeConfiguration(properties: unknown): Bag | undefined {
   if (!isBag(properties)) return undefined;
@@ -53,7 +54,7 @@ export function declaredRootVolumeConfiguration(properties: unknown): Bag | unde
   for (const m of ROOT_VOLUME_MEMBERS) {
     if (hasOwnKey(root, m) && root[m] !== undefined && root[m] !== null) declared[m] = root[m];
   }
-  return Object.keys(declared).length > 0 ? declared : undefined;
+  return declared;
 }
 
 /**
@@ -160,7 +161,7 @@ export function withRootVolumeBaseline(
       hasOwnKey(liveRoot, m) &&
       liveRoot[m] !== undefined
   );
-  if (missing.length === 0) return baseline;
+  if (missing.length === 0 && isBag(held)) return baseline;
   const completed: Bag = { ...heldRoot };
   for (const m of missing) completed[m] = structuredClone(declared[m]);
   return {

@@ -223,12 +223,6 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
         undefined,
         {},
         { OpenZFSConfiguration: { DeploymentType: 'SINGLE_AZ_1' } },
-        { OpenZFSConfiguration: { RootVolumeConfiguration: {} } },
-        {
-          OpenZFSConfiguration: {
-            RootVolumeConfiguration: { RecordSizeKiB: null },
-          },
-        },
       ]) {
         mockSend.mockReset();
         route(fileSystem());
@@ -238,6 +232,23 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
         expect(volumeCalls()).toHaveLength(0);
         expect(mockSend).toHaveBeenCalledTimes(1);
         expect(rootOf(state)).toBeUndefined();
+      }
+    });
+
+    // CDK's `rootVolumeConfiguration: {}` synthesizes an empty block: it reads
+    // back as the same `{}`, with no call, so a template baseline holding it
+    // is not reported.
+    it('reads a block declared with no member as {} without calling AWS', async () => {
+      for (const root of [{}, { RecordSizeKiB: null }]) {
+        mockSend.mockReset();
+        route(fileSystem());
+
+        const state = await provider.readCurrentState(FS_ID, 'Fs', TYPE, {
+          OpenZFSConfiguration: { RootVolumeConfiguration: root },
+        });
+
+        expect(volumeCalls()).toHaveLength(0);
+        expect(rootOf(state)).toEqual({});
       }
     });
 
@@ -492,6 +503,29 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
         const observed = await legacy();
         expect(
           await changes(undeclared, observed, await read(MEASURED_VOLUME, undeclared))
+        ).toEqual([]);
+      });
+
+      it('is clean for a block declared with no member', async () => {
+        const empty = {
+          ...TEMPLATE,
+          OpenZFSConfiguration: { DeploymentType: 'SINGLE_AZ_1', RootVolumeConfiguration: {} },
+        };
+        const observed = await legacy();
+        const aws = await read(MEASURED_VOLUME, empty);
+        expect(await changes(empty, observed, aws)).toEqual([]);
+        // The template itself as the baseline (no observed capture).
+        expect(
+          (
+            await computeDriftChanges({
+              resource: { ...record(empty, {}), observedProperties: undefined } as ResourceState,
+              logicalId: 'Fs',
+              provider,
+              comparisonBaseline: empty,
+              aws,
+              resolvePrincipalUniqueId: async () => undefined,
+            })
+          ).map((c) => c.path)
         ).toEqual([]);
       });
 
