@@ -13,7 +13,12 @@
  *
  * Only while BOTH templates name the key (neither declares it): a template
  * that declared it and no longer does was a real write (`update()` removed
- * it), and a newly declared one is read by the capture itself.
+ * it), and a newly declared one is read by the capture itself. Except a key
+ * the provider names KEPT on removal
+ * ({@link DriftOnlyReadKeysSource.getDriftOnlyKeptOnRemovalKeys}): there the
+ * update that dropped the declaration left the live value in place (an ECS
+ * service's gateway connector, CloudFormation parity, #5634), so the capture
+ * takes the last recorded value as well (go-to-k/cdkd#8554).
  */
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
@@ -32,6 +37,11 @@ export interface DriftOnlyReadKeysSource {
     resourceType: string,
     properties: Record<string, unknown>
   ): readonly string[];
+  /**
+   * Opt-in: the drift-only keys whose removal from the template `update()`
+   * does NOT write (it keeps the live value). Absent: every removal writes.
+   */
+  getDriftOnlyKeptOnRemovalKeys?(resourceType: string): readonly string[];
 }
 
 function driftOnlyReadKeysOf(
@@ -45,13 +55,24 @@ function driftOnlyReadKeysOf(
   return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : [];
 }
 
+function keptOnRemovalKeysOf(provider: unknown, resourceType: string): readonly string[] {
+  const hook = (provider as Partial<DriftOnlyReadKeysSource> | undefined)
+    ?.getDriftOnlyKeptOnRemovalKeys;
+  if (typeof hook !== 'function') return [];
+  const keys = hook.call(provider, resourceType);
+  return Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : [];
+}
+
 /**
  * `observed` with each drift-only key it lacks taken from
  * `previous.observedProperties`, when the provider names the key for
  * `properties` (the new template intent), `previous.properties` and every
  * `forward` bag (a rollback's reverted templates: a forward deploy that
- * declared the key wrote it, and the revert removed it). `observed`
- * by identity when nothing is carried. Pure.
+ * declared the key wrote it, and the revert removed it). A key kept on
+ * removal is taken also when one of those declared it, since no write removed
+ * it: from `forwardObserved` (the reverted forward deploy's own capture, what
+ * AWS held after it) when that holds the key, else from the previous
+ * baseline. `observed` by identity when nothing is carried. Pure.
  */
 export function withDriftOnlyKeysCarried(
   observed: Record<string, unknown>,
@@ -64,7 +85,8 @@ export function withDriftOnlyKeysCarried(
         observedProperties?: Record<string, unknown> | undefined;
       }
     | undefined,
-  forward: readonly (Record<string, unknown> | undefined)[] = []
+  forward: readonly (Record<string, unknown> | undefined)[] = [],
+  forwardObserved?: Record<string, unknown>
 ): Record<string, unknown> {
   const baseline = previous?.observedProperties;
   if (baseline === undefined) return observed;
@@ -73,12 +95,18 @@ export function withDriftOnlyKeysCarried(
   const before = [previous?.properties, ...forward].map((bag) =>
     driftOnlyReadKeysOf(provider, resourceType, bag ?? {})
   );
+  const kept = keptOnRemovalKeysOf(provider, resourceType);
+  const has = (bag: Record<string, unknown> | undefined, key: string): boolean =>
+    bag !== undefined && hasOwnKey(bag, key) && bag[key] !== undefined;
   let out = observed;
   for (const key of now) {
-    if (!before.every((keys) => keys.includes(key)) || hasOwnKey(observed, key)) continue;
-    if (!hasOwnKey(baseline, key) || baseline[key] === undefined) continue;
+    if (hasOwnKey(observed, key)) continue;
+    let source: Record<string, unknown> | undefined;
+    if (before.every((keys) => keys.includes(key))) source = baseline;
+    else if (kept.includes(key)) source = has(forwardObserved, key) ? forwardObserved : baseline;
+    if (!has(source, key)) continue;
     if (out === observed) out = { ...observed };
-    out[key] = structuredClone(baseline[key]);
+    out[key] = structuredClone(source![key]);
   }
   return out;
 }

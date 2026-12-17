@@ -113,6 +113,7 @@ import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { stampCcUnsetKeysAtCapture } from '../../../src/provisioning/cc-unset-at-capture.js';
 import { withDriftOnlyKeysCarried } from '../../../src/provisioning/drift-only-read-keys.js';
+import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { ECSProvider } from '../../../src/provisioning/providers/ecs-provider.js';
 import { resetNotReadWarnings } from '../../../src/provisioning/providers/ecs/service-readback.js';
 
@@ -398,5 +399,87 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
       'Role',
     ]);
     expect(provider.getDriftAbsentMeansDefaultKeys('AWS::ECS::Cluster', {})).toEqual([]);
+  });
+
+  describe('a GatewayConnectors the update keeps on removal (#5634) stays recorded', () => {
+    const DECLARED = {
+      ...TEMPLATE,
+      GatewayConnectors: [{ PortName: 'web', GatewayArn: GATEWAY, Filters: { AccessTypes: ['PRIVATE'] } }],
+    };
+    /** A record captured after a deploy of `properties` (the deploy's own read). */
+    async function recordOf(properties: Record<string, unknown>): Promise<ResourceState> {
+      const observed = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, properties, {
+        afterOwnWrite: true,
+      })) as Record<string, unknown>;
+      return {
+        physicalId: SERVICE_ARN,
+        resourceType: TYPE,
+        properties,
+        attributes: { Name: 'svc' },
+        observedProperties: observed,
+        provisionedBy: 'sdk',
+      } as ResourceState;
+    }
+
+    it('declared, then dropped by an in-place deploy: the capture keeps it, drift is clean, --revert sends nothing', async () => {
+      live.connectors = [CONNECTOR];
+      const previous = await recordOf(DECLARED);
+      expect(previous.observedProperties).toHaveProperty('GatewayConnectors');
+      // The update that dropped the declaration sent nothing: AWS keeps the connector.
+      const captured = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, TEMPLATE, {
+        afterOwnWrite: true,
+      })) as Record<string, unknown>;
+      expect(captured).not.toHaveProperty('GatewayConnectors');
+      const carried = withDriftOnlyKeysCarried(captured, new ECSProvider(), TYPE, TEMPLATE, previous);
+      expect(carried['GatewayConnectors']).toEqual(previous.observedProperties!['GatewayConnectors']);
+      const record = { ...previous, properties: TEMPLATE, observedProperties: carried };
+      mockGetState.mockResolvedValue(stackOf(record));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      expect(callsNamed('UpdateServiceCommand')).toEqual([]);
+      expect(live.connectors).toEqual([CONNECTOR]);
+    });
+
+    it('a rollback reverting a deploy that ADDED one: the revert keeps it, and the refresh records what AWS holds', async () => {
+      // The restored record: no connector declared or recorded.
+      const restored = await recordOf(TEMPLATE);
+      expect(restored.observedProperties).not.toHaveProperty('GatewayConnectors');
+      // The forward deploy added it; its own capture read it.
+      live.connectors = [CONNECTOR];
+      const forward = await recordOf(DECLARED);
+      // The revert's update() (a removal) sends no gatewayConnectors: AWS keeps it.
+      const out = await withRefreshedObservedBaseline(restored, {
+        provider: new ECSProvider(),
+        routedTo: 'sdk',
+        op: { logicalId: 'Svc', resourceType: TYPE, properties: DECLARED },
+        desiredProps: TEMPLATE,
+        restored,
+        stateResources: { Svc: forward },
+        secrets: new Map(),
+        noEcho: { substituted: [] },
+        mask: (text: string) => text,
+        logger: { debug: () => {} },
+        inScope: <T>(fn: () => T) => fn(),
+        capture: undefined,
+        publicTokens: new Set(),
+      } as never);
+      expect(out.observedProperties?.['GatewayConnectors']).toEqual(
+        forward.observedProperties!['GatewayConnectors']
+      );
+      expect(callsNamed('DescribeServiceRevisionsCommand').length).toBe(1); // the forward's declared read only
+      mockGetState.mockResolvedValue(stackOf(out));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+
+    it('Monitoring is not kept on removal: a dropped declaration carries nothing', async () => {
+      live.monitoring = MONITORING_20;
+      const previous = await recordOf({ ...TEMPLATE, Monitoring: { MetricConfigurations: [] } });
+      const captured = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, TEMPLATE, {
+        afterOwnWrite: true,
+      })) as Record<string, unknown>;
+      const carried = withDriftOnlyKeysCarried(captured, new ECSProvider(), TYPE, TEMPLATE, previous);
+      expect(carried).not.toHaveProperty('Monitoring');
+    });
   });
 });

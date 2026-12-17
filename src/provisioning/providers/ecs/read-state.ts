@@ -562,3 +562,13 @@ export function getDriftAbsentMeansDefaultKeys(
  * (`provisioning/drift-only-read-keys.ts`).
  */
 export const getDriftOnlyReadKeys = getDriftAbsentMeansDefaultKeys;
+
+/**
+ * go-to-k/cdkd#8554: a template that drops a declared `GatewayConnectors`
+ * leaves the live connector in place (`updateService`, CloudFormation parity,
+ * #5634), so the capture keeps the recorded connector rather than drift
+ * reporting it, and `--revert` deleting it. Monitoring's removal resets it.
+ */
+export function getDriftOnlyKeptOnRemovalKeys(resourceType: string): readonly string[] {
+  return resourceType === 'AWS::ECS::Service' ? ['GatewayConnectors'] : [];
+}

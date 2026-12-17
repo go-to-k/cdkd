@@ -156,6 +156,7 @@ import {
   canonicalizeDriftPair,
   getDriftAbsentMeansDefaultKeys,
   getDriftOnlyReadKeys,
+  getDriftOnlyKeptOnRemovalKeys,
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
   readCurrentState,
@@ -923,9 +924,7 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return canonicalizeDriftPair(resourceType, baseline, aws, properties);
   }
 
-  getDriftUnorderedPaths(resourceType: string): string[] {
-    return getDriftUnorderedPaths(resourceType);
-  }
+  readonly getDriftUnorderedPaths = getDriftUnorderedPaths;
 
   readCurrentState(...args: Parameters<typeof readCurrentState>) {
     return readCurrentState.call(this, ...args);
@@ -939,6 +938,8 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   getDriftOnlyReadKeys(...args: Parameters<typeof getDriftOnlyReadKeys>) {
     return getDriftOnlyReadKeys(...args);
   }
+
+  readonly getDriftOnlyKeptOnRemovalKeys = getDriftOnlyKeptOnRemovalKeys;
 
   /** go-to-k/cdkd#8234 / #8545: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(
