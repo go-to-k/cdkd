@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1513**
-- Declared unreadable by `getDriftUnknownPaths`: **90**
+- Named on the readback path: **1514**
+- Declared unreadable by `getDriftUnknownPaths`: **89**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -92,7 +92,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::CloudTrail::Trail` | `CloudTrailProvider` | AdvancedEventSelectors, AggregationConfigurations, CloudWatchLogsLogGroupArn, CloudWatchLogsRoleArn, EnableLogFileValidation, EventSelectors, IncludeGlobalServiceEvents, InsightSelectors, IsLogging, IsMultiRegionTrail, IsOrganizationTrail, KMSKeyId, RecursiveLogging, S3BucketName, S3KeyPrefix, SnsTopicName, Tags, TrailName |  |
 | `AWS::CloudWatch::Alarm` | `CloudWatchAlarmProvider` | ActionConfiguration, ActionsEnabled, AlarmActions, AlarmDescription, AlarmName, ComparisonOperator, DatapointsToAlarm, Dimensions, EvaluateLowSampleCountPercentile, EvaluationCriteria, EvaluationInterval, EvaluationPeriods, EvaluationWindow, ExtendedStatistic, InsufficientDataActions, MetricName, Metrics, Namespace, OKActions, Period, Statistic, Tags, Threshold, ThresholdMetricId, TreatMissingData, Unit, WarmUpConfiguration |  |
 | `AWS::CloudWatch::AnomalyDetector` | `CloudWatchAnomalyDetectorProvider` | Configuration, Dimensions, MetricCharacteristics, MetricMathAnomalyDetector, MetricName, Namespace, SingleMetricAnomalyDetector, Stat |  |
-| `AWS::CodeBuild::Project` | `CodeBuildProvider` | Artifacts, AutoRetryLimit, BadgeEnabled, BuildBatchConfig, Cache, ConcurrentBuildLimit, Description, EncryptionKey, Environment, FileSystemLocations, LogsConfig, Name, QueuedTimeoutInMinutes, ResourceAccessRole, SecondaryArtifacts, SecondarySources, SecondarySourceVersions, ServiceRole, Source, SourceVersion, Tags, TimeoutInMinutes, Visibility, VpcConfig | Triggers |
+| `AWS::CodeBuild::Project` | `CodeBuildProvider` | Artifacts, AutoRetryLimit, BadgeEnabled, BuildBatchConfig, Cache, ConcurrentBuildLimit, Description, EncryptionKey, Environment, FileSystemLocations, LogsConfig, Name, QueuedTimeoutInMinutes, ResourceAccessRole, SecondaryArtifacts, SecondarySources, SecondarySourceVersions, ServiceRole, Source, SourceVersion, Tags, TimeoutInMinutes, Triggers, Visibility, VpcConfig |  |
 | `AWS::CodeCommit::Repository` | `CodeCommitRepositoryProvider` | KmsKeyId, RepositoryDescription, RepositoryName, Tags, Triggers | Code |
 | `AWS::Cognito::UserPool` | `CognitoUserPoolProvider` | AccountRecoverySetting, AcrConfiguration, AdminCreateUserConfig, AliasAttributes, AutoVerifiedAttributes, DcrConfiguration, DeletionProtection, DeviceConfiguration, EmailAuthenticationMessage, EmailAuthenticationSubject, EmailConfiguration, EmailVerificationMessage, EmailVerificationSubject, EnabledMfas, IssuerConfiguration, KeyConfiguration, LambdaConfig, MfaConfiguration, Policies, Schema, SmsAuthenticationMessage, SmsConfiguration, SmsVerificationMessage, UserAttributeUpdateSettings, UsernameAttributes, UsernameConfiguration, UserPoolAddOns, UserPoolName, UserPoolTags, UserPoolTier, VerificationMessageTemplate, WebAuthnFactorConfiguration, WebAuthnRelyingPartyID, WebAuthnUserVerification |  |
 | `AWS::Connect::Instance` | `ConnectInstanceProvider` | Attributes, IdentityManagementType, InstanceAlias, Tags |  |
