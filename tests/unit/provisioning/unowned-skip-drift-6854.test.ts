@@ -816,12 +816,12 @@ describe('EMR Cluster: an undeclared policy is read on drift only (#8554)', () =
     provider = new EMRClusterProvider();
   });
 
-  it('a read against a drift baseline reads both; an unset one reads {}', async () => {
+  it('a read against a drift baseline reads both; an unset one is left out (never a captured-empty {})', async () => {
     const state = await readWith({ siblings: {}, driftBaseline: { Name: 'c' } });
     expect(sent()).toEqual(
       expect.arrayContaining(['GetAutoTerminationPolicyCommand', 'GetManagedScalingPolicyCommand'])
     );
-    expect(state['AutoTerminationPolicy']).toEqual({});
+    expect(state).not.toHaveProperty('AutoTerminationPolicy');
     expect(state['ManagedScalingPolicy']).toEqual({
       ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 2 },
     });
@@ -854,19 +854,37 @@ describe('EMR Cluster: an undeclared policy is read on drift only (#8554)', () =
     expect(state).not.toHaveProperty('AutoTerminationPolicy');
     expect(state).toHaveProperty('ManagedScalingPolicy');
     expect(String(warn.mock.calls[0]![0])).toContain('AutoTerminationPolicy not read (InvalidRequestException');
+    // A failed read against a baseline holding the policy emits the recorded
+    // value: not compared on this read, and a refresh keeps it.
+    routeSend({
+      ...routes(false),
+      GetAutoTerminationPolicyCommand: Object.assign(new Error('denied'), {
+        name: 'AccessDeniedException',
+      }),
+    });
+    const kept = (await provider.readCurrentState(CLUSTER_ID, 'C', EMR, UNDECLARED, {
+      driftBaseline: { AutoTerminationPolicy: { IdleTimeout: 7200 } },
+    })) as Record<string, unknown>;
+    expect(kept['AutoTerminationPolicy']).toEqual({ IdleTimeout: 7200 });
+    expect(kept).not.toHaveProperty('ManagedScalingPolicy');
     warn.mockRestore();
   });
 
-  it('the pair: unset against no key is clean, a held policy is drift, an unread one takes the baseline', async () => {
+  it('the pair: a {} against no key is dropped; a held policy stays; a missing one against a recorded one is a removal', async () => {
     const live = await readWith({ driftBaseline: {} });
-    const pair = await provider.canonicalizeDriftPair(EMR, { Name: 'c' }, live, UNDECLARED);
+    const pair = await provider.canonicalizeDriftPair(
+      EMR,
+      { Name: 'c' },
+      { ...live, AutoTerminationPolicy: {} },
+      UNDECLARED
+    );
     expect(pair.aws).not.toHaveProperty('AutoTerminationPolicy');
     expect(pair.aws).toHaveProperty('ManagedScalingPolicy');
     const accepted = { Name: 'c', ManagedScalingPolicy: live['ManagedScalingPolicy'] };
-    const unread = { ...live };
-    delete unread['ManagedScalingPolicy'];
+    const removed = { ...live };
+    delete removed['ManagedScalingPolicy'];
     expect(
-      (await provider.canonicalizeDriftPair(EMR, accepted, unread, UNDECLARED)).aws['ManagedScalingPolicy']
-    ).toEqual(accepted.ManagedScalingPolicy);
+      await provider.canonicalizeDriftPair(EMR, accepted, removed, UNDECLARED)
+    ).not.toHaveProperty('aws.ManagedScalingPolicy');
   });
 });

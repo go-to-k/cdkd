@@ -125,13 +125,14 @@ const isEmptyPolicy = (value: unknown): boolean =>
 
 /**
  * go-to-k/cdkd#8554: the drift pair with each policy the template does not
- * declare compared against unset. The read spells an unset policy `{}`
- * (`readDeclaredPolicies`), which is no drift against a baseline without the
- * key (the deploy's capture never reads an undeclared policy, so it records
- * none), and leaves a policy out when its `Get*Policy` failed or was not
- * made, which takes the baseline's value so the key is not compared on that
- * read. A policy AWS holds against a baseline without the key is compared by
- * `getDriftAbsentMeansDefaultKeys`, and `drift --revert` removes it.
+ * declare compared against unset. The read emits an undeclared policy only
+ * while one is set, and the drift baseline's value when its `Get*Policy`
+ * failed (`readDeclaredPolicies`), so a missing key is an unset policy: drift
+ * against a baseline holding one (an accepted policy removed out of band).
+ * A `{}` (the declared read's unset spelling) is dropped from the AWS side
+ * against a baseline without the key. A policy AWS holds against a baseline
+ * without the key is compared by `getDriftAbsentMeansDefaultKeys`, and
+ * `drift --revert` removes it.
  */
 function withUndeclaredPoliciesAsUnset(
   pair: { baseline: Record<string, unknown>; aws: Record<string, unknown> },
@@ -140,11 +141,7 @@ function withUndeclaredPoliciesAsUnset(
   let aws = pair.aws;
   for (const key of undeclaredPolicyKeys(properties)) {
     const recorded = Object.hasOwn(pair.baseline, key) && pair.baseline[key] !== undefined;
-    if (!Object.hasOwn(aws, key)) {
-      if (!recorded) continue;
-      if (aws === pair.aws) aws = { ...pair.aws };
-      aws[key] = pair.baseline[key];
-    } else if (!recorded && isEmptyPolicy(aws[key])) {
+    if (!recorded && Object.hasOwn(aws, key) && isEmptyPolicy(aws[key])) {
       if (aws === pair.aws) aws = { ...pair.aws };
       delete aws[key];
     }

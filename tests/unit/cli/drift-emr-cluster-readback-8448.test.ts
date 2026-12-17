@@ -905,6 +905,39 @@ describe('AWS::EMR::Cluster drift compares an undeclared scaling / auto-terminat
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
+  it('a baseline refreshed by a drift-path read (state refresh-observed) still reports a policy put afterwards (review of #8556)', async () => {
+    const refreshed = (await new EMRClusterProvider().readCurrentState(
+      ID,
+      'C',
+      'AWS::EMR::Cluster',
+      template(),
+      { driftBaseline: await capture() }
+    )) as Record<string, unknown>;
+    expect(refreshed).not.toHaveProperty('ManagedScalingPolicy');
+    expect(refreshed).not.toHaveProperty('AutoTerminationPolicy');
+    mockGetState.mockResolvedValue(stack({ observedProperties: refreshed }));
+    policies.msp = MSP;
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+  });
+
+  it('an accepted removal of an accepted policy: a policy put afterwards is drift again', async () => {
+    const observed = { ...(await capture()), ManagedScalingPolicy: structuredClone(MSP) };
+    mockGetState.mockResolvedValue(stack({ observedProperties: observed }));
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+    saved.mockClear();
+    await runDrift(['--accept', '--yes']);
+    const acceptedState = saved.mock.calls.at(-1)?.[2] as StackState | undefined;
+    // As persisted (JSON drops an own `undefined`).
+    const baseline = JSON.parse(
+      JSON.stringify(acceptedState?.resources['C']?.observedProperties ?? null)
+    ) as Record<string, unknown> | null;
+    expect(baseline).not.toBeNull();
+    expect(baseline).not.toHaveProperty('ManagedScalingPolicy');
+    mockGetState.mockResolvedValue(stack({ observedProperties: baseline! }));
+    policies.msp = MSP;
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+  });
+
   it('a template baseline (no capture) reads no undeclared policy, as before', async () => {
     mockGetState.mockResolvedValue(stack());
     policies.msp = MSP;
