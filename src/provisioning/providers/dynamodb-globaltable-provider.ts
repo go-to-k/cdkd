@@ -297,6 +297,14 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
    */
   readonly droppedReplicaRegions = new Map<string, Set<string>>();
 
+  /**
+   * go-to-k/cdkd#8541: the regions a batched drop removed whose leftover
+   * scaling targets are not deregistered yet, keyed and released as above,
+   * so a re-entered delete that no longer reads them off the table still
+   * deregisters them.
+   */
+  readonly replicaTargetsPending = new Map<string, Set<string>>();
+
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
       'AWS::DynamoDB::GlobalTable',

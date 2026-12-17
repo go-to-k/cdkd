@@ -178,6 +178,8 @@ export interface BatchedReplicaTeardown {
   readonly progress: DeleteProgress;
   /** go-to-k/cdkd#5699: each region whose replica this delete dropped. */
   readonly droppedReplicaRegions: Set<string>;
+  /** The dropped regions whose leftover scaling targets are not deregistered yet. */
+  readonly targetsPending: Set<string>;
 }
 
 /**
@@ -231,7 +233,10 @@ export async function dropAllReplicasAtOnce(
   progress.stripped = true;
   // Recorded as soon as AWS took the drop: a wait failing below must not lose
   // a region a re-entered delete can no longer read off the table.
-  for (const region of plan.replicaRegions) teardown.droppedReplicaRegions.add(region);
+  for (const region of plan.replicaRegions) {
+    teardown.droppedReplicaRegions.add(region);
+    teardown.targetsPending.add(region);
+  }
   for (const region of [...plan.replicaRegions, ...plan.witnessRegions]) {
     await this.waitForReplicaGone(
       tableName,
@@ -248,5 +253,6 @@ export async function dropAllReplicasAtOnce(
       maskSecrets,
       progress,
     });
+    teardown.targetsPending.delete(region);
   }
 }

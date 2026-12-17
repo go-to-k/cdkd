@@ -427,6 +427,8 @@ export async function deleteGlobalTableResource(
   const droppedKey = deleteBudgetKey(physicalId, context?.expectedRegion);
   const droppedReplicaRegions = this.droppedReplicaRegions.get(droppedKey) ?? new Set<string>();
   this.droppedReplicaRegions.set(droppedKey, droppedReplicaRegions);
+  const targetsPending = this.replicaTargetsPending.get(droppedKey) ?? new Set<string>();
+  this.replicaTargetsPending.set(droppedKey, targetsPending);
   try {
     const describe = await this.dynamoDBClient.send(
       new DescribeTableCommand({ TableName: physicalId })
@@ -497,18 +499,20 @@ export async function deleteGlobalTableResource(
         maskSecrets: deleteMask,
         progress,
         droppedReplicaRegions,
+        targetsPending,
       });
     }
-    // go-to-k/cdkd#8541: a region an earlier attempt dropped that this
-    // attempt no longer reads off the table still has its leftover targets
-    // deregistered (idempotent; skipped while its copy is not retired).
-    for (const region of [...droppedReplicaRegions]) {
-      if (region === currentRegion || plan.replicaRegions.includes(region)) continue;
+    // go-to-k/cdkd#8541: a region an earlier attempt's batched drop removed
+    // that this attempt no longer reads off the table still has its leftover
+    // targets deregistered.
+    for (const region of [...targetsPending]) {
+      if (plan.replicaRegions.includes(region)) continue;
       await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
         budget,
         maskSecrets: deleteMask,
         progress,
       });
+      targetsPending.delete(region);
     }
     for (const replica of plan.batched ? [] : replicas) {
       const region = replica.RegionName;
@@ -876,6 +880,7 @@ export async function deleteGlobalTableResource(
     this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
     this.droppedReplicaRegions.delete(droppedKey);
+    this.replicaTargetsPending.delete(droppedKey);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
       const clientRegion = await this.dynamoDBClient.config.region();
@@ -891,6 +896,7 @@ export async function deleteGlobalTableResource(
       }
       this.deleteBudgets.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       this.droppedReplicaRegions.delete(droppedKey);
+      this.replicaTargetsPending.delete(droppedKey);
       // The table is GONE, so there is no guard to restore, and reaching this
       // line means `delete()` RETURNS rather than throwing — so the
       // compensation never runs on it. Released for the same hygiene as the
