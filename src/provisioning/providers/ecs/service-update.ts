@@ -644,6 +644,26 @@ async function updateServiceInPlace(
       )
     : undefined;
 
+  // go-to-k/cdkd#8545: a live volume configuration means the live task
+  // definition has a configured-at-launch volume, and ECS refuses `[]` while
+  // the service keeps it (measured). A revert clearing one with the task
+  // definition unchanged would only fail at UpdateService: refuse it first.
+  if (
+    desiredFromAwsReadback &&
+    Array.isArray(volumeConfigurationsInput) &&
+    volumeConfigurationsInput.length === 0 &&
+    JSON.stringify(properties['TaskDefinition'] ?? null) ===
+      JSON.stringify(previousProperties['TaskDefinition'] ?? null)
+  ) {
+    throw markRevertOwnedRefusal(
+      new ResourceUpdateNotSupportedError(
+        resourceType,
+        logicalId,
+        `ECS refuses to clear a service's VolumeConfigurations while its task definition (unchanged by this revert) has a volume configured at launch, so drift --revert cannot remove it. Declare the volume configuration in the template and deploy, or run ${cdkdRemedy('cdkd drift', '--accept')} to keep the live value`
+      )
+    );
+  }
+
   const vpcLatticeConfigurationsChanged =
     JSON.stringify(previousProperties['VpcLatticeConfigurations'] ?? null) !==
     JSON.stringify(properties['VpcLatticeConfigurations'] ?? null);

@@ -151,7 +151,6 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::Cognito::UserPool#UserAttributeUpdateSettings': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#UserPoolTags': REVERT_OK('user pool'),
   'AWS::Cognito::UserPool#VerificationMessageTemplate': REVERT_OK('user pool'),
-  'AWS::ECS::Service#CapacityProviderStrategy': 'measured: `UpdateService` with `capacityProviderStrategy: []` on a service with no launch type is accepted and keeps the cluster default strategy (#7025, issuecomment-7186461160)',
   'AWS::ECS::Service#PlacementConstraints': REVERT_OK('ECS service'),
 
   'AWS::ElasticLoadBalancingV2::LoadBalancer#Subnets':

@@ -71,7 +71,7 @@ describe('ECSProvider.readCurrentState', () => {
       CapacityProviders: ['FARGATE'],
       DefaultCapacityProviderStrategy: [],
       ClusterSettings: [{ Name: 'containerInsights', Value: 'enabled' }],
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
@@ -108,15 +108,14 @@ describe('ECSProvider.readCurrentState', () => {
       DesiredCount: 2,
       LaunchType: 'FARGATE',
       EnableExecuteCommand: true,
-      LoadBalancers: [],
-      PlacementConstraints: [],
-      ServiceRegistries: [],
+      // go-to-k/cdkd#8545: LoadBalancers / PlacementConstraints /
+      // ServiceRegistries are left out while empty and undeclared.
       // issue #609: DescribeServices omits `deploymentController` for the
       // default ECS controller, so an absent field MEANS ECS — the reader
       // emits the CFn shape either way so an explicit `{Type: ECS}` template
       // does not phantom-drift.
       DeploymentController: { Type: 'ECS' },
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
@@ -242,7 +241,7 @@ describe('ECSProvider.readCurrentState', () => {
       PlacementConstraints: [],
       EphemeralStorage: { SizeInGiB: 21 },
       ContainerDefinitions: [],
-      Tags: [],
+      // go-to-k/cdkd#8545: no tags and none declared -> no Tags key.
     });
   });
 
@@ -1029,7 +1028,8 @@ describe('ECSProvider.readCurrentState', () => {
       'AWS::ECS::Cluster'
     )) as Record<string, unknown> | undefined;
 
-    expect(result?.Tags).toEqual([]);
+    // go-to-k/cdkd#8545: left out (a read-back key) unless the template declares Tags.
+    expect(result).not.toHaveProperty('Tags');
   });
 
   it('emits ServiceConnectDefaults when DescribeClusters returns one', async () => {

@@ -42,9 +42,7 @@ import {
   markNotGoneOnNeedle,
 } from './poll-failure.js';
 import {
-  SDK_DELETE_FAMILIES,
-  SNAPSHOT_SDK_DELETE_FAMILIES,
-  REMOVE_PROTECTION_SDK_DELETE_FAMILIES,
+  ccDeleteHandsOff,
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
@@ -286,7 +284,7 @@ export async function deleteInIdLogScope(
   // single source of truth for protected-ASG deletion shared across both
   // routing paths (issue #798; the SDK path is issue #796). `context` carries
   // `expectedRegion`, so the delegated provider's region check is preserved.
-  if (context?.removeProtection === true && resourceType === 'AWS::AutoScaling::AutoScalingGroup') {
+  if (ccDeleteHandsOff('asg', resourceType, context)) {
     this.logger.debug(
       `Delegating protected AutoScalingGroup ${logicalId} delete to the SDK ASGProvider (Cloud Control cannot force-delete a protected ASG)`
     );
@@ -342,7 +340,7 @@ export async function deleteInIdLogScope(
   // the SDK provider owns the flip-then-terminate sequence and its #2204
   // compensation, addressing the cluster by the same `j-` id Cloud Control
   // records. Its verdict is propagated, as the ASG delegate's is.
-  if (context?.removeProtection === true && resourceType === 'AWS::EMR::Cluster') {
+  if (ccDeleteHandsOff('emr', resourceType, context)) {
     this.logger.debug(
       safeMsg`Delegating protected EMR cluster ${logicalId} delete to the SDK EMRClusterProvider (Cloud Control cannot lift termination protection)`
     );
@@ -391,22 +389,14 @@ export async function deleteInIdLogScope(
   // go-to-k/cdkd#7915, #8543: a cache cluster or DocumentDB cluster goes to its
   // SDK provider only for the final snapshot; its handler takes none of its
   // own, so any other delete stays on `DeleteResource`.
-  if (
-    context?.finalSnapshotIdentifier !== undefined &&
-    SNAPSHOT_SDK_DELETE_FAMILIES.has(resourceType)
-  ) {
+  if (ccDeleteHandsOff('final-snapshot', resourceType, context)) {
     const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
     return withIndeterminateGuard(
       await delegate.delete(logicalId, physicalId, resourceType, properties, context),
       indeterminateGuard
     );
   }
-  if (
-    (context?.deletionPolicy === 'Delete' ||
-      context?.skipFinalSnapshot === true ||
-      context?.finalSnapshotIdentifier !== undefined) &&
-    SDK_DELETE_FAMILIES.has(resourceType)
-  ) {
+  if (ccDeleteHandsOff('no-snapshot', resourceType, context)) {
     if (deletesThroughSdkProvider(resourceType, properties)) {
       const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
       return withIndeterminateGuard(
@@ -470,8 +460,7 @@ export async function deleteInIdLogScope(
   // whose recorded `GlobalClusterIdentifier` the SDK provider cannot detach
   // from stays here, as it does for the final snapshot.
   if (
-    context?.removeProtection === true &&
-    REMOVE_PROTECTION_SDK_DELETE_FAMILIES.has(resourceType) &&
+    ccDeleteHandsOff('remove-protection', resourceType, context) &&
     (!CC_ROUTED_SDK_SNAPSHOT_TYPES.has(resourceType) ||
       ccSdkHandOffAccepts(resourceType, properties))
   ) {

@@ -7,6 +7,8 @@ import { displaySafe, safeMsg } from '../../../utils/display-safe.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { readsNoEchoDeleteValues } from '../../../deployment/noecho-delete-reresolution.js';
 import { formatResourceLine } from '../../../utils/resource-line.js';
+import { ccDeleteMayHandOff } from '../../../provisioning/cloud-control/delete-guards.js';
+import type { DeleteContext } from '../../../provisioning/region-check.js';
 import {
   deleteIndeterminateGuards,
   deleteLeftInPlace,
@@ -343,7 +345,27 @@ export async function deleteStackResource(
     //      (`max(getMinResourceTimeoutMs(), globalCli)`).
     //   3. CLI global default (`--resource-timeout 30m`).
     //   4. compile-time default (DEFAULT_RESOURCE_*_MS).
-    const providerMinTimeoutMs = provider.getMinResourceTimeoutMs?.() ?? 0;
+    // go-to-k/cdkd#8549: a Cloud Control-routed delete that a
+    // `CC_DELETE_HAND_OFFS` branch may hand to the type's SDK provider also
+    // gets that provider's floor (a DynamoDB table's #1955 allowance, an EMR
+    // cluster's terminate wait), which a lowered --resource-timeout would cut.
+    const handOffContext: DeleteContext = {
+      ...(ctx.removeProtection === true && { removeProtection: true }),
+      ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+      deletionPolicy: policy ?? 'Delete',
+      ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+    };
+    const delegateMinTimeoutMs =
+      resource.provisionedBy === 'cc-api' &&
+      ccDeleteMayHandOff(resource.resourceType, handOffContext)
+        ? (destroyProviderRegistry
+            .getProviderFor({ resourceType: resource.resourceType, provisionedBy: 'sdk' })
+            .provider.getMinResourceTimeoutMs?.() ?? 0)
+        : 0;
+    const providerMinTimeoutMs = Math.max(
+      provider.getMinResourceTimeoutMs?.() ?? 0,
+      delegateMinTimeoutMs
+    );
     const warnAfterMs =
       ctx.resourceWarnAfterByType?.[resource.resourceType] ??
       ctx.resourceWarnAfterMs ??

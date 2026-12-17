@@ -275,13 +275,26 @@ export class DynamoDBTableProvider implements ResourceProvider {
    */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
-  constructor() {
+  /**
+   * `region` pins the client instead of the shared ambient one: the Cloud
+   * Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549) passes
+   * its OWN client's region, the one its recorded-region pre-flight vetted.
+   * Every call this provider makes goes through `dynamoDBClient` or a client
+   * built in its region (`getCreateClient`).
+   */
+  constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    this.dynamoDBClient = awsClients.dynamoDB;
     // A test double may carry no `credentialConfig`: degrade to `{}`, as
     // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
+    this.dynamoDBClient =
+      options?.region !== undefined
+        ? new DynamoDBClient({
+            ...clientDefaultsFor(this.credentialConfig),
+            region: options.region,
+          })
+        : awsClients.dynamoDB;
   }
 
   /**

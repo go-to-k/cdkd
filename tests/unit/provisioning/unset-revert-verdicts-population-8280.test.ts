@@ -49,9 +49,10 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // answers TypeNotFound) and +1 ELBv2 TargetGroup QuicCidEncryption (read-only members only).
 // #8543: -2 cc-api DocDB cluster Port and Tags, measured to reset on removal when
 // the cluster's Cloud Control route opened.
-const BASELINE_PAIRS = 12190;
+// #8545: -3 ECS Cluster / Service / TaskDefinition Tags (measured untag).
+const BASELINE_PAIRS = 12187;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '78d284d4e2573bf3e5205ffd7eaea29dfeffb773bee9d59ead8b47d813c34fe9';
+const BASELINE_DIGEST = '1637f398b58005f99bef59443081c95b29f8cde792e686a259073ba11cd67054';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
