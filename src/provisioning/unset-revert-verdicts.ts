@@ -133,6 +133,27 @@ const ECS_UNTAGGED: UnsetRevertVerdict = {
   verdict: 'reset-by-operation',
 };
 
+/**
+ * go-to-k/cdkd#8552: `[]` clears each list. The value is required for
+ * `PlacementConstraints` / `PlacementStrategies`: `updateService` sends
+ * nothing for a removed one (CloudFormation keeps it, #5004). For
+ * `LoadBalancers` / `ServiceRegistries` either verdict sends `[]` on a drift
+ * revert (`withKeptServiceRemovals` keeps a removal only outside one, #7538).
+ * Measured on throwaway services created with none, each set out of band and
+ * then sent `[]`, `DescribeServices` reading `[]`: an ALB target group and a
+ * Cloud Map service (HTTP namespace) on a Fargate service at desiredCount 0,
+ * so the claim is that read, and the revert does not wait for the rollout
+ * (#5571); a `distinctInstance` constraint and an AZ `spread` strategy on an
+ * EC2-launch-type service at desiredCount 0 with AZ rebalancing ENABLED (the
+ * default, under which ECS takes no other strategy).
+ */
+const ECS_SERVICE_EMPTY_LIST: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8552',
+  verdict: 'reset-by-value',
+  value: [],
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -239,6 +260,10 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         VolumeConfigurations: ECS_SERVICE_CLEARED,
         VpcLatticeConfigurations: ECS_SERVICE_CLEARED,
         Tags: ECS_UNTAGGED,
+        LoadBalancers: ECS_SERVICE_EMPTY_LIST,
+        ServiceRegistries: ECS_SERVICE_EMPTY_LIST,
+        PlacementConstraints: ECS_SERVICE_EMPTY_LIST,
+        PlacementStrategies: ECS_SERVICE_EMPTY_LIST,
       },
     ],
     ['AWS::ECS::TaskDefinition', { Tags: ECS_UNTAGGED }],

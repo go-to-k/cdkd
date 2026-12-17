@@ -14,6 +14,9 @@
 #      the service, whose template declares none. Assert `cdkd drift` reports
 #      VpcLatticeConfigurations (a build before #8545 does not: it skipped
 #      the `[]` it captured) and `drift --revert` removes it.
+#   1c. (go-to-k/cdkd#8552) Register the service in a Cloud Map service out
+#      of band. Assert drift reports ServiceRegistries and `drift --revert`
+#      clears it (a build before #8552 refuses that revert).
 #   2. Set the desired count to 2 out of band (as Application Auto Scaling
 #      would), then deploy a new task definition revision with DesiredCount
 #      still omitted. Assert the service moved to the new revision and kept 2.
@@ -249,6 +252,59 @@ case ",${P1B_AFTER}," in
 esac
 echo "    OK: drift --revert removed the VPC Lattice configuration, and drift no longer reports it"
 
+# --- Phase 1c: an undeclared service registry set out of band (go-to-k/cdkd#8552) ---
+# Since #8545 drift reports a ServiceRegistries entry added out of band to a
+# service that declares none, but `drift --revert` refused it before any
+# write: no measured reset. #8552 measured `[]` clearing it, so the revert
+# now sends `[]` (a removal alone keeps the list, CloudFormation parity).
+registries_count() {
+  aws ecs describe-services --cluster "${CLUSTER}" --services "${SVC}" --region "${REGION}" \
+    --query 'length(services[0].serviceRegistries)' --output text
+}
+echo "==> Phase 1c: a service registry added out of band to a service that declares none (go-to-k/cdkd#8552)"
+REGISTRY_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.RegistryArn // empty')"
+if [ -z "${REGISTRY_ARN}" ]; then
+  echo "FAIL: go-to-k/cdkd#8552 -- the state records no RegistryArn output" >&2
+  exit 1
+fi
+if [ "$(registries_count)" != "0" ]; then
+  echo "FAIL: go-to-k/cdkd#8552 -- premise: the service starts with '$(registries_count)' service registries, expected 0" >&2
+  exit 1
+fi
+aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --region "${REGION}" \
+  --service-registries "registryArn=${REGISTRY_ARN}" --output json >/dev/null
+if [ "$(registries_count)" != "1" ]; then
+  echo "FAIL: go-to-k/cdkd#8552 -- the out-of-band update left '$(registries_count)' service registries" >&2
+  exit 1
+fi
+P1C_DRIFTED="$(drift_svc_paths)"
+case ",${P1C_DRIFTED}," in
+  *,ServiceRegistries,*) ;;
+  *)
+    echo "FAIL: go-to-k/cdkd#8552 -- drift reports '${P1C_DRIFTED}' after a service registry was added out of band, without ServiceRegistries" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift reports ${P1C_DRIFTED}"
+# The assertion a build before #8552 fails: its revert refused the resource
+# (exit non-zero, no UpdateService), so the registry stayed.
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+P1C_REVERT_RC=$?
+set -e
+if [ "${P1C_REVERT_RC}" != "0" ] || [ "$(registries_count)" != "0" ]; then
+  echo "FAIL: go-to-k/cdkd#8552 -- drift --revert exited ${P1C_REVERT_RC} and left '$(registries_count)' service registries, expected 0 and 0" >&2
+  exit 1
+fi
+P1C_AFTER="$(drift_svc_paths)"
+case ",${P1C_AFTER}," in
+  *,ServiceRegistries,*)
+    echo "FAIL: go-to-k/cdkd#8552 -- drift still reports ServiceRegistries ('${P1C_AFTER}') after the revert" >&2
+    exit 1
+    ;;
+esac
+echo "    OK: drift --revert cleared the service registry, and drift no longer reports it"
+
 # --- Phase 2: an update omitting DesiredCount keeps the live count -------
 echo "==> Phase 2: set desiredCount 2 out of band, then deploy a new task definition"
 aws ecs update-service --cluster "${CLUSTER}" --service "${SVC}" --desired-count 2 \
@@ -338,5 +394,7 @@ assert_gone "VPC Lattice target group ${LATTICE_TG} (Phase 1b) still exists afte
 echo "    VPC Lattice target group deleted"
 assert_gone "ECS infrastructure role ${LATTICE_ROLE##*/} (Phase 1b) still exists after destroy" aws iam get-role --role-name "${LATTICE_ROLE##*/}"
 echo "    ECS infrastructure role deleted"
+assert_gone "Cloud Map service ${REGISTRY_ARN##*/} (Phase 1c) still exists after destroy" aws servicediscovery get-service --id "${REGISTRY_ARN##*/}" --region "${REGION}"
+echo "    Cloud Map service deleted"
 
 echo "[verify] PASS — a service whose template omits DesiredCount is created with 1, and an update omitting it keeps the live count"
