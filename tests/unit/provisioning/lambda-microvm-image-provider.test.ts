@@ -221,8 +221,9 @@ describe('LambdaMicrovmImageProvider', () => {
       mockSend.mockResolvedValueOnce({ imageArn: ARN, state: 'CREATING' });
       mockSend.mockResolvedValueOnce({ state: 'CREATE_FAILED' });
 
+      // The default build log group, as measured (us-east-1, 2026-12-17).
       await expect(provider.create('MyImage', TYPE, minimalProps())).rejects.toThrow(
-        /CREATE_FAILED/
+        /CREATE_FAILED.*under \/aws\/lambda-microvms\//
       );
     });
 
@@ -448,7 +449,9 @@ describe('LambdaMicrovmImageProvider', () => {
       mockSend.mockResolvedValueOnce({ imageIdentifier: ARN, state: 'DELETING' });
       mockSend.mockResolvedValueOnce({ state: 'DELETE_FAILED' });
 
-      await expect(provider.delete('MyImage', ARN, TYPE)).rejects.toThrow(/DELETE_FAILED/);
+      await expect(provider.delete('MyImage', ARN, TYPE)).rejects.toThrow(
+        /DELETE_FAILED.*under \/aws\/lambda-microvms\//
+      );
     });
 
     it('refuses to treat NotFound as success when the client region does not match', async () => {

@@ -86,7 +86,7 @@ PARAM_VALUE="value-${RUN_TOKEN}"
 # Under the stack's state prefix (the stack builds the same path), so the
 # prefix-scoped s3-versions helper can sweep every version of it.
 ARTIFACT_PREFIX="cdkd/${STACK}/${REGION}/microvm-artifacts/${RUN_TOKEN}"
-BUILD_LOG_GROUP="/aws/lambda/microvms/${IMAGE_NAME}"
+BUILD_LOG_GROUP="/aws/lambda-microvms/${IMAGE_NAME}"
 BASE_IMAGE="public.ecr.aws/docker/library/node:24-slim"
 PORT=18496
 OUT_FILE="$(mktemp)"

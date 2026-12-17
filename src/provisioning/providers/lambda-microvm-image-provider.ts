@@ -68,7 +68,7 @@ const READBACK_KEYS: readonly string[] = ['Name', 'Tags'];
  * from S3, runs the Dockerfile, starts the application, and captures a
  * Firecracker snapshot. The image reaches `CREATED` on success or
  * `CREATE_FAILED` on failure (build logs land in CloudWatch under
- * `/aws/lambda/microvms/<name>`). `create()` polls `GetMicrovmImage` until the
+ * `/aws/lambda-microvms/<name>`). `create()` polls `GetMicrovmImage` until the
  * image reaches `CREATED`. `UpdateMicrovmImage` triggers the same async rebuild
  * (`UPDATING` -> `UPDATED` / `UPDATE_FAILED`).
  *
@@ -698,7 +698,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       if (state === 'CREATE_FAILED' || state === 'UPDATE_FAILED') {
         throw new Error(
           `MicroVM image ${logicalId} (${imageArn}) entered ${state} during ${operation}. ` +
-            `Check the build logs in CloudWatch under /aws/lambda/microvms/ to diagnose.`
+            `Check the build logs in CloudWatch under /aws/lambda-microvms/ to diagnose.`
         );
       }
 
@@ -735,7 +735,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       if (resp.state === 'DELETE_FAILED') {
         throw new Error(
           `MicroVM image ${logicalId} (${imageArn}) entered DELETE_FAILED. ` +
-            `Check the CloudWatch build logs under /aws/lambda/microvms/ to diagnose.`
+            `Check the CloudWatch build logs under /aws/lambda-microvms/ to diagnose.`
         );
       }
       this.logger.debug(

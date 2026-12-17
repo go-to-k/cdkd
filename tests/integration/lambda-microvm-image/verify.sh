@@ -38,7 +38,7 @@
 # NOTE: the MicroVM image build runs the user's Dockerfile + boots the app + a
 # Firecracker snapshot, so Phase 1's deploy can take several minutes. If the
 # build fails (CREATE_FAILED), the logs are in CloudWatch under
-# /aws/lambda/microvms/cdkd-integ-microvm-image.
+# /aws/lambda-microvms/cdkd-integ-microvm-image.
 #
 # Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
