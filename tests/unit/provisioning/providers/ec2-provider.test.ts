@@ -51,6 +51,19 @@ vi.mock('../../../../src/utils/logger.js', () => {
 
 import { EC2Provider } from '../../../../src/provisioning/providers/ec2-provider.js';
 
+/**
+ * Every call after the queued ones answers `{}`, and the describe after the
+ * wiring answers a group in a VPC without an IPv6 block (no `::/0` default
+ * egress, go-to-k/cdkd#8533), so no IPv6 revoke follows.
+ */
+function answerDescribeWithoutIpv6(): void {
+  mockSend.mockImplementation(async (cmd: unknown) =>
+    cmd instanceof DescribeSecurityGroupsCommand
+      ? { SecurityGroups: [{ GroupId: 'sg-any', VpcId: 'vpc-abc', IpPermissionsEgress: [] }] }
+      : {}
+  );
+}
+
 describe('EC2Provider - SecurityGroup egress handling', () => {
   let provider: EC2Provider;
 
@@ -75,11 +88,8 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
     it('should revoke the AWS-default egress rule and authorize the explicit egress rules in ONE batched call', async () => {
       // CreateSecurityGroup -> CreateTags -> Revoke default egress -> a SINGLE
       // AuthorizeEgress carrying BOTH rules in its IpPermissions array.
-      mockSend
-        .mockResolvedValueOnce({ GroupId: 'sg-12345678' }) // CreateSecurityGroupCommand
-        .mockResolvedValueOnce({}) // CreateTagsCommand (no tags but applyTags may be a no-op; see assertions)
-        .mockResolvedValueOnce({}) // RevokeSecurityGroupEgressCommand (default rule)
-        .mockResolvedValueOnce({}); // AuthorizeSecurityGroupEgressCommand (both rules)
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-12345678' }); // CreateSecurityGroupCommand
+      answerDescribeWithoutIpv6();
 
       const result = await provider.create('LambdaSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'Lambda SG',
@@ -220,6 +230,7 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       // new security group, so revoking it and re-authorizing an identical rule
       // is two round trips producing the same end state.
       mockSend.mockResolvedValueOnce({ GroupId: 'sg-default-egress' });
+      answerDescribeWithoutIpv6();
 
       const result = await provider.create('DefaultEgressSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'Allow-all egress, matching the AWS default',
@@ -242,10 +253,8 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       // default rule does NOT carry, so the end states differ. Skipping here
       // would leave the group in a shape CloudFormation would not produce and
       // would surface as permanent phantom drift.
-      mockSend
-        .mockResolvedValueOnce({ GroupId: 'sg-cdk-allow-all' }) // Create
-        .mockResolvedValueOnce({}) // Revoke default egress
-        .mockResolvedValueOnce({}); // Authorize described allow-all
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-cdk-allow-all' }); // Create
+      answerDescribeWithoutIpv6();
 
       await provider.create('CdkAllowAllSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'CDK L2 shape',
@@ -278,13 +287,12 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       });
     });
 
-    it('should still revoke+authorize when an allow-all-shaped egress rule targets IPv6', async () => {
-      // AWS creates only an IPv4 (0.0.0.0/0) default egress rule; there is no
-      // ::/0 counterpart, so a templated IPv6 allow-all is a real change.
-      mockSend
-        .mockResolvedValueOnce({ GroupId: 'sg-v6-egress' })
-        .mockResolvedValueOnce({}) // Revoke default egress
-        .mockResolvedValueOnce({}); // Authorize IPv6 allow-all
+    it('should revoke BOTH defaults before authorizing a templated IPv6 allow-all egress rule', async () => {
+      // go-to-k/cdkd#8533: in a VPC with an IPv6 block AWS also creates a
+      // `::/0` default, and authorizing the templated `::/0` rule beside it is
+      // `InvalidPermission.Duplicate`, so that default is revoked first.
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-v6-egress' });
+      answerDescribeWithoutIpv6();
 
       await provider.create('V6EgressSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'IPv6 allow-all egress',
@@ -292,9 +300,15 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       });
 
       const commands = mockSend.mock.calls.map((c) => c[0]);
-      expect(commands.filter((c) => c instanceof RevokeSecurityGroupEgressCommand)).toHaveLength(
-        1
+      const revokes = commands.filter((c) => c instanceof RevokeSecurityGroupEgressCommand);
+      expect(revokes.map((c) => c.input.IpPermissions)).toEqual([
+        [{ IpProtocol: '-1', IpRanges: [{ CidrIp: '0.0.0.0/0' }] }],
+        [{ IpProtocol: '-1', Ipv6Ranges: [{ CidrIpv6: '::/0' }] }],
+      ]);
+      const authorizeIdx = commands.findIndex(
+        (c) => c instanceof AuthorizeSecurityGroupEgressCommand
       );
+      expect(commands.lastIndexOf(revokes[1])).toBeLessThan(authorizeIdx);
       expect(commands.filter((c) => c instanceof AuthorizeSecurityGroupEgressCommand)).toHaveLength(
         1
       );
@@ -303,9 +317,8 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
     it('should still revoke (and not authorize) for an EMPTY SecurityGroupEgress array — deny all outbound', async () => {
       // `SecurityGroupEgress: []` is a deliberate "no egress at all"; the
       // AWS-default allow-all must still be revoked.
-      mockSend
-        .mockResolvedValueOnce({ GroupId: 'sg-no-outbound' }) // Create
-        .mockResolvedValueOnce({}); // Revoke default egress
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-no-outbound' }); // Create
+      answerDescribeWithoutIpv6();
 
       await provider.create('NoOutboundSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'Deny all outbound',
@@ -809,14 +822,17 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
     it('should tolerate "already exists" when authorizing during a diff apply', async () => {
       // Replays the authorize-on-update path where AWS reports the rule already
       // exists (e.g. retry after a partial failure). The provider should treat
-      // this as success rather than throwing. Properties include no Tags and
-      // no previous ingress, so the only AWS call we make is the egress
-      // authorize that we want to reject.
+      // this as success rather than throwing. The previous record declares no
+      // egress, so the update first revokes the defaults (go-to-k/cdkd#8533);
+      // the egress authorize is the call we want to reject.
       const alreadyExists = new Error(
         'the specified rule "peer: 0.0.0.0/0, TCP, from port: 443, to port: 443, ALLOW" already exists'
       );
 
-      mockSend.mockRejectedValueOnce(alreadyExists);
+      mockSend.mockImplementation(async (cmd: unknown) => {
+        if (cmd instanceof AuthorizeSecurityGroupEgressCommand) throw alreadyExists;
+        return {};
+      });
 
       await provider.update(
         'Sg1',
@@ -838,11 +854,8 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
     });
 
     it('should still process SecurityGroupIngress alongside SecurityGroupEgress', async () => {
-      mockSend
-        .mockResolvedValueOnce({ GroupId: 'sg-mixed' }) // Create
-        .mockResolvedValueOnce({}) // AuthorizeIngress
-        .mockResolvedValueOnce({}) // RevokeEgress (default)
-        .mockResolvedValueOnce({}); // AuthorizeEgress
+      mockSend.mockResolvedValueOnce({ GroupId: 'sg-mixed' }); // Create
+      answerDescribeWithoutIpv6();
 
       await provider.create('MixedSg', 'AWS::EC2::SecurityGroup', {
         GroupDescription: 'Mixed',
@@ -949,7 +962,9 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       );
     });
 
-    it('should authorize all egress rules when previous had none', async () => {
+    it('should revoke both AWS defaults and authorize all egress rules when previous had none', async () => {
+      // go-to-k/cdkd#8533: the update that first declares egress replaces the
+      // defaults, as CloudFormation does (measured us-east-1).
       mockSend.mockResolvedValue({});
 
       await provider.update(
@@ -969,9 +984,14 @@ describe('EC2Provider - SecurityGroup egress handling', () => {
       expect(commands.filter((c) => c instanceof AuthorizeSecurityGroupEgressCommand)).toHaveLength(
         1
       );
-      expect(commands.filter((c) => c instanceof RevokeSecurityGroupEgressCommand)).toHaveLength(
-        0
-      );
+      expect(
+        commands
+          .filter((c) => c instanceof RevokeSecurityGroupEgressCommand)
+          .map((c) => c.input.IpPermissions)
+      ).toEqual([
+        [{ IpProtocol: '-1', IpRanges: [{ CidrIp: '0.0.0.0/0' }] }],
+        [{ IpProtocol: '-1', Ipv6Ranges: [{ CidrIpv6: '::/0' }] }],
+      ]);
     });
 
     it('should revoke all egress rules when next has none', async () => {

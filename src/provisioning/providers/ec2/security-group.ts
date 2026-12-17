@@ -6,6 +6,7 @@ import {
   AuthorizeSecurityGroupEgressCommand,
   RevokeSecurityGroupEgressCommand,
   DescribeSecurityGroupsCommand,
+  type SecurityGroup,
 } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -29,7 +30,6 @@ import { SECURITY_GROUP_NOT_FOUND_NAMES, isNamedError } from './common.js';
 import {
   SG_READBACK_NOT_FOUND_ATTEMPTS,
   SG_READBACK_RETRY_DELAY_MS,
-  isDefaultEgressRule,
   refuseInlineRulesWithoutProtocol,
   securityGroupReadbackDelays,
   stackIngressRuleHolder,
@@ -41,6 +41,12 @@ import type { EC2Provider } from '../ec2-provider.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
+import {
+  holdsIpv6DefaultEgress,
+  isAllTrafficIpv6EgressRule,
+  keepsIpv4DefaultEgress,
+  securityGroupDefaultEgressMethods,
+} from './security-group-default-egress.js';
 
 // ─── AWS::EC2::SecurityGroup ──────────────────────────────────────
 
@@ -88,6 +94,7 @@ export async function createSecurityGroup(
   // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
   // delete the group this call created.
   let leftBehindId: string | undefined;
+  let described: SecurityGroup | undefined | null;
   try {
     // Issue #2080: no idempotency token, but a replay COLLIDES on the group
     // name (`InvalidGroup.Duplicate`) rather than duplicating; the create
@@ -192,6 +199,18 @@ export async function createSecurityGroup(
       if (firstRejection !== undefined) {
         throw firstRejection.error;
       }
+      // go-to-k/cdkd#8533: the `::/0` default a declared list replaces, read
+      // from the describe the `VpcId` attribute needs anyway. Once the IPv4
+      // default is revoked AWS adds no `::/0` rule, so this read is final; a
+      // describe that shows no egress list revokes it blind.
+      described = await this.describeSecurityGroupBestEffort(groupId);
+      if (
+        Array.isArray(egressRules) &&
+        !egressRules.some(isAllTrafficIpv6EgressRule) &&
+        holdsIpv6DefaultEgress(described) !== false
+      ) {
+        await this.revokeDefaultEgress(groupId, 'ipv6');
+      }
     } catch (innerError) {
       try {
         await this.ec2Client.send(new DeleteSecurityGroupCommand({ GroupId: groupId }));
@@ -217,7 +236,7 @@ export async function createSecurityGroup(
       physicalId: groupId,
       attributes: definedAttributes({
         GroupId: groupId,
-        VpcId: await this.readSecurityGroupVpcId(groupId),
+        VpcId: this.securityGroupVpcIdOf(groupId, described),
       }),
     };
   } catch (error) {
@@ -271,23 +290,25 @@ export async function authorizeInlineIngress(
  * Apply a freshly-created security group's inline `SecurityGroupEgress`
  * rules.
  *
- * When a template specifies egress explicitly, CloudFormation replaces the
- * AWS-default "allow all egress" rule (`-1` / `0.0.0.0/0`) with the
- * supplied set, so cdkd revokes the default first and then authorizes the
- * template's rules. Both steps are preserved, including for an EMPTY
- * `SecurityGroupEgress: []` — that is a deliberate "no egress at all",
- * which requires the revoke and no authorize.
+ * When a template specifies egress explicitly, CloudFormation replaces AWS's
+ * default "allow all egress" rules (`-1` to `0.0.0.0/0`, and to `::/0` in a
+ * VPC with an IPv6 block, go-to-k/cdkd#8533) with the supplied set, so cdkd
+ * revokes the IPv4 default first and then authorizes the template's rules.
+ * Both steps are preserved, including for an EMPTY `SecurityGroupEgress: []`
+ * — that is a deliberate "no egress at all", which requires the revoke and no
+ * authorize. The IPv6 default is revoked here only when the list declares a
+ * `::/0` all-traffic rule of its own (authorizing it beside the default is a
+ * duplicate); otherwise `createSecurityGroup` revokes it after the wiring,
+ * only when its describe shows it, so a VPC without an IPv6 block pays no
+ * call for it.
  *
  * Two round trips are saved where they are provably redundant:
  *
- *   - The whole revoke+authorize pair is SKIPPED when the templated egress
- *     is exactly the rule AWS already created by default. `isDefaultEgressRule`
- *     is the exact comparator (protocol `-1`, `CidrIp 0.0.0.0/0`, no IPv6
- *     range / peer group / prefix list / description, ports absent or `-1`).
- *     AWS creates exactly ONE default egress rule and it is IPv4-only (there
- *     is no `::/0` default), which is why a single-element match is the right
- *     shape. NOTE this deliberately does NOT fire for the CDK L2
- *     `allowAllOutbound: true` shape, which stamps
+ *   - The IPv4 revoke+authorize pair is SKIPPED when the templated egress
+ *     is exactly the rule AWS already created by default
+ *     (`keepsIpv4DefaultEgress`: protocol `-1`, `CidrIp 0.0.0.0/0`, no
+ *     description, ports absent or `-1`). NOTE this deliberately does NOT
+ *     fire for the CDK L2 `allowAllOutbound: true` shape, which stamps
  *     `Description: 'Allow all outbound traffic by default'` — the AWS
  *     default rule carries no description, so skipping there would leave the
  *     group in a state CloudFormation would not produce AND would surface as
@@ -303,7 +324,7 @@ export async function applyInlineEgress(
 ): Promise<void> {
   if (!Array.isArray(egressRules)) return;
 
-  if (egressRules.length === 1 && isDefaultEgressRule(egressRules[0]!)) {
+  if (keepsIpv4DefaultEgress(egressRules)) {
     this.logger.debug(
       `SecurityGroup ${groupId} egress equals the AWS default allow-all rule; ` +
         `skipping the redundant revoke + re-authorize`
@@ -313,27 +334,9 @@ export async function applyInlineEgress(
 
   // Revoke the AWS-default "allow all egress" rule so it does not coexist
   // with user-specified rules. Tolerate "not found" if the default is absent.
-  // go-to-k/cdkd#6609: noted once revoked, so the capture right after this
-  // create never records the allow-all rule as the group's baseline.
-  const defaultEgress = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
-  try {
-    await this.ec2Client.send(
-      new RevokeSecurityGroupEgressCommand({
-        GroupId: groupId,
-        IpPermissions: [
-          {
-            IpProtocol: '-1',
-            IpRanges: [{ CidrIp: '0.0.0.0/0' }],
-          },
-        ],
-      })
-    );
-    noteRevokedRule(groupId, defaultEgress, 'egress');
-  } catch (error) {
-    if (!this.isNotFoundError(error)) {
-      throw error;
-    }
-    noteRevokedRule(groupId, defaultEgress, 'egress');
+  await this.revokeDefaultEgress(groupId, 'ipv4');
+  if (egressRules.some(isAllTrafficIpv6EgressRule)) {
+    await this.revokeDefaultEgress(groupId, 'ipv6');
   }
 
   if (egressRules.length === 0) return;
@@ -401,6 +404,13 @@ export async function updateSecurityGroup(
       'ingress',
       logicalId
     );
+
+    // go-to-k/cdkd#8533: the update that first declares egress replaces
+    // AWS's default rules with the declared list, as CloudFormation does.
+    const nextEgress = properties['SecurityGroupEgress'];
+    if (Array.isArray(nextEgress) && !Array.isArray(previousProperties['SecurityGroupEgress'])) {
+      await this.revokeDefaultEgressFirstDeclared(physicalId, nextEgress);
+    }
 
     // Diff and apply egress rule changes
     await this.applySecurityGroupRuleDiff(
@@ -573,18 +583,38 @@ export async function readSecurityGroupVpcId(
   this: EC2Provider,
   groupId: string
 ): Promise<string | undefined> {
+  return this.securityGroupVpcIdOf(groupId, await this.describeSecurityGroupBestEffort(groupId));
+}
+
+/** The `VpcId` of a {@link describeSecurityGroupBestEffort} answer, naming an absent one. */
+export function securityGroupVpcIdOf(
+  this: EC2Provider,
+  groupId: string,
+  group: SecurityGroup | undefined | null
+): string | undefined {
+  const vpcId = group?.VpcId;
+  if (vpcId === undefined && group !== undefined) {
+    this.logger.debug(
+      `DescribeSecurityGroups reported no VpcId for SecurityGroup ${groupId}; omitting the attribute`
+    );
+  }
+  return vpcId;
+}
+
+/**
+ * The group {@link readSecurityGroupVpcId} reads: `null` when the describe
+ * answered without it, `undefined` when it failed (already logged).
+ */
+export async function describeSecurityGroupBestEffort(
+  this: EC2Provider,
+  groupId: string
+): Promise<SecurityGroup | undefined | null> {
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await this.ec2Client.send(
         new DescribeSecurityGroupsCommand({ GroupIds: [groupId] })
       );
-      const vpcId = response?.SecurityGroups?.[0]?.VpcId;
-      if (vpcId === undefined) {
-        this.logger.debug(
-          `DescribeSecurityGroups reported no VpcId for SecurityGroup ${groupId}; omitting the attribute`
-        );
-      }
-      return vpcId;
+      return response?.SecurityGroups?.[0] ?? null;
     } catch (error) {
       const name = error instanceof Error && error.name ? error.name : 'Error';
       const status = (error as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata
@@ -929,7 +959,10 @@ export const securityGroupMethods = {
   deleteSecurityGroup,
   cleanupSecurityGroupLambdaEnis,
   readSecurityGroupVpcId,
+  securityGroupVpcIdOf,
+  describeSecurityGroupBestEffort,
   getSecurityGroupAttribute,
   buildIpPermission,
   applySecurityGroupRuleDiff,
+  ...securityGroupDefaultEgressMethods,
 };
