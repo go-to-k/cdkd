@@ -1820,6 +1820,7 @@
     {
       "resourceType": "AWS::DynamoDB::GlobalTable",
       "integs": [
+        "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -1836,6 +1837,10 @@
         "tags-propagation"
       ],
       "signals": {
+        "cc-mrsc-global-table-destroy": [
+          "l1",
+          "literal"
+        ],
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
