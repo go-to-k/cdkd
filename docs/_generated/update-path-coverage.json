@@ -1,10 +1,10 @@
 {
   "summary": {
     "types": 153,
-    "properties": 1618,
+    "properties": 1620,
     "update": 1182,
-    "replacement": 415,
-    "allowListed": 21,
+    "replacement": 416,
+    "allowListed": 22,
     "gap": 0,
     "outsideSchema": 13
   },
@@ -4006,6 +4006,16 @@
         },
         {
           "property": "ProtocolVersion",
+          "status": "replacement",
+          "via": "create-only"
+        },
+        {
+          "property": "QuicCidEncryption",
+          "status": "allow-listed",
+          "rationale": "every member is read-only (the secret ELB manages once QuicCidEncryptionEnabled is set): a template has nothing in it to send"
+        },
+        {
+          "property": "QuicCidEncryptionEnabled",
           "status": "replacement",
           "via": "create-only"
         },

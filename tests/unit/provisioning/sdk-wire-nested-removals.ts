@@ -724,6 +724,7 @@ export const NESTED_REMOVALS: Record<string, Record<string, Evidence>> = {
     'DefaultActions.*.RedirectConfig': '#7683',
     'ListenerAttributes.*': '#7683',
     'MutualAuthentication': '#7683',
+    'MutualAuthentication.ClientCertificateIdentityFilters.*': '#8540',
   },
   'AWS::ElasticLoadBalancingV2::LoadBalancer': {
     'LoadBalancerAttributes.*': '#7683',

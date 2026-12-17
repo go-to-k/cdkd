@@ -1466,6 +1466,8 @@ export const UNREVIEWED_HELD_KEY_TYPES: ReadonlyMap<string, readonly string[]> =
   ['AWS::IAM::ManagedPolicy', ['PolicyArn']],
   ['AWS::IAM::Role', ['RoleName']],
   ['AWS::IAM::User', ['UserName']],
+  ['AWS::IAM::WorkloadIdentityProvider', []],
+  ['AWS::IAM::WorkloadIdentityTemplate', []],
   ['AWS::IVS::StorageConfiguration', ['Arn']],
   ['AWS::IVSChat::LoggingConfiguration', ['Arn']],
   ['AWS::IoTManagedIntegrations::AccountAssociation', []],

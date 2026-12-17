@@ -40,8 +40,8 @@ for (const [type, paths] of WRITE_ONLY_PATHS_SNAPSHOT) {
 
 describe('keysCarryingNoWriteOnlyValue over the write-only snapshot (go-to-k/cdkd#8485)', () => {
   it('sees the population the issue counted', () => {
-    expect(nestedOnly.length).toBe(124);
-    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(95);
+    expect(nestedOnly.length).toBe(125);
+    expect(new Set(nestedOnly.map((p) => p.type)).size).toBe(96);
     expect(topLevel.length).toBeGreaterThan(500);
   });
 
@@ -204,6 +204,14 @@ const LEDGER: ReadonlyMap<string, Entry> = new Map<string, Entry>([
   ['AWS::Glue::Connection ConnectionInput', ['unreachable', 'secret', 'no in-place property outside the key (CatalogId is the only other)']],
   ['AWS::Glue::Table TableInput', ['unmeasurable', 'config', 'multi-dialect view definitions need Lake Formation administration (account-level)']],
   ['AWS::IAM::User LoginProfile', ['resend-required', 'secret', '#8111: a patch without it is refused, so the user stays on its SDK provider (#8141)']],
+  [
+    'AWS::IAM::WorkloadIdentityProvider OutboundSigners',
+    [
+      'unmeasurable',
+      'config',
+      'an X509 signer needs an AWS Private CA in IAM\'s signing Region (a CA bills about 400 USD a month); the type is listed in us-east-1 only',
+    ],
+  ],
   ['AWS::IoTSiteWise::AssetModel AssetModelCompositeModels', ['unmeasured', 'config', 'a path-addressed variable was refused; needs an asset-model hierarchy (buildable, not yet measured)']],
   ['AWS::IoTSiteWise::AssetModel AssetModelProperties', ['unmeasured', 'config', 'a path-addressed variable was refused; needs an asset-model hierarchy (buildable, not yet measured)']],
   ['AWS::IoTWireless::WirelessDeviceImportTask Sidewalk', ['unmeasurable', 'one-shot', 'needs Amazon Sidewalk devices']],
@@ -276,7 +284,7 @@ describe('every residual nested write-only pair has one verdict (go-to-k/cdkd#84
       'type-rule': 1,
       unreachable: 2,
       'cfn-unmeasured': 1,
-      unmeasurable: 32,
+      unmeasurable: 33,
       unmeasured: 21,
     });
   });
