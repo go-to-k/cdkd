@@ -2657,25 +2657,21 @@ describe('EC2Provider.readCurrentState', () => {
       expect(provider.getDriftUnknownPaths('AWS::EC2::VPC')).toEqual(['Ipv4IpamPoolId']);
     });
 
-    it('Instance declares only NetworkInterfaces (issue #1281), PropagateTagsToVolumeOnCreation, the write-only launch inputs, LaunchTemplate and LicenseSpecifications (#5630) unreadable', () => {
-      // AssociatePublicIpAddress is launch-time-only input DescribeInstances
-      // never returns, and the drift comparator compares arrays wholesale --
-      // any reconstruction would phantom-drift every associatePublicIpAddress
-      // template. PropagateTagsToVolumeOnCreation is a CloudFormation-side
-      // switch with no EC2 attribute; AdditionalInfo / Ipv6AddressCount /
-      // Ipv6Addresses are launch inputs the schema declares write-only;
-      // LaunchTemplate surfaces only as `aws:ec2launchtemplate:*` tags (an id
-      // and a resolved version, never a name or `$Latest`); DescribeInstances
-      // reports no `Licenses` for a licensed instance (measured), so
-      // LicenseSpecifications is readable only through License Manager.
-      // Everything else the Instance reverse-mapper emits IS faithful, so the
-      // list stays exactly these seven, plus two mapping members.
+    it('Instance declares only the launch-time NetworkInterfaces members (#1281, #8510), PropagateTagsToVolumeOnCreation, AdditionalInfo, LaunchTemplate and LicenseSpecifications (#5630) unreadable', () => {
+      // go-to-k/cdkd#8510: the interfaces (ENA Express included) and the IPv6
+      // pair are read where declared; only the launch-time
+      // AssociatePublicIpAddress and its carrier twin are not.
+      // PropagateTagsToVolumeOnCreation is a CloudFormation-side switch with
+      // no EC2 attribute; AdditionalInfo is a launch input; LaunchTemplate
+      // surfaces only as `aws:ec2launchtemplate:*` tags (an id and a resolved
+      // version, never a name or `$Latest`); DescribeInstances reports no
+      // `Licenses` for a licensed instance (measured), so LicenseSpecifications
+      // is readable only through License Manager. Plus two mapping members.
       expect(provider.getDriftUnknownPaths('AWS::EC2::Instance')).toEqual([
-        'NetworkInterfaces',
+        'NetworkInterfaces.*.AssociatePublicIpAddress',
+        'NetworkInterfaces.*.AssociateCarrierIpAddress',
         'PropagateTagsToVolumeOnCreation',
         'AdditionalInfo',
-        'Ipv6AddressCount',
-        'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
         // go-to-k/cdkd#8428: two mapping members DescribeInstances never reports.

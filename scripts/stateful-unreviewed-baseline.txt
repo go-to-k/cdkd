@@ -100,7 +100,6 @@ AWS::Athena::PreparedStatement
 AWS::Athena::SystemTables
 AWS::Athena::WorkGroup
 AWS::AuditManager::Assessment
-AWS::AutoScaling::WarmPool
 AWS::B2BI::Capability
 AWS::B2BI::Partnership
 AWS::B2BI::Profile
@@ -117,9 +116,7 @@ AWS::BackupExternal::ApplianceNode
 AWS::BackupExternal::ResourceProvider
 AWS::BackupExternal::ResourceTarget
 AWS::BackupGateway::Hypervisor
-AWS::Batch::ComputeEnvironment
 AWS::Batch::ConsumableResource
-AWS::Batch::JobQueue
 AWS::Batch::QuotaShare
 AWS::Batch::ServiceEnvironment
 AWS::BcmPricingCalculator::BillEstimate
@@ -250,10 +247,8 @@ AWS::CodeBuild::SourceCredential
 AWS::CodeConnections::Connection
 AWS::CodeConnections::Host
 AWS::CodeDeploy::Application
-AWS::CodeDeploy::DeploymentGroup
 AWS::CodeGuruProfiler::ProfilingGroup
 AWS::CodeGuruReviewer::RepositoryAssociation
-AWS::CodePipeline::Pipeline
 AWS::CodeStarConnections::Connection
 AWS::CodeStarConnections::RepositoryLink
 AWS::CodeStarConnections::SyncConfiguration
@@ -279,7 +274,6 @@ AWS::Comprehend::EntityRecognizer
 AWS::Comprehend::EntityRecognizerEndpoint
 AWS::Comprehend::Flywheel
 AWS::Config::AggregationAuthorization
-AWS::Config::ConfigRule
 AWS::Config::ConfigurationAggregator
 AWS::Config::ConfigurationRecorder
 AWS::Config::ConformancePack
@@ -497,13 +491,11 @@ AWS::ECS::DaemonTaskDefinition
 AWS::ECS::ExpressGatewayService
 AWS::ECS::GatewayClusterAssociations
 AWS::ECS::PrimaryTaskSet
-AWS::ECS::Service
 AWS::ECS::TaskSet
 AWS::EKS::Addon
 AWS::EKS::Capability
 AWS::EKS::CertificateAuthority
 AWS::EKS::IdentityProviderConfig
-AWS::EKS::Nodegroup
 AWS::EMR::InstanceFleetConfig
 AWS::EMR::InstanceGroupConfig
 AWS::EMR::SecurityConfiguration
@@ -596,7 +588,6 @@ AWS::Glue::Session
 AWS::Glue::TableOptimizer
 AWS::Glue::UsageProfile
 AWS::Glue::UserDefinedFunction
-AWS::Glue::Workflow
 AWS::Greengrass::ConnectorDefinition
 AWS::Greengrass::ConnectorDefinitionVersion
 AWS::Greengrass::CoreDefinition
@@ -743,7 +734,6 @@ AWS::KinesisAnalyticsV2::Application
 AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption
 AWS::KinesisAnalyticsV2::ApplicationOutput
 AWS::KinesisAnalyticsV2::ApplicationReferenceDataSource
-AWS::KinesisFirehose::DeliveryStream
 AWS::KinesisVideo::SignalingChannel
 AWS::LakeFormation::DataCellsFilter
 AWS::LakeFormation::Permissions
@@ -751,7 +741,6 @@ AWS::LakeFormation::PrincipalPermissions
 AWS::LakeFormation::Resource
 AWS::LakeFormation::Tag
 AWS::LakeFormation::TagAssociation
-AWS::Lambda::EventSourceMapping
 AWS::Lambda::Layer
 AWS::Lambda::MicrovmImage
 AWS::Lambda::NetworkConnector
@@ -1261,7 +1250,6 @@ AWS::StorageGateway::TapePool
 AWS::SupportApp::SlackChannelConfiguration
 AWS::SupportApp::SlackWorkspaceConfiguration
 AWS::SupportAuthZ::SupportPermit
-AWS::Synthetics::Canary
 AWS::SystemsManagerSAP::Application
 AWS::Textract::Adapter
 AWS::Timestream::ScheduledQuery

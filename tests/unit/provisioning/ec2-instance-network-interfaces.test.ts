@@ -211,10 +211,10 @@ describe('AWS::EC2::Instance NetworkInterfaces mapping (issue #1281)', () => {
     expect(registry.isClassified('AWS::EC2::Instance', 'NetworkInterfaces')).toBe(true);
   });
 
-  it('declares NetworkInterfaces drift-unknown (AssociatePublicIpAddress is not readable back)', () => {
-    expect(new EC2Provider().getDriftUnknownPaths('AWS::EC2::Instance')).toContain(
-      'NetworkInterfaces'
-    );
+  it('declares only the launch-time AssociatePublicIpAddress of an interface drift-unknown, not the list (go-to-k/cdkd#8510)', () => {
+    const unknown = new EC2Provider().getDriftUnknownPaths('AWS::EC2::Instance');
+    expect(unknown).toContain('NetworkInterfaces.*.AssociatePublicIpAddress');
+    expect(unknown).not.toContain('NetworkInterfaces');
   });
 
   it('treats an empty NetworkInterfaces array as absent', async () => {

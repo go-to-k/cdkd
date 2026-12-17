@@ -223,7 +223,7 @@ dynamodb-tableclass-switch	2026-12-15T14:33:26Z	PASS	201	verify.sh	us-east-1; de
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clean; own state bucket, rollback-replay fixes 77e8e64b1
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance	2026-12-11T01:57:52Z	PASS	937	verify.sh	rc ok, orph clean (#8026 removal resets)
+ec2-instance	2026-12-17T09:14:30Z	PASS	1096	verify.sh	rc ok, orph clean (#8510 NetworkInterfaces + IPv6 arms)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-17T01:38:15Z	PASS	1920	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
@@ -301,7 +301,7 @@ global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok,
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
+globaltable-stream-view-type	2026-12-17T09:08:01Z	PASS	1072	verify.sh	rc ok, orph clean; #8530 Phase 2 ESM replaced; own bucket
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-17T02:48:35Z	PASS	476	verify.sh	rc ok, orph clean, #8490 HidePassword PR 8494
