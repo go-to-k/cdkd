@@ -631,7 +631,9 @@ describe('PipesPipeProvider read paths', () => {
     expect(result?.['DesiredState']).toBe('RUNNING');
     expect(result?.['LogConfiguration']).toEqual({});
     expect(result?.['Tags']).toEqual({});
-    expect(provider.getDriftUnknownPaths()).toEqual(['SourceParameters', 'TargetParameters']);
+    // go-to-k/cdkd#8448: both parameter blocks are read, so none is unknown,
+    // and a response without them reads neither.
+    expect('getDriftUnknownPaths' in provider).toBe(false);
   });
 
   it('round-trip: readCurrentState placeholders survive update() without AWS-invalid inputs', async () => {

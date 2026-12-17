@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1482,
-    "unknown": 121,
+    "read": 1484,
+    "unknown": 119,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -6116,7 +6116,7 @@
         },
         {
           "property": "SourceParameters",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Tags",
@@ -6128,7 +6128,7 @@
         },
         {
           "property": "TargetParameters",
-          "status": "unknown"
+          "status": "read"
         }
       ],
       "unresolved": []
