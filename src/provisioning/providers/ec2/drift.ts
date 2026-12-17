@@ -469,15 +469,14 @@ export function getDriftUnknownPaths(
     // go-to-k/cdkd#8510: NetworkInterfaces is read back per declared entry
     // (`read-instance-network-interfaces.ts`), but for the members that read
     // leaves out: the launch-time `AssociatePublicIpAddress` (issue #1281) and
-    // its carrier twin, the unmeasured IPv6 and ENA Express members. A
+    // its carrier twin, and the unmeasured ENA Express member. A
     // declaration the read cannot pair with live interfaces (no integer
     // DeviceIndex) is not compared at all.
     // go-to-k/cdkd#5630: `PropagateTagsToVolumeOnCreation` is a
     // CloudFormation-side switch with no EC2 attribute to read back.
-    // go-to-k/cdkd#5630: `AdditionalInfo` and `Ipv6AddressCount` are launch
-    // inputs. go-to-k/cdkd#8510: `Ipv6Addresses` is reported on the primary
-    // interface, but unmeasured with an address (no default-VPC subnet in
-    // us-east-1 holds an IPv6 block), so it stays unknown.
+    // go-to-k/cdkd#5630: `AdditionalInfo` is a launch input. go-to-k/cdkd#8510:
+    // the top-level `Ipv6Addresses` / `Ipv6AddressCount` are read from the
+    // primary interface where declared.
     // go-to-k/cdkd#5630: DescribeInstances names a `LaunchTemplate` only
     // through the `aws:ec2launchtemplate:*` tags (an id and a resolved
     // version number, never a name or `$Latest`), so it is not read back.
@@ -493,8 +492,6 @@ export function getDriftUnknownPaths(
           : UNREAD_NETWORK_INTERFACE_MEMBERS.map((m) => `NetworkInterfaces.*.${m}`)),
         'PropagateTagsToVolumeOnCreation',
         'AdditionalInfo',
-        'Ipv6AddressCount',
-        'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
         // go-to-k/cdkd#8428: DescribeInstances reports neither member of a

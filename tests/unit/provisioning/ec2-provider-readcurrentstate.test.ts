@@ -2660,7 +2660,7 @@ describe('EC2Provider.readCurrentState', () => {
     it('Instance declares only the unread NetworkInterfaces members (#1281, #8510), PropagateTagsToVolumeOnCreation, the launch inputs, LaunchTemplate and LicenseSpecifications (#5630) unreadable', () => {
       // go-to-k/cdkd#8510: the interfaces are read per declared entry; the
       // launch-time AssociatePublicIpAddress (and its carrier twin) and the
-      // unmeasured IPv6 / ENA Express members are not. PropagateTagsToVolumeOnCreation is a CloudFormation-side
+      // unmeasured ENA Express member are not; IPv6 is read where declared. PropagateTagsToVolumeOnCreation is a CloudFormation-side
       // switch with no EC2 attribute; AdditionalInfo / Ipv6AddressCount /
       // Ipv6Addresses are launch inputs the schema declares write-only;
       // LaunchTemplate surfaces only as `aws:ec2launchtemplate:*` tags (an id
@@ -2672,13 +2672,9 @@ describe('EC2Provider.readCurrentState', () => {
       expect(provider.getDriftUnknownPaths('AWS::EC2::Instance')).toEqual([
         'NetworkInterfaces.*.AssociatePublicIpAddress',
         'NetworkInterfaces.*.AssociateCarrierIpAddress',
-        'NetworkInterfaces.*.Ipv6Addresses',
-        'NetworkInterfaces.*.Ipv6AddressCount',
         'NetworkInterfaces.*.EnaSrdSpecification',
         'PropagateTagsToVolumeOnCreation',
         'AdditionalInfo',
-        'Ipv6AddressCount',
-        'Ipv6Addresses',
         'LaunchTemplate',
         'LicenseSpecifications',
         // go-to-k/cdkd#8428: two mapping members DescribeInstances never reports.

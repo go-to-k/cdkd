@@ -19,8 +19,6 @@
  * - `AssociatePublicIpAddress` / `AssociateCarrierIpAddress`: launch-time
  *   requests (go-to-k/cdkd#1281); the address the request made is reported,
  *   the request is not, and an address attached later reads the same.
- * - `Ipv6Addresses` / `Ipv6AddressCount`: unmeasured with an address (no
- *   default-VPC subnet holds an IPv6 block), as the top-level pair.
  * - `EnaSrdSpecification`: unmeasured (ENA Express needs an instance type that
  *   supports it), so whether DescribeInstances reports a declared `false` is
  *   not known.
@@ -28,6 +26,7 @@
 import type { Instance, InstanceNetworkInterface } from '@aws-sdk/client-ec2';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import { inDeclaredOrder } from '../../declared-order.js';
+import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
 
 type Bag = Record<string, unknown>;
 
@@ -38,8 +37,6 @@ const isBag = (value: unknown): value is Bag =>
 export const UNREAD_NETWORK_INTERFACE_MEMBERS = [
   'AssociatePublicIpAddress',
   'AssociateCarrierIpAddress',
-  'Ipv6Addresses',
-  'Ipv6AddressCount',
   'EnaSrdSpecification',
 ] as const;
 
@@ -125,6 +122,52 @@ function privateAddresses(
   });
 }
 
+/** An IPv6 address in one spelling for comparison (case, zero compression). */
+const ipv6Key = (address: unknown): string | undefined =>
+  typeof address === 'string' ? canonicalizeIpv6Cidr(`${address}/128`) : undefined;
+
+/**
+ * go-to-k/cdkd#8510: the interface's IPv6 addresses in CloudFormation's
+ * `[{ Ipv6Address }]` shape, every live one (an address assigned out of band
+ * is drift), in the declared order and spelling. DescribeInstances reports
+ * each one under the interface (measured, us-east-1: an assigned and an
+ * unassigned address each read back).
+ */
+function ipv6Addresses(ni: InstanceNetworkInterface | undefined, declared: unknown): Bag[] {
+  const declaredEntries = Array.isArray(declared) ? declared : [];
+  const declaredAddress = (d: unknown): unknown => (isBag(d) ? d['Ipv6Address'] : undefined);
+  const live = (ni?.Ipv6Addresses ?? []).flatMap((a) =>
+    typeof a.Ipv6Address === 'string' ? [a.Ipv6Address] : []
+  );
+  return inDeclaredOrder(
+    live,
+    ipv6Key,
+    declaredEntries.map((d) => ipv6Key(declaredAddress(d)))
+  ).map((address) => {
+    const match = declaredEntries.map(declaredAddress).find((d) => ipv6Key(d) === ipv6Key(address));
+    return { Ipv6Address: match ?? address };
+  });
+}
+
+/**
+ * go-to-k/cdkd#8510: an instance's top-level `Ipv6Addresses` /
+ * `Ipv6AddressCount`, each only where declared, read from its primary
+ * interface (device 0), which is where RunInstances assigns them (measured):
+ * the addresses as {@link ipv6Addresses}, the count as their number.
+ */
+export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | undefined): Bag {
+  const out: Bag = {};
+  const primary = interfaceAt(instance.NetworkInterfaces ?? [], 0);
+  if (properties?.['Ipv6Addresses'] != null) {
+    out['Ipv6Addresses'] = ipv6Addresses(primary, properties['Ipv6Addresses']);
+  }
+  const count = properties?.['Ipv6AddressCount'];
+  if (count != null) {
+    out['Ipv6AddressCount'] = inDeclaredSpelling(count, (primary?.Ipv6Addresses ?? []).length);
+  }
+  return out;
+}
+
 /**
  * Each readable member's live value, by CloudFormation member name; undefined
  * for any other member (no live value to compare).
@@ -156,6 +199,10 @@ function liveMember(
       );
     case 'PrivateIpAddresses':
       return privateAddresses(ni, declared, entry['SecondaryPrivateIpAddressCount'] != null);
+    case 'Ipv6Addresses':
+      return ipv6Addresses(ni, declared);
+    case 'Ipv6AddressCount':
+      return (ni.Ipv6Addresses ?? []).length;
     case 'SecondaryPrivateIpAddressCount':
       return (ni.PrivateIpAddresses ?? []).filter((a) => a.Primary !== true).length;
     default:

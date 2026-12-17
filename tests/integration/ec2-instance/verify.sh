@@ -1424,6 +1424,35 @@ if echo "${P8510_RESTORED}" | tr ',' '\n' | grep -q '^PublicInstance:NetworkInte
 fi
 echo "    OK: #8510 NetworkInterfaces compares clean once the description is restored"
 
+# go-to-k/cdkd#8510: the top-level Ipv6AddressCount / Ipv6Addresses are read
+# back from the primary interface. Clean as launched (the template spells the
+# fixed address uncompressed, EC2 compressed); an address assigned out of band
+# on the count instance is Ipv6AddressCount drift until it is unassigned.
+echo "==> #8510: Ipv6AddressCount / Ipv6Addresses drift"
+if echo "${P8510_RESTORED}" | tr ',' '\n' | grep -qE '^Ipv6(Count|Address)Instance5630:Ipv6'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- the IPv6 instances report IPv6 drift as launched: ${P8510_RESTORED}" >&2
+  exit 1
+fi
+P8510_V6_ENI=$(aws ec2 describe-instances --instance-ids "${IPV6_COUNT_INSTANCE_ID}" --region "${REGION}" \
+  --query 'Reservations[0].Instances[0].NetworkInterfaces[?Attachment.DeviceIndex==`0`].NetworkInterfaceId | [0]' \
+  --output text 2>&1) || { echo "FAIL: go-to-k/cdkd#8510 -- describe-instances ${IPV6_COUNT_INSTANCE_ID}: $(sanitize_aws_output "${P8510_V6_ENI}")" >&2; exit 1; }
+case "${P8510_V6_ENI}" in eni-*) ;; *) echo "FAIL: go-to-k/cdkd#8510 -- no primary interface on ${IPV6_COUNT_INSTANCE_ID}: $(sanitize_aws_output "${P8510_V6_ENI}")" >&2; exit 1 ;; esac
+P8510_V6_EXTRA=$(aws ec2 assign-ipv6-addresses --network-interface-id "${P8510_V6_ENI}" --ipv6-address-count 1 \
+  --region "${REGION}" --query 'AssignedIpv6Addresses[0]' --output text)
+P8510_V6_AFTER=$(ni_drift_paths)
+aws ec2 unassign-ipv6-addresses --network-interface-id "${P8510_V6_ENI}" --ipv6-addresses "${P8510_V6_EXTRA}" \
+  --region "${REGION}" >/dev/null
+if ! echo "${P8510_V6_AFTER}" | tr ',' '\n' | grep -qx 'Ipv6CountInstance5630:Ipv6AddressCount'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- an IPv6 address assigned out of band on ${P8510_V6_ENI} is not Ipv6AddressCount drift (drifted: '${P8510_V6_AFTER}')" >&2
+  exit 1
+fi
+P8510_V6_RESTORED=$(ni_drift_paths)
+if echo "${P8510_V6_RESTORED}" | tr ',' '\n' | grep -q '^Ipv6CountInstance5630:Ipv6'; then
+  echo "FAIL: go-to-k/cdkd#8510 -- Ipv6AddressCount still drifts after the extra address was unassigned: ${P8510_V6_RESTORED}" >&2
+  exit 1
+fi
+echo "    OK: #8510 the IPv6 instances compare clean as launched; an out-of-band address is Ipv6AddressCount drift"
+
 # --- Phase 1b: the instance identity read (go-to-k/cdkd#4606) --------------
 # A successful deploy deletes a journaled failed-CREATE instance only when
 # `EC2Provider.isSameResource` answers 'different'. The fix-forward that

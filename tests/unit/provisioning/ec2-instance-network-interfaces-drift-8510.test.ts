@@ -322,6 +322,60 @@ describe('AWS::EC2::Instance NetworkInterfaces read back for drift (go-to-k/cdkd
     ]);
   });
 
+  describe('IPv6 (measured on an Amazon-provided /56: assign and unassign each read back)', () => {
+    const V6 = '2600:1f18:7231:8900::1234';
+    const withV6 = (...addresses: string[]): InstanceNetworkInterface =>
+      liveInterface({ Ipv6Addresses: addresses.map((a) => ({ Ipv6Address: a, IsPrimaryIpv6: false })) });
+
+    it('reads the top-level pair from the primary interface, only where declared', async () => {
+      liveInstance([withV6(V6)]);
+      expect(await read({ Ipv6AddressCount: '1' })).toMatchObject({ Ipv6AddressCount: '1' });
+      expect(await read({ Ipv6Addresses: [{ Ipv6Address: '2600:1F18:7231:8900:0:0:0:1234' }] })).toMatchObject({
+        Ipv6Addresses: [{ Ipv6Address: '2600:1F18:7231:8900:0:0:0:1234' }],
+      });
+      const bare = await read({ SubnetId: 'subnet-1' });
+      expect(bare).not.toHaveProperty('Ipv6Addresses');
+      expect(bare).not.toHaveProperty('Ipv6AddressCount');
+    });
+
+    it.each([
+      ['top-level count', { Ipv6AddressCount: 1 }, 'Ipv6AddressCount'],
+      ['top-level addresses', { Ipv6Addresses: [{ Ipv6Address: V6 }] }, 'Ipv6Addresses'],
+      ['entry count', { NetworkInterfaces: [{ ...CDK_ENTRY, Ipv6AddressCount: 1 }] }, 'NetworkInterfaces'],
+      [
+        'entry addresses',
+        { NetworkInterfaces: [{ ...CDK_ENTRY, Ipv6Addresses: [{ Ipv6Address: V6 }] }] },
+        'NetworkInterfaces',
+      ],
+    ])('%s: clean as launched, drift on an address assigned or swapped out of band', async (label, properties, path) => {
+      liveInstance([withV6(V6)]);
+      const observed = await read(properties);
+      await expect(driftPaths(properties)).resolves.toEqual([]);
+      await expect(driftPaths(properties, observed)).resolves.toEqual([]);
+      liveInstance([withV6(V6, '2600:1f18:7231:8900:89fd:9578:e064:f4b3')]);
+      await expect(driftPaths(properties, observed)).resolves.toEqual([path]);
+      liveInstance([withV6('2600:1f18:7231:8900::5678')]);
+      await expect(driftPaths(properties)).resolves.toEqual(
+        // A swap keeps the count.
+        label.endsWith('count') ? [] : [path]
+      );
+    });
+
+    it('refuses a drift --revert of an entry address swapped out of band, before any call', async () => {
+      const properties = { NetworkInterfaces: [{ ...CDK_ENTRY, Ipv6Addresses: [{ Ipv6Address: V6 }] }] };
+      liveInstance([withV6(V6)]);
+      const observed = await read(properties);
+      liveInstance([withV6('2600:1f18:7231:8900::5678')]);
+      const aws = await read(properties);
+      mockSend.mockClear();
+      const error = await new EC2Provider()
+        .update('Inst', 'i-1', TYPE, observed, aws, { desiredFromAwsReadback: true, removedProperties: new Set() })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ResourceUpdateNotSupportedError);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+  });
+
   it('a spelling-only difference in an interface is no change to update()', async () => {
     liveInstance();
     const spelled = { ...FULL_ENTRY, DeviceIndex: 0, DeleteOnTermination: true };
