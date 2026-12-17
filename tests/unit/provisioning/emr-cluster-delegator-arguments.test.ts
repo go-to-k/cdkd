@@ -101,7 +101,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['readUnsettled', 'read-state', 'readUnsettled', 5],
   ['listInstanceGroups', 'read-state', 'listInstanceGroups', 1],
   ['listInstanceFleets', 'read-state', 'listInstanceFleets', 1],
-  ['reverseInstancesToCfn', 'read-state', 'reverseInstancesToCfn', 3],
+  ['reverseInstancesToCfn', 'read-state', 'reverseInstancesToCfn', 4],
   ['reverseInstanceGroup', 'read-state', 'reverseInstanceGroup', 1],
   ['reverseInstanceFleet', 'read-state', 'reverseInstanceFleet', 1],
 ];

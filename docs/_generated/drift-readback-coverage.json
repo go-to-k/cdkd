@@ -3878,7 +3878,7 @@
         },
         {
           "property": "Configurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CustomAmiId",
@@ -3906,7 +3906,7 @@
         },
         {
           "property": "KerberosAttributes",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "LogEncryptionKmsKeyId",
@@ -3934,7 +3934,7 @@
         },
         {
           "property": "PlacementGroupConfigs",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "ReleaseLabel",

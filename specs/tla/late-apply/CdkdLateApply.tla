@@ -19,6 +19,7 @@
      src/deployment/rollback-executor/plan/classify.ts
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-retry.ts
+     src/deployment/rollback-executor/forward-removals.ts
      src/deployment/unsettled-convergence.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
@@ -36,7 +37,7 @@
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it (resender, unapplied-update.ts:209,
-         update.ts:259).  The previous side itself is left as it is.
+         update.ts:258).  The previous side itself is left as it is.
        - the read-back right after the call (update.ts:795) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
@@ -51,7 +52,7 @@
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
        the forward record is saved, the journal keeps the pre-deploy record).
-     Revert  (replay-revert.ts:787, desired = the restored record, previous
+     Revert  (replay-revert.ts:796, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
        (classify.ts:568); ClassifyGate = TRUE (main) keeps a record naming
@@ -100,10 +101,22 @@
          unapplied member (update.ts:884) instead of keeping it.
      A6  DetectRemoval = TRUE in LA.cfg is ASSUMED, not main: #7099's
          detector leaves a removal out, as CloudFormation keeps some removed
-         values by design.  With it FALSE (LA-detect-removal-prefix.cfg) a
-         forward removal whose read-back lags is recorded applied, the
-         rollback's re-add is a handler no-op, and the removal lands after it
-         -- RollbackRestores; tracked in #8493.
+         values by design.  LA-fwd.cfg drops the assumption and checks
+         RollbackRestores alone (holds with #8493's fix); with it off,
+         LA-detect-removal-prefix.cfg violates RecordTruthful: a DEPLOY
+         re-adding P while an earlier deploy's removal is still pending is
+         a handler no-op and the removal lands after it (tracked in #8509).
+     A7  The restored record holds a snapshot showing P whenever it declares
+         P, so the confirmation of a re-add reads a missing P as not held
+         (late-apply-settle.ts, showsSent; #8493).
+
+   FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
+   whose read-back lags is recorded applied (A6); the rollback's re-add was a
+   handler no-op and the removal landed after it.  ConfirmForwardRemoval =
+   TRUE (main): a Cloud Control revert names a property the forward update
+   removed unsettled (rollback-executor/forward-removals.ts), so it is re-sent
+   and confirmed.  LA-fwd.cfg (the removal-blind detector of main) holds
+   RollbackRestores with it; LA-fwd-prefix.cfg (FALSE) violates it.
 
    REMOVAL ON AN SDK ROUTE (#8453).  The same proof runs after an SDK
    provider's update (S3: `DeleteBucketLifecycle`, an empty notification Put),
@@ -139,7 +152,7 @@ EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
-          DetectRemoval
+          DetectRemoval, ConfirmForwardRemoval
 
 None == "none"
 Rec(v, u) == [val |-> v, uns |-> u]
@@ -171,8 +184,8 @@ Update(d, r, u, lagged, vis, pend) ==
   IN <<vis1, pend1, Rec(val1, uns1)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:201;
-\* update.ts:137): reads until P has shown d for a window longer than any
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:231;
+\* update.ts:136): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never
@@ -193,7 +206,10 @@ CUpdate(d, r, u, lagged, ok, revert, vis, pend) ==
 Revert(prev, cur, lagged, ok, vis, pend) ==
   IF cur.val = prev.val /\ (~ClassifyGate \/ ~cur.uns)
   THEN <<vis, pend, prev, TRUE>>                          \* skip-already-done
-  ELSE CUpdate(prev.val, cur, cur.uns \/ prev.uns, lagged, ok, TRUE, vis, pend)
+  ELSE CUpdate(prev.val, cur,
+               cur.uns \/ prev.uns
+                 \/ (ConfirmForwardRemoval /\ cur.val = Removed /\ prev.val # Removed),
+               lagged, ok, TRUE, vis, pend)
 
 \* ------------------------------------------------- spec
 Init ==
