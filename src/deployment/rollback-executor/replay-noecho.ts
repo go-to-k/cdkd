@@ -1,4 +1,5 @@
 import { holdsMaskLeaf, isMaskRun } from '../secret-redaction/recorded-secrecy.js';
+import { isMaskedPlaceholderAt } from '../../provisioning/cloud-control/read-masked-members.js';
 import type { ResourceState } from '../../types/state.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { cdkdRemedy, plainOrDescribed, proseQuoted } from '../../utils/pasteable-command.js';
@@ -342,8 +343,14 @@ export async function substituteMarkedNoEchoLeaves(input: {
       path !== undefined && path.length === coordinate.length
         ? valueAtCoordinate(read.live, path)
         : undefined;
-    // `null` is no value either: AWS returning nothing there.
-    if (value === undefined || value === null || holdsPlaceholder(value)) {
+    // `null` is no value either: AWS returning nothing there; nor is a
+    // member the read returns masked (go-to-k/cdkd#8506).
+    if (
+      value === undefined ||
+      value === null ||
+      holdsPlaceholder(value) ||
+      (path !== undefined && isMaskedPlaceholderAt(live.resourceType, path.map(String), value))
+    ) {
       unreadable.push(coordinate);
       continue;
     }

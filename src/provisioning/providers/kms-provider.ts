@@ -500,6 +500,11 @@ export class KMSProvider implements ResourceProvider {
 /** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const ALIAS_READBACK_KEYS = ['AliasName', 'TargetKeyId'] as const;
 
+/**
+ * `RotationPeriodInDays` is schema write-only, but `GetKeyRotationStatus`
+ * returns it exactly while rotation is on, and never on a key with rotation
+ * off (go-to-k/cdkd#8448, measured).
+ */
 const KEY_READBACK_KEYS = [
   'Description',
   'EnableKeyRotation',
@@ -509,5 +514,6 @@ const KEY_READBACK_KEYS = [
   'KeyUsage',
   'MultiRegion',
   'Origin',
+  'RotationPeriodInDays',
   'Tags',
 ] as const;

@@ -76,6 +76,11 @@ const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
       'MSKSourceConfiguration',
     ],
   ],
+  // go-to-k/cdkd#8448: tests/unit/cli/drift-write-only-readback-keys-8448.test.ts.
+  ['AWS::ECS::Cluster', ['ServiceConnectDefaults']],
+  ['AWS::KMS::Key', ['RotationPeriodInDays']],
+  ['AWS::ApiGatewayV2::Route', ['RequestParameters']],
+  ['AWS::Logs::DeliveryDestination', ['DeliveryDestinationPolicy']],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {
