@@ -158,6 +158,30 @@ describe('legacyIpv6EgressGroups (go-to-k/cdkd#8533)', () => {
   });
 });
 
+describe('a Cloud Control group (go-to-k/cdkd#8533)', () => {
+  it('gets the AWS revoke and a baseline refresh, not a drift revert its group refuses', () => {
+    const text = legacyIpv6EgressWarning('Sg', 'Parent~Child', {
+      physicalId: 'sg-0abc',
+      provisionedBy: 'cc-api',
+    });
+    expect(text).toContain('aws ec2 revoke-security-group-egress --group-id sg-0abc');
+    expect(text).toContain('CidrIpv6=::/0');
+    expect(text).toContain('cdkd state refresh-observed Parent');
+    expect(text).not.toContain('--revert');
+  });
+
+  it('a deploy names it with that remedy', async () => {
+    const { getLogger } = await import('../../../src/utils/logger.js');
+    const warn = getLogger().warn as ReturnType<typeof vi.fn>;
+    const rec = { ...CASES[0]!.rec, provisionedBy: 'cc-api' as const };
+    const { engine } = makeEngine({ Sg: rec });
+    await engine.deploy(STACK, { Resources: { Sg: { Type: SG, Properties: rec.properties } } });
+    const warned = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('IPv6'));
+    expect(warned).toEqual([legacyIpv6EgressWarning('Sg', STACK, rec)]);
+    expect(warned[0]).toContain('revoke-security-group-egress');
+  });
+});
+
 describe('a deploy warns, and writes nothing (go-to-k/cdkd#8533)', () => {
   it.each(CASES)('$name: warned=$named, no provider call', async ({ rec, named }) => {
     const { getLogger } = await import('../../../src/utils/logger.js');
@@ -168,7 +192,7 @@ describe('a deploy warns, and writes nothing (go-to-k/cdkd#8533)', () => {
     };
     await engine.deploy(STACK, template);
     const warned = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('IPv6'));
-    expect(warned).toEqual(named ? [legacyIpv6EgressWarning('Sg', STACK)] : []);
+    expect(warned).toEqual(named ? [legacyIpv6EgressWarning('Sg', STACK, rec)] : []);
     expect(provider.update).not.toHaveBeenCalled();
     expect(provider.create).not.toHaveBeenCalled();
   });

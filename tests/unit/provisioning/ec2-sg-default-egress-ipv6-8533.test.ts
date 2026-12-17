@@ -505,3 +505,31 @@ describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/
 function live_(groupId: string): string[] {
   return fake.groups.get(groupId)!.map(render).sort();
 }
+
+describe('the pair canonicalizer is idempotent (go-to-k/cdkd#8533)', () => {
+  // A revert records its baseline output (`revert-pair-baseline.ts`), which
+  // the next drift canonicalizes again: a second pass that changed it again
+  // would be phantom drift.
+  const EXTRAS: Record<string, Entry[]> = {
+    none: [],
+    legacyDefault: [IPV6_DEFAULT],
+    describedV6: [{ ...IPV6_DEFAULT, d: 'ops' }],
+  };
+  it.each(SHAPE_NAMES.flatMap((shape) => Object.keys(EXTRAS).map((extra) => ({ shape, extra }))))(
+    '$shape with baseline extra $extra',
+    async ({ shape, extra }) => {
+      use(true, 'answers');
+      const properties = bag(shape);
+      const { physicalId } = await provider.create('Sg', TYPE, properties);
+      fake.groups.get(physicalId)!.push(...EXTRAS[extra]!.map((e) => ({ ...e })));
+      const b = (await provider.readCurrentState(physicalId, 'Sg', TYPE, properties)) as Record<
+        string,
+        unknown
+      >;
+      const once = await provider.canonicalizeDriftPair!(TYPE, b, b, properties);
+      const twice = await provider.canonicalizeDriftPair!(TYPE, once.baseline, once.aws, properties);
+      expect(twice.baseline).toEqual(once.baseline);
+      expect(twice.aws).toEqual(once.aws);
+    }
+  );
+});
