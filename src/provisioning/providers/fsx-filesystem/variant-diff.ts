@@ -1,5 +1,6 @@
 import type { FSxFileSystemProvider } from '../fsx-filesystem-provider.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
+import { sameRootVolumeConfiguration } from './root-volume.js';
 import type {
   UpdateFileSystemLustreConfiguration,
   UpdateFileSystemWindowsConfiguration,
@@ -74,6 +75,16 @@ export function computeVariantConfigDiff(
     const nextVal = next[key];
     const prevVal = prev[key];
     if (JSON.stringify(nextVal) === JSON.stringify(prevVal)) continue;
+    // go-to-k/cdkd#8510: the root volume's clients and quotas are sets that
+    // DescribeVolumes returns in its own order, so a revert sending the
+    // recorded block against the live one is no change when only that differs.
+    if (
+      configKey === 'OpenZFSConfiguration' &&
+      key === 'RootVolumeConfiguration' &&
+      sameRootVolumeConfiguration(nextVal, prevVal)
+    ) {
+      continue;
+    }
     // go-to-k/cdkd#5431: OpenZFS `Options` is a DeleteFileSystem option
     // (CFn "Update requires: No interruption"): nothing on AWS to update,
     // so a change or removal only lands in the record delete() reads.

@@ -4379,6 +4379,7 @@
     "--no-disable-api-termination",
     "--no-enable-dns-hostnames",
     "--no-enable-dns64",
+    "--no-enable-global-write-forwarding",
     "--no-enable-resource-name-dns-aaaa-record-on-launch",
     "--no-fund",
     "--no-include-deleted",

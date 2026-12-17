@@ -107,11 +107,13 @@ import {
   readDiskIopsConfiguration,
   canonicalizeDriftProperties,
   canonicalizeWindowsAliases,
+  canonicalizeDriftPair,
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
   readCurrentState,
   importImpl,
 } from './fsx-filesystem/read-state.js';
+import { readOpenZFSRootVolumeConfiguration } from './fsx-filesystem/root-volume.js';
 export { VARIANT_MUTABLE_SUBPROPS, aliasDelta } from './fsx-filesystem/shared.js';
 
 /** go-to-k/cdkd#8234: the AWS::FSx::FileSystem keys readCurrentState reports whenever set. */
@@ -633,6 +635,24 @@ export class FSxFileSystemProvider implements ResourceProvider {
     return readDiskIopsConfiguration.call(this, diskIops);
   }
 
+  /** go-to-k/cdkd#8510: the root volume's declared settings (`DescribeVolumes`). */
+  readOpenZFSRootVolumeConfiguration(
+    rootVolumeId: string,
+    declared: Record<string, unknown>
+  ): Promise<Record<string, unknown> | undefined> {
+    return readOpenZFSRootVolumeConfiguration.call(this, rootVolumeId, declared);
+  }
+
+  /** go-to-k/cdkd#8510: a pre-read baseline completed with the declared root volume settings. */
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
+  }
+
   canonicalizeDriftProperties(
     resourceType: string,
     properties: Record<string, unknown>
@@ -655,9 +675,10 @@ export class FSxFileSystemProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */

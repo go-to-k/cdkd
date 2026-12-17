@@ -539,6 +539,8 @@ describe('RDS DBInstance processor features (go-to-k/cdkd#5640)', () => {
       expect(provider.getDriftUnorderedPaths('AWS::RDS::DBCluster')).toEqual([
         'EnableCloudwatchLogsExports',
         'AssociatedRoles',
+        // go-to-k/cdkd#8448: the zones RDS reads back, in its own order.
+        'AvailabilityZones',
       ]);
     });
   });

@@ -666,6 +666,7 @@ export const CLUSTER_BOOLEAN_SCALARS = [
   'PerformanceInsightsEnabled',
   'EnableHttpEndpoint',
   'EnableLocalWriteForwarding',
+  'EnableGlobalWriteForwarding',
 ] as const;
 
 /**
