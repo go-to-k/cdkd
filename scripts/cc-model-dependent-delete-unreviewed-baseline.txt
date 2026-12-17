@@ -218,7 +218,6 @@ AWS::ECS::CapacityProvider
 AWS::ECS::ClusterCapacityProviderAssociations
 AWS::ECS::GatewayClusterAssociations
 AWS::ECS::PrimaryTaskSet
-AWS::EFS::FileSystem
 AWS::EKS::Addon
 AWS::EKS::Capability
 AWS::EKS::IdentityProviderConfig

@@ -51,6 +51,10 @@ const IDENTIFIER_ONLY_DELETES: Readonly<Record<string, string>> = {
     'measured 2026-12-17 (CloudTrail, us-east-1): a MULTI_REGION keyspace (us-east-1 / us-east-2) ' +
     'took one DropKeyspace from a bare DeleteResource, as from a stack delete; neither left it in ' +
     'either region',
+  'AWS::EFS::FileSystem':
+    'measured 2026-12-17 (CloudTrail, us-east-1): with a us-east-2 replication destination, a bare ' +
+    'DeleteResource made the handler send DeleteReplicationConfiguration then, once it was gone, ' +
+    'DeleteFileSystem, the calls a stack delete sent; both left the destination file system',
 };
 
 const capture = read('tests/fixtures/cfn-delete-handler-actions.json');
@@ -115,7 +119,7 @@ describe('model-dependent delete population (#8172)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBe(489);
+    expect(baseline.length).toBe(488);
   });
 
   it('every row and reviewed entry names a type of the population (the classifier sees it)', () => {
