@@ -835,8 +835,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
    * empty lists; measured us-east-1, 2026-11-23). `canonicalizeDriftPair`
    * projects both sides onto the template's declaration, dropping an
    * undeclared member only where it holds a filled default
-   * (`DLM_FILLED_DEFAULTS`), and an undeclared top-level key stays skipped
-   * (`getDriftUnknownPaths`).
+   * (`DLM_FILLED_DEFAULTS`), and an undeclared configuration key stays
+   * skipped (`getDriftUnknownPaths`).
    *
    * Returns `RESOURCE_NOT_FOUND` when the policy is gone (ResourceNotFoundException).
    */
@@ -896,17 +896,17 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * Paths the drift comparison skips. `DefaultPolicy` always: it cannot
-   * change in place (`update()` refuses a change), and DLM reports it as a
-   * boolean beside `PolicyDetails.ResourceType`, not in the template's
-   * spelling. The policy configuration keys (go-to-k/cdkd#6854) only when the
-   * template does not declare them, or when no recorded properties are passed
-   * (the type-level answer): DLM fills the undeclared ones with defaults, so
-   * they have no template value to compare. A declared one is compared,
-   * projected onto its declaration (`canonicalizeDriftPair`).
+   * Paths the drift comparison skips: the policy configuration keys
+   * (go-to-k/cdkd#6854) only when the template does not declare them, or when
+   * no recorded properties are passed (the type-level answer): DLM fills the
+   * undeclared ones with defaults, so they have no template value to compare.
+   * A declared one is compared, projected onto its declaration
+   * (`canonicalizeDriftPair`). `DefaultPolicy` is compared (go-to-k/cdkd#8510):
+   * the read returns it as `PolicyDetails.ResourceType`, emitted in the
+   * template's spelling; a revert of it is `update()`'s in-place refusal.
    */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
-    return [...undeclaredDriftKeys(DLM_CONFIGURATION_KEYS, properties), 'DefaultPolicy'];
+    return undeclaredDriftKeys(DLM_CONFIGURATION_KEYS, properties);
   }
 
   /**
@@ -929,8 +929,8 @@ export class DLMLifecyclePolicyProvider implements ResourceProvider {
     );
     // A baseline captured before the readback emitted `DefaultPolicy` lacks
     // it, while the readback (a revert's previous side) now holds it: give it
-    // the recorded value, or `update()` refuses the revert as a change of
-    // `DefaultPolicy`. Skipped by the comparison either way.
+    // the recorded value, or drift reports it and `update()` refuses the
+    // revert as a change of `DefaultPolicy` (go-to-k/cdkd#8510).
     const declaredDefault = properties?.['DefaultPolicy'];
     if (
       declaredDefault !== undefined &&

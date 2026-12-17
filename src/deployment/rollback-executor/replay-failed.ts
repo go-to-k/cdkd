@@ -71,6 +71,7 @@ import {
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
+import { withForwardRemovals } from './forward-removals.js';
 import { skippedAsDeletedOutsideCdkd } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
 import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
@@ -669,6 +670,8 @@ export async function replayFailedOperationsUnbound(
             ...{ removedFrom: attemptedBag ?? current.properties, current, mask, held: kept },
             warn: (message) => keptWarnings.push(message),
           });
+          // #8493: plus what the forward update removed, on a Cloud Control revert.
+          const converge = withForwardRemovals(revertUnsettled, prev, attemptedBag ?? current.properties, revertVia); // prettier-ignore
           // Previous side of the diff = the ATTEMPTED properties (what the
           // failed op may have partially applied), so a patch-based provider
           // generates ops that undo them. Falls back to the current state
@@ -796,7 +799,7 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   // go-to-k/cdkd#5380: converged against AWS, cleared below only on success.
-                  ...revertUnsettled,
+                  ...converge,
                   typedPayloadLeaves: prev.typedPayloadLeaves, // go-to-k/cdkd#6309
                   recordedCustomResourceStackId: current.customResourceStackId, // #7400
                   restoredObservedProperties: prev.observedProperties, // go-to-k/cdkd#6519
@@ -862,10 +865,10 @@ export async function replayFailedOperationsUnbound(
               physicalId: current.physicalId,
               resourceType: op.resourceType,
               recordedProperties: current.properties ?? {},
-              names: revertUnsettled.unsettledProperties ?? new Set(),
+              names: converge.unsettledProperties ?? new Set(),
               desired: desiredProps ?? {},
-              ...(revertUnsettled.unsettledItems !== undefined && {
-                attemptedItems: revertUnsettled.unsettledItems,
+              ...(converge.unsettledItems !== undefined && {
+                attemptedItems: converge.unsettledItems,
               }),
               // go-to-k/cdkd#8464: the snapshot the revert may have sent from, and
               // what the forward update sent.

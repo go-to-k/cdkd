@@ -299,6 +299,7 @@ gates:
       - "src/deployment/rollback-executor/replay-observed-refresh.ts"
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"
+      - "src/deployment/rollback-executor/forward-removals.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts"
       - "src/deployment/rollback-executor/replay-reverse-replacement/finish.ts"
