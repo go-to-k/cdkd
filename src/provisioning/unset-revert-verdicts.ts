@@ -70,6 +70,24 @@ const S3_VERSIONING: UnsetRevertVerdict = {
     'S3 cannot turn versioning off once it has been enabled; removing it leaves the bucket Suspended, not unset',
 };
 
+/**
+ * go-to-k/cdkd#8448: an ExtendedS3 stream's UpdateDestination to each of
+ * these destinations was refused; no Firehose call changes a stream's source.
+ */
+const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
+const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
+  ...M_8448,
+  verdict: 'irreversible',
+  reason:
+    'Firehose refuses a destination-type change to or from Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless, so the destination the stream was recorded with cannot be put back in place',
+};
+const FIREHOSE_SOURCE: UnsetRevertVerdict = {
+  ...M_8448,
+  verdict: 'irreversible',
+  reason:
+    "Firehose has no call that changes a delivery stream's source, so the source the stream was recorded with cannot be put back in place",
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -89,6 +107,17 @@ export const UNSET_REVERT_VERDICTS: Readonly<
           measuredOn: '2026-12-17',
           evidence: '#8458',
         },
+        ElasticsearchDestinationConfiguration: FIREHOSE_OPENSEARCH_SWITCH,
+        AmazonopensearchserviceDestinationConfiguration: FIREHOSE_OPENSEARCH_SWITCH,
+        AmazonOpenSearchServerlessDestinationConfiguration: FIREHOSE_OPENSEARCH_SWITCH,
+        IcebergDestinationConfiguration: {
+          verdict: 'irreversible',
+          reason:
+            'Firehose refuses a destination-type change to or from Iceberg, so the destination the stream was recorded with cannot be put back in place',
+          ...M_8448,
+        },
+        KinesisStreamSourceConfiguration: FIREHOSE_SOURCE,
+        MSKSourceConfiguration: FIREHOSE_SOURCE,
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],

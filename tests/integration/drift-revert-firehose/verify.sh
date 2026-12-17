@@ -38,7 +38,11 @@
 #  9f. go-to-k/cdkd#8458: out of band, `Legacy` is deleted and re-created
 #      under its name with a Snowflake destination (placeholder account);
 #      `cdkd drift` exits 1 naming SnowflakeDestinationConfiguration and
-#      prints no key; `--revert -y` exits 2 and writes nothing.
+#      prints no key; `--revert -y` exits 2 and writes nothing. go-to-k/cdkd#8448:
+#      the capture also lists the six other write-only blocks the read reports
+#      (Elasticsearch / Amazonopensearchservice / AmazonOpenSearchServerless /
+#      Iceberg destinations, Kinesis / MSK sources) and never
+#      S3DestinationConfiguration, which AWS describes as ExtendedS3 too.
 #  10. Destroy + gone-probes.
 #
 # Required env vars:
@@ -454,6 +458,32 @@ if ! jq -e --arg id "${LEGACY_ID}" \
   echo "FAIL: Phase 9f: Legacy's capture does not list SnowflakeDestinationConfiguration as unset (go-to-k/cdkd#8458)" >&2
   exit 1
 fi
+# go-to-k/cdkd#8448: no out-of-band change can make these appear on this
+# stream (Firehose refuses the destination-type switch, measured, and no call
+# changes a source), and a re-create needs an OpenSearch domain, a Glue Iceberg
+# table, a Kinesis stream or an MSK cluster; Phase 9f's Snowflake re-create
+# proves the appearance path they share. The deploy's capture must list them.
+for KEY in ElasticsearchDestinationConfiguration AmazonopensearchserviceDestinationConfiguration \
+  AmazonOpenSearchServerlessDestinationConfiguration IcebergDestinationConfiguration \
+  KinesisStreamSourceConfiguration MSKSourceConfiguration; do
+  if ! jq -e --arg id "${LEGACY_ID}" --arg key "${KEY}" \
+    '.resources[$id].ccUnsetKeysAtCapture // [] | index($key)' <<<"${STATE_JSON}" >/dev/null; then
+    echo "FAIL: Phase 9f: Legacy's capture does not list ${KEY} as unset (go-to-k/cdkd#8448)" >&2
+    exit 1
+  fi
+done
+# Legacy declares S3DestinationConfiguration itself, so the never-listed check
+# reads L2 (ExtendedS3-declared), whose list must exist for it to mean anything.
+L2_UNSET="$(jq -c --arg id "${L2_ID}" '.resources[$id].ccUnsetKeysAtCapture // []' <<<"${STATE_JSON}")"
+if ! jq -e 'index("IcebergDestinationConfiguration")' <<<"${L2_UNSET}" >/dev/null; then
+  echo "FAIL: Phase 9f: L2's capture does not list IcebergDestinationConfiguration as unset (go-to-k/cdkd#8448)" >&2
+  exit 1
+fi
+if jq -e 'index("S3DestinationConfiguration")' <<<"${L2_UNSET}" >/dev/null; then
+  echo "FAIL: Phase 9f: L2's capture lists S3DestinationConfiguration, which the read never reports (go-to-k/cdkd#8448)" >&2
+  exit 1
+fi
+echo "    ok: Phase 9f: the capture lists the six write-only blocks the read reports (go-to-k/cdkd#8448)"
 read -r SF_ROLE SF_BUCKET <<<"$(aws firehose describe-delivery-stream --region "${REGION}" \
   --delivery-stream-name "${LEGACY_STREAM}" \
   --query 'DeliveryStreamDescription.Destinations[0].S3DestinationDescription.[RoleARN,BucketARN]' \

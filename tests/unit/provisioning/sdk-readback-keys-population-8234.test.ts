@@ -62,8 +62,20 @@ const READERS: Array<[string, ResourceProvider]> = registry
  * must still be declared (checked below), so a stale row fails.
  */
 const WRITE_ONLY_READ_BACK: ReadonlyMap<string, readonly string[]> = new Map([
-  // go-to-k/cdkd#8458: tests/unit/provisioning/firehose-snowflake-readback-8458.test.ts.
-  ['AWS::KinesisFirehose::DeliveryStream', ['SnowflakeDestinationConfiguration']],
+  // go-to-k/cdkd#8458: tests/unit/provisioning/firehose-snowflake-readback-8458.test.ts;
+  // go-to-k/cdkd#8448 (the other six): tests/unit/cli/drift-firehose-readback-keys-8448.test.ts.
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    [
+      'SnowflakeDestinationConfiguration',
+      'AmazonOpenSearchServerlessDestinationConfiguration',
+      'AmazonopensearchserviceDestinationConfiguration',
+      'ElasticsearchDestinationConfiguration',
+      'IcebergDestinationConfiguration',
+      'KinesisStreamSourceConfiguration',
+      'MSKSourceConfiguration',
+    ],
+  ],
 ]);
 
 describe('write-only keys an SDK read returns (#8458)', () => {

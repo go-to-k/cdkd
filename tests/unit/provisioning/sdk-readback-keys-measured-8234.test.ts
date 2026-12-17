@@ -48,7 +48,9 @@ describe('measured omitted-while-unset keys are declared (#8234)', () => {
  * Keys a provider read reports only SOMETIMES, kept out of the declarations
  * (each with its reason at the declaration site): declared, the capture would
  * list them while the read merely lagged or a sub-read failed, and drift would
- * report a resource nobody changed.
+ * report a resource nobody changed. A Firehose `S3DestinationConfiguration`
+ * never: AWS describes every S3 stream with an `ExtendedS3DestinationDescription`
+ * as well (measured, go-to-k/cdkd#8448), which the read reports instead.
  */
 const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::SNS::Subscription', 'FilterPolicyScope'],
@@ -60,6 +62,7 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::Lambda::EventSourceMapping', 'FilterCriteria'],
   ['AWS::DynamoDB::Table', 'PointInTimeRecoverySpecification'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
+  ['AWS::KinesisFirehose::DeliveryStream', 'S3DestinationConfiguration'],
 ];
 
 describe('keys read only sometimes are never declared (#8234)', () => {

@@ -54,6 +54,30 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'irreversible: nothing is sent',
   },
+  'AWS::KinesisFirehose::DeliveryStream.ElasticsearchDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.AmazonopensearchserviceDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.AmazonOpenSearchServerlessDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.IcebergDestinationConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.KinesisStreamSourceConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
+  'AWS::KinesisFirehose::DeliveryStream.MSKSourceConfiguration': {
+    kind: 'partial',
+    why: 'irreversible: nothing is sent',
+  },
   'AWS::S3Vectors::VectorBucket.LoggingConfiguration': {
     kind: 'partial',
     why: 'PutVectorBucketLogging writes the logging status alone',
