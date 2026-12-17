@@ -305,7 +305,6 @@ AWS::S3Tables::Table AWS::S3Tables::TableBucket
 AWS::S3Tables::Table AWS::S3Tables::TableBucketPolicy
 AWS::S3Vectors::Index AWS::S3Vectors::VectorBucket
 AWS::SMSVOICE::NotifyConfiguration AWS::SMSVOICE::Pool
-AWS::SNS::Subscription AWS::SQS::Queue
 AWS::SSM::Association AWS::SSM::MaintenanceWindowTask
 AWS::SSMContacts::Contact AWS::SSMContacts::Plan
 AWS::SageMaker::Device AWS::SageMaker::DeviceFleet
