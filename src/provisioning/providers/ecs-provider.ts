@@ -51,7 +51,6 @@ import type {
   ResourceImportResult,
   CreateContext,
   UpdateContext,
-  ResourceNotFound,
 } from '../../types/resource.js';
 import type { MaskedLogSinks, MaskerFn } from '../masked-retry-logger.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
@@ -155,6 +154,8 @@ import {
 import type { RollbackBreakerRestore } from './ecs/convert-service.js';
 import {
   canonicalizeDriftPair,
+  getDriftAbsentMeansDefaultKeys,
+  getDriftOnlyReadKeys,
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
   readCurrentState,
@@ -163,6 +164,7 @@ import {
   readCurrentStateTaskDefinition,
 } from './ecs/read-state.js';
 import { serviceReadbackKeys } from './ecs/service-readback.js';
+import type { DriftOnlyReadKeysSource } from '../drift-only-read-keys.js';
 import {
   generatedCreateName,
   lookupNames,
@@ -246,7 +248,7 @@ const TASK_DEFINITION_KEYS: readonly string[] = [
   'Volumes',
 ];
 
-export class ECSProvider implements ResourceProvider {
+export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   ecsClient?: ECSClient;
   taskDefinitionCreateClient?: ECSClient;
   readonly providerRegion = ambientRegion();
@@ -925,13 +927,17 @@ export class ECSProvider implements ResourceProvider {
     return getDriftUnorderedPaths(resourceType);
   }
 
-  readCurrentState(
-    physicalId: string,
-    _logicalId: string,
-    resourceType: string,
-    properties?: Record<string, unknown>
-  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
+  readCurrentState(...args: Parameters<typeof readCurrentState>) {
+    return readCurrentState.call(this, ...args);
+  }
+
+  /** go-to-k/cdkd#8554: a Service's undeclared Monitoring / GatewayConnectors. */
+  getDriftAbsentMeansDefaultKeys(...args: Parameters<typeof getDriftAbsentMeansDefaultKeys>) {
+    return getDriftAbsentMeansDefaultKeys(...args);
+  }
+
+  getDriftOnlyReadKeys(...args: Parameters<typeof getDriftOnlyReadKeys>) {
+    return getDriftOnlyReadKeys(...args);
   }
 
   /** go-to-k/cdkd#8234 / #8545: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
@@ -951,23 +957,16 @@ export class ECSProvider implements ResourceProvider {
     }
   }
 
-  readCurrentStateCluster(
-    physicalId: string
-  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateCluster.call(this, physicalId);
+  readCurrentStateCluster(...args: Parameters<typeof readCurrentStateCluster>) {
+    return readCurrentStateCluster.call(this, ...args);
   }
 
-  readCurrentStateService(
-    physicalId: string,
-    properties?: Record<string, unknown>
-  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateService.call(this, physicalId, properties);
+  readCurrentStateService(...args: Parameters<typeof readCurrentStateService>) {
+    return readCurrentStateService.call(this, ...args);
   }
 
-  readCurrentStateTaskDefinition(
-    physicalId: string
-  ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateTaskDefinition.call(this, physicalId);
+  readCurrentStateTaskDefinition(...args: Parameters<typeof readCurrentStateTaskDefinition>) {
+    return readCurrentStateTaskDefinition.call(this, ...args);
   }
 
   generatedCreateName(

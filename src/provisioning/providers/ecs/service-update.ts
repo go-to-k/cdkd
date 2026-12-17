@@ -703,10 +703,18 @@ async function updateServiceInPlace(
   const gatewayConnectorsChanged =
     gatewayConnectorsGateKey(previousProperties['GatewayConnectors']) !==
     gatewayConnectorsGateKey(properties['GatewayConnectors']);
+  // A removal keeps the live connector (CloudFormation parity, #5634), except
+  // on a drift revert (go-to-k/cdkd#8554): there an absent key is an undeclared
+  // connector set out of band, and the declared `[]` that clears one is sent
+  // (the ecs-service-gateway-connectors integ's phase 4 reads none after it).
+  const previousConnectors = previousProperties['GatewayConnectors'];
   const gatewayConnectorsInput = gatewayConnectorsChanged
-    ? this.convertGatewayConnectors(
+    ? (this.convertGatewayConnectors(
         properties['GatewayConnectors'] as Array<Record<string, unknown>> | undefined
-      )
+      ) ??
+      (desiredFromAwsReadback && Array.isArray(previousConnectors) && previousConnectors.length > 0
+        ? []
+        : undefined))
     : undefined;
 
   // CFn ForceNewDeployment `{EnableForceNewDeployment, ForceNewDeploymentNonce}`

@@ -31,6 +31,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeServiceRevisionsCommand } from '@aws-sdk/client-ecs';
 import type { ECSProvider } from '../ecs-provider.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
 import { projectDeclaredDriftPair, type FilledDefault } from '../../drift-declared-projection.js';
 import { isPermissionDenial } from '../../identity-read-denied.js';
@@ -168,11 +169,34 @@ export function declaresKey(properties: Bag | undefined, key: string): boolean {
 }
 
 /**
- * The declared `Monitoring` / `GatewayConnectors` as the PRIMARY deployment's
- * service revision holds them, read with one `DescribeServiceRevisions` call
- * only when the template declares either (no call otherwise). A revision that
- * cannot be found or read leaves both out, with a warning naming the cause:
- * `canonicalizeDriftPair` then leaves them uncompared on that read.
+ * go-to-k/cdkd#8554: whether this read also reads the revision members the
+ * template does not declare. Only a read against a recorded drift baseline
+ * does (`context.driftBaseline`: `cdkd drift`, its `--revert`, `state
+ * refresh-observed`, `import`), never one right after cdkd's own write
+ * (`afterOwnWrite`: the deploy's captures and the rollback replay's refresh)
+ * nor any other deploy-time read, which pass no drift baseline. So `deploy`
+ * makes no extra call; the EMR policies' rule (#8556).
+ */
+export function readsUndeclaredRevision(context: ReadCurrentStateContext | undefined): boolean {
+  return context?.driftBaseline !== undefined && context.afterOwnWrite !== true;
+}
+
+/** go-to-k/cdkd#8554: the revision members a record's template does not declare. */
+export function undeclaredRevisionKeys(properties: Bag | undefined): string[] {
+  return SERVICE_REVISION_KEYS.filter((key) => !declaresKey(properties, key));
+}
+
+/**
+ * `Monitoring` / `GatewayConnectors` as the PRIMARY deployment's service
+ * revision holds them, read with one `DescribeServiceRevisions` call only when
+ * the template declares either, or on a drift-path read
+ * ({@link readsUndeclaredRevision}, go-to-k/cdkd#8554); no call otherwise.
+ * A declared member reads as held (cleared: `{MetricConfigurations: []}` /
+ * `[]`); an undeclared one only while set (measured: a service created with
+ * none reads neither; `{metricConfigurations: []}` once cleared). A revision
+ * that cannot be found or read leaves a declared member out (uncompared on
+ * that read, `canonicalizeDriftPair`) and an undeclared one at the drift
+ * baseline's value, with a warning naming the cause.
  */
 export async function readDeclaredRevisionConfigs(
   this: ECSProvider,
@@ -181,9 +205,14 @@ export async function readDeclaredRevisionConfigs(
   serviceKey: string,
   primary: DeploymentLike | undefined,
   currentRevisions: ReadonlyArray<{ arn?: string | undefined }> | undefined,
-  properties: Bag | undefined
+  properties: Bag | undefined,
+  context?: ReadCurrentStateContext
 ): Promise<Bag> {
-  const keys = SERVICE_REVISION_KEYS.filter((key) => declaresKey(properties, key));
+  const undeclared = readsUndeclaredRevision(context) ? undeclaredRevisionKeys(properties) : [];
+  const keys = [
+    ...SERVICE_REVISION_KEYS.filter((key) => declaresKey(properties, key)),
+    ...undeclared,
+  ];
   if (keys.length === 0) return {};
   const notRead = (cause: string): Bag => {
     // Once per service and cause in a run: the deploy-time capture and drift
@@ -195,7 +224,12 @@ export async function readDeclaredRevisionConfigs(
         safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`
       );
     }
-    return {};
+    const kept: Bag = {};
+    for (const key of undeclared) {
+      const recorded = context?.driftBaseline?.[key];
+      if (recorded !== undefined) kept[key] = structuredClone(recorded);
+    }
+    return kept;
   };
   // The PRIMARY deployment's revision; with none to match (no PRIMARY
   // deployment, as under a CODE_DEPLOY or EXTERNAL controller), the service's
@@ -228,13 +262,19 @@ export async function readDeclaredRevisionConfigs(
   if (revision === undefined) return notRead('DescribeServiceRevisions returned no revision');
   const out: Bag = {};
   if (keys.includes('Monitoring')) {
-    out['Monitoring'] =
-      revision.monitoring != null
-        ? camelToPascalCaseKeys(revision.monitoring)
-        : { MetricConfigurations: [] };
+    const metrics = isBag(revision.monitoring) ? revision.monitoring['metricConfigurations'] : [];
+    if (!undeclared.includes('Monitoring') || (Array.isArray(metrics) && metrics.length > 0)) {
+      out['Monitoring'] =
+        revision.monitoring != null
+          ? camelToPascalCaseKeys(revision.monitoring)
+          : { MetricConfigurations: [] };
+    }
   }
   if (keys.includes('GatewayConnectors')) {
-    out['GatewayConnectors'] = camelToPascalCaseKeys(revision.gatewayConnectors ?? []);
+    const connectors = revision.gatewayConnectors ?? [];
+    if (!undeclared.includes('GatewayConnectors') || connectors.length > 0) {
+      out['GatewayConnectors'] = camelToPascalCaseKeys(connectors);
+    }
   }
   return out;
 }

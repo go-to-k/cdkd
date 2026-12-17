@@ -30,9 +30,10 @@ import {
   primaryDeploymentOf,
   readDeclaredRevisionConfigs,
   roleReadback,
+  undeclaredRevisionKeys,
 } from './service-readback.js';
 import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import {
   DEPLOYMENT_CONFIG_PRESERVE_KEYS_CAMEL,
@@ -48,10 +49,10 @@ import {
  * into the drift comparator's `ignorePaths`:
  *   - `ForceNewDeployment`: a write-only rollout trigger, not persisted
  *     service state.
- *   - `Monitoring` / `GatewayConnectors` / `Role` where the template does not
- *     declare them (go-to-k/cdkd#8510): the first two are read from the
- *     service revision, an extra call made only for a declared one, and
+ *   - `Role` where the template does not declare it (go-to-k/cdkd#8510):
  *     `roleArn` holds the service-linked role for a template that sets none.
+ *   - `Monitoring` / `GatewayConnectors` only for the type-level answer: a
+ *     record's are read from the service revision (#8510, #8554).
  * `ServiceConnectConfiguration` / `VolumeConfigurations` /
  * `VpcLatticeConfigurations` are read from the PRIMARY deployment
  * (`./service-readback.ts`).
@@ -62,7 +63,15 @@ export function getDriftUnknownPaths(
   properties?: Record<string, unknown>
 ): string[] {
   if (resourceType === 'AWS::ECS::Service') {
-    return ['ForceNewDeployment', ...undeclaredDriftKeys(SERVICE_DECLARED_ONLY_KEYS, properties)];
+    // go-to-k/cdkd#8554: an undeclared Monitoring / GatewayConnectors is read
+    // on the drift path and compared against unset
+    // (`getDriftAbsentMeansDefaultKeys`); skipped only for the type-level
+    // answer (no recorded properties), as the unsettled-convergence check asks.
+    const typeLevel = properties === undefined || Object.keys(properties).length === 0;
+    return [
+      'ForceNewDeployment',
+      ...undeclaredDriftKeys(typeLevel ? SERVICE_DECLARED_ONLY_KEYS : ['Role'], properties),
+    ];
   }
   return [];
 }
@@ -106,7 +115,8 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let read: Record<string, unknown> | ResourceNotFound | undefined;
   switch (resourceType) {
@@ -114,7 +124,7 @@ export async function readCurrentState(
       read = await this.readCurrentStateCluster(physicalId);
       break;
     case 'AWS::ECS::Service':
-      read = await this.readCurrentStateService(physicalId, properties);
+      read = await this.readCurrentStateService(physicalId, properties, context);
       break;
     case 'AWS::ECS::TaskDefinition':
       read = await this.readCurrentStateTaskDefinition(physicalId);
@@ -216,7 +226,8 @@ export async function readCurrentStateCluster(
 export async function readCurrentStateService(
   this: ECSProvider,
   physicalId: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   // Service physicalId can be either the composite form `<clusterArn>|<serviceName>`
   // or the service ARN. `createService` stores the ARN (which has no `|`), so a
@@ -416,7 +427,8 @@ export async function readCurrentStateService(
       s.serviceArn ?? `${s.clusterArn ?? cluster ?? ''}/${s.serviceName}`,
       primary,
       s.currentServiceRevisions,
-      properties
+      properties,
+      context
     )
   );
   const role = roleReadback(s.roleArn, properties?.['Role']);
@@ -528,3 +540,25 @@ export async function readCurrentStateTaskDefinition(
   result['Tags'] = tags;
   return result;
 }
+
+/**
+ * go-to-k/cdkd#8554: a Service's undeclared `Monitoring` / `GatewayConnectors`
+ * is at its default (none), so drift compares one AWS holds although the
+ * observed baseline lacks it, and `drift --revert` sends it absent:
+ * `updateService` clears Monitoring with `{metricConfigurations: []}` and,
+ * on a revert, GatewayConnectors with `[]`.
+ */
+export function getDriftAbsentMeansDefaultKeys(
+  resourceType: string,
+  properties: Record<string, unknown>
+): readonly string[] {
+  return resourceType === 'AWS::ECS::Service' ? undeclaredRevisionKeys(properties) : [];
+}
+
+/**
+ * go-to-k/cdkd#8554: the same keys are read on the drift path only
+ * (`readsUndeclaredRevision`), so an in-place update's capture carries the
+ * value a drift baseline recorded (`drift --accept`) instead of dropping it
+ * (`provisioning/drift-only-read-keys.ts`).
+ */
+export const getDriftOnlyReadKeys = getDriftAbsentMeansDefaultKeys;
