@@ -827,6 +827,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) Policies and ManagedPolicyArns configure the group. Sibling resources declare membership and foreign members block deletion (#6808).',
   ],
   [
+    'AWS::IAM::WorkloadIdentityTemplate',
+    '(a) PathPattern, AttestationPolicy or TemplateDefinition define how identities render. The provider holds the identity root.',
+  ],
+  [
     'AWS::IAM::OIDCProvider',
     '(a) Url, ClientIdList and ThumbprintList register an independent identity provider.',
   ],

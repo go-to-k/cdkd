@@ -503,7 +503,7 @@ Deleting one of these loses all data in it, whatever its state.
 | Runtime-written stores | `AWS::CloudFront::KeyValueStore`, `AWS::Connect::DataTable`, `AWS::APS::Workspace`, `AWS::Grafana::Workspace`, `AWS::BedrockAgentCore::Memory`, `AWS::Location::Tracker` |
 | Backup vaults | `AWS::Backup::BackupVault`, `AWS::Backup::LogicallyAirGappedBackupVault` |
 | Service domains holding records | `AWS::Cases::Domain`, `AWS::CustomerProfiles::Domain`, `AWS::DataZone::Domain`, `AWS::SageMaker::Domain`, `AWS::AgentRegistry::Registry`, `AWS::HealthAgent::Domain`, `AWS::SMSVOICE::NotifyConfiguration`, `AWS::WellArchitected::AgentProfile`, `AWS::WellArchitected::AgentOrganizationalProfile`, `AWS::Connect::Instance` |
-| Encryption keys | `AWS::CloudHSM::Cluster`, `AWS::KMS::Key`, `AWS::KMS::ReplicaKey`, `AWS::Transfer::HostKey` |
+| Encryption keys | `AWS::CloudHSM::Cluster`, `AWS::IAM::WorkloadIdentityProvider`, `AWS::KMS::Key`, `AWS::KMS::ReplicaKey`, `AWS::Transfer::HostKey` |
 | Source control / artifacts | `AWS::CodeCommit::Repository`, `AWS::CodeArtifact::Repository`, `AWS::CodeArtifact::Domain` |
 | Metadata catalog | `AWS::Glue::Database`, `AWS::Glue::Table` |
 | Retained records | `AWS::IoTSiteWise::Workspace`, `AWS::CloudWatch::Space`, `AWS::AIOps::InvestigationGroup`, `AWS::SES::MailManagerArchive`, `AWS::Rbin::Rule` |

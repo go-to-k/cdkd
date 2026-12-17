@@ -1523,6 +1523,9 @@ const LISTENER_CASE: TypeCase = {
           TrustStoreArn: `${ELBV2_PREFIX}:truststore/ts/0123456789abcdef`,
           IgnoreClientCertificateExpiry: false,
           AdvertiseTrustStoreCaNames: 'on',
+          ClientCertificateIdentityFilters: [
+            { Field: 'subject-cn', Action: 'accept', MatchType: 'exact', Value: 'client' },
+          ],
         },
         ListenerAttributes: [
           { Key: 'routing.http.response.server.enabled', Value: 'false' },
