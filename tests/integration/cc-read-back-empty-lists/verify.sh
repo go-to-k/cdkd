@@ -55,6 +55,9 @@
 #   3a'. #8183: edit only AmpApp's Description out of band; `drift --revert`
 #      lands and the headers stay (CustomHeaders is left out of the request,
 #      never re-sent in its read-back spelling).
+#   3d. #8485: create `MrKs`, a multi-region keyspace (CDKD_TEST_KS_TAG=a, after
+#      every drift phase), then change only its tag (b); the deploy must succeed
+#      and the tag land (the re-sent RegionList was refused).
 #   3c. #8183: after 3b (CustomHeaders no longer declared, the baseline the
 #      read-back JSON), the same edit and revert: the baseline goes wrapped
 #      as {"customHeaders": ...}.
@@ -638,6 +641,36 @@ echo "    AmpApp updated after CustomHeaders left the template; AWS kept the hea
 echo "==> Phase 3c: AmpApp CustomHeaders (no longer declared) edited out of band, then drift --revert (#8183, wrapped baseline)"
 amp_drift_revert undeclared
 
+# --- Phase 3d: a multi-region keyspace's tags-only update ------------------
+# go-to-k/cdkd#8485. Before the fix every update of MrKs re-sent the unchanged
+# RegionList and Keyspaces refused it ("No new replication region provided.").
+echo "==> Phase 3d: create MrKs (multi-region keyspace, tag a), then tag a -> b only"
+CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=after CDKD_TEST_KS_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL: creating MrKs failed" >&2; exit 1; }
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" ||
+  { echo "FAIL: could not read the state record before Phase 3d" >&2; exit 1; }
+MR_KS="$(read_state "s['resources']['MrKs']['physicalId']")"
+[ -n "${MR_KS}" ] || { echo "FAIL: no MrKs physicalId in state" >&2; exit 1; }
+if ! MR_REGIONS=$(aws keyspaces get-keyspace --keyspace-name "${MR_KS}" --region "${REGION}" \
+  --query 'length(replicationRegions)' --output text); then
+  echo "FAIL: could not read ${MR_KS}" >&2; exit 1
+fi
+[ "${MR_REGIONS}" = "2" ] ||
+  { echo "FAIL: ${MR_KS} is not multi-region (${MR_REGIONS} regions): Phase 3d proves nothing" >&2; exit 1; }
+CDKD_TEST_UPDATE=true CDKD_TEST_AMP_STEP=after CDKD_TEST_KS_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL [#8485]: MrKs's tags-only update failed (the unchanged RegionList was re-sent and refused)" >&2; exit 1; }
+if ! MR_ARN=$(aws keyspaces get-keyspace --keyspace-name "${MR_KS}" --region "${REGION}" \
+  --query 'resourceArn' --output text); then
+  echo "FAIL: could not read ${MR_KS} after Phase 3d" >&2; exit 1
+fi
+if ! MR_TAG=$(aws keyspaces list-tags-for-resource --resource-arn "${MR_ARN}" --region "${REGION}" \
+  --query "tags[?key=='cdkd-8485'].value | [0]" --output text); then
+  echo "FAIL: could not read ${MR_KS}'s tags" >&2; exit 1
+fi
+[ "${MR_TAG}" = "b" ] ||
+  { echo "FAIL [#8485]: MrKs's tag change never reached AWS (cdkd-8485=${MR_TAG})" >&2; exit 1; }
+echo "    MrKs tag b landed; the multi-region keyspace updated"
+
 # --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CONN_ARN="$(read_state "s['resources']['Conn']['physicalId']")"
@@ -653,6 +686,8 @@ assert_gone "table ${TABLE_ID} still exists after destroy" \
   aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name "${TABLE}" --region "${REGION}"
 assert_gone "keyspace ${KEYSPACE} still exists after destroy" \
   aws keyspaces get-keyspace --keyspace-name "${KEYSPACE}" --region "${REGION}"
+assert_gone "keyspace ${MR_KS} still exists after destroy" \
+  aws keyspaces get-keyspace --keyspace-name "${MR_KS}" --region "${REGION}"
 assert_gone "DMS event subscription ${DMS_SUB} still exists after destroy" \
   aws dms describe-event-subscriptions --subscription-name "${DMS_SUB}" --region "${REGION}"
 assert_gone "DocumentDB event subscription ${DOCDB_SUB} still exists after destroy" \

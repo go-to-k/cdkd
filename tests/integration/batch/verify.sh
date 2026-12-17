@@ -20,6 +20,9 @@
 #      Assert the deploy FAILS naming ReplaceComputeEnvironment, the
 #      environment keeps its ARN and FARGATE type, and its queue still points
 #      at it: nothing is deleted.
+#   2c/2d. #8485: create `BestFitEnv` (BEST_FIT, UpdateToLatestImageVersion;
+#      CDKD_TEST_BF_STATE=ENABLED), then change only its State (DISABLED): the
+#      deploy must succeed and AWS report DISABLED.
 #   3. Destroy + assert cdkd state is gone.
 #
 # Required env vars:
@@ -219,12 +222,36 @@ if [ "${KEPT_QUEUE_CE}" != "${KEPT_ARN}" ]; then
 fi
 echo "    refused under ReplaceComputeEnvironment: false; ${KEPT_ARN} and its queue untouched"
 
+# --- Phase 2c/2d: a State-only update of a BEST_FIT environment ----------
+# go-to-k/cdkd#8485. Before the fix the update re-sent the unchanged
+# ComputeResources (UpdateToLatestImageVersion is write-only) and Batch refused
+# it on a BEST_FIT environment, so every update of one failed.
+echo "==> Phase 2c: create BestFitEnv (BEST_FIT, UpdateToLatestImageVersion, ENABLED)"
+CDKD_TEST_UPDATE=true CDKD_TEST_BF_STATE=ENABLED env -u CDKD_TEST_FARGATE_FALSE_TYPE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+BF_ARN="$(output_of BestFitEnvironmentArn)"
+[ -n "${BF_ARN}" ] || { echo "FAIL: no BestFitEnvironmentArn output after Phase 2c" >&2; exit 1; }
+if [ "$(ce_field "${BF_ARN}" computeResources.allocationStrategy)" != "BEST_FIT" ]; then
+  echo "FAIL: #8485 premise: ${BF_ARN} is not a BEST_FIT environment" >&2
+  exit 1
+fi
+echo "==> Phase 2d: State ENABLED -> DISABLED only (must succeed)"
+CDKD_TEST_UPDATE=true CDKD_TEST_BF_STATE=DISABLED env -u CDKD_TEST_FARGATE_FALSE_TYPE node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes ||
+  { echo "FAIL [#8485]: BestFitEnv's State-only update failed (the unchanged ComputeResources was re-sent and refused)" >&2; exit 1; }
+BF_STATE="$(ce_field "${BF_ARN}" state)"
+if [ "${BF_STATE}" != "DISABLED" ]; then
+  echo "FAIL [#8485]: BestFitEnv's State change never reached AWS (state=${BF_STATE})" >&2
+  exit 1
+fi
+echo "    BestFitEnv disabled in place"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-for arn in "${NEW_FARGATE_ARN}" "${EC2_ARN}" "${KEPT_ARN}"; do
+for arn in "${NEW_FARGATE_ARN}" "${EC2_ARN}" "${KEPT_ARN}" "${BF_ARN}"; do
   LEFT=""
   for _ in $(seq 1 30); do
     LEFT="$(aws batch describe-compute-environments --compute-environments "${arn}" --region "${REGION}" --query "length(computeEnvironments[?status!='DELETED'])" --output text)"

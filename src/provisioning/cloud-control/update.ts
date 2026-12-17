@@ -89,7 +89,7 @@ import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
-import { keysCarryingNoWriteOnlyValue } from './nested-write-only-keys.js';
+import { keysCarryingNoWriteOnlyValue, writeOnlyKeysSent } from './nested-write-only-keys.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -358,7 +358,7 @@ export async function applyUpdateInIdLogScope(
         resourceType,
         cleanProperties,
         cleanPreviousProperties,
-        writeOnlyProperties
+        writeOnlyKeysSent(writeOnlyProperties, readable, cleanProperties, cleanPreviousProperties)
       );
       const previousWithoutWriteOnly = { ...cleanPreviousProperties };
       // go-to-k/cdkd#6824: such a key held as a secret reference never

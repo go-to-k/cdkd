@@ -35,7 +35,10 @@ import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create
 type PatchOp = { op: string; path: string; value?: unknown };
 type Bag = Record<string, unknown>;
 
-const TYPE = 'AWS::S3::Bucket';
+// The S3 bucket's shape under a type with no kept-when-omitted row: since
+// #8485 measured `AWS::S3::Bucket`, its row omits the key whatever this file's
+// conditions (cloud-control-nested-write-only-rows-8485.test.ts).
+const TYPE = 'AWS::S3Express::DirectoryBucket';
 const SCHEMA = JSON.stringify({
   writeOnlyProperties: [
     '/properties/LifecycleConfiguration/Rules/*/ExpiredObjectDeleteMarker',
