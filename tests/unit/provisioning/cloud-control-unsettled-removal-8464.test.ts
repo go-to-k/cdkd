@@ -408,10 +408,34 @@ describe('confirmLateApplyRevert over a removal, branch by branch (go-to-k/cdkd#
     await expect(confirmLateApplyRevert(context([]))).resolves.toBeDefined();
   });
 
-  it('a deploy (no revert) still reads a missing key as shown, whatever the context names', async () => {
+  it('a deploy re-adding a key the snapshot proves reads it missing as not held (#8509), and warns at the bound', async () => {
     const input = base({
       desired: { ...BASE, Extra: 'x' },
       context: { unsettledProperties: new Set(['Extra']), restoredReadModelKeys: new Set(['Extra']) },
+      read: async () => ({ ...BASE }),
+    });
+    const result = await confirmLateApplyRevert(input);
+    expect(result.leftUnsettled).toEqual(['Extra']);
+  });
+
+  it('a deploy never takes a read equal to the snapshot as shown: its snapshot is the value before it', async () => {
+    const input = base({
+      desired: { ...BASE, Extra: 'new' },
+      context: {
+        unsettledProperties: new Set(['Extra']),
+        restoredReadModelKeys: new Set(['Extra']),
+        restoredObservedProperties: { Extra: 'old' },
+      },
+      read: async () => ({ ...BASE, Extra: 'old' }),
+    });
+    const result = await confirmLateApplyRevert(input);
+    expect(result.leftUnsettled).toEqual(['Extra']);
+  });
+
+  it('a deploy with no snapshot-proven key still reads a missing key as shown (#8098)', async () => {
+    const input = base({
+      desired: { ...BASE, Extra: 'x' },
+      context: { unsettledProperties: new Set(['Extra']) },
       read: async () => ({ ...BASE }),
     });
     const result = await confirmLateApplyRevert(input);
@@ -531,6 +555,36 @@ describe('a revert re-adding a property the forward update removed (go-to-k/cdkd
   it('witness: with no snapshot holding the key, a missing key still reads as shown (#8098)', async () => {
     const { aws, provider } = await removeLagging();
     await revertWith(provider, ['Extra']);
+    aws.land();
+    expect(aws.visible).toEqual(BASE);
+  });
+});
+
+describe('a deploy re-adding a property an earlier removal may still undo (go-to-k/cdkd#8509)', () => {
+  /** The earlier deploy removes Extra; its write lags and #7099's detector leaves a removal out. */
+  async function removeLagging(): Promise<{ aws: EventualAws; provider: CloudControlProvider }> {
+    const aws = new EventualAws(WITH);
+    aws.serve();
+    const provider = newProvider();
+    await provider.update('Mw', 'w', TYPE, BASE, WITH);
+    expect(aws.pending).toEqual(BASE);
+    return { aws, provider };
+  }
+
+  it('named unsettled with its absence not held, the re-add is confirmed past the late removal', async () => {
+    const { aws, provider } = await removeLagging();
+    const result = await provider.update('Mw', 'w', TYPE, WITH, BASE, {
+      unsettledProperties: new Set(['Extra']),
+      restoredReadModelKeys: new Set(['Extra']),
+    });
+    aws.land();
+    expect(aws.visible).toEqual(WITH);
+    expect(result.leftUnsettled).toBeUndefined();
+  });
+
+  it('witness: an ordinary re-add is a handler no-op, and the removal lands after it', async () => {
+    const { aws, provider } = await removeLagging();
+    await provider.update('Mw', 'w', TYPE, WITH, BASE);
     aws.land();
     expect(aws.visible).toEqual(BASE);
   });
