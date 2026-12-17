@@ -12,6 +12,12 @@ import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-repla
  *   model's `[]`. `UsernameConfiguration` is the third create-time-only
  *   member of `createTimeOnlyChanges` in `providers/cognito/shared.ts`
  *   (go-to-k/cdkd#5358), the SDK provider's copy of this row.
+ * - `AWS::EC2::Instance` `BlockDeviceMappings`: "Resource of type
+ *   'EC2Instance' ... is not updatable with parameters provided"
+ *   (`NotUpdatable`) for a Tags-only patch plus a `remove` of a blank data
+ *   volume's read-back `Ebs.SnapshotId: ""`; the same Tags patch alone
+ *   succeeded (go-to-k/cdkd#8482). Only `DeleteOnTermination` changes in
+ *   place (go-to-k/cdkd#5446).
  */
 export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
   string,
@@ -21,6 +27,7 @@ export const CC_UPDATE_REFUSED_PATHS: ReadonlyMap<
     'AWS::Cognito::UserPool',
     [['AliasAttributes'], ['UsernameAttributes'], ['UsernameConfiguration']],
   ],
+  ['AWS::EC2::Instance', [['BlockDeviceMappings']]],
 ]);
 
 let registry: ReplacementRulesRegistry | undefined;

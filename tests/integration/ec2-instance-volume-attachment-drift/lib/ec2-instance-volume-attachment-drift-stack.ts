@@ -46,12 +46,15 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
         propagateTagsToVolumeOnCreation: phase === 'seed' ? true : undefined,
       });
       // go-to-k/cdkd#8477: a Cloud Control instance declaring its root (true)
-      // and /dev/sdb (false) in every phase: no deploy changes its mappings
-      // (#8484). verify.sh arms the seed copy's /dev/sdb before the recreate.
+      // and /dev/sdb (false). verify.sh arms the seed copy's /dev/sdb before
+      // the recreate. Phase 7b (#8482, #8484) adds a tag, then sets /dev/sdb
+      // true in a DeleteOnTermination-only deploy.
+      const armedTag = process.env.CDKD_TEST_ARMED_TAG;
       new ec2.CfnInstance(this, 'Armed', {
         imageId: process.env.CDKD_TEST_AMI,
         instanceType: 't3.micro',
         subnetId: subnet.ref,
+        tags: armedTag ? [{ key: 'Phase', value: armedTag }] : undefined,
         blockDeviceMappings: [
           {
             deviceName: '/dev/xvda',
@@ -59,7 +62,11 @@ export class Ec2InstanceVolumeAttachmentDriftStack extends cdk.Stack {
           },
           {
             deviceName: '/dev/sdb',
-            ebs: { volumeSize: 1, volumeType: 'gp3', deleteOnTermination: false },
+            ebs: {
+              volumeSize: 1,
+              volumeType: 'gp3',
+              deleteOnTermination: process.env.CDKD_TEST_ARMED_SDB_DOT === 'true',
+            },
           },
         ],
       });
