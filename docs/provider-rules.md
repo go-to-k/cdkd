@@ -1987,7 +1987,12 @@ update compares, or swallows a failed read, implements `readUnsettled`. One
 whose resource has in-progress states implements `unsettledInTransition`: the
 engine then refuses to diff a moving key, keeps it unsettled after an update
 until AWS shows the template's value, and `cdkd drift --accept` / `--revert`
-keep it too (#5487).
+keep it too (#5487). A key the update removes is settled by the provider's
+`unsettledValueSettled` verdict when it gives one; otherwise a rollback revert
+restoring a record that omits the key compares the read with the restored
+snapshot (`UpdateContext.restoredObservedProperties`), which a keep-on-removal
+restore sends, and a Cloud Control update confirms the removal over the late-apply
+window (#8464).
 
 An update that ADDS a named item to such a key (a DynamoDB index, a tag key, a
 Kinesis metric) calls `context?.markAttempted?.(path, [names])` right AFTER the
