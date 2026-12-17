@@ -1617,7 +1617,8 @@
         "local-engine-role-identity",
         "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",
-        "local-run-task-multi-container"
+        "local-run-task-multi-container",
+        "rds-dbinstance-backup-replication"
       ]
     },
     {

@@ -64,6 +64,22 @@ function declaredDestinationIds(properties: Record<string, unknown> | undefined)
 }
 
 /**
+ * Whether the record declares a replication whose every destination is named
+ * by `FileSystemId`: the user's own file systems, so nothing is left to name
+ * and the pre-delete read is skipped. EFS allows one destination per
+ * replication, so a declared one is the whole answer.
+ */
+export function everyDestinationDeclared(properties: Record<string, unknown> | undefined): boolean {
+  const config = properties?.['ReplicationConfiguration'] as { Destinations?: unknown } | undefined;
+  const destinations = config?.Destinations;
+  if (!Array.isArray(destinations) || destinations.length === 0) return false;
+  return destinations.every((d) => {
+    const id = (d as { FileSystemId?: unknown } | null)?.FileSystemId;
+    return typeof id === 'string' && id !== '';
+  });
+}
+
+/**
  * The destinations of the replication `fileSystemId` is the SOURCE of, from
  * a `DescribeReplicationConfigurations` answer, less the ones the template
  * declares by id. A file system that is only a destination names nothing:

@@ -5,6 +5,9 @@ import {
   DescribeSecurityGroupsCommand,
   EC2Client,
 } from '@aws-sdk/client-ec2';
+import { ECRClient } from '@aws-sdk/client-ecr';
+import { DescribeDBInstancesCommand, RDSClient, type DBInstance } from '@aws-sdk/client-rds';
+import { replicatedBackupsOf } from '../providers/rds/replicated-backups.js';
 import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
 import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -14,9 +17,16 @@ import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 import {
+  ECR_REPLICA_BILLING,
+  ecrReplicaSurvivors,
+  replicationRules,
+  repositoryNames,
+} from './ecr-replica-companions.js';
+import {
   EFS_REPLICA_BILLING,
   efsReplicaOrder,
   efsReplicaSurvivors,
+  everyDestinationDeclared,
   readEfsReplication,
 } from './efs-replica-companions.js';
 
@@ -52,6 +62,9 @@ export interface DeleteCompanionClients {
   lambda: () => Sender;
   ec2: () => Sender;
   efs: () => Sender;
+  rds: () => Sender;
+  /** ECR in `region` (a replication destination may be another region). */
+  ecrIn: (region: string) => Sender;
 }
 
 export interface DeleteCompanionDeps {
@@ -491,12 +504,79 @@ async function efsReplicaCompanions(
   deps: DeleteCompanionDeps,
   sink: CompanionSink
 ): Promise<void> {
+  if (everyDestinationDeclared(properties)) return;
   const read = await readEfsReplication(deps.clients.efs(), physicalId, deps.signal);
   const found = efsReplicaSurvivors(read, physicalId, properties, deps.region, deps.mask);
   if (found.survivors.length === 0 && found.unidentified.length === 0) return;
   sink.billing = EFS_REPLICA_BILLING;
   if (found.survivors.length > 0) sink.order = efsReplicaOrder(found.survivors);
   for (const s of found.survivors) sink.survivors.push({ what: s.what, commands: s.commands });
+  sink.unidentified.push(...found.unidentified);
+}
+
+/**
+ * `AWS::RDS::DBInstance` on the Cloud Control route (a template property
+ * routes it there, and the delete is not handed to the SDK provider):
+ * measured on #8546 (`providers/rds/replicated-backups.ts`, the SDK route's
+ * twin). The replicated automated backups stay `retained` in the other region.
+ */
+async function rdsReplicatedBackupCompanions(
+  physicalId: string,
+  _properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  let response: { DBInstances?: DBInstance[] };
+  try {
+    response = (await send(
+      deps,
+      deps.clients.rds(),
+      new DescribeDBInstancesCommand({ DBInstanceIdentifier: physicalId })
+    )) as typeof response;
+  } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault') return;
+    throw error;
+  }
+  const backups = replicatedBackupsOf(response.DBInstances?.[0]);
+  if (backups.length === 0) return;
+  const cmd = pasteableAwsCommand(deps.mask);
+  sink.billing =
+    'the replicated automated backups keep billing for their storage until they are deleted';
+  for (const b of backups) {
+    sink.survivors.push({
+      what: `the automated backups RDS replicated to ${b.region} (kept as retained backups)`,
+      commands: [
+        cmd`aws rds delete-db-instance-automated-backup --db-instance-automated-backups-arn ${b.arn} --region ${b.region}`,
+      ],
+    });
+  }
+}
+
+/**
+ * `AWS::ECR::ReplicationConfiguration`: measured on #8546 (see
+ * `ecr-replica-companions.ts`). The rules are read before the delete empties
+ * them; the destination repositories after nothing else links them.
+ */
+async function ecrReplicaCompanions(
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  const model =
+    (await ccModel(deps, 'AWS::ECR::ReplicationConfiguration', physicalId)) ?? properties;
+  const rules = replicationRules(model);
+  if (rules.length === 0) return;
+  const source = await repositoryNames(deps.clients.ecrIn(deps.region), deps.signal);
+  sink.billing = ECR_REPLICA_BILLING;
+  const found = await ecrReplicaSurvivors(
+    rules,
+    physicalId,
+    source,
+    (region) => repositoryNames(deps.clients.ecrIn(region), deps.signal),
+    deps.mask
+  );
+  sink.survivors.push(...found.survivors);
   sink.unidentified.push(...found.unidentified);
 }
 
@@ -551,6 +631,29 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
       'and CloudFormation; the destination file system left in its region',
     warnIfDeleteFails: true,
     routedToCloudControlBy: ['ReplicationConfiguration'],
+    namesSameServiceCopy: true,
+  },
+  'AWS::ECR::ReplicationConfiguration': {
+    service: 'ECR',
+    read: ecrReplicaCompanions,
+    findBy: (region) =>
+      `the repositories replication created in each destination region ` +
+      `(${hint`aws ecr describe-repositories --region ${region}`.render()}, with the destination's --region): ` +
+      `ECR names them as the source repositories`,
+    evidence:
+      '#8546: Cloud Control delete put an empty configuration; the replicated repository and its image stayed',
+    // The delete only empties the configuration: a failed attempt changed nothing.
+    namesSameServiceCopy: true,
+  },
+  'AWS::RDS::DBInstance': {
+    service: 'RDS',
+    read: rdsReplicatedBackupCompanions,
+    findBy: (region) =>
+      `the retained automated backups in the replication region ` +
+      `(${hint`aws rds describe-db-instance-automated-backups --region ${region}`.render()}, with that region's --region)`,
+    evidence:
+      '#8546: DeleteDBInstance (SkipFinalSnapshot, DeleteAutomatedBackups unset) left the us-east-2 replicated backups retained; the managed master secret went with it',
+    routedToCloudControlBy: ['Domain', 'DBSecurityGroups', 'TdeCredentialArn'],
     namesSameServiceCopy: true,
   },
 };
@@ -745,7 +848,7 @@ async function reportAfterFailedDelete(
   const service = row.service;
   if (capture.kind === 'unidentified') {
     logger.warn(
-      safeMsg`The delete of ${logicalId} (${resourceType}) did not finish (${failure}), and cdkd ` +
+      safeMsg`An attempt to delete ${logicalId} (${resourceType}) failed (${failure}), and cdkd ` +
         safeMsg`could not read beforehand what ${service} created for it (${capture.summary}). ` +
         safeMsg`The delete may already have removed what links it to them, so a re-run cannot ` +
         safeMsg`name them; what is left can keep billing. To find it, ` +
@@ -763,7 +866,7 @@ async function reportAfterFailedDelete(
   const unidentified = captured.unidentified ?? [];
   if (survivors.length === 0 && unidentified.length === 0) return;
   logger.warn(
-    safeMsg`The delete of ${logicalId} (${resourceType}) did not finish (${failure}). It may ` +
+    safeMsg`An attempt to delete ${logicalId} (${resourceType}) failed (${failure}). It may ` +
       safeMsg`already have removed what links it to resources ${service} created for it, so a ` +
       safeMsg`re-run cannot name them: they stay in AWS once ${logicalId} is deleted, as ` +
       safeMsg`CloudFormation's delete leaves them; cdkd does not delete them, and ` +
@@ -810,6 +913,18 @@ export async function defaultDeleteCompanionDeps(
       lambda: lazy(() => new LambdaClient({ ...ambientClientDefaults(), credentials, region })),
       ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), credentials, region })),
       efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), credentials, region })),
+      rds: lazy(() => new RDSClient({ ...ambientClientDefaults(), credentials, region })),
+      ecrIn: (() => {
+        const byRegion = new Map<string, ECRClient>();
+        return (r: string) => {
+          let client = byRegion.get(r);
+          if (client === undefined) {
+            client = new ECRClient({ ...ambientClientDefaults(), credentials, region: r });
+            byRegion.set(r, client);
+          }
+          return client;
+        };
+      })(),
     },
   };
 }

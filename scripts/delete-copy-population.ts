@@ -5,12 +5,14 @@
  * (`cc-delete-companion-population.ts`) reads only creations in ANOTHER
  * service, so an EFS replication destination never became a candidate.
  *
- * Read off the schema capture `tests/fixtures/cfn-create-handler-actions.json`:
- * a type is in the population when its CREATE handler holds an action that
- * copies (`Replicate*`, `Copy*`) or that creates, puts, adds, associates,
- * starts, updates or enables something named a replica, a replication, a
- * copy (`CreateSnapshotCopyConfiguration`), a multi-region or global
- * resource, or a cross-region one. The verbs are a
+ * Read off the schema captures `tests/fixtures/cfn-{create,update}-handler-actions.json`,
+ * `cfn-registry-property-shapes.json` and `cfn-registry-scalar-types.json`:
+ * a type is in the population when its CREATE or UPDATE handler holds an
+ * action that copies (`Replicate*`, `Copy*`) or that creates, puts, adds,
+ * associates, starts, updates or enables something named a replica, a
+ * replication, a copy (`CreateSnapshotCopyConfiguration`), a multi-region or
+ * global resource, or a cross-region one; or when its schema declares a
+ * property asking for a copy ({@link isCopyProperty}). The filters are a
  * candidate filter, not proof: a matched type may be a declared copy itself,
  * or name a replication it does not copy, so every type needs a verdict.
  *
@@ -34,25 +36,80 @@ export function isCopyAction(action: string): boolean {
 }
 
 /**
- * Every type of the capture in the population, with its copy actions,
- * sorted. Throws on an empty capture: a population read from nothing would
- * pass every check.
+ * A schema property that asks the service for a copy: a replica, a
+ * replication, a cross-region copy, a snapshot copy, a copy action or a
+ * destination region. Matched on the LAST path segment.
  */
-export function deleteCopyPopulation(createActionsJson: string): Map<string, readonly string[]> {
-  const creates = (JSON.parse(createActionsJson) as { createActions?: Record<string, unknown> })
-    .createActions;
-  if (creates === undefined || Object.keys(creates).length === 0) {
-    throw new Error('cfn-create-handler-actions.json lists no createActions');
+const COPY_PROPERTY = /Replica|Replication|CrossRegion|SnapshotCopy|CopyAction|DestinationRegion/;
+
+/** Segments the pattern matches that only REPORT or size a copy, never ask for one. */
+const NOT_A_COPY_PROPERTY = new Set([
+  'ReplicationStatus',
+  'ReplicationFactor',
+  'ReplicaStatus',
+  'ReplicationState',
+  // A count or a switch for replicas inside the same resource, deleted with it.
+  'NumReplicasPerShard',
+  'ReplicaCount',
+  'StandbyReplicas',
+  // A reference to a replication group, not a copy (`ElastiCache::Snapshot`).
+  'ReplicationGroupId',
+  'ReplicationGroupDescription',
+]);
+
+/** Whether a property path's last segment asks for a copy. */
+export function isCopyProperty(path: string): boolean {
+  const segment = (path.split('.').pop() ?? '').replace(/\[\]$/, '');
+  return COPY_PROPERTY.test(segment) && !NOT_A_COPY_PROPERTY.has(segment);
+}
+
+function actionsOf(json: string, key: string): Record<string, unknown> {
+  const byType = (JSON.parse(json) as Record<string, Record<string, unknown> | undefined>)[key];
+  if (byType === undefined || Object.keys(byType).length === 0) {
+    throw new Error(`the capture lists no ${key}`);
   }
-  const out = new Map<string, readonly string[]>();
-  for (const type of Object.keys(creates).sort()) {
-    const actions = creates[type];
-    const copies = (Array.isArray(actions) ? (actions as unknown[]) : [])
-      .filter((a): a is string => typeof a === 'string' && isCopyAction(a))
-      .sort();
-    if (copies.length > 0) out.set(type, copies);
+  return byType;
+}
+
+/**
+ * Every type in the population, with WHY (`create:<action>`,
+ * `update:<action>`, `property:<path>`), sorted. Three filters: the create
+ * handler's copy actions, the update handler's (a copy a property adds after
+ * the create), and the schema's copy properties (a copy the service makes
+ * later, asynchronously, or through an action the filters cannot spell:
+ * `Redshift::Cluster`'s `DestinationRegion`). Throws on an empty capture: a
+ * population read from nothing would pass every check.
+ */
+export function deleteCopyPopulation(
+  createActionsJson: string,
+  updateActionsJson: string,
+  /** Captures keyed `types` -> property path -> anything: object/array shapes and scalar types. */
+  propertyPathJsons: readonly string[]
+): Map<string, readonly string[]> {
+  const reasons = new Map<string, Set<string>>();
+  const add = (type: string, why: string): void => {
+    const set = reasons.get(type) ?? new Set<string>();
+    set.add(why);
+    reasons.set(type, set);
+  };
+  for (const [kind, json, key] of [
+    ['create', createActionsJson, 'createActions'],
+    ['update', updateActionsJson, 'updateActions'],
+  ] as const) {
+    for (const [type, actions] of Object.entries(actionsOf(json, key))) {
+      for (const a of Array.isArray(actions) ? (actions as unknown[]) : []) {
+        if (typeof a === 'string' && isCopyAction(a)) add(type, `${kind}:${a}`);
+      }
+    }
   }
-  return out;
+  for (const json of propertyPathJsons) {
+    for (const [type, paths] of Object.entries(actionsOf(json, 'types'))) {
+      for (const path of Object.keys((paths ?? {}) as Record<string, unknown>)) {
+        if (isCopyProperty(path)) add(type, `property:${path}`);
+      }
+    }
+  }
+  return new Map([...reasons].sort(([a], [b]) => a.localeCompare(b)).map(([t, w]) => [t, [...w].sort()]));
 }
 
 /** Why a type of the population leaves no service-created copy unnamed. */
@@ -66,7 +123,12 @@ export type CopyVerdictKind =
   /** The matched action names the type's own resource, not a copy of it. */
   | 'not-a-copy'
   /** The copy is in another service: #8232's population owns its verdict. */
-  | 'cross-service';
+  | 'cross-service'
+  /**
+   * Copies a schedule makes AFTER the create, kept on purpose with the
+   * originals it also makes (backups, snapshots): data the user keeps.
+   */
+  | 'runtime-data';
 
 export const DELETE_COPY_VERDICTS: Readonly<
   Record<string, { kind: CopyVerdictKind; evidence: string }>
@@ -128,7 +190,7 @@ export const DELETE_COPY_VERDICTS: Readonly<
   'AWS::DynamoDB::GlobalTable': {
     kind: 'removed',
     evidence:
-      'the delete handler deletes every replica table (dynamodb:DeleteTable); the MRSC case is go-to-k/cdkd#8541',
+      "cdkd's own delete removes every replica (src/provisioning/providers/dynamodb-globaltable/delete-replicas.ts); the MRSC case is go-to-k/cdkd#8541",
   },
   'AWS::DynamoDB::Table': {
     kind: 'not-a-copy',
@@ -187,10 +249,9 @@ export const DELETE_COPY_VERDICTS: Readonly<
     kind: 'cross-service',
     evidence: 'ec2:CopySnapshot copies an EBS snapshot, in the #8232 population',
   },
-  'AWS::RDS::Deployment': {
-    kind: 'removed',
-    evidence:
-      'the delete handler holds rds:DeleteDBInstance, DeleteDBCluster and DeleteGlobalCluster for what it created',
+  'AWS::RDS::DBCluster': {
+    kind: 'declared',
+    evidence: 'ReplicationSourceIdentifier makes the declared cluster itself a replica of its source',
   },
   'AWS::RDS::GlobalCluster': {
     kind: 'declared',
@@ -227,6 +288,61 @@ export const DELETE_COPY_VERDICTS: Readonly<
   'AWS::SecretsManager::Secret': {
     kind: 'removed',
     evidence:
-      'the delete removes every ReplicaRegions replica (secretsmanager:RemoveRegionsFromReplication), CloudFormation and cdkd alike',
+      "cdkd's own delete removes every replica region before DeleteSecret (src/provisioning/providers/secretsmanager-secret/delete.ts, RemoveRegionsFromReplication)",
+  },
+  'AWS::ARCRegionSwitch::Plan': {
+    kind: 'not-a-copy',
+    evidence:
+      'the Rds*ReadReplicaConfig steps act on declared databases when the plan runs; the plan copies nothing',
+  },
+  'AWS::AppConfig::DeploymentStrategy': {
+    kind: 'removed',
+    evidence:
+      'measured on #8546: ReplicateTo SSM_DOCUMENT saved an SSM document; the Cloud Control delete removed it',
+  },
+  'AWS::Backup::BackupPlan': {
+    kind: 'user-owned',
+    evidence:
+      'CopyActions copy recovery points into a destination vault the user declares',
+  },
+  'AWS::Bedrock::Guardrail': {
+    kind: 'not-a-copy',
+    evidence:
+      'CrossRegionConfig routes inference through a guardrail profile; copies nothing',
+  },
+  'AWS::DLM::LifecyclePolicy': {
+    kind: 'runtime-data',
+    evidence:
+      "cross-region copies are snapshots and AMIs the schedule makes after the create, kept like the source-region ones the policy's delete also keeps",
+  },
+  'AWS::Events::Endpoint': {
+    kind: 'not-a-copy',
+    evidence:
+      'ReplicationConfig replicates events between event buses the user declares',
+  },
+  'AWS::FSx::SnapmirrorPolicy': {
+    kind: 'not-a-copy',
+    evidence:
+      'a SnapMirror policy; copies run between volumes the user declares',
+  },
+  'AWS::ODB::OdbNetwork': {
+    kind: 'not-a-copy',
+    evidence:
+      'CrossRegionS3RestoreSources grants restore access; copies nothing',
+  },
+  'AWS::PaymentCryptography::Key': {
+    kind: 'removed',
+    evidence:
+      'measured on #8546: the us-east-2 replica of a ReplicationRegions key went to DELETE_COMPLETE with the Cloud Control delete',
+  },
+  'AWS::SageMaker::EndpointConfig': {
+    kind: 'not-a-copy',
+    evidence:
+      'CrossRegionTrafficConfig routes traffic; copies nothing',
+  },
+  'AWS::Synthetics::Canary': {
+    kind: 'removed',
+    evidence:
+      'measured on #8546: the Cloud Control delete removed the us-east-2 replica canary and its Lambda function',
   },
 };

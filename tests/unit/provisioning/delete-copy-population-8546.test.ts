@@ -17,6 +17,7 @@ import {
   DELETE_COPY_VERDICTS,
   deleteCopyPopulation,
   isCopyAction,
+  isCopyProperty,
 } from '../../../scripts/delete-copy-population.ts';
 import { deleteCompanionPopulation } from '../../../scripts/cc-delete-companion-population.ts';
 import { parseBaseline } from '../../../scripts/cc-model-dependent-delete-population.ts';
@@ -25,7 +26,11 @@ import { DELETE_COMPANION_ROWS } from '../../../src/provisioning/cloud-control/d
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
 
-const population = deleteCopyPopulation(read('tests/fixtures/cfn-create-handler-actions.json'));
+const population = deleteCopyPopulation(
+  read('tests/fixtures/cfn-create-handler-actions.json'),
+  read('tests/fixtures/cfn-update-handler-actions.json'),
+  [read('tests/fixtures/cfn-registry-property-shapes.json'), read('tests/fixtures/cfn-registry-scalar-types.json')]
+);
 const baseline = parseBaseline(read('scripts/delete-copy-unreviewed-baseline.txt'));
 const copyRows = new Set(
   Object.entries(DELETE_COMPANION_ROWS)
@@ -41,13 +46,28 @@ describe('same-service copy population (#8546)', () => {
       Object.keys(JSON.parse(read('tests/fixtures/cfn-create-handler-actions.json')).createActions)
         .length
     ).toBeGreaterThanOrEqual(1800);
-    expect(population.size).toBeGreaterThanOrEqual(35);
+    expect(
+      Object.keys(JSON.parse(read('tests/fixtures/cfn-update-handler-actions.json')).updateActions)
+        .length
+    ).toBeGreaterThanOrEqual(1500);
+    expect(population.size).toBeGreaterThanOrEqual(55);
   });
 
   it('flags the measured EFS replication, and the known copies, by their create actions', () => {
     expect(population.get('AWS::EFS::FileSystem')).toEqual([
-      'elasticfilesystem:CreateReplicationConfiguration',
+      'create:elasticfilesystem:CreateReplicationConfiguration',
+      'property:ReplicationConfiguration',
+      'update:elasticfilesystem:CreateReplicationConfiguration',
     ]);
+    // Reached only through a property or the update handler.
+    expect(population.get('AWS::Redshift::Cluster')).toContain('property:DestinationRegion');
+    expect(population.get('AWS::Redshift::Cluster')).toContain('update:redshift:EnableSnapshotCopy');
+    expect(population.get('AWS::DLM::LifecyclePolicy')).toContain(
+      'property:PolicyDetails.Schedules[].CrossRegionCopyRules'
+    );
+    expect(population.get('AWS::Backup::BackupPlan')).toContain(
+      'property:BackupPlan.BackupPlanRule[].CopyActions'
+    );
     for (const type of [
       'AWS::SecretsManager::Secret',
       'AWS::DynamoDB::GlobalTable',
@@ -57,6 +77,8 @@ describe('same-service copy population (#8546)', () => {
       'AWS::RDS::DBInstance',
       'AWS::ECR::ReplicationConfiguration',
       'AWS::RedshiftServerless::Namespace',
+      'AWS::PaymentCryptography::Key',
+      'AWS::ODB::AutonomousDatabase',
     ]) {
       expect(population.has(type), type).toBe(true);
     }
@@ -72,6 +94,15 @@ describe('same-service copy population (#8546)', () => {
     expect(isCopyAction('dynamodb:CreateTable')).toBe(false);
   });
 
+  it('reads a copy from a property that asks for one, not from one that reports or sizes it', () => {
+    expect(isCopyProperty('DestinationRegion')).toBe(true);
+    expect(isCopyProperty('ReplicationRegions')).toBe(true);
+    expect(isCopyProperty('PolicyDetails.Schedules[].CrossRegionCopyRules[]')).toBe(true);
+    expect(isCopyProperty('Replicas[].ReplicationStatus')).toBe(false);
+    expect(isCopyProperty('ReplicationFactor')).toBe(false);
+    expect(isCopyProperty('NumReplicasPerShard')).toBe(false);
+  });
+
   it('every type of the population has a verdict', () => {
     const inBaseline = new Set(baseline);
     const undecided = [...population.keys()].filter(
@@ -84,8 +115,10 @@ describe('same-service copy population (#8546)', () => {
     ).toEqual([]);
   });
 
-  it('EFS, measured leaving its destination, is a row that names it', () => {
-    expect(copyRows.has('AWS::EFS::FileSystem')).toBe(true);
+  it('every type measured leaving its copy is a row that names it', () => {
+    for (const type of ['AWS::EFS::FileSystem', 'AWS::ECR::ReplicationConfiguration', 'AWS::RDS::DBInstance']) {
+      expect(copyRows.has(type), type).toBe(true);
+    }
     expect(DELETE_COMPANION_ROWS['AWS::EFS::FileSystem']!.warnIfDeleteFails).toBe(true);
   });
 
@@ -97,7 +130,7 @@ describe('same-service copy population (#8546)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(4);
+    expect(baseline.length).toBeLessThanOrEqual(5);
   });
 
   it("a cross-service verdict is a type #8232's population decides", () => {

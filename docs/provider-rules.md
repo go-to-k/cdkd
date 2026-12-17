@@ -1809,6 +1809,9 @@ enabled, which prevents deletion of the destination.
 Deleting a replication source leaves a destination file system that EFS
 created, as CloudFormation's delete does. cdkd warns with its id, region and
 delete command. You can delete it after its replication teardown finishes.
+Likewise, deleting an ECR replication configuration leaves the repositories
+that replication created, and deleting an RDS instance keeps the automated
+backups it replicated to another region. cdkd names both.
 
 For an RDS instance restored from a snapshot, you can omit
 `DBSnapshotIdentifier` after creation. For a point-in-time restore, remove

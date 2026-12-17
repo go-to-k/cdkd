@@ -166,8 +166,18 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     await provider.delete('Src', SOURCE, EFS, {
       ReplicationConfiguration: { Destinations: [{ FileSystemId: DEST, Region: 'us-east-2' }] },
     });
-    expect(calls).toContain('DescribeReplicationConfigurationsCommand');
+    // EFS allows one destination per replication: a declared id is the whole answer.
+    expect(calls).not.toContain('DescribeReplicationConfigurationsCommand');
     expect(replicaWarnings()).toEqual([]);
+  });
+
+  it('still reads when a declared destination carries no FileSystemId', async () => {
+    cc();
+    await provider.delete('Src', SOURCE, EFS, {
+      ReplicationConfiguration: { Destinations: [{ Region: 'us-east-2' }, { FileSystemId: 'fs-0aaaaaaaaaaaaaaaa' }] },
+    });
+    expect(calls).toContain('DescribeReplicationConfigurationsCommand');
+    expect(replicaWarnings()).toHaveLength(1);
   });
 
   it('names nothing for a file system in no replication, or only a destination', async () => {
@@ -189,19 +199,21 @@ describe('Cloud Control delete of an EFS replication source names the destinatio
     expect(text).toContain('aws efs describe-file-systems --region us-east-2');
   });
 
-  it('a delete that fails part-way warns once, naming the destination; its successful retry does not repeat it', async () => {
+  it('a failed attempt warns once, naming the destination; its successful retry warns as a delete', async () => {
     cc(1);
     await expect(provider.delete('Src', SOURCE, EFS, {})).rejects.toThrow();
     let warned = replicaWarnings();
     expect(warned).toHaveLength(1);
-    expect(warned[0]).toContain('did not finish');
+    expect(warned[0]).toContain('An attempt to delete Src');
     expect(warned[0]).toContain(`aws efs delete-file-system --file-system-id ${DEST} --region us-east-2`);
     // The retry (the engine's withRetry) finds the replication gone: it reuses
-    // the first read and says nothing more.
+    // the first read, and its success says the destination is left.
     mockEfsSend.mockRejectedValue(notFound('ReplicationNotFound'));
     await provider.delete('Src', SOURCE, EFS, {});
     warned = replicaWarnings();
-    expect(warned).toHaveLength(1);
+    expect(warned).toHaveLength(2);
+    expect(warned[1]).toContain(`Deleted Src (${EFS})`);
+    expect(warned[1]).toContain(`aws efs delete-file-system --file-system-id ${DEST} --region us-east-2`);
     expect(calls.filter((c) => c === 'DescribeReplicationConfigurationsCommand')).toHaveLength(1);
   });
 
@@ -288,6 +300,26 @@ describe('SDK delete of an EFS file system that deletes its replication names th
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain('did not finish');
     expect(warned[0]).toContain(DEST);
+  });
+
+  it('a Ctrl-C during the teardown wait still names the destination, since the replication is gone', async () => {
+    efs(10);
+    REPLICATION_TEARDOWN_WAIT.intervalMs = 5_000;
+    const { InterruptedWaitError } = await import('../../../src/provisioning/interrupt-watch.js');
+    const watch = await import('../../../src/provisioning/interrupt-watch.js');
+    const spy = vi.spyOn(watch, 'startInterruptWatch').mockReturnValue({
+      isInterrupted: () => true,
+      onInterrupted: () => new InterruptedWaitError('EFS teardown'),
+      dispose: () => {},
+    } as never);
+    try {
+      await expect(new EFSProvider().delete('Src', SOURCE, EFS, {})).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    const warned = replicaWarnings();
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain(`aws efs delete-file-system --file-system-id ${DEST} --region us-east-2`);
   });
 
   it('never says EFS created a destination set up outside the template, and its gated commands too', async () => {

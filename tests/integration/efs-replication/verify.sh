@@ -237,6 +237,13 @@ aws efs describe-file-systems --region "${REGION}" --file-system-id "${OZ_DEST}"
 grep -Fq "EFS file system ${OZ_DEST} in ${REGION} (the replication destination)" "${DESTROY_LOG}" &&
   grep -Eq "aws( --profile [^ ]+)? efs delete-file-system --file-system-id ${OZ_DEST} --region ${REGION}" "${DESTROY_LOG}" ||
   { echo "FAIL [#8546]: the destroy did not name the One Zone replica ${OZ_DEST} it leaves" >&2; exit 1; }
+# Fail closed: the negative control below proves nothing on an empty id, or
+# when a failed read for Source only said it could not read.
+[ -n "${DESTINATION:-}" ] || { echo "FAIL [#8546]: no declared destination id to check" >&2; exit 1; }
+if grep -Eq "(Deleted|delete) Source \(AWS::EFS::FileSystem\).*(could not read|cannot name)" "${DESTROY_LOG}"; then
+  echo "FAIL [#8546]: the destroy could not read Source's replication, so the declared-destination check is vacuous" >&2
+  exit 1
+fi
 if grep -Fq "EFS file system ${DESTINATION} in" "${DESTROY_LOG}"; then
   echo "FAIL [#8546]: the destroy named the declared destination ${DESTINATION} as left behind" >&2
   exit 1

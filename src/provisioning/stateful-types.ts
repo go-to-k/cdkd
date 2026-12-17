@@ -652,6 +652,8 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
  *
  * `AWS::EFS::FileSystem`: measured on #8546. Deleting a replication source
  * deletes the replication and leaves the destination file system.
+ * `AWS::RDS::DBInstance`: measured on #8546. The automated backups it
+ * replicated to another region turn `retained` and stay.
  *
  * A stateful type whose delete has a `DELETE_COMPANION_ROWS` row has an entry
  * (`stateful-replace-leftovers-population-8241.test.ts`).
@@ -660,6 +662,10 @@ export const STATEFUL_REPLACE_LEFTOVERS: ReadonlyMap<string, string> = new Map([
   [
     'AWS::SageMaker::Domain',
     "the old domain's home EFS file system and its security groups are retained by AWS and keep billing",
+  ],
+  [
+    'AWS::RDS::DBInstance',
+    'when the old instance replicates its automated backups to another region, the replicated backups are retained by AWS and keep billing',
   ],
   [
     'AWS::EFS::FileSystem',

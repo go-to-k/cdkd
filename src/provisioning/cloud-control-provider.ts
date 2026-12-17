@@ -467,7 +467,8 @@ export class CloudControlProvider implements ResourceProvider {
     const kept = this.pendingDeleteCompanions.get(key);
     this.pendingDeleteCompanions.delete(key);
     let companions: CompanionCapture | undefined;
-    // go-to-k/cdkd#8546: set once a failed attempt warned, so no attempt warns twice.
+    // go-to-k/cdkd#8546: set once a failed attempt warned, so no failed attempt
+    // warns twice; a later success still warns.
     let warned = false;
     if (kept !== undefined && Date.now() - kept.failedAt <= COMPANION_RETRY_REUSE_MS) {
       companions = kept.capture;
@@ -528,7 +529,7 @@ export class CloudControlProvider implements ResourceProvider {
       }
       throw error;
     }
-    if (companions !== undefined && !warned) {
+    if (companions !== undefined) {
       await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
     }
     return result;

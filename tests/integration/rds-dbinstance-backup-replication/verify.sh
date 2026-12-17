@@ -435,10 +435,11 @@ assert_drift_clean "phase 3b"
 
 # --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy"
+DESTROY_LOG="$(mktemp)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force 2>&1 | tee "${DESTROY_LOG}"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 if gone_probe aws rds describe-db-instances --db-instance-identifier "${INSTANCE_ID}" --region "${REGION}"; then
   STATUS="gone"
@@ -457,6 +458,17 @@ echo "    OK: ${INSTANCE_ID} is ${STATUS}"
 
 LEFT="$(replicated_backups | sort -u)"
 echo "NOTE: replicated automated backups of ${INSTANCE_ID} left in ${DEST_REGION} after destroy: $(printf '%s' "${LEFT}" | grep -c . || true)"
+# go-to-k/cdkd#8546: RDS keeps the replicated backups (retained) when the
+# instance is deleted; the destroy must name them with their delete command.
+if [ -n "${LEFT}" ]; then
+  grep -Eq "aws( --profile [^ ]+)? rds delete-db-instance-automated-backup --db-instance-automated-backups-arn arn:aws[a-z-]*:rds:${DEST_REGION}:[0-9]+:auto-backup:[^ ]+ --region ${DEST_REGION}" "${DESTROY_LOG}" || {
+    echo "FAIL [#8546]: the destroy left replicated automated backups in ${DEST_REGION} without naming them" >&2
+    rm -f "${DESTROY_LOG}"
+    exit 1
+  }
+  echo "    OK [#8546]: the destroy named the replicated backups in ${DEST_REGION}"
+fi
+rm -f "${DESTROY_LOG}"
 if ! sweep_replicated_backups; then
   echo "FAIL: the sweep left replicated automated backups of ${INSTANCE_ID} in ${DEST_REGION}" >&2
   replicated_backups >&2 || true

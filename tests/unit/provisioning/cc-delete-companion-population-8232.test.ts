@@ -26,6 +26,7 @@ import { REMNANT_COMPANION_READERS } from '../../../src/provisioning/cloud-contr
 import { STATEFUL_REPLACE_LEFTOVERS } from '../../../src/provisioning/stateful-types.js';
 import { SDK_PROVIDER_NON_PROVISIONABLE_TYPES } from '../../../src/provisioning/unsupported-types.js';
 import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js';
+import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 
 const root = resolve(__dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -86,7 +87,7 @@ describe('ordinary-delete companion population (#8232)', () => {
     expect(baseline.filter((t) => !population.has(t))).toEqual([]);
     expect(baseline.length).toBe(new Set(baseline).size);
     // The ratchet's ceiling: a literal, lowered when a line leaves.
-    expect(baseline.length).toBeLessThanOrEqual(98);
+    expect(baseline.length).toBeLessThanOrEqual(97);
   });
 
   it('no type is both a row and leaves nothing', () => {
@@ -108,6 +109,7 @@ describe('ordinary-delete companion population (#8232)', () => {
   it("an SDK type's row names properties its provider routes to Cloud Control (#8546)", () => {
     const providers: Record<string, { unhandledByDesign: ReadonlyMap<string, ReadonlyMap<string, string>> }> = {
       'AWS::EFS::FileSystem': new EFSProvider(),
+      'AWS::RDS::DBInstance': new RDSProvider(),
     };
     for (const [type, row] of Object.entries(DELETE_COMPANION_ROWS)) {
       if (row.routedToCloudControlBy === undefined) continue;

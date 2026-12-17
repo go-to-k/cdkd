@@ -556,7 +556,15 @@ export async function deleteFileSystem(
       await warnReplicaLeft.call(this, logicalId, physicalId, replication, context);
   } catch (error) {
     // A Ctrl-C ends the wait as itself, not as an AWS delete failure.
-    if (isInterruptedWaitError(error)) throw replicationDeleted ? markDeleteStarted(error) : error;
+    if (isInterruptedWaitError(error)) {
+      // go-to-k/cdkd#8546: the replication is already gone, so this is the
+      // last chance to name its destination.
+      if (replicationDeleted) {
+        await warnReplicaLeft.call(this, logicalId, physicalId, replication, context, true);
+        throw markDeleteStarted(error);
+      }
+      throw error;
+    }
     if (error instanceof FileSystemNotFound) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
