@@ -9,7 +9,7 @@
  * here, independently of the record: the re-run advice appears exactly when
  * some failure may still clear, and every refused op is named for `--orphan`.
  * Only in-place reverts are recorded: a re-create's or a delete's refusal is
- * outside (#8479's negatives). A nested child's refusal: #8488.
+ * outside (#8479's negatives). A nested row counts through its child (#8488).
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -20,7 +20,11 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import { forgetRevertRefusals } from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import {
+  forgetRevertRefusals,
+  noteNestedRevertFailures,
+  noteRevertFailure,
+} from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 import { failedRollbackTail } from '../../../src/cli/commands/rollback/render.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -47,7 +51,11 @@ type Outcome = 'ok' | 'invalid' | 'throttle';
 const outcome = fc.constantFrom<Outcome>('ok', 'invalid', 'throttle');
 const failing = fc.constantFrom<Exclude<Outcome, 'ok'>>('invalid', 'throttle');
 
-/** What an SDK provider throws: its wrapper around the AWS error. */
+/**
+ * What an SDK provider throws: its wrapper around the AWS error. The name
+ * stands for the classifier's invalid class (`ValidationException` /
+ * `InvalidParameter*`); IAM itself words such a refusal otherwise.
+ */
 function sdkRefusal(kind: Exclude<Outcome, 'ok'>, type: string, logicalId: string, physicalId: string): Error {
   const aws =
     kind === 'invalid'
@@ -246,6 +254,61 @@ describe('#8470 class: re-run advice only while a failure may clear', () => {
         }
         if (result.failures > 0) expectTail(result.failures, refusedIds, throttled > 0);
       }),
+      { seed: SEED, numRuns: NUM_RUNS }
+    );
+  });
+
+  // go-to-k/cdkd#8488: a nested row fails when its child's revert does; it is
+  // permanent exactly when every failure inside the child is. The child's
+  // writer (`revertNestedChildFromJournal`) is pinned in nested-child-journal.test.ts.
+  it('a nested row beside the parent own in-place reverts', async () => {
+    const T = 'AWS::Cassandra::Table';
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(outcome, { minLength: 0, maxLength: 3 }),
+        fc.array(outcome, { minLength: 1, maxLength: 3 }),
+        async (parentTables, childOps) => {
+          forgetRevertRefusals(S, REGION);
+          const ids = parentTables.map((_, i) => `Tbl${i}`);
+          const update = vi.fn((logicalId: string) => {
+            const i = ids.indexOf(logicalId);
+            const o = parentTables[i]!;
+            return o === 'ok'
+              ? Promise.resolve({ physicalId: `ks|tbl${i}`, wasReplaced: false })
+              : Promise.reject(refusal(o, T, logicalId, `ks|tbl${i}`));
+          });
+          const ops = ids.map((id, i) => ({
+            logicalId: id,
+            changeType: 'UPDATE',
+            resourceType: T,
+            physicalId: `ks|tbl${i}`,
+            previousState: { physicalId: `ks|tbl${i}`, resourceType: T, properties: { A: 1 }, attributes: {}, dependencies: [] },
+          })) as CompletedOperation[];
+          const state: Record<string, ResourceState> = {};
+          ids.forEach((id, i) => {
+            state[id] = { physicalId: `ks|tbl${i}`, resourceType: T, properties: { A: 2 }, attributes: {}, dependencies: [] } as ResourceState;
+          });
+          const parent = await replayRollback(ops, state, S, ctxWith({ delete: vi.fn(), update, create: vi.fn() }, 'cc-api'), {});
+          // The child's replay as its writers leave it.
+          const child = `${S}~Nested`;
+          childOps.forEach((o, i) => {
+            if (o !== 'ok') noteRevertFailure(child, REGION, `C${i}`, o === 'invalid');
+          });
+          const childFailures = childOps.filter((o) => o !== 'ok').length;
+          noteNestedRevertFailures(child, REGION, childFailures);
+
+          const failures = parent.failures + (childFailures > 0 ? 1 : 0);
+          const refusedIds = ids.filter((_, i) => parentTables[i] === 'invalid');
+          const mayClear = parentTables.includes('throttle') || childOps.includes('throttle');
+          if (failures === 0) return;
+          const tail = failedRollbackTail(S, REGION, [], failures);
+          expect(/re-run the rollback/.test(tail)).toBe(mayClear);
+          expect(/\nRe-run with: cdkd rollback S$/.test(tail)).toBe(mayClear);
+          expect(/In nested stack S~Nested, AWS refused/.test(tail)).toBe(childOps.includes('invalid'));
+          const orphaned = /\nOr orphan with: cdkd rollback S((?: --orphan \w+)+)(?:\n|$)/.exec(tail)?.[1];
+          expect(orphaned?.split(' --orphan ').filter(Boolean).sort() ?? []).toEqual([...refusedIds].sort());
+        }
+      ),
       { seed: SEED, numRuns: NUM_RUNS }
     );
   });

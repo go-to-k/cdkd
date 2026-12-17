@@ -131,6 +131,12 @@ import {
 } from '../../../src/provisioning/resource-name.js';
 import { reserveStackCreateToken } from '../../../src/provisioning/providers/create-token-ledger.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
+import {
+  forgetRevertRefusals,
+  nestedRowsRefusedForGood,
+  noteNestedRevertFailures,
+  noteRevertFailure,
+} from '../../../src/deployment/rollback-executor/invalid-refusals.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -583,6 +589,28 @@ describe('revertNestedChildFromJournal (#3754)', () => {
 
     await expect(h.run('run-1')).rejects.toThrow(/1 of its operation\(s\) failed to revert/);
     expect(h.lockManager.releaseLock).toHaveBeenCalledWith(CHILD, REGION);
+  });
+
+  // go-to-k/cdkd#8488: the parent's tail and keeps read how the child failed.
+  it('records a child revert that failed only on reverts AWS refused as invalid, and not otherwise', async () => {
+    forgetRevertRefusals('Parent', REGION);
+    replay.failuresFor.add('Q');
+    replay.duringReplay = () => noteRevertFailure(CHILD, REGION, 'Q', true);
+    await expect(harness({ segments: [seg('run-1', ['Q'])] }).run('run-1')).rejects.toThrow(/failed to revert/);
+    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual(['Child']);
+
+    forgetRevertRefusals('Parent', REGION);
+    replay.failuresFor.add('R');
+    await expect(harness({ segments: [seg('run-1', ['Q', 'R'])] }).run('run-1')).rejects.toThrow(/2 of its operation/);
+    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
+
+    // A later successful revert of the child clears it.
+    replay.failuresFor.clear();
+    replay.duringReplay = undefined;
+    noteNestedRevertFailures(CHILD, REGION, 1);
+    await harness({ segments: [seg('run-1', ['Q'])] }).run('run-1');
+    expect(nestedRowsRefusedForGood('Parent', REGION)).toEqual([]);
+    forgetRevertRefusals('Parent', REGION);
   });
 
   it('holds the CHILD lock for the replay', async () => {

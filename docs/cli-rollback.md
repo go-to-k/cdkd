@@ -326,7 +326,9 @@ again helps:
   (Amazon Keyspaces cannot drop a column, for one), a re-run sends the same
   request: the message names the two ways out instead, a `cdkd deploy` of the
   version you want to keep, or `--orphan` for that resource, which keeps any
-  resource the rollback created that it still uses.
+  resource the rollback created that it still uses. A nested stack whose
+  revert failed only on such refusals is named the same way, with a deploy of
+  the top-level stack as its way out.
 - **An operation was skipped with a warning.** Its segment is removed from the
   journal, because a re-run would skip it again. A
   `ROLLBACK_RESOURCE_SKIPPED` event records it.

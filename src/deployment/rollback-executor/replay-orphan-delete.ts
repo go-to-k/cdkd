@@ -254,7 +254,12 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
     const one = holders.length === 1;
     // go-to-k/cdkd#8470: a reader AWS refused as an invalid request gets the
     // same request on a re-run, so the ways out are named, not the re-run.
-    const { refused, onlyRefused } = refusedHolders(stackName, ctx.region, holders, op.logicalId);
+    const { refused, nestedRows, onlyRefused } = refusedHolders(
+      stackName,
+      ctx.region,
+      holders,
+      op.logicalId
+    );
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not deleting created ${shownLogicalId(op.logicalId)} yet: ` +
@@ -269,7 +274,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
               ((readers?.settled.length ?? 0) > 0
                 ? safeMsg`but ${readers!.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers!)}, still ${readers!.settled.length === 1 ? 'uses' : 'use'} it: the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} decides what it keeps.`
                 : 'then deletes it.')) +
-          (refused.length > 0 ? refusedReadersWayOut(ctx, refused, onlyRefused) : ''),
+          refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows),
         'ROLLBACK_NEW_COPY_IN_USE'
       )
     );
