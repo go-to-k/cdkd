@@ -23,6 +23,9 @@
 #   2f. BillingMode PAY_PER_REQUEST beside a queue SQS refuses -> the rollback
 #      restores PROVISIONED (from the record's observed snapshot), its read
 #      capacity and its write auto-scaling
+#   2g. #8485: SeedTable8485 (write auto-scaling with SeedCapacity), moved to
+#      Cloud Control, its scaling target changed out of band, then a
+#      replica-tag-only update (--pin-cc-api): the target must stay.
 #   3. destroy                                 -> tables, mapping, function,
 #      Kinesis stream and state gone
 
@@ -68,6 +71,7 @@ KINESIS_STREAM="cdkd-gt-stream-view-type-7132"
 REMOVAL_TABLE="CdkdGlobalTableRemoval7538"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+SEED_TABLE="CdkdGlobalTableSeed8485"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 
@@ -77,6 +81,10 @@ cleanup() {
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws dynamodb delete-table --table-name "${TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
   aws dynamodb delete-table --table-name "${REMOVAL_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws dynamodb delete-table --table-name "${SEED_TABLE}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+    --resource-id "table/${SEED_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "${REGION}" >/dev/null 2>&1 || true
   aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
     --resource-id "table/${REMOVAL_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
     --region "${REGION}" >/dev/null 2>&1 || true
@@ -286,16 +294,55 @@ fi
 assert_removal_provisioned "Phase 2f" || exit 1
 echo "    OK: Phase 2f: the rollback restored PROVISIONED with its capacity and write auto-scaling"
 
+# --- Phase 2g: a tags-only update keeps an out-of-band scaling target (#8485) --
+M2G=viewtype,micro,back,removals
+seed_target() {
+  aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+    --resource-ids "table/${SEED_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity,MaxCapacity]' --output text
+}
+echo "==> Phase 2g: SeedTable8485 on Cloud Control, then a replica-tag-only update (#8485)"
+CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  --recreate-via-cc-api SeedTable8485 --force-stateful-recreation
+[ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.SeedTable8485.provisionedBy')" = "cc-api" ] ||
+  { echo "FAIL: #8485 premise: SeedTable8485 is not on the Cloud Control route" >&2; exit 1; }
+aws application-autoscaling register-scalable-target --service-namespace dynamodb \
+  --resource-id "table/${SEED_TABLE}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+  --min-capacity 2 --max-capacity 3 --region "${REGION}" >/dev/null
+OOB="$(seed_target)"
+[ "${OOB}" = "$(printf '2\t3')" ] || { echo "FAIL: #8485 premise: the out-of-band target reads '${OOB}', expected 2/3" >&2; exit 1; }
+CDKD_TEST_UPDATE="${M2G}" CDKD_TEST_SEED_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --pin-cc-api SeedTable8485
+SEED_ARN="$(aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}" --query 'Table.TableArn' --output text)"
+SEED_TAG_NOW="$(aws dynamodb list-tags-of-resource --resource-arn "${SEED_ARN}" --region "${REGION}" \
+  --query "Tags[?Key=='cdkd-8485'].Value | [0]" --output text)"
+[ "${SEED_TAG_NOW}" = "b" ] || { echo "FAIL: SeedTable8485's tag change never reached AWS (cdkd-8485=${SEED_TAG_NOW})" >&2; exit 1; }
+AFTER="$(seed_target)"
+if [ "${AFTER}" != "${OOB}" ]; then
+  echo "FAIL [#8485]: a tags-only update re-applied SeedTable8485's declared scaling target ($(tr '\t' / <<<"${OOB}") -> $(tr '\t' / <<<"${AFTER}"))" >&2
+  exit 1
+fi
+echo "    OK: Phase 2g: tag b landed; the out-of-band scaling target 2/3 kept"
+
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=viewtype,micro,back,removals node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 aws dynamodb wait table-not-exists --table-name "${TABLE}" --region "${REGION}"
 aws dynamodb wait table-not-exists --table-name "${REMOVAL_TABLE}" --region "${REGION}"
+aws dynamodb wait table-not-exists --table-name "${SEED_TABLE}" --region "${REGION}"
+assert_gone "table ${SEED_TABLE} remains" aws dynamodb describe-table --table-name "${SEED_TABLE}" --region "${REGION}"
 assert_gone "table ${TABLE} remains" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
 assert_gone "table ${REMOVAL_TABLE} remains" aws dynamodb describe-table --table-name "${REMOVAL_TABLE}" --region "${REGION}"
 TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
   --resource-ids "table/${REMOVAL_TABLE}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
 [ "${TARGETS_LEFT}" = "0" ] ||
   { echo "FAIL: ${REMOVAL_TABLE} still has ${TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
+SEED_TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+  --resource-ids "table/${SEED_TABLE}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
+[ "${SEED_TARGETS_LEFT}" = "0" ] ||
+  { echo "FAIL: ${SEED_TABLE} still has ${SEED_TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
 assert_gone "function ${CONSUMER} remains" aws lambda get-function --function-name "${CONSUMER}" --region "${REGION}"
 MAPPING_GONE=""
 for _ in $(seq 1 24); do

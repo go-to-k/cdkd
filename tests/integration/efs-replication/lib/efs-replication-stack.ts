@@ -37,5 +37,26 @@ export class EfsReplicationStack extends cdk.Stack {
       },
     });
     source.addDependency(destination);
+
+    // go-to-k/cdkd#8485: a One Zone replica (`AvailabilityZoneName`, write-only)
+    // the service creates, then a tags-only update (CDKD_TEST_OZ=a -> b).
+    // Re-sending the unchanged ReplicationConfiguration was refused on every
+    // update ("... can only be created or deleted not modified").
+    const oz = process.env.CDKD_TEST_OZ;
+    if (oz !== undefined) {
+      new cdk.CfnResource(this, 'OzSource', {
+        type: 'AWS::EFS::FileSystem',
+        properties: {
+          ...common,
+          FileSystemTags: [
+            { Key: 'Name', Value: id + '-oz' },
+            { Key: 'cdkd-8485', Value: oz },
+          ],
+          ReplicationConfiguration: {
+            Destinations: [{ Region: this.region, AvailabilityZoneName: cdk.Fn.sub('${AWS::Region}a') }],
+          },
+        },
+      });
+    }
   }
 }

@@ -755,6 +755,7 @@
         "fsx-windows",
         "generated-name-lifecycle",
         "globaltable-keyschema-replace",
+        "globaltable-stream-view-type",
         "glue-update-hardening",
         "healthimaging-stateful-update-fallback",
         "iam-recreate-reattach",
@@ -1584,9 +1585,11 @@
         "cc-write-only-kept-beside",
         "cc-write-only-reapplied-inputs",
         "ec2-instance-volume-attachment-drift",
+        "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
-        "eventbridge-archive"
+        "eventbridge-archive",
+        "globaltable-stream-view-type"
       ]
     },
     {
@@ -1652,11 +1655,13 @@
         "codebuild-project",
         "drift-cc-unset-keys",
         "ec2-instance-volume-attachment-drift",
+        "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive",
         "foreign-holder-creates",
         "generated-name-lifecycle",
+        "globaltable-stream-view-type",
         "iam-recreate-reattach",
         "iam-role-prefixed-name-update",
         "loggroup-never-expire-guard",

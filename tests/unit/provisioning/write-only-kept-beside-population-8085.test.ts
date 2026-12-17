@@ -90,7 +90,7 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
     const count = (kind: Pair['kind']): number => PAIRS.filter((p) => p.kind === kind).length;
     // Literals: a snapshot refresh or a row change that moves one shows here.
     expect({ measured: count('measured'), held: count('held'), unmeasured: count('unmeasured') }).toEqual({
-      measured: 13,
+      measured: 14,
       held: 12,
       unmeasured: 34,
     });
@@ -117,8 +117,13 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
         // key travelling with every sibling (#8485): a re-sent one re-adds it,
         // and a re-added one re-adds every other key of the row (never measured
         // beside it).
-        const { travelsWithEveryKey } = TABLE.get(type)!;
-        const expected = kind === 'measured' && travelsWithEveryKey.size > 0 ? [] : baseline;
+        const { row, travelsWithEveryKey, everyKeyExcept } = TABLE.get(type)!;
+        const dropped = [...travelsWithEveryKey].filter((k) => everyKeyExcept.get(k)?.has(key) !== true);
+        const listKeys = [...row].filter((k) => !travelsWithEveryKey.has(k));
+        const expected =
+          kind === 'measured' && dropped.length > 0
+            ? baseline.filter((k) => !dropped.includes(k) && !listKeys.includes(k))
+            : baseline;
         expect(deploy.sort()).toEqual([...expected].sort());
         expect(revert.sort()).toEqual([...expected].sort());
       }
@@ -127,16 +132,20 @@ describe('write-only keys re-sent beside an omitted one (go-to-k/cdkd#8085)', ()
 
   // Every ordered pair of keys of one row: the first changes, the second does
   // not. The unchanged one stays out only where measured apart.
-  const ROW_PAIRS = [...TABLE].flatMap(([type, { row, measuredApart }]) =>
+  // A key measured apart AND travelling with every sibling is kept only beside
+  // the siblings its rule excepts: cloud-control-nested-write-only-rows-8485
+  // pins those pairs (#8485).
+  const ROW_PAIRS = [...TABLE].flatMap(([type, { row, measuredApart, travelsWithEveryKey }]) =>
     [...row].flatMap((changed) =>
       [...row]
         .filter((kept) => kept !== changed)
+        .filter((kept) => !(measuredApart.has(kept) && travelsWithEveryKey.has(kept)))
         .map((kept) => [type, changed, kept, measuredApart.has(kept)] as const)
     )
   );
 
   it('counts the row pairs measured apart exactly', () => {
-    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([88, 1]);
+    expect([ROW_PAIRS.length, ROW_PAIRS.filter((p) => p[3]).length]).toEqual([92, 1]);
   });
 
   it.each(ROW_PAIRS)(

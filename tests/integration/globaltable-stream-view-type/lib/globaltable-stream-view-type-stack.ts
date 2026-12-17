@@ -88,6 +88,36 @@ export class GlobalTableStreamViewTypeStack extends cdk.Stack {
       doomed.addDependency(removalCfn);
     }
 
+    // go-to-k/cdkd#8485 (Phase 2g): a provisioned table whose write auto-scaling
+    // declares SeedCapacity (write-only), on the Cloud Control route, then a
+    // tags-only update (CDKD_TEST_SEED_TAG a -> b; a global table's tags live in
+    // its replica). Re-sending the unchanged WriteProvisionedThroughputSettings
+    // re-applied the declared scaling target over an out-of-band change.
+    const seedTag = process.env.CDKD_TEST_SEED_TAG;
+    if (seedTag !== undefined) {
+      new dynamodb.CfnGlobalTable(this, 'SeedTable8485', {
+        tableName: 'CdkdGlobalTableSeed8485',
+        attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
+        keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
+        billingMode: 'PROVISIONED',
+        writeProvisionedThroughputSettings: {
+          writeCapacityAutoScalingSettings: {
+            minCapacity: 1,
+            maxCapacity: 2,
+            seedCapacity: 1,
+            targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
+          },
+        },
+        replicas: [
+          {
+            region: this.region,
+            readProvisionedThroughputSettings: { readCapacityUnits: 1 },
+            tags: [{ key: 'cdkd-8485', value: seedTag }],
+          },
+        ],
+      }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    }
+
     const consumer = new lambda.Function(this, 'Consumer', {
       functionName: 'cdkd-gt-stream-view-type-consumer',
       runtime: lambda.Runtime.NODEJS_22_X,
