@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1507,
-    "unknown": 101,
+    "read": 1520,
+    "unknown": 88,
     "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
@@ -5444,51 +5444,51 @@
       "properties": [
         {
           "property": "AdditionalOsCapabilities",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BaseImageArn",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BaseImageVersion",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BuildRoleArn",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CodeArtifact",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CpuConfigurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Description",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EgressNetworkConnectors",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "EnvironmentVariables",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Hooks",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KmsKeyIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Logging",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Name",
@@ -5496,7 +5496,7 @@
         },
         {
           "property": "Resources",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Tags",
