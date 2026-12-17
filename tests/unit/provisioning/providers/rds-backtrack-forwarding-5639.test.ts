@@ -5,7 +5,8 @@
 // (`Translator.modifyDbClusterRequest`: a removed `true` sends `false`), then
 // waits for the forwarding status to settle on the value sent
 // (`BaseHandlerStd.isLocalWriteForwardingStabilized`); the readback reports
-// the window and the projected flag, never the write-only scalability type.
+// the window, the projected flag, and the scalability type when RDS reports it
+// (go-to-k/cdkd#8448).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const mockSend = vi.fn();
@@ -468,11 +469,12 @@ describe('RDSProvider AWS::RDS::DBCluster backtracking, write forwarding, scalab
       expect(state['EnableLocalWriteForwarding']).toBe(expected);
     });
 
-    it('reads the backtrack window, and never the write-only scalability type', async () => {
-      arm({ live: { BacktrackWindow: 3600, ClusterScalabilityType: 'standard' } });
+    // go-to-k/cdkd#8448: the scalability type when DescribeDBClusters reports it.
+    it('reads the backtrack window, and the scalability type when RDS reports it', async () => {
+      arm({ live: { BacktrackWindow: 3600, ClusterScalabilityType: 'limitless' } });
       const state = (await provider.readCurrentState('c-1', 'L', CLUSTER)) as Input;
       expect(state['BacktrackWindow']).toBe(3600);
-      expect(state).not.toHaveProperty('ClusterScalabilityType');
+      expect(state['ClusterScalabilityType']).toBe('limitless');
     });
 
     it('omits both when DescribeDBClusters reports neither', async () => {
@@ -480,6 +482,7 @@ describe('RDSProvider AWS::RDS::DBCluster backtracking, write forwarding, scalab
       const state = (await provider.readCurrentState('c-1', 'L', CLUSTER)) as Input;
       expect(state).not.toHaveProperty('BacktrackWindow');
       expect(state).not.toHaveProperty('EnableLocalWriteForwarding');
+      expect(state).not.toHaveProperty('ClusterScalabilityType');
     });
   });
 

@@ -122,6 +122,8 @@
 # unchanged.
 # go-to-k/cdkd#5707: phase 1a turns that declared Data API off out of band
 # and asserts `cdkd drift --revert` turns it back on and converges.
+# go-to-k/cdkd#8448: phase 1a-8448 does the same with the GlobalMemberCluster's
+# declared global write forwarding, which the read once left out.
 #
 # go-to-k/cdkd#5639 (DBCluster BacktrackWindow, EnableLocalWriteForwarding,
 # ClusterScalabilityType): the EngineCluster (aurora-mysql) declares
@@ -248,6 +250,8 @@ EVENTS_2B=""
 REVERT_1A_LOG=""
 # Phase 1a's revert identity snapshots (go-to-k/cdkd#6639), removed by cleanup.
 REVERT_1A_DIR=""
+REVERT_8448_LOG=""
+REVERT_8448_DIR=""
 # Phase 1c's captured deploy output (issue #4087), removed by cleanup likewise.
 DEPLOY_1C_LOG=""
 # Phase 2's captured deploy output (issue #1160 DBProxy arm), likewise.
@@ -358,6 +362,8 @@ cleanup() {
   [ -n "${DEPLOY_1C_LOG}" ] && rm -f "${DEPLOY_1C_LOG}"
   [ -n "${REVERT_1A_LOG}" ] && rm -f "${REVERT_1A_LOG}"
   [ -n "${REVERT_1A_DIR}" ] && rm -rf "${REVERT_1A_DIR}"
+  [ -n "${REVERT_8448_LOG}" ] && rm -f "${REVERT_8448_LOG}"
+  [ -n "${REVERT_8448_DIR}" ] && rm -rf "${REVERT_8448_DIR}"
   [ -n "${DEPLOY_2_LOG}" ] && rm -f "${DEPLOY_2_LOG}"
   [ -n "${DEPLOY_2C_LOG}" ] && rm -f "${DEPLOY_2C_LOG}"
   if [ -n "${OOB_INSTANCE_ID}" ]; then
@@ -1294,6 +1300,90 @@ if [ "${POST_ROW}" != "clean" ]; then
   exit 1
 fi
 echo "    OK: phase 1a: drift --revert turned the declared Data API back on, and ${SEC_LOGICAL} is drift-clean after it (#5707)"
+
+# --- Phase 1a-8448: drift reads the declared global write forwarding --------
+# go-to-k/cdkd#8448: DescribeDBClusters returns GlobalWriteForwardingRequested,
+# which the read once left out, so the GlobalMemberCluster's declared
+# EnableGlobalWriteForwarding: true was never compared: turning it off out of
+# band was not reported. Off out of band, drift must report it and
+# `drift --revert` must turn it back on.
+# usage: member_forwarding -> "<GlobalWriteForwardingRequested> <Status>", lower-cased
+member_forwarding() {
+  local out
+  out=$(aws rds describe-db-clusters --db-cluster-identifier "${GLOBAL_MEMBER_ID}" \
+    --region "${REGION}" --query "DBClusters[0].[GlobalWriteForwardingRequested || \`false\`, Status]" --output text) || return 1
+  printf '%s' "${out}" | tr '\t' ' ' | tr '[:upper:]' '[:lower:]'
+}
+# usage: wait_member_forwarding <want "true available" / "false available">
+# Two matching reads 20 s apart: right after ModifyDBCluster, RDS reports the
+# new request while the cluster still reads `available`, then goes `modifying`
+# (measured), and a ModifyDBCluster then is refused (InvalidDBClusterStateFault).
+wait_member_forwarding() {
+  local got="" i hits=0
+  for i in $(seq 1 60); do
+    got=$(member_forwarding) || return 1
+    if [ "${got}" = "$1" ]; then
+      hits=$((hits + 1))
+      [ "${hits}" -ge 2 ] && return 0
+    else
+      hits=0
+    fi
+    sleep 20
+  done
+  echo "FAIL: #8448: GlobalMemberCluster [GlobalWriteForwardingRequested, Status] is '${got}', want '$1' after 20 min" >&2
+  return 1
+}
+# usage: member_drift_row -> the GlobalMemberCluster's drift JSON section(s), as sec_drift_row
+member_drift_row() {
+  local out rc=0
+  out=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json) || rc=$?
+  case "${rc}" in
+    0|1|2) ;;
+    *) echo "FAIL: #8448: cdkd drift --json exited ${rc}" >&2; return 1 ;;
+  esac
+  printf '%s' "${out}" | jq -r --arg id GlobalMemberCluster '[.[] |
+    ((.drifted[]? | select(.logicalId == $id) | "drifted:" + ([.changes[].path] | sort | join(" "))),
+     (.clean[]? | select(.logicalId == $id) | "clean"),
+     (.deleted[]? | select(.logicalId == $id) | "deleted"),
+     (.notSupported[]? | select(.logicalId == $id) | "notSupported"),
+     (.skipped[]? | select(.logicalId == $id) | "skipped"),
+     (.notCompared[]? | select(.logicalId == $id) | "notCompared:" + .cause))] | join(",")' || return 1
+}
+echo "==> Phase 1a-8448: drift reports, and --revert restores, a declared global write forwarding turned off out of band (#8448)"
+wait_member_forwarding "true available"
+PRE_8448_ROW=$(member_drift_row)
+if [ "${PRE_8448_ROW}" != "clean" ]; then
+  echo "FAIL: #8448 premise: before the out-of-band change, drift reports GlobalMemberCluster as '${PRE_8448_ROW}', want 'clean'" >&2
+  exit 1
+fi
+aws rds modify-db-cluster --db-cluster-identifier "${GLOBAL_MEMBER_ID}" --no-enable-global-write-forwarding \
+  --apply-immediately --region "${REGION}" >/dev/null
+wait_member_forwarding "false available"
+OOB_8448_ROW=$(member_drift_row)
+if [ "${OOB_8448_ROW}" != "drifted:EnableGlobalWriteForwarding" ]; then
+  echo "FAIL: #8448: after turning global write forwarding off, drift reports GlobalMemberCluster as '${OOB_8448_ROW}', want 'drifted:EnableGlobalWriteForwarding' (the read does not compare GlobalWriteForwardingRequested)" >&2
+  exit 1
+fi
+REVERT_8448_LOG="$(mktemp)"
+REVERT_8448_DIR="$(mktemp -d)"
+revert_identity_snapshot "${REVERT_8448_DIR}/revert-ids-1-before" "${STACK}" GlobalMemberCluster || exit 1
+REVERT_8448_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --revert --yes >"${REVERT_8448_LOG}" 2>&1 || REVERT_8448_RC=$?
+revert_identity_verify "${REVERT_8448_DIR}/revert-ids-1-before" "${REVERT_8448_DIR}/revert-ids-1-after" 1 "${REVERT_8448_LOG}" || exit 1
+if [ "${REVERT_8448_RC}" -ne 0 ]; then
+  sed $'s/\x1b\\[[0-9;]*m//g' "${REVERT_8448_LOG}" >&2
+  echo "FAIL: #8448: drift --revert exited ${REVERT_8448_RC}, want 0" >&2
+  exit 1
+fi
+wait_member_forwarding "true available"
+POST_8448_ROW=$(member_drift_row)
+if [ "${POST_8448_ROW}" != "clean" ]; then
+  echo "FAIL: #8448: after the revert, drift reports GlobalMemberCluster as '${POST_8448_ROW}', want 'clean' (the revert must converge)" >&2
+  exit 1
+fi
+echo "    OK: phase 1a-8448: drift reported the global write forwarding turned off, and --revert turned it back on (#8448)"
 
 # --- Phase 1b: Tags on the DBProxyTargetGroup (issue #4087) -----------
 TG_ARN=$(tg_field .physicalId)
