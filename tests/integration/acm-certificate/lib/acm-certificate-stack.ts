@@ -91,6 +91,21 @@ export class AcmCertificateStack extends cdk.Stack {
       });
     }
 
+    // Phase 6 (go-to-k/cdkd#8510): a certificate declaring both
+    // ValidationMethod and a DomainValidationOptions entry, present only
+    // under `CDKD_TEST_DVO=1`. The entry names no HostedZoneId (no zone the
+    // account controls) and no ValidationDomain, so it is not sent to ACM,
+    // which lists the domain's validation entry anyway: the drift read
+    // compares it. The domain contains `cdkd-integ-<stack>`, so the trap's
+    // leak sweep covers it.
+    if (process.env['CDKD_TEST_DVO'] === '1') {
+      new acm.CfnCertificate(this, 'DvoCertificate', {
+        domainName: `dvo.${domain}`,
+        validationMethod: 'DNS',
+        domainValidationOptions: [{ domainName: `dvo.${domain}` }],
+      });
+    }
+
     new cdk.CfnOutput(this, 'CertificateArn', {
       value: cert.certificateArn,
       description: 'ARN of the test ACM certificate (PENDING_VALIDATION — synthetic domain)',
