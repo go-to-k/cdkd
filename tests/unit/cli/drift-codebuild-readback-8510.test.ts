@@ -516,6 +516,34 @@ describe("a CodeBuild project's webhook, source auth and registry credential on 
 });
 
 describe('a CodeBuild baseline captured before the read returned them (go-to-k/cdkd#8510)', () => {
+  it('a webhook deleted out of band is reported against the template, and the revert re-creates it (parent review of #8523)', async () => {
+    const resource = await legacy(declaringTemplate());
+    delete live.project['webhook'];
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Triggers.FilterGroups', 'Triggers.Webhook']);
+    cbSend.mockClear();
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(sent('CreateWebhookCommand')).toHaveLength(1);
+    expect(hook()).toBeDefined();
+    expect(exitCode()).toBe(0);
+  });
+
+  it('a filter changed out of band is reported against the template', async () => {
+    const resource = await legacy(declaringTemplate());
+    hook()!['filterGroups'] = [[{ type: 'EVENT', pattern: 'PUSH', excludeMatchedPattern: false }]];
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Triggers.FilterGroups']);
+  });
+
+  it('a template naming no Webhook completes nothing: a live webhook is not compared', async () => {
+    live.project = liveFor(bareTemplate());
+    const resource = await legacy(bareTemplate());
+    live.project['webhook'] = { pullRequestBuildPolicy: structuredClone(DEFAULT_POLICY), status: 'ACTIVE' };
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
   it('an OAUTH secondary auth completed into a legacy baseline is clean and never printed (review of #8523)', async () => {
     const token = 'oauth-secondary-token-8510';
     const template = declaringTemplate();

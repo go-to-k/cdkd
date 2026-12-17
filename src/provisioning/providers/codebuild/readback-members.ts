@@ -11,14 +11,15 @@ import type { RegistryCredential, SourceAuth, Webhook } from '@aws-sdk/client-co
  * verbatim: a CodeStar / CodeConnections connection ARN, or the Secrets
  * Manager secret ARN (`CreateProject` refuses a secret NAME here). An `OAUTH`
  * auth uses the account's stored credential; its read was not measured (it
- * needs an account-level OAuth connection), and drift compares its `Type`
- * only (`withoutOAuthResource`).
+ * needs an account-level OAuth connection), so its `resource`, which is no
+ * ARN, is never read into the bag (nor stored in an observed baseline), and
+ * drift compares its `Type` only (`withoutOAuthResource` strips a template's).
  */
 export function cfnSourceAuth(auth: SourceAuth | undefined): Record<string, unknown> | undefined {
   if (auth === undefined) return undefined;
   const out: Record<string, unknown> = {};
   if (auth.type !== undefined) out['Type'] = auth.type;
-  if (auth.resource !== undefined) out['Resource'] = auth.resource;
+  if (auth.resource !== undefined && auth.type !== 'OAUTH') out['Resource'] = auth.resource;
   return out;
 }
 

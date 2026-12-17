@@ -575,6 +575,20 @@ describe('CodeBuildProvider', () => {
       ));
 
       expect((state?.['Source'] as Record<string, unknown>)['Auth']).toEqual({ Type: 'OAUTH' });
+
+      // An OAUTH resource is never read into the bag (parent review of #8523).
+      mockSend.mockResolvedValue({
+        projects: [
+          {
+            name: 'my-project',
+            source: { type: 'GITHUB', location: 'https://github.com/example/repo.git', auth: { type: 'OAUTH', resource: 'tok-8510' } },
+            environment: { type: 'LINUX_CONTAINER', image: 'aws/codebuild/standard:7.0', computeType: 'BUILD_GENERAL1_SMALL' },
+          },
+        ],
+        projectsNotFound: [],
+      });
+      const withResource = bagOf(await provider.readCurrentState('my-project', 'MyProject', 'AWS::CodeBuild::Project'));
+      expect((withResource?.['Source'] as Record<string, unknown>)['Auth']).toEqual({ Type: 'OAUTH' });
     });
   });
 

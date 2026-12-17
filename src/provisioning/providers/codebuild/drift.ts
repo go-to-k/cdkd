@@ -37,7 +37,11 @@ export function canonicalizeDriftPair(
 ): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
   if (resourceType !== TYPE) return { baseline, aws };
   const triggers = withoutUnmanagedTriggers(
-    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), template, aws),
+    withTriggersFromTemplate(
+      withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), template, aws),
+      template,
+      aws
+    ),
     aws
   );
   return canonicalizeS3LogsEncryption(triggers.baseline, triggers.aws);
@@ -91,6 +95,37 @@ function withSecondaryAuthFromTemplate(
     return withoutOAuthResource({ ...element, Auth: structuredClone(auth) });
   });
   return changed ? { ...bag, SecondarySources: completed } : bag;
+}
+
+/**
+ * go-to-k/cdkd#8510: complete a baseline captured before the read returned
+ * the webhook (one with no `Triggers`: the current read always emits it) from
+ * a template `Triggers` that names `Webhook`, so a webhook deleted or changed
+ * out of band on an existing stack is reported. The members the template does
+ * not declare take the live value (AWS fills a pull-request build policy on
+ * every new webhook, measured), and the result is put through
+ * {@link canonicalizeTriggers} like the per-side pass. A template naming no
+ * `Webhook` manages nothing and completes nothing; one holding a
+ * `{{resolve:...}}` reference or cdkd's mask is not what AWS holds, so it is
+ * left uncompared until the next capture. Returns the input by identity when
+ * nothing applies.
+ */
+function withTriggersFromTemplate(
+  bag: Record<string, unknown>,
+  template: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  if ('Triggers' in bag) return bag;
+  const declared = template['Triggers'];
+  if (!isPlainObject(declared) || declared['Webhook'] == null) return bag;
+  if (mentionsDynamicReference(JSON.stringify(declared)) || mentionsMask(declared)) return bag;
+  const live = aws['Triggers'];
+  const webhook = coerceCfnBoolean(declared['Webhook']);
+  const completed =
+    webhook === true && isPlainObject(live) && live['Webhook'] === true
+      ? { ...structuredClone(live), ...structuredClone(declared) }
+      : structuredClone(declared);
+  return { ...bag, Triggers: canonicalizeTriggers(completed) };
 }
 
 /**
