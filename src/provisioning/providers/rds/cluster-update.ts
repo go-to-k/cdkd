@@ -1,4 +1,4 @@
-import { cdkdRemedy } from '../../../utils/pasteable-command.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import {
   DescribeGlobalClustersCommand,
   ModifyDBClusterCommand,
@@ -247,7 +247,7 @@ export async function updateDBCluster(
   ) {
     throw markNonRetryable(
       new ProvisioningError(
-        `${resourceType} ${logicalId}: drift --revert cannot restore ReplicationSourceIdentifier: ModifyDBCluster has no such member, so a cluster promoted or re-pointed out of band cannot be made a replica of its recorded source again. Replace the cluster, or record the live value with ${cdkdRemedy('cdkd drift', '--accept')}`,
+        `${resourceType} ${logicalId}: drift --revert cannot restore ReplicationSourceIdentifier: ModifyDBCluster has no such member, so a cluster promoted or re-pointed out of band cannot be made a replica of its recorded source again. Replace the cluster, or record the live value with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`,
         resourceType,
         logicalId,
         physicalId
@@ -896,7 +896,7 @@ export async function planGlobalClusterUpdate(
   // keeping the previous side would record the read's absence and hide it.
   // Its message names the revert's own remedies: the template still matches
   // the record, so a deploy plans no change (go-to-k/cdkd#7362).
-  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached from it or moved to another out of band keeps its current membership. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with ${cdkdRemedy('cdkd drift', '--accept')}`;
+  const revertRefusal = `drift --revert cannot restore GlobalClusterIdentifier: cdkd never adds an existing DB cluster to a global cluster, so a cluster detached from it or moved to another out of band keeps its current membership. Replace the cluster (for example with a new DBClusterIdentifier), or record the live membership with ${proseQuoted(cdkdRemedy('cdkd drift', '--accept'))}`;
   if (!stateBorne || context?.desiredFromAwsReadback === true) {
     throw markNonRetryable(
       new ProvisioningError(
