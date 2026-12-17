@@ -868,21 +868,6 @@ export interface ResourceProvider {
   ): readonly string[];
 
   /**
-   * Top-level keys `readCurrentState` reads only on a drift-path read (one
-   * given `context.driftBaseline`), never right after cdkd's own write, so a
-   * deploy makes no call for them (go-to-k/cdkd#8554: an EMR cluster's
-   * undeclared policies). A value the previous baseline holds for such a key
-   * (recorded by `drift --accept` or `state refresh-observed`) is carried
-   * into an in-place update's capture and the rollback replay's refresh,
-   * when both the previous and the new `properties` name the key here
-   * (`provisioning/drift-only-read-keys.ts`). Pure, no AWS call.
-   */
-  getDriftOnlyReadKeys?(
-    resourceType: string,
-    properties: Record<string, unknown>
-  ): readonly string[];
-
-  /**
    * Name the drift positions a secret-bearing template position MOVES to when
    * {@link canonicalizeDriftProperties} / {@link canonicalizeDriftPair} (or the
    * readback itself) puts its value somewhere else (go-to-k/cdkd#5332). Step

@@ -33,6 +33,7 @@ import type {
 } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
 import { projectDeclaredDriftPair } from '../drift-declared-projection.js';
+import type { DriftOnlyReadKeysSource } from '../drift-only-read-keys.js';
 import {
   DEFAULT_MAX_WAIT_MS,
   DEFAULT_POLL_INTERVAL_MS,
@@ -210,7 +211,7 @@ const CLUSTER_READBACK_KEYS = [
  * to the polling ceiling (mirrors `CustomResourceProvider` / `FSxFileSystem
  * Provider`), so slow EMR creates/terminates don't require `--resource-timeout`.
  */
-export class EMRClusterProvider implements ResourceProvider {
+export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   client: EMRClient | undefined;
   createClient: EMRClient | undefined;
   readonly providerRegion = ambientRegion();
