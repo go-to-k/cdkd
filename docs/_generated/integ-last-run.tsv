@@ -254,7 +254,7 @@ elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph cl
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
-emr-cluster	2026-12-17T05:59:11Z	PASS	2410	verify.sh	rc ok, orph clean; re-run after #8507 Phase 3 fix
+emr-cluster	2026-12-17T08:09:10Z	PASS	2229	verify.sh	rc ok, orph clean; #8526 head fb65ce6
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed
@@ -488,7 +488,7 @@ pipes-input-template-removal	2026-12-12T05:20:51Z	PASS	185	verify.sh	#8092 PR #8
 profile-region-default	2026-11-29T11:45:02Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
 propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
-rds-aurora	2026-12-14T11:06:59Z	PASS	4228	verify.sh	PR 8297: after #8307, untouched stack clean, destroy ok, orph clean
+rds-aurora	2026-12-17T06:38:11Z	PASS	4469	verify.sh	rc ok, orph clean, re-run after #8501
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-11T04:31:04Z	PASS	4999	verify.sh	rc ok, orph clean (#8023 EngineLifecycleSupport reset)

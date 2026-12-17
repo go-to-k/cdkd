@@ -217,6 +217,8 @@ describe('DocumentDB / Neptune DBCluster (docdb/read-state.ts, neptune/read-stat
     expect(rdsUnordered.call(stub, 'AWS::RDS::DBCluster')).toEqual([
       'EnableCloudwatchLogsExports',
       'AssociatedRoles',
+      // go-to-k/cdkd#8448: the zones RDS reads back, in its own order.
+      'AvailabilityZones',
     ]);
   });
 });
