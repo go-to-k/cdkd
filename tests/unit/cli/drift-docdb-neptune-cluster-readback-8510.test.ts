@@ -513,7 +513,7 @@ describe('AWS::DocDB::DBCluster members the reads return (go-to-k/cdkd#8510)', (
     expect(saved).not.toHaveBeenCalled();
   });
 
-  it('drift --accept of a detached membership records the live read, and the next deploy plans no re-join', async () => {
+  it('drift --accept of a detached membership records the live read, keeps the template intent, and reads clean after', async () => {
     mockGetState.mockResolvedValue(
       docdb({ GlobalClusterIdentifier: 'g-1' }, current({ GlobalClusterIdentifier: 'g-1' }))
     );
