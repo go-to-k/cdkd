@@ -556,8 +556,10 @@ assert_no_drift "Phase 1 after restoring compaction"
 # captured before the read (no key) compares clean. The state is restored
 # byte for byte afterwards.
 ORIG_8448_STATE="$(mktemp)"
-aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ORIG_8448_STATE}" >/dev/null
-CAPTURED_8448_CLASS="$(jq -r '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass // "MISSING"' "${ORIG_8448_STATE}")"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${ORIG_8448_STATE}" >/dev/null \
+  || { rm -f "${ORIG_8448_STATE}"; echo "FAIL: could not save the state before Phase 1a' (issue #8448)" >&2; exit 1; }
+CAPTURED_8448_CLASS="$(jq -r '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass // "MISSING"' "${ORIG_8448_STATE}")" \
+  || { rm -f "${ORIG_8448_STATE}"; echo "FAIL: could not parse the saved state before Phase 1a' (issue #8448)" >&2; exit 1; }
 if [ "${CAPTURED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
   echo "FAIL: IcebergTable's observed baseline holds storage class '${CAPTURED_8448_CLASS}', expected 'INTELLIGENT_TIERING' (issue #8448: the read does not return StorageClassConfiguration)" >&2
   rm -f "${ORIG_8448_STATE}"
@@ -573,8 +575,9 @@ fail_8448() { # usage: fail_8448 <message> [<output>]: restore the state, then f
 seed_8448_state() { # usage: seed_8448_state <jq filter over the original state>
   local seeded
   seeded="$(mktemp)"
-  jq "$1" "${ORIG_8448_STATE}" > "${seeded}"
-  aws s3 cp "${seeded}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+  jq "$1" "${ORIG_8448_STATE}" > "${seeded}" || { rm -f "${seeded}"; fail_8448 "could not build the seeded state (issue #8448)"; }
+  aws s3 cp "${seeded}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null \
+    || { rm -f "${seeded}"; fail_8448 "could not upload the seeded state (issue #8448)"; }
   rm -f "${seeded}"
 }
 seed_8448_state '.resources.IcebergTable.observedProperties.StorageClassConfiguration.StorageClass = "STANDARD"'
@@ -620,7 +623,8 @@ if [ "${CLEAN_8448_RC}" -ne 0 ]; then
   fail_8448 "cdkd drift exited ${CLEAN_8448_RC} on a baseline captured before the storage class was read, expected 0 (issue #8448):" "${CLEAN_8448_OUT}"
 fi
 echo "    OK: a baseline captured before the storage class was read compares clean (issue #8448)"
-aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null \
+  || fail_8448 "could not restore the original state after Phase 1a' (issue #8448)"
 rm -f "${ORIG_8448_STATE}"
 assert_no_drift "Phase 1a' after restoring the state (issue #8448)"
 

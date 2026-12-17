@@ -375,28 +375,30 @@ export async function readTableCurrentState(
   // go-to-k/cdkd#2762: the maintenance properties, each at its AWS default
   // when unset (both kinds are enabled on a new table). `IcebergMetadata` /
   // `WithoutMetadata` have no read (getDriftUnknownPaths).
-  Object.assign(
-    result,
-    await this.readTableMaintenance(physicalId, { tableBucketARN, namespace, name })
-  );
-  // go-to-k/cdkd#8448: the create-only storage class, as AWS holds it. A table
+  // go-to-k/cdkd#8448: the create-only storage class, as AWS holds it, read
+  // beside the maintenance so a table read takes no extra round trip. A table
   // created without one holds the bucket's class at its creation (measured:
   // INTELLIGENT_TIERING under such a bucket, kept after the bucket's class
   // changed), so no default is filled in: the value is what GetTableStorageClass
   // returns, and none on NotFoundException (the table went away mid-read).
   const client = this.getClient();
-  await this.readConfig(
-    result,
-    'StorageClassConfiguration',
-    async () => {
-      const resp = await client.send(
-        new GetTableStorageClassCommand({ tableBucketARN, namespace, name })
-      );
-      const storageClass = resp.storageClassConfiguration?.storageClass;
-      return storageClass === undefined ? undefined : { StorageClass: storageClass };
-    },
-    'absent'
-  );
+  const storageClass: CfnObject = {};
+  const [maintenance] = await Promise.all([
+    this.readTableMaintenance(physicalId, { tableBucketARN, namespace, name }),
+    this.readConfig(
+      storageClass,
+      'StorageClassConfiguration',
+      async () => {
+        const resp = await client.send(
+          new GetTableStorageClassCommand({ tableBucketARN, namespace, name })
+        );
+        const value = resp.storageClassConfiguration?.storageClass;
+        return value === undefined ? undefined : { StorageClass: value };
+      },
+      'absent'
+    ),
+  ]);
+  Object.assign(result, maintenance, storageClass);
   return result;
 }
 

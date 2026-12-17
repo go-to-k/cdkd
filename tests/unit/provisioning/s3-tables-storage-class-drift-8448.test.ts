@@ -88,6 +88,21 @@ describe('S3Tables Table StorageClassConfiguration drift (go-to-k/cdkd#8448)', (
       expect(call.input).toEqual({ tableBucketARN: BUCKET_ARN, namespace: 'ns', name: 'tbl' });
     });
 
+    it('sends GetTableStorageClass beside the maintenance read, not after it', async () => {
+      let releaseMaintenance: (v: unknown) => void = () => undefined;
+      mockSend.mockResolvedValueOnce({ name: 'tbl', namespace: ['ns'], format: 'ICEBERG', tableARN: TABLE_ARN });
+      mockSend.mockResolvedValueOnce({ tags: {} });
+      mockSend.mockImplementationOnce(() => new Promise((resolve) => { releaseMaintenance = resolve; }));
+      mockSend.mockResolvedValueOnce({ storageClassConfiguration: { storageClass: 'STANDARD' } });
+
+      const read = provider.readCurrentState(TABLE_ID, 'T', TABLE);
+      await vi.waitFor(() => expect(mockSend).toHaveBeenCalledTimes(4));
+      expect(mockSend.mock.calls[3]?.[0]).toBeInstanceOf(GetTableStorageClassCommand);
+      releaseMaintenance({});
+
+      expect(await read).toMatchObject({ StorageClassConfiguration: STANDARD });
+    });
+
     it('fills no default when the read answers NotFoundException', async () => {
       primeTableRead(() => Promise.reject(notFound()));
 
