@@ -70,8 +70,9 @@ fi
 
 STACK_PHASE=before
 DESTROY_LOG=""
+DESTROY_RC=1
 cleanup() {
-  local rc=0
+  local rc=0 destroy_rc=0
   trap - EXIT INT TERM
   [ -z "${DESTROY_LOG}" ] || rm -f "${DESTROY_LOG}"
   if [ "${STACK_PHASE}" = active ]; then
@@ -80,7 +81,11 @@ cleanup() {
       return 1
     fi
     if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"); then
-      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --stack-region "${REGION}" --yes || rc=1
+      set +e
+      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes
+      destroy_rc=$?
+      set -e
+      [ "${destroy_rc}" -eq 0 ] || rc=1
     fi
   fi
   # This run's repositories only, by exact name (the run id is in the name).
@@ -97,7 +102,13 @@ cleanup() {
     echo "FAIL: the ${REGION} registry replication configuration is not empty after cleanup: $(registry_rules)" >&2
     rc=1
   fi
-  s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+  # Every version goes only once a destroy finished cleanly; otherwise keep
+  # the current state.json a later `cdkd state destroy` needs.
+  if [ "${rc}" -eq 0 ] && [ "${destroy_rc}" -eq 0 ]; then
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+  else
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent || true
+  fi
   return "${rc}"
 }
 trap cleanup EXIT
@@ -121,10 +132,11 @@ jq -cn --arg d "${DIFF_ID}" '{architecture:"amd64",os:"linux",config:{},rootfs:{
 CONFIG_DIGEST="sha256:$(shasum -a 256 "${WORK}/config.json" | cut -d' ' -f1)"
 CONFIG_SIZE="$(wc -c < "${WORK}/config.json" | tr -d ' ')"
 upload_blob() { # file digest
-  local id
+  local id size
+  size="$(wc -c < "$1" | tr -d ' ')"
   id="$(aws ecr initiate-layer-upload --region "${REGION}" --repository-name "${REPO}" --query uploadId --output text)"
   aws ecr upload-layer-part --region "${REGION}" --repository-name "${REPO}" --upload-id "${id}" \
-    --part-first-byte 0 --part-last-byte "$(( $(wc -c < "$1") - 1 ))" --layer-part-blob "fileb://$1" >/dev/null
+    --part-first-byte 0 --part-last-byte "$(( size - 1 ))" --layer-part-blob "fileb://$1" >/dev/null
   aws ecr complete-layer-upload --region "${REGION}" --repository-name "${REPO}" --upload-id "${id}" --layer-digests "$2" >/dev/null
 }
 upload_blob "${WORK}/layer.tgz" "${LAYER_DIGEST}"
@@ -153,7 +165,11 @@ aws ecr describe-images --region "${DEST_REGION}" --repository-name "${REPO}" --
 
 echo "==> Phase 4: destroy"
 DESTROY_LOG="$(mktemp)"
+set +e
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
+DESTROY_RC=${PIPESTATUS[0]}
+set -e
+[ "${DESTROY_RC}" -eq 0 ] || { echo "FAIL: cdkd destroy exited ${DESTROY_RC}" >&2; exit 1; }
 STACK_PHASE=destroyed
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "source repository ${REPO} still exists after destroy" aws ecr describe-repositories --region "${REGION}" --repository-names "${REPO}"
