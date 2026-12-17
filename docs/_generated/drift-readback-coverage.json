@@ -2,9 +2,9 @@
   "summary": {
     "types": 153,
     "noReadback": 1,
-    "properties": 1627,
+    "properties": 1629,
     "read": 1526,
-    "unknown": 82,
+    "unknown": 84,
     "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
@@ -3818,6 +3818,14 @@
         {
           "property": "ProtocolVersion",
           "status": "read"
+        },
+        {
+          "property": "QuicCidEncryption",
+          "status": "unknown"
+        },
+        {
+          "property": "QuicCidEncryptionEnabled",
+          "status": "unknown"
         },
         {
           "property": "Tags",

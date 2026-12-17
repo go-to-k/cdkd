@@ -166,6 +166,14 @@ export const UPDATE_PATH_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new M
     ]
   ),
   [
+    'AWS::ElasticLoadBalancingV2::TargetGroup#QuicCidEncryption',
+    {
+      rationale:
+        'every member is read-only (the secret ELB manages once QuicCidEncryptionEnabled is set): ' +
+        'a template has nothing in it to send',
+    },
+  ],
+  [
     'AWS::ApiGateway::RestApi#CloneFrom',
     {
       rationale:

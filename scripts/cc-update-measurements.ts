@@ -1684,6 +1684,23 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-12-15',
   },
   {
+    type: 'AWS::IAM::WorkloadIdentityProvider',
+    probe: 'PolicyDocument (PutWorkloadIdentityProviderPolicy)',
+    result: 'excluded',
+    issue: 8540,
+    measured: '',
+    note:
+      'The type is unavailable in the test region, us-east-1. Its only non-tag mutable properties need prerequisites the test account lacks: PolicyDocument needs an organization-scoped provider (AWS Organizations), and OutboundSigners needs an ACM Private CA.',
+  },
+  {
+    type: 'AWS::IAM::WorkloadIdentityTemplate',
+    probe: 'AttestationPolicy (Cloud Control UpdateResource, eu-central-1)',
+    result: 'clean',
+    issue: 8540,
+    measured: '2026-12-17',
+    note: 'Measured in eu-central-1: the type is unavailable in us-east-1. The update and the revert both succeeded.',
+  },
+  {
     type: 'AWS::ImageBuilder::DistributionConfiguration',
     probe: 'Description or Tags removed, Distributions restored (UpdateDistributionConfiguration)',
     result: 'refuses',

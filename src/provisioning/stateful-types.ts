@@ -271,6 +271,10 @@ export const STATEFUL_TYPES: ReadonlySet<string> = new Set([
   // `KMSProvider.delete` removes it with `DeleteAlias`, which drops a pointer
   // and no key material, which IS repo-derivable.
   'AWS::KMS::ReplicaKey',
+  // Identity root. IAM mints the ProviderId and the outbound X.509 signing
+  // keys; relying parties trust those, and a re-created provider gets new
+  // ones. Guarded on the same unprovable-recoverability footing as above.
+  'AWS::IAM::WorkloadIdentityProvider',
   // Source control. `CodeCommitRepositoryProvider.delete` issues
   // `DeleteRepository`, which destroys the repository's entire git history.
   'AWS::CodeCommit::Repository',
