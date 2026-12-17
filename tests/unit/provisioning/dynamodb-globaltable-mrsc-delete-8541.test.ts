@@ -538,7 +538,12 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
       // table reports no mode, so the record's declaration routes the retry.
       const record = { MultiRegionConsistency: 'STRONG', Replicas: shape.replicas.map((Region) => ({ Region })) };
       await expect(provider.delete('Table', TABLE, TYPE, record, context)).rejects.toThrow();
+      const delegate = provider.sdkDeleteDelegates.get('dynamodb-globaltable')?.provider;
       await provider.delete('Table', TABLE, TYPE, record, context);
+      // The SAME delegate serves the retry: its allowance, protection flips and
+      // dropped regions are keyed on it.
+      expect(delegate).toBeDefined();
+      expect(provider.sdkDeleteDelegates.get('dynamodb-globaltable')?.provider).toBe(delegate);
       expectEverythingGone();
       expect(replicaDropCalls()).toHaveLength(1);
     }
