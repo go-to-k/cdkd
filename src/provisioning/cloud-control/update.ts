@@ -89,6 +89,7 @@ import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
+import { keysCarryingNoWriteOnlyValue } from './nested-write-only-keys.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -347,10 +348,11 @@ export async function applyUpdateInIdLogScope(
           )(previous);
         }
       }
-      const keptOnPreviousSide = getTopLevelKeysHoldingUnreadableCreateOnly(
-        resourceType,
-        cleanProperties
-      );
+      // #4416, #8485: left out while unchanged; see each helper.
+      const keptWhileUnchanged = new Set([
+        ...getTopLevelKeysHoldingUnreadableCreateOnly(resourceType, cleanProperties),
+        ...keysCarryingNoWriteOnlyValue(resourceType, cleanProperties, context),
+      ]);
       const keptWhenOmitted = getWriteOnlyKeysKeptWhenOmitted(
         resourceType,
         cleanProperties,
@@ -379,7 +381,7 @@ export async function applyUpdateInIdLogScope(
           continue;
         }
         if (
-          (keptOnPreviousSide.has(propertyName) || keptWhenOmitted.has(propertyName)) &&
+          (keptWhileUnchanged.has(propertyName) || keptWhenOmitted.has(propertyName)) &&
           isDeepStrictEqual(previous, desired)
         ) {
           continue;

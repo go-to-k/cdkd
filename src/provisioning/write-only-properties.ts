@@ -860,7 +860,7 @@ export function getSettledWriteOnlyPropertyPaths(
 }
 
 /** A value is present at `path` under `node`; `*` stands for every array element. */
-function holdsValueAt(node: unknown, path: readonly string[]): boolean {
+export function holdsValueAt(node: unknown, path: readonly string[]): boolean {
   if (path.length === 0) return node !== undefined && node !== null;
   const [segment, ...rest] = path;
   if (segment === '*') {
