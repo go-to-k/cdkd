@@ -50,9 +50,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8543: -2 cc-api DocDB cluster Port and Tags, measured to reset on removal when
 // the cluster's Cloud Control route opened.
 // #8545: -3 ECS Cluster / Service / TaskDefinition Tags (measured untag).
-const BASELINE_PAIRS = 12187;
+// #8552: -4 ECS Service LoadBalancers / ServiceRegistries / PlacementConstraints /
+// PlacementStrategies (measured: `[]` clears each).
+const BASELINE_PAIRS = 12183;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '1637f398b58005f99bef59443081c95b29f8cde792e686a259073ba11cd67054';
+const BASELINE_DIGEST = '253f6961f63b6899786b89694bf3de03cc9604b8f10dc53db85b3b3e58579f84';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

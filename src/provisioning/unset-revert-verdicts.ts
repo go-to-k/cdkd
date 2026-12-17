@@ -133,6 +133,23 @@ const ECS_UNTAGGED: UnsetRevertVerdict = {
   verdict: 'reset-by-operation',
 };
 
+/**
+ * go-to-k/cdkd#8552: a removed `LoadBalancers` / `ServiceRegistries` /
+ * `PlacementConstraints` / `PlacementStrategies` is KEPT by `updateService`
+ * (CloudFormation parity, #5004 / #7538), so the revert sends `[]`, which
+ * `UpdateService` takes as "clear". Measured on throwaway services created
+ * with none: an ALB target group, a Cloud Map service (HTTP namespace), and on
+ * an EC2-launch-type service at desiredCount 0 a `distinctInstance`
+ * constraint and an AZ `spread` strategy, each set out of band and then sent
+ * `[]`, read back `[]` from `DescribeServices`.
+ */
+const ECS_SERVICE_EMPTY_LIST: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8552',
+  verdict: 'reset-by-value',
+  value: [],
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -239,6 +256,10 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         VolumeConfigurations: ECS_SERVICE_CLEARED,
         VpcLatticeConfigurations: ECS_SERVICE_CLEARED,
         Tags: ECS_UNTAGGED,
+        LoadBalancers: ECS_SERVICE_EMPTY_LIST,
+        ServiceRegistries: ECS_SERVICE_EMPTY_LIST,
+        PlacementConstraints: ECS_SERVICE_EMPTY_LIST,
+        PlacementStrategies: ECS_SERVICE_EMPTY_LIST,
       },
     ],
     ['AWS::ECS::TaskDefinition', { Tags: ECS_UNTAGGED }],

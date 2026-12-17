@@ -4608,6 +4608,7 @@
     "--service-namespace",
     "--service-network-identifier",
     "--service-network-vpc-association-identifier",
+    "--service-registries",
     "--service-revision-arns",
     "--services",
     "--session-id",
