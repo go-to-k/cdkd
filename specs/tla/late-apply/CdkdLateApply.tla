@@ -115,7 +115,7 @@
    route), re-sender or confirmation (`MarkUnsettled`, `Resend`, `Confirm`
    FALSE).  `ProveRemoval` = TRUE (main): a removed
    unsettled P stays unsettled unless the read shows it gone (the provider's
-   removal verdict, unsettled-convergence.ts:459); FALSE: main before the fix,
+   removal verdict, unsettled-convergence.ts:466); FALSE: main before the fix,
    which skipped a name the template omits.
      SettledShown  right after a deploy's update of an unsettled P (`fresh`;
                    the proof runs only then), a record naming P settled
