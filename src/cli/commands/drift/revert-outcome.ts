@@ -37,7 +37,7 @@ import {
 } from './revert-payload.js';
 import { withDeclaredWriteOnlyValues, writeOnlyLookupFailedReason } from './revert-write-only.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
-import { sdkRevertFillPaths } from './write-only-gaps.js';
+import { sdkRevertFillPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import { createOnlyRevertRefusal } from './revert-create-only.js';
 import { narrowSdkRouteRevert, unsetKeyRevertRefusal } from './revert-unset-keys.js';
 import { elbv2AttributeKeys } from '../../../provisioning/elbv2-attributes-patch.js';
@@ -291,6 +291,18 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         provider,
         desiredProperties,
         outcome.awsProperties
+      );
+      // go-to-k/cdkd#8490: a send-only member the read never returns is
+      // filled from the template; an observed baseline's value there is a
+      // stale capture (or its redaction mask) from an older read.
+      const sendOnly = new Set(provider.getDriftSendOnlyPaths?.(outcome.resourceType) ?? []);
+      const stale = (
+        provider.getDriftUnknownPaths?.(outcome.resourceType, stateResource.properties ?? {}) ?? []
+      ).filter((p) => sendOnly.has(p));
+      desiredProperties = withoutUnreadWriteOnlyLeaves(
+        desiredProperties,
+        {},
+        stale.map((p) => p.split('.'))
       );
     }
   } catch (err) {

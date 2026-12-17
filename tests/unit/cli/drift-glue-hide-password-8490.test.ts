@@ -117,6 +117,7 @@ import { GlueConnectionProvider } from '../../../src/provisioning/providers/glue
 const PASSWORD = 'template-jdbc-password-8490';
 const KAFKA_PASSWORD = 'template-kafka-password-8490';
 const ROTATED = 'rotated-out-of-band-8490';
+const STALE = 'captured-by-an-older-read-8490';
 const JDBC = { JDBC_CONNECTION_URL: 'jdbc:mysql://db.example.com:3306/app', USERNAME: 'app' };
 const KAFKA = {
   KAFKA_BOOTSTRAP_SERVERS: 'b-1.example.com:9096',
@@ -305,7 +306,8 @@ describe('AWS::Glue::Connection passwords are never read (go-to-k/cdkd#8490)', (
 
   for (const [label, extra] of [
     ['a template baseline', {}],
-    ['an observed baseline an older cdkd captured with the password', { observedProperties: observedOf(jdbcProps(), { PASSWORD }) }],
+    ['an observed baseline an older cdkd captured with another password', { observedProperties: observedOf(jdbcProps(), { PASSWORD: STALE }) }],
+    ['an observed baseline an older cdkd captured as the redaction mask', { observedProperties: observedOf(jdbcProps(), { PASSWORD: '***' }) }],
     ['an observed baseline captured without the password', { observedProperties: observedOf(jdbcProps(), {}) }],
   ] as const) {
     it(`${label}: a declared password is no drift, and none is printed`, async () => {
@@ -313,6 +315,7 @@ describe('AWS::Glue::Connection passwords are never read (go-to-k/cdkd#8490)', (
       const out = await runDrift(['--json']);
       expect(driftedPaths(out)).toEqual([]);
       expect(everything(out)).not.toContain(PASSWORD);
+      expect(everything(out)).not.toContain(STALE);
     });
 
     it(`${label}: a password rotated out of band is never read, so never printed`, async () => {
@@ -330,6 +333,7 @@ describe('AWS::Glue::Connection passwords are never read (go-to-k/cdkd#8490)', (
       expect(sentProps()).toEqual([{ ...JDBC, PASSWORD }]);
       expect(live.conn['Description']).toBe('conn');
       expect(everything(out)).not.toContain(PASSWORD);
+      expect(everything(out)).not.toContain(STALE);
       expect(exitCode()).toBe(0);
     });
   }
@@ -337,6 +341,8 @@ describe('AWS::Glue::Connection passwords are never read (go-to-k/cdkd#8490)', (
   for (const [label, extra] of [
     ['a template baseline', {}],
     ['an observed baseline captured without the password', { observedProperties: observedOf(kafkaProps(), {}) }],
+    ['an observed baseline an older cdkd captured with another password', { observedProperties: observedOf(kafkaProps(), { KAFKA_SASL_PLAIN_PASSWORD: STALE }) }],
+    ['an observed baseline an older cdkd captured as the redaction mask', { observedProperties: observedOf(kafkaProps(), { KAFKA_SASL_PLAIN_PASSWORD: '***' }) }],
   ] as const) {
   it(`KAFKA, ${label}: a Description-only revert keeps the declared password (an update without it clears it)`, async () => {
     live.conn = liveOf('KAFKA', { ...KAFKA, KAFKA_SASL_PLAIN_PASSWORD: KAFKA_PASSWORD });
