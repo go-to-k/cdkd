@@ -181,13 +181,19 @@ export {
 } from './ecs/shared.js';
 export type { RequestedRollout } from './ecs/shared.js';
 
-/** go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports whenever set. */
+/**
+ * go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports
+ * whenever set. `ServiceConnectDefaults` is schema write-only, but
+ * `DescribeClusters` returns it exactly while a default namespace is set
+ * (go-to-k/cdkd#8448, measured).
+ */
 const CLUSTER_KEYS: readonly string[] = [
   'CapacityProviders',
   'ClusterName',
   'ClusterSettings',
   'Configuration',
   'DefaultCapacityProviderStrategy',
+  'ServiceConnectDefaults',
   'Tags',
 ];
 
