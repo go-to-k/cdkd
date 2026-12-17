@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1494,
-    "unknown": 114,
+    "read": 1507,
+    "unknown": 101,
     "baseline": 19,
     "gap": 0,
     "outsideSchema": 12
@@ -1692,7 +1692,7 @@
         },
         {
           "property": "Triggers",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Visibility",
@@ -1978,7 +1978,7 @@
       "properties": [
         {
           "property": "AvailabilityZones",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BackupRetentionPeriod",
@@ -2014,7 +2014,7 @@
         },
         {
           "property": "GlobalClusterIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KmsKeyId",
@@ -2035,7 +2035,7 @@
         },
         {
           "property": "MasterUserSecretKmsKeyId",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "NetworkType",
@@ -2055,11 +2055,11 @@
         },
         {
           "property": "RestoreToTime",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "RestoreType",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "RotateMasterUserPassword",
@@ -2071,11 +2071,11 @@
         },
         {
           "property": "SnapshotIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "SourceDBClusterIdentifier",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "StorageEncrypted",
@@ -2091,7 +2091,7 @@
         },
         {
           "property": "UseLatestRestorableTime",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "VpcSecurityGroupIds",
@@ -2455,11 +2455,11 @@
         },
         {
           "property": "Ipv6AddressCount",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Ipv6Addresses",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KernelId",
@@ -2487,7 +2487,7 @@
         },
         {
           "property": "NetworkInterfaces",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "PlacementGroupName",
@@ -5888,7 +5888,7 @@
         },
         {
           "property": "AvailabilityZones",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "BackupRetentionPeriod",

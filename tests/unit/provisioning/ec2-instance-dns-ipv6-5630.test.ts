@@ -761,10 +761,11 @@ describe('AWS::EC2::Instance readCurrentState (#5630, third slice)', () => {
     expect(state).not.toHaveProperty('PrivateDnsNameOptions');
   });
 
-  it('declares the write-only launch inputs unreadable', () => {
-    expect(new EC2Provider().getDriftUnknownPaths(TYPE)).toEqual(
-      expect.arrayContaining(['AdditionalInfo', 'Ipv6AddressCount', 'Ipv6Addresses'])
-    );
+  it('declares AdditionalInfo unreadable; the IPv6 pair is read back (go-to-k/cdkd#8510)', () => {
+    const unknown = new EC2Provider().getDriftUnknownPaths(TYPE);
+    expect(unknown).toContain('AdditionalInfo');
+    expect(unknown).not.toContain('Ipv6AddressCount');
+    expect(unknown).not.toContain('Ipv6Addresses');
   });
 });
 

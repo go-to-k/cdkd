@@ -109,7 +109,8 @@ cloudtrail-trail	2026-12-13T20:03:22Z	PASS	371	verify.sh	rc ok, orph clean
 cloudwatch	2026-12-03T15:38:23Z	PASS	446	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 cloudwatch-anomaly-detector	2026-11-29T12:40:46Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 cloudwatch-metric-stream-default-name	2026-11-29T11:25:02Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
-codebuild-project	2026-12-05T05:53:38Z	PASS	170	verify.sh	PR #7732 sha 96875a7ef (#7729); rc=0, orph clean
+codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph clean
+codebuild-project	2026-12-17T09:40:27Z	PASS	180	verify.sh	rc ok, orph clean
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
@@ -175,8 +176,8 @@ diff-prefix-migration	2026-12-07T18:08:37Z	PASS	181	verify.sh	PR #7852 sha f8ad1
 diff-superseded-old-copy	2026-12-11T06:16:55Z	PASS	80	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
 dlm-lifecycle-policy	2026-12-17T06:19:49Z	PASS	215	verify.sh	rc ok, orph clean
 docdb-fix-forward-orphan	2026-11-29T09:04:09Z	PASS	2157	verify.sh	rc ok, orph clean; #7208 full sweep
-docdb-global-cluster	2026-12-14T08:11:09Z	PASS	271	verify.sh	Issue 8303: both parents clean, rc ok, orph clean
-docdb-neptune	2026-12-03T13:10:28Z	PASS	5192	verify.sh	rc ok, orph clean (#7640 b3)
+docdb-global-cluster	2026-12-17T08:31:04Z	PASS	316	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
+docdb-neptune	2026-12-17T08:31:04Z	PASS	5220	verify.sh	Issue 8510 (PR 8520): rc ok, orph clean
 docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 full sweep
 docker-image-asset	2026-11-29T12:34:15Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
@@ -222,7 +223,7 @@ dynamodb-tableclass-switch	2026-12-15T14:33:26Z	PASS	201	verify.sh	us-east-1; de
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-05T07:10:15Z	PASS	291	verify.sh	rc ok, orph clean; own state bucket, rollback-replay fixes 77e8e64b1
 ec2-eip-instance-association	2026-11-29T11:33:56Z	PASS	167	verify.sh	rc ok, orph clean; #7208 full sweep
-ec2-instance	2026-12-11T01:57:52Z	PASS	937	verify.sh	rc ok, orph clean (#8026 removal resets)
+ec2-instance	2026-12-17T09:14:30Z	PASS	1096	verify.sh	rc ok, orph clean (#8510 NetworkInterfaces + IPv6 arms)
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-17T01:38:15Z	PASS	1920	verify.sh	rc ok, orph clean
 ec2-route-targets	2026-12-13T20:23:32Z	PASS	743	verify.sh	rc ok, orph clean
@@ -300,7 +301,7 @@ global-cluster-and-force-options	2026-12-02T00:24:14Z	PASS	1339	verify.sh	rc ok,
 globaltable-delete-protection-preflight	2026-11-29T10:23:58Z	PASS	531	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-globaltable-stream-view-type	2026-12-15T16:03:51Z	PASS	972	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
+globaltable-stream-view-type	2026-12-17T09:08:01Z	PASS	1072	verify.sh	rc ok, orph clean; #8530 Phase 2 ESM replaced; own bucket
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-17T02:48:35Z	PASS	476	verify.sh	rc ok, orph clean, #8490 HidePassword PR 8494

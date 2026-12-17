@@ -203,6 +203,41 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
 fi
 echo "    ok: provisionedBy = sdk"
 
+# go-to-k/cdkd#8510: drift reads the webhook and `Source.Auth`. Right after the
+# create it is clean (the defaults CreateWebhook fills are not drift), an
+# out-of-band filter change is reported at `Triggers.FilterGroups`, and
+# `drift --revert` puts the declared filters back.
+codebuild_drift() { # sets DRIFT_RC and CB_PATHS (the drifted CodeBuild paths)
+  local report
+  DRIFT_RC=0
+  report="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json)" || DRIFT_RC=$?
+  CB_PATHS="$(jq -r --arg stack "${STACK}" '[.[] | select(.stack == $stack) | (.drifted // [])[]
+    | select(.type == "AWS::CodeBuild::Project") | .changes[].path] | unique | join(",")' <<<"${report}")"
+}
+echo "==> Phase 1a: drift compares the webhook and the connection (go-to-k/cdkd#8510)"
+codebuild_drift
+if [ "${DRIFT_RC}" -gt 1 ] || [ -n "${CB_PATHS}" ]; then
+  echo "FAIL: drift right after the create: rc=${DRIFT_RC}, CodeBuild paths '${CB_PATHS}'" >&2
+  exit 1
+fi
+aws codebuild update-webhook --project-name "${PROJECT_NAME}" --region "${REGION}" \
+  --filter-groups '[[{"type":"EVENT","pattern":"PUSH"},{"type":"HEAD_REF","pattern":"refs/heads/oob"}]]' >/dev/null
+codebuild_drift
+if [ "${DRIFT_RC}" != "1" ] || [ "${CB_PATHS}" != "Triggers.FilterGroups" ]; then
+  echo "FAIL: drift after an out-of-band filter change: rc=${DRIFT_RC}, CodeBuild paths '${CB_PATHS}'," \
+    "expected rc=1 and Triggers.FilterGroups" >&2
+  exit 1
+fi
+echo "    ok: drift reports Triggers.FilterGroups"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
+assert_field "filters after drift --revert" "${FILTERS}" "$(filters_for main)"
+codebuild_drift
+if [ "${DRIFT_RC}" -gt 1 ] || [ -n "${CB_PATHS}" ]; then
+  echo "FAIL: drift after the revert: rc=${DRIFT_RC}, CodeBuild paths '${CB_PATHS}'" >&2
+  exit 1
+fi
+
 echo "==> Phase 2: a filter change reaches the live webhook"
 deploy filters-changed
 assert_field "filters after the change" "${FILTERS}" "$(filters_for dev)"

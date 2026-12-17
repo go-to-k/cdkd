@@ -17,6 +17,10 @@
 #      provisionedBy=sdk, both records hold GlobalClusterIdentifier.
 #   2. CDKD_TEST_UPDATE=true: BackupRetentionPeriod 1 -> 2 on both, membership
 #      unchanged. The change reached AWS; both still members.
+#   2b. go-to-k/cdkd#8510: `ClusterC` (in `Global3`) reads drift-clean while a
+#      member; detached out of band, `cdkd drift` reports exactly its declared
+#      GlobalClusterIdentifier, and `drift --revert` is refused before any
+#      write (no call re-joins a cluster), leaving it detached.
 #   3. + CDKD_TEST_CHANGE=true: `Cluster` asks for Global -> Global2. The deploy
 #      FAILS with cdkd's refusal; `Cluster` is still in `Global`.
 #   4. + CDKD_TEST_REMOVAL=true: `ClusterB` drops GlobalClusterIdentifier. The
@@ -79,8 +83,10 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 GLOBAL_ID="cdkd-integ-docdb-global-5628"
 GLOBAL2_ID="cdkd-integ-docdb-global2-5628"
+GLOBAL3_ID="cdkd-integ-docdb-global3-8510"
 CLUSTER_ID="cdkd-integ-docdb-global-member-5628"
 CLUSTER_B_ID="cdkd-integ-docdb-global-member-b-5628"
+CLUSTER_C_ID="cdkd-integ-docdb-global-member-c-8510"
 SUBNET_GROUP="cdkd-integ-docdb-global-5628"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REFUSAL="Changing GlobalClusterIdentifier to a different global cluster is not supported"
@@ -134,7 +140,8 @@ sweep() { (
   set +eu
   sweep_cluster "${CLUSTER_ID}" "${GLOBAL_ID}"
   sweep_cluster "${CLUSTER_B_ID}" "${GLOBAL2_ID}"
-  for g in "${GLOBAL_ID}" "${GLOBAL2_ID}"; do
+  sweep_cluster "${CLUSTER_C_ID}" "${GLOBAL3_ID}"
+  for g in "${GLOBAL_ID}" "${GLOBAL2_ID}" "${GLOBAL3_ID}"; do
     aws docdb delete-global-cluster --global-cluster-identifier "${g}" \
       --region "${REGION}" >/dev/null 2>&1
   done
@@ -170,7 +177,7 @@ sweep() { (
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  rm -f "${DEPLOY_LOG:-}" "${DESTROY_LOG:-}"
+  rm -f "${DEPLOY_LOG:-}" "${DESTROY_LOG:-}" "${REVERT_LOG:-}"
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --force >/dev/null 2>&1
@@ -288,6 +295,7 @@ env -u CDKD_TEST_UPDATE -u CDKD_TEST_CHANGE -u CDKD_TEST_REMOVAL -u CDKD_TEST_RE
 
 assert_membership "Phase 1" "${CLUSTER_ID}" "${GLOBAL_ID}" member
 assert_membership "Phase 1" "${CLUSTER_B_ID}" "${GLOBAL2_ID}" member
+assert_membership "Phase 1" "${CLUSTER_C_ID}" "${GLOBAL3_ID}" member
 for logical in Cluster ClusterB; do
   assert_record "Phase 1" "${logical}" provisionedBy sdk
 done
@@ -309,6 +317,69 @@ for id in "${CLUSTER_ID}" "${CLUSTER_B_ID}"; do
 done
 assert_membership "Phase 2" "${CLUSTER_ID}" "${GLOBAL_ID}" member
 assert_membership "Phase 2" "${CLUSTER_B_ID}" "${GLOBAL2_ID}" member
+
+# --- Phase 2b: a membership detached out of band is drift (#8510) ---------
+# The drifted paths of one logical id, comma-joined; FAILs when drift did not
+# compare it (a failed read lands in notCompared, and a crash prints nothing).
+drift_paths() { # usage: drift_paths <logical id>
+  local json seen
+  json="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json || true)"
+  seen="$(echo "${json}" | jq -r --arg l "$1" '[.[] | ((.clean // []) + (.drifted // []))[] | select(.logicalId == $l)] | length > 0' || echo false)"
+  if [ "${seen}" != "true" ]; then
+    echo "FAIL: Phase 2b: cdkd drift did not compare $1: ${json}" >&2
+    return 1
+  fi
+  echo "${json}" | jq -r --arg l "$1" '[.[].drifted[] | select(.logicalId == $l) | .changes[]?.path] | sort | join(",")'
+}
+echo "==> Phase 2b: ClusterC detached out of band reads as drift; its revert is refused"
+C_PATHS="$(drift_paths ClusterC)"
+if [ -n "${C_PATHS}" ]; then
+  echo "FAIL: Phase 2b: ClusterC drifted ('${C_PATHS}') while still a member of ${GLOBAL3_ID}" >&2
+  exit 1
+fi
+C_ARN="$(cluster_field "${CLUSTER_C_ID}" DBClusterArn)"
+aws docdb remove-from-global-cluster --global-cluster-identifier "${GLOBAL3_ID}" \
+  --db-cluster-identifier "${C_ARN}" --region "${REGION}" >/dev/null
+C_STATUS=""
+for _ in $(seq 1 60); do
+  case " $(member_arns "${GLOBAL3_ID}") " in
+    *" ${C_ARN} "*) ;;
+    *)
+      C_STATUS="$(cluster_field "${CLUSTER_C_ID}" Status)"
+      [ "${C_STATUS}" = "available" ] && break
+      ;;
+  esac
+  sleep 10
+done
+if [ "${C_STATUS}" != "available" ]; then
+  echo "FAIL: Phase 2b: ${CLUSTER_C_ID} did not leave ${GLOBAL3_ID} and read available (status '${C_STATUS}')" >&2
+  exit 1
+fi
+C_PATHS="$(drift_paths ClusterC)"
+if [ "${C_PATHS}" != "GlobalClusterIdentifier" ]; then
+  echo "FAIL: Phase 2b: ClusterC detached out of band drifted '${C_PATHS}', want 'GlobalClusterIdentifier'" >&2
+  exit 1
+fi
+REVERT_LOG="$(mktemp)"
+set +e
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes >"${REVERT_LOG}" 2>&1
+REVERT_RC=$?
+set -e
+if [ "${REVERT_RC}" -eq 0 ] || ! grep -qF "cannot restore GlobalClusterIdentifier" "${REVERT_LOG}"; then
+  echo "FAIL: Phase 2b: drift --revert exited ${REVERT_RC} without refusing ClusterC's GlobalClusterIdentifier" >&2
+  cat "${REVERT_LOG}" >&2
+  exit 1
+fi
+rm -f "${REVERT_LOG}"
+assert_membership "Phase 2b" "${CLUSTER_C_ID}" "${GLOBAL3_ID}" not-member
+C_PATHS="$(drift_paths ClusterC)"
+if [ "${C_PATHS}" != "GlobalClusterIdentifier" ]; then
+  echo "FAIL: Phase 2b: after the refused revert ClusterC drifted '${C_PATHS}', want 'GlobalClusterIdentifier' still" >&2
+  exit 1
+fi
+echo "    ClusterC: clean while a member, detached out of band reads as drift, revert refused"
 
 # --- Phase 3: a change to another global cluster is refused ---------------
 echo "==> Phase 3: Cluster Global -> Global2 must be refused"
@@ -376,8 +447,10 @@ echo "    destroy detached Cluster from ${GLOBAL_ID} before the delete"
 
 assert_gone "DocDB cluster ${CLUSTER_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${CLUSTER_ID}" --region "${REGION}"
 assert_gone "DocDB cluster ${CLUSTER_B_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${CLUSTER_B_ID}" --region "${REGION}"
+assert_gone "DocDB cluster ${CLUSTER_C_ID} still exists after destroy" aws docdb describe-db-clusters --db-cluster-identifier "${CLUSTER_C_ID}" --region "${REGION}"
 assert_gone "DocDB global cluster ${GLOBAL_ID} still exists after destroy" aws docdb describe-global-clusters --global-cluster-identifier "${GLOBAL_ID}" --region "${REGION}"
 assert_gone "DocDB global cluster ${GLOBAL2_ID} still exists after destroy" aws docdb describe-global-clusters --global-cluster-identifier "${GLOBAL2_ID}" --region "${REGION}"
+assert_gone "DocDB global cluster ${GLOBAL3_ID} still exists after destroy" aws docdb describe-global-clusters --global-cluster-identifier "${GLOBAL3_ID}" --region "${REGION}"
 assert_gone "DocDB subnet group ${SUBNET_GROUP} still exists after destroy" aws docdb describe-db-subnet-groups --db-subnet-group-name "${SUBNET_GROUP}" --region "${REGION}"
 # A tag-filtered listing answers empty, not not-found: count its rows (a strict
 # capture, so a failed read fails the run rather than reading as zero).
@@ -393,4 +466,4 @@ echo "    clusters, global clusters, subnet group, VPC and state all gone"
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "docdb-global-cluster state teardown"
-echo "[verify] PASS — DocDB GlobalClusterIdentifier: joined on create, kept on update, change and re-join refused, removal detached in place, member detached on destroy"
+echo "[verify] PASS — DocDB GlobalClusterIdentifier: joined on create, kept on update, change and re-join refused, removal detached in place, member detached on destroy, a membership detached out of band reported by drift and its revert refused"

@@ -89,8 +89,10 @@ describe('CodeBuildProvider delegators hand every argument to the moved body', (
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(CodeBuildProvider.prototype).length).toBe(
-      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
-      own.length + 9 // constructor, getClient, getCreateClient, sleep, wrapCaughtError, getAttribute, canonicalizeDriftPair, getDriftUnknownPaths
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234); go-to-k/cdkd#8510 replaced
+      // getDriftUnknownPaths with canonicalizeDriftProperties,
+      // getDriftLateReadPaths and getDriftUnorderedPaths.
+      own.length + 11 // constructor, getClient, getCreateClient, sleep, wrapCaughtError, getAttribute, canonicalizeDriftPair
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

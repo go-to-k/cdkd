@@ -1,7 +1,7 @@
 /**
  * Model-based test of specs/tla/traits/CdkdTraits.tla: every trace of
  * `tests/fixtures/tla-mbt/traits.json` (the `-prefix` witnesses of #7532,
- * #7619, #7632, #7653, #7723, #7725 and #7747, and a coverage sample of
+ * #7619, #7632, #7653, #7723, #7725, #7747 and #8534, and a coverage sample of
  * traits/R-7632's state graph, written by `specs/tla/run.sh mbt traits`)
  * replayed on the REAL code through the traits harness (`_traits-harness.ts`),
  * with the harness's invariants (P1, P2, P3rb, P3destroy,
@@ -326,6 +326,7 @@ export function mapTraits(trace: Trace): Mapped {
 const OUTCOME_CLASS: Record<string, string> = {
   ok: 'ok',
   prop: 'retry',
+  propPolicy: 'retry',
   pend: 'retry',
   inuse: 'retry',
   nameHold: 'retry',

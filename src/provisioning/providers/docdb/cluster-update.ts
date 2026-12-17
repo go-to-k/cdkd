@@ -1,7 +1,15 @@
 import type { DocDBProvider } from '../docdb-provider.js';
 import {
+  GLOBAL_CLUSTER_REVERT_REFUSED,
+  globalClusterIdOf,
+  readDocDBGlobalClusterOf,
+  SECRET_KEY_REVERT_REFUSED,
+  secretKeyUnrestorable,
+  unrestorableZones,
+  zonesRevertRefusal,
+} from './cluster-drift.js';
+import {
   ModifyDBClusterCommand,
-  DescribeGlobalClustersCommand,
   type DBCluster,
   type ModifyDBClusterCommandInput,
 } from '@aws-sdk/client-docdb';
@@ -68,6 +76,15 @@ export async function updateDBCluster(
     stateBorne: context?.replayingState === true || context?.desiredFromAwsReadback === true,
     physicalId,
   };
+  // go-to-k/cdkd#8510: drift reports a zone the cluster lost, which no call
+  // restores; refused before any write, as the membership below is.
+  const zones = unrestorableZones(properties, previousProperties, context);
+  if (zones.length > 0) {
+    this.refuseBlock(logicalId, resourceType, physicalId, zonesRevertRefusal(zones));
+  }
+  if (secretKeyUnrestorable(properties, previousProperties, context)) {
+    this.refuseBlock(logicalId, resourceType, physicalId, SECRET_KEY_REVERT_REFUSED);
+  }
   const { logTypes, scaling } = this.readClusterBlocks(
     properties,
     resourceType,
@@ -469,8 +486,13 @@ export async function updateDBCluster(
  *   is; a detach would be irreversible. One the live cluster does not show (a
  *   refused add the rollback restores) is `none`: the record drops the key.
  *
- * A `drift --revert` readback never carries the key (it is a drift-unknown
- * path), so its ABSENCE there is no change: `keep`, silently.
+ * A `drift --revert` desired bag lacks the key only where neither the
+ * baseline nor the live read holds one, so its ABSENCE there is no change:
+ * `keep`, silently. Its previous side is the live read, which carries the
+ * membership wherever the template declares one (go-to-k/cdkd#8510): a desired
+ * membership it does not show (a detach or move out of band, which drift now
+ * reports) is refused before any write, since keeping the previous side would
+ * record the read's absence and hide the reported difference.
  */
 export async function planGlobalClusterUpdate(
   this: DocDBProvider,
@@ -492,6 +514,15 @@ export async function planGlobalClusterUpdate(
   const desiredId = docdbGlobalClusterId(desired);
   const previousId = docdbGlobalClusterId(previousProperties['GlobalClusterIdentifier']);
   if (readable && desiredId === previousId) return { kind: 'none' };
+  if (fromReadback && readable && desiredId !== undefined) {
+    if (
+      previousId !== undefined &&
+      globalClusterIdOf(desiredId) === globalClusterIdOf(previousId)
+    ) {
+      return { kind: 'none' };
+    }
+    this.refuseBlock(logicalId, resourceType, physicalId, GLOBAL_CLUSTER_REVERT_REFUSED);
+  }
   // `""` reads as no global cluster, and detaches like a removal: the
   // CloudFormation A/B measured `""` on a member detaching in place.
   if (readable && desiredId === undefined && previousId !== undefined) {
@@ -544,22 +575,7 @@ export async function liveGlobalClusterMatches(
   try {
     const arn = (await this.describeDBCluster(physicalId))?.DBClusterArn;
     if (typeof arn !== 'string' || arn === '') return undefined;
-    let liveId: string | undefined;
-    let marker: string | undefined;
-    do {
-      const page = await this.getClient().send(
-        new DescribeGlobalClustersCommand({ ...(marker !== undefined && { Marker: marker }) })
-      );
-      const holder = (page.GlobalClusters ?? []).find((global) =>
-        (global.GlobalClusterMembers ?? []).some((member) => member.DBClusterArn === arn)
-      );
-      if (holder !== undefined) {
-        liveId = holder.GlobalClusterIdentifier;
-        break;
-      }
-      marker = page.Marker;
-    } while (marker);
-    return liveId === desiredId;
+    return (await readDocDBGlobalClusterOf.call(this, arn)) === desiredId;
   } catch (error) {
     this.logger.debug(
       safeMsg`Could not read a DocDB cluster's global cluster membership: ${describeAwsFailure(error).summary}`
@@ -705,6 +721,9 @@ export async function planMasterCredentials(
   }
   // The key rides only turning management on or a change while it stays on:
   // AWS takes one only then, answers the second itself, and never beside false.
+  // A change while it stays on is refused by DocumentDB ("You can't change an
+  // existing master user secret KMS key", measured for go-to-k/cdkd#8510), so
+  // that send surfaces AWS's refusal; what CloudFormation does is unmeasured.
   const sendKey =
     key != null && ((modeChange && managed === true) || (keyChange && (managed ?? managedSide)));
   return {

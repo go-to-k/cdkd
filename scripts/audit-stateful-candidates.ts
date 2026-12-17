@@ -1332,6 +1332,83 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'to the DynamoDB tables, which are separate resources. A recreate starts it cold ' +
       'and loses nothing the tables cannot serve again.',
   ],
+  // L2 types #8310 left guarded although an entry here or a maintainer decision
+  // already writes off the same kind of loss (#8530): source records and
+  // checkpoints (`AWS::Pipes::Pipe`), temporary instance or task disks
+  // (`AWS::EC2::Instance`), a transient backlog (`AWS::SQS::Queue`), and
+  // execution history (`AWS::StepFunctions::StateMachine`).
+  [
+    'AWS::Lambda::EventSourceMapping',
+    '(b) EventSourceArn names a stream, queue or topic that holds the records and outlives ' +
+      'the mapping, as for `AWS::Pipes::Pipe`. The checkpoint is derived: the new mapping ' +
+      'starts where its StartingPosition says, as under CloudFormation.',
+  ],
+  [
+    'AWS::AutoScaling::WarmPool',
+    '(c) Pre-initialized instances of an Auto Scaling group, launched from its launch ' +
+      'template. As for `AWS::EC2::Instance`, their root volumes are temporary by design.',
+  ],
+  [
+    'AWS::Batch::ComputeEnvironment',
+    '(c) Managed capacity whose instances, as for `AWS::EC2::Instance`, keep nothing ' +
+      'beyond temporary root volumes. Job queues and job definitions are separate resources.',
+  ],
+  [
+    'AWS::EKS::Nodegroup',
+    '(c) Worker instances launched from an AMI or launch template. As for ' +
+      '`AWS::EC2::Instance`, node disks are temporary; persistent volumes are separate resources.',
+  ],
+  [
+    'AWS::Batch::JobQueue',
+    '(c) Holds submitted jobs, and DeleteJobQueue terminates the running ones: in-flight ' +
+      'work and a transient backlog, the case decided for `AWS::SQS::Queue`. Job definitions ' +
+      'and compute environments are separate.',
+  ],
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    '(c) Buffers records, and retries a failed delivery for up to a day, before they reach ' +
+      'a destination that outlives it. A stream or database source keeps its own records; ' +
+      'with DirectPut the stream is their only holder, and a replacement drops them, as ' +
+      "CloudFormation's does. Maintainer decision (#8531): #2548's `AWS::SQS::Queue` " +
+      'backlog write-off covers this backlog too.',
+  ],
+  [
+    'AWS::CodePipeline::Pipeline',
+    '(a) Stages and actions are declared; artifacts live in the separate ArtifactStore ' +
+      'bucket. Execution and approval history is operational output, as for ' +
+      '`AWS::StepFunctions::StateMachine`.',
+  ],
+  [
+    'AWS::Glue::Workflow',
+    '(a) Description, DefaultRunProperties and MaxConcurrentRuns are declared; triggers ' +
+      'and jobs are separate. Run history is operational output, as for ' +
+      '`AWS::StepFunctions::StateMachine`.',
+  ],
+  [
+    'AWS::Config::ConfigRule',
+    '(a) The rule is declared, and the new rule evaluates the same resources again. Past ' +
+      'compliance evaluations are operational output, as for `AWS::StepFunctions::StateMachine`.',
+  ],
+  [
+    'AWS::CodeDeploy::DeploymentGroup',
+    '(b) Targets, alarms, triggers and rollback settings are declared; every revision lives ' +
+      'in S3 or GitHub and outlives the group, and the next deployment sets the last ' +
+      'successful one again. Deployment history is operational output, as for ' +
+      '`AWS::StepFunctions::StateMachine`.',
+  ],
+  [
+    'AWS::ECS::Service',
+    '(c) Tasks run from a separate task definition. Volumes from VolumeConfigurations are ' +
+      'deleted when each task stops, so every rolling deploy already discards them, as for ' +
+      '`AWS::EC2::Instance`; `AWS::ECS::Cluster` records that a task keeps data only on ' +
+      'storage of its own.',
+  ],
+  [
+    'AWS::Synthetics::Canary',
+    '(b) Code and schedule are declared; run artifacts live in the separate ' +
+      'ArtifactS3Location bucket. Run history is operational output, as for ' +
+      '`AWS::StepFunctions::StateMachine`.',
+  ],
   // Decided when the population widened to every registry type with a
   // create-only property (#8241): the types a signal fires on outside tier 2,
   // and the tier-1 types `docs/cli-deploy-safety.md` already lists as not guarded.
@@ -1925,7 +2002,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** The ratchet's ceiling, a literal: lowered when a baseline line leaves. */
-export const MAX_UNREVIEWED_BASELINE = 1351;
+export const MAX_UNREVIEWED_BASELINE = 1339;
 
 /** Floor on the population, a literal the derivation does not read. */
 export const MIN_REGISTRY_POPULATION = 1700;
