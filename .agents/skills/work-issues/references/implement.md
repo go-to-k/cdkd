@@ -233,8 +233,8 @@ A subagent's Bash bypasses the PreToolUse hooks.
   reviewer it dispatches — the lane copies the ban verbatim into each reviewer
   prompt; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
-  Over 20 files never runs locally, and rx takes only the full suite at the
-  final SHA (#8176): mid-PR, push and read the PR's CI (`gh pr checks <N> --watch`). **ONE rx per lane at a
+  Over 20 files never runs locally; rx takes only the full suite before a push,
+  once per SHA (#8176), and once it refuses, push and read the PR's CI (`gh pr checks <N> --watch`). **ONE rx per lane at a
   time**: stop the previous sha's run before starting the next; never pass
   `--allow-local` (#7006). **Stop a hung test by its process GROUP**, then check
   `ps -eo pid,ppid,command | grep vitest` for PPID-1 workers in the lane's
