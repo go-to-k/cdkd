@@ -314,6 +314,8 @@ VPC_ID="$(state_physical_id 'AWS::EC2::VPC')"
 SUBNET_ID="$(state_physical_id 'AWS::EC2::Subnet')"
 SG_ID="$(state_physical_id 'AWS::EC2::SecurityGroup')"
 ARTIFACT_BUCKET="$(state_physical_id 'AWS::S3::Bucket')"
+# go-to-k/cdkd#8510: read here, so cleanup() sweeps it whatever fails next.
+REGISTRY_SECRET_ARN="$(state_physical_id 'AWS::SecretsManager::Secret')"
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: state VPC id: expected one vpc- id, got '${VPC_ID}'" >&2; exit 1 ;; esac
 case "${SUBNET_ID}" in subnet-?*) ;; *) echo "FAIL: state subnet id: expected one subnet- id, got '${SUBNET_ID}'" >&2; exit 1 ;; esac
 case "${SG_ID}" in sg-?*) ;; *) echo "FAIL: state security group id: expected one sg- id, got '${SG_ID}'" >&2; exit 1 ;; esac
@@ -339,7 +341,6 @@ done
 # secret's NAME, which AWS reads back as sent (measured), so it differs from
 # the template's ARN while naming the same secret.
 echo "==> Phase 1a: drift reports a registry credential changed out of band, and --revert restores it"
-REGISTRY_SECRET_ARN="$(state_physical_id 'AWS::SecretsManager::Secret')"
 case "${REGISTRY_SECRET_ARN}" in
   arn:aws*:secretsmanager:*) ;;
   *) echo "FAIL: state registry secret: expected one secret ARN, got '${REGISTRY_SECRET_ARN}'" >&2; exit 1 ;;

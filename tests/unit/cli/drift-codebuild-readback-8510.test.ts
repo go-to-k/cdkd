@@ -477,6 +477,32 @@ describe("a CodeBuild project's webhook, source auth and registry credential on 
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
+  it('an observed baseline: a secondary auth removed out of band stays accepted after --accept (review of #8523)', async () => {
+    const resource = await captured(declaringTemplate());
+    delete ((live.project['secondarySources'] as Bag[])[0]!)['auth'];
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['SecondarySources']);
+    await runDrift(['--accept', '--yes']);
+    const written = (saved.mock.calls.at(-1) ?? []).find(
+      (arg): arg is StackState => typeof arg === 'object' && arg !== null && 'resources' in arg
+    );
+    expect(written).toBeDefined();
+    const record = written!.resources['P']!;
+    expect(((record.observedProperties!['SecondarySources'] as Bag[])[0]!)['Auth']).toBeUndefined();
+    mockGetState.mockResolvedValue(stack(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a template baseline: Webhook false compares only Webhook (review of #8523)', async () => {
+    live.project = liveFor(bareTemplate());
+    const template = {
+      ...bareTemplate(),
+      Triggers: { Webhook: false, PullRequestBuildPolicy: { RequiresCommentApproval: 'DISABLED' } },
+    };
+    mockGetState.mockResolvedValue(stack(templateRecord(template)));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
   it('an OAUTH source auth is compared on its Type, and a Resource there is never printed', async () => {
     const token = 'oauth-token-8510-never-printed';
     const template: Bag = { ...declaringTemplate(), Source: { Type: 'GITHUB', Location: REPO, Auth: { Type: 'OAUTH', Resource: token } } };
@@ -490,6 +516,18 @@ describe("a CodeBuild project's webhook, source auth and registry credential on 
 });
 
 describe('a CodeBuild baseline captured before the read returned them (go-to-k/cdkd#8510)', () => {
+  it('an OAUTH secondary auth completed into a legacy baseline is clean and never printed (review of #8523)', async () => {
+    const token = 'oauth-secondary-token-8510';
+    const template = declaringTemplate();
+    (template['SecondarySources'] as Bag[])[0]!['Auth'] = { Type: 'OAUTH', Resource: token };
+    live.project = liveFor(template);
+    ((live.project['secondarySources'] as Bag[])[0]!)['auth'] = { type: 'OAUTH' };
+    mockGetState.mockResolvedValue(stack(await legacy(template)));
+    const out = await runDrift(['--json']);
+    expect(driftedPaths(out)).toEqual([]);
+    expect(out).not.toContain(token);
+  });
+
   it("a secondary auth the template names by a dynamic reference is completed from AWS, never as the literal", async () => {
     // State keeps `{{resolve:...}}` as written; the completion must not compare
     // or send it (security review of #8523).

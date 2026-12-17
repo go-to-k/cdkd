@@ -61,6 +61,10 @@ function withSecondaryAuthFromTemplate(
   template: Record<string, unknown>,
   aws: Record<string, unknown>
 ): Record<string, unknown> {
+  // The current read always emits `Triggers`: a baseline holding it was not
+  // captured before the change, so an element without `Auth` there is an
+  // auth removed (or accepted as removed), never one the read missed.
+  if ('Triggers' in bag) return bag;
   const recorded = bag['SecondarySources'];
   const declared = template['SecondarySources'];
   if (!Array.isArray(recorded) || !Array.isArray(declared)) return bag;
@@ -83,7 +87,8 @@ function withSecondaryAuthFromTemplate(
         : declaredAuth;
     if (!isPlainObject(auth)) return element;
     changed = true;
-    return { ...element, Auth: structuredClone(auth) };
+    // After the per-side pass, so an OAUTH `Resource` is withheld here too.
+    return withoutOAuthResource({ ...element, Auth: structuredClone(auth) });
   });
   return changed ? { ...bag, SecondarySources: completed } : bag;
 }
@@ -109,7 +114,7 @@ function withoutUnmanagedTriggers(
  * go-to-k/cdkd#8510: one side's spellings that mean the same to CodeBuild,
  * applied to both sides (`canonicalizeDriftProperties`):
  *
- * - `Triggers`: a filter's `ExcludeMatchedPattern: false` (CreateWebhook fills
+ * - `Triggers`: with `Webhook: false` only `Webhook` is compared; a filter's `ExcludeMatchedPattern: false` (CreateWebhook fills
  *   it), `BuildType: BUILD` (the default CloudFormation's own UpdateWebhook
  *   sends for an undeclared one, while CreateWebhook leaves it unset) and an
  *   empty `FilterGroups` (what UpdateWebhook sends for none, while
@@ -174,6 +179,13 @@ function canonicalizeTriggers(triggers: unknown): unknown {
   if (!isPlainObject(triggers)) return triggers;
   let out = triggers;
   const webhook = coerceCfnBoolean(triggers['Webhook']);
+  // No webhook: `readTriggers` sends nothing for the other members, and there
+  // is no webhook to hold them.
+  if (webhook === false) {
+    return Object.keys(triggers).length === 1 && triggers['Webhook'] === false
+      ? triggers
+      : { Webhook: false };
+  }
   if (webhook !== undefined && webhook !== triggers['Webhook']) out = { ...out, Webhook: webhook };
   if (out['BuildType'] === 'BUILD') {
     const { BuildType: _dropped, ...rest } = out;
