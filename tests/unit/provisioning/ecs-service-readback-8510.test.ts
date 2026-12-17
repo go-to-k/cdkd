@@ -52,12 +52,16 @@ beforeEach(() => {
 });
 
 describe('primaryDeploymentOf / deploymentConfigsToCfn', () => {
-  it('takes the one PRIMARY deployment, and none without exactly one', () => {
+  it('takes the one deployment not reported ACTIVE or INACTIVE, and none without exactly one', () => {
     const primary = { id: 'ecs-svc/2', status: 'PRIMARY' };
     expect(primaryDeploymentOf([{ id: 'ecs-svc/1', status: 'ACTIVE' }, primary])).toBe(primary);
     expect(primaryDeploymentOf([])).toBeUndefined();
     expect(primaryDeploymentOf(undefined)).toBeUndefined();
     expect(primaryDeploymentOf([{ status: 'ACTIVE' }])).toBeUndefined();
+    // An unreported status does not exclude a deployment (go-to-k/cdkd#7462).
+    const unreported = { id: 'ecs-svc/3' };
+    expect(primaryDeploymentOf([{ id: 'ecs-svc/1', status: 'INACTIVE' }, unreported])).toBe(unreported);
+    expect(primaryDeploymentOf([unreported, primary])).toBeUndefined();
   });
 
   it('maps to CFn shape, keeps LogConfiguration.Options verbatim, and reads a missing block as cleared', () => {

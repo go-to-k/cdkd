@@ -595,8 +595,9 @@ async function updateServiceInPlace(
   //     the SDK supports an explicit change for ECS<->CODE_DEPLOY
   //     migration).
   //   - Role -> create-only (registry schema createOnlyProperties); a
-  //     change is classified as replacement by the diff layer, so update()
-  //     never delivers it (UpdateService has no role member).
+  //     change is classified as replacement by the diff layer, so a deploy
+  //     never delivers it (UpdateService has no role member), and a drift
+  //     --revert of one is refused above (go-to-k/cdkd#8510).
   const availabilityZoneRebalancingChanged =
     JSON.stringify(previousProperties['AvailabilityZoneRebalancing'] ?? null) !==
     JSON.stringify(properties['AvailabilityZoneRebalancing'] ?? null);

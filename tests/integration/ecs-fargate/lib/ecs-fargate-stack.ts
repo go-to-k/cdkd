@@ -230,6 +230,14 @@ export class EcsFargateStack extends cdk.Stack {
     // issue #806 broke).
     service.addVolume(ebsVolume);
 
+    // go-to-k/cdkd#8510: a Monitoring block, which only the service REVISION
+    // carries, beside the Service Connect / volume blocks the PRIMARY
+    // deployment carries. verify.sh's Phase 1d changes two of them out of
+    // band and asserts `cdkd drift` reports and reverts both.
+    (service.node.defaultChild as ecs.CfnService).addPropertyOverride('Monitoring', {
+      MetricConfigurations: [{ MetricNames: ['CPUUtilization'], ResolutionSeconds: 20 }],
+    });
+
     // Application Auto Scaling on the Fargate Service. The synthesized
     // AWS::ApplicationAutoScaling::ScalableTarget consumes
     // Fn::GetAtt(Service, 'Name') via its ResourceId

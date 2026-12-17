@@ -27,6 +27,7 @@ import type { ECSProvider } from '../ecs-provider.js';
 import { camelToPascalCaseKeys } from '../agentcore-case-convert.js';
 import { projectDeclaredDriftPair, type FilledDefault } from '../../drift-declared-projection.js';
 import { isPermissionDenial } from '../../identity-read-denied.js';
+import { readUnlessReported } from '../../reported-mode.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
 type Bag = Record<string, unknown>;
@@ -76,11 +77,18 @@ interface DeploymentLike {
   vpcLatticeConfigurations?: unknown[] | undefined;
 }
 
-/** The service's one PRIMARY deployment, or `undefined` (none, as under a CODE_DEPLOY or EXTERNAL controller). */
+/**
+ * The service's PRIMARY deployment: the one deployment AWS does not report as
+ * an older `ACTIVE` or a finished `INACTIVE` one (an absent status included,
+ * go-to-k/cdkd#7462). `undefined` when there is not exactly one, as under a
+ * CODE_DEPLOY or EXTERNAL controller (task sets, no deployments).
+ */
 export function primaryDeploymentOf(
   deployments: readonly DeploymentLike[] | undefined
 ): DeploymentLike | undefined {
-  const primaries = (deployments ?? []).filter((d) => d.status === 'PRIMARY');
+  const primaries = (deployments ?? []).filter(
+    (d) => readUnlessReported(d.status, 'ACTIVE') && readUnlessReported(d.status, 'INACTIVE')
+  );
   return primaries.length === 1 ? primaries[0] : undefined;
 }
 
