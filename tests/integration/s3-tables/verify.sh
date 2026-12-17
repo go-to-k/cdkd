@@ -593,7 +593,8 @@ set -e
 if [ "${REVERT_8448_RC}" -eq 0 ] || ! grep -q "create-only property StorageClassConfiguration drifted" <<<"${REVERT_8448_OUT}"; then
   fail_8448 "cdkd drift --revert exited ${REVERT_8448_RC}, expected a non-zero exit refusing the create-only StorageClassConfiguration (issue #8448):" "${REVERT_8448_OUT}"
 fi
-REVERTED_8448_CLASS="$(aws s3tables get-table-storage-class --region "${REGION}" --table-bucket-arn "${TABLE_BUCKET_ARN}" --namespace cdkd_integ_ns --name "${ICEBERG_TABLE_NAME}" --query 'storageClassConfiguration.storageClass' --output text)"
+REVERTED_8448_CLASS="$(aws s3tables get-table-storage-class --region "${REGION}" --table-bucket-arn "${TABLE_BUCKET_ARN}" --namespace cdkd_integ_ns --name "${ICEBERG_TABLE_NAME}" --query 'storageClassConfiguration.storageClass' --output text)" \
+  || fail_8448 "could not read the IcebergTable storage class after the refused revert (issue #8448)"
 if [ "${REVERTED_8448_CLASS}" != "INTELLIGENT_TIERING" ]; then
   fail_8448 "IcebergTable storage class is '${REVERTED_8448_CLASS}' after the refused revert, expected 'INTELLIGENT_TIERING' (issue #8448)"
 fi
@@ -611,7 +612,14 @@ if [ "${LEGACY_8448_RC}" -ne 1 ] || ! grep -q "StorageClassConfiguration" <<<"${
 fi
 echo "    OK: a pre-read baseline is completed from the declared storage class (issue #8448)"
 seed_8448_state 'del(.resources.IcebergTable.observedProperties.StorageClassConfiguration)'
-assert_no_drift "Phase 1a' with a baseline captured before the storage class was read (issue #8448)"
+set +e
+CLEAN_8448_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
+CLEAN_8448_RC=$?
+set -e
+if [ "${CLEAN_8448_RC}" -ne 0 ]; then
+  fail_8448 "cdkd drift exited ${CLEAN_8448_RC} on a baseline captured before the storage class was read, expected 0 (issue #8448):" "${CLEAN_8448_OUT}"
+fi
+echo "    OK: a baseline captured before the storage class was read compares clean (issue #8448)"
 aws s3 cp "${ORIG_8448_STATE}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
 rm -f "${ORIG_8448_STATE}"
 assert_no_drift "Phase 1a' after restoring the state (issue #8448)"
