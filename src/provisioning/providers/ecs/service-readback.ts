@@ -87,16 +87,29 @@ interface DeploymentLike {
 }
 
 /**
- * The service's PRIMARY deployment: the one deployment AWS does not report as
- * an older `ACTIVE` or a finished `INACTIVE` one (an absent status included,
- * go-to-k/cdkd#7462). `undefined` when there is not exactly one, as under a
- * CODE_DEPLOY or EXTERNAL controller (task sets, no deployments).
+ * The service's PRIMARY deployment: the one AWS reports `PRIMARY`; when none
+ * does, the one deployment AWS does not report as an older `ACTIVE`, a
+ * superseded `DRAINING` or a finished `INACTIVE` one (an absent status
+ * included, go-to-k/cdkd#7462). `undefined` when there is not exactly one, as
+ * under a CODE_DEPLOY or EXTERNAL controller (task sets, no deployments).
+ *
+ * go-to-k/cdkd#8554 (measured us-east-1, 2026-12-18): a deployment superseded
+ * before it finished reads `DRAINING` beside the new `PRIMARY` (and its
+ * revision stays among `currentServiceRevisions`), which the exclusion rule
+ * alone counted as a second primary: no deployment member or revision was
+ * read until the rollout settled.
  */
 export function primaryDeploymentOf(
   deployments: readonly DeploymentLike[] | undefined
 ): DeploymentLike | undefined {
+  // `!readUnlessReported(status, 'PRIMARY')`: AWS reports it PRIMARY.
+  const reported = (deployments ?? []).filter((d) => !readUnlessReported(d.status, 'PRIMARY'));
+  if (reported.length > 0) return reported.length === 1 ? reported[0] : undefined;
   const primaries = (deployments ?? []).filter(
-    (d) => readUnlessReported(d.status, 'ACTIVE') && readUnlessReported(d.status, 'INACTIVE')
+    (d) =>
+      readUnlessReported(d.status, 'ACTIVE') &&
+      readUnlessReported(d.status, 'DRAINING') &&
+      readUnlessReported(d.status, 'INACTIVE')
   );
   return primaries.length === 1 ? primaries[0] : undefined;
 }
@@ -161,6 +174,7 @@ const warnedNotRead = new Set<string>();
 /** Test hook: forget the not-read warnings printed so far. */
 export function resetNotReadWarnings(): void {
   warnedNotRead.clear();
+  keptRemovalReads.clear();
 }
 
 /** Whether `properties` declares `key` (`[]` / `{}` included: a declared clear is compared). */
@@ -179,6 +193,20 @@ export function declaresKey(properties: Bag | undefined, key: string): boolean {
  */
 export function readsUndeclaredRevision(context: ReadCurrentStateContext | undefined): boolean {
   return context?.driftBaseline !== undefined && context.afterOwnWrite !== true;
+}
+
+/**
+ * go-to-k/cdkd#8554: services whose last update dropped a declared
+ * `GatewayConnectors`, by service ARN. The deploy keeps the live connector
+ * (#5634), so the capture right after that one update reads the revision for
+ * it (one call, on that transition only) instead of carrying a recorded value
+ * that a connector deleted out of band would have made stale.
+ */
+const keptRemovalReads = new Set<string>();
+
+/** Mark `serviceArn`'s next own-write capture to read its kept connector. */
+export function markKeptRemovalRead(serviceArn: string): void {
+  keptRemovalReads.add(serviceArn);
 }
 
 /** go-to-k/cdkd#8554: the revision members a record's template does not declare. */
@@ -208,7 +236,13 @@ export async function readDeclaredRevisionConfigs(
   properties: Bag | undefined,
   context?: ReadCurrentStateContext
 ): Promise<Bag> {
-  const undeclared = readsUndeclaredRevision(context) ? undeclaredRevisionKeys(properties) : [];
+  const undeclared = readsUndeclaredRevision(context)
+    ? undeclaredRevisionKeys(properties)
+    : context?.afterOwnWrite === true &&
+        !declaresKey(properties, 'GatewayConnectors') &&
+        keptRemovalReads.delete(serviceKey)
+      ? ['GatewayConnectors']
+      : [];
   const keys = [
     ...SERVICE_REVISION_KEYS.filter((key) => declaresKey(properties, key)),
     ...undeclared,

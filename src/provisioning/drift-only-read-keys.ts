@@ -13,12 +13,12 @@
  *
  * Only while BOTH templates name the key (neither declares it): a template
  * that declared it and no longer does was a real write (`update()` removed
- * it), and a newly declared one is read by the capture itself. Except a key
- * the provider names KEPT on removal
- * ({@link DriftOnlyReadKeysSource.getDriftOnlyKeptOnRemovalKeys}): there the
- * update that dropped the declaration left the live value in place (an ECS
- * service's gateway connector, CloudFormation parity, #5634), so the capture
- * takes the last recorded value as well (go-to-k/cdkd#8554).
+ * it), and a newly declared one is read by the capture itself. A key the
+ * provider names KEPT on removal
+ * ({@link DriftOnlyReadKeysSource.getDriftOnlyKeptOnRemovalKeys}: an ECS
+ * service's gateway connector, CloudFormation parity, #5634) is not removed by
+ * that update: the provider's own capture reads it on that one deploy, and a
+ * rollback replay takes what the reverted forward op wrote (go-to-k/cdkd#8554).
  */
 import type { ResourceProvider } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
@@ -70,10 +70,11 @@ function keptOnRemovalKeysOf(provider: unknown, resourceType: string): readonly 
  * `forward` bag (a rollback's reverted templates: a forward deploy that
  * declared the key wrote it, and the revert removed it). A key kept on
  * removal is taken also when one of those declared it, since no write removed
- * it: from `forwardWritten` (the bag a reverted, COMPLETED forward op wrote,
+ * it, from `forwardWritten` (the bag a reverted, COMPLETED forward op wrote,
  * which the removal-keeping revert leaves in AWS; the service revision echoes
- * a connector as sent) when that declares the key, else from the previous
- * baseline. `observed` by identity when nothing is carried. Pure.
+ * a connector as sent) when that declares the key. Otherwise nothing: the
+ * deploy that dropped the declaration has the provider's capture read it (a
+ * recorded value could be stale, the connector deleted out of band since). `observed` by identity when nothing is carried. Pure.
  */
 export function withDriftOnlyKeysCarried(
   observed: Record<string, unknown>,
@@ -104,7 +105,7 @@ export function withDriftOnlyKeysCarried(
     if (hasOwnKey(observed, key)) continue;
     let source: Record<string, unknown> | undefined;
     if (before.every((keys) => keys.includes(key))) source = baseline;
-    else if (kept.includes(key)) source = has(forwardWritten, key) ? forwardWritten : baseline;
+    else if (kept.includes(key) && has(forwardWritten, key)) source = forwardWritten;
     if (!has(source, key)) continue;
     if (out === observed) out = { ...observed };
     out[key] = structuredClone(source![key]);

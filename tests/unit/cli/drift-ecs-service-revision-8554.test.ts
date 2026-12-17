@@ -140,6 +140,7 @@ const MONITORING_20 = {
 const CONNECTOR = { portName: 'web', gatewayArn: GATEWAY, filters: { accessTypes: ['PRIVATE'] } };
 
 interface Live {
+  draining: boolean;
   monitoring: Record<string, unknown> | undefined;
   connectors: unknown[] | undefined;
   revisionFails: boolean;
@@ -157,8 +158,21 @@ function describeServices(): Record<string, unknown> {
         taskDefinition: TD,
         desiredCount: 0,
         launchType: 'FARGATE',
-        deployments: [{ id: 'ecs-svc/2222', status: 'PRIMARY', taskDefinition: TD }],
-        currentServiceRevisions: [{ arn: REVISION }],
+        // go-to-k/cdkd#8554 (measured): a deployment superseded before it
+        // finished reads DRAINING, and its revision stays current.
+        deployments: [
+          { id: 'ecs-svc/2222', status: 'PRIMARY', taskDefinition: TD },
+          ...(live.draining
+            ? [
+                { id: 'ecs-svc/1111', status: 'ACTIVE', taskDefinition: TD },
+                { id: 'ecs-svc/3333', status: 'DRAINING', taskDefinition: TD },
+              ]
+            : []),
+        ],
+        currentServiceRevisions: [
+          { arn: REVISION },
+          ...(live.draining ? [{ arn: REVISION.replace('2222', '1111') }, { arn: REVISION.replace('2222', '3333') }] : []),
+        ],
       },
     ],
     failures: [],
@@ -265,6 +279,7 @@ beforeEach(() => {
   live.monitoring = undefined;
   live.connectors = undefined;
   live.revisionFails = false;
+  live.draining = false;
   clearWriteOnlyDriftPathsCache();
   ecsSend.mockReset().mockImplementation(
     async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
@@ -312,6 +327,18 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
     expect(exitCode()).toBe(0);
   });
 
+  it('a DRAINING deployment beside the PRIMARY one: the PRIMARY revision is still read (measured)', async () => {
+    const record = await deployedRecord();
+    live.draining = true;
+    live.monitoring = MONITORING_20;
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Monitoring']);
+    expect(callsNamed('DescribeServiceRevisionsCommand').map((c) => c.input)).toEqual([
+      { serviceRevisionArns: [REVISION] },
+    ]);
+    expect(logged.lines.join('\n')).not.toMatch(/not read/);
+  });
+
   it('a cleared monitoring ({metricConfigurations: []}) reads as unset', async () => {
     live.monitoring = { metricConfigurations: [] };
     mockGetState.mockResolvedValue(stackOf(await deployedRecord()));
@@ -332,19 +359,36 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
-  it('GatewayConnectors set out of band is reported; --revert sends [] and clears it', async () => {
+  it('GatewayConnectors set out of band is reported; --revert refuses it before any write', async () => {
+    // Also the legacy-baseline case: a record captured before #8554 lacks a
+    // connector a deploy kept, and must never lose it to a revert.
     const record = await deployedRecord();
     live.connectors = [CONNECTOR];
     mockGetState.mockResolvedValue(stackOf(record));
     expect(driftedPaths(await runDrift(['--json']))).toEqual(['GatewayConnectors']);
     exitSpy.mockClear();
     await runDrift(['--revert', '--yes']);
-    const updates = callsNamed('UpdateServiceCommand').map((c) => c.input);
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!['gatewayConnectors']).toEqual([]);
-    expect(exitCode()).toBe(0);
+    expect(callsNamed('UpdateServiceCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toMatch(
+      /does not change a service's GatewayConnectors the template does not declare.*cdkd drift.*--accept.*aws ecs update-service --gateway-connectors/s
+    );
+    expect(exitCode()).not.toBe(0);
+    expect(live.connectors).toEqual([CONNECTOR]);
+  });
+
+  it('a recorded undeclared connector AWS no longer holds is reported; --revert refuses re-creating it', async () => {
+    const record = await deployedRecord();
+    record.observedProperties = {
+      ...record.observedProperties,
+      GatewayConnectors: [{ PortName: 'web', GatewayArn: GATEWAY, Filters: { AccessTypes: ['PRIVATE'] } }],
+    };
+    mockGetState.mockResolvedValue(stackOf(record));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['GatewayConnectors']);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(callsNamed('UpdateServiceCommand')).toEqual([]);
+    expect(exitCode()).not.toBe(0);
     expect(live.connectors).toBeUndefined();
-    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
   });
 
   it('a failed revision read warns and leaves an undeclared member at the baseline (uncompared)', async () => {
@@ -421,24 +465,65 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
       } as ResourceState;
     }
 
-    it('declared, then dropped by an in-place deploy: the capture keeps it, drift is clean, --revert sends nothing', async () => {
+    /**
+     * An in-place deploy from `previous` to `properties` as the deploy engine
+     * runs it: the provider's update, then its capture (`afterOwnWrite`), then
+     * the carry.
+     */
+    async function deployInPlace(
+      previous: ResourceState,
+      properties: Record<string, unknown>
+    ): Promise<ResourceState> {
+      const provider = new ECSProvider();
+      process.env['CDKD_NO_WAIT'] = 'true';
+      try {
+        await provider.update('Svc', SERVICE_ARN, TYPE, properties, previous.properties ?? {});
+      } finally {
+        delete process.env['CDKD_NO_WAIT'];
+      }
+      const captured = (await provider.readCurrentState(SERVICE_ARN, 'Svc', TYPE, properties, {
+        afterOwnWrite: true,
+      })) as Record<string, unknown>;
+      const observed = withDriftOnlyKeysCarried(captured, provider, TYPE, properties, previous);
+      return { ...previous, properties, observedProperties: observed };
+    }
+
+    it('an ordinary in-place deploy reads no revision', async () => {
+      const previous = await recordOf(TEMPLATE);
+      ecsSend.mockClear();
+      await deployInPlace(previous, { ...TEMPLATE, DesiredCount: 1 });
+      expect(callsNamed('DescribeServiceRevisionsCommand')).toEqual([]);
+    });
+
+    it('declared, then dropped by an in-place deploy: that one capture reads the kept connector; drift clean, --revert sends nothing', async () => {
       live.connectors = [CONNECTOR];
       const previous = await recordOf(DECLARED);
       expect(previous.observedProperties).toHaveProperty('GatewayConnectors');
-      // The update that dropped the declaration sent nothing: AWS keeps the connector.
-      const captured = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, TEMPLATE, {
-        afterOwnWrite: true,
-      })) as Record<string, unknown>;
-      expect(captured).not.toHaveProperty('GatewayConnectors');
-      const carried = withDriftOnlyKeysCarried(captured, new ECSProvider(), TYPE, TEMPLATE, previous);
-      expect(carried['GatewayConnectors']).toEqual(previous.observedProperties!['GatewayConnectors']);
-      const record = { ...previous, properties: TEMPLATE, observedProperties: carried };
+      ecsSend.mockClear();
+      // The update that dropped the declaration sends no gatewayConnectors: AWS keeps it.
+      const record = await deployInPlace(previous, TEMPLATE);
+      expect(callsNamed('UpdateServiceCommand')[0]!.input['gatewayConnectors']).toBeUndefined();
+      expect(callsNamed('DescribeServiceRevisionsCommand')).toHaveLength(1);
+      expect(record.observedProperties!['GatewayConnectors']).toEqual([
+        { PortName: 'web', GatewayArn: GATEWAY, Filters: { AccessTypes: ['PRIVATE'] } },
+      ]);
+      ecsSend.mockClear();
       mockGetState.mockResolvedValue(stackOf(record));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
       exitSpy.mockClear();
       await runDrift(['--revert', '--yes']);
       expect(callsNamed('UpdateServiceCommand')).toEqual([]);
       expect(live.connectors).toEqual([CONNECTOR]);
+    });
+
+    it('declared, deleted out of band, then dropped by a deploy: the baseline records none, drift is clean', async () => {
+      live.connectors = [CONNECTOR];
+      const previous = await recordOf(DECLARED);
+      live.connectors = undefined; // deleted out of band
+      const record = await deployInPlace(previous, TEMPLATE);
+      expect(record.observedProperties).not.toHaveProperty('GatewayConnectors');
+      mockGetState.mockResolvedValue(stackOf(record));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     });
 
     it('a rollback reverting a deploy that ADDED one: the revert keeps it, and the refresh records what AWS holds', async () => {
@@ -471,21 +556,16 @@ describe('AWS::ECS::Service undeclared Monitoring / GatewayConnectors (go-to-k/c
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     });
 
-    it('a dropped declared-empty list carries [], which drift does not report', async () => {
+    it('a dropped declared-empty list records none, which drift does not report', async () => {
       const previous = await recordOf({ ...TEMPLATE, GatewayConnectors: [] });
       expect(previous.observedProperties!['GatewayConnectors']).toEqual([]);
-      const captured = (await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, TEMPLATE, {
-        afterOwnWrite: true,
-      })) as Record<string, unknown>;
-      const carried = withDriftOnlyKeysCarried(captured, new ECSProvider(), TYPE, TEMPLATE, previous);
-      expect(carried['GatewayConnectors']).toEqual([]);
-      mockGetState.mockResolvedValue(
-        stackOf({ ...previous, properties: TEMPLATE, observedProperties: carried })
-      );
+      const record = await deployInPlace(previous, TEMPLATE);
+      expect(record.observedProperties).not.toHaveProperty('GatewayConnectors');
+      mockGetState.mockResolvedValue(stackOf(record));
       expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
     });
 
-    it('a rollback of a FAILED op (attempted only) carries nothing: no evidence the connector landed', async () => {
+    it('a rollback of a FAILED op (attempted only) falls back to the restored baseline, which holds none', async () => {
       const restored = await recordOf(TEMPLATE);
       const out = await withRefreshedObservedBaseline(restored, {
         provider: new ECSProvider(),

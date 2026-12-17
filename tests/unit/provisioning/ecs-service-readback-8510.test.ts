@@ -63,7 +63,25 @@ describe('primaryDeploymentOf / deploymentConfigsToCfn', () => {
     // An unreported status does not exclude a deployment (go-to-k/cdkd#7462).
     const unreported = { id: 'ecs-svc/3' };
     expect(primaryDeploymentOf([{ id: 'ecs-svc/1', status: 'INACTIVE' }, unreported])).toBe(unreported);
-    expect(primaryDeploymentOf([unreported, primary])).toBeUndefined();
+    // A deployment AWS reports PRIMARY wins over one with no status.
+    expect(primaryDeploymentOf([unreported, primary])).toBe(primary);
+    expect(primaryDeploymentOf([primary, { id: 'ecs-svc/4', status: 'PRIMARY' }])).toBeUndefined();
+  });
+
+  it('a superseded DRAINING deployment beside the new PRIMARY is not a second primary (go-to-k/cdkd#8554)', () => {
+    // Measured us-east-1, 2026-12-18: two updates in quick succession on a
+    // service with tasks requested.
+    const primary = { id: 'ecs-svc/6571913910336057615', status: 'PRIMARY' };
+    const deployments = [
+      primary,
+      { id: 'ecs-svc/2747586765227931511', status: 'ACTIVE' },
+      { id: 'ecs-svc/8819463388243075533', status: 'ACTIVE' },
+      { id: 'ecs-svc/2249639900884213895', status: 'DRAINING' },
+    ];
+    expect(primaryDeploymentOf(deployments)).toBe(primary);
+    // With no PRIMARY reported, DRAINING is excluded like ACTIVE.
+    const unreported = { id: 'ecs-svc/9' };
+    expect(primaryDeploymentOf([unreported, { id: 'ecs-svc/8', status: 'DRAINING' }])).toBe(unreported);
   });
 
   it('maps to CFn shape, keeps LogConfiguration.Options verbatim, and reads a missing declared block as cleared', () => {

@@ -394,7 +394,15 @@ export async function update(
         {
           removedInThisDeploy: context?.removedInThisDeploy,
           recordObservedProperties: context?.recordObservedProperties,
-        }
+        },
+        // go-to-k/cdkd#8554: what the record's template declares, on a revert.
+        context?.declaredSetProperties === undefined &&
+          context?.declaredEmptyProperties === undefined
+          ? undefined
+          : new Set([
+              ...(context.declaredSetProperties ?? []),
+              ...(context.declaredEmptyProperties ?? []),
+            ])
       );
     }
     default:

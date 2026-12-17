@@ -87,7 +87,6 @@ import {
   settleService,
 } from './ecs/service-create.js';
 import { updateService } from './ecs/service-update.js';
-import type { ServiceRemovedReferents } from './ecs/service-removal-keep.js';
 import {
   deleteService,
   waitForServiceInactive,
@@ -591,35 +590,8 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return settleService.call(this, logicalId, serviceRef, cluster, log, requested, skipReason);
   }
 
-  updateService(
-    logicalId: string,
-    physicalId: string,
-    resourceType: string,
-    properties: Record<string, unknown>,
-    previousProperties: Record<string, unknown>,
-    log: MaskedLogSinks,
-    /** `cdkd drift --revert` (`UpdateContext.desiredFromAwsReadback`). */
-    desiredFromAwsReadback: boolean,
-    /** The rollback executor's revert arms (`UpdateContext.replayingState`). */
-    replayingState: boolean,
-    /** `UpdateContext.restoredObservedProperties`, read only when `replayingState`. */
-    restoredObservedProperties?: Readonly<Record<string, unknown>>,
-    /** go-to-k/cdkd#7538: the deploy's removed referents (`service-removal-keep.ts`). */
-    referents?: ServiceRemovedReferents
-  ): Promise<ResourceUpdateResult> {
-    return updateService.call(
-      this,
-      logicalId,
-      physicalId,
-      resourceType,
-      properties,
-      previousProperties,
-      log,
-      desiredFromAwsReadback,
-      replayingState,
-      restoredObservedProperties,
-      referents
-    );
+  updateService(...args: Parameters<typeof updateService>) {
+    return updateService.call(this, ...args);
   }
 
   deleteService(
