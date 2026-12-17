@@ -63,7 +63,10 @@ import {
   liveReplicaSource,
   withPreviousReplicaSource,
 } from './read-replica.js';
-import { refuseUnrestorableReplicaSource } from './instance-revert-refusals.js';
+import {
+  refuseManagedPasswordOffRevert,
+  refuseUnrestorableReplicaSource,
+} from './instance-revert-refusals.js';
 import {
   SNAPSHOT_RESTORE_KEYS,
   changedCreateTimeKeys,
@@ -205,7 +208,12 @@ export async function updateDBInstance(
     declaresPointInTimeRestore(previousProperties) || declaresPointInTimeRestore(properties)
       ? ({ kind: 'unchanged', keys: [], removed: [] } as const)
       : replicaSourceChange(properties, previousProperties);
-  // go-to-k/cdkd#8510: a revert of a promoted replica, before any write.
+  // go-to-k/cdkd#8510 / #8535: a revert of a promoted replica, or of a managed
+  // password to turn off, before any write.
+  if (context?.desiredFromAwsReadback === true) {
+    const names = { resourceType, logicalId, physicalId };
+    refuseManagedPasswordOffRevert(properties, previousProperties, names);
+  }
   if (context?.desiredFromAwsReadback === true && sourceChange.kind === 'immutable') {
     const own = { region: await this.getClient().config.region() };
     refuseUnrestorableReplicaSource(sourceChange, properties, previousProperties, own, {

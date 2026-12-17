@@ -208,8 +208,25 @@ const instance = (properties: Record<string, unknown>, extra: Partial<ResourceSt
 const cluster = (properties: Record<string, unknown>, extra: Partial<ResourceState> = {}) =>
   stackOf('C', 'AWS::RDS::DBCluster', 'c-1', { ...CLUSTER_BASE, ...properties }, extra);
 
-/** What a Modify call changes, as RDS applies it. */
+/**
+ * What a Modify call changes, as RDS applies it. RDS refuses turning the
+ * managed password off without a new password, and takes a secret KMS key only
+ * while turning it on.
+ */
 function applyModify(target: Record<string, unknown>, input: Record<string, unknown>): void {
+  if (input['ManageMasterUserPassword'] === false && input['MasterUserPassword'] === undefined) {
+    throw Object.assign(new Error('MasterUserPassword is required'), {
+      name: 'InvalidParameterCombination',
+    });
+  }
+  if (
+    input['MasterUserSecretKmsKeyId'] !== undefined &&
+    input['ManageMasterUserPassword'] !== true
+  ) {
+    throw Object.assign(new Error('MasterUserSecretKmsKeyId needs ManageMasterUserPassword'), {
+      name: 'InvalidParameterCombination',
+    });
+  }
   if (typeof input['BackupRetentionPeriod'] === 'number') {
     target['BackupRetentionPeriod'] = input['BackupRetentionPeriod'];
   }
@@ -559,6 +576,23 @@ describe('ManageMasterUserPassword (go-to-k/cdkd#8510)', () => {
       await runDrift(['--revert', '--yes']);
       const modifies = [...sent('ModifyDBInstanceCommand'), ...sent('ModifyDBClusterCommand')];
       expect(modifies).toContainEqual(expect.objectContaining({ ManageMasterUserPassword: true }));
+    });
+
+    it('a revert of a declared false turned on out of band is refused before any write', async () => {
+      liveOf()['MasterUserSecret'] = SECRET;
+      mockGetState.mockResolvedValue(
+        record(
+          { ManageMasterUserPassword: false, MasterUserPassword: 'not-a-real-password-1' },
+          { observedProperties: { ...legacy, ManageMasterUserPassword: false } }
+        )
+      );
+      expect(driftedPaths(await runDrift(['--json']))).toEqual(['ManageMasterUserPassword']);
+      await runDrift(['--revert', '--yes']);
+      expect([...sent('ModifyDBInstanceCommand'), ...sent('ModifyDBClusterCommand')]).toEqual([]);
+      expect(logged.lines.join('\n')).toMatch(
+        /cannot restore ManageMasterUserPassword: false.*cdkd drift --accept/
+      );
+      expect(exitCode()).not.toBe(0);
     });
 
     it('a baseline captured before the read mapped it reports nothing for it', async () => {
