@@ -685,7 +685,8 @@ echo "    OK: all three live ECS resources were compared"
 # resolution (20 -> 60); drift must report both members and nothing else on
 # the volume configuration, and `drift --revert` must put both back.
 # drift_service_paths prints the Service's drifted top-level keys, sorted,
-# comma-joined ("" when clean); any exit but 0 / 1 fails the run.
+# comma-joined ("" when clean); any exit but 0 / 1 / 2 (drift's verdicts, as
+# Phase 1c reads them) fails the run, and the verdict comes from `.drifted`.
 drift_service_paths() {
   local out rc
   out="$(mktemp)"
@@ -693,13 +694,13 @@ drift_service_paths() {
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
   rc=$?
   set -e
-  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ]; then
+  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ] && [ "${rc}" != "2" ]; then
     echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json exited ${rc}" >&2
     cat "${out}" >&2
     rm -f "${out}"
     exit 1
   fi
-  jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}"
+  jq -r '[.[].drifted[]? | select(.type == "AWS::ECS::Service") | .changes[].path | split(".")[0]] | unique | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
 # Every drifted `<logicalId>.<path>` in the stack, comma-joined ("" when clean).
@@ -710,13 +711,13 @@ drift_stack_paths() {
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json >"${out}"
   rc=$?
   set -e
-  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ]; then
+  if [ "${rc}" != "0" ] && [ "${rc}" != "1" ] && [ "${rc}" != "2" ]; then
     echo "FAIL: go-to-k/cdkd#8510 -- cdkd drift --json exited ${rc}" >&2
     cat "${out}" >&2
     rm -f "${out}"
     exit 1
   fi
-  jq -r '[.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(",")' "${out}"
+  jq -r '[.[].drifted[]? | .logicalId as $id | .changes[] | "\($id).\(.path)"] | join(",")' "${out}" || { rm -f "${out}"; return 1; }
   rm -f "${out}"
 }
 # The PRIMARY deployment's first client alias port, and its revision's resolution.

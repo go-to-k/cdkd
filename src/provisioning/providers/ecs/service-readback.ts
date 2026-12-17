@@ -131,6 +131,8 @@ export function declaresKey(properties: Bag | undefined, key: string): boolean {
 export async function readDeclaredRevisionConfigs(
   this: ECSProvider,
   serviceName: string,
+  /** The service's identity across clusters and regions (its ARN), for the once-per-run warning. */
+  serviceKey: string,
   primary: DeploymentLike | undefined,
   currentRevisions: ReadonlyArray<{ arn?: string | undefined }> | undefined,
   properties: Bag | undefined
@@ -140,7 +142,7 @@ export async function readDeclaredRevisionConfigs(
   const notRead = (cause: string): Bag => {
     // Once per service and cause in a run: the deploy-time capture and drift
     // both read it.
-    const once = `${serviceName}\u0000${keys.join(',')}\u0000${cause}`;
+    const once = `${serviceKey}\u0000${keys.join(',')}\u0000${cause}`;
     if (!warnedNotRead.has(once)) {
       warnedNotRead.add(once);
       this.logger.warn(

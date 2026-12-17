@@ -244,6 +244,7 @@ export async function readCurrentStateService(
       serviceRegistries?: ServiceRegistry[];
       availabilityZoneRebalancing?: string;
       deploymentController?: DeploymentController;
+      serviceArn?: string;
       roleArn?: string;
       deployments?: Deployment[];
       currentServiceRevisions?: ServiceCurrentRevisionSummary[];
@@ -378,6 +379,7 @@ export async function readCurrentStateService(
     await readDeclaredRevisionConfigs.call(
       this,
       s.serviceName,
+      s.serviceArn ?? `${s.clusterArn ?? cluster ?? ''}/${s.serviceName}`,
       primary,
       s.currentServiceRevisions,
       properties
