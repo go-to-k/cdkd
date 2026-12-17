@@ -1,0 +1,440 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+// go-to-k/cdkd#8448: `DescribeCluster` / `ListInstanceGroups` /
+// `ListInstanceFleets` return the members `AWS::EMR::Cluster` used to declare
+// drift-unknown, and the read maps each in the CloudFormation shape. The
+// DescribeCluster / ListInstanceGroups literals below are the ones EMR
+// answered for a throwaway emr-7.14.0 cluster (us-east-1, 2026-12-17); the
+// fleet and auto-scaling shapes follow the SDK model (no fleet was measured).
+
+const mockSend = vi.hoisted(() => vi.fn());
+
+vi.mock('@aws-sdk/client-emr', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-emr')>();
+  return {
+    ...actual,
+    EMRClient: vi.fn(() => ({
+      send: mockSend,
+      config: { region: () => Promise.resolve('us-east-1') },
+    })),
+  };
+});
+
+import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
+import { completeEmrDriftBaseline } from '../../../src/provisioning/providers/emr-cluster/readback.js';
+
+const TYPE = 'AWS::EMR::Cluster';
+const ID = 'j-02802469TMHB9W5NLFR';
+const KDC_PASSWORD = 'kdc-admin-password-8448';
+
+const routes = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+beforeEach(() => {
+  mockSend.mockReset().mockImplementation(async (command: object) => {
+    const name = command.constructor.name;
+    if (!(name in routes.value)) throw new Error(`Unexpected command: ${name}`);
+    return structuredClone(routes.value[name]);
+  });
+});
+
+/** DescribeCluster as measured (the KDC password is answered as eight `*`). */
+const measuredCluster = (overrides: Record<string, unknown> = {}) => ({
+  Id: ID,
+  Name: 'cdkd-8448b-probe',
+  Status: { State: 'WAITING' },
+  Ec2InstanceAttributes: {
+    RequestedEc2SubnetIds: [],
+    Ec2AvailabilityZone: 'us-east-1a',
+    RequestedEc2AvailabilityZones: ['us-east-1a'],
+    IamInstanceProfile: 'EMR_EC2_DefaultRole',
+  },
+  InstanceCollectionType: 'INSTANCE_GROUP',
+  ReleaseLabel: 'emr-7.14.0',
+  AutoTerminate: false,
+  TerminationProtected: false,
+  UnhealthyNodeReplacement: true,
+  VisibleToAllUsers: true,
+  Applications: [
+    { Name: 'Hadoop', Version: '3.4.2' },
+    { Name: 'AmazonCloudWatchAgent', Version: '1.300032.2' },
+  ],
+  Tags: [{ Key: 'cdkd-probe', Value: '8448b' }],
+  ServiceRole: 'EMR_DefaultRole',
+  Configurations: [
+    { Classification: 'spark-defaults', Properties: { 'spark.executor.memory': '1g' } },
+    {
+      Classification: 'hadoop-env',
+      Configurations: [{ Classification: 'export', Properties: { JAVA_OPTS_PROBE: '1' } }],
+      Properties: {},
+    },
+  ],
+  SecurityConfiguration: 'cdkd-8448b-probe-sc',
+  KerberosAttributes: { Realm: 'EC2.INTERNAL', KdcAdminPassword: '********' },
+  StepConcurrencyLevel: 1,
+  PlacementGroups: [],
+  MonitoringConfiguration: {
+    CloudWatchLogConfiguration: {
+      Enabled: true,
+      LogGroupName: '/cdkd-8448b-probe',
+      LogStreamNamePrefix: '',
+      LogTypes: { SPARK_DRIVER: ['STDOUT', 'STDERR'], STEP_LOGS: ['STDOUT', 'STDERR'] },
+    },
+    S3LoggingConfiguration: {},
+  },
+  SessionEnabled: false,
+  ...overrides,
+});
+
+const measuredMaster = {
+  Id: 'ig-master',
+  Name: 'master',
+  Market: 'ON_DEMAND',
+  InstanceGroupType: 'MASTER',
+  InstanceType: 'm5.xlarge',
+  RequestedInstanceCount: 1,
+  RunningInstanceCount: 1,
+  Configurations: [
+    { Classification: 'yarn-site', Properties: { 'yarn.nodemanager.vmem-check-enabled': 'false' } },
+  ],
+  ConfigurationsVersion: 0,
+  EbsBlockDevices: [
+    { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, Device: '/dev/sdb' },
+    { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, Device: '/dev/sdc' },
+  ],
+  ShrinkPolicy: {},
+};
+
+const read = async (properties?: Record<string, unknown>) =>
+  (await new EMRClusterProvider().readCurrentState(ID, 'C', TYPE, properties)) as Record<
+    string,
+    unknown
+  >;
+
+describe('AWS::EMR::Cluster read in the CloudFormation shape (go-to-k/cdkd#8448)', () => {
+  it('maps the measured DescribeCluster / ListInstanceGroups answers', async () => {
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster() },
+      ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
+    };
+    const state = await read();
+    expect(state['Configurations']).toEqual([
+      { Classification: 'spark-defaults', ConfigurationProperties: { 'spark.executor.memory': '1g' } },
+      {
+        Classification: 'hadoop-env',
+        ConfigurationProperties: {},
+        Configurations: [{ Classification: 'export', ConfigurationProperties: { JAVA_OPTS_PROBE: '1' } }],
+      },
+    ]);
+    expect(state['KerberosAttributes']).toEqual({ Realm: 'EC2.INTERNAL' });
+    // A single-master cluster reads an empty list: nothing is emitted.
+    expect('PlacementGroupConfigs' in state).toBe(false);
+    const instances = state['Instances'] as Record<string, unknown>;
+    expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(true);
+    expect(instances['Placement']).toEqual({ AvailabilityZone: 'us-east-1a' });
+    expect(instances['MasterInstanceGroup']).toEqual({
+      Name: 'master',
+      Market: 'ON_DEMAND',
+      InstanceType: 'm5.xlarge',
+      InstanceCount: 1,
+      Configurations: [
+        {
+          Classification: 'yarn-site',
+          ConfigurationProperties: { 'yarn.nodemanager.vmem-check-enabled': 'false' },
+        },
+      ],
+      EbsConfiguration: {
+        EbsBlockDeviceConfigs: [
+          { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, VolumesPerInstance: 2 },
+        ],
+      },
+    });
+  });
+
+  it('never reads a Kerberos credential, whatever DescribeCluster answers', async () => {
+    routes.value = {
+      DescribeClusterCommand: {
+        Cluster: measuredCluster({
+          KerberosAttributes: {
+            Realm: 'EC2.INTERNAL',
+            KdcAdminPassword: KDC_PASSWORD,
+            CrossRealmTrustPrincipalPassword: KDC_PASSWORD,
+            ADDomainJoinUser: 'joiner',
+            ADDomainJoinPassword: KDC_PASSWORD,
+          },
+        }),
+      },
+      ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
+    };
+    const state = await read();
+    expect(state['KerberosAttributes']).toEqual({ Realm: 'EC2.INTERNAL', ADDomainJoinUser: 'joiner' });
+    expect(JSON.stringify(state)).not.toContain(KDC_PASSWORD);
+    expect(JSON.stringify(state)).not.toContain('********');
+  });
+
+  it('reads an out-of-band SetKeepJobFlowAliveWhenNoSteps(false) as KeepJobFlowAliveWhenNoSteps: false (measured AutoTerminate: true)', async () => {
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster({ AutoTerminate: true }) },
+      ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
+    };
+    const instances = (await read())['Instances'] as Record<string, unknown>;
+    expect(instances['KeepJobFlowAliveWhenNoSteps']).toBe(false);
+  });
+
+  it('emits no Placement unless exactly one zone was requested', async () => {
+    for (const zones of [[], ['us-east-1a', 'us-east-1b']]) {
+      routes.value = {
+        DescribeClusterCommand: {
+          Cluster: measuredCluster({
+            Ec2InstanceAttributes: { RequestedEc2AvailabilityZones: zones, Ec2AvailabilityZone: 'us-east-1a' },
+          }),
+        },
+        ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
+      };
+      expect('Placement' in ((await read())['Instances'] as Record<string, unknown>)).toBe(false);
+    }
+  });
+
+  it('maps PlacementGroups to PlacementGroupConfigs', async () => {
+    routes.value = {
+      DescribeClusterCommand: {
+        Cluster: measuredCluster({
+          PlacementGroups: [{ InstanceRole: 'MASTER', PlacementStrategy: 'SPREAD' }],
+        }),
+      },
+      ListInstanceGroupsCommand: { InstanceGroups: [measuredMaster] },
+    };
+    expect((await read())['PlacementGroupConfigs']).toEqual([
+      { InstanceRole: 'MASTER', PlacementStrategy: 'SPREAD' },
+    ]);
+  });
+
+  it("maps a task group's auto-scaling policy without its read-only Status", async () => {
+    const rules = [
+      {
+        Name: 'never',
+        Action: { SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } },
+        Trigger: {
+          CloudWatchAlarmDefinition: {
+            ComparisonOperator: 'LESS_THAN',
+            MetricName: 'YARNMemoryAvailablePercentage',
+            Period: 300,
+            Threshold: 0,
+          },
+        },
+      },
+    ];
+    routes.value = {
+      DescribeClusterCommand: { Cluster: measuredCluster() },
+      ListInstanceGroupsCommand: {
+        InstanceGroups: [
+          measuredMaster,
+          {
+            InstanceGroupType: 'TASK',
+            InstanceType: 'm5.xlarge',
+            RequestedInstanceCount: 1,
+            EbsOptimized: true,
+            AutoScalingPolicy: {
+              Status: { State: 'ATTACHED' },
+              Constraints: { MinCapacity: 0, MaxCapacity: 1 },
+              Rules: rules,
+            },
+          },
+        ],
+      },
+    };
+    const instances = (await read())['Instances'] as Record<string, unknown>;
+    expect(instances['TaskInstanceGroups']).toEqual([
+      {
+        InstanceType: 'm5.xlarge',
+        InstanceCount: 1,
+        EbsConfiguration: { EbsOptimized: true },
+        AutoScalingPolicy: { Constraints: { MinCapacity: 0, MaxCapacity: 1 }, Rules: rules },
+      },
+    ]);
+  });
+
+  it("maps each fleet's sub-specs, its instance type configs in the record's order", async () => {
+    routes.value = {
+      DescribeClusterCommand: {
+        Cluster: measuredCluster({ InstanceCollectionType: 'INSTANCE_FLEET' }),
+      },
+      ListInstanceFleetsCommand: {
+        InstanceFleets: [
+          {
+            InstanceFleetType: 'MASTER',
+            TargetOnDemandCapacity: 1,
+            InstanceTypeSpecifications: [
+              { InstanceType: 'm5.2xlarge', WeightedCapacity: 1 },
+              {
+                InstanceType: 'm5.xlarge',
+                WeightedCapacity: 1,
+                Configurations: [{ Classification: 'yarn-site', Properties: { a: 'b' } }],
+                EbsBlockDevices: [
+                  { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, Device: '/dev/sdb' },
+                ],
+                EbsOptimized: true,
+              },
+            ],
+            LaunchSpecifications: {
+              OnDemandSpecification: { AllocationStrategy: 'lowest-price' },
+            },
+            ResizeSpecifications: {
+              OnDemandResizeSpecification: { TimeoutDurationMinutes: 10 },
+            },
+          },
+          {
+            InstanceFleetType: 'TASK',
+            TargetSpotCapacity: 2,
+            InstanceTypeSpecifications: [{ InstanceType: 'c5.xlarge', BidPriceAsPercentageOfOnDemandPrice: 100 }],
+          },
+        ],
+      },
+    };
+    const instances = (await read({
+      Instances: {
+        MasterInstanceFleet: {
+          InstanceTypeConfigs: [{ InstanceType: 'm5.xlarge' }, { InstanceType: 'm5.2xlarge' }],
+        },
+      },
+    }))['Instances'] as Record<string, unknown>;
+    expect(instances['MasterInstanceFleet']).toEqual({
+      TargetOnDemandCapacity: 1,
+      InstanceTypeConfigs: [
+        {
+          InstanceType: 'm5.xlarge',
+          WeightedCapacity: 1,
+          Configurations: [{ Classification: 'yarn-site', ConfigurationProperties: { a: 'b' } }],
+          EbsConfiguration: {
+            EbsBlockDeviceConfigs: [
+              { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, VolumesPerInstance: 1 },
+            ],
+            EbsOptimized: true,
+          },
+        },
+        { InstanceType: 'm5.2xlarge', WeightedCapacity: 1 },
+      ],
+      LaunchSpecifications: { OnDemandSpecification: { AllocationStrategy: 'lowest-price' } },
+      ResizeSpecifications: { OnDemandResizeSpecification: { TimeoutDurationMinutes: 10 } },
+    });
+    expect(instances['TaskInstanceFleets']).toEqual([
+      {
+        TargetSpotCapacity: 2,
+        InstanceTypeConfigs: [{ InstanceType: 'c5.xlarge', BidPriceAsPercentageOfOnDemandPrice: 100 }],
+      },
+    ]);
+  });
+
+  it('declares the newly read top-level keys read back whenever set (go-to-k/cdkd#8234)', () => {
+    const keys = new EMRClusterProvider().getDriftReadbackKeys(TYPE);
+    for (const key of [
+      'Configurations',
+      'KerberosAttributes',
+      'MonitoringConfiguration',
+      'PlacementGroupConfigs',
+      'SessionEnabled',
+    ]) {
+      expect(keys).toContain(key);
+    }
+  });
+});
+
+describe('completeEmrDriftBaseline (go-to-k/cdkd#8448)', () => {
+  const live = {
+    Applications: [{ Name: 'Hadoop', Version: '3.4.2' }],
+    Configurations: [
+      {
+        Classification: 'hadoop-env',
+        ConfigurationProperties: {},
+        Configurations: [{ Classification: 'export', ConfigurationProperties: { A: '1' } }],
+      },
+    ],
+    Instances: {
+      KeepJobFlowAliveWhenNoSteps: true,
+      Placement: { AvailabilityZone: 'us-east-1a' },
+      MasterInstanceGroup: {
+        InstanceType: 'm5.xlarge',
+        InstanceCount: 1,
+        Configurations: [{ Classification: 'yarn-site', ConfigurationProperties: { x: 'y' } }],
+        EbsConfiguration: { EbsOptimized: true },
+      },
+      TaskInstanceGroups: [
+        {
+          InstanceType: 'm5.xlarge',
+          InstanceCount: 1,
+          AutoScalingPolicy: { Constraints: { MinCapacity: 0, MaxCapacity: 1 } },
+        },
+      ],
+    },
+  };
+
+  it('completes every newly read member on a baseline captured before the read (no KeepJobFlowAliveWhenNoSteps)', () => {
+    const legacy = {
+      Applications: [{ Name: 'Hadoop', Version: '3.4.2' }],
+      Instances: {
+        MasterInstanceGroup: { InstanceType: 'm5.xlarge', InstanceCount: 1 },
+        TaskInstanceGroups: [{ InstanceType: 'm5.xlarge', InstanceCount: 1 }],
+      },
+    };
+    const completed = completeEmrDriftBaseline(legacy, live);
+    expect(completed['Instances']).toEqual(live.Instances);
+    // A top-level key is not completed: the comparison walks the baseline's keys only.
+    expect('Configurations' in completed).toBe(false);
+    expect(legacy.Instances.MasterInstanceGroup).toEqual({ InstanceType: 'm5.xlarge', InstanceCount: 1 });
+  });
+
+  it('completes nothing but EMR-filled members once a capture holds KeepJobFlowAliveWhenNoSteps', () => {
+    const captured = {
+      Applications: [{ Name: 'Hadoop' }],
+      Configurations: [
+        {
+          Classification: 'hadoop-env',
+          Configurations: [{ Classification: 'export', ConfigurationProperties: { A: '1' } }],
+        },
+      ],
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        MasterInstanceGroup: { InstanceType: 'm5.xlarge', InstanceCount: 1 },
+        TaskInstanceGroups: [{ InstanceType: 'm5.xlarge', InstanceCount: 1 }],
+      },
+    };
+    const completed = completeEmrDriftBaseline(captured, live) as typeof live;
+    // Filled: an application's Version, an empty ConfigurationProperties, a group's EBS.
+    expect(completed.Applications).toEqual(live.Applications);
+    expect(completed.Configurations).toEqual(live.Configurations);
+    expect(completed.Instances.MasterInstanceGroup.EbsConfiguration).toEqual({ EbsOptimized: true });
+    // Not filled: a group's Configurations, an auto-scaling policy, Placement.
+    expect('Configurations' in completed.Instances.MasterInstanceGroup).toBe(false);
+    expect('AutoScalingPolicy' in completed.Instances.TaskInstanceGroups[0]!).toBe(false);
+    expect('Placement' in completed.Instances).toBe(false);
+  });
+
+  it('completes a filled member only at its default value', () => {
+    const base = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceFleets: [{ InstanceTypeConfigs: [{ InstanceType: 'c5.xlarge' }, { InstanceType: 'm5.xlarge' }] }],
+      },
+    };
+    const aws = {
+      Instances: {
+        KeepJobFlowAliveWhenNoSteps: true,
+        TaskInstanceFleets: [
+          {
+            InstanceTypeConfigs: [
+              { InstanceType: 'c5.xlarge', WeightedCapacity: 1, BidPriceAsPercentageOfOnDemandPrice: 100 },
+              { InstanceType: 'm5.xlarge', WeightedCapacity: 4, BidPriceAsPercentageOfOnDemandPrice: 50 },
+            ],
+          },
+        ],
+      },
+    };
+    const completed = completeEmrDriftBaseline(base, aws) as typeof aws;
+    expect(completed.Instances.TaskInstanceFleets[0]!.InstanceTypeConfigs).toEqual([
+      { InstanceType: 'c5.xlarge', WeightedCapacity: 1, BidPriceAsPercentageOfOnDemandPrice: 100 },
+      { InstanceType: 'm5.xlarge' },
+    ]);
+  });
+
+  it('returns the baseline by identity when nothing is missing', () => {
+    expect(completeEmrDriftBaseline(live, live)).toBe(live);
+  });
+});

@@ -84,6 +84,8 @@ import {
   reverseInstanceGroup,
   reverseInstanceFleet,
 } from './emr-cluster/read-state.js';
+import { completeEmrDriftBaseline, KERBEROS_PASSWORD_PATHS } from './emr-cluster/readback.js';
+import { toSdkInstanceGroupAutoScalingPolicy } from '../emr-configuration.js';
 export {
   resetEMRClusterCreateRetryStateForTests,
   emrClusterProtectionSite,
@@ -97,19 +99,24 @@ const EMR_DECLARED_POLICY_KEYS: readonly string[] = [
 
 const CLUSTER_READBACK_KEYS = [
   'AutoScalingRole',
+  'Configurations',
   'CustomAmiId',
   'EbsRootVolumeIops',
   'EbsRootVolumeSize',
   'EbsRootVolumeThroughput',
   'Instances',
   'JobFlowRole',
+  'KerberosAttributes',
   'LogUri',
+  'MonitoringConfiguration',
   'Name',
   'OSReleaseLabel',
+  'PlacementGroupConfigs',
   'ReleaseLabel',
   'ScaleDownBehavior',
   'SecurityConfiguration',
   'ServiceRole',
+  'SessionEnabled',
   'StepConcurrencyLevel',
   'Tags',
   'VisibleToAllUsers',
@@ -505,6 +512,13 @@ export class EMRClusterProvider implements ResourceProvider {
    * whose `Get*Policy` failed, takes the declared value (what the deploy
    * sent); a readback whose `Get*Policy` failed takes the baseline's, so the
    * key is not compared on that read.
+   *
+   * go-to-k/cdkd#8448: the baseline is first completed from the read where it
+   * lacks a member EMR fills, or (captured before the read returned them) a
+   * group or fleet sub-spec, `Placement` or `KeepJobFlowAliveWhenNoSteps`
+   * (`completeEmrDriftBaseline`); and a group auto-scaling rule's
+   * `Action.Market`, which EMR keeps none of, is compared as sent (dropped,
+   * go-to-k/cdkd#7912).
    */
   canonicalizeDriftPair(
     _resourceType: string,
@@ -512,34 +526,25 @@ export class EMRClusterProvider implements ResourceProvider {
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    const completed = completeEmrDriftBaseline(withScalingPoliciesAsSent(baseline), aws);
     return Promise.resolve(
       // A removed policy reads as `{}`, so a missing key is an unread one.
-      projectDeclaredDriftPair(EMR_DECLARED_POLICY_KEYS, baseline, aws, properties, undefined, true)
+      projectDeclaredDriftPair(
+        EMR_DECLARED_POLICY_KEYS,
+        completed,
+        aws,
+        properties,
+        undefined,
+        true
+      )
     );
   }
 
   /**
-   * State property paths this provider cannot read back from AWS faithfully,
-   * skipped by the drift comparator to avoid a guaranteed false positive on
-   * the `properties`-fallback path. See `readCurrentState`'s docstring.
-   *
-   * NOTE on the `Instances.*` entries: `reverseInstancesToCfn` deliberately
-   * reconstructs only the primary topology per group / fleet (role, type,
-   * count / capacity, market, bid price, name, custom AMI) — the lossy
-   * sub-specs `create()` reads (`EbsConfiguration` / `AutoScalingPolicy` /
-   * per-group `Configurations`; per-fleet `InstanceTypeConfigs` /
-   * `LaunchSpecifications` / `ResizeSpecifications`) and the top-level
-   * `Instances` fields AWS does not report back (`HadoopVersion` /
-   * `Placement` / `KeepJobFlowAliveWhenNoSteps`) are NOT reconstructed. On the
-   * NORMAL drift path both the `observedProperties` baseline and the current
-   * snapshot go through this same lossy reverse, so these paths are absent
-   * from both sides and never drift — ignoring them there is a no-op. On the
-   * `properties`-fallback path (no `observedProperties`) the baseline is the
-   * full template `Instances`, which DOES carry these sub-fields, so without
-   * the skip every one would fire guaranteed false-positive drift. The two
-   * `Task*` arrays are ignored WHOLE (the comparator compares arrays as leaves,
-   * so an element sub-field cannot be path-targeted); Master/Core groups and
-   * fleets are single objects, so their lossy sub-fields are targeted directly.
+   * State property paths no read returns, skipped by the drift comparator.
+   * A member the reads return is compared (go-to-k/cdkd#8433, #8448), a
+   * create-only one included: a drifted one is reported, and its revert is
+   * refused by `update()` as a replacement.
    */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
     return [
@@ -547,43 +552,14 @@ export class EMRClusterProvider implements ResourceProvider {
       // declares them; skipped when it does not, or when no recorded
       // properties are passed (the type-level answer).
       ...undeclaredDriftKeys(EMR_DECLARED_POLICY_KEYS, properties),
+      // No read returns these.
       'AdditionalInfo',
-      // Returned by readCurrentState for a richer observedProperties baseline,
-      // but skipped by the comparator: AWS augments each entry with a resolved
-      // `Version`/`AdditionalInfo` the template usually omits, which would fire
-      // false-positive drift on the `properties`-fallback path.
-      'Applications',
-      'BootstrapActions',
-      'Configurations',
-      // Top-level Instances fields readCurrentState cannot reconstruct.
       'Instances.HadoopVersion',
-      'Instances.KeepJobFlowAliveWhenNoSteps',
-      'Instances.Placement',
-      // Master/Core instance-group lossy sub-specs (single objects → targeted).
-      'Instances.CoreInstanceGroup.AutoScalingPolicy',
-      'Instances.CoreInstanceGroup.Configurations',
-      'Instances.CoreInstanceGroup.EbsConfiguration',
-      'Instances.MasterInstanceGroup.AutoScalingPolicy',
-      'Instances.MasterInstanceGroup.Configurations',
-      'Instances.MasterInstanceGroup.EbsConfiguration',
-      // Master/Core instance-fleet lossy sub-specs (single objects → targeted).
-      'Instances.CoreInstanceFleet.InstanceTypeConfigs',
-      'Instances.CoreInstanceFleet.LaunchSpecifications',
-      'Instances.CoreInstanceFleet.ResizeSpecifications',
-      'Instances.MasterInstanceFleet.InstanceTypeConfigs',
-      'Instances.MasterInstanceFleet.LaunchSpecifications',
-      'Instances.MasterInstanceFleet.ResizeSpecifications',
-      // Task groups/fleets are arrays → the comparator compares them as leaves,
-      // so the lossy element sub-fields force the whole array to be skipped.
-      'Instances.TaskInstanceFleets',
-      'Instances.TaskInstanceGroups',
-      'KerberosAttributes',
-      // Create-only, and no EMR API changes either after RunJobFlow, so
-      // neither can drift; and AWS may fill members the template omits
-      // (go-to-k/cdkd#5824).
-      'MonitoringConfiguration',
-      'PlacementGroupConfigs',
-      'SessionEnabled',
+      // Credentials: DescribeCluster returns the KDC password masked
+      // (measured), and a credential is never read into a baseline.
+      ...KERBEROS_PASSWORD_PATHS,
+      // Not read: ListBootstrapActions / ListSteps (go-to-k/cdkd#8448).
+      'BootstrapActions',
       'Steps',
     ];
   }
@@ -599,9 +575,10 @@ export class EMRClusterProvider implements ResourceProvider {
   reverseInstancesToCfn(
     cluster: Cluster,
     instanceGroups: InstanceGroup[],
-    instanceFleets: InstanceFleet[]
+    instanceFleets: InstanceFleet[],
+    recorded?: unknown
   ): Record<string, unknown> {
-    return reverseInstancesToCfn.call(this, cluster, instanceGroups, instanceFleets);
+    return reverseInstancesToCfn.call(this, cluster, instanceGroups, instanceFleets, recorded);
   }
 
   reverseInstanceGroup(g: InstanceGroup): Record<string, unknown> {
@@ -611,4 +588,38 @@ export class EMRClusterProvider implements ResourceProvider {
   reverseInstanceFleet(f: InstanceFleet): Record<string, unknown> {
     return reverseInstanceFleet.call(this, f);
   }
+}
+
+const GROUP_ROLE_KEYS = ['MasterInstanceGroup', 'CoreInstanceGroup'] as const;
+
+/**
+ * `baseline` with each instance group's `AutoScalingPolicy` as cdkd sends it
+ * (`toSdkInstanceGroupAutoScalingPolicy`: each rule's `Action.Market` dropped,
+ * go-to-k/cdkd#7912), so a template baseline does not report the member EMR
+ * keeps none of. By identity when nothing changes.
+ */
+function withScalingPoliciesAsSent(baseline: Record<string, unknown>): Record<string, unknown> {
+  const instances = baseline['Instances'];
+  if (typeof instances !== 'object' || instances === null || Array.isArray(instances)) {
+    return baseline;
+  }
+  const bag = instances as Record<string, unknown>;
+  const asSent = (group: unknown): unknown => {
+    if (typeof group !== 'object' || group === null || Array.isArray(group)) return group;
+    const g = group as Record<string, unknown>;
+    if (g['AutoScalingPolicy'] === undefined) return group;
+    const policy = toSdkInstanceGroupAutoScalingPolicy(g['AutoScalingPolicy']);
+    return policy === g['AutoScalingPolicy'] ? group : { ...g, AutoScalingPolicy: policy };
+  };
+  let next: Record<string, unknown> | undefined;
+  for (const key of GROUP_ROLE_KEYS) {
+    const sent = asSent(bag[key]);
+    if (sent !== bag[key]) (next ??= { ...bag })[key] = sent;
+  }
+  const tasks = bag['TaskInstanceGroups'];
+  if (Array.isArray(tasks)) {
+    const sent = tasks.map(asSent);
+    if (sent.some((t, i) => t !== tasks[i])) (next ??= { ...bag })['TaskInstanceGroups'] = sent;
+  }
+  return next === undefined ? baseline : { ...baseline, Instances: next };
 }

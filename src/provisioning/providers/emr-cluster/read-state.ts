@@ -21,6 +21,14 @@ import {
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import { TERMINAL_STATES, CLUSTER_ID_PATTERN } from './shared.js';
+import {
+  autoScalingPolicyOf,
+  configurationsOf,
+  ebsConfigurationOf,
+  fleetSubSpecsOf,
+  kerberosAttributesOf,
+  placementGroupConfigsOf,
+} from './readback.js';
 
 export function buildAttributes(
   this: EMRClusterProvider,
@@ -197,19 +205,20 @@ export async function describeClusterOrUndefined(
  * `reverseInstancesToCfn` re-buckets them and folds in the flat
  * `Ec2InstanceAttributes` (subnet / key name / security groups).
  *
- * Scope: the reversible property set — the reverse-mapped `Instances` block,
- * `Tags` (via `normalizeAwsTagsToCfn`, `aws:*` stripped), and the top-level
- * scalar fields `DescribeCluster` returns directly. `AutoTerminationPolicy`
- * and `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own
- * `Get*` call, each only when the template declares it (the comparison skips
- * an undeclared one), alongside the instance list read. Create-only sub-config
- * that AWS does not read back faithfully (`BootstrapActions` / `Steps`
- * / `KerberosAttributes` / `Configurations` nesting / `AdditionalInfo` /
- * `PlacementGroupConfigs`; `Instances` EBS / auto-scaling sub-specs) is
- * declared in `getDriftUnknownPaths` so the drift comparator skips it on the
- * `properties`-fallback path instead of firing a guaranteed false positive.
- * On the normal path the baseline is `observedProperties` (captured via this
- * same method), so observed == current and there is no phantom drift.
+ * Scope: every member these reads return (go-to-k/cdkd#8448), in the CFn
+ * shape (`./readback.ts`): the reverse-mapped `Instances` block with each
+ * group's and fleet's sub-specs, `Tags` (via `normalizeAwsTagsToCfn`, `aws:*`
+ * stripped), `Configurations`, `KerberosAttributes` without a credential,
+ * `PlacementGroupConfigs`, `Applications`, and the top-level scalar fields
+ * `DescribeCluster` returns directly. `AutoTerminationPolicy` and
+ * `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own `Get*`
+ * call, each only when the template declares it (the comparison skips an
+ * undeclared one), alongside the instance list read. What no read returns
+ * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) and
+ * what is not read (`BootstrapActions`, `Steps`) is declared in
+ * `getDriftUnknownPaths`. A member EMR fills, or one a baseline captured
+ * before this read lacks, is completed from the read by the provider's
+ * `canonicalizeDriftPair` (`completeEmrDriftBaseline`).
  *
  * Returns `RESOURCE_NOT_FOUND` for a `TERMINATED*` cluster (the state
  * `delete` and `import` already read as gone). An `InvalidRequestException`
@@ -273,12 +282,23 @@ export async function readCurrentState(
     JobFlowRole: cluster.Ec2InstanceAttributes?.IamInstanceProfile ?? '',
     Applications: cluster.Applications ?? [],
     Tags: normalizeAwsTagsToCfn(cluster.Tags),
-    Instances: this.reverseInstancesToCfn(cluster, instanceGroups, instanceFleets),
+    Instances: this.reverseInstancesToCfn(
+      cluster,
+      instanceGroups,
+      instanceFleets,
+      properties?.['Instances']
+    ),
     ...policies,
   };
+  const configurations = configurationsOf(cluster.Configurations);
+  if (configurations !== undefined) out['Configurations'] = configurations;
+  const kerberos = kerberosAttributesOf(cluster.KerberosAttributes);
+  if (kerberos !== undefined) out['KerberosAttributes'] = kerberos;
+  const placementGroups = placementGroupConfigsOf(cluster.PlacementGroups);
+  if (placementGroups !== undefined) out['PlacementGroupConfigs'] = placementGroups;
   // go-to-k/cdkd#5824: emitted only when DescribeCluster reports them (a
-  // declared response field is not a populated one), and skipped by the
-  // comparator (`getDriftUnknownPaths`).
+  // declared response field is not a populated one); compared since
+  // go-to-k/cdkd#8448.
   if (typeof cluster.SessionEnabled === 'boolean') out['SessionEnabled'] = cluster.SessionEnabled;
   const cw = cluster.MonitoringConfiguration?.CloudWatchLogConfiguration;
   if (cw) {
@@ -437,18 +457,24 @@ export async function listInstanceFleets(
  * back into the role-keyed CFn `Instances` shape, and fold in the flat
  * `Ec2InstanceAttributes` (subnet / key name / security groups).
  *
- * Only the primary topology fields per group / fleet are reversed (role,
- * type, count / capacity, market, bid price, name, custom AMI). Lossy
- * sub-specs (EBS block-device / auto-scaling for groups; per-instance-type
- * specs for fleets) are intentionally NOT reconstructed — they are covered
- * by the drift baseline being `observedProperties` on the normal path.
+ * Each group and fleet carries its sub-specs too (go-to-k/cdkd#8448): a
+ * group's `Configurations`, `EbsConfiguration` and `AutoScalingPolicy`, a
+ * fleet's `InstanceTypeConfigs` (in the order `recorded`, the record's
+ * `Instances`, lists them), `LaunchSpecifications` and `ResizeSpecifications`.
+ * `KeepJobFlowAliveWhenNoSteps` is the inverse of `AutoTerminate`, and
+ * `Placement` the one requested availability zone.
  */
 export function reverseInstancesToCfn(
   this: EMRClusterProvider,
   cluster: Cluster,
   instanceGroups: InstanceGroup[],
-  instanceFleets: InstanceFleet[]
+  instanceFleets: InstanceFleet[],
+  recorded?: unknown
 ): Record<string, unknown> {
+  const recordedInstances =
+    typeof recorded === 'object' && recorded !== null && !Array.isArray(recorded)
+      ? (recorded as Record<string, unknown>)
+      : {};
   const ec2 = cluster.Ec2InstanceAttributes;
   const instances: Record<string, unknown> = {};
 
@@ -470,17 +496,26 @@ export function reverseInstancesToCfn(
   if (taskGroups.length > 0) instances['TaskInstanceGroups'] = taskGroups;
 
   const taskFleets: Record<string, unknown>[] = [];
+  const recordedTaskFleets = Array.isArray(recordedInstances['TaskInstanceFleets'])
+    ? (recordedInstances['TaskInstanceFleets'] as unknown[])
+    : [];
   for (const f of instanceFleets) {
     const cfn = this.reverseInstanceFleet(f);
     switch (f.InstanceFleetType) {
       case 'MASTER':
-        instances['MasterInstanceFleet'] = cfn;
+        instances['MasterInstanceFleet'] = {
+          ...cfn,
+          ...fleetSubSpecsOf(f, recordedInstances['MasterInstanceFleet']),
+        };
         break;
       case 'CORE':
-        instances['CoreInstanceFleet'] = cfn;
+        instances['CoreInstanceFleet'] = {
+          ...cfn,
+          ...fleetSubSpecsOf(f, recordedInstances['CoreInstanceFleet']),
+        };
         break;
       case 'TASK':
-        taskFleets.push(cfn);
+        taskFleets.push({ ...cfn, ...fleetSubSpecsOf(f, recordedTaskFleets[taskFleets.length]) });
         break;
     }
   }
@@ -512,6 +547,11 @@ export function reverseInstancesToCfn(
   if (cluster.UnhealthyNodeReplacement !== undefined) {
     instances['UnhealthyNodeReplacement'] = cluster.UnhealthyNodeReplacement;
   }
+  if (typeof cluster.AutoTerminate === 'boolean') {
+    instances['KeepJobFlowAliveWhenNoSteps'] = !cluster.AutoTerminate;
+  }
+  const zones = ec2?.RequestedEc2AvailabilityZones;
+  if (zones?.length === 1) instances['Placement'] = { AvailabilityZone: zones[0] };
 
   return instances;
 }
@@ -530,6 +570,12 @@ export function reverseInstanceGroup(
   if (g.Market !== undefined) out['Market'] = g.Market;
   if (g.BidPrice !== undefined) out['BidPrice'] = g.BidPrice;
   if (g.CustomAmiId !== undefined) out['CustomAmiId'] = g.CustomAmiId;
+  const configurations = configurationsOf(g.Configurations);
+  if (configurations !== undefined) out['Configurations'] = configurations;
+  const ebs = ebsConfigurationOf(g.EbsBlockDevices, g.EbsOptimized);
+  if (ebs !== undefined) out['EbsConfiguration'] = ebs;
+  const policy = autoScalingPolicyOf(g.AutoScalingPolicy);
+  if (policy !== undefined) out['AutoScalingPolicy'] = policy;
   return out;
 }
 

@@ -1,0 +1,534 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+
+// go-to-k/cdkd#8448: `cdkd drift` compares the `AWS::EMR::Cluster` members the
+// reads return, which the provider used to declare unreadable. Real
+// `cdkd drift`, real EMR cluster provider, a mocked EMR client answering as
+// AWS did for a throwaway emr-7.14.0 cluster (us-east-1, 2026-12-17): the
+// measured DescribeCluster / ListInstanceGroups answers, an out-of-band
+// ModifyInstanceGroups of the master group's configurations, and an
+// out-of-band SetKeepJobFlowAliveWhenNoSteps(false) reading back as
+// AutoTerminate: true. The task group's auto-scaling rule carries EMR's
+// documented defaults (no core or task group was measured).
+
+const logged = vi.hoisted(() => ({ lines: [] as string[] }));
+vi.mock('../../../src/utils/logger.js', () => {
+  const log = (...args: unknown[]) => {
+    logged.lines.push(args.map(String).join(' '));
+  };
+  const logger = {
+    setLevel: vi.fn(),
+    getLevel: () => 'info',
+    debug: log,
+    info: log,
+    warn: log,
+    error: log,
+  };
+  return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
+});
+vi.mock('../../../src/cli/config-loader.js', () => ({
+  resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  AwsClients: vi.fn(() => ({
+    get s3() {
+      return {};
+    },
+    get iam() {
+      return { send: vi.fn() };
+    },
+    clientsForRegion: () => ({}),
+    destroy: vi.fn(),
+  })),
+  setAwsClients: vi.fn(),
+  runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
+  getAwsClients: () => ({ clientsForRegion: () => ({}) }),
+}));
+
+const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const saved = vi.hoisted(() => vi.fn());
+vi.mock('../../../src/state/s3-state-backend.js', () => ({
+  S3StateBackend: vi.fn(() => ({
+    destroyClient: vi.fn(),
+    getState: mockGetState,
+    listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
+    verifyBucketExists: vi.fn(async () => undefined),
+    saveState: (...args: unknown[]) => saved(...args),
+  })),
+}));
+vi.mock('../../../src/state/lock-manager.js', () => ({
+  LockManager: vi.fn(() => ({
+    acquireLock: vi.fn(async () => true),
+    getLockInfo: vi.fn(async () => undefined),
+    releaseLock: vi.fn(async () => undefined),
+  })),
+}));
+
+const registry = vi.hoisted(() => ({ provider: undefined as unknown }));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProvider: () => registry.provider,
+    getProviderFor: () => ({ provider: registry.provider, provisionedBy: 'sdk' }),
+    shouldSkipResource: () => false,
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
+  CloudControlProvider: vi.fn(() => ({ readCurrentState: vi.fn(async () => undefined) })),
+}));
+vi.mock('../../../src/provisioning/write-only-properties.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/provisioning/write-only-properties.js')>();
+  return {
+    ...actual,
+    tryGetTopLevelWriteOnlyProperties: vi.fn(async (type: string) =>
+      actual.getSnapshotTopLevelWriteOnlyProperties(type)
+    ),
+  };
+});
+
+const emrSend = vi.hoisted(() => vi.fn());
+vi.mock('@aws-sdk/client-emr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-emr')>()),
+  EMRClient: function EMRClient() {
+    return { send: emrSend, config: { region: async () => 'us-east-1' } };
+  },
+}));
+vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-sts')>()),
+  STSClient: function STSClient() {
+    return { send: async () => ({ Account: '000000000000' }), config: {} };
+  },
+}));
+
+import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
+import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
+
+const ID = 'j-02802469TMHB9W5NLFR';
+const KDC_PASSWORD = 'kdc-admin-password-8448';
+
+/** The live cluster, as the measured DescribeCluster answered it. */
+const live = vi.hoisted(() => ({ cluster: {} as Record<string, unknown>, groups: [] as unknown[] }));
+
+const yarnSite = (value: string) => [
+  { Classification: 'yarn-site', Properties: { 'yarn.nodemanager.vmem-check-enabled': value } },
+];
+const TASK_RULE_SENT = {
+  Name: 'never',
+  Action: { SimpleScalingPolicyConfiguration: { ScalingAdjustment: 1 } },
+  Trigger: {
+    CloudWatchAlarmDefinition: {
+      ComparisonOperator: 'LESS_THAN',
+      MetricName: 'YARNMemoryAvailablePercentage',
+      Period: 300,
+      Threshold: 0,
+    },
+  },
+};
+/** The rule as EMR answers it: its documented defaults filled in. */
+const TASK_RULE_READ = {
+  Name: 'never',
+  Action: {
+    SimpleScalingPolicyConfiguration: {
+      AdjustmentType: 'CHANGE_IN_CAPACITY',
+      ScalingAdjustment: 1,
+      CoolDown: 0,
+    },
+  },
+  Trigger: {
+    CloudWatchAlarmDefinition: {
+      ComparisonOperator: 'LESS_THAN',
+      EvaluationPeriods: 1,
+      MetricName: 'YARNMemoryAvailablePercentage',
+      Namespace: 'AWS/ElasticMapReduce',
+      Period: 300,
+      Statistic: 'AVERAGE',
+      Threshold: 0,
+      Dimensions: [{ Key: 'JobFlowId', Value: ID }],
+    },
+  },
+};
+
+function measuredLive(): void {
+  live.cluster = {
+    Id: ID,
+    Name: 'emr',
+    Status: { State: 'WAITING' },
+    Ec2InstanceAttributes: {
+      RequestedEc2SubnetIds: [],
+      Ec2AvailabilityZone: 'us-east-1a',
+      RequestedEc2AvailabilityZones: ['us-east-1a'],
+      IamInstanceProfile: 'EMR_EC2_DefaultRole',
+    },
+    InstanceCollectionType: 'INSTANCE_GROUP',
+    ReleaseLabel: 'emr-7.14.0',
+    AutoTerminate: false,
+    TerminationProtected: false,
+    UnhealthyNodeReplacement: true,
+    VisibleToAllUsers: true,
+    Applications: [
+      { Name: 'Hadoop', Version: '3.4.2' },
+      { Name: 'AmazonCloudWatchAgent', Version: '1.300032.2' },
+    ],
+    Tags: [],
+    ServiceRole: 'EMR_DefaultRole',
+    Configurations: [
+      { Classification: 'spark-defaults', Properties: { 'spark.executor.memory': '1g' } },
+      {
+        Classification: 'hadoop-env',
+        Configurations: [{ Classification: 'export', Properties: { JAVA_OPTS_PROBE: '1' } }],
+        Properties: {},
+      },
+    ],
+    SecurityConfiguration: 'kerberos',
+    AutoScalingRole: 'EMR_AutoScaling_DefaultRole',
+    KerberosAttributes: { Realm: 'EC2.INTERNAL', KdcAdminPassword: '********' },
+    StepConcurrencyLevel: 1,
+    PlacementGroups: [],
+    MonitoringConfiguration: {
+      CloudWatchLogConfiguration: {
+        Enabled: true,
+        LogGroupName: '/emr',
+        LogStreamNamePrefix: '',
+        LogTypes: { SPARK_DRIVER: ['STDOUT', 'STDERR'], STEP_LOGS: ['STDOUT', 'STDERR'] },
+      },
+      S3LoggingConfiguration: {},
+    },
+    SessionEnabled: false,
+  };
+  live.groups = [
+    {
+      Id: 'ig-master',
+      Name: 'master',
+      Market: 'ON_DEMAND',
+      InstanceGroupType: 'MASTER',
+      InstanceType: 'm5.xlarge',
+      RequestedInstanceCount: 1,
+      RunningInstanceCount: 1,
+      Status: { State: 'RUNNING' },
+      Configurations: yarnSite('false'),
+      EbsBlockDevices: [
+        { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, Device: '/dev/sdb' },
+        { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, Device: '/dev/sdc' },
+      ],
+      ShrinkPolicy: {},
+    },
+    {
+      Id: 'ig-task',
+      Name: 'task',
+      Market: 'ON_DEMAND',
+      InstanceGroupType: 'TASK',
+      InstanceType: 'm5.xlarge',
+      RequestedInstanceCount: 1,
+      RunningInstanceCount: 1,
+      Status: { State: 'RUNNING' },
+      // An EBS-only type's default volumes, which the template does not declare.
+      EbsBlockDevices: [
+        { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, Device: '/dev/sdb' },
+        { VolumeSpecification: { VolumeType: 'gp2', SizeInGB: 32 }, Device: '/dev/sdc' },
+      ],
+      EbsOptimized: true,
+      AutoScalingPolicy: {
+        Status: { State: 'ATTACHED' },
+        Constraints: { MinCapacity: 0, MaxCapacity: 1 },
+        Rules: [structuredClone(TASK_RULE_READ)],
+      },
+    },
+  ];
+}
+
+/** The template, as cdkd records it (the KDC password resolved). */
+const template = (): Record<string, unknown> => ({
+  Name: 'emr',
+  ReleaseLabel: 'emr-7.14.0',
+  Applications: [{ Name: 'Hadoop' }, { Name: 'AmazonCloudWatchAgent' }],
+  ServiceRole: 'EMR_DefaultRole',
+  JobFlowRole: 'EMR_EC2_DefaultRole',
+  AutoScalingRole: 'EMR_AutoScaling_DefaultRole',
+  VisibleToAllUsers: true,
+  SecurityConfiguration: 'kerberos',
+  KerberosAttributes: { Realm: 'EC2.INTERNAL', KdcAdminPassword: KDC_PASSWORD },
+  Configurations: [
+    { Classification: 'spark-defaults', ConfigurationProperties: { 'spark.executor.memory': '1g' } },
+    {
+      Classification: 'hadoop-env',
+      Configurations: [{ Classification: 'export', ConfigurationProperties: { JAVA_OPTS_PROBE: '1' } }],
+    },
+  ],
+  MonitoringConfiguration: { CloudWatchLogConfiguration: { Enabled: true, LogGroupName: '/emr' } },
+  Instances: {
+    KeepJobFlowAliveWhenNoSteps: true,
+    TerminationProtected: false,
+    Placement: { AvailabilityZone: 'us-east-1a' },
+    MasterInstanceGroup: {
+      Name: 'master',
+      InstanceType: 'm5.xlarge',
+      InstanceCount: 1,
+      Market: 'ON_DEMAND',
+      Configurations: [
+        {
+          Classification: 'yarn-site',
+          ConfigurationProperties: { 'yarn.nodemanager.vmem-check-enabled': 'false' },
+        },
+      ],
+      EbsConfiguration: {
+        EbsBlockDeviceConfigs: [
+          { VolumeSpecification: { VolumeType: 'gp3', SizeInGB: 32 }, VolumesPerInstance: 2 },
+        ],
+      },
+    },
+    TaskInstanceGroups: [
+      {
+        Name: 'task',
+        InstanceType: 'm5.xlarge',
+        InstanceCount: 1,
+        Market: 'ON_DEMAND',
+        AutoScalingPolicy: {
+          Constraints: { MinCapacity: 0, MaxCapacity: 1 },
+          // CloudFormation admits a rule's Action.Market; EMR keeps none (#7912).
+          Rules: [
+            {
+              ...TASK_RULE_SENT,
+              Action: { ...TASK_RULE_SENT.Action, Market: 'ON_DEMAND' },
+            },
+          ],
+        },
+      },
+    ],
+  },
+});
+
+/** The baseline the read before go-to-k/cdkd#8448 captured for this cluster. */
+const legacyObserved = (): Record<string, unknown> => ({
+  Name: 'emr',
+  ReleaseLabel: 'emr-7.14.0',
+  ServiceRole: 'EMR_DefaultRole',
+  LogUri: '',
+  LogEncryptionKmsKeyId: '',
+  AutoScalingRole: 'EMR_AutoScaling_DefaultRole',
+  ScaleDownBehavior: '',
+  CustomAmiId: '',
+  OSReleaseLabel: '',
+  SecurityConfiguration: 'kerberos',
+  StepConcurrencyLevel: 1,
+  VisibleToAllUsers: true,
+  JobFlowRole: 'EMR_EC2_DefaultRole',
+  Applications: [
+    { Name: 'Hadoop', Version: '3.4.2' },
+    { Name: 'AmazonCloudWatchAgent', Version: '1.300032.2' },
+  ],
+  Tags: [],
+  Instances: {
+    MasterInstanceGroup: { InstanceType: 'm5.xlarge', InstanceCount: 1, Name: 'master', Market: 'ON_DEMAND' },
+    TaskInstanceGroups: [
+      { InstanceType: 'm5.xlarge', InstanceCount: 1, Name: 'task', Market: 'ON_DEMAND' },
+    ],
+    Ec2SubnetIds: [],
+    TerminationProtected: false,
+    UnhealthyNodeReplacement: true,
+  },
+  SessionEnabled: false,
+  MonitoringConfiguration: {
+    CloudWatchLogConfiguration: {
+      Enabled: true,
+      LogGroupName: '/emr',
+      LogStreamNamePrefix: '',
+      LogTypes: { SPARK_DRIVER: ['STDOUT', 'STDERR'], STEP_LOGS: ['STDOUT', 'STDERR'] },
+    },
+  },
+});
+
+async function runDrift(args: string[]): Promise<string> {
+  const original = process.stdout.write.bind(process.stdout);
+  let out = '';
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    out += String(chunk);
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    const cmd = createDriftCommand();
+    cmd.exitOverride();
+    await cmd.parseAsync(['TestStack', '--state-bucket', 'b', '--region', 'us-east-1', ...args], {
+      from: 'user',
+    });
+  } catch {
+    // drift exits through the stubbed process.exit
+  } finally {
+    process.stdout.write = original;
+  }
+  return out;
+}
+
+const WRITES = new Set([
+  'SetTerminationProtectionCommand',
+  'SetKeepJobFlowAliveWhenNoStepsCommand',
+  'ModifyInstanceGroupsCommand',
+  'ModifyClusterCommand',
+  'PutAutoScalingPolicyCommand',
+  'RemoveAutoScalingPolicyCommand',
+  'SetVisibleToAllUsersCommand',
+  'AddTagsCommand',
+  'RemoveTagsCommand',
+  'RunJobFlowCommand',
+  'TerminateJobFlowsCommand',
+]);
+const writes = () =>
+  emrSend.mock.calls
+    .map(([cmd]) => cmd as { constructor: { name: string }; input: Record<string, unknown> })
+    .filter((cmd) => WRITES.has(cmd.constructor.name));
+
+let exitSpy: ReturnType<typeof vi.spyOn>;
+const exitCode = (): number | undefined => {
+  const calls = exitSpy.mock.calls;
+  return calls.length === 0 ? 0 : (calls[calls.length - 1]![0] as number | undefined);
+};
+const driftedPaths = (out: string): string[] => {
+  const [report] = JSON.parse(out) as Array<{ drifted: Array<{ changes: Array<{ path: string }> }> }>;
+  return report!.drifted.flatMap((d) => d.changes.map((c) => c.path));
+};
+
+const stack = (extra: Partial<ResourceState> = {}) => ({
+  state: {
+    version: 3,
+    stackName: 'TestStack',
+    region: 'us-east-1',
+    resources: {
+      C: { physicalId: ID, resourceType: 'AWS::EMR::Cluster', properties: template(), ...extra } as ResourceState,
+    },
+    outputs: {},
+    lastModified: 0,
+  } as StackState,
+  etag: '"etag-1"',
+});
+
+/** The baseline the current read captures (what a deploy records now). */
+async function capture(): Promise<Record<string, unknown>> {
+  return (await new EMRClusterProvider().readCurrentState(ID, 'C', 'AWS::EMR::Cluster', template())) as Record<
+    string,
+    unknown
+  >;
+}
+
+beforeEach(() => {
+  logged.lines.length = 0;
+  measuredLive();
+  clearWriteOnlyDriftPathsCache();
+  registry.provider = new EMRClusterProvider();
+  saved.mockReset().mockResolvedValue('"etag-2"');
+  emrSend.mockReset().mockImplementation(
+    async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      switch (cmd.constructor.name) {
+        case 'DescribeClusterCommand':
+          return { Cluster: structuredClone(live.cluster) };
+        case 'ListInstanceGroupsCommand':
+          return { InstanceGroups: structuredClone(live.groups) };
+        case 'SetTerminationProtectionCommand':
+          live.cluster['TerminationProtected'] = cmd.input['TerminationProtected'];
+          return {};
+        default:
+          return {};
+      }
+    }
+  );
+  exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+    throw new Error('__exit__');
+  }) as never);
+});
+afterEach(() => {
+  exitSpy.mockRestore();
+});
+
+const master = () => live.groups[0] as Record<string, unknown>;
+const task = () => live.groups[1] as Record<string, unknown>;
+
+describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8448)', () => {
+  for (const [label, extra] of [
+    ['a template baseline', async () => ({})],
+    ['an observed baseline', async () => ({ observedProperties: await capture() })],
+    ['a baseline captured before the read', async () => ({ observedProperties: legacyObserved() })],
+  ] as const) {
+    it(`${label}: nothing changed is clean, and --json prints no credential`, async () => {
+      mockGetState.mockResolvedValue(stack(await extra()));
+      const out = await runDrift(['--json']);
+      expect(driftedPaths(out)).toEqual([]);
+      expect(out + logged.lines.join('\n')).not.toContain(KDC_PASSWORD);
+    });
+  }
+
+  for (const [label, extra] of [
+    ['a template baseline', async () => ({})],
+    ['an observed baseline', async () => ({ observedProperties: await capture() })],
+  ] as const) {
+    it(`${label}: the master group's configurations changed out of band are drift, and the revert is refused before any write`, async () => {
+      const extraState = await extra();
+      master()['Configurations'] = yarnSite('true');
+      mockGetState.mockResolvedValue(stack(extraState));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([
+        'Instances.MasterInstanceGroup.Configurations',
+      ]);
+      exitSpy.mockClear();
+      exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+      expect(writes()).toEqual([]);
+      expect(logged.lines.join('\n')).toContain('Instances.MasterInstanceGroup');
+      expect(exitCode()).not.toBe(0);
+    });
+
+    it(`${label}: KeepJobFlowAliveWhenNoSteps turned off out of band is drift, and the revert is refused before any write`, async () => {
+      const extraState = await extra();
+      live.cluster['AutoTerminate'] = true;
+      mockGetState.mockResolvedValue(stack(extraState));
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([
+        'Instances.KeepJobFlowAliveWhenNoSteps',
+      ]);
+      exitSpy.mockClear();
+      exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+      expect(writes()).toEqual([]);
+      expect(exitCode()).not.toBe(0);
+    });
+  }
+
+  it("an observed baseline: a task group's auto-scaling rule changed out of band is drift", async () => {
+    const observedProperties = await capture();
+    const policy = task()['AutoScalingPolicy'] as { Rules: Array<Record<string, any>> };
+    policy.Rules[0]!['Trigger']['CloudWatchAlarmDefinition']['Threshold'] = 50;
+    mockGetState.mockResolvedValue(stack({ observedProperties }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TaskInstanceGroups']);
+  });
+
+  it("an observed baseline captured with no auto-scaling policy: one put out of band is drift", async () => {
+    const policy = task()['AutoScalingPolicy'];
+    delete task()['AutoScalingPolicy'];
+    const observedProperties = await capture();
+    task()['AutoScalingPolicy'] = policy;
+    const props = template();
+    delete ((props['Instances'] as any).TaskInstanceGroups[0] as Record<string, unknown>)['AutoScalingPolicy'];
+    mockGetState.mockResolvedValue({
+      ...stack({ observedProperties }),
+      state: {
+        ...stack().state,
+        resources: {
+          C: { physicalId: ID, resourceType: 'AWS::EMR::Cluster', properties: props, observedProperties } as ResourceState,
+        },
+      },
+    });
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TaskInstanceGroups']);
+  });
+
+  it('a baseline captured before the read: a TerminationProtected revert sends only SetTerminationProtection', async () => {
+    live.cluster['TerminationProtected'] = true;
+    mockGetState.mockResolvedValue(stack({ observedProperties: legacyObserved() }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['Instances.TerminationProtected']);
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    expect(writes().map((c) => [c.constructor.name, c.input])).toEqual([
+      ['SetTerminationProtectionCommand', { JobFlowIds: [ID], TerminationProtected: false }],
+    ]);
+    expect(exitCode()).toBe(0);
+  });
+});

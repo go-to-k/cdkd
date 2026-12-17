@@ -4,9 +4,9 @@
     "noReadback": 1,
     "properties": 1627,
     "read": 1475,
-    "unknown": 128,
+    "unknown": 125,
     "baseline": 24,
-    "gap": 0,
+    "gap": 3,
     "outsideSchema": 12
   },
   "types": [
@@ -3878,7 +3878,7 @@
         },
         {
           "property": "Configurations",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "CustomAmiId",
@@ -3906,7 +3906,7 @@
         },
         {
           "property": "KerberosAttributes",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "LogEncryptionKmsKeyId",
@@ -3934,7 +3934,7 @@
         },
         {
           "property": "PlacementGroupConfigs",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "ReleaseLabel",
@@ -3991,11 +3991,11 @@
         },
         {
           "property": "InstanceTypeConfigs",
-          "status": "read"
+          "status": "gap"
         },
         {
           "property": "LaunchSpecifications",
-          "status": "read"
+          "status": "gap"
         },
         {
           "property": "Name",
@@ -4003,7 +4003,7 @@
         },
         {
           "property": "ResizeSpecifications",
-          "status": "read"
+          "status": "gap"
         },
         {
           "property": "TargetOnDemandCapacity",
