@@ -1224,6 +1224,7 @@
         "noecho-parameter-masking",
         "recreate-nested-logical-id-collision",
         "remove-protection-journaled-orphan",
+        "rollback-invalid-refusal",
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
         "secret-derived-immutable-names",
@@ -1292,6 +1293,9 @@
           "literal"
         ],
         "remove-protection-journaled-orphan": [
+          "literal"
+        ],
+        "rollback-invalid-refusal": [
           "literal"
         ],
         "rollback-nested-cross-region-secret": [
