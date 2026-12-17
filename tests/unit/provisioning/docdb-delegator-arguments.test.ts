@@ -8,6 +8,7 @@ import * as instance from '../../../src/provisioning/providers/docdb/instance.js
 import * as wait from '../../../src/provisioning/providers/docdb/wait.js';
 import * as readState from '../../../src/provisioning/providers/docdb/read-state.js';
 import * as importModule from '../../../src/provisioning/providers/docdb/import.js';
+import * as clusterDrift from '../../../src/provisioning/providers/docdb/cluster-drift.js';
 
 // The DocDB method bodies live in `src/provisioning/providers/docdb/*.ts`; the
 // class keeps one `return f.call(this, ...)` delegator per method. Every
@@ -49,6 +50,9 @@ vi.mock('../../../src/provisioning/providers/docdb/read-state.js', async (orig) 
 vi.mock('../../../src/provisioning/providers/docdb/import.js', async (orig) =>
   stubAll(await orig())
 );
+vi.mock('../../../src/provisioning/providers/docdb/cluster-drift.js', async (orig) =>
+  stubAll(await orig())
+);
 
 const MODULES: Record<string, Record<string, unknown>> = {
   core,
@@ -59,6 +63,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
   wait,
   'read-state': readState,
   import: importModule,
+  'cluster-drift': clusterDrift,
 };
 
 /** [class method, companion module, companion function, parameter count]. */
@@ -107,16 +112,18 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['waitForInstanceAvailable', 'wait', 'waitForInstanceAvailable', 4],
   ['waitForInstanceDeleted', 'wait', 'waitForInstanceDeleted', 2],
   ['sleep', 'core', 'sleep', 1],
-  ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 1],
+  ['getDriftUnknownPaths', 'read-state', 'getDriftUnknownPaths', 2],
+  ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 3],
+  ['resolvesToKmsKey', 'cluster-drift', 'resolvesToKmsKey', 2],
   ['getDriftUnorderedPaths', 'read-state', 'getDriftUnorderedPaths', 1],
   ['canonicalizeDriftProperties', 'read-state', 'canonicalizeDriftProperties', 2],
   ['canonicalizeUnsettledProperties', 'read-state', 'canonicalizeUnsettledProperties', 2],
   ['readUnsettled', 'read-state', 'readUnsettled', 7],
   ['unsettledInTransition', 'read-state', 'unsettledInTransition', 6],
   ['import', 'import', 'importImpl', 1],
-  ['readCurrentState', 'read-state', 'readCurrentState', 3],
+  ['readCurrentState', 'read-state', 'readCurrentState', 4],
   ['readCurrentStateDBInstance', 'read-state', 'readCurrentStateDBInstance', 1],
-  ['readCurrentStateDBCluster', 'read-state', 'readCurrentStateDBCluster', 1],
+  ['readCurrentStateDBCluster', 'read-state', 'readCurrentStateDBCluster', 2],
   ['importDBInstance', 'import', 'importDBInstance', 1],
   ['importDBCluster', 'import', 'importDBCluster', 1],
 ];

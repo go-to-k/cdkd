@@ -1,4 +1,5 @@
 import { DocDBClient, type DBCluster } from '@aws-sdk/client-docdb';
+import type { KMSClient } from '@aws-sdk/client-kms';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { type DeleteProgress } from '../delete-started.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -74,6 +75,7 @@ import {
 import {
   getDriftUnknownPaths,
   getDriftUnorderedPaths,
+  canonicalizeDriftPair,
   canonicalizeDriftProperties,
   canonicalizeUnsettledProperties,
   readUnsettled,
@@ -84,6 +86,7 @@ import {
   readCurrentStateDBCluster,
 } from './docdb/read-state.js';
 import { importImpl, importDBInstance, importDBCluster } from './docdb/import.js';
+import { resolvesToKmsKey } from './docdb/cluster-drift.js';
 import {
   DOCDB_CLUSTER_KEPT_ON_REMOVAL,
   DOCDB_CLUSTER_UNMEASURED_ON_REMOVAL,
@@ -123,6 +126,8 @@ export { DOCDB_CLUSTER_KEPT_ON_REMOVAL } from './docdb/shared.js';
 export class DocDBProvider implements ResourceProvider {
   docdbClient?: DocDBClient;
   createClient?: DocDBClient;
+  /** go-to-k/cdkd#8510: resolves a declared alias of the managed secret's key, for drift only. */
+  kmsClient?: KMSClient;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('DocDBProvider');
   /**
@@ -756,8 +761,20 @@ export class DocDBProvider implements ResourceProvider {
     return sleep.call(this, ms);
   }
 
-  getDriftUnknownPaths(resourceType: string): string[] {
-    return getDriftUnknownPaths.call(this, resourceType);
+  getDriftUnknownPaths(resourceType: string, properties?: Record<string, unknown>): string[] {
+    return getDriftUnknownPaths.call(this, resourceType, properties);
+  }
+
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws);
+  }
+
+  resolvesToKmsKey(key: string, liveKey: string): Promise<boolean> {
+    return resolvesToKmsKey.call(this, key, liveKey);
   }
 
   getDriftUnorderedPaths(resourceType: string): string[] {
@@ -830,9 +847,10 @@ export class DocDBProvider implements ResourceProvider {
   readCurrentState(
     physicalId: string,
     _logicalId: string,
-    resourceType: string
+    resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, resourceType);
+    return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
   readCurrentStateDBInstance(
@@ -842,9 +860,10 @@ export class DocDBProvider implements ResourceProvider {
   }
 
   readCurrentStateDBCluster(
-    physicalId: string
+    physicalId: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentStateDBCluster.call(this, physicalId);
+    return readCurrentStateDBCluster.call(this, physicalId, properties);
   }
 
   importDBInstance(input: ResourceImportInput): Promise<ResourceImportResult | null> {

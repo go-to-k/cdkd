@@ -12,28 +12,34 @@ import {
 import { isProceedDbStatus } from '../deletion-protection-compensation.js';
 import { DOCDB_DEFAULT_STORAGE_TYPE } from './shared.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+import {
+  canonicalizeDocDBClusterPair,
+  readDocDBGlobalClusterOf,
+  undeclaredDocDBClusterKeys,
+} from './cluster-drift.js';
 
 /**
- * What no read answers for drift. `GlobalClusterIdentifier` is not on the
- * DescribeDBClusters answer (go-to-k/cdkd#5628). `RotateMasterUserPassword` and
- * `CertificateRotationRestart` are per-call requests. `AvailabilityZones` is
- * create-only, and DescribeDBClusters reports the zones AWS placed the cluster
- * in. `MasterUserSecretKmsKeyId` may be declared as an alias or key id, where
- * the read answers one spelling. The restore keys are write-only: nothing
- * reports what a cluster was made from (go-to-k/cdkd#5628).
+ * What no read answers for drift. `RotateMasterUserPassword` and
+ * `CertificateRotationRestart` are per-call requests. The restore keys are
+ * write-only: nothing reports what a cluster was made from
+ * (go-to-k/cdkd#5628). The zones, the global cluster and the managed secret's
+ * key are read back, and compared only where `properties` declares them
+ * (go-to-k/cdkd#8510, `undeclaredDocDBClusterKeys`).
  */
-export function getDriftUnknownPaths(this: DocDBProvider, resourceType: string): string[] {
+export function getDriftUnknownPaths(
+  this: DocDBProvider,
+  resourceType: string,
+  properties?: Record<string, unknown>
+): string[] {
   if (resourceType === 'AWS::DocDB::DBCluster') {
     return [
-      'AvailabilityZones',
-      'GlobalClusterIdentifier',
-      'MasterUserSecretKmsKeyId',
       'RestoreToTime',
       'RestoreType',
       'RotateMasterUserPassword',
       'SnapshotIdentifier',
       'SourceDBClusterIdentifier',
       'UseLatestRestorableTime',
+      ...undeclaredDocDBClusterKeys(properties),
     ];
   }
   if (resourceType === 'AWS::DocDB::DBInstance') return ['CertificateRotationRestart'];
@@ -42,7 +48,20 @@ export function getDriftUnknownPaths(this: DocDBProvider, resourceType: string):
 
 /** A set to AWS, answered in its own order; `unsettledAfterUpdate` compares by it too. */
 export function getDriftUnorderedPaths(this: DocDBProvider, resourceType: string): string[] {
-  return resourceType === 'AWS::DocDB::DBCluster' ? ['EnableCloudwatchLogsExports'] : [];
+  return resourceType === 'AWS::DocDB::DBCluster'
+    ? ['EnableCloudwatchLogsExports', 'AvailabilityZones']
+    : [];
+}
+
+/** go-to-k/cdkd#8510: see `canonicalizeDocDBClusterPair`. */
+export async function canonicalizeDriftPair(
+  this: DocDBProvider,
+  resourceType: string,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType !== 'AWS::DocDB::DBCluster') return { baseline, aws };
+  return canonicalizeDocDBClusterPair.call(this, baseline, aws);
 }
 
 /**
@@ -158,13 +177,14 @@ export async function readCurrentState(
   this: DocDBProvider,
   physicalId: string,
   _logicalId: string,
-  resourceType: string
+  resourceType: string,
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   switch (resourceType) {
     case 'AWS::DocDB::DBInstance':
       return this.readCurrentStateDBInstance(physicalId);
     case 'AWS::DocDB::DBCluster':
-      return this.readCurrentStateDBCluster(physicalId);
+      return this.readCurrentStateDBCluster(physicalId, properties);
     default:
       return undefined;
   }
@@ -253,7 +273,8 @@ export async function readCurrentStateDBInstance(
 
 export async function readCurrentStateDBCluster(
   this: DocDBProvider,
-  physicalId: string
+  physicalId: string,
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let cluster;
   try {
@@ -308,6 +329,26 @@ export async function readCurrentStateDBCluster(
   const { MinCapacity: min, MaxCapacity: max } = cluster.ServerlessV2ScalingConfiguration ?? {};
   if (min !== undefined && max !== undefined) {
     result['ServerlessV2ScalingConfiguration'] = { MinCapacity: min, MaxCapacity: max };
+  }
+  // go-to-k/cdkd#8510: the zones (DocDB adds a third to a declared two) and
+  // the managed secret's key (a key ARN, also for a declared alias), each when
+  // DocDB reports it; drift compares each only where the template declares it
+  // (`getDriftUnknownPaths`, `canonicalizeDriftPair`).
+  if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
+    result['AvailabilityZones'] = [...cluster.AvailabilityZones];
+  }
+  if (cluster.MasterUserSecret?.KmsKeyId !== undefined) {
+    result['MasterUserSecretKmsKeyId'] = cluster.MasterUserSecret.KmsKeyId;
+  }
+  // The global cluster takes a DescribeGlobalClusters listing (the SDK's
+  // DBCluster has no such member), so it is read only where drift compares it.
+  if (
+    cluster.DBClusterArn &&
+    properties !== undefined &&
+    !undeclaredDocDBClusterKeys(properties).includes('GlobalClusterIdentifier')
+  ) {
+    const globalId = await readDocDBGlobalClusterOf.call(this, cluster.DBClusterArn);
+    if (globalId !== undefined && globalId !== '') result['GlobalClusterIdentifier'] = globalId;
   }
   if (cluster.DBClusterArn)
     await attachDocDBTags(this.getClient(), this.logger, result, cluster.DBClusterArn);

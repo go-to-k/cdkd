@@ -1849,24 +1849,26 @@ describe('NeptuneProvider backfilled properties (go-to-k/cdkd#2762)', () => {
     });
 
     it('declares what no read answers', () => {
+      // With no bag the zones stay out too; a bag declaring them compares them (go-to-k/cdkd#8510).
       expect(provider.getDriftUnknownPaths(CLUSTER)).toEqual([
-        'AvailabilityZones',
         'DBInstanceParameterGroupName',
         'RestoreToTime',
         'RestoreType',
         'SnapshotIdentifier',
         'SourceDBClusterIdentifier',
         'UseLatestRestorableTime',
+        'AvailabilityZones',
       ]);
       expect(provider.getDriftUnknownPaths(INSTANCE)).toEqual(['AllowMajorVersionUpgrade']);
       expect(provider.getDriftUnknownPaths('AWS::Neptune::DBSubnetGroup')).toEqual([]);
     });
 
-    it('declares the three sets unordered, on the cluster only', () => {
+    it('declares the four sets unordered, on the cluster only', () => {
       expect(provider.getDriftUnorderedPaths(CLUSTER)).toEqual([
         'AssociatedRoles',
         'EnableCloudwatchLogsExports',
         'VpcSecurityGroupIds',
+        'AvailabilityZones',
       ]);
       expect(provider.getDriftUnorderedPaths(INSTANCE)).toEqual([]);
     });
