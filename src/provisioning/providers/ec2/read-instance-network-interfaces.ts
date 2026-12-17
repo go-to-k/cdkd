@@ -20,7 +20,11 @@
  *   requests (go-to-k/cdkd#1281); the address the request made is reported,
  *   the request is not, and an address attached later reads the same.
  */
-import type { Instance, InstanceNetworkInterface } from '@aws-sdk/client-ec2';
+import type {
+  Instance,
+  InstanceAttachmentEnaSrdSpecification,
+  InstanceNetworkInterface,
+} from '@aws-sdk/client-ec2';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 import { inDeclaredOrder } from '../../declared-order.js';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
@@ -179,9 +183,7 @@ export function readDeclaredInstanceIpv6(instance: Instance, properties: Bag | u
  * report is left out of the read, so it compares as removed.
  */
 function enaSrdSpecification(
-  live:
-    | { EnaSrdEnabled?: boolean; EnaSrdUdpSpecification?: { EnaSrdUdpEnabled?: boolean } }
-    | undefined,
+  live: InstanceAttachmentEnaSrdSpecification | undefined,
   declared: unknown
 ): Bag | undefined {
   if (!isBag(declared)) return undefined;
