@@ -305,6 +305,9 @@ echo "    reverted in place (Count 1, CreateInterval 2), drift clean again"
 echo "==> Phase 1d: a record naming the other default-policy type is DefaultPolicy drift, and its revert is refused (#8510)"
 STATE_1D_ORIG="$(mktemp)"
 STATE_1D_EDIT="$(mktemp)"
+DRIFT_1D_ERR="$(mktemp)"
+# The local state copies go on every exit, a failed one included.
+trap 'rm -f "${STATE_1D_ORIG}" "${STATE_1D_EDIT}" "${DRIFT_1D_ERR}"; cleanup' EXIT
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_1D_ORIG}" --region "${REGION}" >/dev/null
 jq --arg pid "${DEFAULT_POLICY_ID_P1}" '
   .resources |= with_entries(
@@ -317,9 +320,9 @@ jq --arg pid "${DEFAULT_POLICY_ID_P1}" '
   echo "FAIL: #8510 premise: could not point the default policy's record at INSTANCE" >&2; exit 1; }
 aws s3 cp "${STATE_1D_EDIT}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
 drift_rc=0
-DRIFT_1D_ERR="$(mktemp)"
 DRIFT_1D="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${DRIFT_1D_ERR}")" || drift_rc=$?
-PATHS_1D="$(printf '%s' "${DRIFT_1D}" | jq -c '[.[].drifted[] | select(.type == "AWS::DLM::LifecyclePolicy") | .changes[].path] | sort')"
+# A malformed report takes the FAIL branch below (which puts the record back), never a `set -e` abort.
+PATHS_1D="$(printf '%s' "${DRIFT_1D}" | jq -c '[.[].drifted[] | select(.type == "AWS::DLM::LifecyclePolicy") | .changes[].path] | sort' 2>/dev/null)" || PATHS_1D=""
 if [ "${drift_rc}" -ne 1 ] || [ "${PATHS_1D}" != '["DefaultPolicy"]' ]; then
   echo "FAIL: expected drift (exit 1) naming DefaultPolicy alone (#8510), drift exited ${drift_rc} with ${PATHS_1D}" >&2
   cat "${DRIFT_1D_ERR}" >&2
@@ -342,6 +345,7 @@ drift_rc=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift once the record is put back (#8510), drift exited ${drift_rc}" >&2; exit 1; }
 rm -f "${STATE_1D_ORIG}" "${STATE_1D_EDIT}" "${DRIFT_1D_ERR}"
+trap cleanup EXIT
 echo "    revert refused, policy untouched (VOLUME), drift clean once the record is put back"
 
 # --- Phase 2: in-place update (state/description/tags) ------------------
