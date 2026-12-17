@@ -33,7 +33,9 @@ export const reasonKey = (type: string, path: string): string => `${type}#${path
  *   except for a declaration it does not apply or cannot pair with the read
  *   (a restore that ignores the member, a key no integer indexes). `comparedWith`
  *   edits the every-member bag (`undefined` drops a path) into one for which the
- *   path is not declared, which the class check asks the provider.
+ *   path is not declared, which the class check asks the provider; it also
+ *   fails a declaration that leaving out any member other than `siblings`
+ *   (or one on the path's own line) adds, to the full or the edited bag.
  * - `OPEN_INSTANCE` — a #8448 instance: the read returns it and cdkd's mapper
  *   omits it. `tracking` is the OPEN issue or PR that removes the declaration
  *   (none remains: #8510's fixes removed the last).
@@ -63,6 +65,8 @@ export type DriftUnknownReason =
   | {
       readonly kind: 'DECLARED_FOR_VALUE';
       readonly comparedWith: Readonly<Record<string, unknown>>;
+      /** The members whose omission may declare the path: the drop keys of `comparedWith` by default. */
+      readonly siblings: readonly string[];
       readonly evidence: Evidence;
     }
   | { readonly kind: 'OPEN_INSTANCE'; readonly tracking: number; readonly note: string };
@@ -91,8 +95,11 @@ const notReturned = (
 
 const forValue = (
   comparedWith: Readonly<Record<string, unknown>>,
-  evidence: Evidence
-): DriftUnknownReason => ({ kind: 'DECLARED_FOR_VALUE', comparedWith, evidence });
+  evidence: Evidence,
+  siblings: readonly string[] = Object.keys(comparedWith).filter(
+    (k) => comparedWith[k] === undefined
+  )
+): DriftUnknownReason => ({ kind: 'DECLARED_FOR_VALUE', comparedWith, siblings, evidence });
 
 /** The every-member bag without the keys that make it a point-in-time restore. */
 const POINT_IN_TIME_RESTORE_DROPPED: Readonly<Record<string, unknown>> = {
@@ -217,7 +224,11 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ],
     [
       'MasterUserSecretKmsKeyId',
-      forValue({}, ev(8520, 'compared where declared beside ManageMasterUserPassword: true, the only case DocDB applies it')),
+      forValue(
+        {},
+        ev(8520, 'compared where declared beside ManageMasterUserPassword: true, the only case DocDB applies it'),
+        ['ManageMasterUserPassword']
+      ),
     ],
   ]),
   ...rows('AWS::DynamoDB::GlobalTable', [
@@ -331,16 +342,12 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ),
     [
       'KerberosAttributes.ADDomainJoinUser',
-      {
-        kind: 'SECRET_NOT_READ',
-        read: 'DescribeCluster',
-        evidence: ev(
-          8499,
-          "the AD join credential's user, kept out beside its password (write-only in the schema); " +
-            'KerberosAttributes is create-only, so no out-of-band change exists to miss'
-        ),
-        hits: ['DescribeClusterCommand: Cluster.KerberosAttributes.ADDomainJoinUser'],
-      },
+      notReturned(
+        'DescribeCluster',
+        ev(8499, 'write-only in the schema; not measured on a read (#8499 measured a KDC-only cluster)'),
+        ['DescribeClusterCommand: Cluster.KerberosAttributes.ADDomainJoinUser'],
+        'modelled, but unmeasured; KerberosAttributes is create-only, so no out-of-band change exists to miss'
+      ),
     ],
   ]),
   ...rows('AWS::ElastiCache::CacheCluster', [

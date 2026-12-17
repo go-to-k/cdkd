@@ -257,12 +257,27 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
           break;
         case 'DECLARED_FOR_VALUE': {
           const provider = registry.getProvider(d.type);
-          const bag = editBag(declaredBag(d.type), row.comparedWith);
+          const full = declaredBag(d.type);
+          const fullPaths = bagPaths(full);
+          const missing = Object.keys(row.comparedWith).filter((k) => !fullPaths.includes(k));
+          if (missing.length > 0) wrong.push(`${at}: the bag has no ${missing.join(', ')} to edit`);
+          const bag = editBag(full, row.comparedWith);
           if (provider.getDriftUnknownPaths!(d.type, bag).includes(d.path)) {
             const edits = JSON.stringify(row.comparedWith, (_k, v: unknown) =>
               v === undefined ? '(dropped)' : v
             );
             wrong.push(`${at}: still declared for ${edits}`);
+          }
+          // Only the named siblings may declare it, from the full bag or the edited one.
+          const unexplained = d.declaredBySibling.filter((m) => !row.siblings.includes(m));
+          for (const omitted of bagPaths(bag)) {
+            if (onOneLine(d.path, omitted) || row.siblings.includes(omitted)) continue;
+            if (provider.getDriftUnknownPaths!(d.type, omitPath(bag, omitted)).includes(d.path)) {
+              unexplained.push(omitted);
+            }
+          }
+          if (unexplained.length > 0) {
+            wrong.push(`${at}: declared when ${[...new Set(unexplained)].join(', ')} is left out`);
           }
           if (hitsOf(d).length === 0) wrong.push(`${at}: no read the provider imports returns it`);
           if (row.evidence.issue === undefined && row.evidence.measured !== true) {
