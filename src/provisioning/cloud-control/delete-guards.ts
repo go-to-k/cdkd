@@ -237,16 +237,29 @@ export const SNAPSHOT_SDK_DELETE_FAMILIES: ReadonlyMap<string, 'elasticache' | '
  */
 export const REMOVE_PROTECTION_SDK_DELETE_FAMILIES: ReadonlyMap<
   string,
-  'docdb' | 'neptune' | 'cognito' | 'elbv2'
-> = new Map<string, 'docdb' | 'neptune' | 'cognito' | 'elbv2'>([
+  RemoveProtectionSdkDeleteFamily
+> = new Map<string, RemoveProtectionSdkDeleteFamily>([
   ['AWS::DocDB::DBCluster', 'docdb'],
   ['AWS::Neptune::DBInstance', 'neptune'],
   ['AWS::Cognito::UserPool', 'cognito'],
   ['AWS::ElasticLoadBalancingV2::LoadBalancer', 'elbv2'],
+  // go-to-k/cdkd#8549
+  ['AWS::DynamoDB::Table', 'dynamodb-table'],
+  ['AWS::DynamoDB::GlobalTable', 'dynamodb-globaltable'],
+  ['AWS::Logs::LogGroup', 'logs-loggroup'],
 ]);
 
+type RemoveProtectionSdkDeleteFamily =
+  | 'docdb'
+  | 'neptune'
+  | 'cognito'
+  | 'elbv2'
+  | 'dynamodb-table'
+  | 'dynamodb-globaltable'
+  | 'logs-loggroup';
+
 /** The SDK provider family a Cloud Control-routed delete is handed to. */
-export type SdkDeleteFamily = 'rds' | 'neptune' | 'elasticache' | 'docdb' | 'cognito' | 'elbv2';
+export type SdkDeleteFamily = 'rds' | 'elasticache' | RemoveProtectionSdkDeleteFamily;
 
 /**
  * {@link SDK_DELETE_FAMILIES}, then {@link SNAPSHOT_SDK_DELETE_FAMILIES}, then

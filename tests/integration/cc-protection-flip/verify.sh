@@ -18,6 +18,14 @@
 #   3. Destroy with --remove-protection. Assert: exit 0, all five
 #      resources gone, state file removed.
 #
+# go-to-k/cdkd#8549: a DynamoDB table, a DynamoDB global table and a log
+# group are created in phase 1 through their SDK providers, unprotected, then
+# moved onto Cloud Control (phase 1b, `--recreate-via-cc-api` under
+# CDKD_TEST_UPDATE=true, which turns their protection on). Phases 2 and 3 then
+# cover them too: DeleteResource cannot lift their protection, so the bare
+# destroy fails on them, and `--remove-protection` must hand each to its SDK
+# provider pinned to the Cloud Control region, which lifts it and deletes.
+#
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
 #   AWS_REGION   — defaults to us-east-1
@@ -67,6 +75,9 @@ INTEG_TAG_VALUE="ccprot"
 STORE_DESC="cdkd-integ-ccprot"
 RDS_GLOBAL_ID="cdkd-ccprot-rds-global"
 DOCDB_GLOBAL_ID="cdkd-ccprot-docdb-global"
+TABLE_NAME="cdkd-ccprot-table"
+GLOBAL_TABLE_NAME="cdkd-ccprot-globaltable"
+LOG_GROUP_NAME="cdkd-ccprot-loggroup"
 
 # Resolve the built CLI path without a `cd` into dist/ that fails cryptically
 # (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
@@ -139,6 +150,33 @@ cleanup() {
       echo "    deleted leftover DocDB global cluster ${DOCDB_GLOBAL_ID}"
     fi
   )
+  # go-to-k/cdkd#8549: the two tables and the log group, by their names.
+  ( set +eu
+    for t in "${TABLE_NAME}" "${GLOBAL_TABLE_NAME}"; do
+      if aws dynamodb describe-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1; then
+        aws dynamodb wait table-exists --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
+        aws dynamodb update-table --table-name "${t}" --no-deletion-protection-enabled --region "${REGION}" >/dev/null 2>&1
+        aws dynamodb wait table-exists --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
+        if aws dynamodb delete-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1; then
+          aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}" >/dev/null 2>&1
+          echo "    deleted leftover DynamoDB table ${t}"
+        else
+          echo "    WARN: could not delete leftover DynamoDB table ${t}; delete it by hand" >&2
+        fi
+      fi
+    done
+    lg="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_NAME}" --region "${REGION}" \
+      --query "logGroups[?logGroupName=='${LOG_GROUP_NAME}'].logGroupName | [0]" --output text 2>/dev/null)"
+    if [ "${lg}" = "${LOG_GROUP_NAME}" ]; then
+      aws logs put-log-group-deletion-protection --log-group-identifier "${LOG_GROUP_NAME}" \
+        --no-deletion-protection-enabled --region "${REGION}" >/dev/null 2>&1
+      if aws logs delete-log-group --log-group-name "${LOG_GROUP_NAME}" --region "${REGION}" >/dev/null 2>&1; then
+        echo "    deleted leftover log group ${LOG_GROUP_NAME}"
+      else
+        echo "    WARN: could not delete leftover log group ${LOG_GROUP_NAME}; delete it by hand" >&2
+      fi
+    fi
+  )
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -190,6 +228,18 @@ PROT_TYPE="AWS::SMSVOICE::ProtectConfiguration"
 STORE_TYPE="AWS::VerifiedPermissions::PolicyStore"
 RDSG_TYPE="AWS::RDS::GlobalCluster"
 DOCDBG_TYPE="AWS::DocDB::GlobalCluster"
+TABLE_TYPE="AWS::DynamoDB::Table"
+GTABLE_TYPE="AWS::DynamoDB::GlobalTable"
+LOG_TYPE="AWS::Logs::LogGroup"
+
+# The provisionedBy of a logical id in cdkd state ('absent' when unset).
+# Usage: state_route <LogicalId>
+state_route() {
+  local out
+  out="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --json 2>/dev/null)" || return 1
+  node -e 'const r=JSON.parse(process.argv[1]).state.resources[process.argv[2]];process.stdout.write(r===undefined?"missing":(r.provisionedBy??"absent"))' "${out}" "$1"
+}
 
 # --- Phase 1: deploy with protection ON --------------------------------
 echo "==> Phase 1: deploy (all five types protected from creation)"
@@ -218,6 +268,41 @@ if [ "${V1}" != "true" ] || [ "${V2}" != "true" ] || [ "${V3}" != "ENABLED" ] ||
 fi
 echo "    protection is ON for all five (via cloudcontrol get-resource)"
 
+# go-to-k/cdkd#8549 premise: the three start on the SDK route.
+for id in ProtTable ProtGlobalTable ProtLogGroup; do
+  BY="$(state_route "${id}")"
+  [ "${BY}" = "sdk" ] || [ "${BY}" = "absent" ] || { echo "FAIL: premise: ${id} was created via '${BY}', expected the SDK route" >&2; exit 1; }
+done
+echo "    ProtTable, ProtGlobalTable and ProtLogGroup were created through their SDK providers"
+
+# --- Phase 1b: move the three onto Cloud Control, protection on (#8549) -----
+echo "==> Phase 1b: --recreate-via-cc-api the DynamoDB tables and the log group, protection on"
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --recreate-via-cc-api ProtTable \
+  --recreate-via-cc-api ProtGlobalTable \
+  --recreate-via-cc-api ProtLogGroup \
+  --force-stateful-recreation \
+  --yes
+TABLE_ID="$(state_physical_id "${TABLE_TYPE}")"
+GTABLE_ID="$(state_physical_id "${GTABLE_TYPE}")"
+LOG_ID="$(state_physical_id "${LOG_TYPE}")"
+# The hand-off deletes by the Cloud Control identifier, which must BE the name
+# the SDK provider deletes by.
+[ "${TABLE_ID}" = "${TABLE_NAME}" ] || { echo "FAIL: premise: ProtTable's identifier is '${TABLE_ID}', not ${TABLE_NAME}" >&2; exit 1; }
+[ "${GTABLE_ID}" = "${GLOBAL_TABLE_NAME}" ] || { echo "FAIL: premise: ProtGlobalTable's identifier is '${GTABLE_ID}', not ${GLOBAL_TABLE_NAME}" >&2; exit 1; }
+[ "${LOG_ID}" = "${LOG_GROUP_NAME}" ] || { echo "FAIL: premise: ProtLogGroup's identifier is '${LOG_ID}', not ${LOG_GROUP_NAME}" >&2; exit 1; }
+# Each must be protected, or --remove-protection tests nothing.
+P1="$(aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" --query 'Table.DeletionProtectionEnabled' --output text)"
+P2="$(aws dynamodb describe-table --table-name "${GLOBAL_TABLE_NAME}" --region "${REGION}" --query 'Table.DeletionProtectionEnabled' --output text)"
+P3="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP_NAME}" --region "${REGION}" \
+  --query "logGroups[?logGroupName=='${LOG_GROUP_NAME}'].deletionProtectionEnabled | [0]" --output text)"
+if [ "${P1}" != "True" ] || [ "${P2}" != "True" ] || [ "${P3}" != "True" ]; then
+  echo "FAIL: premise: expected protection ON after the move (table=${P1} globalTable=${P2} logGroup=${P3})" >&2
+  exit 1
+fi
+echo "    the three are protected; routes are asserted with the rest below"
+
 ROUTES="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).state.resources;const bad=Object.keys(r).filter(k=>r[k].resourceType!=="AWS::CDK::Metadata"&&r[k].provisionedBy!=="cc-api");process.stdout.write(bad.length?bad.join(","):"ok")})')"
@@ -229,7 +314,7 @@ echo "    all resources routed via Cloud Control (provisionedBy=cc-api)"
 
 # --- Phase 2: bare destroy must fail on every protected resource -------
 echo "==> Phase 2: bare destroy (must fail; protection is ON)"
-if node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
+if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force \
     > destroy-blocked.log 2>&1; then
   echo "FAIL: bare destroy succeeded despite protection ON" >&2
   tail -20 destroy-blocked.log >&2
@@ -239,21 +324,22 @@ echo "    bare destroy exited non-zero as expected"
 
 # NOTE: '|' delimiter — CFn type names contain '::', so a ':' split would
 # cut at the first colon (AWS|:NeptuneGraph::Graph...).
-for spec in "${GRAPH_TYPE}|${GRAPH_ID}" "${PROT_TYPE}|${PROT_ID}" "${STORE_TYPE}|${STORE_ID}" "${RDSG_TYPE}|${RDSG_ID}" "${DOCDBG_TYPE}|${DOCDBG_ID}"; do
+for spec in "${GRAPH_TYPE}|${GRAPH_ID}" "${PROT_TYPE}|${PROT_ID}" "${STORE_TYPE}|${STORE_ID}" "${RDSG_TYPE}|${RDSG_ID}" "${DOCDBG_TYPE}|${DOCDBG_ID}" \
+    "${TABLE_TYPE}|${TABLE_ID}" "${GTABLE_TYPE}|${GTABLE_ID}" "${LOG_TYPE}|${LOG_ID}"; do
   t="${spec%%|*}"; i="${spec#*|}"
   if gone_probe aws cloudcontrol get-resource --type-name "${t}" --identifier "${i}" --region "${REGION}"; then
     echo "FAIL: ${t} ${i} was DELETED by the blocked bare destroy" >&2
     exit 1
   fi
 done
-echo "    all five resources survived the blocked destroy"
+echo "    all eight resources survived the blocked destroy"
 
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    cdkd state retained after blocked destroy"
 
 # --- Phase 3: destroy --remove-protection ------------------------------
 echo "==> Phase 3: destroy --remove-protection (flips all five off via CC patch, then deletes)"
-node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --force --remove-protection
 
 assert_gone "NeptuneGraph graph ${GRAPH_ID} still exists after destroy" \
@@ -266,9 +352,15 @@ assert_gone "RDS global cluster ${RDSG_ID} still exists after destroy" \
   aws cloudcontrol get-resource --type-name "${RDSG_TYPE}" --identifier "${RDSG_ID}" --region "${REGION}"
 assert_gone "DocDB global cluster ${DOCDBG_ID} still exists after destroy" \
   aws cloudcontrol get-resource --type-name "${DOCDBG_TYPE}" --identifier "${DOCDBG_ID}" --region "${REGION}"
-echo "    all five resources deleted"
+assert_gone "DynamoDB table ${TABLE_ID} still exists after destroy" \
+  aws dynamodb describe-table --table-name "${TABLE_ID}" --region "${REGION}"
+assert_gone "DynamoDB global table ${GTABLE_ID} still exists after destroy" \
+  aws dynamodb describe-table --table-name "${GTABLE_ID}" --region "${REGION}"
+assert_gone "log group ${LOG_ID} still exists after destroy" \
+  aws cloudcontrol get-resource --type-name "${LOG_TYPE}" --identifier "${LOG_ID}" --region "${REGION}"
+echo "    all eight resources deleted"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — generic CC protection flip (NeptuneGraph / SMSVOICE ProtectConfiguration / VerifiedPermissions PolicyStore / RDS GlobalCluster / DocDB GlobalCluster), all 3 phases passed"
+echo "[verify] PASS — generic CC protection flip (NeptuneGraph / SMSVOICE ProtectConfiguration / VerifiedPermissions PolicyStore / RDS GlobalCluster / DocDB GlobalCluster) and the #8549 SDK hand-off (DynamoDB Table / GlobalTable / LogGroup), all phases passed"

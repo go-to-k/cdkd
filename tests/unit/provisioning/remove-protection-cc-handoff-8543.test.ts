@@ -5,8 +5,8 @@
  * Cloud Control registry (`cc-protection-properties.ts`) does not flip it. Each
  * such type is decided here: handed to its SDK provider
  * (`REMOVE_PROTECTION_SDK_DELETE_FAMILIES`), covered by another branch of the
- * Cloud Control delete, or a known gap with its reason. A type joining the SDK
- * list fails until it is decided.
+ * Cloud Control delete. A type joining the SDK list fails until it is decided;
+ * go-to-k/cdkd#8549 closed the last gaps (DynamoDB tables and log groups).
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 
@@ -41,35 +41,21 @@ const HANDLED_ELSEWHERE: ReadonlyMap<string, string> = new Map([
   ['AWS::Neptune::DBCluster', 'SDK_DELETE_FAMILIES (#4029)'],
 ]);
 
-/**
- * Not handed off yet: the SDK provider builds its clients from the shared
- * `getAwsClients()`, so it cannot be pinned to the Cloud Control client's
- * region the pre-flight vetted. Shrink-only.
- */
-const KNOWN_GAPS: ReadonlyMap<string, string> = new Map([
-  ['AWS::DynamoDB::Table', 'clients from getAwsClients(), not pinnable to the Cloud Control region'],
-  ['AWS::DynamoDB::GlobalTable', 'clients from getAwsClients(), not pinnable to the Cloud Control region'],
-  ['AWS::Logs::LogGroup', 'clients from getAwsClients(), not pinnable to the Cloud Control region'],
-]);
-
 describe('--remove-protection on the Cloud Control route (#8543)', () => {
   it('decides every SDK remove-protection type exactly once', () => {
     for (const type of SDK_REMOVE_PROTECTION_TYPES) {
       const decided = [
         REMOVE_PROTECTION_SDK_DELETE_FAMILIES.has(type),
         HANDLED_ELSEWHERE.has(type),
-        KNOWN_GAPS.has(type),
       ].filter(Boolean).length;
       expect(decided, type).toBe(1);
     }
     for (const type of [
       ...REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys(),
       ...HANDLED_ELSEWHERE.keys(),
-      ...KNOWN_GAPS.keys(),
     ]) {
       expect(SDK_REMOVE_PROTECTION_TYPES, type).toContain(type);
     }
-    expect(KNOWN_GAPS.size).toBeLessThanOrEqual(3);
   });
 
   it('hands off no type the Cloud Control registry flips, nor one an RDS-family hand-off owns', () => {

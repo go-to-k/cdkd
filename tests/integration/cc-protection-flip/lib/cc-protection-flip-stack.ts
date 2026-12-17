@@ -5,6 +5,8 @@ import * as smsvoice from 'aws-cdk-lib/aws-smsvoice';
 import * as verifiedpermissions from 'aws-cdk-lib/aws-verifiedpermissions';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as logs from 'aws-cdk-lib/aws-logs';
 
 /**
  * Integ probe for the generic CC-routed deletion-protection flip behind
@@ -25,9 +27,23 @@ import * as docdb from 'aws-cdk-lib/aws-docdb';
  * cluster, so the shell form verifies the protection flip without paying
  * for a regional Aurora / DocDB cluster.
  *
- * The graph and both global clusters have deterministic names and the
- * other two carry a deterministic tag / description so verify.sh's cleanup
- * can discover leftovers without state.
+ * go-to-k/cdkd#8549: three types whose protection only their SDK provider
+ * can lift (`AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable`,
+ * `AWS::Logs::LogGroup`) are created through the SDK provider unprotected,
+ * then moved onto Cloud Control with `--recreate-via-cc-api` under
+ * `CDKD_TEST_UPDATE=true`, which also turns their protection on (the move
+ * deletes the SDK-created copy first, which protection would block).
+ * `destroy --remove-protection` must hand each to its SDK provider, pinned to
+ * the Cloud Control region, which lifts the protection `DeleteResource`
+ * cannot.
+ *
+ * covers: AWS::DynamoDB::Table
+ * covers: AWS::DynamoDB::GlobalTable
+ * covers: AWS::Logs::LogGroup
+ *
+ * The graph, both global clusters, the tables and the log group have
+ * deterministic names and the other two carry a deterministic tag /
+ * description so verify.sh's cleanup can discover leftovers without state.
  */
 export class CcProtectionFlipStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -62,5 +78,33 @@ export class CcProtectionFlipStack extends cdk.Stack {
       engine: 'docdb',
       deletionProtection: true,
     });
+
+    // --- go-to-k/cdkd#8549 ---------------------------------------------------
+    const moved = process.env.CDKD_TEST_UPDATE === 'true';
+
+    const table = new dynamodb.CfnTable(this, 'ProtTable', {
+      tableName: 'cdkd-ccprot-table',
+      attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
+      keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
+      billingMode: 'PAY_PER_REQUEST',
+      deletionProtectionEnabled: moved,
+    });
+    table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    const globalTable = new dynamodb.CfnGlobalTable(this, 'ProtGlobalTable', {
+      tableName: 'cdkd-ccprot-globaltable',
+      attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
+      keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
+      billingMode: 'PAY_PER_REQUEST',
+      replicas: [{ region: this.region, deletionProtectionEnabled: moved }],
+    });
+    globalTable.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    const logGroup = new logs.CfnLogGroup(this, 'ProtLogGroup', {
+      logGroupName: 'cdkd-ccprot-loggroup',
+      retentionInDays: 1,
+      deletionProtectionEnabled: moved,
+    });
+    logGroup.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
 }
