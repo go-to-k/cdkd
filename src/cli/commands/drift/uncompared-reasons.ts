@@ -135,6 +135,12 @@ export const UNCOMPARED_REASONS: Record<
       'only PARTIALLY compared: their recorded baseline holds the redaction mask where cdkd ' +
       'could not tell which live value a secret reference became',
   },
+  captureMissed: {
+    kind: 'unknown',
+    phrase:
+      'only PARTIALLY compared: the read right after cdkd wrote them failed, so they have no ' +
+      'observed baseline and only their template properties were compared',
+  },
   unresolvedToken: {
     kind: 'unknown',
     phrase:
@@ -192,6 +198,7 @@ export const ANY_OF_IT_COMPARED: Record<NotComparedCause, boolean> = {
   noEchoParameter: true,
   maskedEcho: true,
   derivedSecret: true,
+  captureMissed: true,
   readFailed: false,
   readAborted: false,
   baselineRefused: false,

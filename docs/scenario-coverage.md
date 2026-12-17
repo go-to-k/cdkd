@@ -277,6 +277,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-revert-readback-placeholders`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-readback-placeholders/)
 - [`drift-revert-storage-lens`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-storage-lens/)
 - [`drift-rotation-schedule-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-rotation-schedule-revert/)
+- [`drift-s3-fresh-bucket-baseline`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-s3-fresh-bucket-baseline/)
 - [`drift-sdk-unset-keys`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sdk-unset-keys/)
 - [`drift-sg-sibling-rules`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sg-sibling-rules/)
 - [`drift-sibling-query-logging-archive-rule`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sibling-query-logging-archive-rule/)

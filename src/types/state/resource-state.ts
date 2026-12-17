@@ -154,6 +154,18 @@ export interface ResourceState {
    */
   lateReadPathsUnsetAtCapture?: string[];
 
+  /**
+   * go-to-k/cdkd#8569: `true` when the read right after cdkd's own create /
+   * update (or a rollback's re-create) found the resource missing or failed,
+   * so the record has no `observedProperties` from it. Read only together
+   * with an absent `observedProperties`: any writer that installs a baseline
+   * moots it, and the deploy's capture deletes it on success. `cdkd drift`
+   * reports such a record as not compared (`captureMissed`) rather than
+   * clean. No schema bump: an older binary ignores it and reports what it
+   * always did.
+   */
+  observedCaptureMissed?: true;
+
   /** Resource attributes for Fn::GetAtt resolution */
   attributes?: Record<string, unknown>;
 
