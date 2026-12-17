@@ -257,7 +257,7 @@ elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph cl
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
-emr-cluster	2026-12-17T08:09:10Z	PASS	2229	verify.sh	rc ok, orph clean; #8526 head fb65ce6
+emr-cluster	2026-12-17T16:07:50Z	PASS	2418	verify.sh	rc ok, orph clean, phases 3f/3g
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed
@@ -615,7 +615,7 @@ select-out-of-bounds	2026-11-29T13:02:20Z	PASS	43	verify.sh	rc ok, orph clean; #
 serverless-api	2026-12-03T15:38:23Z	PASS	130	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 servicecatalog-product-stack	2026-12-15T13:40:06Z	PASS	115	verify.sh	us-east-1; same product and v1 artifact, distinct v2 artifact, AcceptLanguage and ReplaceProvisioningArtifacts omitted on update; product, portfolio and artifacts gone; dedicated bucket removed
 servicecatalog-provisioned-product-tags	2026-12-12T19:58:59Z	PASS	386	verify.sh	final sha 440ea1f03 rc 0 orph clean
-servicediscovery	2026-12-03T15:38:23Z	PASS	295	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
+servicediscovery	2026-12-17T15:38:09Z	PASS	200	verify.sh	rc ok, orph clean
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep

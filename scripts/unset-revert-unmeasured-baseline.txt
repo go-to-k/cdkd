@@ -1763,7 +1763,7 @@ cc-api AWS::ServiceDiscovery::HttpNamespace Name
 cc-api AWS::ServiceDiscovery::Instance InstanceAttributes InstanceId ServiceId
 cc-api AWS::ServiceDiscovery::PrivateDnsNamespace Description Name Properties Tags
 cc-api AWS::ServiceDiscovery::PublicDnsNamespace Description Name Properties Tags
-cc-api AWS::ServiceDiscovery::Service Description DnsConfig HealthCheckConfig HealthCheckCustomConfig Name NamespaceId Type
+cc-api AWS::ServiceDiscovery::Service DnsConfig HealthCheckCustomConfig Name NamespaceId Type
 cc-api AWS::SES::ConfigurationSet Name TrackingOptions
 cc-api AWS::SES::ConfigurationSetEventDestination ConfigurationSetName EventDestination
 cc-api AWS::SES::ContactList ContactListName

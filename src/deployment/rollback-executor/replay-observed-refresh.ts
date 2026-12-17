@@ -1,3 +1,4 @@
+import { withDriftOnlyKeysCarried } from '../../provisioning/drift-only-read-keys.js';
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../types/resource.js';
 import { stampCcUnsetKeysAtCapture } from '../../provisioning/cc-unset-at-capture.js';
 import {
@@ -163,6 +164,26 @@ export async function withRefreshedObservedBaseline(
     return unread(record, refresh);
   }
   if (observed === undefined || observed === RESOURCE_NOT_FOUND) return unread(record, refresh);
+  // go-to-k/cdkd#8554: a key this read never makes (drift-only) keeps the
+  // value the restored record's baseline recorded, unless the revert left a
+  // new resource behind (a re-created record, or a replacing revert) or a
+  // reverted template declared it (the forward deploy wrote it).
+  if (refresh.recreated !== true && !isReplacedByRevert(record)) {
+    observed = withDriftOnlyKeysCarried(
+      observed,
+      provider,
+      refresh.op.resourceType,
+      restored.properties,
+      record,
+      [
+        Object.hasOwn(refresh.stateResources, refresh.op.logicalId)
+          ? refresh.stateResources[refresh.op.logicalId]?.properties
+          : undefined,
+        refresh.op.properties,
+        refresh.op.attemptedProperties,
+      ]
+    );
+  }
   // go-to-k/cdkd#8255: an undeclared key the restored record's baseline holds
   // unset and another writer set since is not compared (the deploy's
   // post-update capture's rule). The earlier capture is the RESTORED record's,

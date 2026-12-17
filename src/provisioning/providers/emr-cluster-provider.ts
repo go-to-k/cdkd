@@ -29,9 +29,11 @@ import type {
   UpdateContext,
   ResourceNotFound,
   ResourceIdentityVerdict,
+  ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { ambientRegion } from '../../utils/stack-aws-scope.js';
-import { projectDeclaredDriftPair, undeclaredDriftKeys } from '../drift-declared-projection.js';
+import { projectDeclaredDriftPair } from '../drift-declared-projection.js';
+import type { DriftOnlyReadKeysSource } from '../drift-only-read-keys.js';
 import {
   DEFAULT_MAX_WAIT_MS,
   DEFAULT_POLL_INTERVAL_MS,
@@ -103,11 +105,50 @@ export {
   emrClusterProtectionSite,
 } from './emr-cluster/shared.js';
 
-/** The policies drift reads and compares when declared (go-to-k/cdkd#6854). */
+/**
+ * The policies drift reads with their own `Get*Policy` call: compared as
+ * declared when the template declares them (go-to-k/cdkd#6854), and against
+ * unset when it does not (go-to-k/cdkd#8554, `withUndeclaredPoliciesAsUnset`).
+ */
 const EMR_DECLARED_POLICY_KEYS: readonly string[] = [
   'AutoTerminationPolicy',
   'ManagedScalingPolicy',
 ];
+
+const undeclaredPolicyKeys = (properties: Record<string, unknown> | undefined): string[] =>
+  EMR_DECLARED_POLICY_KEYS.filter((key) => properties?.[key] == null);
+
+const isEmptyPolicy = (value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === 0;
+
+/**
+ * go-to-k/cdkd#8554: the drift pair with each policy the template does not
+ * declare compared against unset. The read emits an undeclared policy only
+ * while one is set, and the drift baseline's value when its `Get*Policy`
+ * failed (`readDeclaredPolicies`), so a missing key is an unset policy: drift
+ * against a baseline holding one (an accepted policy removed out of band).
+ * A `{}` (the declared read's unset spelling) is dropped from the AWS side
+ * against a baseline without the key. A policy AWS holds against a baseline
+ * without the key is compared by `getDriftAbsentMeansDefaultKeys`, and
+ * `drift --revert` removes it.
+ */
+function withUndeclaredPoliciesAsUnset(
+  pair: { baseline: Record<string, unknown>; aws: Record<string, unknown> },
+  properties: Record<string, unknown> | undefined
+): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
+  let aws = pair.aws;
+  for (const key of undeclaredPolicyKeys(properties)) {
+    const recorded = Object.hasOwn(pair.baseline, key) && pair.baseline[key] !== undefined;
+    if (!recorded && Object.hasOwn(aws, key) && isEmptyPolicy(aws[key])) {
+      if (aws === pair.aws) aws = { ...pair.aws };
+      delete aws[key];
+    }
+  }
+  return aws === pair.aws ? pair : { baseline: pair.baseline, aws };
+}
 
 const CLUSTER_READBACK_KEYS = [
   'AutoScalingRole',
@@ -170,7 +211,7 @@ const CLUSTER_READBACK_KEYS = [
  * to the polling ceiling (mirrors `CustomResourceProvider` / `FSxFileSystem
  * Provider`), so slow EMR creates/terminates don't require `--resource-timeout`.
  */
-export class EMRClusterProvider implements ResourceProvider {
+export class EMRClusterProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   client: EMRClient | undefined;
   createClient: EMRClient | undefined;
   readonly providerRegion = ambientRegion();
@@ -499,9 +540,35 @@ export class EMRClusterProvider implements ResourceProvider {
     physicalId: string,
     _logicalId: string,
     _resourceType: string,
-    properties?: Record<string, unknown>
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties);
+    return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
+  }
+
+  /**
+   * go-to-k/cdkd#8554: each policy the template does not declare is at its
+   * default (none), so drift compares one AWS holds although the observed
+   * baseline lacks it, and `drift --revert` sends it absent, which `update()`
+   * turns into `RemoveAutoTerminationPolicy` / `RemoveManagedScalingPolicy`.
+   */
+  getDriftAbsentMeansDefaultKeys(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): readonly string[] {
+    return undeclaredPolicyKeys(properties);
+  }
+
+  /**
+   * go-to-k/cdkd#8554: an undeclared policy is read on drift only
+   * (`readsUndeclaredPolicies`), so an in-place update's capture carries the
+   * one a drift baseline recorded (`drift --accept`) instead of dropping it.
+   */
+  getDriftOnlyReadKeys(
+    _resourceType: string,
+    properties: Record<string, unknown>
+  ): readonly string[] {
+    return undeclaredPolicyKeys(properties);
   }
 
   /** See `emr-cluster/read-state.ts` `readUnsettled` (go-to-k/cdkd#6854). */
@@ -523,7 +590,8 @@ export class EMRClusterProvider implements ResourceProvider {
    * A baseline captured before the readback emitted these keys, or by a read
    * whose `Get*Policy` failed, takes the declared value (what the deploy
    * sent); a readback whose `Get*Policy` failed takes the baseline's, so the
-   * key is not compared on that read.
+   * key is not compared on that read. An undeclared policy is compared
+   * against unset (go-to-k/cdkd#8554, `withUndeclaredPoliciesAsUnset`).
    *
    * go-to-k/cdkd#8448 (`./emr-cluster/drift-pair.ts`): the baseline drops the
    * Kerberos members no read returns, takes the template's list order, and
@@ -556,13 +624,16 @@ export class EMRClusterProvider implements ResourceProvider {
     const completed = withScalerOwnedSizes(completeEmrDriftBaseline(base, read), read, properties);
     // A removed policy reads as `{}`, and a list the read could not list is
     // left out, so a missing key is an unread one.
-    const policies = projectDeclaredDriftPair(
-      EMR_DECLARED_POLICY_KEYS,
-      completed,
-      read,
-      properties,
-      undefined,
-      true
+    const policies = withUndeclaredPoliciesAsUnset(
+      projectDeclaredDriftPair(
+        EMR_DECLARED_POLICY_KEYS,
+        completed,
+        read,
+        properties,
+        undefined,
+        true
+      ),
+      properties
     );
     return Promise.resolve(
       projectDeclaredDriftPair(
@@ -584,10 +655,12 @@ export class EMRClusterProvider implements ResourceProvider {
    */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
     return [
-      // go-to-k/cdkd#6854: read (`Get*Policy`) and compared when the template
-      // declares them; skipped when it does not, or when no recorded
-      // properties are passed (the type-level answer).
-      ...undeclaredDriftKeys(EMR_DECLARED_POLICY_KEYS, properties),
+      // go-to-k/cdkd#6854 / #8554: read (`Get*Policy`) and compared for a
+      // record, declared or not; skipped only when no recorded properties are
+      // passed (the type-level answer the unsettled-convergence check reads).
+      ...(properties === undefined || Object.keys(properties).length === 0
+        ? EMR_DECLARED_POLICY_KEYS
+        : []),
       // No read returns these.
       'AdditionalInfo',
       'Instances.HadoopVersion',

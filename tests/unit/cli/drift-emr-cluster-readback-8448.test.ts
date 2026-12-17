@@ -796,3 +796,153 @@ describe('AWS::EMR::Cluster drift compares what the reads return (go-to-k/cdkd#8
     });
   });
 });
+
+// go-to-k/cdkd#8554: a policy the template never declared, put out of band.
+// GetManagedScalingPolicy / GetAutoTerminationPolicy answer as measured for
+// go-to-k/cdkd#6854 (each policy as put; nothing once removed).
+describe('AWS::EMR::Cluster drift compares an undeclared scaling / auto-termination policy against unset (go-to-k/cdkd#8554)', () => {
+  const policies: { msp?: Record<string, unknown>; atp?: Record<string, unknown>; denied: boolean } = {
+    denied: false,
+  };
+  const MSP = {
+    ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 2 },
+  };
+  const POLICY_WRITES = new Set([
+    'PutManagedScalingPolicyCommand',
+    'RemoveManagedScalingPolicyCommand',
+    'PutAutoTerminationPolicyCommand',
+    'RemoveAutoTerminationPolicyCommand',
+  ]);
+  const sentNames = () =>
+    emrSend.mock.calls.map(([cmd]) => (cmd as { constructor: { name: string } }).constructor.name);
+  const allWrites = () => [
+    ...writes().map((c) => c.constructor.name),
+    ...sentNames().filter((name) => POLICY_WRITES.has(name)),
+  ];
+
+  beforeEach(() => {
+    policies.msp = undefined;
+    policies.atp = undefined;
+    policies.denied = false;
+    const base = emrSend.getMockImplementation()!;
+    emrSend.mockImplementation(
+      async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        const denied = () =>
+          Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
+        switch (cmd.constructor.name) {
+          case 'GetManagedScalingPolicyCommand':
+            if (policies.denied) throw denied();
+            return policies.msp === undefined ? {} : { ManagedScalingPolicy: structuredClone(policies.msp) };
+          case 'GetAutoTerminationPolicyCommand':
+            if (policies.denied) throw denied();
+            return policies.atp === undefined ? {} : { AutoTerminationPolicy: structuredClone(policies.atp) };
+          case 'RemoveManagedScalingPolicyCommand':
+            policies.msp = undefined;
+            return {};
+          case 'RemoveAutoTerminationPolicyCommand':
+            policies.atp = undefined;
+            return {};
+          default:
+            return base(cmd);
+        }
+      }
+    );
+  });
+
+  it("the deploy's capture makes no Get*Policy call and records no undeclared policy", async () => {
+    policies.msp = MSP;
+    const observed = await capture();
+    expect(sentNames()).not.toContain('GetManagedScalingPolicyCommand');
+    expect(sentNames()).not.toContain('GetAutoTerminationPolicyCommand');
+    expect(observed).not.toHaveProperty('ManagedScalingPolicy');
+    expect(observed).not.toHaveProperty('AutoTerminationPolicy');
+  });
+
+  it('an observed baseline: no policy on either side is clean, and drift reads both', async () => {
+    mockGetState.mockResolvedValue(stack({ observedProperties: await capture() }));
+    emrSend.mockClear();
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(sentNames()).toEqual(
+      expect.arrayContaining(['GetManagedScalingPolicyCommand', 'GetAutoTerminationPolicyCommand'])
+    );
+  });
+
+  for (const [key, put, remove] of [
+    ['ManagedScalingPolicy', () => (policies.msp = MSP), 'RemoveManagedScalingPolicyCommand'],
+    ['AutoTerminationPolicy', () => (policies.atp = { IdleTimeout: 3600 }), 'RemoveAutoTerminationPolicyCommand'],
+  ] as const) {
+    it(`an observed baseline: a ${key} put out of band is drift, and --revert removes it`, async () => {
+      mockGetState.mockResolvedValue(stack({ observedProperties: await capture() }));
+      put();
+      const paths = driftedPaths(await runDrift(['--json']));
+      expect(paths.length).toBeGreaterThan(0);
+      expect(paths.every((p) => p === key || p.startsWith(`${key}.`))).toBe(true);
+      emrSend.mockClear();
+      exitSpy.mockClear();
+      await runDrift(['--revert', '--yes']);
+      expect(allWrites()).toEqual([remove]);
+      expect(exitCode()).toBe(0);
+      expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    });
+  }
+
+  it('an observed baseline: an undeclared policy whose read is denied is not compared', async () => {
+    mockGetState.mockResolvedValue(stack({ observedProperties: await capture() }));
+    policies.msp = MSP;
+    policies.denied = true;
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('ManagedScalingPolicy not read (AccessDeniedException');
+  });
+
+  it('a baseline holding an accepted undeclared policy: its out-of-band removal is drift, and a denied read is not', async () => {
+    const observed = { ...(await capture()), ManagedScalingPolicy: structuredClone(MSP) };
+    mockGetState.mockResolvedValue(stack({ observedProperties: observed }));
+    policies.msp = MSP;
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    policies.msp = undefined;
+    expect(driftedPaths(await runDrift(['--json']))).not.toEqual([]);
+    policies.denied = true;
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+  });
+
+  it('a baseline refreshed by a drift-path read (state refresh-observed) still reports a policy put afterwards (review of #8556)', async () => {
+    const refreshed = (await new EMRClusterProvider().readCurrentState(
+      ID,
+      'C',
+      'AWS::EMR::Cluster',
+      template(),
+      { driftBaseline: await capture() }
+    )) as Record<string, unknown>;
+    expect(refreshed).not.toHaveProperty('ManagedScalingPolicy');
+    expect(refreshed).not.toHaveProperty('AutoTerminationPolicy');
+    mockGetState.mockResolvedValue(stack({ observedProperties: refreshed }));
+    policies.msp = MSP;
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+  });
+
+  it('an accepted removal of an accepted policy: a policy put afterwards is drift again', async () => {
+    const observed = { ...(await capture()), ManagedScalingPolicy: structuredClone(MSP) };
+    mockGetState.mockResolvedValue(stack({ observedProperties: observed }));
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+    saved.mockClear();
+    await runDrift(['--accept', '--yes']);
+    const acceptedState = saved.mock.calls.at(-1)?.[2] as StackState | undefined;
+    // As persisted (JSON drops an own `undefined`).
+    const baseline = JSON.parse(
+      JSON.stringify(acceptedState?.resources['C']?.observedProperties ?? null)
+    ) as Record<string, unknown> | null;
+    expect(baseline).not.toBeNull();
+    expect(baseline).not.toHaveProperty('ManagedScalingPolicy');
+    mockGetState.mockResolvedValue(stack({ observedProperties: baseline! }));
+    policies.msp = MSP;
+    expect(driftedPaths(await runDrift(['--json']))[0]).toMatch(/^ManagedScalingPolicy/);
+  });
+
+  it('a template baseline (no capture) reads no undeclared policy, as before', async () => {
+    mockGetState.mockResolvedValue(stack());
+    policies.msp = MSP;
+    emrSend.mockClear();
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(sentNames()).not.toContain('GetManagedScalingPolicyCommand');
+  });
+});

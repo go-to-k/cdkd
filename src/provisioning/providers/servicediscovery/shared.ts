@@ -67,8 +67,9 @@ export const NAMESPACE_KIND_BY_TYPE: ReadonlyMap<string, string> = new Map([
  * `UpdateContext.changedProperties` (go-to-k/cdkd#5112): a rollback revert,
  * `cdkd drift --revert`, or a direct call. A deploy's in-place update passes
  * the keys that changed template to template, as CloudFormation compares, so
- * an unchanged `Description` recorded as a dynamic reference with a
- * `HealthCheckConfig` removed beside it keeps the health check there. One
+ * an unchanged `Description` recorded as a dynamic reference never counts
+ * as a change there (a `HealthCheckConfig` removed beside it is cleared, and
+ * the Description keeps its resolved value, go-to-k/cdkd#8559). One
  * recorded as a `NoEcho` `***` is left out of those keys only when the engine
  * read the service back and AWS holds its value; otherwise it is named, and
  * sent.
@@ -112,7 +113,7 @@ export function sameAsRecorded(desired: unknown, recorded: unknown): boolean {
  * warning instead of staying silent.
  *
  * Only a `DnsConfig` the template still declares is compared: a removed
- * `DnsConfig` is the #1160 removal path in {@link planServiceChange}.
+ * `DnsConfig` is refused by {@link removedDnsRecordsRefusal}.
  */
 export function unappliedDnsConfigMembers(
   properties: Record<string, unknown>,

@@ -26,6 +26,7 @@ import { withRetry } from '../../../deployment/retry.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
+import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
@@ -318,7 +319,7 @@ export async function createService(
  * `Description` or `HealthCheckConfig` is cleared, and an omitted
  * `DnsConfig` is refused on a DNS service (`Service dns config cannot be
  * null`). WHEN to send it, and with what, follows CloudFormation
- * ({@link planServiceChange}, issue #1160). `cdkd drift --revert` passes
+ * ({@link planServiceChange}, go-to-k/cdkd#8559). `cdkd drift --revert` passes
  * the full AWS-current snapshot as both bags with the drifted keys
  * overlaid, so only a drifted field reads as a change.
  */
@@ -339,8 +340,19 @@ export async function updateService(
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const client = this.getClient();
 
+  const dnsRefusal = removedDnsRecordsRefusal(properties, previousProperties, changedProperties);
+  if (dnsRefusal !== undefined) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        safeMsg`Cannot update service discovery service ${logicalId}: ` + dnsRefusal,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
   const servicePlan = this.planServiceChange(properties, previousProperties, changedProperties);
-  const serviceChange = servicePlan?.change ?? {};
+  const serviceChange = servicePlan ?? {};
 
   // ServiceAttributes is NOT part of the `ServiceChange` body — it is
   // mutated via its own `UpdateServiceAttributes` (upsert) /
@@ -380,9 +392,6 @@ export async function updateService(
     return { physicalId, wasReplaced: false };
   }
 
-  // The service's ARN when a GetService already ran in this update, so the
-  // Tags arm below does not read it a second time.
-  let knownArn: string | undefined;
   // go-to-k/cdkd#6484: set when AWS refused the ServiceChange because the
   // service is in an HTTP (API-only) namespace.
   let serviceChangeRefused = false;
@@ -391,9 +400,6 @@ export async function updateService(
   let liveAfterRefusal: Record<string, unknown> | undefined;
   try {
     if (hasServiceChange) {
-      if (servicePlan.keepRemovedFromLive) {
-        knownArn = await this.keepUndeclaredServiceFields(physicalId, serviceChange);
-      }
       let response: { OperationId?: string | undefined } = {};
       try {
         response = await client.send(
@@ -490,8 +496,7 @@ export async function updateService(
     }
 
     if (hasTagChange) {
-      const arn =
-        knownArn ?? (await client.send(new GetServiceCommand({ Id: physicalId }))).Service?.Arn;
+      const arn = (await client.send(new GetServiceCommand({ Id: physicalId }))).Service?.Arn;
       if (!arn) {
         throw new ProvisioningError(
           safeMsg`Could not resolve the ARN of service discovery service ${logicalId}; its Tags were not updated`,
@@ -551,23 +556,17 @@ export async function updateService(
 
 /**
  * Decide whether `UpdateService` is sent and what it carries, following
- * CloudFormation (issue #1160; live A/Bs in us-east-1, go-to-k/cdkd#1160
- * issuecomment-6272137682 and issuecomment-6281592365):
+ * CloudFormation's handler as AWS fixed it on 2026-12-10 (go-to-k/cdkd#8559,
+ * re-measured live in us-east-1; the #1160 A/Bs recorded the bug): a change
+ * to `Description`, `HealthCheckConfig` or `DnsConfig.DnsRecords`, a removal
+ * included, sends the declared model, so a removed `Description` /
+ * `HealthCheckConfig` is CLEARED, on its own or beside another change.
+ * Nothing of the three changing (a change only to `ServiceAttributes` /
+ * `Tags`) sends no `UpdateService`.
  *
- * - A DECLARED `Description` or `HealthCheckConfig` differing from the
- *   previous template: CloudFormation sends the declared model as it is, so
- *   a removed `Description` / `HealthCheckConfig` in the same update is
- *   CLEARED and a removed `DnsConfig` is REFUSED by AWS (`Service dns
- *   config cannot be null`). cdkd sends the same body.
- * - Only `DnsConfig.DnsRecords` differing (a TTL, say): CloudFormation
- *   sends nothing, so the record change is DROPPED and any removed field is
- *   kept. cdkd DIVERGES deliberately and applies the record change, but
- *   keeps a removed `Description` / `HealthCheckConfig` from the live
- *   service ({@link keepUndeclaredServiceFields}), so their final state
- *   still matches CloudFormation.
- * - Nothing declared differing (a removal on its own, or a change only to
- *   `ServiceAttributes` / `Tags`): no `UpdateService`, every removed field
- *   is kept — as CloudFormation.
+ * AWS refuses a DNS service without its `DnsConfig`;
+ * {@link removedDnsRecordsRefusal} refuses that removal before this plan is
+ * sent.
  *
  * Returns `undefined` when no `UpdateService` is due.
  */
@@ -576,7 +575,7 @@ export function planServiceChange(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   changedProperties: ReadonlySet<string> | undefined
-): { change: ServiceChange; keepRemovedFromLive: boolean } | undefined {
+): ServiceChange | undefined {
   // go-to-k/cdkd#5112: the engine's template-to-template answer when it gave
   // one; otherwise (a rollback revert, `drift --revert`, a direct call) the
   // two bags compared here, a recorded stand-in counting as changed.
@@ -584,7 +583,6 @@ export function planServiceChange(
     changedProperties !== undefined
       ? changedProperties.has(key)
       : !sameAsRecorded(properties[key], previousProperties[key]);
-  const declaredDiffers = (key: string): boolean => properties[key] !== undefined && changed(key);
 
   const change: ServiceChange = {};
   if (properties['Description'] !== undefined) {
@@ -600,20 +598,42 @@ export function planServiceChange(
     change.HealthCheckConfig = properties['HealthCheckConfig'] as HealthCheckConfig;
   }
 
-  if (declaredDiffers('Description') || declaredDiffers('HealthCheckConfig')) {
-    return { change, keepRemovedFromLive: false };
-  }
+  if (changed('Description') || changed('HealthCheckConfig')) return change;
   // `DnsConfig` unchanged as written leaves its records unchanged; changed,
   // the records themselves are compared (its other members cannot be
   // updated; go-to-k/cdkd#5373).
   if (
-    desiredRecords !== undefined &&
     (changedProperties === undefined || changedProperties.has('DnsConfig')) &&
     !sameAsRecorded(desiredRecords, previousRecords)
   ) {
-    return { change, keepRemovedFromLive: true };
+    return change;
   }
   return undefined;
+}
+
+/**
+ * The refusal for an update that takes `DnsConfig.DnsRecords` away from a
+ * service that has them (a removed `DnsConfig`, say), or `undefined`. The
+ * `ServiceChange` body replaces, and AWS refuses a DNS service without its
+ * DNS config (`Service dns config cannot be null`) whichever route sends it
+ * (go-to-k/cdkd#8559, measured), so cdkd stops before any call and names the
+ * way out. The Cloud Control route refuses it at plan time
+ * (`cc-top-level-removals-batch-9.ts`).
+ */
+export function removedDnsRecordsRefusal(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  changedProperties: ReadonlySet<string> | undefined
+): string | undefined {
+  if (changedProperties !== undefined && !changedProperties.has('DnsConfig')) return undefined;
+  const desiredRecords = (properties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  const previousRecords = (previousProperties['DnsConfig'] as DnsConfig | undefined)?.DnsRecords;
+  if (desiredRecords !== undefined || previousRecords === undefined) return undefined;
+  return (
+    'its DnsConfig (or DnsConfig.DnsRecords) was removed, but Cloud Map cannot take the DNS ' +
+    'configuration away from an existing DNS service. Keep DnsConfig in the template, or ' +
+    'replace the service, for example by giving it a new Name.'
+  );
 }
 
 /**
@@ -660,31 +680,6 @@ export async function warnUnappliedDnsConfigMembers(
   this.logger.warn(
     safeMsg`${logicalId} (AWS::ServiceDiscovery::Service): ${paths} changed, but Cloud Map cannot change ${it} on an existing service, so the service keeps its current ${value}, as CloudFormation does. ${remedy}`
   );
-}
-
-/**
- * The DnsRecords-only arm of {@link planServiceChange}: fill a
- * `Description` / `HealthCheckConfig` the template does not declare with
- * the service's live value, so the replace-style `UpdateService` keeps it,
- * as CloudFormation (which sends nothing there) does. Returns the service
- * ARN when it read one.
- */
-export async function keepUndeclaredServiceFields(
-  this: ServiceDiscoveryProvider,
-  physicalId: string,
-  serviceChange: ServiceChange
-): Promise<string | undefined> {
-  if (serviceChange.Description !== undefined && serviceChange.HealthCheckConfig !== undefined) {
-    return undefined;
-  }
-  const live = (await this.getClient().send(new GetServiceCommand({ Id: physicalId }))).Service;
-  if (serviceChange.Description === undefined && live?.Description !== undefined) {
-    serviceChange.Description = live.Description;
-  }
-  if (serviceChange.HealthCheckConfig === undefined && live?.HealthCheckConfig !== undefined) {
-    serviceChange.HealthCheckConfig = live.HealthCheckConfig;
-  }
-  return live?.Arn;
 }
 
 export async function deleteService(

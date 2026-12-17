@@ -52,9 +52,11 @@ const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
 // #8545: -3 ECS Cluster / Service / TaskDefinition Tags (measured untag).
 // #8552: -4 ECS Service LoadBalancers / ServiceRegistries / PlacementConstraints /
 // PlacementStrategies (measured: `[]` clears each).
-const BASELINE_PAIRS = 12183;
+// #8559: -2 cc-api Cloud Map Service Description and HealthCheckConfig, measured
+// to reset on removal.
+const BASELINE_PAIRS = 12181;
 /** The `sha256` of the baseline's sorted pairs: any change to the list edits it. */
-const BASELINE_DIGEST = '253f6961f63b6899786b89694bf3de03cc9604b8f10dc53db85b3b3e58579f84';
+const BASELINE_DIGEST = '73cc6e15a9c0d83279fcd48ded565bc8ad14df9e33fd161cc997ed4b07196379';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

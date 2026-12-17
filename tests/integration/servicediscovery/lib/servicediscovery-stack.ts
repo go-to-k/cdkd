@@ -17,33 +17,30 @@ import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
  * NAT / IGW are needed, so a bare `CfnVPC` keeps the fixture light and the
  * destroy clean (no ENI / NAT orphan risk).
  *
- * Issue #1160 removal phases, cumulative, selected by `CDKD_TEST_REMOVAL`
- * (`kept` < `combined` < `refused`). They follow the CloudFormation A/Bs on
- * go-to-k/cdkd#1160 (issuecomment-6272137682, issuecomment-6281592365):
- * - `kept`: `Service` drops its `Description` on its own; `DnsKeptService`
- *   drops its `DnsConfig` and `HcKeptService` its `HealthCheckConfig`, each
- *   beside a declared, UNCHANGED `Description` (all KEPT — before the fix
- *   cdkd sent the declared fields, which cleared the first and third and was
- *   refused for the second); and `TtlService` drops its `Description` beside
- *   a DnsRecords TTL change (the TTL applies — CloudFormation drops it, a
- *   deliberate divergence — and the Description is KEPT).
- *   `SecretHcKeptService` drops its `HealthCheckConfig` beside an UNCHANGED
- *   `Description` read from a secret dynamic reference, which state records as
- *   its `{{resolve:...}}` token (go-to-k/cdkd#5112: KEPT, as CloudFormation
- *   compares templates; before the fix the token read as changed and the
- *   health check was cleared). `NoEchoHcKeptService` does the same beside a
- *   `Description` from a `NoEcho` parameter, recorded as `***`: KEPT, because
- *   the engine reads the service back and AWS holds the value.
+ * Removal phases, cumulative, selected by `CDKD_TEST_REMOVAL` (`removed` <
+ * `combined` < `refused`). They follow CloudFormation's handler as AWS fixed
+ * it on 2026-12-10 (go-to-k/cdkd#8559, re-measured live; the #1160 A/Bs
+ * recorded the bug):
+ * - `removed`: `Service` drops its `Description` on its own; `HcRemovedService`
+ *   drops its `HealthCheckConfig` beside a declared, UNCHANGED `Description`;
+ *   and `TtlService` drops its `Description` beside a DnsRecords TTL change.
+ *   Each removed field is CLEARED (before #8559 cdkd kept all three) and the
+ *   TTL applies. `SecretHcRemovedService` drops its `HealthCheckConfig` beside
+ *   an UNCHANGED `Description` read from a secret dynamic reference, which
+ *   state records as its `{{resolve:...}}` token; `NoEchoHcRemovedService` does
+ *   the same beside a `Description` from a `NoEcho` parameter, recorded as
+ *   `***`. The health check is cleared and the Description must stay the
+ *   resolved value, never the recorded stand-in (go-to-k/cdkd#5112).
  * - `combined`: `HcService` drops its `Description` beside a
  *   `HealthCheckConfig` change (the Description is CLEARED).
- * - `refused`: `RefusedService` drops its `DnsConfig` beside a `Description`
- *   change, which AWS refuses (`Service dns config cannot be null`) as it
- *   does for CloudFormation.
+ * - `refused`: `RefusedService` drops its `DnsConfig` beside an unchanged
+ *   `Description`. AWS refuses a DNS service without its DNS config and
+ *   CloudFormation's update fails; cdkd refuses before any call.
  *
  * `HcService` lives in a `PublicDnsNamespace`: a Route 53 `HealthCheckConfig`
  * is only accepted there.
  *
- * go-to-k/cdkd#5373 `kept`: `PinnedDnsService` moves `DnsConfig.NamespaceId` to
+ * go-to-k/cdkd#5373 `removed`: `PinnedDnsService` moves `DnsConfig.NamespaceId` to
  * the public namespace and changes `DnsConfig.RoutingPolicy` MULTIVALUE ->
  * WEIGHTED. `UpdateService` has no member for either, and CloudFormation (CFn
  * A/B on go-to-k/cdkd#5373) completes the update without applying them, so the
@@ -58,9 +55,9 @@ export class ServiceDiscoveryStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const phase = ['', 'kept', 'combined', 'refused'].indexOf(process.env.CDKD_TEST_REMOVAL ?? '');
+    const phase = ['', 'removed', 'combined', 'refused'].indexOf(process.env.CDKD_TEST_REMOVAL ?? '');
     if (phase < 0) throw new Error(`unknown CDKD_TEST_REMOVAL: ${process.env.CDKD_TEST_REMOVAL}`);
-    const kept = phase >= 1;
+    const removed = phase >= 1;
     const combined = phase >= 2;
     const refused = phase >= 3;
 
@@ -85,7 +82,7 @@ export class ServiceDiscoveryStack extends cdk.Stack {
     new servicediscovery.CfnService(this, 'Service', {
       name: 'cdkd-svcdisc-service',
       namespaceId: namespace.attrId,
-      ...(kept ? {} : { description: 'cdkd-svcdisc-kept-description' }),
+      ...(removed ? {} : { description: 'cdkd-svcdisc-service-description' }),
       dnsConfig: { dnsRecords: [{ type: 'A', ttl: 60 }], routingPolicy: 'WEIGHTED' },
       serviceAttributes: {
         team: 'cdkd',
@@ -93,31 +90,23 @@ export class ServiceDiscoveryStack extends cdk.Stack {
       },
     });
 
-    // Issue #1160 `kept`: Description removed beside a DnsRecords-only change.
+    // `removed`: Description removed beside a DnsRecords-only change.
     new servicediscovery.CfnService(this, 'TtlService', {
       name: 'cdkd-svcdisc-ttl',
       namespaceId: namespace.attrId,
-      ...(kept ? {} : { description: 'cdkd-svcdisc-ttl-description' }),
-      dnsConfig: { dnsRecords: [{ type: 'A', ttl: kept ? 150 : 90 }] },
+      ...(removed ? {} : { description: 'cdkd-svcdisc-ttl-description' }),
+      dnsConfig: { dnsRecords: [{ type: 'A', ttl: removed ? 150 : 90 }] },
     });
 
-    // Issue #1160 `kept`: DnsConfig removed beside an unchanged Description.
-    new servicediscovery.CfnService(this, 'DnsKeptService', {
-      name: 'cdkd-svcdisc-dns-kept',
-      namespaceId: namespace.attrId,
-      description: 'cdkd-svcdisc-dns-kept',
-      ...(kept ? {} : { dnsConfig: { dnsRecords: [{ type: 'A', ttl: 90 }] } }),
-    });
-
-    // Issue #1160 `refused`: DnsConfig removed beside a Description change.
+    // `refused`: DnsConfig removed beside an unchanged Description.
     new servicediscovery.CfnService(this, 'RefusedService', {
       name: 'cdkd-svcdisc-refused',
       namespaceId: namespace.attrId,
-      description: refused ? 'cdkd-svcdisc-refused-changed' : 'cdkd-svcdisc-refused',
+      description: 'cdkd-svcdisc-refused',
       ...(refused ? {} : { dnsConfig: { dnsRecords: [{ type: 'A', ttl: 90 }] } }),
     });
 
-    // Issue #1160 `combined`: Description removed beside a HealthCheckConfig
+    // `combined`: Description removed beside a HealthCheckConfig
     // change. Not delegated anywhere: the hosted zone only has to exist.
     const publicNamespace = new servicediscovery.CfnPublicDnsNamespace(this, 'PublicNamespace', {
       name: 'cdkd-svcdisc-hc.cdkd-integ-test.com',
@@ -130,27 +119,26 @@ export class ServiceDiscoveryStack extends cdk.Stack {
       healthCheckConfig: { type: 'HTTP', resourcePath: '/health', failureThreshold: combined ? 2 : 3 },
     });
 
-    // Issue #1160 `kept`: HealthCheckConfig removed beside an unchanged
-    // Description.
-    new servicediscovery.CfnService(this, 'HcKeptService', {
-      name: 'cdkd-svcdisc-hc-kept',
+    // `removed`: HealthCheckConfig removed beside an unchanged Description.
+    new servicediscovery.CfnService(this, 'HcRemovedService', {
+      name: 'cdkd-svcdisc-hc-removed',
       namespaceId: publicNamespace.attrId,
-      description: 'cdkd-svcdisc-hc-kept',
+      description: 'cdkd-svcdisc-hc-removed',
       dnsConfig: { dnsRecords: [{ type: 'A', ttl: 60 }], routingPolicy: 'WEIGHTED' },
-      ...(kept
+      ...(removed
         ? {}
         : { healthCheckConfig: { type: 'HTTP', resourcePath: '/health', failureThreshold: 3 } }),
     });
 
-    // go-to-k/cdkd#5112 `kept`: HealthCheckConfig removed beside an unchanged
-    // Description that is a secret dynamic reference. The secret's value is
+    // go-to-k/cdkd#5112 `removed`: HealthCheckConfig removed beside an
+    // unchanged Description that is a secret dynamic reference. The secret's value is
     // generated by AWS, never written in the template.
     const descriptionSecret = new secretsmanager.CfnSecret(this, 'DescriptionSecret', {
       name: 'cdkd-svcdisc-desc-secret',
       generateSecretString: { passwordLength: 16, excludePunctuation: true },
     });
-    new servicediscovery.CfnService(this, 'SecretHcKeptService', {
-      name: 'cdkd-svcdisc-secret-hc-kept',
+    new servicediscovery.CfnService(this, 'SecretHcRemovedService', {
+      name: 'cdkd-svcdisc-secret-hc-removed',
       namespaceId: publicNamespace.attrId,
       description: cdk.Fn.join('', [
         '{{resolve:secretsmanager:',
@@ -158,35 +146,35 @@ export class ServiceDiscoveryStack extends cdk.Stack {
         ':SecretString:::}}',
       ]),
       dnsConfig: { dnsRecords: [{ type: 'A', ttl: 60 }], routingPolicy: 'WEIGHTED' },
-      ...(kept
+      ...(removed
         ? {}
         : { healthCheckConfig: { type: 'HTTP', resourcePath: '/health', failureThreshold: 3 } }),
     });
 
-    // go-to-k/cdkd#5112 `kept`: HealthCheckConfig removed beside an unchanged
-    // Description from a NoEcho parameter (state records `***`).
+    // go-to-k/cdkd#5112 `removed`: HealthCheckConfig removed beside an
+    // unchanged Description from a NoEcho parameter (state records `***`).
     const noEchoDescription = new cdk.CfnParameter(this, 'SvcNoEchoDescription', {
       type: 'String',
       noEcho: true,
       default: 'cdkd-svcdisc-noecho-description',
     });
-    new servicediscovery.CfnService(this, 'NoEchoHcKeptService', {
-      name: 'cdkd-svcdisc-noecho-hc-kept',
+    new servicediscovery.CfnService(this, 'NoEchoHcRemovedService', {
+      name: 'cdkd-svcdisc-noecho-hc-removed',
       namespaceId: publicNamespace.attrId,
       description: noEchoDescription.valueAsString,
       dnsConfig: { dnsRecords: [{ type: 'A', ttl: 60 }], routingPolicy: 'WEIGHTED' },
-      ...(kept
+      ...(removed
         ? {}
         : { healthCheckConfig: { type: 'HTTP', resourcePath: '/health', failureThreshold: 3 } }),
     });
 
-    // go-to-k/cdkd#5373 `kept`: DnsConfig members UpdateService cannot change.
+    // go-to-k/cdkd#5373 `removed`: DnsConfig members UpdateService cannot change.
     new servicediscovery.CfnService(this, 'PinnedDnsService', {
       name: 'cdkd-svcdisc-pinned-dns',
       dnsConfig: {
-        namespaceId: kept ? publicNamespace.attrId : namespace.attrId,
+        namespaceId: removed ? publicNamespace.attrId : namespace.attrId,
         dnsRecords: [{ type: 'A', ttl: 60 }],
-        routingPolicy: kept ? 'WEIGHTED' : 'MULTIVALUE',
+        routingPolicy: removed ? 'WEIGHTED' : 'MULTIVALUE',
       },
     });
 
