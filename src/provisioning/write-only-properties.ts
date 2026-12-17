@@ -39,7 +39,15 @@
  * registry holds.
  */
 
-import { everyKeyBut, siblingsOf, type TravelsWith } from './write-only-travel.js';
+import {
+  everyKeyBut,
+  NESTED_MEMBER_MEASURED_APART,
+  NESTED_MEMBER_MEASURED_BESIDE,
+  NESTED_MEMBER_ROWS,
+  exceptedSiblings,
+  siblingsOf,
+  type TravelsWith,
+} from './write-only-travel.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   describeTypeWithThrottleRetry,
@@ -553,19 +561,8 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
   // Re-send called the canary Lambda's UpdateFunctionCode. Beside the other
   // write-only keys re-added: 25 s, code layer and CodeSha256 unchanged.
   ['AWS::Synthetics::Canary', new Map([['Code', ['RuntimeVersion']]])],
-  // The rows below, #8485 (nested member named). `ChangeableForDays`: re-send
-  // called PutBackupVaultLockConfiguration, moving the LockDate out again.
-  ['AWS::Backup::BackupVault', new Map([['LockConfiguration', everyKeyBut('BackupVaultTags')]])],
-  // `RegionList` of a multi-region keyspace: re-send FAILED ("No new
-  // replication region provided."), every update.
-  ['AWS::Cassandra::Keyspace', new Map([['ReplicationSpecification', []]])],
-  // `MasterUserOptions`: re-send called UpdateDomainConfig.
-  ['AWS::OpenSearchService::Domain', new Map([['AdvancedSecurityOptions', everyKeyBut('Tags')]])],
-  // `ExpiredObjectDeleteMarker` / `NoncurrentVersionExpirationInDays`: re-send
-  // called PutBucketLifecycle.
-  ['AWS::S3::Bucket', new Map([['LifecycleConfiguration', everyKeyBut('Tags')]])],
-  // A BYODKIM key: re-send called PutEmailIdentityDkimSigningAttributes.
-  ['AWS::SES::EmailIdentity', new Map([['DkimSigningAttributes', everyKeyBut('Tags')]])],
+  // #8485: keys write-only only through a nested member (see the module).
+  ...NESTED_MEMBER_ROWS,
 ]);
 
 /**
@@ -591,9 +588,6 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   // Both re-sent beside an omitted `Code` (what CDK's Canary always declares):
   // succeeded (us-east-1, go-to-k/cdkd#8085).
   ['AWS::Synthetics::Canary', new Set(['RunConfig', 'StartCanaryAfterCreation'])],
-  // Re-sent (enabled) beside an omitted multi-region `ReplicationSpecification`:
-  // succeeded, regions kept (us-east-1, go-to-k/cdkd#8485).
-  ['AWS::Cassandra::Keyspace', new Set(['ClientSideTimestampsEnabled'])],
   // All five re-sent beside an omitted `AuthToken` on a cluster-mode-disabled
   // group: succeeded in 126 s, AuthTokenLastModifiedDate unchanged (us-east-1,
   // go-to-k/cdkd#8085).
@@ -610,6 +604,7 @@ const WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED: ReadonlyMap<string, ReadonlySet<s
   // AccessString re-sent beside an omitted `Passwords`, unchanged and changed:
   // ModifyUser succeeded (us-east-1, go-to-k/cdkd#8085).
   ['AWS::ElastiCache::User', new Set(['AccessString'])],
+  ...NESTED_MEMBER_MEASURED_BESIDE,
   // Both re-sent beside an omitted `AdminUserPassword`: succeeded (us-east-1,
   // go-to-k/cdkd#8085).
   [
@@ -629,6 +624,7 @@ const ROW_KEYS_MEASURED_APART: ReadonlyMap<string, ReadonlySet<string>> = new Ma
   // `AuthenticationMode` sent alone (a password change): succeeded, access
   // string kept (us-east-1, go-to-k/cdkd#8085).
   ['AWS::MemoryDB::User', new Set(['AccessString'])],
+  ...NESTED_MEMBER_MEASURED_APART,
 ]);
 
 /**
@@ -663,6 +659,8 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
     readonly row: ReadonlySet<string>;
     /** Row keys travelling with every key but the measured ones (#8485). */
     readonly travelsWithEveryKey: ReadonlySet<string>;
+    /** Per such key, the siblings measured beside its omission. */
+    readonly everyKeyExcept: ReadonlyMap<string, ReadonlySet<string>>;
     readonly measuredBeside: ReadonlySet<string>;
     readonly measuredApart: ReadonlySet<string>;
   }
@@ -674,6 +672,11 @@ export function writeOnlyKeysKeptWhenOmittedTable(): ReadonlyMap<
         row: new Set(row.keys()),
         travelsWithEveryKey: new Set(
           [...row].filter(([, travelsWith]) => !Array.isArray(travelsWith)).map(([key]) => key)
+        ),
+        everyKeyExcept: new Map(
+          [...row].flatMap(([key, t]) =>
+            Array.isArray(t) ? [] : [[key, new Set(exceptedSiblings(t))]]
+          )
         ),
         measuredBeside: WRITE_ONLY_KEYS_MEASURED_BESIDE_OMITTED.get(type) ?? new Set<string>(),
         measuredApart: ROW_KEYS_MEASURED_APART.get(type) ?? new Set<string>(),

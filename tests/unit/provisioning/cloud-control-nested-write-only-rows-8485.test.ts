@@ -229,8 +229,15 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     ...['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'S3'].map(
       (engine) => ['AWS::DMS::Endpoint', `${engine}Settings`] as const
     ),
+    ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes'],
+    ['AWS::DynamoDB::GlobalTable', 'Replicas'],
+    ['AWS::DynamoDB::GlobalTable', 'WriteProvisionedThroughputSettings'],
+    ['AWS::EC2::SecurityGroup', 'SecurityGroupIngress'],
+    ['AWS::EFS::FileSystem', 'ReplicationConfiguration'],
+    ['AWS::Elasticsearch::Domain', 'AdvancedSecurityOptions'],
     ['AWS::OpenSearchService::Domain', 'AdvancedSecurityOptions'],
     ['AWS::S3::Bucket', 'LifecycleConfiguration'],
+    ['AWS::S3::Bucket', 'ReplicationConfiguration'],
     ['AWS::SES::EmailIdentity', 'DkimSigningAttributes'],
   ] as const;
 
@@ -239,6 +246,47 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
       [...t.travelsWithEveryKey].map((key) => `${type} ${key}`)
     );
     expect(table.sort()).toEqual(EVERY_KEY_ROWS.map(([type, key]) => `${type} ${key}`).sort());
+  });
+
+  // The siblings each row was MEASURED beside (#8485): widening one needs a
+  // measurement, so it fails here first.
+  const MEASURED_EXCEPT: Record<string, readonly string[]> = {
+    'AWS::Backup::BackupVault LockConfiguration': ['BackupVaultTags'],
+    'AWS::Batch::ComputeEnvironment ComputeResources': ['State'],
+    'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes': ['Replicas', 'StreamSpecification'],
+    'AWS::DynamoDB::GlobalTable Replicas': ['StreamSpecification'],
+    'AWS::DynamoDB::GlobalTable WriteProvisionedThroughputSettings': ['Replicas', 'StreamSpecification'],
+    'AWS::EC2::SecurityGroup SecurityGroupIngress': ['Tags'],
+    'AWS::EFS::FileSystem ReplicationConfiguration': [
+      'BackupPolicy',
+      'BypassPolicyLockoutSafetyCheck',
+      'FileSystemPolicy',
+      'FileSystemProtection',
+      'FileSystemTags',
+      'LifecyclePolicies',
+      'ThroughputMode',
+    ],
+    'AWS::Elasticsearch::Domain AdvancedSecurityOptions': ['Tags'],
+    'AWS::OpenSearchService::Domain AdvancedSecurityOptions': ['Tags'],
+    'AWS::S3::Bucket LifecycleConfiguration': ['Tags'],
+    'AWS::S3::Bucket ReplicationConfiguration': ['Tags'],
+    'AWS::SES::EmailIdentity DkimSigningAttributes': ['Tags'],
+    ...Object.fromEntries(
+      ['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'S3'].map(
+        (engine) => [`AWS::DMS::Endpoint ${engine}Settings`, ['Tags']]
+      )
+    ),
+  };
+
+  it('each row excepts exactly the siblings measured beside it', () => {
+    const table = Object.fromEntries(
+      [...writeOnlyKeysKeptWhenOmittedTable()].flatMap(([type, t]) =>
+        [...t.everyKeyExcept].map(([key, except]) => [`${type} ${key}`, [...except].sort()])
+      )
+    );
+    expect(table).toEqual(
+      Object.fromEntries(Object.entries(MEASURED_EXCEPT).map(([k, v]) => [k, [...v].sort()]))
+    );
   });
 
   it.each(EVERY_KEY_ROWS)(
@@ -255,6 +303,49 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     const base = { State: 'ENABLED', ComputeResources: { Type: 'FARGATE', UpdateToLatestImageVersion: true } };
     expect(kept(type, { ...base, State: 'DISABLED' }, base)).toEqual(['ComputeResources']);
     expect(kept(type, { ...base, ServiceRole: 'arn:r2' }, { ...base, ServiceRole: 'arn:r1' })).toEqual([]);
+  });
+
+  it('a global table: WriteProvisioned / GSIs stay out beside a changed Replicas, not beside a changed GSI list', () => {
+    const type = 'AWS::DynamoDB::GlobalTable';
+    const seed = { WriteCapacityAutoScalingSettings: { MinCapacity: 1, MaxCapacity: 2, SeedCapacity: 1 } };
+    const base = {
+      WriteProvisionedThroughputSettings: seed,
+      GlobalSecondaryIndexes: [{ IndexName: 'gsi1', WriteProvisionedThroughputSettings: seed }],
+      Replicas: [{ Region: 'us-east-1', Tags: [{ Key: 't', Value: 'a' }] }],
+    };
+    const tagged = { ...base, Replicas: [{ Region: 'us-east-1', Tags: [{ Key: 't', Value: 'b' }] }] };
+    expect(kept(type, tagged, base)).toEqual([
+      'GlobalSecondaryIndexes',
+      'Replicas',
+      'WriteProvisionedThroughputSettings',
+    ]);
+    const moreGsi = { ...base, GlobalSecondaryIndexes: [...base.GlobalSecondaryIndexes, { IndexName: 'gsi2' }] };
+    // The changed list goes out, and the unchanged WriteProvisioned with it.
+    expect(kept(type, moreGsi, base)).toEqual([]);
+    expect(kept(type, { ...base, SSESpecification: { SSEEnabled: true } }, base)).toEqual([]);
+  });
+
+  it('an EFS One Zone replica stays out beside each measured sibling, not beside another', () => {
+    const type = 'AWS::EFS::FileSystem';
+    const base = {
+      ReplicationConfiguration: { Destinations: [{ Region: 'us-west-2', AvailabilityZoneName: 'us-west-2a' }] },
+      FileSystemTags: [{ Key: 't', Value: 'a' }],
+      ProvisionedThroughputInMibps: 1,
+    };
+    for (const [key, value] of [
+      ['FileSystemTags', [{ Key: 't', Value: 'b' }]],
+      ['LifecyclePolicies', [{ TransitionToIA: 'AFTER_30_DAYS' }]],
+      ['BackupPolicy', { Status: 'DISABLED' }],
+      ['ThroughputMode', 'elastic'],
+      ['FileSystemPolicy', { Version: '2012-10-17', Statement: [] }],
+      ['FileSystemProtection', { ReplicationOverwriteProtection: 'ENABLED' }],
+    ] as const) {
+      expect(kept(type, { ...base, [key]: value }, base)).toEqual(['ReplicationConfiguration']);
+    }
+    expect(kept(type, { ...base, ProvisionedThroughputInMibps: 2 }, base)).toEqual([]);
+    // Measured re-sent beside it.
+    const bypass = { ...base, BypassPolicyLockoutSafetyCheck: true };
+    expect(kept(type, bypass, bypass)).toEqual(['ReplicationConfiguration']);
   });
 
   it('drift --revert: only a drifted sibling re-adds the key', () => {
@@ -295,6 +386,25 @@ describe('the #8485 rows against the committed schema snapshot', () => {
       'Rules.*.ExpiredObjectDeleteMarker,Rules.*.NoncurrentVersionExpirationInDays,Rules.*.NoncurrentVersionTransition,Rules.*.Transition',
     ],
     ['AWS::SES::EmailIdentity DkimSigningAttributes', 'DomainSigningPrivateKey,DomainSigningSelector'],
+    [
+      'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes',
+      '*.WriteProvisionedThroughputSettings.WriteCapacityAutoScalingSettings.SeedCapacity',
+    ],
+    [
+      'AWS::DynamoDB::GlobalTable Replicas',
+      '*.GlobalSecondaryIndexes.*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity,*.ReadProvisionedThroughputSettings.ReadCapacityAutoScalingSettings.SeedCapacity',
+    ],
+    [
+      'AWS::DynamoDB::GlobalTable WriteProvisionedThroughputSettings',
+      'WriteCapacityAutoScalingSettings.SeedCapacity',
+    ],
+    ['AWS::EC2::SecurityGroup SecurityGroupIngress', '*.SourceSecurityGroupName'],
+    [
+      'AWS::EFS::FileSystem ReplicationConfiguration',
+      'Destinations.*.AvailabilityZoneName,Destinations.*.KmsKeyId',
+    ],
+    ['AWS::Elasticsearch::Domain AdvancedSecurityOptions', 'MasterUserOptions'],
+    ['AWS::S3::Bucket ReplicationConfiguration', 'Rules.*.Prefix'],
   ];
 
   it.each(NESTED_MEMBERS)('%s holds exactly the write-only members %s', (pair, members) => {

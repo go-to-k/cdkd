@@ -1588,6 +1588,7 @@
         "cc-write-only-kept-beside",
         "cc-write-only-reapplied-inputs",
         "ec2-instance-volume-attachment-drift",
+        "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive"
@@ -1656,6 +1657,7 @@
         "codebuild-project",
         "drift-cc-unset-keys",
         "ec2-instance-volume-attachment-drift",
+        "ec2-sg-source-group-name",
         "ecs-service-gateway-connectors",
         "efs-replication",
         "eventbridge-archive",

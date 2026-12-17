@@ -14,7 +14,10 @@
 #      UserIdGroupPairs GroupIds are exactly PEER_A's id.
 #   2. Re-deploy with CDKD_TEST_UPDATE=true (names PEER_B). Assert Main kept
 #      its id and the rule's GroupIds are now exactly PEER_B's id.
-#   3. Destroy; assert the three groups and the state file are gone.
+#   2b. #8485: CcSg (CDKD_TEST_SG_TAG=a), re-created on Cloud Control
+#      (--recreate-via-cc-api), then a tags-only update (b, --pin-cc-api): the
+#      tag lands and the ingress rule keeps its id.
+#   3. Destroy; assert every group and the state file are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -92,6 +95,16 @@ cleanup() {
   # peer). Scoped to a resolved default VPC id only.
   case "${DEFAULT_VPC}" in
     vpc-?*)
+      # Phase 2b's unnamed CcSg (#8485) references PEER_B: by its tag, first.
+      for gid in $(aws ec2 describe-security-groups --region "${REGION}" \
+          --filters "Name=vpc-id,Values=${DEFAULT_VPC}" "Name=tag-key,Values=cdkd-8485" \
+          "Name=description,Values=cdkd #8485 ingress by peer name on Cloud Control" \
+          --query 'SecurityGroups[].GroupId' --output text 2>/dev/null); do
+        case "${gid}" in
+          sg-?*) aws ec2 delete-security-group --region "${REGION}" --group-id "${gid}" >/dev/null 2>&1 \
+            || echo "WARN: teardown sweep could not delete the #8485 group ${gid}" >&2 ;;
+        esac
+      done
       for name in "${MAIN}" "${PEER_A}" "${PEER_B}"; do
         gid=$(group_id "${name}" 2>/dev/null)
         case "${gid}" in
@@ -209,6 +222,50 @@ if [ "${P2_PEERS}" != "${PEER_B_ID}" ]; then
 fi
 echo "    OK: the rule now peers with ${PEER_B} (${PEER_B_ID}) only, in place"
 
+# --- Phase 2b: a tags-only update on the Cloud Control route (#8485) -----
+# CcSg's rule names PEER_B by SourceSecurityGroupName, a write-only member.
+# Before the fix the update re-sent the unchanged ingress and the handler
+# revoked and re-authorized the rule, which mints a new rule id.
+echo "==> Phase 2b: CcSg on Cloud Control, then a tags-only update (#8485)"
+cc_state() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"; }
+ingress_rule_ids() { # usage: ingress_rule_ids <group-id>
+  aws ec2 describe-security-group-rules --region "${REGION}" --filters "Name=group-id,Values=$1" \
+    --query 'SecurityGroupRules[?IsEgress==`false`].SecurityGroupRuleId' --output text | tr '\t' '\n' | sort | tr '\n' ' '
+}
+CDKD_TEST_UPDATE=true CDKD_TEST_SG_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CC_SG_SDK_ID="$(cc_state '.resources.CcSg.physicalId')"
+case "${CC_SG_SDK_ID}" in sg-?*) ;; ?*) CC_SG_SDK_ID="$(group_id "${CC_SG_SDK_ID}")" ;; esac
+CDKD_TEST_UPDATE=true CDKD_TEST_SG_TAG=a node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --recreate-via-cc-api CcSg
+# Cloud Control records a default-VPC group created without VpcId by its
+# NAME (as CloudFormation's Ref does); the EC2 calls below need its id.
+CC_SG_NAME="$(cc_state '.resources.CcSg.physicalId')"
+case "${CC_SG_NAME}" in
+  sg-?*) CC_SG_ID="${CC_SG_NAME}" ;;
+  ?*) CC_SG_ID="$(group_id "${CC_SG_NAME}")" ;;
+  *) CC_SG_ID="" ;;
+esac
+case "${CC_SG_ID}" in
+  sg-?*) ;;
+  *) echo "FAIL: #8485 premise: could not resolve CcSg's group id from its record ('${CC_SG_NAME}')" >&2; exit 1 ;;
+esac
+[ "$(cc_state '.resources.CcSg.provisionedBy')" = "cc-api" ] ||
+  { echo "FAIL: #8485 premise: CcSg is not on the Cloud Control route" >&2; exit 1; }
+RULES_BEFORE="$(ingress_rule_ids "${CC_SG_ID}")"
+[ -n "${RULES_BEFORE}" ] || { echo "FAIL: #8485 premise: CcSg has no ingress rule" >&2; exit 1; }
+CDKD_TEST_UPDATE=true CDKD_TEST_SG_TAG=b node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --pin-cc-api CcSg
+TAG_NOW="$(aws ec2 describe-security-groups --region "${REGION}" --group-ids "${CC_SG_ID}" \
+  --query "SecurityGroups[0].Tags[?Key=='cdkd-8485'].Value | [0]" --output text)"
+[ "${TAG_NOW}" = "b" ] || { echo "FAIL: CcSg's tag change never reached AWS (cdkd-8485=${TAG_NOW})" >&2; exit 1; }
+RULES_AFTER="$(ingress_rule_ids "${CC_SG_ID}")"
+if [ "${RULES_AFTER}" != "${RULES_BEFORE}" ]; then
+  echo "FAIL [#8485]: a tags-only update revoked and re-authorized CcSg's ingress (rule ids ${RULES_BEFORE}-> ${RULES_AFTER})" >&2
+  exit 1
+fi
+echo "    OK: tag b landed; CcSg's ingress rule kept its id"
+
 # --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 set +e
@@ -220,7 +277,7 @@ if [ "${P3_RC}" -ne 0 ]; then
   echo "FAIL: Phase 3 destroy exited ${P3_RC}" >&2
   exit 1
 fi
-for gid in "${MAIN_ID}" "${PEER_A_ID}" "${PEER_B_ID}"; do
+for gid in "${MAIN_ID}" "${PEER_A_ID}" "${PEER_B_ID}" "${CC_SG_SDK_ID}" "${CC_SG_ID}"; do
   assert_gone "security group ${gid} still exists after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${gid}"
 done
 echo "    OK: the three security groups are gone"

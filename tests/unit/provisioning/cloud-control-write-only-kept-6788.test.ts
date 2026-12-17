@@ -461,6 +461,10 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::Connect::User', ['Password']],
     ['AWS::Cassandra::Keyspace', ['ReplicationSpecification']],
     [
+      'AWS::DynamoDB::GlobalTable',
+      ['GlobalSecondaryIndexes', 'Replicas', 'WriteProvisionedThroughputSettings'],
+    ],
+    [
       'AWS::DMS::Endpoint',
       [
         'DocDbSettings',
@@ -476,7 +480,10 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ],
     ['AWS::DataSync::LocationAzureBlob', ['AzureBlobSasConfiguration']],
     ['AWS::DocDBElastic::Cluster', ['AdminUserPassword']],
+    ['AWS::EC2::SecurityGroup', ['SecurityGroupIngress']],
     ['AWS::EC2::VPNConnection', ['VpnTunnelOptionsSpecifications']],
+    ['AWS::EFS::FileSystem', ['ReplicationConfiguration']],
+    ['AWS::Elasticsearch::Domain', ['AdvancedSecurityOptions']],
     ['AWS::ElastiCache::ReplicationGroup', ['AuthToken']],
     ['AWS::ElastiCache::User', ['Passwords']],
     ['AWS::ElasticBeanstalk::Environment', ['OptionSettings']],
@@ -487,7 +494,7 @@ describe('getWriteOnlyKeysKeptWhenOmitted rows (go-to-k/cdkd#6788)', () => {
     ['AWS::Redshift::Cluster', ['MasterUserPassword']],
     ['AWS::RedshiftServerless::Namespace', ['AdminUserPassword']],
     ['AWS::Route53Resolver::FirewallDomainList', ['Domains']],
-    ['AWS::S3::Bucket', ['LifecycleConfiguration']],
+    ['AWS::S3::Bucket', ['LifecycleConfiguration', 'ReplicationConfiguration']],
     ['AWS::SES::EmailIdentity', ['DkimSigningAttributes']],
     ['AWS::StepFunctions::StateMachineAlias', ['DeploymentPreference']],
     ['AWS::Synthetics::Canary', ['Code']],

@@ -9,8 +9,14 @@
  * required members reads back with `baseImageVersion` resolved (`4.3`),
  * `logging.cloudWatch.logGroup` defaulted, the `INTERNET_EGRESS` connector,
  * `ARM_64` and `2048` MiB filled in; a declared `baseImageVersion: '4'` reads
- * back `4.3`. Those members are compared only where the template declares
- * them ({@link AWS_FILLED_KEYS}). Every other member reads back as sent.
+ * back `4.3`. Every other member reads back as sent.
+ *
+ * go-to-k/cdkd#8527: the read reports every member it finds, the ones AWS
+ * filled in included, so an observed baseline records them and drift compares
+ * them; a template baseline, and one captured before, lack them, and drift
+ * compares no top-level key a baseline lacks (declared-only, as
+ * CloudFormation). The members AWS never fills
+ * ({@link MICROVM_READ_WHENEVER_SET_KEYS}) are the provider's read-back keys.
  */
 
 import type { GetMicrovmImageVersionOutput } from '@aws-sdk/client-lambda-microvms';
@@ -45,14 +51,36 @@ export const MICROVM_BUILD_CFN_KEYS = [
   'KmsKeyIdentifier',
 ] as const;
 
-/** Members AWS fills in when the request leaves them out (measured, above). */
-const AWS_FILLED_KEYS: ReadonlySet<string> = new Set([
-  'BaseImageVersion',
-  'Logging',
-  'EgressNetworkConnectors',
-  'CpuConfigurations',
-  'Resources',
-]);
+/**
+ * go-to-k/cdkd#8527: the optional members AWS leaves unset when a build omits
+ * them, which `GetMicrovmImageVersion` returns exactly while set (measured
+ * us-east-1, 2026-12-17: absent from a version built without them, present on
+ * one built with them, absent again from the next version built without them).
+ * The other optional members (`BaseImageVersion`, `Logging`,
+ * `EgressNetworkConnectors`, `CpuConfigurations`, `Resources`) AWS fills in,
+ * and they are read only once a version is: a capture of an image mid-build
+ * lacks them although they are set, so they are no read-back keys.
+ */
+export const MICROVM_READ_WHENEVER_SET_KEYS = [
+  'Description',
+  'AdditionalOsCapabilities',
+  'Hooks',
+  'EnvironmentVariables',
+  'KmsKeyIdentifier',
+] as const;
+
+/**
+ * The provider's read-back keys (go-to-k/cdkd#8234): `Name`, `Tags` and
+ * {@link MICROVM_READ_WHENEVER_SET_KEYS}. A capture whose read holds no
+ * `BaseImageArn` (a required member every version read returns) read no
+ * version (the image mid-build, an out-of-band `UPDATING` included), so it
+ * could not have seen the build keys: they are withheld from its unset list,
+ * and drift compares them on that record only after a capture that read one.
+ */
+export function microvmReadbackKeys(observed?: Readonly<Bag>): readonly string[] {
+  if (observed !== undefined && !declares(observed, 'BaseImageArn')) return ['Name', 'Tags'];
+  return ['Name', 'Tags', ...MICROVM_READ_WHENEVER_SET_KEYS];
+}
 
 function isBag(value: unknown): value is Bag {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -63,8 +91,8 @@ function declares(declared: Bag, key: string): boolean {
 }
 
 /**
- * The build members of `version` in CloudFormation shape, each AWS-filled one
- * only where `declared` (the template's properties) names it.
+ * The build members of `version` in CloudFormation shape; an AWS-filled one
+ * the template (`declared`) declares is projected onto that declaration.
  */
 export function microvmBuildConfigFromVersion(
   version: GetMicrovmImageVersionOutput,
@@ -73,7 +101,6 @@ export function microvmBuildConfigFromVersion(
   const read: Bag = {};
   const put = (key: string, value: unknown): void => {
     if (value === undefined) return;
-    if (AWS_FILLED_KEYS.has(key) && !declares(declared, key)) return;
     // An empty list is no configuration: reported only where the template
     // declares one, so a revert never sends a `[]` the record never held.
     if (Array.isArray(value) && value.length === 0) {

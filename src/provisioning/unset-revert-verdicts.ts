@@ -109,6 +109,12 @@ const FIREHOSE_SOURCE: UnsetRevertVerdict = {
     "Firehose has no call that changes a delivery stream's source, so the source the stream was recorded with cannot be put back in place",
 };
 
+const MICROVM_REBUILT_WITHOUT: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8527',
+  verdict: 'reset-by-operation',
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -179,6 +185,27 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     [
       'AWS::Logs::DeliveryDestination',
       { DeliveryDestinationPolicy: { ...M_8448, verdict: 'reset-by-operation' } },
+    ],
+    // go-to-k/cdkd#8527, on a throwaway image: `UpdateMicrovmImage` builds a
+    // new version from the request alone, and the revert's request (the live
+    // read with the keys left out, `environmentVariables: {}`) built one whose
+    // `GetMicrovmImageVersion` lacked each key (`KmsKeyIdentifier`, its own
+    // evidence: the integ's Phase 1d rebuild without the key read back no
+    // `kmsKeyIdentifier`). Every other request member
+    // is read back (`unset-revert-full-replace-8280.test.ts`).
+    [
+      'AWS::Lambda::MicrovmImage',
+      {
+        Description: MICROVM_REBUILT_WITHOUT,
+        AdditionalOsCapabilities: MICROVM_REBUILT_WITHOUT,
+        Hooks: MICROVM_REBUILT_WITHOUT,
+        EnvironmentVariables: MICROVM_REBUILT_WITHOUT,
+        KmsKeyIdentifier: {
+          measuredOn: '2026-12-17',
+          evidence: 'lambda-microvm-image integ Phase 1d (#5825)',
+          verdict: 'reset-by-operation',
+        },
+      },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],
     ['AWS::SNS::Subscription', { FilterPolicy: BY_OPERATION }],

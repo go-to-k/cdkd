@@ -822,22 +822,22 @@ export interface ResourceProvider {
    * The top-level keys this provider's `readCurrentState` reports for
    * `resourceType` WHENEVER the property is set (go-to-k/cdkd#8234): a key the
    * read leaves out while unset, or always spells, and returns once set. The
-   * observed capture lists each declared key the read lacked and the template
-   * did not declare, and `cdkd drift` compares one AWS later reports set, so a
-   * console change to a property never set in CDK code surfaces on the SDK
-   * route as it does on Cloud Control's (`provisioning/cc-unset-at-capture.ts`).
-   *
-   * Leave a key OUT when the read reports it only sometimes: only when the
-   * template declares it, only when a separate call succeeded (a key policy
-   * read that may be denied), or never. A wrongly declared key reports phantom
-   * drift; a missing one only stays uncompared. `[]` is a valid answer (a
-   * provider whose read reports every key always, or reads nothing).
-   *
-   * REQUIRED of every SDK provider with `readCurrentState`
-   * (`tests/unit/provisioning/sdk-readback-keys-population-8234.test.ts`).
-   * Pure and synchronous: no AWS call.
+   * capture lists each declared key the read lacked and the template did not
+   * declare, and drift compares one AWS later reports set
+   * (`provisioning/cc-unset-at-capture.ts`). Leave a key OUT when the read
+   * reports it only sometimes: only when the template declares it, only when
+   * a separate call succeeded (a key policy read that may be denied), or
+   * never. A wrongly declared key reports phantom drift; a missing one only
+   * stays uncompared. `[]` is valid. REQUIRED of every SDK provider with
+   * `readCurrentState` (`sdk-readback-keys-population-8234.test.ts`). Pure.
+   * `observed`, when given: the read a capture is about to record; a provider
+   * may withhold keys that read could not have seen (a MicroVM image
+   * mid-build, #8527). Drift calls without it.
    */
-  getDriftReadbackKeys?(resourceType: string): readonly string[];
+  getDriftReadbackKeys?(
+    resourceType: string,
+    observed?: Readonly<Record<string, unknown>>
+  ): readonly string[];
 
   /**
    * Top-level keys whose ABSENCE from an `observedProperties` baseline records
