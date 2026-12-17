@@ -1,4 +1,5 @@
 import type { RegistryCredential, SourceAuth, Webhook } from '@aws-sdk/client-codebuild';
+import { readUnlessReported } from '../../reported-mode.js';
 
 /**
  * `BatchGetProjects` members the read once left out and drift declared
@@ -19,7 +20,9 @@ export function cfnSourceAuth(auth: SourceAuth | undefined): Record<string, unkn
   if (auth === undefined) return undefined;
   const out: Record<string, unknown> = {};
   if (auth.type !== undefined) out['Type'] = auth.type;
-  if (auth.resource !== undefined && auth.type !== 'OAUTH') out['Resource'] = auth.resource;
+  if (auth.resource !== undefined && readUnlessReported(auth.type, 'OAUTH')) {
+    out['Resource'] = auth.resource;
+  }
   return out;
 }
 
