@@ -41,6 +41,7 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 import {
   bagPaths,
   declaredBag,
+  editBag,
   omitPath,
   onOneLine,
   packageReadCommands,
@@ -254,6 +255,21 @@ describe('every declared drift-unknown path has a reason (go-to-k/cdkd#8448)', (
         case 'NON_CFN_MEMBER':
           if (facts.member !== false) wrong.push(`${at}: the schema has it (${String(facts.member)})`);
           break;
+        case 'DECLARED_FOR_VALUE': {
+          const provider = registry.getProvider(d.type);
+          const bag = editBag(declaredBag(d.type), row.comparedWith);
+          if (provider.getDriftUnknownPaths!(d.type, bag).includes(d.path)) {
+            const edits = JSON.stringify(row.comparedWith, (_k, v: unknown) =>
+              v === undefined ? '(dropped)' : v
+            );
+            wrong.push(`${at}: still declared for ${edits}`);
+          }
+          if (hitsOf(d).length === 0) wrong.push(`${at}: no read the provider imports returns it`);
+          if (row.evidence.issue === undefined && row.evidence.measured !== true) {
+            wrong.push(`${at}: evidence names no issue, PR or measurement`);
+          }
+          break;
+        }
         case 'OPEN_INSTANCE':
           break;
       }

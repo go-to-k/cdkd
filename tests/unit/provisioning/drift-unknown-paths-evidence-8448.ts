@@ -207,6 +207,36 @@ export function omitPath(bag: Record<string, unknown>, path: string): Record<str
   return copy;
 }
 
+/**
+ * A deep copy of `bag` with each edit applied: `undefined` drops the path
+ * (`omitPath`), any other value sets it on every list element.
+ */
+export function editBag(
+  bag: Record<string, unknown>,
+  edits: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  let copy = structuredClone(bag);
+  for (const [path, value] of Object.entries(edits)) {
+    if (value === undefined) {
+      copy = omitPath(copy, path);
+      continue;
+    }
+    const set = (node: unknown, segs: readonly string[]): void => {
+      if (node === null || typeof node !== 'object') return;
+      const [seg, ...rest] = segs as [string, ...string[]];
+      if (Array.isArray(node)) {
+        if (seg === '*') for (const el of node) set(el, rest);
+        return;
+      }
+      const rec = node as Record<string, unknown>;
+      if (rest.length === 0) rec[seg] = value;
+      else set(rec[seg], rest);
+    };
+    set(copy, segmentsOf(path));
+  }
+  return copy;
+}
+
 /** `a` is `b`, or one is an ancestor of the other. */
 export const onOneLine = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
@@ -284,7 +314,7 @@ export function packageReadCommands(commands: readonly ReadCommand[]): ReadComma
  * renamed member is invisible to it without a row here.
  */
 const SDK_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'AWS::CodeBuild::Project': { Triggers: 'webhook' },
+  'AWS::DocDB::DBCluster': { MasterUserSecretKmsKeyId: 'MasterUserSecret.KmsKeyId' },
   'AWS::EC2::Instance': { LicenseSpecifications: 'Licenses' },
   'AWS::Glue::Connection': { ConnectionInput: 'Connection' },
   'AWS::KinesisFirehose::DeliveryStream': {

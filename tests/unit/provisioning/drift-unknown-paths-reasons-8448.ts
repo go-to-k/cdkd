@@ -29,8 +29,14 @@ export const reasonKey = (type: string, path: string): string => `${type}#${path
  * - `SECRET_NOT_READ` — a secret value cdkd does not read into a baseline.
  * - `COMPARED_AT_ANOTHER_PATH` — the read returns it, compared under `at`.
  * - `NON_CFN_MEMBER` — not a member of the type's registry schema.
+ * - `DECLARED_FOR_VALUE` — the read returns it and the provider compares it,
+ *   except for a declaration it does not apply or cannot pair with the read
+ *   (a restore that ignores the member, a key no integer indexes). `comparedWith`
+ *   edits the every-member bag (`undefined` drops a path) into one for which the
+ *   path is not declared, which the class check asks the provider.
  * - `OPEN_INSTANCE` — a #8448 instance: the read returns it and cdkd's mapper
- *   omits it. `tracking` is the issue or open PR that removes the declaration.
+ *   omits it. `tracking` is the OPEN issue or PR that removes the declaration
+ *   (none remains: #8510's fixes removed the last).
  */
 /** The issue or PR that recorded the fact, or a measurement on AWS. */
 export interface Evidence {
@@ -54,6 +60,11 @@ export type DriftUnknownReason =
     }
   | { readonly kind: 'COMPARED_AT_ANOTHER_PATH'; readonly at: string; readonly evidence: Evidence }
   | { readonly kind: 'NON_CFN_MEMBER'; readonly evidence: Evidence }
+  | {
+      readonly kind: 'DECLARED_FOR_VALUE';
+      readonly comparedWith: Readonly<Record<string, unknown>>;
+      readonly evidence: Evidence;
+    }
   | { readonly kind: 'OPEN_INSTANCE'; readonly tracking: number; readonly note: string };
 
 /** `#<issue>`, with an optional note. */
@@ -78,11 +89,18 @@ const notReturned = (
   ...(hitsAre !== undefined && { hitsAre }),
 });
 
-const open = (tracking: number, note: string): DriftUnknownReason => ({
-  kind: 'OPEN_INSTANCE',
-  tracking,
-  note,
-});
+const forValue = (
+  comparedWith: Readonly<Record<string, unknown>>,
+  evidence: Evidence
+): DriftUnknownReason => ({ kind: 'DECLARED_FOR_VALUE', comparedWith, evidence });
+
+/** The every-member bag without the keys that make it a point-in-time restore. */
+const POINT_IN_TIME_RESTORE_DROPPED: Readonly<Record<string, unknown>> = {
+  RestoreToTime: undefined,
+  RestoreType: undefined,
+  SourceDBClusterIdentifier: undefined,
+  UseLatestRestorableTime: undefined,
+};
 
 const rows = (
   type: string,
@@ -113,41 +131,14 @@ const EC2_UNTAGGED_TYPES = [
   'AWS::EC2::VPCGatewayAttachment',
 ] as const;
 
-/** go-to-k/cdkd#8499 compares these; until it merges they stay declared. */
-const EMR_8499 = [
-  'Applications',
-  'Configurations',
-  'Instances.KeepJobFlowAliveWhenNoSteps',
-  'Instances.Placement',
-  'Instances.CoreInstanceGroup.AutoScalingPolicy',
-  'Instances.CoreInstanceGroup.Configurations',
-  'Instances.CoreInstanceGroup.EbsConfiguration',
-  'Instances.MasterInstanceGroup.AutoScalingPolicy',
-  'Instances.MasterInstanceGroup.Configurations',
-  'Instances.MasterInstanceGroup.EbsConfiguration',
-  'Instances.CoreInstanceFleet.InstanceTypeConfigs',
-  'Instances.CoreInstanceFleet.LaunchSpecifications',
-  'Instances.CoreInstanceFleet.ResizeSpecifications',
-  'Instances.MasterInstanceFleet.InstanceTypeConfigs',
-  'Instances.MasterInstanceFleet.LaunchSpecifications',
-  'Instances.MasterInstanceFleet.ResizeSpecifications',
-  'Instances.TaskInstanceFleets',
-  'Instances.TaskInstanceGroups',
-  'KerberosAttributes',
-  'MonitoringConfiguration',
-  'PlacementGroupConfigs',
-  'SessionEnabled',
-] as const;
-
-/** go-to-k/cdkd#8498 compares these where declared (then `DECLARED_ONLY`). */
-const RDS_CLUSTER_8498 = [
-  'AvailabilityZones',
-  'ClusterScalabilityType',
-  'EnableGlobalWriteForwarding',
-  'EngineMode',
-  'GlobalClusterIdentifier',
-  'ReplicationSourceIdentifier',
-] as const;
+/**
+ * The pending-modification members the imported RDS reads' walk matches for a
+ * master password (DescribeTenantDatabases, not imported, matches one more).
+ */
+const RDS_PENDING_PASSWORD = [
+  'DescribeDBClustersCommand: ClusterPendingModifiedValues.MasterUserPassword',
+  'DescribeDBInstancesCommand: PendingModifiedValues.MasterUserPassword',
+];
 
 const RDS_SNAPSHOT_SHAPE = 'the snapshot a restore reads, not the restored database';
 
@@ -216,41 +207,17 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ]
     ),
   ]),
-  ...rows('AWS::CertificateManager::Certificate', [
-    [
-      'ValidationMethod',
-      open(8510, 'DescribeCertificate returns DomainValidationOptions[].ValidationMethod (#607 declared it)'),
-    ],
-    [
-      'DomainValidationOptions',
-      open(8510, 'DescribeCertificate returns DomainName / ValidationDomain per domain; HostedZoneId is not returned'),
-    ],
-  ]),
-  ...rows('AWS::CodeBuild::Project', [
-    ['Triggers', open(8510, 'BatchGetProjects returns them as webhook (filterGroups, buildType)')],
-    [
-      'Source.Auth',
-      open(8510, 'BatchGetProjects returns source.auth (type, resource); #1386 says partially, unmeasured'),
-    ],
-  ]),
-  ...rows('AWS::DLM::LifecyclePolicy', [
-    [
-      'DefaultPolicy',
-      open(8510, 'readCurrentState already emits it from GetLifecyclePolicy; declared only as immutable'),
-    ],
-  ]),
   ...rows('AWS::DocDB::DBCluster', [
     [
-      'AvailabilityZones',
-      open(8510, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
-    ],
-    [
       'GlobalClusterIdentifier',
-      open(8510, 'DescribeGlobalClusters names the member cluster (#5628 read DescribeDBClusters only)'),
+      forValue(
+        { ...POINT_IN_TIME_RESTORE_DROPPED, SnapshotIdentifier: undefined },
+        ev(8520, 'compared where declared; no restore applies it')
+      ),
     ],
     [
       'MasterUserSecretKmsKeyId',
-      open(8510, 'DescribeDBClusters returns MasterUserSecret.KmsKeyId as a key ARN; an alias or id needs resolving'),
+      forValue({}, ev(8520, 'compared where declared beside ManageMasterUserPassword: true, the only case DocDB applies it')),
     ],
   ]),
   ...rows('AWS::DynamoDB::GlobalTable', [
@@ -279,21 +246,15 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
   ...rows('AWS::EC2::Instance', [
     [
       'NetworkInterfaces',
-      open(8510, 'DescribeInstances returns the interfaces; only AssociatePublicIpAddress is launch-only (#1281)'),
+      forValue(
+        { 'NetworkInterfaces.*.DeviceIndex': '0' },
+        ev(8519, 'compared per declared DeviceIndex; a declaration with no integer index cannot be paired')
+      ),
     ],
     [
-      'Ipv6Addresses',
-      open(8510, 'DescribeInstances returns NetworkInterfaces[].Ipv6Addresses (schema write-only, #5630)'),
+      'LaunchTemplate',
+      notReturned('DescribeInstances', ev(5630), [], 'a fast-launch image setting, not the instance'),
     ],
-    ...(
-      [
-        ['Ipv6AddressCount', 'launch-template and spot-fleet specifications, not the instance'],
-        ['LaunchTemplate', 'a fast-launch image setting, not the instance'],
-      ] as const
-    ).map(([p, why]): [string, DriftUnknownReason] => [
-      p,
-      notReturned('DescribeInstances', ev(5630), [], why),
-    ]),
     [
       'LicenseSpecifications',
       notReturned(
@@ -331,28 +292,12 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ],
     ])
   ),
-  ...rows('AWS::ECS::Service', [
-    ...(
-      ['ServiceConnectConfiguration', 'VolumeConfigurations', 'VpcLatticeConfigurations'] as const
-    ).map((p): [string, DriftUnknownReason] => [
-      p,
-      open(8510, "DescribeServices returns it on the PRIMARY deployment (#609 read the Service shape only)"),
-    ]),
-    ...(['GatewayConnectors', 'Monitoring'] as const).map((p): [string, DriftUnknownReason] => [
-      p,
-      open(8510, 'DescribeServiceRevisions returns it on the service revision (#5634)'),
-    ]),
-    [
-      'Role',
-      open(8510, 'DescribeServices returns roleArn; compare where declared, a role name as its ARN (#609)'),
-    ],
-  ]),
   ...rows('AWS::EMR::Cluster', [
     [
       'AdditionalInfo',
       notReturned('DescribeCluster', ev(8499),
-        ['DescribeClusterCommand: Application.AdditionalInfo'],
-        "an application's info, not the cluster's RunJobFlow input"
+        ['DescribeClusterCommand: Application.AdditionalInfo', 'ListStepsCommand: StepSummary.AdditionalInfo'],
+        "an application's or a step's info, not the cluster's RunJobFlow input"
       ),
     ],
     [
@@ -364,12 +309,39 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
         'only the deprecated DescribeJobFlows, which lists recent job flows only, reports it'
       ),
     ],
-    ['BootstrapActions', open(8510, 'ListBootstrapActions returns them')],
-    ['Steps', open(8510, 'ListSteps returns them, with every step submitted later')],
-    ...EMR_8499.map((p): [string, DriftUnknownReason] => [
-      p,
-      open(8499, 'compared by go-to-k/cdkd#8499'),
-    ]),
+    [
+      'KerberosAttributes.KdcAdminPassword',
+      {
+        kind: 'MASKED_BY_SERVICE',
+        read: 'DescribeCluster',
+        evidence: measuredEv(8499, 'eight `*`'),
+        hits: ['DescribeClusterCommand: Cluster.KerberosAttributes.KdcAdminPassword'],
+      },
+    ],
+    ...(['ADDomainJoinPassword', 'CrossRealmTrustPrincipalPassword'] as const).map(
+      (m): [string, DriftUnknownReason] => [
+        `KerberosAttributes.${m}`,
+        {
+          kind: 'SECRET_NOT_READ',
+          read: 'DescribeCluster',
+          evidence: ev(8499, 'a Kerberos credential, never read into a baseline'),
+          hits: [`DescribeClusterCommand: Cluster.KerberosAttributes.${m}`],
+        },
+      ]
+    ),
+    [
+      'KerberosAttributes.ADDomainJoinUser',
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'DescribeCluster',
+        evidence: ev(
+          8499,
+          "the AD join credential's user, kept out beside its password (write-only in the schema); " +
+            'KerberosAttributes is create-only, so no out-of-band change exists to miss'
+        ),
+        hits: ['DescribeClusterCommand: Cluster.KerberosAttributes.ADDomainJoinUser'],
+      },
+    ],
   ]),
   ...rows('AWS::ElastiCache::CacheCluster', [
     [
@@ -392,6 +364,17 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ]
     ),
   ]),
+  ...rows('AWS::ElasticLoadBalancingV2::TargetGroup', [
+    [
+      'QuicCidEncryption',
+      {
+        kind: 'SET_BY_SERVICE',
+        read: 'DescribeTargetGroups',
+        evidence: ev(8540, 'every member (SecretArn, SecretStatus) is read-only: the secret AWS manages'),
+        hits: ['DescribeTargetGroupsCommand: TargetGroup.QuicCidEncryption'],
+      },
+    ],
+  ]),
   ...rows('AWS::FSx::FileSystem', [
     ['SecurityGroupIds', notReturned('DescribeFileSystems', ev(1095, 'network interface ids only'))],
     ['BackupId', notReturned('DescribeFileSystems', ev(1095), [], "the backup's own id, not the file system's source")],
@@ -402,13 +385,12 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     [
       'OntapConfiguration.FsxAdminPassword',
       notReturned('DescribeFileSystems', ev(1095),
-        ['DescribeFileSystemsCommand: FileSystem.OntapConfiguration.FsxAdminPassword'],
-        'modelled, but the credential is never echoed'
+        [
+          'DescribeFileSystemsCommand: FileSystem.OntapConfiguration.FsxAdminPassword',
+          'DescribeVolumesCommand: FileSystem.OntapConfiguration.FsxAdminPassword',
+        ],
+        'modelled (DescribeVolumes nests the same FileSystem shape in an administrative action), but the credential is never echoed'
       ),
-    ],
-    [
-      'OpenZFSConfiguration.RootVolumeConfiguration',
-      open(8510, 'DescribeVolumes on the RootVolumeId returns it (#1095 left it out of scope)'),
     ],
     ['OpenZFSConfiguration.Options', notReturned('DescribeFileSystems', ev(5431, 'a delete option'))],
   ]),
@@ -435,38 +417,23 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
       ),
     ],
   ]),
-  ...rows(
-    'AWS::Lambda::MicrovmImage',
-    [
-      'AdditionalOsCapabilities',
-      'BaseImageArn',
-      'BaseImageVersion',
-      'BuildRoleArn',
-      'CodeArtifact',
-      'CpuConfigurations',
-      'Description',
-      'EgressNetworkConnectors',
-      'EnvironmentVariables',
-      'Hooks',
-      'KmsKeyIdentifier',
-      'Logging',
-      'Resources',
-    ].map((p): [string, DriftUnknownReason] => [
-      p,
-      open(8510, 'GetMicrovmImageVersion returns it for the latest version; the read calls GetMicrovmImage only'),
-    ])
-  ),
   ...rows('AWS::Neptune::DBCluster', [
     [
       'AvailabilityZones',
-      open(8510, 'DescribeDBClusters returns the zones; compare where declared, as #8498 does for RDS'),
+      forValue(POINT_IN_TIME_RESTORE_DROPPED, ev(8520, 'compared where declared; a point-in-time restore ignores the zones')),
     ],
   ]),
   ...rows('AWS::RDS::DBCluster', [
-    ...RDS_CLUSTER_8498.map((p): [string, DriftUnknownReason] => [
-      p,
-      open(8498, 'compared where declared by go-to-k/cdkd#8498'),
-    ]),
+    [
+      'MasterUserPassword',
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'DescribeDBClusters',
+        evidence: ev(8535, 'no Describe member returns the current password'),
+        hits: RDS_PENDING_PASSWORD,
+        hitsAre: 'a pending modification, not the current password',
+      },
+    ],
     [
       'SourceRegion',
       notReturned('DescribeDBClusters', ev(5639, 'RDS never receives it'),
@@ -476,6 +443,16 @@ export const DRIFT_UNKNOWN_REASONS: ReadonlyMap<string, DriftUnknownReason> = ne
     ],
   ]),
   ...rows('AWS::RDS::DBInstance', [
+    [
+      'MasterUserPassword',
+      {
+        kind: 'SECRET_NOT_READ',
+        read: 'DescribeDBInstances',
+        evidence: ev(8535, 'no Describe member returns the current password'),
+        hits: RDS_PENDING_PASSWORD,
+        hitsAre: 'a pending modification, not the current password',
+      },
+    ],
     [
       'SourceRegion',
       notReturned('DescribeDBInstances', ev(5640),
