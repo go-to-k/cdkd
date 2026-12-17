@@ -433,6 +433,34 @@ case "${SECRET}" in
 esac
 assert_drift_clean "phase 3b"
 
+# --- Phase 3c: replicate again, so the destroy has a copy to leave (go-to-k/cdkd#8546) ---
+# Phase 3 stopped the replication (which removes the replicated backups), so
+# without this the destroy below would have nothing in DEST_REGION to leave
+# and the #8546 arm would pass vacuously.
+echo "==> Phase 3c: replicate again (retention 3) and wait for the replicated backup"
+deploy_phase retention
+assert_sdk_route "phase 3c"
+assert_same_instance "phase 3c"
+assert_replicating 3 "phase 3c: the replication started again"
+P3C_START="$(date +%s)"
+P3C_STATUS=""
+for _ in $(seq 1 60); do
+  if ! P3C_STATUS="$(aws rds describe-db-instance-automated-backups \
+      --db-instance-identifier "${INSTANCE_ID}" --region "${DEST_REGION}" \
+      --query "DBInstanceAutomatedBackups[?Region!='${DEST_REGION}'].Status | [0]" --output text 2>&1)"; then
+    grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${P3C_STATUS}" ||
+      { echo "FAIL (phase 3c): replicated backup read undetermined: ${P3C_STATUS}" >&2; exit 1; }
+    P3C_STATUS="absent"
+  fi
+  [ "${P3C_STATUS}" = "replicating" ] && break
+  sleep 30
+done
+if [ "${P3C_STATUS}" != "replicating" ]; then
+  echo "FAIL (phase 3c): no replicated automated backup of ${INSTANCE_ID} in ${DEST_REGION} after 30 min (last status '${P3C_STATUS}'); the #8546 arm below would prove nothing" >&2
+  exit 1
+fi
+echo "    OK (phase 3c): a replicated backup is replicating in ${DEST_REGION} after $(( $(date +%s) - P3C_START ))s"
+
 # --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy"
 DESTROY_LOG="$(mktemp)"
@@ -460,6 +488,23 @@ LEFT="$(replicated_backups | sort -u)"
 echo "NOTE: replicated automated backups of ${INSTANCE_ID} left in ${DEST_REGION} after destroy: $(printf '%s' "${LEFT}" | grep -c . || true)"
 # go-to-k/cdkd#8546: RDS keeps the replicated backups (retained) when the
 # instance is deleted; the destroy must name them with their delete command.
+# Phase 3c made one, so none left is a broken premise, never a pass.
+if [ -z "${LEFT}" ]; then
+  echo "FAIL [#8546] premise: the destroy left no replicated automated backup in ${DEST_REGION} (phase 3c saw one replicating)" >&2
+  rm -f "${DESTROY_LOG}"
+  exit 1
+fi
+for arn in ${LEFT}; do
+  if ! LEFT_STATUS="$(aws rds describe-db-instance-automated-backups --db-instance-automated-backups-arn "${arn}" \
+      --region "${DEST_REGION}" --query 'DBInstanceAutomatedBackups[0].Status' --output text 2>&1)"; then
+    echo "FAIL [#8546]: could not read the left backup ${arn}: ${LEFT_STATUS}" >&2
+    rm -f "${DESTROY_LOG}"
+    exit 1
+  fi
+  [ "${LEFT_STATUS}" = "retained" ] ||
+    { echo "FAIL [#8546] premise: the left backup ${arn} is '${LEFT_STATUS}', not retained" >&2; rm -f "${DESTROY_LOG}"; exit 1; }
+done
+echo "    OK [#8546]: the replicated backups in ${DEST_REGION} outlived the destroy as retained"
 if [ -n "${LEFT}" ]; then
   grep -Eq "aws( --profile [^ ]+)? rds delete-db-instance-automated-backup --db-instance-automated-backups-arn arn:aws[a-z-]*:rds:${DEST_REGION}:[0-9]+:auto-backup:[^ ]+ --region ${DEST_REGION}" "${DESTROY_LOG}" || {
     echo "FAIL [#8546]: the destroy left replicated automated backups in ${DEST_REGION} without naming them" >&2
