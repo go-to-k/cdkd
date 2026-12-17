@@ -123,6 +123,33 @@ export class BatchStack extends cdk.Stack {
       },
     });
 
+    // go-to-k/cdkd#8485 (Phases 2c/2d): a BEST_FIT EC2 environment declaring
+    // UpdateToLatestImageVersion, declared only from Phase 2c on. Re-sending the
+    // unchanged ComputeResources on a State-only update was refused
+    // ("... can be updated for CE only with Allocation Strategy
+    // BEST_FIT_PROGRESSIVE and SPOT_CAPACITY_OPTIMIZED"); CloudFormation sends
+    // State alone. 0 min vCPUs: no instance runs.
+    const bestFitState = process.env.CDKD_TEST_BF_STATE;
+    if (bestFitState !== undefined) {
+      const bestFit = new batch.CfnComputeEnvironment(this, 'BestFitEnv', {
+        type: 'MANAGED',
+        state: bestFitState,
+        replaceComputeEnvironment: false,
+        computeResources: {
+          type: 'EC2',
+          allocationStrategy: 'BEST_FIT',
+          minvCpus: 0,
+          maxvCpus: 2,
+          instanceTypes: ['m5.large'],
+          subnets: vpc.publicSubnets.map((s) => s.subnetId),
+          securityGroupIds: [sg.securityGroupId],
+          instanceRole: instanceProfile.attrArn,
+          updateToLatestImageVersion: true,
+        },
+      });
+      new cdk.CfnOutput(this, 'BestFitEnvironmentArn', { value: bestFit.ref });
+    }
+
     // Batch Job Queue
     const jobQueue = new batch.CfnJobQueue(this, 'JobQueue', {
       priority: 1,

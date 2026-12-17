@@ -3,11 +3,14 @@ import { toSdkInstanceGroupAutoScalingPolicy } from '../../emr-configuration.js'
 import {
   InvalidRequestException,
   ListInstanceGroupsCommand,
-  type Configuration,
-  type EbsBlockDevice,
   type InstanceGroup,
 } from '@aws-sdk/client-emr';
 import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
+import {
+  autoScalingPolicyOf,
+  configurationsOf,
+  ebsConfigurationOf,
+} from '../emr-cluster/readback.js';
 
 /** EMR's cluster id form (`j-…`), as `RunJobFlow` mints it. */
 const CLUSTER_ID = /^j-[A-Z0-9]+$/;
@@ -89,74 +92,12 @@ export async function readCurrentState(
   if (group.Market !== undefined) out['Market'] = group.Market;
   if (group.BidPrice !== undefined) out['BidPrice'] = group.BidPrice;
   if (group.CustomAmiId !== undefined) out['CustomAmiId'] = group.CustomAmiId;
-  if (group.Configurations !== undefined && group.Configurations.length > 0) {
-    out['Configurations'] = group.Configurations.map(configurationOf);
-  }
+  const configurations = configurationsOf(group.Configurations);
+  if (configurations !== undefined) out['Configurations'] = configurations;
   const ebs = ebsConfigurationOf(group.EbsBlockDevices, group.EbsOptimized);
   if (ebs !== undefined) out['EbsConfiguration'] = ebs;
-  if (group.AutoScalingPolicy !== undefined) {
-    out['AutoScalingPolicy'] = definedOnly({
-      Constraints: group.AutoScalingPolicy.Constraints,
-      Rules: group.AutoScalingPolicy.Rules,
-    });
-  }
-  return out;
-}
-
-/** `value` with every `undefined` member dropped, recursively. */
-function definedOnly(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(definedOnly);
-  if (typeof value !== 'object' || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => [k, definedOnly(v)])
-  );
-}
-
-/** An EMR `Configuration` in CFn shape (`Properties` is `ConfigurationProperties` there). */
-function configurationOf(c: Configuration): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (c.Classification !== undefined) out['Classification'] = c.Classification;
-  if (c.Properties !== undefined) out['ConfigurationProperties'] = { ...c.Properties };
-  if (c.Configurations !== undefined && c.Configurations.length > 0) {
-    out['Configurations'] = c.Configurations.map(configurationOf);
-  }
-  return out;
-}
-
-/**
- * The per-volume `EbsBlockDevices` folded back into CFn's
- * `EbsBlockDeviceConfigs` (consecutive equal `VolumeSpecification`s are one
- * entry, counted as `VolumesPerInstance`). `undefined` when EMR reports no
- * volume and no `EbsOptimized`. The same fold as the instance fleet's read.
- */
-function ebsConfigurationOf(
-  devices: EbsBlockDevice[] | undefined,
-  ebsOptimized: boolean | undefined
-): Record<string, unknown> | undefined {
-  const configs: Array<{
-    VolumeSpecification: Record<string, unknown>;
-    VolumesPerInstance: number;
-  }> = [];
-  for (const device of devices ?? []) {
-    const spec = definedOnly({
-      VolumeType: device.VolumeSpecification?.VolumeType,
-      SizeInGB: device.VolumeSpecification?.SizeInGB,
-      Iops: device.VolumeSpecification?.Iops,
-      Throughput: device.VolumeSpecification?.Throughput,
-    }) as Record<string, unknown>;
-    const last = configs[configs.length - 1];
-    if (last !== undefined && JSON.stringify(last.VolumeSpecification) === JSON.stringify(spec)) {
-      last.VolumesPerInstance += 1;
-    } else {
-      configs.push({ VolumeSpecification: spec, VolumesPerInstance: 1 });
-    }
-  }
-  if (configs.length === 0 && ebsOptimized === undefined) return undefined;
-  const out: Record<string, unknown> = {};
-  if (configs.length > 0) out['EbsBlockDeviceConfigs'] = configs;
-  if (ebsOptimized !== undefined) out['EbsOptimized'] = ebsOptimized;
+  const policy = autoScalingPolicyOf(group.AutoScalingPolicy);
+  if (policy !== undefined) out['AutoScalingPolicy'] = policy;
   return out;
 }
 

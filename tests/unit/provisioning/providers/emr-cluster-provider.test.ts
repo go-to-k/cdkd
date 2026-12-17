@@ -2172,53 +2172,21 @@ describe('EMRClusterProvider readCurrentState (reverse-mapping)', () => {
     }
   );
 
-  it('getDriftUnknownPaths lists the create-only + lossy-reverse paths', () => {
-    const paths = newProvider().getDriftUnknownPaths(RESOURCE_TYPE);
-
-    // Top-level create-only sub-config AWS does not read back faithfully.
-    for (const p of [
-      'AdditionalInfo',
-      'Applications',
-      'AutoTerminationPolicy',
-      'BootstrapActions',
-      'Configurations',
-      'KerberosAttributes',
-      'ManagedScalingPolicy',
-      'MonitoringConfiguration',
-      'PlacementGroupConfigs',
-      'SessionEnabled',
-      'Steps',
-    ]) {
-      expect(paths).toContain(p);
-    }
-
-    // `Instances.*` sub-fields reverseInstancesToCfn intentionally omits — must
-    // be skipped or they phantom-drift on the `properties`-fallback path.
-    for (const p of [
-      'Instances.HadoopVersion',
-      'Instances.KeepJobFlowAliveWhenNoSteps',
-      'Instances.Placement',
-      'Instances.MasterInstanceGroup.EbsConfiguration',
-      'Instances.MasterInstanceGroup.AutoScalingPolicy',
-      'Instances.MasterInstanceGroup.Configurations',
-      'Instances.CoreInstanceGroup.EbsConfiguration',
-      'Instances.CoreInstanceGroup.AutoScalingPolicy',
-      'Instances.CoreInstanceGroup.Configurations',
-      'Instances.MasterInstanceFleet.InstanceTypeConfigs',
-      'Instances.MasterInstanceFleet.LaunchSpecifications',
-      'Instances.MasterInstanceFleet.ResizeSpecifications',
-      'Instances.CoreInstanceFleet.InstanceTypeConfigs',
-      'Instances.CoreInstanceFleet.LaunchSpecifications',
-      'Instances.CoreInstanceFleet.ResizeSpecifications',
-      // Task groups/fleets are arrays → ignored whole (leaf comparison).
-      'Instances.TaskInstanceGroups',
-      'Instances.TaskInstanceFleets',
-    ]) {
-      expect(paths).toContain(p);
-    }
-
-    // The whole `Instances` block must NOT be blanket-ignored — mutable
-    // primary topology (e.g. InstanceCount resize) still needs drift coverage.
-    expect(paths).not.toContain('Instances');
+  it('getDriftUnknownPaths lists only what no read returns, and the credentials (go-to-k/cdkd#8448)', () => {
+    // The type-level answer (no recorded properties) also skips both policies.
+    expect(newProvider().getDriftUnknownPaths(RESOURCE_TYPE).sort()).toEqual(
+      [
+        'AdditionalInfo',
+        'AutoTerminationPolicy',
+        'BootstrapActions',
+        'Instances.HadoopVersion',
+        'KerberosAttributes.ADDomainJoinPassword',
+        'KerberosAttributes.ADDomainJoinUser',
+        'KerberosAttributes.CrossRealmTrustPrincipalPassword',
+        'KerberosAttributes.KdcAdminPassword',
+        'ManagedScalingPolicy',
+        'Steps',
+      ].sort()
+    );
   });
 });
