@@ -184,6 +184,12 @@ as `AuthParameters` is reverted to the recorded state, including a value you
 took with `--accept`. The plan lists those properties on a line starting
 `+ also sends the template's write-only fields of`.
 
+Some fields are readable, but Cloud Control reads them back as a placeholder,
+such as a Verified Access trust provider's `OidcOptions.ClientSecret`, which
+reads back as `REDACTED`. Drift never compares such a field, since AWS never
+shows its value, and `--revert` sends the template's value there, as for a
+write-only field.
+
 A resource cdkd updates through its own provider gets the same for a nested
 write-only field the provider cannot read back, such as an
 `authenticate-oidc` listener action's `ClientSecret`, which `ModifyListener`
