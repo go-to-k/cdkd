@@ -58,22 +58,12 @@ export function siblingRevertRefusal(
 }
 
 /**
- * go-to-k/cdkd#8568: a key the template does not declare and the baseline
- * holds no value for (left out, or recorded empty) is drift once AWS holds one,
- * and `SIBLING_WRITE_PAIRS` names the resource types that write such keys. A
- * custom resource can write any of them (an `AwsCustomResource` calling
- * `PutBucketWebsite`, a Lambda tagging the resource) and no table can list
- * what it does, so the revert of such a key is refused while a custom resource
- * of the stack depends on the resource: it may own the value. Detection still
- * reports it. Only generated names and the record's own keys enter the message.
- */
-/**
  * CDK's helper custom resources that write no property of a resource they
  * depend on, so they never own an undeclared key there:
  * `Custom::S3AutoDeleteObjects` / `Custom::ECRAutoDeleteImages` delete
  * contents on stack deletion, `Custom::CDKBucketDeployment` writes objects,
- * `Custom::LogRetention` sets the retention of a log group the template does
- * not hold, and `Custom::S3BucketNotifications` writes only the bucket's
+ * `Custom::LogRetention` sets the retention of a log group the template
+ * normally does not hold (and has no dependency edge to one it does), and `Custom::S3BucketNotifications` writes only the bucket's
  * `NotificationConfiguration`, which drift never compares undeclared
  * (`UNDECLARED_UNCOMPARED_KEYS`). Any other custom resource is presumed a
  * possible writer.
@@ -85,6 +75,17 @@ const NON_WRITING_CUSTOM_RESOURCES: ReadonlySet<string> = new Set([
   'Custom::LogRetention',
   'Custom::S3BucketNotifications',
 ]);
+
+/**
+ * go-to-k/cdkd#8568: a key the template does not declare and the baseline
+ * holds no value for (left out, or recorded empty) is drift once AWS holds one,
+ * and `SIBLING_WRITE_PAIRS` names the resource types that write such keys. A
+ * custom resource can write any of them (an `AwsCustomResource` calling
+ * `PutBucketWebsite`, a Lambda tagging the resource) and no table can list
+ * what it does, so the revert of such a key is refused while a custom resource
+ * of the stack depends on the resource: it may own the value. Detection still
+ * reports it. Only generated names and the record's own keys enter the message.
+ */
 
 export function customWriterRevertRefusal(
   outcome: Pick<DriftedOutcome, 'logicalId' | 'changes'>,
