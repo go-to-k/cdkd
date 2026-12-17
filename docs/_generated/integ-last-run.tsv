@@ -280,7 +280,7 @@ force-delete-options	2026-12-01T20:25:40Z	PASS	201	verify.sh	rc ok, orph clean; 
 foreign-holder-creates	2026-12-13T14:49:59Z	PASS	315	verify.sh	us-west-2; #8236 PR #8239
 fsx-lustre	2026-11-29T08:31:30Z	PASS	2644	verify.sh	rc ok, orph clean; #7208 full sweep
 fsx-ontap	2026-11-28T23:09:48Z	PASS	1444	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
-fsx-openzfs	2026-12-13T22:19:57Z	PASS	1574	verify.sh	PR 8273: rc ok, orph clean
+fsx-openzfs	2026-12-17T07:17:35Z	PASS	1819	verify.sh	PR 8517: rc ok, orph clean
 fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 full sweep
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-09T19:12:28Z	PASS	225	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
