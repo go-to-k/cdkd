@@ -134,14 +134,18 @@ const ECS_UNTAGGED: UnsetRevertVerdict = {
 };
 
 /**
- * go-to-k/cdkd#8552: a removed `LoadBalancers` / `ServiceRegistries` /
- * `PlacementConstraints` / `PlacementStrategies` is KEPT by `updateService`
- * (CloudFormation parity, #5004 / #7538), so the revert sends `[]`, which
- * `UpdateService` takes as "clear". Measured on throwaway services created
- * with none: an ALB target group, a Cloud Map service (HTTP namespace), and on
- * an EC2-launch-type service at desiredCount 0 a `distinctInstance`
- * constraint and an AZ `spread` strategy, each set out of band and then sent
- * `[]`, read back `[]` from `DescribeServices`.
+ * go-to-k/cdkd#8552: `[]` clears each list. The value is required for
+ * `PlacementConstraints` / `PlacementStrategies`: `updateService` sends
+ * nothing for a removed one (CloudFormation keeps it, #5004). For
+ * `LoadBalancers` / `ServiceRegistries` either verdict sends `[]` on a drift
+ * revert (`withKeptServiceRemovals` keeps a removal only outside one, #7538).
+ * Measured on throwaway services created with none, each set out of band and
+ * then sent `[]`, `DescribeServices` reading `[]`: an ALB target group and a
+ * Cloud Map service (HTTP namespace) on a Fargate service at desiredCount 0,
+ * so the claim is that read, and the revert does not wait for the rollout
+ * (#5571); a `distinctInstance` constraint and an AZ `spread` strategy on an
+ * EC2-launch-type service at desiredCount 0 with AZ rebalancing ENABLED (the
+ * default, under which ECS takes no other strategy).
  */
 const ECS_SERVICE_EMPTY_LIST: UnsetRevertVerdict = {
   measuredOn: '2026-12-17',
