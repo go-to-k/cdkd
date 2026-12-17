@@ -109,6 +109,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['readTableCurrentState', 'read-state', 'readTableCurrentState', 1],
   ['readTableMaintenance', 'read-state', 'readTableMaintenance', 3],
   ['readUnsettled', 'read-state', 'readUnsettled', 4],
+  ['canonicalizeDriftPair', 'read-state', 'canonicalizeDriftPair', 4],
   ['import', 'import', 'importImpl', 1],
   ['importTableBucket', 'import', 'importTableBucket', 1],
   ['importNamespace', 'import', 'importNamespace', 1],

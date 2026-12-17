@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1481**
-- Declared unreadable by `getDriftUnknownPaths`: **122**
+- Named on the readback path: **1482**
+- Declared unreadable by `getDriftUnknownPaths`: **121**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -193,7 +193,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::S3::BucketPolicy` | `S3BucketPolicyProvider` | Bucket, PolicyDocument |  |
 | `AWS::S3Express::DirectoryBucket` | `S3DirectoryBucketProvider` | BucketEncryption, BucketName, DataRedundancy, InventoryConfigurations, LifecycleConfiguration, MetricsConfigurations, Tags |  |
 | `AWS::S3Tables::Namespace` | `S3TablesProvider` | Namespace, TableBucketARN |  |
-| `AWS::S3Tables::Table` | `S3TablesProvider` | Compaction, Format, Name, Namespace, OpenTableFormat, SnapshotManagement, TableBucketARN, TableName, Tags | IcebergMetadata, StorageClassConfiguration, WithoutMetadata |
+| `AWS::S3Tables::Table` | `S3TablesProvider` | Compaction, Format, Name, Namespace, OpenTableFormat, SnapshotManagement, StorageClassConfiguration, TableBucketARN, TableName, Tags | IcebergMetadata, WithoutMetadata |
 | `AWS::S3Tables::TableBucket` | `S3TablesProvider` | EncryptionConfiguration, LoggingConfiguration, MetricsConfiguration, ReplicationConfiguration, StorageClassConfiguration, TableBucketName, Tags, UnreferencedFileRemoval |  |
 | `AWS::S3Vectors::VectorBucket` | `S3VectorsProvider` | EncryptionConfiguration, LoggingConfiguration, Tags, VectorBucketName |  |
 | `AWS::Scheduler::Schedule` | `SchedulerScheduleProvider` | Description, EndDate, FlexibleTimeWindow, GroupName, KmsKeyArn, Name, ScheduleExpression, ScheduleExpressionTimezone, StartDate, State, Target |  |

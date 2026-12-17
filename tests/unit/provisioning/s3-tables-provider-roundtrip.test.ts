@@ -55,6 +55,11 @@ const TABLE_MAINTENANCE_DEFAULTS = {
   Compaction: { Status: 'enabled' },
   SnapshotManagement: { Status: 'enabled' },
 };
+/** GetTableStorageClass's answer (go-to-k/cdkd#8448), read after the maintenance. */
+const TABLE_STORAGE_CLASS = { StorageClassConfiguration: { StorageClass: 'STANDARD' } };
+function primeTableStorageClass(): void {
+  mockSend.mockResolvedValueOnce({ storageClassConfiguration: { storageClass: 'STANDARD' } });
+}
 
 const BUCKET_ARN = 'arn:aws:s3tables:us-east-1:123:bucket/my-bucket';
 const NAMESPACE_PHYSICAL_ID = `${BUCKET_ARN}|my-namespace`;
@@ -179,6 +184,7 @@ describe('S3TablesProvider read-update round-trip', () => {
     mockSend.mockResolvedValueOnce({ tags: {} });
     // GetTableMaintenanceConfiguration (go-to-k/cdkd#2762), unset.
     primeUnsetConfigs(1);
+    primeTableStorageClass();
 
     const observed = (await provider.readCurrentState(
       TABLE_PHYSICAL_ID,
@@ -197,10 +203,11 @@ describe('S3TablesProvider read-update round-trip', () => {
       // #609 backfill: empty Tags array (no tags on the live resource).
       Tags: [],
       ...TABLE_MAINTENANCE_DEFAULTS,
+      ...TABLE_STORAGE_CLASS,
     });
-    // GetTable + ListTagsForResource + GetTableMaintenanceConfiguration —
-    // see the note on `tableARN` above.
-    expect(mockSend).toHaveBeenCalledTimes(3);
+    // GetTable + ListTagsForResource + GetTableMaintenanceConfiguration +
+    // GetTableStorageClass — see the note on `tableARN` above.
+    expect(mockSend).toHaveBeenCalledTimes(4);
 
     vi.clearAllMocks();
 
@@ -233,6 +240,7 @@ describe('S3TablesProvider read-update round-trip', () => {
     // Second mock: ListTagsForResource (always called post-#609 readback).
     mockSend.mockResolvedValueOnce({ tags: {} });
     primeUnsetConfigs(1);
+    primeTableStorageClass();
 
     const observed = (await provider.readCurrentState(
       TABLE_PHYSICAL_ID,
@@ -251,10 +259,12 @@ describe('S3TablesProvider read-update round-trip', () => {
       // #609 backfill: empty Tags array.
       Tags: [],
       ...TABLE_MAINTENANCE_DEFAULTS,
+      ...TABLE_STORAGE_CLASS,
     });
     expect(observed).not.toHaveProperty('Format');
-    // GetTable + ListTagsForResource + GetTableMaintenanceConfiguration.
-    expect(mockSend).toHaveBeenCalledTimes(3);
+    // GetTable + ListTagsForResource + GetTableMaintenanceConfiguration +
+    // GetTableStorageClass.
+    expect(mockSend).toHaveBeenCalledTimes(4);
 
     vi.clearAllMocks();
 

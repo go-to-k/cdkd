@@ -191,7 +191,9 @@ describe('S3Tables import: verify the composite before adopting (issue #1668)', 
         .mockResolvedValueOnce({ tags: {} })
         // GetTableMaintenanceConfiguration: nothing configured (go-to-k/cdkd#6759:
         // an unscripted read would be a TypeError, no longer swallowed).
-        .mockResolvedValueOnce({});
+        .mockResolvedValueOnce({})
+        // GetTableStorageClass (go-to-k/cdkd#8448).
+        .mockResolvedValueOnce({ storageClassConfiguration: { storageClass: 'STANDARD' } });
 
       const result = await provider.readCurrentState(
         TABLE_ARN,
