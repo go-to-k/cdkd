@@ -3,8 +3,8 @@
     "types": 153,
     "noReadback": 1,
     "properties": 1627,
-    "read": 1501,
-    "unknown": 102,
+    "read": 1504,
+    "unknown": 99,
     "baseline": 24,
     "gap": 0,
     "outsideSchema": 12
@@ -2455,11 +2455,11 @@
         },
         {
           "property": "Ipv6AddressCount",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "Ipv6Addresses",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "KernelId",
@@ -2487,7 +2487,7 @@
         },
         {
           "property": "NetworkInterfaces",
-          "status": "unknown"
+          "status": "read"
         },
         {
           "property": "PlacementGroupName",
