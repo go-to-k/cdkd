@@ -1,0 +1,28 @@
+# go-to-k/cdkd#8546: types whose create may make a same-service copy
+# (scripts/delete-copy-population.ts) that nobody has measured yet: does an
+# ordinary delete leave the copy? A RATCHET: it only shrinks.
+# Measure the type's delete on AWS, then add a DELETE_COMPANION_ROWS row
+# (src/provisioning/cloud-control/delete-companions.ts) when it leaves the
+# copy, or a DELETE_COPY_VERDICTS entry (scripts/delete-copy-population.ts)
+# when it does not; remove its line here either way. A type new to the schema
+# capture fails the test until decided.
+#
+# AWS::ODB::AutonomousDatabase: CrossRegionDisasterRecovery / DataGuard make
+# a standby database in another region (Oracle Database@AWS, not measurable
+# without an ODB network; go-to-k/cdkd#8558).
+AWS::ODB::AutonomousDatabase
+# AWS::RDS::Deployment: a blue/green deployment's target copies the source;
+# which of them the delete removes is unmeasured (go-to-k/cdkd#8558).
+AWS::RDS::Deployment
+# AWS::Redshift::Cluster: DestinationRegion / EnableSnapshotCopy copy
+# snapshots to another region; the copies' fate after the delete is
+# unmeasured (go-to-k/cdkd#8557).
+AWS::Redshift::Cluster
+# AWS::RedshiftServerless::Namespace: SnapshotCopyConfigurations copy
+# snapshots to another region; the delete holds no removal of them
+# (go-to-k/cdkd#8557).
+AWS::RedshiftServerless::Namespace
+# AWS::SecurityLake::DataLake: ReplicationConfiguration replicates the data
+# lake to other regions (an account-level service, not measured;
+# go-to-k/cdkd#8558).
+AWS::SecurityLake::DataLake

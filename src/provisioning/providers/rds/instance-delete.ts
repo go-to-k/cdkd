@@ -30,6 +30,12 @@ import type { RDSProvider } from '../rds-provider.js';
 import { declaredReplicaSource, isLiveReadReplica } from './read-replica.js';
 import { RDS_DELETE_WAIT_MS, deleteAutomatedBackupsInput } from './shared.js';
 import {
+  declaresBackupReplication,
+  replicatedBackupsOf,
+  replicatedBackupsWarning,
+  type ReplicatedBackup,
+} from './replicated-backups.js';
+import {
   joinsInFlightDelete,
   type InFlightDeleteSite,
 } from '../../final-snapshot/in-flight-delete.js';
@@ -201,6 +207,23 @@ export async function deleteDBInstanceOnce(
         );
       }
     }
+    // go-to-k/cdkd#8546: the replicated automated backups the delete leaves,
+    // read before it (the instance lists them only while it exists). The
+    // identity describe is reused; a separate one only for a record that
+    // declares a replication region, so an ordinary delete pays nothing.
+    let replicated: ReplicatedBackup[] = [];
+    try {
+      const described =
+        identityRead ??
+        (declaresBackupReplication(properties)
+          ? await this.describeDBInstance(physicalId)
+          : undefined);
+      replicated = replicatedBackupsOf(described);
+    } catch (readError) {
+      this.logger.debug(
+        safeMsg`Could not read the replicated backups of DBInstance ${logicalId}: ${describeAwsFailure(readError).summary}`
+      );
+    }
     // Issue #5155: as on the DBCluster delete above.
     const sendDelete = () =>
       this.getClient().send(
@@ -253,6 +276,8 @@ export async function deleteDBInstanceOnce(
     // Wait for instance to be fully deleted
     await this.waitForInstanceDeleted(logicalId, physicalId, RDS_DELETE_WAIT_MS);
     flip.deleteAccepted = true;
+    const left = replicatedBackupsWarning(logicalId, replicated, context?.maskSecrets);
+    if (left !== undefined) this.logger.warn(left);
   } catch (error) {
     // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) {

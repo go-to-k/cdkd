@@ -6839,6 +6839,7 @@
         "cross-region-concurrent-stacks",
         "destroy-data-guard",
         "ecr",
+        "ecr-replication-destroy",
         "ecr-scanning",
         "local-invoke-from-cfn-stack",
         "local-run-task",
@@ -6869,6 +6870,10 @@
         ],
         "ecr": [
           "l2",
+          "literal"
+        ],
+        "ecr-replication-destroy": [
+          "l1",
           "literal"
         ],
         "ecr-scanning": [
@@ -14629,6 +14634,7 @@
     "AWS::EC2::VerifiedAccessTrustProvider",
     "AWS::EC2::Volume",
     "AWS::EC2::VolumeAttachment",
+    "AWS::ECR::ReplicationConfiguration",
     "AWS::ECR::RepositoryCreationTemplate",
     "AWS::ECS::ClusterCapacityProviderAssociations",
     "AWS::ECS::Gateway",

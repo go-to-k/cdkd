@@ -86,7 +86,6 @@ AWS::PCS::Cluster
 AWS::PCS::Queue
 AWS::RDS::CustomDBEngineVersion
 AWS::RDS::DBCluster
-AWS::RDS::DBInstance
 AWS::RDS::Integration
 AWS::Redshift::Cluster
 AWS::RedshiftServerless::ExpressConfiguration

@@ -2,6 +2,7 @@ import { CloudControlClient, type ProgressEvent } from '@aws-sdk/client-cloudcon
 import type { AwsAccountInfo } from '../deployment/intrinsic-function-resolver.js';
 import { getAwsClients } from '../utils/aws-clients.js';
 import { awsEndpointOverrideActive } from '../utils/aws-client-defaults.js';
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import {
   ProtectionFlipRegistry,
   type ProtectionFlipRecord,
@@ -55,6 +56,8 @@ import {
   DELETE_COMPANION_ROWS,
   defaultDeleteCompanionDeps,
   reportDeleteCompanions,
+  reportDeleteCompanionsNamedEarlier,
+  reportFailedDeleteCompanions,
   type CompanionCapture,
   COMPANION_RETRY_REUSE_MS,
 } from './cloud-control/delete-companions.js';
@@ -468,8 +471,12 @@ export class CloudControlProvider implements ResourceProvider {
     const kept = this.pendingDeleteCompanions.get(key);
     this.pendingDeleteCompanions.delete(key);
     let companions: CompanionCapture | undefined;
+    // go-to-k/cdkd#8546: set once a failed attempt warned, so no failed attempt
+    // warns twice and a later success points at that list instead of repeating it.
+    let warned = false;
     if (kept !== undefined && Date.now() - kept.failedAt <= COMPANION_RETRY_REUSE_MS) {
       companions = kept.capture;
+      warned = kept.warned;
     } else if (
       DELETE_COMPANION_ROWS[resourceType] !== undefined &&
       !(context?.remnantOfFailedCreate === true && REMNANT_COMPANION_READERS[resourceType])
@@ -506,12 +513,28 @@ export class CloudControlProvider implements ResourceProvider {
       // can find the resource already gone, and the link to what it leaves
       // with it.
       if (companions !== undefined) {
-        this.pendingDeleteCompanions.set(key, { capture: companions, failedAt: Date.now() });
+        // go-to-k/cdkd#8546: a delete that erases the link first (EFS drops the
+        // replication) may have done so before it failed; no re-run can read it.
+        if (!warned && DELETE_COMPANION_ROWS[resourceType]?.warnIfDeleteFails === true) {
+          warned = await reportFailedDeleteCompanions(
+            companions,
+            resourceType,
+            logicalId,
+            this.logger,
+            describeAwsFailure(error).summary
+          );
+        }
+        this.pendingDeleteCompanions.set(key, {
+          capture: companions,
+          failedAt: Date.now(),
+          warned,
+        });
       }
       throw error;
     }
     if (companions !== undefined) {
-      await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
+      if (warned) reportDeleteCompanionsNamedEarlier(resourceType, logicalId, this.logger);
+      else await reportDeleteCompanions(companions, resourceType, logicalId, this.logger);
     }
     return result;
   }
@@ -519,7 +542,7 @@ export class CloudControlProvider implements ResourceProvider {
   /** go-to-k/cdkd#8232: a failed attempt's pre-delete read, by type and id, for its retry. */
   private readonly pendingDeleteCompanions = new Map<
     string,
-    { capture: CompanionCapture; failedAt: number }
+    { capture: CompanionCapture; failedAt: number; warned: boolean }
   >();
 
   sdkDeleteDelegateInCcRegion(

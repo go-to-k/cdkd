@@ -65,7 +65,7 @@
  * Usage:
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts                        # write the matrix
  *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --check                # fail on a gap
- *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs + delete-handler actions (network)
+ *   node --experimental-strip-types scripts/gen-ref-segment-coverage.ts --refresh-identifiers  # re-capture the snapshot + create-handler verbs + create/update/delete-handler actions (network)
  */
 
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -85,6 +85,7 @@ export const IDENTIFIERS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-primary-id
 export const CREATE_VERBS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-verbs.json');
 export const DELETE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-delete-handler-actions.json');
 export const CREATE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-create-handler-actions.json');
+export const UPDATE_ACTIONS_FILE = resolve(repoRoot, 'tests/fixtures/cfn-update-handler-actions.json');
 const OUT_JSON = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/ref-segment-coverage.md');
 const PUBLIC_SCHEMA_ZIP_URL =
@@ -787,7 +788,7 @@ export function serializeCreateVerbSnapshot(s: CreateVerbSnapshot): string {
 }
 
 /** A schema handler's IAM actions, `namespace:Action`, sorted and de-duplicated; `undefined` without the handler. */
-function handlerActions(schemaJson: string, handler: 'create' | 'delete'): string[] | undefined {
+function handlerActions(schemaJson: string, handler: 'create' | 'update' | 'delete'): string[] | undefined {
   const schema = JSON.parse(schemaJson) as { handlers?: Record<string, { permissions?: unknown } | undefined> };
   const permissions = schema.handlers?.[handler]?.permissions;
   if (!Array.isArray(permissions)) return undefined;
@@ -813,6 +814,29 @@ export const deleteHandlerActions = (schemaJson: string): string[] | undefined =
  * writes (`ec2:AssociateRouteTable` beside `ec2:CreateRoute`).
  */
 export const createHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'create');
+
+/**
+ * go-to-k/cdkd#8546: a schema's update-handler IAM actions, in full, so a copy an update makes
+ * (a replica a property adds after the create) reaches the same-service copy population.
+ */
+export const updateHandlerActions = (schemaJson: string): string[] | undefined => handlerActions(schemaJson, 'update');
+
+export interface UpdateActionSnapshot {
+  readonly source: string;
+  readonly generatedAt: string;
+  /** Every Tier 1 / Tier 2 type with an update handler: the IAM actions it declares. */
+  readonly updateActions: Readonly<Record<string, readonly string[]>>;
+}
+
+export function buildUpdateActionSnapshot(
+  tiers: TierLists,
+  entries: ReadonlyMap<string, string>,
+  entryName: (type: string) => string,
+  generatedAt: string
+): UpdateActionSnapshot {
+  const updateActions = actionsByType(tiers, entries, entryName, updateHandlerActions);
+  return { source: PUBLIC_SCHEMA_ZIP_URL, generatedAt, updateActions };
+}
 
 export interface DeleteActionSnapshot {
   readonly source: string;
@@ -882,6 +906,9 @@ export const serializeDeleteActionSnapshot = (s: DeleteActionSnapshot): string =
 export const serializeCreateActionSnapshot = (s: CreateActionSnapshot): string =>
   serializeActions(s.source, s.generatedAt, 'createActions', s.createActions);
 
+export const serializeUpdateActionSnapshot = (s: UpdateActionSnapshot): string =>
+  serializeActions(s.source, s.generatedAt, 'updateActions', s.updateActions);
+
 /** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(s: IdentifierSnapshot): string {
   const ids = Object.entries(s.primaryIdentifiers)
@@ -918,12 +945,15 @@ async function refreshIdentifiers(): Promise<void> {
   atomicWrite(DELETE_ACTIONS_FILE, serializeDeleteActionSnapshot(deletes));
   const creates = buildCreateActionSnapshot(tiers, entries, zipEntryName, generatedAt);
   atomicWrite(CREATE_ACTIONS_FILE, serializeCreateActionSnapshot(creates));
+  const updates = buildUpdateActionSnapshot(tiers, entries, zipEntryName, generatedAt);
+  atomicWrite(UPDATE_ACTIONS_FILE, serializeUpdateActionSnapshot(updates));
   process.stderr.write(
     `ref-segment-coverage: wrote ${Object.keys(snapshot.primaryIdentifiers).length} identifiers ` +
       `(${snapshot.absentFromBundle.length} type(s) absent from the bundle), ` +
       `${Object.keys(verbs.createVerbs).length} create-handler verb lists and ` +
       `${Object.keys(deletes.deleteActions).length} delete-handler action lists and ` +
-      `${Object.keys(creates.createActions).length} create-handler action lists.\n`
+      `${Object.keys(creates.createActions).length} create-handler action lists and ` +
+      `${Object.keys(updates.updateActions).length} update-handler action lists.\n`
   );
 }
 

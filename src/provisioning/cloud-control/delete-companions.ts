@@ -5,6 +5,12 @@ import {
   DescribeSecurityGroupsCommand,
   EC2Client,
 } from '@aws-sdk/client-ec2';
+import { ECRClient } from '@aws-sdk/client-ecr';
+import { DescribeDBInstancesCommand, RDSClient, type DBInstance } from '@aws-sdk/client-rds';
+import {
+  declaresBackupReplication,
+  replicatedBackupsOf,
+} from '../providers/rds/replicated-backups.js';
 import { DescribeMountTargetsCommand, EFSClient } from '@aws-sdk/client-efs';
 import { LambdaClient, ListLayerVersionsCommand } from '@aws-sdk/client-lambda';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -13,6 +19,19 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
 import { isWaitAbandonedError } from '../wait-abandoned.js';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
+import {
+  ECR_REPLICA_BILLING,
+  ecrReplicaSurvivors,
+  replicationRules,
+  repositoryNames,
+} from './ecr-replica-companions.js';
+import {
+  EFS_REPLICA_BILLING,
+  efsReplicaOrder,
+  efsReplicaSurvivors,
+  everyDestinationDeclared,
+  readEfsReplication,
+} from './efs-replica-companions.js';
 
 /**
  * What an ORDINARY delete leaves in AWS that the service created on the
@@ -46,6 +65,9 @@ export interface DeleteCompanionClients {
   lambda: () => Sender;
   ec2: () => Sender;
   efs: () => Sender;
+  rds: () => Sender;
+  /** ECR in `region` (a replication destination may be another region). */
+  ecrIn: (region: string) => Sender;
 }
 
 export interface DeleteCompanionDeps {
@@ -103,6 +125,29 @@ export interface DeleteCompanionRow {
   findBy: (region: string) => string;
   /** The measurement that put the type here. */
   evidence: string;
+  /**
+   * The delete erases the link to the survivors BEFORE it can fail (EFS
+   * deletes the replication, then the file system): a delete that fails or
+   * is abandoned still warns, once, naming them, since a re-run reads nothing.
+   */
+  warnIfDeleteFails?: true;
+  /**
+   * For a type with an SDK provider: the properties that route it to Cloud
+   * Control (its provider's `unhandledByDesign`), the only way a row's
+   * delete reaches `CloudControlProvider`.
+   */
+  routedToCloudControlBy?: readonly string[];
+  /**
+   * The survivors are a same-service copy (a replication destination), the
+   * #8546 population (`scripts/delete-copy-population.ts`).
+   */
+  namesSameServiceCopy?: true;
+  /**
+   * The survivors may be the user's own (an ECR destination repository of the
+   * same name receives the copies too): the warning never says the service
+   * created them, and asks to check each before deleting it.
+   */
+  survivorsMayBeTheUsers?: true;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -458,6 +503,97 @@ async function canaryCompanions(
 }
 
 /**
+ * `AWS::EFS::FileSystem` (replication source): measured on #8546. Read
+ * before the delete, which removes the replication and with it the only
+ * link from the source to its destination.
+ */
+async function efsReplicaCompanions(
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  if (everyDestinationDeclared(properties)) return;
+  const read = await readEfsReplication(deps.clients.efs(), physicalId, deps.signal);
+  const found = efsReplicaSurvivors(read, physicalId, properties, deps.region, deps.mask);
+  if (found.survivors.length === 0 && found.unidentified.length === 0) return;
+  sink.billing = EFS_REPLICA_BILLING;
+  if (found.survivors.length > 0) sink.order = efsReplicaOrder(found.survivors);
+  for (const s of found.survivors) sink.survivors.push({ what: s.what, commands: s.commands });
+  sink.unidentified.push(...found.unidentified);
+}
+
+/**
+ * `AWS::RDS::DBInstance` on the Cloud Control route (a template property
+ * routes it there, and the delete is not handed to the SDK provider):
+ * measured on #8546 (`providers/rds/replicated-backups.ts`, the SDK route's
+ * twin). The replicated automated backups stay `retained` in the other region.
+ */
+async function rdsReplicatedBackupCompanions(
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  // Only a record declaring a replication region pays the describe, as on the
+  // SDK route (`instance-delete.ts`): an ordinary delete makes no extra call.
+  // A replication started outside the template is not read here.
+  if (!declaresBackupReplication(properties)) return;
+  let response: { DBInstances?: DBInstance[] };
+  try {
+    response = (await send(
+      deps,
+      deps.clients.rds(),
+      new DescribeDBInstancesCommand({ DBInstanceIdentifier: physicalId })
+    )) as typeof response;
+  } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault') return;
+    throw error;
+  }
+  const backups = replicatedBackupsOf(response.DBInstances?.[0]);
+  if (backups.length === 0) return;
+  const cmd = pasteableAwsCommand(deps.mask);
+  sink.billing =
+    'the replicated automated backups keep billing for their storage until they are deleted';
+  for (const b of backups) {
+    sink.survivors.push({
+      what: `the automated backups RDS replicated to ${b.region} (kept as retained backups)`,
+      commands: [
+        cmd`aws rds delete-db-instance-automated-backup --db-instance-automated-backups-arn ${b.arn} --region ${b.region}`,
+      ],
+    });
+  }
+}
+
+/**
+ * `AWS::ECR::ReplicationConfiguration`: measured on #8546 (see
+ * `ecr-replica-companions.ts`). The rules are read before the delete empties
+ * them; the destination repositories after nothing else links them.
+ */
+async function ecrReplicaCompanions(
+  physicalId: string,
+  properties: Record<string, unknown> | undefined,
+  deps: DeleteCompanionDeps,
+  sink: CompanionSink
+): Promise<void> {
+  const model =
+    (await ccModel(deps, 'AWS::ECR::ReplicationConfiguration', physicalId)) ?? properties;
+  const rules = replicationRules(model);
+  if (rules.length === 0) return;
+  const source = await repositoryNames(deps.clients.ecrIn(deps.region), deps.signal);
+  sink.billing = ECR_REPLICA_BILLING;
+  const found = await ecrReplicaSurvivors(
+    rules,
+    physicalId,
+    source,
+    (region) => repositoryNames(deps.clients.ecrIn(region), deps.signal),
+    deps.mask
+  );
+  sink.survivors.push(...found.survivors);
+  sink.unidentified.push(...found.unidentified);
+}
+
+/**
  * The types whose ordinary delete is MEASURED to leave a service-created
  * resource. `tests/unit/provisioning/cc-delete-companion-population-8232.test.ts`
  * fails when a type of the population has neither a row here, a
@@ -496,6 +632,45 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
       `the canary's earlier code layer versions (${hint`aws lambda list-layers --region ${region}`.render()}; ` +
       `Synthetics names the layer cwsyn-<canary name>-<canary Id>)`,
     evidence: '#8232: Cloud Control delete after a code update left layer version 1 of 2',
+  },
+  'AWS::EFS::FileSystem': {
+    service: 'EFS',
+    read: efsReplicaCompanions,
+    findBy: (region) =>
+      `the replication destination file system (${hint`aws efs describe-file-systems --region ${region}`.render()}, ` +
+      `and the destination region's): EFS names no link to the source once the replication is gone`,
+    evidence:
+      '#8546: CloudTrail DeleteReplicationConfiguration then DeleteFileSystem on both Cloud Control ' +
+      'and CloudFormation; the destination file system left in its region',
+    warnIfDeleteFails: true,
+    routedToCloudControlBy: ['ReplicationConfiguration'],
+    namesSameServiceCopy: true,
+  },
+  'AWS::ECR::ReplicationConfiguration': {
+    service: 'ECR',
+    read: ecrReplicaCompanions,
+    findBy: (region) =>
+      `the repositories replication created in each destination region ` +
+      `(${hint`aws ecr describe-repositories --region ${region}`.render()}, with the destination's --region): ` +
+      `ECR names them as the source repositories`,
+    evidence:
+      '#8546: Cloud Control delete put an empty configuration; the replicated repository and its image stayed',
+    // The delete only empties the configuration: a failed attempt changed nothing.
+    namesSameServiceCopy: true,
+    // Nothing records when replication began, so a same-named repository
+    // cannot be told from one replication created.
+    survivorsMayBeTheUsers: true,
+  },
+  'AWS::RDS::DBInstance': {
+    service: 'RDS',
+    read: rdsReplicatedBackupCompanions,
+    findBy: (region) =>
+      `the retained automated backups in the replication region ` +
+      `(${hint`aws rds describe-db-instance-automated-backups --region ${region}`.render()}, with that region's --region)`,
+    evidence:
+      '#8546: DeleteDBInstance (SkipFinalSnapshot, DeleteAutomatedBackups unset) left the us-east-2 replicated backups retained; the managed master secret went with it',
+    routedToCloudControlBy: ['Domain', 'DBSecurityGroups', 'TdeCredentialArn'],
+    namesSameServiceCopy: true,
   },
 };
 
@@ -610,7 +785,8 @@ export async function captureDeleteCompanions(
 
 /**
  * Warns naming each survivor and the commands that delete it, or how to
- * find them, once the delete succeeded. Never throws.
+ * find them, once the delete succeeded. Never throws. A failed attempt's
+ * twin is {@link reportFailedDeleteCompanions}.
  */
 export async function reportDeleteCompanions(
   capture: CompanionCapture,
@@ -647,15 +823,18 @@ export async function reportDeleteCompanions(
     logger.debug(safeMsg`Deleted ${logicalId}; nothing ${service} created for it remains`);
     return;
   }
-  const lines = [
-    ...survivors.map(
-      (s) =>
-        safeMsg`  - ${s.what}` +
-        (s.commands.length > 0 ? ':' : '') +
-        s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
-    ),
-    ...unidentified.map((u) => safeMsg`  - not identified: ${u}`),
-  ];
+  const lines = survivorLines(survivors, unidentified);
+  if (row.survivorsMayBeTheUsers === true) {
+    logger.warn(
+      safeMsg`Deleted ${logicalId} (${resourceType}), but resources ${service} may have created ` +
+        safeMsg`for it stay in AWS, as CloudFormation's delete leaves them; cdkd does not delete ` +
+        safeMsg`them, and ${captured.billing}. Each may also be one of yours: check it before ` +
+        safeMsg`deleting it:\n` +
+        safeMsg`${asIsMessage(lines.join('\n'))}` +
+        (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
+    );
+    return;
+  }
   logger.warn(
     safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
       safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
@@ -664,6 +843,89 @@ export async function reportDeleteCompanions(
       safeMsg`${asIsMessage(lines.join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
   );
+}
+
+/**
+ * go-to-k/cdkd#8546: the success of a retry whose failed attempt already
+ * named the survivors: says the delete is done and points at that list,
+ * rather than printing it twice.
+ */
+export function reportDeleteCompanionsNamedEarlier(
+  resourceType: string,
+  logicalId: string,
+  logger: Logger
+): void {
+  const row = DELETE_COMPANION_ROWS[resourceType];
+  if (row === undefined) return;
+  logger.warn(
+    safeMsg`Deleted ${logicalId} (${resourceType}) on a retry; what ${row.service} created for it ` +
+      safeMsg`stays in AWS, as named in the warning of the failed attempt above.`
+  );
+}
+
+function survivorLines(
+  survivors: readonly DeleteSurvivor[],
+  unidentified: readonly string[]
+): string[] {
+  return [
+    ...survivors.map(
+      (s) =>
+        safeMsg`  - ${s.what}` +
+        (s.commands.length > 0 ? ':' : '') +
+        s.commands.map((c) => safeMsg`\n      ${c.render()}`).join('')
+    ),
+    ...unidentified.map((u) => safeMsg`  - not identified: ${u}`),
+  ];
+}
+
+/**
+ * go-to-k/cdkd#8546: the delete failed or was abandoned, possibly after it
+ * removed the only link to the survivors (EFS deletes the replication
+ * first), so a re-run reads nothing. Names them now, as known before the
+ * delete. Only a pre-delete list: an after-the-delete read cannot run here.
+ * Answers whether it printed anything, so a retry's success names the
+ * survivors itself when it did not.
+ */
+export async function reportFailedDeleteCompanions(
+  capture: CompanionCapture,
+  resourceType: string,
+  logicalId: string,
+  logger: Logger,
+  failure: string
+): Promise<boolean> {
+  const row = DELETE_COMPANION_ROWS[resourceType];
+  if (row === undefined) return false;
+  const service = row.service;
+  if (capture.kind === 'unidentified') {
+    logger.warn(
+      safeMsg`An attempt to delete ${logicalId} (${resourceType}) failed (${failure}), and cdkd ` +
+        safeMsg`could not read beforehand what ${service} created for it (${capture.summary}). ` +
+        safeMsg`The delete may already have removed what links it to them, so a re-run cannot ` +
+        safeMsg`name them; what is left can keep billing. To find it, ` +
+        safeMsg`${asIsMessage(row.findBy(capture.region))}.`
+    );
+    return true;
+  }
+  const captured = capture.captured;
+  let survivors: readonly DeleteSurvivor[];
+  try {
+    survivors = await captured.survivors();
+  } catch {
+    survivors = [];
+  }
+  const unidentified = captured.unidentified ?? [];
+  if (survivors.length === 0 && unidentified.length === 0) return false;
+  logger.warn(
+    safeMsg`An attempt to delete ${logicalId} (${resourceType}) failed (${failure}). It may ` +
+      safeMsg`already have removed what links it to resources ${service} created for it, so a ` +
+      safeMsg`re-run cannot name them: they stay in AWS once ${logicalId} is deleted, as ` +
+      safeMsg`CloudFormation's delete leaves them; cdkd does not delete them, and ` +
+      safeMsg`${captured.billing}. Delete them yourself, once ${logicalId} is gone, if nothing ` +
+      safeMsg`else uses them:\n` +
+      safeMsg`${asIsMessage(survivorLines(survivors, unidentified).join('\n'))}` +
+      (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
+  );
+  return true;
 }
 
 /**
@@ -702,6 +964,18 @@ export async function defaultDeleteCompanionDeps(
       lambda: lazy(() => new LambdaClient({ ...ambientClientDefaults(), credentials, region })),
       ec2: lazy(() => new EC2Client({ ...ambientClientDefaults(), credentials, region })),
       efs: lazy(() => new EFSClient({ ...ambientClientDefaults(), credentials, region })),
+      rds: lazy(() => new RDSClient({ ...ambientClientDefaults(), credentials, region })),
+      ecrIn: (() => {
+        const byRegion = new Map<string, ECRClient>();
+        return (r: string) => {
+          let client = byRegion.get(r);
+          if (client === undefined) {
+            client = new ECRClient({ ...ambientClientDefaults(), credentials, region: r });
+            byRegion.set(r, client);
+          }
+          return client;
+        };
+      })(),
     },
   };
 }
