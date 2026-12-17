@@ -365,22 +365,31 @@ echo "    all seven resources deleted"
 # go-to-k/cdkd#8560: WHICH route lifted each guard, read from the destroy log,
 # whose debug lines read "<time> DEBUG [<Provider>] <message>". The table and
 # the log group must be lifted by their SDK providers (the #8549 hand-off),
-# the five by the Cloud Control patch. Usage:
+# the five by the Cloud Control patch, which never runs for the table or the
+# log group (neither is in CC_PROTECTION_PROPERTIES). Usage:
 #   lift_line <provider> <logical id> <message the provider logs after the lift>
-# Sentinel: a line of the same provider naming the logical id, independent of
-# the parsed wording. Present without the message, the wording drifted (update
-# the needle); absent, that provider never deleted the resource.
+# The message must END the line, so "on Graph" cannot match "on GraphX".
+# Sentinel: a line of the same provider carrying the logical id as a token of
+# its own (after a space; before a space, a comma or the line end), so
+# "AWS::NeptuneGraph::Graph" is not "Graph". Present without the message, the
+# wording drifted (update the needle); absent, that provider never deleted the
+# resource. One awk pass, no early-exiting pipe (pipefail would read its
+# SIGPIPE as "absent").
 lift_line() {
-  local provider="$1" lid="$2" msg="$3"
-  if grep -qF "[${provider}] ${msg}" destroy-protect.log; then
-    return 0
-  fi
-  if grep -F "[${provider}]" destroy-protect.log | grep -qw -- "${lid}"; then
-    echo "FAIL: ${provider} logged ${lid} but not '${msg}': its wording drifted; update this needle" >&2
-  else
-    echo "FAIL: ${provider} never logged ${lid}: its guard was not lifted through ${provider}" >&2
-  fi
-  grep -w -- "${lid}" destroy-protect.log | tail -20 >&2 || true
+  local provider="$1" lid="$2" msg="$3" rc=0
+  awk -v want="[${provider}] ${msg}" -v tag="[${provider}] " -v lid="${lid}" '
+    { sub(/\r$/, "") }
+    length($0) >= length(want) && substr($0, length($0) - length(want) + 1) == want { found = 1 }
+    index($0, tag) && $0 ~ ("(^| )" lid "([ ,]|$)") { seen = 1 }
+    END { exit found ? 0 : (seen ? 2 : 3) }
+  ' destroy-protect.log || rc=$?
+  case "${rc}" in
+    0) return 0 ;;
+    2) echo "FAIL: ${provider} logged ${lid} but not a line ending '${msg}': its wording drifted; update this needle" >&2 ;;
+    3) echo "FAIL: ${provider} never logged ${lid}: its guard was not lifted through ${provider}" >&2 ;;
+    *) echo "FAIL: lift_line: awk exited ${rc} reading destroy-protect.log" >&2 ;;
+  esac
+  grep -F -- "${lid}" destroy-protect.log | tail -20 >&2 || true
   exit 1
 }
 lift_line DynamoDBTableProvider ProtTable \
@@ -392,18 +401,6 @@ lift_line CloudControlProvider ProtectConfig "Disabled DeletionProtectionEnabled
 lift_line CloudControlProvider PolicyStore "Disabled DeletionProtection on PolicyStore"
 lift_line CloudControlProvider RdsGlobal "Disabled DeletionProtection on RdsGlobal"
 lift_line CloudControlProvider DocdbGlobal "Disabled DeletionProtection on DocdbGlobal"
-# The table and the log group must NOT take the Cloud Control patch: its
-# opening line, whose wording the five lines above keep live.
-for id in ProtTable ProtLogGroup; do
-  if grep -qF "[CloudControlProvider] Disabling DeletionProtectionEnabled on ${id} (" destroy-protect.log; then
-    echo "FAIL: ${id}'s guard went through the Cloud Control patch, not the SDK hand-off (#8549)" >&2
-    exit 1
-  fi
-done
-if ! grep -qF "[CloudControlProvider] Disabling DeletionProtection on Graph (AWS::NeptuneGraph::Graph) before delete" destroy-protect.log; then
-  echo "FAIL: no Cloud Control 'Disabling <property> on <id> (<type>) before delete' line for Graph: its wording drifted; update the two needles above" >&2
-  exit 1
-fi
 echo "    the table and the log group were lifted by their SDK providers, the five by the Cloud Control patch"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
