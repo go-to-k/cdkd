@@ -23,8 +23,15 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
  * create) or older than the table's mode.
  */
 export interface ReplicaTeardownPlan {
+  /** Every other replica and witness region: waited out, then cleaned up. */
   readonly replicaRegions: readonly string[];
   readonly witnessRegions: readonly string[];
+  /**
+   * Those still to drop: one already `DELETING` (an earlier attempt's drop,
+   * re-entered) is waited out, never dropped again.
+   */
+  readonly dropRegions: readonly string[];
+  readonly dropWitnessRegions: readonly string[];
   readonly batched: boolean;
 }
 
@@ -32,15 +39,21 @@ export function replicaTeardownPlan(
   table: TableDescription | undefined,
   localRegion: string
 ): ReplicaTeardownPlan {
-  const replicaRegions = (table?.Replicas ?? [])
-    .map((replica) => replica.RegionName)
-    .filter((region): region is string => !!region && region !== localRegion);
-  const witnessRegions = (table?.GlobalTableWitnesses ?? [])
-    .map((witness) => witness.RegionName)
-    .filter((region): region is string => !!region && region !== localRegion);
+  const others = <T extends { RegionName?: string | undefined }>(
+    list: readonly T[] | undefined,
+    live: (entry: T) => boolean
+  ): string[] =>
+    (list ?? [])
+      .filter(live)
+      .map((entry) => entry.RegionName)
+      .filter((region): region is string => !!region && region !== localRegion);
+  const replicaRegions = others(table?.Replicas, () => true);
+  const witnessRegions = others(table?.GlobalTableWitnesses, () => true);
   return {
     replicaRegions,
     witnessRegions,
+    dropRegions: others(table?.Replicas, (r) => r.ReplicaStatus !== 'DELETING'),
+    dropWitnessRegions: others(table?.GlobalTableWitnesses, (w) => w.WitnessStatus !== 'DELETING'),
     // Only with something to drop: DynamoDB refuses an empty `ReplicaUpdates`,
     // and a re-entered delete can find a strong table already stripped.
     batched:
@@ -152,7 +165,10 @@ export async function dropReplicasForDelete(
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: tableName,
-        ReplicaUpdates: regions.map((region) => ({ Delete: { RegionName: region } })),
+        // DynamoDB refuses an empty list (minimum length 1).
+        ...(regions.length > 0 && {
+          ReplicaUpdates: regions.map((region) => ({ Delete: { RegionName: region } })),
+        }),
         ...(witnessRegions.length > 0 && {
           GlobalTableWitnessUpdates: witnessRegions.map((region) => ({
             Delete: { RegionName: region },
@@ -195,7 +211,7 @@ export async function dropAllReplicasAtOnce(
   teardown: BatchedReplicaTeardown
 ): Promise<void> {
   const { tableName, plan, budget, maskSecrets, progress } = teardown;
-  for (const region of plan.replicaRegions) {
+  for (const region of plan.dropRegions) {
     await this.applyAutoScalingDiff(
       tableName,
       'dynamodb:table:ReadCapacityUnits',
@@ -221,15 +237,17 @@ export async function dropAllReplicasAtOnce(
       );
     }
   }
-  await this.dropReplicasForDelete(
-    tableName,
-    plan.replicaRegions,
-    plan.witnessRegions,
-    teardown.removeProtection,
-    teardown.logicalId,
-    budget,
-    maskSecrets
-  );
+  if (plan.dropRegions.length + plan.dropWitnessRegions.length > 0) {
+    await this.dropReplicasForDelete(
+      tableName,
+      plan.dropRegions,
+      plan.dropWitnessRegions,
+      teardown.removeProtection,
+      teardown.logicalId,
+      budget,
+      maskSecrets
+    );
+  }
   progress.stripped = true;
   // Recorded as soon as AWS took the drop: a wait failing below must not lose
   // a region a re-entered delete can no longer read off the table.

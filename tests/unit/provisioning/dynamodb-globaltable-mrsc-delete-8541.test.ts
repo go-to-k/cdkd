@@ -106,7 +106,7 @@ async function dynamoSend(region: string, command: { input: Record<string, unkno
     )
       .map((u) => u.Delete?.RegionName)
       .filter((r): r is string => r !== undefined);
-    if (input['ReplicaUpdates'] !== undefined && drops.length === 0 && witnessDrops.length === 0) {
+    if (input['ReplicaUpdates'] !== undefined && drops.length === 0) {
       // The API's minimum length for ReplicaUpdates is 1.
       throw awsError('ValidationException', '1 validation error detected: ReplicaUpdates');
     }
@@ -505,6 +505,10 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
       const shape = pick();
       seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
       h.world.throttleAfterDrop.add(command);
+      // AWS removes a dropped copy asynchronously: the second attempt finds
+      // it still listed DELETING and must wait for it, not drop it again.
+      h.world.replicaLinger = 2;
+      h.world.witnessLinger = 2;
       h.ccRegion = shape.home;
       h.ambientRegion = shape.home;
       // ONE provider across both attempts, as the destroy runner re-enters it:
@@ -553,7 +557,13 @@ describe('replicaTeardownPlan (#8541)', () => {
         },
         'us-east-1'
       )
-    ).toEqual({ replicaRegions: ['us-east-2'], witnessRegions: ['us-west-2'], batched: true });
+    ).toEqual({
+      replicaRegions: ['us-east-2'],
+      witnessRegions: ['us-west-2'],
+      dropRegions: ['us-east-2'],
+      dropWitnessRegions: ['us-west-2'],
+      batched: true,
+    });
     expect(
       replicaTeardownPlan({ GlobalTableWitnesses: [{ RegionName: 'us-west-2' }] }, 'us-east-1')
         .batched
@@ -563,6 +573,17 @@ describe('replicaTeardownPlan (#8541)', () => {
         { MultiRegionConsistency: 'EVENTUAL', Replicas: [{ RegionName: 'us-east-2' }] },
         'us-east-1'
       )
-    ).toEqual({ replicaRegions: ['us-east-2'], witnessRegions: [], batched: false });
+    ).toMatchObject({ replicaRegions: ['us-east-2'], witnessRegions: [], batched: false });
+    // A copy already DELETING is waited for, never dropped again.
+    expect(
+      replicaTeardownPlan(
+        {
+          MultiRegionConsistency: 'STRONG',
+          Replicas: [{ RegionName: 'us-east-2', ReplicaStatus: 'DELETING' }],
+          GlobalTableWitnesses: [{ RegionName: 'us-west-2', WitnessStatus: 'DELETING' }],
+        },
+        'us-east-1'
+      )
+    ).toMatchObject({ replicaRegions: ['us-east-2'], dropRegions: [], dropWitnessRegions: [], batched: true });
   });
 });
