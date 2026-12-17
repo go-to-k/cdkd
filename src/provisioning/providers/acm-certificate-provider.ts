@@ -20,7 +20,11 @@ import { markRedactedCause, relayedNameCollision } from '../../deployment/retrya
 import { create, createPreflight, cleanupRequestedCertificate } from './acm-certificate/create.js';
 import { update, updateTags } from './acm-certificate/update.js';
 import { deleteImpl } from './acm-certificate/delete.js';
-import { readCurrentState, importImpl } from './acm-certificate/read-state.js';
+import {
+  readCurrentState,
+  importImpl,
+  canonicalizeDriftPair,
+} from './acm-certificate/read-state.js';
 import {
   waitForCertificateIssued,
   writeValidationRecords,
@@ -283,13 +287,29 @@ export class ACMCertificateProvider implements ResourceProvider {
   }
 
   /**
-   * Path the deploy engine queries to compare drift snapshots — paths
-   * `readCurrentState` deliberately does NOT round-trip.
+   * Paths `readCurrentState` cannot return: `DescribeCertificate` lists each
+   * domain's validation entry without the Route 53 zone CloudFormation wrote
+   * its record into (go-to-k/cdkd#8510). `ValidationMethod` and the rest of
+   * `DomainValidationOptions` are read back where declared.
    */
   getDriftUnknownPaths(_resourceType: string): string[] {
-    // ValidationMethod + DomainValidationOptions: see readCurrentState
-    // docstring. Validation state is observation-only.
-    return ['ValidationMethod', 'DomainValidationOptions'];
+    return ['DomainValidationOptions.*.HostedZoneId'];
+  }
+
+  /**
+   * go-to-k/cdkd#8510: a baseline captured before the read returned
+   * `ValidationMethod` / `DomainValidationOptions` lacks them, and drift
+   * compares no top-level key the baseline lacks. Where the template declares
+   * one, the baseline is completed with it, so a certificate holding another
+   * value is still reported. The readback is never touched.
+   */
+  canonicalizeDriftPair(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
+  ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {

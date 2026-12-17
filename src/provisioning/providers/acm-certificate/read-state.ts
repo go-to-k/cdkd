@@ -3,7 +3,9 @@ import {
   DescribeCertificateCommand,
   ListTagsForCertificateCommand,
   ResourceNotFoundException,
+  type DomainValidation,
 } from '@aws-sdk/client-acm';
+import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
   isPlainImportValue,
   normalizeAwsTagsToCfn,
@@ -29,10 +31,10 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
  *    `Options` field and flattened to match CFn shape.
  *  - `Tags` via `ListTagsForCertificate`, with the `aws:cdk:path` etc.
  *    auto-tags filtered out by `normalizeAwsTagsToCfn`.
- *  - `ValidationMethod` / `DomainValidationOptions` are intentionally NOT
- *    surfaced — the deployed cert's validation state is observation-only;
- *    cdkd state stores the request-time input, which can legitimately
- *    diverge from the observed state without indicating drift.
+ *  - `ValidationMethod` / `DomainValidationOptions` from
+ *    `DescribeCertificate.Certificate.DomainValidationOptions`, compared only
+ *    where the template declares them (go-to-k/cdkd#8510); see
+ *    {@link declaredValidation}.
  *
  * Returns `RESOURCE_NOT_FOUND` when the cert is gone (`ResourceNotFoundException`).
  */
@@ -41,7 +43,7 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   _resourceType: string,
-  _properties?: Record<string, unknown>
+  properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   let cert;
   try {
@@ -76,6 +78,7 @@ export async function readCurrentState(
   // an N2 one requested without it.
   if (cert.RootHierarchyType !== undefined) result['RootHierarchyType'] = cert.RootHierarchyType;
   if (cert.CertificateUsage !== undefined) result['CertificateUsage'] = cert.CertificateUsage;
+  Object.assign(result, declaredValidation(cert.DomainValidationOptions, properties));
 
   try {
     const tagsResp = await this.acmClient.send(
@@ -87,6 +90,125 @@ export async function readCurrentState(
   }
 
   return result;
+}
+
+type Bag = Record<string, unknown>;
+
+const isBag = (value: unknown): value is Bag =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** A declared `ValidationMethod` the comparison can use: a plain string. */
+function declaredMethod(properties: Bag | undefined): string | undefined {
+  const value = properties?.['ValidationMethod'];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * A declared `DomainValidationOptions` the comparison can use: a non-empty
+ * list of objects, each naming its `DomainName` as a string.
+ */
+function declaredOptions(properties: Bag | undefined): Bag[] | undefined {
+  const value = properties?.['DomainValidationOptions'];
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  return value.every((o) => isBag(o) && typeof o['DomainName'] === 'string')
+    ? (value as Bag[])
+    : undefined;
+}
+
+/**
+ * go-to-k/cdkd#8510: the certificate's `ValidationMethod` and
+ * `DomainValidationOptions` in CloudFormation shape, each only where the
+ * template (`properties`) declares it. `DescribeCertificate` returns one
+ * `DomainValidationOptions` entry per name on the certificate, each with its
+ * `ValidationMethod` and `ValidationDomain` (measured, us-east-1: a
+ * DNS-validated request with a declared `ValidationDomain` reads back with it,
+ * an undeclared one with the domain name AWS fills in), plus status and
+ * record members CloudFormation has no property for. Its `HostedZoneId` is
+ * never returned: that member stays drift-unknown
+ * (`ACMCertificateProvider.getDriftUnknownPaths`).
+ *
+ * - `ValidationMethod`: the method every entry names, when they agree.
+ * - `DomainValidationOptions`: the declared entries in declared order, each
+ *   matched to AWS's entry for its `DomainName` (DNS names compare without
+ *   case) and carrying that entry's `ValidationDomain` only where declared.
+ *   ACM refuses a request naming a domain the certificate does not hold, so
+ *   a declared entry AWS does not list means the list is not populated yet
+ *   (it fills in after `RequestCertificate` returns): the key is left out.
+ */
+function declaredValidation(
+  options: readonly DomainValidation[] | undefined,
+  properties: Bag | undefined
+): Bag {
+  const out: Bag = {};
+  const live = Array.isArray(options) ? options : [];
+  if (live.length === 0) return out;
+  if (declaredMethod(properties) !== undefined) {
+    const methods = new Set(live.map((o) => o.ValidationMethod));
+    const [method] = methods;
+    if (methods.size === 1 && typeof method === 'string') out['ValidationMethod'] = method;
+  }
+  const declared = declaredOptions(properties);
+  if (declared !== undefined) {
+    const entries: Bag[] = [];
+    for (const want of declared) {
+      const name = want['DomainName'] as string;
+      const found = live.find(
+        (o) => typeof o.DomainName === 'string' && o.DomainName.toLowerCase() === name.toLowerCase()
+      );
+      if (found === undefined) return out;
+      const entry: Bag = { DomainName: name };
+      if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain === 'string') {
+        entry['ValidationDomain'] = found.ValidationDomain;
+      }
+      entries.push(entry);
+    }
+    out['DomainValidationOptions'] = entries;
+  }
+  return out;
+}
+
+/**
+ * go-to-k/cdkd#8510: `baseline` completed at `ValidationMethod` /
+ * `DomainValidationOptions` with the template's value where the baseline
+ * lacks the key, the template declares a usable value, and the readback
+ * (`aws`) holds one. A baseline captured before the read returned them lacks
+ * both, and so does one captured while AWS had not yet listed the
+ * certificate's validation entries; drift compares no top-level key the
+ * baseline lacks. Both are fixed at request time (no ACM call changes either),
+ * so the declared value is what the certificate was requested with. Returns
+ * `baseline` by identity when nothing applies; never mutates it.
+ */
+function withValidationBaseline(
+  resourceType: string,
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag | undefined
+): Bag {
+  if (resourceType !== 'AWS::CertificateManager::Certificate') return baseline;
+  let out = baseline;
+  const complete = (key: string, declared: unknown): void => {
+    if (declared === undefined) return;
+    if (out[key] !== undefined && out[key] !== null) return;
+    if (aws[key] === undefined || aws[key] === null) return;
+    out = { ...out, [key]: structuredClone(declared) };
+  };
+  complete('ValidationMethod', declaredMethod(properties));
+  complete('DomainValidationOptions', declaredOptions(properties));
+  return out;
+}
+
+/** `ACMCertificateProvider.canonicalizeDriftPair`: the baseline completed, the readback as read. */
+export function canonicalizeDriftPair(
+  this: ACMCertificateProvider,
+  resourceType: string,
+  baseline: Bag,
+  aws: Bag,
+  properties?: Bag
+): Promise<{ baseline: Bag; aws: Bag }> {
+  return Promise.resolve({
+    baseline: withValidationBaseline(resourceType, baseline, aws, properties),
+    aws,
+  });
 }
 
 /**

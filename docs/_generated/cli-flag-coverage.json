@@ -3323,6 +3323,7 @@
     {
       "flag": "--yes",
       "integs": [
+        "acm-certificate",
         "agentcore-tools",
         "alb",
         "alb-listener-rule-update",
