@@ -49,7 +49,8 @@
 #      binary's re-add is a handler no-op and returns at once.
 #   7. deploy-readd (go-to-k/cdkd#8509): the record is seeded as after a
 #      removal whose read-back lagged (Description gone from its properties,
-#      still in its Cloud Control snapshot) while AWS still shows it; a deploy
+#      still in its Cloud Control snapshot, named in ccRemovalShownKeys) while
+#      AWS still shows it; a deploy
 #      of the base template re-adds it, and the description is cleared out of
 #      band a few seconds into the window's update (the removal landing late).
 #      The deploy must confirm the re-add and send it again: 'mw base' now and
@@ -422,6 +423,7 @@ assert_eq "arm 7: the window's record is provisioned through Cloud Control (prem
 SEEDED="$(state_json | jq '
   .resources.Mw.properties |= del(.Description)
   | .resources.Mw.observedProperties.Description = "mw base"
+  | .resources.Mw.ccRemovalShownKeys = ["Description"]
   | .resources.Mw |= del(.unsettledProperties)')"
 printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" \
   --content-type application/json >/dev/null
