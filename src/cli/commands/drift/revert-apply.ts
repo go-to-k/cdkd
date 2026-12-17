@@ -277,6 +277,13 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 stateResource.observedProperties
               ),
             }),
+            // go-to-k/cdkd#8490: the passwords the template declares, which
+            // the read never returns, so a revert never clears one.
+            ...(outcome.resourceType === 'AWS::Glue::Connection' && {
+              revertTemplateProperties: {
+                ConnectionInput: stateResource.properties?.['ConnectionInput'],
+              },
+            }),
             maskSecrets: createSecretMasker(secrets),
             expectedRegion: report.region,
             recordedAttributes: stateResource.attributes,

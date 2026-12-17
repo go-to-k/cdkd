@@ -330,6 +330,7 @@ describe('GlueConnectionProvider', () => {
     expect(call).toBeDefined();
     expect(call![0].input).toEqual({
       Name: 'my-connection',
+      HidePassword: true,
       CatalogId: '123456789012',
     });
   });
