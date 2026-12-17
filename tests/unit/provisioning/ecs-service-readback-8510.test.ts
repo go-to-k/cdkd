@@ -122,6 +122,18 @@ describe('withoutServiceConnectFills', () => {
       })
     ).toEqual({ Enabled: true, Namespace: NS_ARN, Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }] });
   });
+  it('keeps a DNS name not under the discovery name when the namespace is an ARN or undeclared', () => {
+    for (const ns of [NS_ARN, undefined]) {
+      const declared = {
+        Enabled: true,
+        ...(ns !== undefined && { Namespace: ns }),
+        Services: [{ PortName: 'web', ClientAliases: [{ Port: 80 }] }],
+      };
+      expect(
+        (withoutServiceConnectFills(read('api.ns.local'), declared) as { Services: unknown[] }).Services
+      ).toEqual([{ PortName: 'web', ClientAliases: [{ Port: 80, DnsName: 'api.ns.local' }] }]);
+    }
+  });
   it('keeps a DNS name that is not the fill for a declared namespace name, and every declared member', () => {
     const declared = {
       Enabled: true,
@@ -163,6 +175,24 @@ describe('canonicalizeServiceDriftPair', () => {
     // Monitoring was not read (a failed revision read): not compared on this read.
     expect(pair.aws['Monitoring']).toEqual(pair.baseline['Monitoring']);
   });
+  it('compares a declared disabled Service Connect on Enabled only (a disabled one reads {Enabled: false})', () => {
+    const props = { ServiceConnectConfiguration: { Enabled: false, Namespace: 'ns.local' } };
+    const pair = canonicalizeServiceDriftPair(
+      { ServiceConnectConfiguration: props.ServiceConnectConfiguration },
+      { ServiceConnectConfiguration: { Enabled: false } },
+      props
+    );
+    expect(pair.baseline['ServiceConnectConfiguration']).toEqual(pair.aws['ServiceConnectConfiguration']);
+    // Enabled out of band is still reported.
+    const enabled = canonicalizeServiceDriftPair(
+      {},
+      { ServiceConnectConfiguration: { Enabled: true, Namespace: 'ns.local' } },
+      props
+    );
+    expect(enabled.aws['ServiceConnectConfiguration']).not.toEqual(
+      enabled.baseline['ServiceConnectConfiguration']
+    );
+  });
   it('keeps an undeclared member that is not a fill, so an out-of-band addition is reported', () => {
     const added = {
       ...aws,
@@ -190,11 +220,14 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
     expect(read).not.toHaveProperty('VolumeConfigurations');
   });
 
-  it('leaves the revision members out, with a warning, when no current revision matches the PRIMARY deployment', async () => {
+  it('leaves the revision members out, with a warning, when none of several current revisions matches the PRIMARY deployment', async () => {
     mockSend.mockResolvedValueOnce(
       service({
         deployments: [{ id: 'ecs-svc/9', status: 'PRIMARY' }],
-        currentServiceRevisions: [{ arn: 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/8' }],
+        currentServiceRevisions: [
+          { arn: 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/8' },
+          { arn: 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/7' },
+        ],
       })
     );
     const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, {
@@ -205,6 +238,27 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
     expect(warned.join('\n')).toMatch(/GatewayConnectors not read \(no current service revision/);
   });
 
+  it('reads the only current revision of a service with no PRIMARY deployment (CODE_DEPLOY task sets)', async () => {
+    const rev = 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/5';
+    mockSend
+      .mockResolvedValueOnce(service({ deployments: [], currentServiceRevisions: [{ arn: rev }] }))
+      .mockResolvedValueOnce({
+        serviceRevisions: [
+          {
+            serviceRevisionArn: rev,
+            monitoring: { metricConfigurations: [{ metricNames: ['CPUUtilization'], resolutionSeconds: 60 }] },
+          },
+        ],
+      });
+    const read = (await new ECSProvider().readCurrentState(`${CLUSTER}|svc`, 'Svc', TYPE, {
+      Monitoring: { MetricConfigurations: [] },
+    })) as Record<string, unknown>;
+    expect(read['Monitoring']).toEqual({
+      MetricConfigurations: [{ MetricNames: ['CPUUtilization'], ResolutionSeconds: 60 }],
+    });
+    expect(read).not.toHaveProperty('ServiceConnectConfiguration');
+  });
+
   it('reads a declared GatewayConnectors, and a revision without one as cleared', async () => {
     const rev = 'arn:aws:ecs:us-east-1:1:service-revision/c1/svc/9';
     mockSend
@@ -213,6 +267,7 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
       )
       .mockResolvedValueOnce({
         serviceRevisions: [
+          { serviceRevisionArn: `${rev}0`, gatewayConnectors: [{ portName: 'other' }] },
           {
             serviceRevisionArn: rev,
             gatewayConnectors: [
@@ -233,6 +288,13 @@ describe('ECSProvider service readback calls (go-to-k/cdkd#8510)', () => {
   });
 });
 
+describe('getDriftUnorderedPaths (go-to-k/cdkd#8510)', () => {
+  it('compares a gateway connector\'s AccessTypes as a set, as the update gate does', () => {
+    expect(new ECSProvider().getDriftUnorderedPaths(TYPE)).toEqual(['GatewayConnectors.Filters.AccessTypes']);
+    expect(new ECSProvider().getDriftUnorderedPaths('AWS::ECS::Cluster')).toEqual([]);
+  });
+});
+
 describe('Role on drift --revert (go-to-k/cdkd#8510)', () => {
   const props = (role: string) => ({ Cluster: CLUSTER, ServiceName: 'svc', Role: role });
   it('refuses another role before any call; the same role under another spelling passes', async () => {
@@ -245,6 +307,7 @@ describe('Role on drift --revert (go-to-k/cdkd#8510)', () => {
     expect(mockSend).not.toHaveBeenCalled();
 
     mockSend.mockResolvedValue({ service: { deployments: [] } });
+
     await provider.update('Svc', `${CLUSTER}|svc`, TYPE, props('svc-role'), props('arn:aws:iam::1:role/svc-role'), {
       desiredFromAwsReadback: true,
     });

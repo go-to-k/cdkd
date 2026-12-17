@@ -123,6 +123,8 @@ const SERVICE_ARN = `arn:aws:ecs:us-east-1:${ACCOUNT}:service/c1/svc`;
 const TD = `arn:aws:ecs:us-east-1:${ACCOUNT}:task-definition/td:1`;
 const EBS_ROLE = `arn:aws:iam::${ACCOUNT}:role/ebs`;
 const SERVICE_ROLE = `arn:aws:iam::${ACCOUNT}:role/ecs/svc-role`;
+const LATTICE_ROLE = `arn:aws:iam::${ACCOUNT}:role/lattice`;
+const LATTICE_TG = `arn:aws:vpc-lattice:us-east-1:${ACCOUNT}:targetgroup/tg-1`;
 const REVISION = (n: string) => `arn:aws:ecs:us-east-1:${ACCOUNT}:service-revision/c1/svc/${n}`;
 
 /** The template (CFn shape) for a service declaring every member #8510 un-declared but the two needing infrastructure. */
@@ -149,6 +151,8 @@ interface Live {
   resolution: number;
   roleArn: string;
   revisionFails: boolean;
+  latticePort: string;
+  accessTypes: string[];
 }
 const live = vi.hoisted(() => ({}) as Live);
 
@@ -162,6 +166,8 @@ function resetLive(): void {
   live.resolution = 20;
   live.roleArn = SERVICE_ROLE;
   live.revisionFails = false;
+  live.latticePort = 'web';
+  live.accessTypes = ['PRIVATE', 'PUBLIC'];
 }
 
 /** The measured DescribeServices answer: a PRIMARY deployment plus an older ACTIVE one mid-rollout. */
@@ -182,6 +188,9 @@ function describeServices(): Record<string, unknown> {
             id: 'ecs-svc/2222',
             status: 'PRIMARY',
             ...(live.sc !== undefined && { serviceConnectConfiguration: live.sc }),
+            vpcLatticeConfigurations: [
+              { roleArn: LATTICE_ROLE, targetGroupArn: LATTICE_TG, portName: live.latticePort },
+            ],
             volumeConfigurations: [
               {
                 name: 'ebs',
@@ -211,6 +220,7 @@ function describeServiceRevisions(arns: string[]): Record<string, unknown> {
   return {
     serviceRevisions: arns.map((arn) => ({
       serviceRevisionArn: arn,
+      gatewayConnectors: [{ portName: 'web', filters: { accessTypes: live.accessTypes } }],
       monitoring: {
         metricConfigurations: [
           {
@@ -401,7 +411,9 @@ describe('AWS::ECS::Service drift read-back (go-to-k/cdkd#8510)', () => {
     expect(read['VolumeConfigurations']).toEqual([
       { Name: 'ebs', ManagedEBSVolume: { SizeInGiB: 1, RoleArn: EBS_ROLE, FilesystemType: 'xfs' } },
     ]);
-    expect(read['VpcLatticeConfigurations']).toEqual([]);
+    expect(read['VpcLatticeConfigurations']).toEqual([
+      { RoleArn: LATTICE_ROLE, TargetGroupArn: LATTICE_TG, PortName: 'web' },
+    ]);
     expect(read['Monitoring']).toEqual(TEMPLATE['Monitoring']);
     expect(read['Role']).toBe('svc-role');
     expect(read).not.toHaveProperty('GatewayConnectors');
@@ -510,4 +522,41 @@ describe('AWS::ECS::Service drift read-back (go-to-k/cdkd#8510)', () => {
       expect(exitCode()).not.toBe(0);
     });
   }
+});
+
+describe('AWS::ECS::Service VpcLatticeConfigurations / GatewayConnectors (go-to-k/cdkd#8510)', () => {
+  /** SDK-model shapes (not measured: they need VPC Lattice / an ECS gateway). */
+  const template = {
+    ...TEMPLATE,
+    VpcLatticeConfigurations: [{ RoleArn: LATTICE_ROLE, TargetGroupArn: LATTICE_TG, PortName: 'web' }],
+    GatewayConnectors: [{ PortName: 'web', Filters: { AccessTypes: ['PUBLIC', 'PRIVATE'] } }],
+  };
+  async function legacy(): Promise<Record<string, unknown>> {
+    const observed = {
+      ...((await new ECSProvider().readCurrentState(SERVICE_ARN, 'Svc', TYPE, template)) as Record<
+        string,
+        unknown
+      >),
+    };
+    for (const key of UNDECLARED) delete observed[key];
+    return observed;
+  }
+
+  it('an untouched service is clean on a legacy baseline, AccessTypes compared as a set', async () => {
+    mockGetState.mockResolvedValue(stackOf(template, { observedProperties: await legacy() }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([]);
+    expect(exitCode()).toBe(0);
+  });
+
+  it('each changed out of band is reported on a legacy baseline', async () => {
+    const observed = await legacy();
+    live.latticePort = 'api';
+    live.accessTypes = ['PUBLIC'];
+    mockGetState.mockResolvedValue(stackOf(template, { observedProperties: observed }));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual([
+      'GatewayConnectors',
+      'VpcLatticeConfigurations',
+    ]);
+    expect(exitCode()).toBe(1);
+  });
 });

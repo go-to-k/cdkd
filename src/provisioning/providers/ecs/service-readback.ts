@@ -133,10 +133,15 @@ export async function readDeclaredRevisionConfigs(
     this.logger.warn(safeMsg`ECS service ${serviceName}: ${keys.join(', ')} not read (${cause}).`);
     return {};
   };
+  // The PRIMARY deployment's revision; with none to match (no PRIMARY
+  // deployment, as under a CODE_DEPLOY or EXTERNAL controller), the service's
+  // only current revision, when it has exactly one.
   const deploymentId = primary?.id?.split('/').pop();
-  const revisionArn = deploymentId
+  const matched = deploymentId
     ? currentRevisions?.find((r) => r.arn?.split('/').pop() === deploymentId)?.arn
     : undefined;
+  const revisionArn =
+    matched ?? (currentRevisions?.length === 1 ? currentRevisions[0]?.arn : undefined);
   if (revisionArn === undefined) {
     return notRead('no current service revision matches the primary deployment');
   }
@@ -273,7 +278,15 @@ export function canonicalizeServiceDriftPair(
   if (!isBag(declared)) return pair;
   const strip = (bag: Bag): Bag => {
     if (!Object.hasOwn(bag, 'ServiceConnectConfiguration')) return bag;
-    const sc = withoutServiceConnectFills(bag['ServiceConnectConfiguration'], declared);
+    const value = bag['ServiceConnectConfiguration'];
+    // A disabled Service Connect reads `{Enabled: false}` alone (measured):
+    // a declared disabled one compares on `Enabled` only.
+    if (declared['Enabled'] === false && isBag(value) && value['Enabled'] === false) {
+      return Object.keys(value).length === 1
+        ? bag
+        : { ...bag, ServiceConnectConfiguration: { Enabled: false } };
+    }
+    const sc = withoutServiceConnectFills(value, declared);
     return sc === bag['ServiceConnectConfiguration']
       ? bag
       : { ...bag, ServiceConnectConfiguration: sc };
