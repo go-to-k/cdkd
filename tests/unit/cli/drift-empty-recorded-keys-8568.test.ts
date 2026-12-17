@@ -450,5 +450,14 @@ describe('a key a CDK custom resource of the stack writes stays quiet (#8568 rev
     expect(
       await run({ Cr: { resourceType: child, properties: { Create: '{"DomainName":"other"}' } } })
     ).toContain('AccessPolicies');
+    // A policy for a domain whose name merely contains this one's is not its writer.
+    expect(
+      await run({
+        Cr: {
+          resourceType: child,
+          properties: { Create: '{"parameters":{"DomainName":"my-domain-prod","AccessPolicies":"my-domain"}}' },
+        },
+      })
+    ).toContain('AccessPolicies');
   });
 });

@@ -3,7 +3,7 @@
  * Split out of `../drift.ts`, which re-exports the public names.
  */
 import { natSecondaryReadback } from './nat-secondary-readback.js';
-import { hasOwnKey } from '../../../utils/own-keys.js';
+import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { holdsPrincipalForm } from '../../../analyzer/drift-principal-normalize.js';
 import type { ResourceState } from '../../../types/state.js';
 import { coerceCfnBoolean } from '../../../provisioning/config-shape.js';
@@ -145,12 +145,33 @@ export function customResourceWrittenDriftKeys(
   const keys = new Set<string>();
   for (const { child, keys: written } of rows) {
     const writes = Object.values(siblings).some(
-      (s) => s.resourceType === child && JSON.stringify(s.properties ?? {}).includes(physicalId)
+      (s) => s.resourceType === child && namesDomain(s.properties, physicalId)
     );
     if (!writes) continue;
     for (const key of written) if (!hasOwnKey(properties ?? {}, key)) keys.add(key);
   }
   return [...keys].sort();
+}
+
+/**
+ * Whether a CDK access-policy custom resource's properties address `domainName`
+ * exactly: a top-level `DomainName`, or the `parameters.DomainName` of its
+ * `Create` / `Update` SDK-call JSON. Never a substring: a policy for
+ * `logs-prod` must not hide the `logs` domain's policy.
+ */
+function namesDomain(properties: Record<string, unknown> | undefined, domainName: string): boolean {
+  if (properties === undefined) return false;
+  if (ownValue(properties, 'DomainName') === domainName) return true;
+  return ['Create', 'Update'].some((key) => {
+    const call = ownValue(properties, key);
+    if (typeof call !== 'string') return false;
+    try {
+      const parsed = JSON.parse(call) as { parameters?: { DomainName?: unknown } } | null;
+      return parsed?.parameters?.DomainName === domainName;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
