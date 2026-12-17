@@ -62,6 +62,10 @@ import {
   withoutConnectionCredentials,
   withoutEmptyPhysicalRequirements,
 } from './readback-blocks.js';
+import {
+  CONNECTION_PASSWORD_PATHS,
+  connectionPasswordRevertRefusal,
+} from './connection-passwords.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
 /** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
@@ -258,10 +262,13 @@ export async function connectionUpdate(
   // go-to-k/cdkd#8439: a revert that AWS would refuse, or that would need a
   // credential no read returns, is refused before any write.
   if (context?.desiredFromAwsReadback === true) {
-    const refusal = connectionRevertRefusal(
-      connectionInput,
-      previousProperties?.['ConnectionInput']
-    );
+    // go-to-k/cdkd#8490: nor one that would clear a password the template declares.
+    const refusal =
+      connectionRevertRefusal(connectionInput, previousProperties?.['ConnectionInput']) ??
+      connectionPasswordRevertRefusal(
+        connectionInput,
+        context.revertTemplateProperties?.['ConnectionInput']
+      );
     if (refusal !== undefined) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -414,7 +421,12 @@ export async function connectionGetAttribute(
  * `ConnectionInput` that `UpdateConnection` replaces whole.
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
-  return ['ConnectionInput.ValidateCredentials', 'ConnectionInput.ValidateForComputeEnvironments'];
+  return [
+    'ConnectionInput.ValidateCredentials',
+    'ConnectionInput.ValidateForComputeEnvironments',
+    // go-to-k/cdkd#8490: read with `HidePassword`.
+    ...CONNECTION_PASSWORD_PATHS,
+  ];
 }
 
 export async function connectionReadCurrentState(
@@ -429,9 +441,11 @@ export async function connectionReadCurrentState(
   const catalogId = catalogIdForApi(properties?.['CatalogId']);
   let conn;
   try {
+    // go-to-k/cdkd#8490: never the password (`connection-passwords.ts`).
     const resp = await this.getClient().send(
       new GetConnectionCommand({
         Name: physicalId,
+        HidePassword: true,
         ...(catalogId !== undefined && { CatalogId: catalogId }),
       })
     );
@@ -493,6 +507,7 @@ export async function connectionImport(
     await this.getClient().send(
       new GetConnectionCommand({
         Name: explicitName,
+        HidePassword: true,
         ...(catalogId !== undefined && { CatalogId: catalogId }),
       })
     );
@@ -554,6 +569,8 @@ export const connectionMethods = {
   /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
+  /** go-to-k/cdkd#8490: a revert sends the template's passwords back. */
+  getDriftSendOnlyPaths: (): readonly string[] => CONNECTION_PASSWORD_PATHS,
   /** go-to-k/cdkd#8439: the authentication block's credential members, in no read. */
   canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
     withoutConnectionCredentials(properties),
