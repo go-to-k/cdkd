@@ -25,7 +25,7 @@ fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
 ledger row (`/run-integ` step 11, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
-(§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx at the final SHA, else
+(§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx before the push, else
 the PR's CI), whose file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
 A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
 one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
