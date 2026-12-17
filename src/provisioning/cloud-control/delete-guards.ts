@@ -294,6 +294,12 @@ export const CC_DELETE_HAND_OFFS = {
       c?.skipFinalSnapshot === true ||
       c?.finalSnapshotIdentifier !== undefined,
   },
+  // go-to-k/cdkd#8541: any delete that removes the table; the branch's own
+  // check (`isStrongGlobalTable`) reads the live table and the record.
+  'mrsc-global-table': {
+    types: new Set(['AWS::DynamoDB::GlobalTable']),
+    when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
+  },
   // go-to-k/cdkd#8543, #8549
   'remove-protection': {
     types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),
@@ -334,6 +340,8 @@ export function sdkDeleteFamilyOf(resourceType: string): SdkDeleteFamily | undef
   return (
     SDK_DELETE_FAMILIES.get(resourceType) ??
     SNAPSHOT_SDK_DELETE_FAMILIES.get(resourceType) ??
+    // go-to-k/cdkd#8541: the strong consistency GlobalTable hand-off shares
+    // this family, so both reach one cached delegate.
     REMOVE_PROTECTION_SDK_DELETE_FAMILIES.get(resourceType)
   );
 }

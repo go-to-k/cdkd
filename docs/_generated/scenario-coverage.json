@@ -729,6 +729,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-mrsc-global-table-destroy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-nat-secondary-count",
       "annotated": false,
       "scenarios": []
@@ -4966,6 +4971,7 @@
     "cc-kept-removal-omission",
     "cc-late-apply-rollback",
     "cc-model-dependent-deletes",
+    "cc-mrsc-global-table-destroy",
     "cc-nat-secondary-count",
     "cc-nested-create-only-update",
     "cc-notification-rule-removals",

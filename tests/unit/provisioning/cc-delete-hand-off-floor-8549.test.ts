@@ -43,6 +43,7 @@ const OPENS: Record<CcDeleteHandOff, DeleteContext> = {
   'final-snapshot': { deletionPolicy: 'Snapshot', finalSnapshotIdentifier: 'snap-1' },
   'no-snapshot': { deletionPolicy: 'Delete' },
   'remove-protection': { deletionPolicy: 'Delete', removeProtection: true },
+  'mrsc-global-table': { deletionPolicy: 'Delete' },
 };
 
 /** The delegate the branch builds, as `delete.ts` builds it. */

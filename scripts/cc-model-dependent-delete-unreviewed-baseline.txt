@@ -77,7 +77,6 @@ AWS::BedrockAgentCore::Runtime
 AWS::BillingConductor::BillingGroup
 AWS::BillingConductor::CustomLineItem
 AWS::Budgets::Budget
-AWS::Cassandra::Keyspace
 AWS::Cassandra::Table
 AWS::CertificateManager::Account
 AWS::CertificateManager::AcmeDomainValidation
@@ -167,7 +166,6 @@ AWS::DirectoryService::MicrosoftAD
 AWS::DirectoryService::SimpleAD
 AWS::DocDB::GlobalCluster
 AWS::DocDBElastic::Cluster
-AWS::DynamoDB::GlobalTable
 AWS::EC2::CapacityReservation
 AWS::EC2::CapacityReservationFleet
 AWS::EC2::ClientVpnAuthorizationRule
@@ -220,7 +218,6 @@ AWS::ECS::CapacityProvider
 AWS::ECS::ClusterCapacityProviderAssociations
 AWS::ECS::GatewayClusterAssociations
 AWS::ECS::PrimaryTaskSet
-AWS::EFS::FileSystem
 AWS::EKS::Addon
 AWS::EKS::Capability
 AWS::EKS::IdentityProviderConfig
@@ -456,7 +453,6 @@ AWS::SageMaker::ProcessingJob
 AWS::SageMaker::Project
 AWS::SageMaker::Workforce
 AWS::Scheduler::ScheduleGroup
-AWS::SecretsManager::Secret
 AWS::SecretsManager::SecretTargetAttachment
 AWS::SecurityAgent::Application
 AWS::SecurityAgent::SecurityRequirementPack
