@@ -21,7 +21,8 @@ export function refuseManagedPasswordOffRevert(
   if (
     coerceCfnBoolean(properties['ManageMasterUserPassword']) !== false ||
     coerceCfnBoolean(previousProperties['ManageMasterUserPassword']) !== true ||
-    (typeof password === 'string' && password !== '')
+    // A mask or an unresolved reference is no password RDS would take.
+    (typeof password === 'string' && password !== '' && !/^\*+$|\{\{resolve:/.test(password))
   ) {
     return;
   }
