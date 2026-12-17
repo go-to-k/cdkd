@@ -349,6 +349,8 @@ export async function deleteStackResource(
     // `CC_DELETE_HAND_OFFS` branch may hand to the type's SDK provider also
     // gets that provider's floor (a DynamoDB table's #1955 allowance, an EMR
     // cluster's terminate wait), which a lowered --resource-timeout would cut.
+    // The lookup is `quiet`: the delete runs through Cloud Control, so a
+    // "Using specific SDK provider" routing line would misreport its route.
     const handOffContext: DeleteContext = {
       ...(ctx.removeProtection === true && { removeProtection: true }),
       ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
@@ -359,7 +361,11 @@ export async function deleteStackResource(
       resource.provisionedBy === 'cc-api' &&
       ccDeleteMayHandOff(resource.resourceType, handOffContext)
         ? (destroyProviderRegistry
-            .getProviderFor({ resourceType: resource.resourceType, provisionedBy: 'sdk' })
+            .getProviderFor({
+              resourceType: resource.resourceType,
+              provisionedBy: 'sdk',
+              quiet: true,
+            })
             .provider.getMinResourceTimeoutMs?.() ?? 0)
         : 0;
     const providerMinTimeoutMs = Math.max(
