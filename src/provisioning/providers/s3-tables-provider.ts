@@ -76,8 +76,8 @@ const TABLE_BUCKET_READBACK_KEYS = [
   'UnreferencedFileRemoval',
 ] as const;
 // A Table's `StorageClassConfiguration` is read on every table, so never
-// captured unset; a baseline lacking it predates the read, which
-// `canonicalizeDriftPair` completes (go-to-k/cdkd#8448).
+// captured unset; a baseline lacking it predates the read
+// (`canonicalizeDriftPair`, go-to-k/cdkd#8448).
 const TABLE_READBACK_KEYS = [
   'Compaction',
   'OpenTableFormat',
@@ -176,11 +176,10 @@ export class S3TablesProvider implements ResourceProvider {
   /**
    * go-to-k/cdkd#8448: an observed baseline captured before the Table read
    * returned `StorageClassConfiguration` lacks it (the read now returns it on
-   * every table, so only such a baseline does). It is completed with what the
-   * table was created with: the template's value where declared (create-only,
-   * so a deploy changing it replaced the table), else the live value, as an
-   * undeclared class is the bucket's at the table's creation. The readback is
-   * never touched.
+   * every table, so only such a baseline does), and drift compares no
+   * top-level key the baseline lacks. Where the template declares the class,
+   * the baseline is completed with it, so a table holding another class is
+   * still reported. The readback is never touched.
    */
   canonicalizeDriftPair(
     resourceType: string,

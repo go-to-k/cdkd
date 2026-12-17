@@ -182,7 +182,7 @@ describe('S3Tables Table StorageClassConfiguration drift (go-to-k/cdkd#8448)', (
         ).toEqual([]);
       });
 
-      it('is clean when the template declares none (the bucket class AWS filled)', async () => {
+      it('is clean when the template declares none (the bucket class AWS filled, not compared)', async () => {
         expect(
           await changes(base, base, { ...base, StorageClassConfiguration: TIERING })
         ).toEqual([]);
@@ -225,14 +225,19 @@ describe('S3Tables Table StorageClassConfiguration drift (go-to-k/cdkd#8448)', (
       expect(baseline).toEqual({ Tags: [] });
     });
 
-    it('takes the live value where the declared one is not a usable object', async () => {
-      const out = await provider.canonicalizeDriftPair(
-        TABLE,
-        {},
-        { StorageClassConfiguration: TIERING },
-        { StorageClassConfiguration: 'STANDARD' }
-      );
-      expect(out.baseline).toEqual({ StorageClassConfiguration: TIERING });
+    it('leaves the baseline where the template declares no usable class, or AWS returned none', async () => {
+      const baseline = {};
+      const tiering = { StorageClassConfiguration: TIERING };
+      for (const declared of [undefined, 'STANDARD', { StorageClass: 1 }]) {
+        const out = await provider.canonicalizeDriftPair(TABLE, baseline, tiering, {
+          StorageClassConfiguration: declared,
+        });
+        expect(out.baseline).toBe(baseline);
+      }
+      const noLive = await provider.canonicalizeDriftPair(TABLE, baseline, {}, {
+        StorageClassConfiguration: STANDARD,
+      });
+      expect(noLive.baseline).toBe(baseline);
     });
   });
 

@@ -258,7 +258,9 @@ function tableStorageClassDiffers(
   previousProperties: Record<string, unknown>
 ): boolean {
   const desired = recordedObject(properties, 'StorageClassConfiguration')?.['StorageClass'];
-  const previous = recordedObject(previousProperties, 'StorageClassConfiguration')?.['StorageClass'];
+  const previous = recordedObject(previousProperties, 'StorageClassConfiguration')?.[
+    'StorageClass'
+  ];
   return typeof desired === 'string' && typeof previous === 'string' && desired !== previous;
 }
 

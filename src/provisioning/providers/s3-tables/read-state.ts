@@ -402,9 +402,11 @@ export async function readTableCurrentState(
 
 /**
  * go-to-k/cdkd#8448: `baseline` completed at a Table's
- * `StorageClassConfiguration` when it lacks one and the readback (`aws`)
- * holds one: from the template's value when it declares a usable one (the
- * class the table was created with), else from the live value. Returns
+ * `StorageClassConfiguration` with the template's value when the baseline
+ * lacks one, the template declares a usable one (the class the table was
+ * created with: create-only, so a deploy changing it replaced the table) and
+ * the readback (`aws`) holds one. An undeclared class is left out: a
+ * top-level key the baseline lacks is not compared, as before. Returns
  * `baseline` by identity when nothing applies; never mutates it.
  */
 export function withTableStorageClassBaseline(
@@ -416,11 +418,10 @@ export function withTableStorageClassBaseline(
   const key = 'StorageClassConfiguration';
   if (resourceType !== 'AWS::S3Tables::Table') return baseline;
   if (baseline[key] !== undefined && baseline[key] !== null) return baseline;
-  const live = aws[key];
-  if (live === undefined || live === null) return baseline;
+  if (aws[key] === undefined || aws[key] === null) return baseline;
   const declared = properties?.[key];
-  const fromTemplate = isPlainStorageClass(declared) ? declared : undefined;
-  return { ...baseline, [key]: structuredClone(fromTemplate ?? live) };
+  if (!isPlainStorageClass(declared)) return baseline;
+  return { ...baseline, [key]: structuredClone(declared) };
 }
 
 function isPlainStorageClass(value: unknown): value is { StorageClass: string } {
