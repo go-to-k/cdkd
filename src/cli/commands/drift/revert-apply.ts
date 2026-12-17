@@ -49,6 +49,7 @@ import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
 import { keepBaselineAtUncertifiedPaths } from './revert-live-values.js';
+import { pairRewrittenBaselineKeys } from './revert-pair-baseline.js';
 import {
   collectNarrowedTopLevelKeys,
   keepRecordedAttributesOverMask,
@@ -389,24 +390,38 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // handler and re-reported as `AWS update failed`, flipping a
     // succeeded revert to exit 2.
     try {
-      if (updateResult?.effectiveProperties) {
+      // go-to-k/cdkd#8533: the drifted baseline keys the provider's pair
+      // canonicalizer rewrote, which the revert just sent; only once the
+      // revert landed whole. Redacted and written with a narrowing below.
+      const pairDelta =
+        revertPartial === undefined
+          ? await pairRewrittenBaselineKeys(
+              provider,
+              outcome.resourceType,
+              stateResource,
+              outcome.awsProperties,
+              outcome.changes.map((change) => change.path)
+            )
+          : {};
+      if (updateResult?.effectiveProperties || Object.keys(pairDelta).length > 0) {
         // go-to-k/cdkd#8427: a filled write-only member is one the read never
         // returns, so it never enters a baseline from a provider's echo.
-        const effective = args.writeOnlyGaps
-          ? withoutUnreadWriteOnlyLeaves(
-              updateResult.effectiveProperties,
-              {},
-              args.writeOnlyGaps.paths
+        const reported = updateResult?.effectiveProperties;
+        const effective =
+          reported && args.writeOnlyGaps
+            ? withoutUnreadWriteOnlyLeaves(reported, {}, args.writeOnlyGaps.paths)
+            : reported;
+        const narrowed = effective
+          ? collectNarrowedTopLevelKeys(
+              args.writeOnlyGaps
+                ? withoutUnreadWriteOnlyLeaves(newProperties, {}, args.writeOnlyGaps.paths)
+                : newProperties,
+              effective
             )
-          : updateResult.effectiveProperties;
-        const delta = collectNarrowedTopLevelKeys(
-          args.writeOnlyGaps
-            ? withoutUnreadWriteOnlyLeaves(newProperties, {}, args.writeOnlyGaps.paths)
-            : newProperties,
-          effective
-        );
-        narrowedKeys = Object.keys(delta);
-        if (narrowedKeys.length > 0) {
+          : {};
+        narrowedKeys = Object.keys(narrowed);
+        const delta = { ...pairDelta, ...narrowed };
+        if (Object.keys(delta).length > 0) {
           // Issue #1914: the delta is the provider's echo of a bag we
           // just resolved secrets INTO, and it is persisted below — so
           // this is a state-write surface, and fixing the revert without
