@@ -72,8 +72,12 @@ const S3_VERSIONING: UnsetRevertVerdict = {
 
 /**
  * go-to-k/cdkd#8448: create-only on an EMR cluster. A throwaway emr-7.14.0
- * cluster read each back as `RunJobFlow` set it, and the cluster's update
- * calls (`ModifyCluster`, `SetTerminationProtection`, `SetVisibleToAllUsers`,
+ * cluster read `Configurations`, `KerberosAttributes` and
+ * `MonitoringConfiguration` back as `RunJobFlow` set them (`SessionEnabled`
+ * was refused for the account and read `false`; `PlacementGroupConfigs` read
+ * empty on one master: those two rest on the schema's create-only list). The
+ * cluster's update calls (`ModifyCluster` takes only `StepConcurrencyLevel`
+ * and `ExtendedSupport`; `SetTerminationProtection`, `SetVisibleToAllUsers`,
  * `SetKeepJobFlowAliveWhenNoSteps`, the policy and tag calls) take none of
  * them; `update()` refuses a change to one as a replacement.
  */
