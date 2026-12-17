@@ -525,6 +525,15 @@ describe("a MicroVM image's undeclared build members on drift (go-to-k/cdkd#8527
     ]);
   });
 
+  it('an observed baseline reports the egress connectors emptied out of band, and the revert puts them back', async () => {
+    const resource = await captured(bare());
+    rebuild({ egressNetworkConnectors: [] });
+    mockGetState.mockResolvedValue(stack(resource));
+    expect(driftedPaths(await runDrift(['--json']))).toEqual(['EgressNetworkConnectors']);
+    await runDrift(['--revert', '--yes']);
+    expect(sent('UpdateMicrovmImageCommand')[0]).toMatchObject({ egressNetworkConnectors: [EGRESS] });
+  });
+
   for (const [label, record] of Object.entries(uncompared)) {
     it(`${label} compares no undeclared member`, async () => {
       const resource = await record(bare());
