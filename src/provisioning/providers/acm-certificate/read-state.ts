@@ -6,6 +6,7 @@ import {
   type DomainValidation,
 } from '@aws-sdk/client-acm';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { carriesDynamicReference } from '../../../deployment/intrinsic-resolver/context/log-twins.js';
 import {
   isPlainImportValue,
   normalizeAwsTagsToCfn,
@@ -100,16 +101,19 @@ const isBag = (value: unknown): value is Bag =>
 /** A declared `ValidationMethod` the comparison can use: a plain string. */
 function declaredMethod(properties: Bag | undefined): string | undefined {
   const value = properties?.['ValidationMethod'];
-  return typeof value === 'string' ? value : undefined;
+  return typeof value === 'string' && !carriesDynamicReference(value) ? value : undefined;
 }
 
 /**
  * A declared `DomainValidationOptions` the comparison can use: a non-empty
- * list of objects, each naming its `DomainName` as a string.
+ * list of objects, each naming its `DomainName` as a string, with no dynamic
+ * reference anywhere in it.
  */
 function declaredOptions(properties: Bag | undefined): Bag[] | undefined {
   const value = properties?.['DomainValidationOptions'];
-  if (!Array.isArray(value) || value.length === 0) return undefined;
+  if (!Array.isArray(value) || value.length === 0 || carriesDynamicReference(value)) {
+    return undefined;
+  }
   return value.every((o) => isBag(o) && typeof o['DomainName'] === 'string')
     ? (value as Bag[])
     : undefined;
@@ -158,7 +162,14 @@ function declaredValidation(
       if (found === undefined) return out;
       const entry: Bag = { DomainName: name };
       if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain === 'string') {
-        entry['ValidationDomain'] = found.ValidationDomain;
+        // Compared without case, as DomainName is: the declared spelling of
+        // the same name is kept.
+        const declared = want['ValidationDomain'];
+        entry['ValidationDomain'] =
+          typeof declared === 'string' &&
+          declared.toLowerCase() === found.ValidationDomain.toLowerCase()
+            ? declared
+            : found.ValidationDomain;
       }
       entries.push(entry);
     }
@@ -175,8 +186,14 @@ function declaredValidation(
  * both, and so does one captured while AWS had not yet listed the
  * certificate's validation entries; drift compares no top-level key the
  * baseline lacks. Both are fixed at request time (no ACM call changes either),
- * so the declared value is what the certificate was requested with. Returns
- * `baseline` by identity when nothing applies; never mutates it.
+ * so the declared value is what the certificate was requested with.
+ *
+ * The other way round, a key the readback lacks leaves the baseline too: the
+ * read leaves one out only where it cannot compare it (the template does not
+ * declare it usably, or ACM has not listed every declared domain yet), so a
+ * baseline holding it (the template itself, on a record with no capture) is
+ * not reported as a removal. Returns `baseline` by identity when nothing
+ * applies; never mutates it.
  */
 function withValidationBaseline(
   resourceType: string,
@@ -192,8 +209,16 @@ function withValidationBaseline(
     if (aws[key] === undefined || aws[key] === null) return;
     out = { ...out, [key]: structuredClone(declared) };
   };
+  const unread = (key: string): void => {
+    if (!hasOwnKey(out, key) || (aws[key] !== undefined && aws[key] !== null)) return;
+    const rest: Bag = { ...out };
+    delete rest[key];
+    out = rest;
+  };
   complete('ValidationMethod', declaredMethod(properties));
   complete('DomainValidationOptions', declaredOptions(properties));
+  unread('ValidationMethod');
+  unread('DomainValidationOptions');
   return out;
 }
 

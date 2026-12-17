@@ -138,6 +138,18 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       ]);
     });
 
+    it('keeps the declared spelling of a ValidationDomain that differs only in case', async () => {
+      primeRead([liveEntry(APEX, { ValidationDomain: 'example.com' })]);
+
+      const out = await read(provider, {
+        DomainValidationOptions: [{ DomainName: APEX, ValidationDomain: 'Example.COM' }],
+      });
+
+      expect(out['DomainValidationOptions']).toEqual([
+        { DomainName: APEX, ValidationDomain: 'Example.COM' },
+      ]);
+    });
+
     it('reports a ValidationDomain other than the declared one', async () => {
       primeRead([liveEntry(APEX, { ValidationDomain: 'other.example.com' })]);
 
@@ -278,6 +290,14 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       ).toEqual([]);
     });
 
+    it('reports neither as removed while the read cannot compare them (no entries listed yet)', async () => {
+      const unlisted = { DomainName: APEX, SubjectAlternativeNames: [APEX, ALT] };
+      expect(
+        await changes(declaredDns, { ...declaredDns, SubjectAlternativeNames: [APEX, ALT] }, unlisted, false)
+      ).toEqual([]);
+      expect(await changes(declaredDns, readShape, unlisted)).toEqual([]);
+    });
+
     it('reports a ValidationMethod other than the captured one', async () => {
       expect(
         await changes(declaredDns, readShape, { ...readShape, ValidationMethod: 'EMAIL' })
@@ -299,6 +319,59 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
           DomainValidationOptions: [{ DomainName: APEX, ValidationDomain: APEX }],
         })
       ).toEqual(['DomainValidationOptions']);
+    });
+
+    describe('a declared value carrying a dynamic reference', () => {
+      const ref = '{{resolve:secretsmanager:dom:SecretString:domain}}';
+      const recorded = {
+        DomainName: ref,
+        ValidationMethod: 'DNS',
+        DomainValidationOptions: [{ DomainName: ref, HostedZoneId: ZONE }],
+      };
+
+      it('is drift-unknown for that resource, and not read from the recorded reference', async () => {
+        expect(provider.getDriftUnknownPaths(TYPE, recorded)).toEqual([
+          'DomainValidationOptions.*.HostedZoneId',
+          'DomainValidationOptions',
+        ]);
+        expect(
+          provider.getDriftUnknownPaths(TYPE, { ValidationMethod: `{{resolve:ssm:vm}}` })
+        ).toContain('ValidationMethod');
+        const vdRef = {
+          ValidationMethod: 'DNS',
+          DomainValidationOptions: [{ DomainName: APEX, ValidationDomain: ref }],
+        };
+        expect(provider.getDriftUnknownPaths(TYPE, vdRef)).toContain('DomainValidationOptions');
+        // Nor is a legacy baseline completed with the unresolved reference.
+        const legacy = { DomainName: APEX };
+        expect(
+          (
+            await provider.canonicalizeDriftPair(
+              TYPE,
+              legacy,
+              { DomainValidationOptions: [{ DomainName: APEX, ValidationDomain: 'example.com' }] },
+              vdRef
+            )
+          ).baseline
+        ).toBe(legacy);
+        primeRead([liveEntry(APEX)]);
+        const out = await read(provider, recorded);
+        expect(out).not.toHaveProperty('DomainValidationOptions');
+        expect(out['ValidationMethod']).toBe('DNS');
+      });
+
+      it('compares clean against a deploy capture that read the resolved value', async () => {
+        // The capture read with the resolved template, so it holds the entry;
+        // drift reads with the recorded reference, which matches no domain.
+        const captured = {
+          DomainName: APEX,
+          ValidationMethod: 'DNS',
+          DomainValidationOptions: [{ DomainName: APEX }],
+        };
+        expect(
+          await changes(recorded, captured, { DomainName: APEX, ValidationMethod: 'DNS' })
+        ).toEqual([]);
+      });
     });
 
     describe('a baseline captured before the read returned them', () => {
@@ -346,6 +419,13 @@ describe('ACM certificate ValidationMethod / DomainValidationOptions drift (go-t
       expect(out.baseline['DomainValidationOptions']).not.toBe(declared.DomainValidationOptions);
       expect(baseline).toEqual({ DomainName: APEX });
       expect(declared).toEqual(declaredDns);
+    });
+
+    it('drops a key the readback lacks from the baseline, without mutating it', async () => {
+      const baseline = { DomainName: APEX, ValidationMethod: 'DNS', DomainValidationOptions: [{ DomainName: APEX }] };
+      const out = await provider.canonicalizeDriftPair(TYPE, baseline, { DomainName: APEX }, declaredDns);
+      expect(out.baseline).toEqual({ DomainName: APEX });
+      expect(baseline).toHaveProperty('ValidationMethod', 'DNS');
     });
 
     it('completes nothing the template does not declare usably, or the read lacks', async () => {

@@ -25,6 +25,7 @@ import {
   importImpl,
   canonicalizeDriftPair,
 } from './acm-certificate/read-state.js';
+import { referencedValidationKeys } from './acm-certificate/shared.js';
 import {
   waitForCertificateIssued,
   writeValidationRecords,
@@ -290,10 +291,13 @@ export class ACMCertificateProvider implements ResourceProvider {
    * Paths `readCurrentState` cannot return: `DescribeCertificate` lists each
    * domain's validation entry without the Route 53 zone CloudFormation wrote
    * its record into (go-to-k/cdkd#8510). `ValidationMethod` and the rest of
-   * `DomainValidationOptions` are read back where declared.
+   * `DomainValidationOptions` are read back where declared, except one whose
+   * declared value carries a dynamic reference: state records the reference
+   * and a deploy's capture reads it resolved, so the two reads would differ
+   * ({@link referencedValidationKeys}).
    */
-  getDriftUnknownPaths(_resourceType: string): string[] {
-    return ['DomainValidationOptions.*.HostedZoneId'];
+  getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
+    return ['DomainValidationOptions.*.HostedZoneId', ...referencedValidationKeys(properties)];
   }
 
   /**

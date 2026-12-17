@@ -94,6 +94,12 @@ cleanup() {
   # assertion left the run reporting SUCCESS -- observed on this fixture's
   # first partial-outcome run.
   local rc=$?
+  # Phase 6 (issue #8510) seeds state.json; an interrupt between a seed and
+  # its restore puts the saved copy back before the destroy reads the state.
+  if [[ -n "${ORIG_8510_STATE:-}" && -f "${ORIG_8510_STATE}" ]]; then
+    aws s3 cp "${ORIG_8510_STATE}" "${STATE_URI_8510}" --region "${REGION}" >/dev/null 2>&1 || true
+    rm -f "${ORIG_8510_STATE}"
+  fi
   # The success path destroys (and sweeps state versions) itself; a second
   # destroy here would write fresh objects under the prefix it just certified.
   if [[ "${DESTROYED}" != "1" ]]; then
@@ -729,7 +735,8 @@ dvo_after=$(aws acm describe-certificate --certificate-arn "${dvo_arn}" --region
 if [[ "${dvo_after}" != "dvo."*$'\tDNS' ]]; then
   fail_8510 "DvoCertificate reads '${dvo_after}' after the refused revert, expected its domain with DNS (issue #8510)"
 fi
-dvo_state_arn=$(aws s3 cp "${STATE_URI_8510}" - --region "${REGION}" | jq -r '.resources.DvoCertificate.physicalId // ""')
+dvo_state_arn=$(aws s3 cp "${STATE_URI_8510}" - --region "${REGION}" | jq -r '.resources.DvoCertificate.physicalId // ""') \
+  || fail_8510 "could not read DvoCertificate's record after the refused revert (issue #8510)"
 if [[ "${dvo_state_arn}" != "${dvo_arn}" ]]; then
   fail_8510 "state names DvoCertificate '${dvo_state_arn}' after the refused revert, expected '${dvo_arn}' (issue #8510)"
 fi
@@ -755,6 +762,7 @@ aws s3 cp "${ORIG_8510_STATE}" "${STATE_URI_8510}" --region "${REGION}" >/dev/nu
   || fail_8510 "could not restore the state after phase 6 (issue #8510)"
 got=$(dvo_drift_8510)
 rm -f "${ORIG_8510_STATE}"
+ORIG_8510_STATE=""
 if [[ "${got}" != "0|1|" ]]; then
   echo "FAIL: drift after restoring the state is '${got}', expected '0|1|' (issue #8510)"
   exit 1
