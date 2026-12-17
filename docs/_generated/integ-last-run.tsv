@@ -85,7 +85,7 @@ cc-to-sdk-reroute-common-types-10	2026-11-29T11:29:52Z	PASS	122	verify.sh	rc ok,
 cc-to-sdk-reroute-common-types-11	2026-12-01T17:41:16Z	PASS	2510	verify.sh	rc ok, orph clean; #7506 6c/6d
 cc-to-sdk-reroute-common-types-12	2026-12-15T20:51:13Z	PASS	191	verify.sh	rc 0; churn-free SDK reroute, clean drift and destroy; all 12 resource IDs gone
 cc-to-sdk-reroute-common-types-2	2026-12-15T20:12:59Z	PASS	456	verify.sh	rc ok, orph clean, us-east-1, 8e474f075
-cc-to-sdk-reroute-common-types-3	2026-11-29T10:50:27Z	PASS	272	verify.sh	rc ok, orph clean; #7208 full sweep
+cc-to-sdk-reroute-common-types-3	2026-12-17T02:45:57Z	PASS	296	verify.sh	rc ok, orph clean; PR 8491
 cc-to-sdk-reroute-common-types-4	2026-11-29T10:31:57Z	PASS	476	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-5	2026-11-29T11:12:10Z	PASS	178	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute-common-types-6	2026-11-29T10:41:35Z	PASS	570	verify.sh	rc ok, orph clean; #7208 full sweep
