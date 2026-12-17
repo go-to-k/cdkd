@@ -579,7 +579,8 @@ describe('DLMLifecyclePolicyProvider readCurrentState / drift', () => {
     const paths = provider.getDriftUnknownPaths(RESOURCE_TYPE);
     expect(paths).toContain('PolicyDetails');
     expect(paths).toContain('CreateInterval');
-    expect(paths).toContain('DefaultPolicy');
+    // go-to-k/cdkd#8510: the read returns DefaultPolicy, so it is compared.
+    expect(paths).not.toContain('DefaultPolicy');
   });
 });
 
