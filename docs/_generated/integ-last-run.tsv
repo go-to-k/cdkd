@@ -254,7 +254,7 @@ elasticache-snapshot-arns	2026-11-29T14:57:36Z	PASS	573	verify.sh	rc ok, orph cl
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
-emr-cluster	2026-12-17T05:04:59Z	PASS	1948	verify.sh	rc ok, orph clean
+emr-cluster	2026-12-17T05:59:11Z	PASS	2410	verify.sh	rc ok, orph clean; re-run after #8507 Phase 3 fix
 emr-instance-configs	2026-12-09T19:12:28Z	PASS	2079	verify.sh	sha 51420d1, rc ok, orph clean (#7955)
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-15T16:47:02Z	PASS	125	verify.sh	us-east-1; ESM replacement rollback and redeploy passed; destroy 5 deleted/0 errors and 0 orphans; dedicated state bucket removed

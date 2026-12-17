@@ -71,6 +71,25 @@ const S3_VERSIONING: UnsetRevertVerdict = {
 };
 
 /**
+ * go-to-k/cdkd#8448: create-only on an EMR cluster. A throwaway emr-7.14.0
+ * cluster read `Configurations`, `KerberosAttributes` and
+ * `MonitoringConfiguration` back as `RunJobFlow` set them (`SessionEnabled`
+ * was refused for the account and read `false`; `PlacementGroupConfigs` read
+ * empty on one master: those two rest on the schema's create-only list). The
+ * cluster's update calls (`ModifyCluster` takes only `StepConcurrencyLevel`
+ * and `ExtendedSupport`; `SetTerminationProtection`, `SetVisibleToAllUsers`,
+ * `SetKeepJobFlowAliveWhenNoSteps`, the policy and tag calls) take none of
+ * them; `update()` refuses a change to one as a replacement.
+ */
+const EMR_CREATE_ONLY: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8448',
+  verdict: 'irreversible',
+  reason:
+    'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
+};
+
+/**
  * go-to-k/cdkd#8448: an ExtendedS3 stream's UpdateDestination to each of
  * these destinations was refused (a switch inside the Elasticsearch /
  * OpenSearch family was not measured: it stays refused, the fail-safe
@@ -120,6 +139,16 @@ export const UNSET_REVERT_VERDICTS: Readonly<
         },
         KinesisStreamSourceConfiguration: FIREHOSE_SOURCE,
         MSKSourceConfiguration: FIREHOSE_SOURCE,
+      },
+    ],
+    [
+      'AWS::EMR::Cluster',
+      {
+        Configurations: EMR_CREATE_ONLY,
+        KerberosAttributes: EMR_CREATE_ONLY,
+        MonitoringConfiguration: EMR_CREATE_ONLY,
+        PlacementGroupConfigs: EMR_CREATE_ONLY,
+        SessionEnabled: EMR_CREATE_ONLY,
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],

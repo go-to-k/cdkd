@@ -14,8 +14,8 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 - SDK provider types: **153** (without a readback, reported as `drift unknown`: **1**)
 - Handled properties classified: **1627**
-- Named on the readback path: **1478**
-- Declared unreadable by `getDriftUnknownPaths`: **125**
+- Named on the readback path: **1481**
+- Declared unreadable by `getDriftUnknownPaths`: **122**
 - In the committed baseline (does NOT block CI): **24**
 - Classified though the schema capture does not list them: **12**
 - **Gaps (blocks CI): 0**
@@ -132,7 +132,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::ElasticLoadBalancingV2::ListenerCertificate` | `ELBv2ListenerCertificateProvider` | Certificates, ListenerArn |  |
 | `AWS::ElasticLoadBalancingV2::LoadBalancer` | `ELBv2Provider` | EnablePrefixForIpv6SourceNat, EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic, IpAddressType, Ipv4IpamPoolId, LoadBalancerAttributes, MinimumLoadBalancerCapacity, Name, Scheme, SecurityGroups, SubnetMappings, Subnets, Tags, Type | EnableCapacityReservationProvisionStabilize |
 | `AWS::ElasticLoadBalancingV2::TargetGroup` | `ELBv2Provider` | HealthCheckEnabled, HealthCheckIntervalSeconds, HealthCheckPath, HealthCheckPort, HealthCheckProtocol, HealthCheckTimeoutSeconds, HealthyThresholdCount, IpAddressType, Matcher, Name, Port, Protocol, ProtocolVersion, Tags, TargetControlPort, TargetGroupAttributes, Targets, TargetType, UnhealthyThresholdCount, VpcId |  |
-| `AWS::EMR::Cluster` | `EMRClusterProvider` | Applications, AutoScalingRole, AutoTerminationPolicy, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, Instances, JobFlowRole, LogEncryptionKmsKeyId, LogUri, ManagedScalingPolicy, MonitoringConfiguration, Name, OSReleaseLabel, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, BootstrapActions, Configurations, KerberosAttributes, PlacementGroupConfigs, Steps |
+| `AWS::EMR::Cluster` | `EMRClusterProvider` | Applications, AutoScalingRole, AutoTerminationPolicy, Configurations, CustomAmiId, EbsRootVolumeIops, EbsRootVolumeSize, EbsRootVolumeThroughput, Instances, JobFlowRole, KerberosAttributes, LogEncryptionKmsKeyId, LogUri, ManagedScalingPolicy, MonitoringConfiguration, Name, OSReleaseLabel, PlacementGroupConfigs, ReleaseLabel, ScaleDownBehavior, SecurityConfiguration, ServiceRole, SessionEnabled, StepConcurrencyLevel, Tags, VisibleToAllUsers | AdditionalInfo, BootstrapActions, Steps |
 | `AWS::EMR::InstanceFleetConfig` | `EMRInstanceFleetConfigProvider` | ClusterId, InstanceFleetType, InstanceTypeConfigs, LaunchSpecifications, Name, ResizeSpecifications, TargetOnDemandCapacity, TargetSpotCapacity |  |
 | `AWS::EMR::InstanceGroupConfig` | `EMRInstanceGroupConfigProvider` | AutoScalingPolicy, BidPrice, Configurations, CustomAmiId, EbsConfiguration, InstanceCount, InstanceRole, InstanceType, JobFlowId, Market, Name |  |
 | `AWS::Events::Archive` | `EventBridgeArchiveProvider` | ArchiveName, Description, EventPattern, KmsKeyIdentifier, RetentionDays, SourceArn |  |
