@@ -270,6 +270,12 @@ assert_gone "user ${IAM_USER} leaked" aws iam get-user --user-name "${IAM_USER}"
 [ "$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query KeyMetadata.KeyState --output text)" = PendingDeletion ] || { echo "FAIL: key ${KEY_ID} not scheduled for deletion"; exit 1; }
 assert_gone "WebSocket API ${WS_API} leaked" aws apigatewayv2 get-api --api-id "${WS_API}" --region "${REGION}"
 assert_gone "delivery destination ${DEST} leaked" aws logs get-delivery-destination --name "${DEST}" --region "${REGION}"
+# The Cloud Map namespace delete (step 6) is asynchronous: wait until it is gone.
+for attempt in $(seq 1 24); do
+  [ -z "$(aws servicediscovery list-namespaces --region "${REGION}" --query "Namespaces[?Name=='${SC_NAMESPACE}'].Id" --output text)" ] && break
+  [ "${attempt}" = 24 ] && { echo "FAIL: Cloud Map namespace ${SC_NAMESPACE} leaked"; exit 1; }
+  sleep 5
+done
 [ -z "$(aws logs describe-log-groups --log-group-name-prefix "${DEST_GROUP}" --region "${REGION}" --query "logGroups[?logGroupName=='${DEST_GROUP}'].logGroupName" --output text)" ] || { echo "FAIL: log group ${DEST_GROUP} leaked"; exit 1; }
 [ "$(alarm_stats)" = null ] || { echo "FAIL: alarm survived destroy"; exit 1; }
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>"${LOG}"; then
