@@ -350,6 +350,20 @@ describe('confirmLateApplyRevert over a removal, branch by branch (go-to-k/cdkd#
     expect(Object.hasOwn(sent, 'Extra')).toBe(false);
   });
 
+  it('a bound over a removal and a sent value gives both pieces of advice', async () => {
+    const input = base({
+      desired: { ...BASE, Schedule: 's1' },
+      context: { replayingState: true, unsettledProperties: new Set(['Extra', 'Schedule']) },
+      read: async () => ({ ...WITH }),
+    });
+    const failure = await confirmLateApplyRevert(input).then(
+      () => undefined,
+      (error: unknown) => String(error)
+    );
+    expect(failure).toMatch(/AWS still holds the removed Extra/);
+    expect(failure).toMatch(/use AWS's spelling/);
+  });
+
   it('a failed read never confirms a removal', async () => {
     const input = base({ context: { replayingState: true, unsettledProperties: unsettled }, read: async () => undefined });
     await expect(confirmLateApplyRevert(input)).rejects.toThrow(/did not hold the sent Extra/);

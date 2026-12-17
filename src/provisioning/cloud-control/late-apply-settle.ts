@@ -281,10 +281,14 @@ export async function confirmLateApplyRevert(
   const accept = proseQuoted(cdkdRemedy('cdkd drift', '--accept'));
   // go-to-k/cdkd#8464: a removal has no spelling to fix; AWS keeping the value is the case.
   const removed = unheld.filter((name) => removals.has(name));
+  const removedAdvice = `AWS still holds the removed ${removed.join(', ')}; if AWS keeps ${removed.length === 1 ? 'it' : 'them'} when removed, record what it holds with ${accept}.`;
+  const sentAdvice = `If the template spells a value AWS normalizes, use AWS's spelling; if AWS never applies this value, record what it holds with ${accept}.`;
   const advice =
-    removed.length > 0
-      ? `AWS still holds the removed ${removed.join(', ')}; if AWS keeps ${removed.length === 1 ? 'it' : 'them'} when removed, record what it holds with ${accept}.`
-      : `If the template spells a value AWS normalizes, use AWS's spelling; if AWS never applies this value, record what it holds with ${accept}.`;
+    removed.length === 0
+      ? sentAdvice
+      : removed.length === unheld.length
+        ? removedAdvice
+        : `${removedAdvice} ${sentAdvice}`;
   if (!replaying) {
     input.warn(
       `${what}. cdkd keeps them unsettled and sends them again on the next deploy. ${advice}`
