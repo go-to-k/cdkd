@@ -769,14 +769,122 @@ describe('EMR Cluster: declared AutoTerminationPolicy / ManagedScalingPolicy (#6
     ]);
   });
 
-  it('skipped when undeclared or with no recorded properties (the unsettled check reads the type level)', () => {
+  it('skipped only with no recorded properties (the unsettled check reads the type level); an undeclared one is compared against unset (#8554)', () => {
     expect(provider.getDriftUnknownPaths(EMR)).toEqual(
       expect.arrayContaining(['AutoTerminationPolicy', 'ManagedScalingPolicy'])
     );
-    expect(provider.getDriftUnknownPaths(EMR, { Name: 'c' })).toEqual(
-      expect.arrayContaining(['AutoTerminationPolicy', 'ManagedScalingPolicy'])
-    );
+    expect(provider.getDriftUnknownPaths(EMR, { Name: 'c' })).not.toContain('AutoTerminationPolicy');
+    expect(provider.getDriftUnknownPaths(EMR, { Name: 'c' })).not.toContain('ManagedScalingPolicy');
+    expect(provider.getDriftAbsentMeansDefaultKeys(EMR, { Name: 'c' })).toEqual([
+      'AutoTerminationPolicy',
+      'ManagedScalingPolicy',
+    ]);
+    expect(provider.getDriftAbsentMeansDefaultKeys(EMR, TEMPLATE)).toEqual([]);
     expect(provider.getDriftUnknownPaths(EMR, TEMPLATE)).not.toContain('AutoTerminationPolicy');
     expect(provider.getDriftUnknownPaths(EMR, TEMPLATE)).not.toContain('ManagedScalingPolicy');
+  });
+});
+
+describe('EMR Cluster: an undeclared policy is read on drift only (#8554)', () => {
+  let provider: EMRClusterProvider;
+  const UNDECLARED = { Name: 'c' };
+  const routes = (msp: boolean): Record<string, unknown> => ({
+    DescribeClusterCommand: {
+      Cluster: { Id: CLUSTER_ID, Name: 'c', Status: { State: 'WAITING' } },
+    },
+    ListInstanceGroupsCommand: { InstanceGroups: [] },
+    GetAutoTerminationPolicyCommand: {},
+    GetManagedScalingPolicyCommand: msp
+      ? {
+          ManagedScalingPolicy: {
+            ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 2 },
+          },
+        }
+      : {},
+  });
+  const sent = (): string[] => mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
+  const readWith = async (context?: Record<string, unknown>, msp = true) => {
+    routeSend(routes(msp));
+    return (await provider.readCurrentState(CLUSTER_ID, 'C', EMR, UNDECLARED, context)) as Record<
+      string,
+      unknown
+    >;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    provider = new EMRClusterProvider();
+  });
+
+  it('a read against a drift baseline reads both; an unset one is left out (never a captured-empty {})', async () => {
+    const state = await readWith({ siblings: {}, driftBaseline: { Name: 'c' } });
+    expect(sent()).toEqual(
+      expect.arrayContaining(['GetAutoTerminationPolicyCommand', 'GetManagedScalingPolicyCommand'])
+    );
+    expect(state).not.toHaveProperty('AutoTerminationPolicy');
+    expect(state['ManagedScalingPolicy']).toEqual({
+      ComputeLimits: { UnitType: 'Instances', MinimumCapacityUnits: 1, MaximumCapacityUnits: 2 },
+    });
+  });
+
+  for (const [label, context] of [
+    ['no context', undefined],
+    ["the deploy's capture (afterOwnWrite)", { siblings: {}, afterOwnWrite: true }],
+    ['the rollback replay refresh (afterOwnWrite with a drift baseline)', { siblings: {}, driftBaseline: {}, afterOwnWrite: true }],
+    ['a masked-baseline recapture (siblings only)', { siblings: {} }],
+  ] as const) {
+    it(`${label}: no Get*Policy call`, async () => {
+      const state = await readWith(context as Record<string, unknown> | undefined);
+      expect(sent()).not.toContain('GetAutoTerminationPolicyCommand');
+      expect(sent()).not.toContain('GetManagedScalingPolicyCommand');
+      expect(state).not.toHaveProperty('ManagedScalingPolicy');
+    });
+  }
+
+  it('an InvalidRequestException on an undeclared policy leaves only that key out', async () => {
+    const warn = vi.spyOn(provider.logger, 'warn').mockImplementation(() => undefined);
+    routeSend({
+      ...routes(true),
+      GetAutoTerminationPolicyCommand: new InvalidRequestException({ $metadata: {}, message: 'x' }),
+    });
+    const state = (await provider.readCurrentState(CLUSTER_ID, 'C', EMR, UNDECLARED, {
+      driftBaseline: {},
+    })) as Record<string, unknown>;
+    expect(state['Name']).toBe('c');
+    expect(state).not.toHaveProperty('AutoTerminationPolicy');
+    expect(state).toHaveProperty('ManagedScalingPolicy');
+    expect(String(warn.mock.calls[0]![0])).toContain('AutoTerminationPolicy not read (InvalidRequestException');
+    // A failed read against a baseline holding the policy emits the recorded
+    // value: not compared on this read, and a refresh keeps it.
+    routeSend({
+      ...routes(false),
+      GetAutoTerminationPolicyCommand: Object.assign(new Error('denied'), {
+        name: 'AccessDeniedException',
+      }),
+    });
+    const kept = (await provider.readCurrentState(CLUSTER_ID, 'C', EMR, UNDECLARED, {
+      driftBaseline: { AutoTerminationPolicy: { IdleTimeout: 7200 } },
+    })) as Record<string, unknown>;
+    expect(kept['AutoTerminationPolicy']).toEqual({ IdleTimeout: 7200 });
+    expect(kept).not.toHaveProperty('ManagedScalingPolicy');
+    warn.mockRestore();
+  });
+
+  it('the pair: a {} against no key is dropped; a held policy stays; a missing one against a recorded one is a removal', async () => {
+    const live = await readWith({ driftBaseline: {} });
+    const pair = await provider.canonicalizeDriftPair(
+      EMR,
+      { Name: 'c' },
+      { ...live, AutoTerminationPolicy: {} },
+      UNDECLARED
+    );
+    expect(pair.aws).not.toHaveProperty('AutoTerminationPolicy');
+    expect(pair.aws).toHaveProperty('ManagedScalingPolicy');
+    const accepted = { Name: 'c', ManagedScalingPolicy: live['ManagedScalingPolicy'] };
+    const removed = { ...live };
+    delete removed['ManagedScalingPolicy'];
+    expect(
+      await provider.canonicalizeDriftPair(EMR, accepted, removed, UNDECLARED)
+    ).not.toHaveProperty('aws.ManagedScalingPolicy');
   });
 });

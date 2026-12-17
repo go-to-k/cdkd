@@ -18,6 +18,7 @@ import {
   type ResourceImportResult,
   type ResourceNotFound,
   type ResourceIdentityVerdict,
+  type ReadCurrentStateContext,
   RESOURCE_NOT_FOUND,
 } from '../../../types/resource.js';
 import { TERMINAL_STATES, CLUSTER_ID_PATTERN } from './shared.js';
@@ -214,8 +215,9 @@ export async function describeClusterOrUndefined(
  * `PlacementGroupConfigs`, `Applications`, and the top-level scalar fields
  * `DescribeCluster` returns directly. `AutoTerminationPolicy` and
  * `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own `Get*`
- * call, each only when the template declares it (the comparison skips an
- * undeclared one), alongside the instance list read. What no read returns
+ * call, alongside the instance list read: when the template declares it, and
+ * on a read against a recorded drift baseline even when it does not
+ * ({@link readsUndeclaredPolicies}, go-to-k/cdkd#8554). What no read returns
  * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) is
  * declared in `getDriftUnknownPaths`. The declared `Steps` and
  * `BootstrapActions` are read with `ListSteps` / `ListBootstrapActions`, each
@@ -234,7 +236,8 @@ export async function readCurrentState(
   physicalId: string,
   _logicalId: string,
   _resourceType: string,
-  properties?: Record<string, unknown>
+  properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const cluster = await this.describeClusterOrUndefined(physicalId);
   if (!cluster) return undefined;
@@ -245,6 +248,7 @@ export async function readCurrentState(
   let instanceGroups: InstanceGroup[] = [];
   let instanceFleets: InstanceFleet[] = [];
   const declares = (key: string): boolean => properties?.[key] != null;
+  const undeclared = readsUndeclaredPolicies(context);
   let policies: Record<string, unknown>;
   let lists: Record<string, unknown>;
   try {
@@ -256,10 +260,15 @@ export async function readCurrentState(
         : this.listInstanceGroups(physicalId).then((groups) => {
             instanceGroups = groups;
           }),
-      readDeclaredPolicies.call(this, physicalId, {
-        autoTermination: declares('AutoTerminationPolicy'),
-        managedScaling: declares('ManagedScalingPolicy'),
-      }),
+      readDeclaredPolicies.call(
+        this,
+        physicalId,
+        {
+          autoTermination: declares('AutoTerminationPolicy') ? 'declared' : undeclared,
+          managedScaling: declares('ManagedScalingPolicy') ? 'declared' : undeclared,
+        },
+        context?.driftBaseline
+      ),
       // go-to-k/cdkd#8510: ListSteps / ListBootstrapActions, each only when declared.
       readDeclaredLists.call(this, physicalId, properties, cluster.Status?.Timeline?.ReadyDateTime),
     ]);
@@ -330,6 +339,32 @@ export async function readCurrentState(
 
 const POLICY_KEYS = ['AutoTerminationPolicy', 'ManagedScalingPolicy'] as const;
 
+/** How one policy is read: not at all, as the template declares it, or undeclared. */
+type PolicyRead = false | 'declared' | 'undeclared';
+
+/**
+ * go-to-k/cdkd#8554: whether this read also reads a policy the template does
+ * not declare. Only a read against a recorded drift baseline does
+ * (`context.driftBaseline`, which `buildReadCurrentStateContext` sets from
+ * the record's own `observedProperties` for `cdkd drift`, its `--revert`,
+ * `state refresh-observed` and `import`), never
+ * one right after cdkd's own write (`afterOwnWrite`: the deploy's capture and
+ * the rollback replay's refresh) nor any other deploy-time read, which pass
+ * no drift baseline. So `deploy` makes no extra call: its capture records no
+ * undeclared policy, which `getDriftAbsentMeansDefaultKeys` compares as unset.
+ * EMR gives a cluster created through the API without a policy none: both
+ * `Get*Policy` calls answer empty, with no error (measured us-east-1,
+ * 2026-12-17, on five API-created clusters; the console, not the API, adds
+ * its default auto-termination policy).
+ */
+export function readsUndeclaredPolicies(
+  context: ReadCurrentStateContext | undefined
+): 'undeclared' | false {
+  return context?.driftBaseline !== undefined && context.afterOwnWrite !== true
+    ? 'undeclared'
+    : false;
+}
+
 /**
  * The unsettled-update read (go-to-k/cdkd#6854): `readCurrentState` with each
  * unsettled policy read whether or not the record declares it, its removed
@@ -378,22 +413,35 @@ export async function readUnsettled(
  * `elasticmapreduce:Get*Policy`, a throttle) leaves only that key out, with a
  * warning naming the error class: the rest of the readback stands, and
  * `canonicalizeDriftPair` leaves the key uncompared on that read.
+ *
+ * go-to-k/cdkd#8554: an `'undeclared'` read emits a policy only while one is
+ * set, and nothing for an unset one: a baseline recorded from this read
+ * (`state refresh-observed`) then lacks the key, which drift compares
+ * against unset, where a recorded `{}` would be an undeclared key captured
+ * empty, which drift never compares (`undeclaredEmptyObservedKeys`). A failed
+ * read (`InvalidRequestException` included: the template never asked for the
+ * policy, so its read never fails the cluster's) emits the drift baseline's
+ * value, so the key is not compared on that read and a refresh keeps it.
  */
 async function readDeclaredPolicies(
   this: EMRClusterProvider,
   clusterId: string,
-  wanted: { autoTermination: boolean; managedScaling: boolean }
+  wanted: { autoTermination: PolicyRead; managedScaling: PolicyRead },
+  driftBaseline?: Readonly<Record<string, unknown>>
 ): Promise<Record<string, unknown>> {
   const readOne = <T extends object>(
     key: string,
     action: string,
+    mode: PolicyRead,
     send: () => Promise<T | undefined>
   ): Promise<{ value: T | undefined } | undefined> =>
     send().then(
       (value) => ({ value }),
       (err: unknown) => {
-        // The cluster left between the Describe and this read: fail the read.
-        if (err instanceof InvalidRequestException) throw err;
+        // A declared read fails the cluster's read on an InvalidRequestException
+        // (the cluster left between the Describe and this read); an undeclared
+        // one only leaves its key out, as on any other error.
+        if (err instanceof InvalidRequestException && mode === 'declared') throw err;
         const name = (err as { name?: unknown } | null)?.name;
         const errorClass =
           typeof name === 'string' && /^[A-Za-z0-9]{1,64}$/.test(name) ? name : 'an error';
@@ -406,14 +454,14 @@ async function readDeclaredPolicies(
     );
   const [autoTermination, managedScaling] = await Promise.all([
     wanted.autoTermination
-      ? readOne('AutoTerminationPolicy', 'GetAutoTerminationPolicy', () =>
+      ? readOne('AutoTerminationPolicy', 'GetAutoTerminationPolicy', wanted.autoTermination, () =>
           this.getClient()
             .send(new GetAutoTerminationPolicyCommand({ ClusterId: clusterId }))
             .then((resp) => resp.AutoTerminationPolicy)
         )
       : Promise.resolve(undefined),
     wanted.managedScaling
-      ? readOne('ManagedScalingPolicy', 'GetManagedScalingPolicy', () =>
+      ? readOne('ManagedScalingPolicy', 'GetManagedScalingPolicy', wanted.managedScaling, () =>
           this.getClient()
             .send(new GetManagedScalingPolicyCommand({ ClusterId: clusterId }))
             .then((resp) => resp.ManagedScalingPolicy)
@@ -421,12 +469,27 @@ async function readDeclaredPolicies(
       : Promise.resolve(undefined),
   ]);
   const out: Record<string, unknown> = {};
-  if (autoTermination !== undefined) {
-    out['AutoTerminationPolicy'] = structuredClone(autoTermination.value ?? {});
-  }
-  if (managedScaling !== undefined) {
-    out['ManagedScalingPolicy'] = structuredClone(managedScaling.value ?? {});
-  }
+  const emit = (
+    key: string,
+    mode: PolicyRead,
+    read: { value: object | undefined } | undefined
+  ): void => {
+    if (mode === false) return;
+    if (mode === 'declared') {
+      if (read !== undefined) out[key] = structuredClone(read.value ?? {});
+      return;
+    }
+    if (read === undefined) {
+      const recorded = driftBaseline?.[key];
+      if (recorded !== undefined) out[key] = structuredClone(recorded);
+      return;
+    }
+    if (read.value !== undefined && Object.keys(read.value).length > 0) {
+      out[key] = structuredClone(read.value);
+    }
+  };
+  emit('AutoTerminationPolicy', wanted.autoTermination, autoTermination);
+  emit('ManagedScalingPolicy', wanted.managedScaling, managedScaling);
   return out;
 }
 
