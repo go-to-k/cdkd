@@ -39,7 +39,15 @@
 #      the removal and send it again: no description now and 60 s later,
 #      nothing unsettled. A pre-#8464 binary's patch is empty, it returns at
 #      once, and the late write stays.
-#   6. destroy — the window, and the state file, are gone.
+#   6. forward-removal-revert (go-to-k/cdkd#8493): from the base values, a
+#      deploy that removes the description fails on the refused queue and
+#      rolls back at once, while SSM's write of the removal is still pending
+#      (13-43 s measured). The revert must re-add the description and confirm
+#      it: 'mw base' now and 60 s later. A pre-#8493 binary's re-add is a
+#      handler no-op over the lagging read, and the removal lands after it.
+#      The lag cannot be forced, so a pre-fix run fails only when the removal
+#      was still pending at the revert.
+#   7. destroy — the window, and the state file, are gone.
 #
 # Required env vars:
 #   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
@@ -340,8 +348,24 @@ case "$(unsettled_of)" in
 esac
 echo "    OK: the removal was confirmed and sent again over the late write"
 
-# --- Arm 6: destroy ------------------------------------------------------
-echo "==> Arm 6: destroy"
+# --- Arm 6: forward-removal-revert ---------------------------------------
+echo "==> Arm 6 (forward-removal-revert): deploy base, then a failing deploy removing the description rolls back"
+deploy_phase base
+for _ in $(seq 1 45); do
+  [ "$(mw_desc)" = "mw base" ] && break
+  sleep 2
+done
+assert_eq "arm 6: AWS description after the base deploy (premise)" "mw base" "$(mw_desc)"
+expect_failed_deploy "arm 6" nodescfail
+assert_eq "arm 6: AWS description after the automatic rollback" "mw base" "$(mw_desc)"
+sleep 60
+assert_eq "arm 6: AWS description 60 s later (the removal did not land after the rollback)" "mw base" "$(mw_desc)"
+assert_eq "arm 6: record description after the rollback" "mw base" \
+  "$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::SSM::MaintenanceWindow") | .properties.Description] | first // ""')"
+echo "    OK: the rollback re-added the description over the pending removal"
+
+# --- Arm 7: destroy ------------------------------------------------------
+echo "==> Arm 7: destroy"
 MW_ID="$(mw_id)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" \
@@ -349,4 +373,4 @@ assert_gone_within 120 "maintenance window ${MW_ID} still exists after destroy" 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 
-echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 6 arms passed"
+echo "[verify] PASS — a Cloud Control update left unapplied on its read-back is re-sent and rolled back (go-to-k/cdkd#8098), all 7 arms passed"
