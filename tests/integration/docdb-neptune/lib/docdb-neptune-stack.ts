@@ -232,6 +232,13 @@ export class DocdbNeptuneStack extends cdk.Stack {
       pendingWindow: cdk.Duration.days(7),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    // go-to-k/cdkd#8510: the cluster declares the key by this alias's ARN, so
+    // drift against the template baseline resolves it through KMS DescribeKey.
+    const docdbSecretAlias = new kms.Alias(this, 'DocdbSecretAlias', {
+      aliasName: `alias/${this.stackName}-docdb-secret-8510`,
+      targetKey: docdbSecretKey,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
     const docdbManagedCluster = new docdb.CfnDBCluster(this, 'DocdbManagedCluster', {
       masterUsername: 'cdkdadmin',
       dbSubnetGroupName: docdbDualSubnetGroup.ref,
@@ -242,12 +249,13 @@ export class DocdbNeptuneStack extends cdk.Stack {
     docdbManagedCluster.addDependency(docdbDualSubnetGroup);
     // Keeps the key deleted AFTER the cluster once the removal drops the Ref.
     docdbManagedCluster.node.addDependency(docdbSecretKey);
+    docdbManagedCluster.node.addDependency(docdbSecretAlias);
     docdbManagedCluster.addPropertyOverride('ManageMasterUserPassword', true);
     docdbManagedCluster.addPropertyOverride('CopyTagsToSnapshot', true);
     docdbManagedCluster.addPropertyOverride('NetworkType', 'DUAL');
     docdbManagedCluster.addPropertyOverride('StorageType', 'iopt1');
     if (!isRemoval) {
-      docdbManagedCluster.addPropertyOverride('MasterUserSecretKmsKeyId', docdbSecretKey.keyArn);
+      docdbManagedCluster.addPropertyOverride('MasterUserSecretKmsKeyId', docdbSecretAlias.aliasArn);
     }
     if (isBackfillUpdate || isRemoval) {
       docdbManagedCluster.addPropertyOverride('RotateMasterUserPassword', true);
