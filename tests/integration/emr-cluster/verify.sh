@@ -1699,6 +1699,16 @@ if [ "${MSP_BEFORE}" != "[]" ]; then
   echo "FAIL [8554]: ManagedScalingPolicy reported on a cluster whose template never declared it: ${MSP_BEFORE}" >&2
   exit 1
 fi
+# The baseline a drift-path read records (review of PR #8556): an unset
+# undeclared policy must not be recorded as a captured-empty `{}`, which drift
+# never compares, so the put below must still be reported.
+node "${LOCAL_DIST}" state refresh-observed "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
+  || { echo "FAIL [8554]: state refresh-observed exited non-zero" >&2; exit 1; }
+REFRESHED_MSP="$(state_query 'JSON.stringify(st.resources["Cluster"]?.observedProperties?.ManagedScalingPolicy ?? null)')"
+if [ "${REFRESHED_MSP}" != "null" ]; then
+  echo "FAIL [8554]: state refresh-observed recorded an unset ManagedScalingPolicy as ${REFRESHED_MSP}" >&2
+  exit 1
+fi
 aws emr put-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
   --managed-scaling-policy 'ComputeLimits={UnitType=Instances,MinimumCapacityUnits=2,MaximumCapacityUnits=2}' \
   || { echo "FAIL [8554]: put-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
