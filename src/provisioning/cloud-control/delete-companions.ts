@@ -483,14 +483,15 @@ async function canaryCompanions(
   sink.billing = 'each layer version is kept as Lambda code storage until it is deleted';
   // After the delete: no deadline signal (the pre-delete read is over).
   const lambda = deps.clients.lambda();
-  sink.after = async () => {
+  sink.after = async (signal) => {
     const versions: number[] = [];
     let marker: string | undefined;
     do {
       let page: { LayerVersions?: Array<{ Version?: number }>; NextMarker?: string };
       try {
         page = (await lambda.send(
-          new ListLayerVersionsCommand({ LayerName: layerName, Marker: marker })
+          new ListLayerVersionsCommand({ LayerName: layerName, Marker: marker }),
+          signal !== undefined ? { abortSignal: signal } : undefined
         )) as typeof page;
       } catch (error) {
         if (isNotFound(error)) break;
