@@ -89,6 +89,7 @@ import { withCcRemovalReadBackResets } from '../cc-eni-allocation-removals.js';
 import { dropDeclaredReadOnlyPaths } from '../cc-declared-read-only-paths.js';
 import { carryPurpose, updateLiveModelOf } from './update-live-read.js';
 import { withInstanceDeleteOnTerminationOps } from './ec2-instance-block-devices.js';
+import { keysCarryingNoWriteOnlyValue } from './nested-write-only-keys.js';
 import {
   applyClearedSiblings,
   clearedSiblingBudgetOf,
@@ -318,7 +319,6 @@ export async function applyUpdateInIdLogScope(
     // read, unchanged or not. A CHANGED one is still re-added -- Cloud
     // Control refuses that too (no patch can express it), and the `add`
     // gets its refusal naming the create-only path (go-to-k/cdkd#4423).
-    //
     // go-to-k/cdkd#6709, #6788: nor is an UNCHANGED key the type's handler keeps
     // without it and acts on when re-sent (a Lambda function's `Code`, unless
     // `Architectures` changes); see the table. A key whose declared sibling is
@@ -330,6 +330,9 @@ export async function applyUpdateInIdLogScope(
       logicalId,
       physicalId
     );
+    // #8485: left out while unchanged (see the helper), so #8175 / #8181 recover them as readable.
+    const readable = keysCarryingNoWriteOnlyValue(resourceType, cleanProperties, context);
+    const resentWriteOnly = new Set([...writeOnlyProperties].filter((k) => !readable.has(k)));
     if (writeOnlyProperties.size > 0) {
       // #8380: revert grafts declared write-only leaves only onto the desired
       // AWS read. Ignore those leaves in the tag-only comparison, but keep a
@@ -347,10 +350,10 @@ export async function applyUpdateInIdLogScope(
           )(previous);
         }
       }
-      const keptOnPreviousSide = getTopLevelKeysHoldingUnreadableCreateOnly(
-        resourceType,
-        cleanProperties
-      );
+      const keptWhileUnchanged = new Set([
+        ...getTopLevelKeysHoldingUnreadableCreateOnly(resourceType, cleanProperties),
+        ...readable,
+      ]);
       const keptWhenOmitted = getWriteOnlyKeysKeptWhenOmitted(
         resourceType,
         cleanProperties,
@@ -379,7 +382,7 @@ export async function applyUpdateInIdLogScope(
           continue;
         }
         if (
-          (keptOnPreviousSide.has(propertyName) || keptWhenOmitted.has(propertyName)) &&
+          (keptWhileUnchanged.has(propertyName) || keptWhenOmitted.has(propertyName)) &&
           isDeepStrictEqual(previous, desired)
         ) {
           continue;
@@ -743,7 +746,7 @@ export async function applyUpdateInIdLogScope(
           send: absentDeclaredKeyResender({
             desired: cleanProperties,
             previous: cleanPreviousProperties,
-            writeOnly: writeOnlyProperties,
+            writeOnly: resentWriteOnly,
             schema: async () => {
               const [createOnly, readOnly] = await Promise.all([
                 getCreateOnlyPropertyPaths(resourceType),
@@ -904,7 +907,7 @@ export async function applyUpdateInIdLogScope(
         readModelOmitted: context?.readModelOmittedKeys,
         live: result.attributes,
         sent,
-        writeOnly: writeOnlyProperties,
+        writeOnly: resentWriteOnly,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         replayingState: context?.replayingState,
         budget: clearedSiblingBudgetOf(idLog),

@@ -32,7 +32,7 @@
   ONE line (a newline inside `bash -c` starts a new command), and guard it:
   `FILES=$(grep -rl ... | tr '\n' ' ')`, then
   `[ -n "$FILES" ] && bash -c "vp test run --maxWorkers=2 $FILES"`. Over 20
-  files goes `rx -- vp test run <files>`, never local (#8391).
+  files is never run locally: push and read the PR's CI (#8391).
 - **An IN-PLACE run ends with its lane branch still reading as unmerged**, since a
   squash-merged branch stays ahead of `origin/main`. Removing that worktree is
   forbidden (SKILL.md "Launch mode"): confirm the PR is MERGED and clear the tree
