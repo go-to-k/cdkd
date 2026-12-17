@@ -309,6 +309,10 @@ resource alone. The refusals are:
 - `AWS::EC2::Route`: a bag that names another route than the physical id.
 - `AWS::IAM::Policy`: a PolicyName other than the one the policy is recorded
   under (a rename would put the policy under the new name and remove the old).
+- `AWS::FSx::FileSystem`: a variant-block member that `UpdateFileSystem`
+  cannot change, such as a member of an OpenZFS `RootVolumeConfiguration`
+  changed on the root volume out of band. The order in which AWS lists the
+  root volume's NFS clients and quotas is not a change.
 - `AWS::S3Tables::Table`: a `StorageClassConfiguration` that differs from the
   live one. No API changes a table's storage class after creation.
 
