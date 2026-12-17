@@ -3236,6 +3236,11 @@
       ]
     },
     {
+      "name": "redshift-serverless-snapshot-copy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ref-shape-compound-cc-ids",
       "annotated": false,
       "scenarios": []
@@ -5282,6 +5287,7 @@
     "recreate-target-readers",
     "recreate-via-cc-api",
     "recreate-via-sdk-provider",
+    "redshift-serverless-snapshot-copy",
     "ref-shape-compound-cc-ids",
     "ref-shape-vector-namespace-attachment",
     "refactor-command",

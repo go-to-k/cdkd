@@ -561,6 +561,7 @@
         "recreate-via-sdk-provider",
         "redacted-delete-address",
         "redshift-cluster-getatt",
+        "redshift-serverless-snapshot-copy",
         "ref-shape-compound-cc-ids",
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
@@ -1408,6 +1409,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "redshift-cluster-getatt",
+        "redshift-serverless-snapshot-copy",
         "ref-shape-compound-cc-ids",
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
@@ -1628,7 +1630,8 @@
         "local-invoke-aws-emulator-mixed-cfn",
         "local-run-task",
         "local-run-task-multi-container",
-        "rds-dbinstance-backup-replication"
+        "rds-dbinstance-backup-replication",
+        "redshift-serverless-snapshot-copy"
       ]
     },
     {
@@ -2170,6 +2173,7 @@
         "recreate-via-sdk-provider",
         "redacted-delete-address",
         "redshift-cluster-getatt",
+        "redshift-serverless-snapshot-copy",
         "ref-shape-compound-cc-ids",
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
@@ -2978,6 +2982,7 @@
         "recreate-via-sdk-provider",
         "redacted-delete-address",
         "redshift-cluster-getatt",
+        "redshift-serverless-snapshot-copy",
         "ref-shape-compound-cc-ids",
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
@@ -3771,6 +3776,7 @@
         "recreate-via-sdk-provider",
         "redacted-delete-address",
         "redshift-cluster-getatt",
+        "redshift-serverless-snapshot-copy",
         "ref-shape-compound-cc-ids",
         "ref-shape-vector-namespace-attachment",
         "refactor-command",
