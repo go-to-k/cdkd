@@ -369,7 +369,7 @@ describe('a witness AWS is still removing (#8541)', () => {
   it('is waited for before DeleteTable, which refuses while it is listed', async () => {
     const shape = shapes().find((s) => s.witnesses.length > 0)!;
     seed({ shape, autoScaling: false, protectedReplicas: false, removeProtection: false });
-    h.world.witnessLinger = 1;
+    h.world.witnessLinger = 3;
     h.ambientRegion = shape.home;
     await new DynamoDBGlobalTableProvider().delete('Table', TABLE, TYPE, undefined, {
       expectedRegion: shape.home,
