@@ -333,17 +333,14 @@ wait_built_8510() { # usage: wait_built_8510 <label>: poll until the rebuild end
   local st=""
   for _ in $(seq 1 90); do
     st="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
-      --region "${REGION}" --query 'state' --output text)" || {
-      echo "FAIL: $1: get-microvm-image failed (#8510)" >&2
-      exit 1
-    }
+      --region "${REGION}" --query 'state' --output text)" || return 1
     case "${st}" in UPDATED|CREATED) return 0 ;; UPDATE_FAILED) break ;; esac
     sleep 10
   done
   echo "FAIL: $1: the image ended '${st}', expected UPDATED (#8510)" >&2
   exit 1
 }
-wait_built_8510 "out-of-band rebuild"
+wait_built_8510 "out-of-band rebuild" || { echo "FAIL: reading the image state failed during the out-of-band rebuild (#8510)" >&2; exit 1; }
 set +e
 DRIFT_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>/dev/null)"
 DRIFT_8510_RC=$?
@@ -361,7 +358,7 @@ echo "    out-of-band rebuild reported: ${DRIFT_8510_PATHS}"
 
 echo "==> Phase 1c': drift --revert rebuilds from the recorded configuration (#8510)"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
-wait_built_8510 "reverting rebuild"
+wait_built_8510 "reverting rebuild" || { echo "FAIL: reading the image state failed during the reverting rebuild (#8510)" >&2; exit 1; }
 REVERTED_8510="$(aws lambda-microvms get-microvm-image --image-identifier "${IMAGE_ARN}" \
   --region "${REGION}" --query 'latestActiveImageVersion' --output text)"
 REVERTED_8510_CFG="$(aws lambda-microvms get-microvm-image-version --image-identifier "${IMAGE_ARN}" \
