@@ -97,6 +97,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
+  # Phase 1d's local state copies (issue #8510), on every exit and signal.
+  rm -f "${STATE_1D_ORIG:-}" "${STATE_1D_EDIT:-}" "${DRIFT_1D_ERR:-}"
   if [ -x "${LOCAL_DIST}" ] || [ -f "${LOCAL_DIST}" ]; then
     if [ -n "${STATE_BUCKET:-}" ]; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes >/dev/null 2>&1
@@ -306,8 +308,6 @@ echo "==> Phase 1d: a record naming the other default-policy type is DefaultPoli
 STATE_1D_ORIG="$(mktemp)"
 STATE_1D_EDIT="$(mktemp)"
 DRIFT_1D_ERR="$(mktemp)"
-# The local state copies go on every exit, a failed one included.
-trap 'rm -f "${STATE_1D_ORIG}" "${STATE_1D_EDIT}" "${DRIFT_1D_ERR}"; cleanup' EXIT
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_1D_ORIG}" --region "${REGION}" >/dev/null
 jq --arg pid "${DEFAULT_POLICY_ID_P1}" '
   .resources |= with_entries(
@@ -345,7 +345,6 @@ drift_rc=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || drift_rc=$?
 [ "${drift_rc}" -eq 0 ] || { echo "FAIL: expected zero drift once the record is put back (#8510), drift exited ${drift_rc}" >&2; exit 1; }
 rm -f "${STATE_1D_ORIG}" "${STATE_1D_EDIT}" "${DRIFT_1D_ERR}"
-trap cleanup EXIT
 echo "    revert refused, policy untouched (VOLUME), drift clean once the record is put back"
 
 # --- Phase 2: in-place update (state/description/tags) ------------------
