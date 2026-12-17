@@ -343,7 +343,16 @@ export async function deleteStackResource(
     //      (`max(getMinResourceTimeoutMs(), globalCli)`).
     //   3. CLI global default (`--resource-timeout 30m`).
     //   4. compile-time default (DEFAULT_RESOURCE_*_MS).
-    const providerMinTimeoutMs = provider.getMinResourceTimeoutMs?.() ?? 0;
+    // The type and the delete's own context let the Cloud Control provider
+    // report the floor of the SDK delegate it hands this delete to
+    // (go-to-k/cdkd#8549); an SDK provider ignores them.
+    const providerMinTimeoutMs =
+      provider.getMinResourceTimeoutMs?.(resource.resourceType, {
+        ...(ctx.removeProtection === true && { removeProtection: true }),
+        ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
+        deletionPolicy: policy ?? 'Delete',
+        ...(ctx.skipFinalSnapshot === true && { skipFinalSnapshot: true }),
+      }) ?? 0;
     const warnAfterMs =
       ctx.resourceWarnAfterByType?.[resource.resourceType] ??
       ctx.resourceWarnAfterMs ??

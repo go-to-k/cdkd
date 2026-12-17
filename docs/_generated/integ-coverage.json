@@ -1848,7 +1848,6 @@
       ],
       "signals": {
         "cc-protection-flip": [
-          "l1",
           "literal"
         ],
         "cc-update-read-back-defaults": [

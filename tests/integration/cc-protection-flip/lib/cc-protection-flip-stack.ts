@@ -27,21 +27,23 @@ import * as logs from 'aws-cdk-lib/aws-logs';
  * cluster, so the shell form verifies the protection flip without paying
  * for a regional Aurora / DocDB cluster.
  *
- * go-to-k/cdkd#8549: three types whose protection only their SDK provider
- * can lift (`AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable`,
- * `AWS::Logs::LogGroup`) are created through the SDK provider unprotected,
+ * go-to-k/cdkd#8549: two types whose protection only their SDK provider can
+ * lift (`AWS::DynamoDB::Table`, `AWS::Logs::LogGroup`) are created through
+ * the SDK provider unprotected,
  * then moved onto Cloud Control with `--recreate-via-cc-api` under
  * `CDKD_TEST_UPDATE=true`, which also turns their protection on (the move
  * deletes the SDK-created copy first, which protection would block).
  * `destroy --remove-protection` must hand each to its SDK provider, pinned to
  * the Cloud Control region, which lifts the protection `DeleteResource`
- * cannot.
+ * cannot. `AWS::DynamoDB::GlobalTable` has no arm: `--recreate-via-cc-api`
+ * refuses multi-region types, and the SDK provider leaves only multi-region
+ * or cross-account properties to Cloud Control, so no single-region template
+ * puts one there; its hand-off is unit-tested.
  *
  * covers: AWS::DynamoDB::Table
- * covers: AWS::DynamoDB::GlobalTable
  * covers: AWS::Logs::LogGroup
  *
- * The graph, both global clusters, the tables and the log group have
+ * The graph, both global clusters, the table and the log group have
  * deterministic names and the other two carry a deterministic tag /
  * description so verify.sh's cleanup can discover leftovers without state.
  */
@@ -90,15 +92,6 @@ export class CcProtectionFlipStack extends cdk.Stack {
       deletionProtectionEnabled: moved,
     });
     table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-
-    const globalTable = new dynamodb.CfnGlobalTable(this, 'ProtGlobalTable', {
-      tableName: 'cdkd-ccprot-globaltable',
-      attributeDefinitions: [{ attributeName: 'pk', attributeType: 'S' }],
-      keySchema: [{ attributeName: 'pk', keyType: 'HASH' }],
-      billingMode: 'PAY_PER_REQUEST',
-      replicas: [{ region: this.region, deletionProtectionEnabled: moved }],
-    });
-    globalTable.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     const logGroup = new logs.CfnLogGroup(this, 'ProtLogGroup', {
       logGroupName: 'cdkd-ccprot-loggroup',

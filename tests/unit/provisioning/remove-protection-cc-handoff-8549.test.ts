@@ -20,7 +20,10 @@ const AMBIENT_REGION = 'us-east-1';
 const h = vi.hoisted(() => ({
   /** Every send any faked client made: its region, the command name and input. */
   sends: [] as Array<{ region: string; name: string; input: Record<string, unknown> }>,
-  respond: { fn: (_name: string, _input: Record<string, unknown>): Promise<unknown> => Promise.resolve({}) },
+  respond: {
+    fn: (_name: string, _input: Record<string, unknown>, _region: string): Promise<unknown> =>
+      Promise.resolve({}),
+  },
   ccSend: vi.fn(),
   ambientSend: vi.fn(),
 }));
@@ -35,7 +38,7 @@ function fakeClientModule(path: string, clientName: string) {
         return {
           send: (command: { constructor: { name: string }; input: Record<string, unknown> }) => {
             h.sends.push({ region, name: command.constructor.name, input: command.input });
-            return h.respond.fn(command.constructor.name, command.input);
+            return h.respond.fn(command.constructor.name, command.input, region);
           },
           destroy: vi.fn(),
           config: { region: () => Promise.resolve(region) },
@@ -95,6 +98,13 @@ import {
   deleteTableRetryDelays as globalTableRetryDelays,
 } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { LogsLogGroupProvider } from '../../../src/provisioning/providers/logs-loggroup-provider.js';
+import {
+  REMOVE_PROTECTION_SDK_DELETE_FAMILIES,
+  SDK_DELETE_FAMILIES,
+  SNAPSHOT_SDK_DELETE_FAMILIES,
+} from '../../../src/provisioning/cloud-control/delete-guards.js';
+import { DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS } from '../../../src/provisioning/providers/dynamodb-delete-budget.js';
+import type { DeleteContext } from '../../../src/provisioning/region-check.js';
 
 const NAME = 'orders-8549';
 
@@ -276,5 +286,114 @@ describe.each(CASES)('go-to-k/cdkd#8549: Cloud Control-routed $type', (c) => {
     await c.make().delete('R', NAME, c.type, {}, { expectedRegion: AMBIENT_REGION });
     expect(h.ambientSend).toHaveBeenCalled();
     expect(h.sends.filter((s) => s.name === c.del)).toHaveLength(0);
+  });
+});
+
+describe('go-to-k/cdkd#8549: a Cloud Control-routed global table with a replica in another region', () => {
+  const REPLICA_REGION = 'ap-northeast-1';
+
+  it('flips and drops the replica through its own region, and the local table through the Cloud Control region', async () => {
+    const protection = new Map<string, boolean>([
+      [CC_REGION, true],
+      [REPLICA_REGION, true],
+    ]);
+    let deleted = false;
+    h.respond.fn = (name, input, region) => {
+      switch (name) {
+        case 'DescribeTableCommand':
+          if (deleted) {
+            return Promise.reject(
+              new DdbNotFound({ message: 'Requested resource not found', $metadata: {} })
+            );
+          }
+          return Promise.resolve({
+            Table: {
+              TableName: NAME,
+              TableStatus: 'ACTIVE',
+              DeletionProtectionEnabled: protection.get(region) === true,
+              GlobalSecondaryIndexes: [],
+              Replicas: [...protection.keys()].map((r) => ({
+                RegionName: r,
+                ReplicaStatus: 'ACTIVE',
+              })),
+            },
+          });
+        case 'UpdateTableCommand': {
+          const drops = (input['ReplicaUpdates'] as Array<{ Delete?: { RegionName: string } }>) ?? [];
+          for (const d of drops) if (d.Delete) protection.delete(d.Delete.RegionName);
+          if (typeof input['DeletionProtectionEnabled'] === 'boolean') {
+            protection.set(region, input['DeletionProtectionEnabled']);
+          }
+          return Promise.resolve({});
+        }
+        case 'DeleteTableCommand':
+          deleted = true;
+          return Promise.resolve({});
+        case 'DescribeScalableTargetsCommand':
+          return Promise.resolve({ ScalableTargets: [] });
+        case 'DescribeScalingPoliciesCommand':
+          return Promise.resolve({ ScalingPolicies: [] });
+        default:
+          return Promise.resolve({});
+      }
+    };
+
+    await new CloudControlProvider().delete('R', NAME, 'AWS::DynamoDB::GlobalTable', {}, {
+      expectedRegion: CC_REGION,
+      deletionPolicy: 'Delete',
+      removeProtection: true,
+    });
+
+    expect(ccDeleteResourceSent()).toBe(false);
+    expect(h.ambientSend).not.toHaveBeenCalled();
+    const flipsOff = h.sends.filter(
+      (s) => s.name === 'UpdateTableCommand' && s.input['DeletionProtectionEnabled'] === false
+    );
+    expect(flipsOff.map((s) => s.region).sort()).toEqual([REPLICA_REGION, CC_REGION].sort());
+    // The drop is the source table's call, in the Cloud Control region.
+    const drops = h.sends.filter(
+      (s) => s.name === 'UpdateTableCommand' && s.input['ReplicaUpdates'] !== undefined
+    );
+    expect(drops.map((s) => s.region)).toEqual([CC_REGION]);
+    expect(h.sends.filter((s) => s.name === 'DeleteTableCommand').map((s) => s.region)).toEqual([
+      CC_REGION,
+    ]);
+    // Auto-scaling teardown: the replica's in its region, the local in the Cloud Control one.
+    const scaling = h.sends.filter((s) => s.name === 'DeregisterScalableTargetCommand');
+    expect(new Set(scaling.map((s) => s.region))).toEqual(new Set([REPLICA_REGION, CC_REGION]));
+    // Nothing reached a third region.
+    expect(new Set(h.sends.map((s) => s.region))).toEqual(new Set([REPLICA_REGION, CC_REGION]));
+  });
+});
+
+describe('go-to-k/cdkd#8549: the Cloud Control provider reports a hand-off delegate\'s deadline floor', () => {
+  // Every type some hand-off table names, with the context that hands it off.
+  const HANDED_OFF: ReadonlyArray<[string, DeleteContext]> = [
+    ...[...SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [t, { deletionPolicy: 'Delete' }]),
+    ...[...SNAPSHOT_SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [
+      t,
+      { deletionPolicy: 'Snapshot', finalSnapshotIdentifier: 'snap-1' },
+    ]),
+    ...[...REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()].map((t): [string, DeleteContext] => [
+      t,
+      { deletionPolicy: 'Delete', removeProtection: true },
+    ]),
+  ];
+
+  it.each(HANDED_OFF)("%s: the floor is the built delegate's own", async (type, context) => {
+    const cc = new CloudControlProvider();
+    const delegate = await cc.sdkDeleteDelegateInCcRegion(type, 'R', 'r-1');
+    expect(cc.getMinResourceTimeoutMs(type, context)).toBe(delegate.getMinResourceTimeoutMs?.() ?? 0);
+  });
+
+  it('a DynamoDB table keeps its 30-minute floor under --remove-protection, and only when handed off', () => {
+    const cc = new CloudControlProvider();
+    for (const type of ['AWS::DynamoDB::Table', 'AWS::DynamoDB::GlobalTable']) {
+      expect(cc.getMinResourceTimeoutMs(type, { deletionPolicy: 'Delete', removeProtection: true })).toBe(
+        DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS
+      );
+      expect(cc.getMinResourceTimeoutMs(type, { deletionPolicy: 'Delete' })).toBe(0);
+    }
+    expect(cc.getMinResourceTimeoutMs()).toBe(0);
   });
 });
