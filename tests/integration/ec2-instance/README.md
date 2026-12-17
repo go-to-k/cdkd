@@ -36,6 +36,10 @@ Minimal EC2 Instance deployment example for cdkd.
   gp3 data volume encrypted with a fixture-owned KMS key and 3500 IOPS; `verify.sh` reads the volume
   back with `DescribeVolumes` and asserts the key and the IOPS, then that destroy leaves the key
   pending deletion
+- `NetworkInterfaces` drift (issue #8510): `PublicInstance`'s interface declares a description;
+  `verify.sh` changes it out of band and expects `cdkd drift` to report `NetworkInterfaces`, the
+  `drift --revert` to refuse it (create-only) without a write, and drift to compare clean once the
+  description is restored
 - Updating an instance in place (issue #5446): `verify.sh` Phase 1h redeploys with
   `CDKD_TEST_UPDATE_5446=true`, which changes `InstanceType` (t3.micro to t3.small), moves the
   instance to a second security group and adds `UserData`. As in CloudFormation, the same instance
