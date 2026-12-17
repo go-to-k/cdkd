@@ -494,10 +494,63 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
           await changes(undeclared, observed, await read(MEASURED_VOLUME, undeclared))
         ).toEqual([]);
       });
+
+      // `drift --accept` writes only the accepted leaf into the baseline, so
+      // the block is then held but partial; the rest is still completed.
+      it('compares clean after drift --accept wrote one accepted member into it', async () => {
+        const observed = await legacy();
+        const aws = await read({ ...MEASURED_VOLUME, DataCompressionType: 'ZSTD' });
+        const accepted = structuredClone(observed);
+        (accepted['OpenZFSConfiguration'] as Record<string, unknown>)['RootVolumeConfiguration'] = {
+          DataCompressionType: 'ZSTD',
+        };
+        expect(await changes(TEMPLATE, accepted, aws)).toEqual([]);
+        // ...and a member changed afterwards is still reported.
+        const later = await read({
+          ...MEASURED_VOLUME,
+          DataCompressionType: 'ZSTD',
+          ReadOnly: true,
+        });
+        expect(await changes(TEMPLATE, accepted, later)).toEqual([
+          'OpenZFSConfiguration.RootVolumeConfiguration.ReadOnly',
+        ]);
+      });
     });
   });
 
   describe('canonicalizeDriftPair', () => {
+    it('fills only the declared members a held block lacks and the readback holds', async () => {
+      const baseline = {
+        OpenZFSConfiguration: { RootVolumeConfiguration: { DataCompressionType: 'ZSTD' } },
+      };
+      const out = await provider.canonicalizeDriftPair(
+        TYPE,
+        baseline,
+        {
+          OpenZFSConfiguration: {
+            RootVolumeConfiguration: { DataCompressionType: 'ZSTD', RecordSizeKiB: 64 },
+          },
+        },
+        {
+          OpenZFSConfiguration: {
+            RootVolumeConfiguration: {
+              DataCompressionType: 'LZ4',
+              RecordSizeKiB: 64,
+              ReadOnly: true,
+            },
+          },
+        }
+      );
+      expect(out.baseline).toEqual({
+        OpenZFSConfiguration: {
+          RootVolumeConfiguration: { DataCompressionType: 'ZSTD', RecordSizeKiB: 64 },
+        },
+      });
+      expect(baseline.OpenZFSConfiguration.RootVolumeConfiguration).toEqual({
+        DataCompressionType: 'ZSTD',
+      });
+    });
+
     it('leaves a baseline holding the block, the readback, and other types by identity', async () => {
       const baseline = {
         OpenZFSConfiguration: {
@@ -642,13 +695,11 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
           ClientConfigurations: [...MEASURED_VOLUME.NfsExports[0]!.ClientConfigurations].reverse(),
         },
       ],
-      UserAndGroupQuotas: [...DECLARED_ROOT.UserAndGroupQuotas]
-        .reverse()
-        .map((q) => ({
-          Id: q.Id,
-          Type: q.Type,
-          StorageCapacityQuotaGiB: q.StorageCapacityQuotaGiB,
-        })),
+      UserAndGroupQuotas: [...DECLARED_ROOT.UserAndGroupQuotas].reverse().map((q) => ({
+        Id: q.Id,
+        Type: q.Type,
+        StorageCapacityQuotaGiB: q.StorageCapacityQuotaGiB,
+      })),
     };
 
     it("reverts another OpenZFS member when the root volume's lists differ only in order", () => {
@@ -661,6 +712,33 @@ describe('FSx OpenZFS RootVolumeConfiguration drift (go-to-k/cdkd#8510)', () => 
       );
       expect(diff).toEqual({ ThroughputCapacity: 64 });
       expect(hasMutableDiff).toBe(true);
+    });
+
+    // A template spelling scalars as strings (CFn accepts "64" / "true") is the
+    // same setting as the numbers and booleans the readback holds.
+    it('reverts another OpenZFS member when the recorded block spells its scalars as strings', () => {
+      const { diff } = provider.computeVariantConfigDiff(
+        TYPE,
+        'Fs',
+        'OpenZFSConfiguration',
+        {
+          ThroughputCapacity: 64,
+          RootVolumeConfiguration: {
+            RecordSizeKiB: '64',
+            ReadOnly: 'false',
+            UserAndGroupQuotas: [{ Type: 'USER', Id: '1001', StorageCapacityQuotaGiB: '3' }],
+          },
+        },
+        {
+          ThroughputCapacity: 128,
+          RootVolumeConfiguration: {
+            RecordSizeKiB: 64,
+            ReadOnly: false,
+            UserAndGroupQuotas: [{ Id: 1001, StorageCapacityQuotaGiB: 3, Type: 'USER' }],
+          },
+        }
+      );
+      expect(diff).toEqual({ ThroughputCapacity: 64 });
     });
 
     it('still refuses a client whose options changed order, or a quota that changed', () => {

@@ -501,7 +501,7 @@ wait_root_compression_8510() { # usage: wait_root_compression_8510 <type> [max-s
     got="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
       --query 'Volumes[0].OpenZFSConfiguration.DataCompressionType' --output text)" || return 1
     busy="$(aws fsx describe-volumes --region "${REGION}" --volume-ids "${ROOTVOL_OUT}" \
-      --query 'length(Volumes[0].AdministrativeActions[?Status==`PENDING` || Status==`IN_PROGRESS`])' --output text)" || return 1
+      --query 'length(Volumes[0].AdministrativeActions[?Status==`PENDING` || Status==`IN_PROGRESS`] || `[]`)' --output text)" || return 1
     [ "${got}" = "$1" ] && [ "${busy}" = "0" ] && return 0
     [ "${SECONDS}" -lt "${deadline}" ] || { echo "    root volume compression '${got}', ${busy} action(s) running, wanted '$1'" >&2; return 1; }
     sleep 15
@@ -529,7 +529,7 @@ set +e
 REVERT_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"
 REVERT_8510_RC=$?
 set -e
-if [ "${REVERT_8510_RC}" -eq 0 ] || ! grep -q "RootVolumeConfiguration" <<<"${REVERT_8510_OUT}"; then
+if [ "${REVERT_8510_RC}" -eq 0 ] || ! grep -q "could not revert" <<<"${REVERT_8510_OUT}"; then
   echo "FAIL: cdkd drift --revert exited ${REVERT_8510_RC}, expected a non-zero exit refusing the RootVolumeConfiguration change (#8510):" >&2
   printf '%s\n' "${REVERT_8510_OUT}" >&2
   exit 1
@@ -551,8 +551,10 @@ restore_8510_state() {
 }
 SEEDED_8510="$(mktemp)"
 jq '(.resources[] | select(.resourceType=="AWS::FSx::FileSystem") | .observedProperties.OpenZFSConfiguration) |= del(.RootVolumeConfiguration)' \
-  "${ORIG_8510_STATE}" > "${SEEDED_8510}"
-aws s3 cp "${SEEDED_8510}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
+  "${ORIG_8510_STATE}" > "${SEEDED_8510}" \
+  || { rm -f "${SEEDED_8510}" "${ORIG_8510_STATE}"; echo "FAIL: could not build the pre-read baseline state (#8510)" >&2; exit 1; }
+aws s3 cp "${SEEDED_8510}" "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null \
+  || { rm -f "${SEEDED_8510}"; restore_8510_state || true; rm -f "${ORIG_8510_STATE}"; echo "FAIL: could not upload the pre-read baseline state (#8510)" >&2; exit 1; }
 rm -f "${SEEDED_8510}"
 set +e
 LEGACY_8510_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" 2>&1)"

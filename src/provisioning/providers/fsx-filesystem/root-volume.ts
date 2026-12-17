@@ -127,13 +127,15 @@ export async function readOpenZFSRootVolumeConfiguration(
 }
 
 /**
- * `baseline` completed at `OpenZFSConfiguration.RootVolumeConfiguration` with
- * the template's declared members, when the baseline's block lacks one (a
- * capture before go-to-k/cdkd#8510 never read it) and the readback (`aws`)
- * holds one. The members are create-only in effect (a deploy changing one
- * replaced the file system), so the declared value is what the file system
- * was created with. Returns `baseline` by identity when nothing applies;
- * never mutates it.
+ * `baseline` completed at `OpenZFSConfiguration.RootVolumeConfiguration`,
+ * member by member, with each declared member the baseline's block lacks and
+ * the readback (`aws`) holds: a capture before go-to-k/cdkd#8510 never read
+ * the block, and a `drift --accept` on such a baseline writes only the
+ * accepted member into it. The members are create-only in effect (a deploy
+ * changing one replaced the file system), so the declared value is what the
+ * file system was created with. A capture by this read holds every declared
+ * member AWS returned, so it is left as is. Returns `baseline` by identity
+ * when nothing applies; never mutates it.
  */
 export function withRootVolumeBaseline(
   resourceType: string,
@@ -145,17 +147,25 @@ export function withRootVolumeBaseline(
   const openzfs = baseline['OpenZFSConfiguration'];
   if (!isBag(openzfs)) return baseline;
   const held = openzfs['RootVolumeConfiguration'];
-  if (held !== undefined && held !== null) return baseline;
+  if (held !== undefined && held !== null && !isBag(held)) return baseline;
   const live = aws['OpenZFSConfiguration'];
   if (!isBag(live) || !isBag(live['RootVolumeConfiguration'])) return baseline;
+  const liveRoot = live['RootVolumeConfiguration'];
   const declared = declaredRootVolumeConfiguration(properties);
   if (declared === undefined) return baseline;
+  const heldRoot: Bag = isBag(held) ? held : {};
+  const missing = Object.keys(declared).filter(
+    (m) =>
+      (!hasOwnKey(heldRoot, m) || heldRoot[m] === undefined || heldRoot[m] === null) &&
+      hasOwnKey(liveRoot, m) &&
+      liveRoot[m] !== undefined
+  );
+  if (missing.length === 0) return baseline;
+  const completed: Bag = { ...heldRoot };
+  for (const m of missing) completed[m] = structuredClone(declared[m]);
   return {
     ...baseline,
-    OpenZFSConfiguration: {
-      ...openzfs,
-      RootVolumeConfiguration: structuredClone(declared),
-    },
+    OpenZFSConfiguration: { ...openzfs, RootVolumeConfiguration: completed },
   };
 }
 
