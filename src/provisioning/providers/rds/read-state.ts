@@ -597,9 +597,29 @@ export async function readCurrentStateDBCluster(
   if (cluster.EngineLifecycleSupport !== undefined) {
     result['EngineLifecycleSupport'] = cluster.EngineLifecycleSupport;
   }
-  // go-to-k/cdkd#5639. `ClusterScalabilityType` is not read back: the
-  // registry schema lists it write-only, and a recorded create-only value
-  // the template never declared would read as a removal.
+  // go-to-k/cdkd#5639. `ClusterScalabilityType` is not read back: DescribeDBClusters
+  // omits it on a cluster created with `standard` declared (go-to-k/cdkd#8448).
+  // go-to-k/cdkd#8448: the engine mode, the zones (RDS adds a third to a
+  // declared two), the global cluster the cluster is a member of (its bare
+  // id), the replica source and the global write forwarding request, each only
+  // when RDS reports it; drift compares each only where the template declares
+  // it (`getDriftUnknownPaths`, `canonicalizeDriftPair`).
+  if (cluster.EngineMode !== undefined) result['EngineMode'] = cluster.EngineMode;
+  if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
+    result['AvailabilityZones'] = [...cluster.AvailabilityZones];
+  }
+  if (cluster.GlobalClusterIdentifier !== undefined && cluster.GlobalClusterIdentifier !== '') {
+    result['GlobalClusterIdentifier'] = cluster.GlobalClusterIdentifier;
+  }
+  if (
+    cluster.ReplicationSourceIdentifier !== undefined &&
+    cluster.ReplicationSourceIdentifier !== ''
+  ) {
+    result['ReplicationSourceIdentifier'] = cluster.ReplicationSourceIdentifier;
+  }
+  if (cluster.GlobalWriteForwardingRequested !== undefined) {
+    result['EnableGlobalWriteForwarding'] = cluster.GlobalWriteForwardingRequested;
+  }
   if (cluster.BacktrackWindow !== undefined) {
     result['BacktrackWindow'] = cluster.BacktrackWindow;
   }

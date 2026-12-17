@@ -373,11 +373,12 @@ describe('RDSProvider AWS::RDS::DBCluster replica and global write forwarding (g
     });
   });
 
-  it('drift compares none of the three: none is read back', () => {
+  // go-to-k/cdkd#8448: DescribeDBClusters returns the replica source and the
+  // forwarding request, so each is compared where declared; SourceRegion never.
+  it('drift compares a declared replica source, an undeclared forwarding flag not, SourceRegion never', () => {
     const unknown = provider.getDriftUnknownPaths(CLUSTER, { ...BASE, ReplicationSourceIdentifier: SOURCE_ARN });
-    expect(unknown).toEqual(
-      expect.arrayContaining(['EnableGlobalWriteForwarding', 'ReplicationSourceIdentifier', 'SourceRegion'])
-    );
+    expect(unknown).not.toContain('ReplicationSourceIdentifier');
+    expect(unknown).toEqual(expect.arrayContaining(['EnableGlobalWriteForwarding', 'SourceRegion']));
   });
 
   describe('globalWriteForwardingApplied', () => {

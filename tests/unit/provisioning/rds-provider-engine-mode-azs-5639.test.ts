@@ -3,7 +3,7 @@
 // sends them (`Translator.createDbClusterRequest`). `EngineMode` is create-only;
 // `AvailabilityZones` is schema-mutable, but ModifyDBCluster has no member for
 // it and CloudFormation's update sends none (`Translator.modifyDbClusterRequest`),
-// so an update keeps the live zones. Neither is read back.
+// so an update keeps the live zones. Both are read back (go-to-k/cdkd#8448).
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const mockSend = vi.fn();
@@ -240,8 +240,8 @@ describe('RDSProvider AWS::RDS::DBCluster EngineMode and AvailabilityZones (go-t
     });
   });
 
-  it.each([undefined, {}, { ...BASE, EngineMode: 'provisioned', AvailabilityZones: ZONES }])(
-    'drift never compares the keys readCurrentState does not read (bag %o)',
+  it.each([undefined, {}])(
+    'with no bag to scope by, drift compares neither (bag %o)',
     (bag) => {
       expect(provider.getDriftUnknownPaths(CLUSTER, bag)).toEqual(
         expect.arrayContaining([
@@ -254,10 +254,25 @@ describe('RDSProvider AWS::RDS::DBCluster EngineMode and AvailabilityZones (go-t
     }
   );
 
-  it('readCurrentState reports neither the engine mode nor the zones', async () => {
-    arm({ EngineMode: 'provisioned', AvailabilityZones: ['us-east-1a', 'us-east-1b', 'us-east-1c'] });
+  // go-to-k/cdkd#8448: DescribeDBClusters returns both, so a declared one is compared.
+  it('drift compares a declared engine mode and zone list, never the scalability type', () => {
+    const unknown = provider.getDriftUnknownPaths(CLUSTER, {
+      ...BASE,
+      EngineMode: 'provisioned',
+      AvailabilityZones: ZONES,
+      ClusterScalabilityType: 'standard',
+    });
+    expect(unknown).not.toContain('EngineMode');
+    expect(unknown).not.toContain('AvailabilityZones');
+    expect(unknown).toEqual(
+      expect.arrayContaining(['ClusterScalabilityType', 'MasterUserAuthenticationType'])
+    );
+  });
+
+  it('readCurrentState reports the engine mode and the zones (go-to-k/cdkd#8448)', async () => {
+    arm({ EngineMode: 'provisioned', AvailabilityZones: ['us-east-1c', 'us-east-1a', 'us-east-1b'] });
     const state = (await provider.readCurrentState('c-1', 'L', CLUSTER)) as Input;
-    expect(state).not.toHaveProperty('EngineMode');
-    expect(state).not.toHaveProperty('AvailabilityZones');
+    expect(state['EngineMode']).toBe('provisioned');
+    expect(state['AvailabilityZones']).toEqual(['us-east-1c', 'us-east-1a', 'us-east-1b']);
   });
 });

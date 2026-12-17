@@ -11,6 +11,7 @@ import {
   CLUSTER_BOOLEAN_SCALARS,
   retentionPeriodValue,
 } from './cluster-members.js';
+import { type ClusterRestore, readClusterRestore, unusedRestoreKeys } from './cluster-restore.js';
 
 /**
  * go-to-k/cdkd#5639 / #5640: RDS answers the exported log types in its own
@@ -28,8 +29,9 @@ export function getDriftUnorderedPaths(this: RDSProvider, resourceType: string):
       'AdditionalStorageVolumes',
     ];
   }
+  // go-to-k/cdkd#8448: and the cluster's zones, in RDS's own order.
   return resourceType === 'AWS::RDS::DBCluster'
-    ? ['EnableCloudwatchLogsExports', 'AssociatedRoles']
+    ? ['EnableCloudwatchLogsExports', 'AssociatedRoles', 'AvailabilityZones']
     : [];
 }
 
@@ -103,17 +105,14 @@ export function getDriftUnknownPaths(
     ];
   }
   if (resourceType !== 'AWS::RDS::DBCluster') return [];
-  // go-to-k/cdkd#5639: keys `readCurrentState` never reads back, so a
+  // go-to-k/cdkd#5639: keys DescribeDBClusters does not return, so a
   // baseline taken from the recorded `properties` (an import whose readback
   // failed) would compare them against nothing.
   const neverRead = [
-    'EngineMode',
-    'AvailabilityZones',
+    // go-to-k/cdkd#8448: absent from DescribeDBClusters on a cluster created
+    // with `standard` declared (measured us-east-1, 2026-12-17).
     'ClusterScalabilityType',
     'MasterUserAuthenticationType',
-    // Not read back: a cluster a CDK `GlobalCluster` adopted through its
-    // `SourceDBClusterIdentifier` is a member its template never names.
-    'GlobalClusterIdentifier',
     // Write-only: a ModifyDBCluster input RDS applies to the instances.
     'DBInstanceParameterGroupName',
     // go-to-k/cdkd#5984: a CreateDBCluster input DescribeDBClusters has no member for.
@@ -125,20 +124,67 @@ export function getDriftUnknownPaths(
     'RestoreToTime',
     'RestoreType',
     'UseLatestRestorableTime',
-    // go-to-k/cdkd#5639: `readCurrentState` reads neither forwarding request
-    // nor replication source back; `SourceRegion` RDS never receives.
-    'EnableGlobalWriteForwarding',
-    'ReplicationSourceIdentifier',
+    // RDS never receives it.
     'SourceRegion',
   ];
-  // An absent or empty bag records nothing to scope by: compare.
-  if (properties === undefined || Object.keys(properties).length === 0) return neverRead;
+  // An absent or empty bag records nothing to scope by: the read-back members
+  // RDS fills or another writer sets are not compared either.
+  if (properties === undefined || Object.keys(properties).length === 0) {
+    return [...neverRead, ...DECLARED_ONLY_CLUSTER_KEYS];
+  }
   const scaling = properties?.['ServerlessV2ScalingConfiguration'] as
     | ServerlessV2ScalingProps
     | undefined;
-  return scaling?.SecondsUntilAutoPause === undefined
-    ? [...neverRead, 'ServerlessV2ScalingConfiguration.SecondsUntilAutoPause']
-    : neverRead;
+  return [
+    ...neverRead,
+    ...undeclaredClusterKeys(properties),
+    ...(scaling?.SecondsUntilAutoPause === undefined
+      ? ['ServerlessV2ScalingConfiguration.SecondsUntilAutoPause']
+      : []),
+  ];
+}
+
+/**
+ * go-to-k/cdkd#8448: DBCluster members `readCurrentState` reads back that are
+ * compared only where the template declares them. RDS fills `EngineMode`
+ * (`provisioned`) and the zones on every cluster; a CDK `GlobalCluster` made
+ * with `SourceDBClusterIdentifier` makes the cluster a member its template
+ * never names, and a global member reports its write forwarding request
+ * (`false`) unasked.
+ */
+const DECLARED_ONLY_CLUSTER_KEYS = [
+  'EngineMode',
+  'AvailabilityZones',
+  'GlobalClusterIdentifier',
+  'ReplicationSourceIdentifier',
+  'EnableGlobalWriteForwarding',
+] as const;
+
+/**
+ * The {@link DECLARED_ONLY_CLUSTER_KEYS} a bag does not declare (absent, blank,
+ * or an empty zone list, which the create sends as nothing), plus those a
+ * restore recorded in the bag did not apply (`unusedRestoreKeys`: it warns at
+ * the create, and the restored cluster never held them).
+ */
+function undeclaredClusterKeys(properties: Record<string, unknown>): string[] {
+  const out = DECLARED_ONLY_CLUSTER_KEYS.filter((key) => {
+    const value = properties[key];
+    return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+  }) as string[];
+  let restore: ClusterRestore | undefined;
+  try {
+    restore = readClusterRestore(properties, 'AWS::RDS::DBCluster', '');
+  } catch {
+    // A malformed restore key: no deploy recorded one, so nothing to narrow.
+    return out;
+  }
+  if (restore === undefined) return out;
+  for (const key of unusedRestoreKeys(properties, restore)) {
+    if ((DECLARED_ONLY_CLUSTER_KEYS as readonly string[]).includes(key) && !out.includes(key)) {
+      out.push(key);
+    }
+  }
+  return out;
 }
 
 /**
@@ -215,6 +261,7 @@ export async function canonicalizeDriftPair(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>
 ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  if (resourceType === 'AWS::RDS::DBCluster') return clusterDriftPair.call(this, baseline, aws);
   if (resourceType === 'AWS::RDS::DBInstance') {
     aws = withDeclaredVolumeMembers(baseline, withDeclaredProcessorFeatures(baseline, aws));
   }
@@ -232,6 +279,78 @@ export async function canonicalizeDriftPair(
     if (sameReplicaSource(recorded, live, { region })) aws = { ...aws, [key]: recorded };
   }
   return { baseline, aws };
+}
+
+/**
+ * go-to-k/cdkd#8448: a DBCluster's {@link DECLARED_ONLY_CLUSTER_KEYS}, on the
+ * AWS side only (`drift --revert` sends the baseline this returns). A baseline
+ * captured before `readCurrentState` read them lacks these top-level keys, and
+ * the observed comparison walks the baseline's own top-level keys, so it
+ * reports none of them until the next capture records them; it is not
+ * completed from the template, whose provenance it cannot prove
+ * (`late-read-paths.ts`, go-to-k/cdkd#8456).
+ *
+ * - RDS adds zones to a declared list (a third to a declared two): the live
+ *   list keeps the zones the baseline names, so a declared zone the cluster
+ *   lacks is still reported.
+ * - The global cluster is one id in any case or as an ARN, as
+ *   `liveGlobalClusterMembership` reads it; the replica source is one source by
+ *   (region, account, name) (`sameReplicaSource`). The AWS side then takes the
+ *   baseline's spelling.
+ * - RDS reports no forwarding request on a cluster outside a global cluster:
+ *   that is a declared `false`.
+ */
+async function clusterDriftPair(
+  this: RDSProvider,
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+  let live = aws;
+  const setLive = (key: string, value: unknown): void => {
+    live = live === aws ? { ...aws } : live;
+    live[key] = value;
+  };
+  const zones = baseline['AvailabilityZones'];
+  const liveZones = aws['AvailabilityZones'];
+  if (
+    Array.isArray(zones) &&
+    Array.isArray(liveZones) &&
+    zones.every((zone) => typeof zone === 'string')
+  ) {
+    const names = new Set<unknown>(zones);
+    const kept = (liveZones as unknown[]).filter((zone) => names.has(zone));
+    if (kept.length !== liveZones.length) setLive('AvailabilityZones', kept);
+  }
+  const globalId = baseline['GlobalClusterIdentifier'];
+  const liveGlobalId = aws['GlobalClusterIdentifier'];
+  if (
+    typeof globalId === 'string' &&
+    typeof liveGlobalId === 'string' &&
+    globalId !== liveGlobalId &&
+    globalClusterIdOf(globalId) === globalClusterIdOf(liveGlobalId)
+  ) {
+    setLive('GlobalClusterIdentifier', globalId);
+  }
+  const source = baseline['ReplicationSourceIdentifier'];
+  const liveSource = aws['ReplicationSourceIdentifier'];
+  if (typeof source === 'string' && typeof liveSource === 'string' && source !== liveSource) {
+    const region = await this.getClient().config.region();
+    if (sameReplicaSource(source, liveSource, { region })) {
+      setLive('ReplicationSourceIdentifier', source);
+    }
+  }
+  if (
+    baseline['EnableGlobalWriteForwarding'] === false &&
+    !Object.hasOwn(aws, 'EnableGlobalWriteForwarding')
+  ) {
+    setLive('EnableGlobalWriteForwarding', false);
+  }
+  return { baseline, aws: live };
+}
+
+/** A global cluster id in any spelling AWS takes: an ARN ends in it, and case does not count. */
+function globalClusterIdOf(id: string): string {
+  return (id.split(':').pop() ?? id).toLowerCase();
 }
 
 /**

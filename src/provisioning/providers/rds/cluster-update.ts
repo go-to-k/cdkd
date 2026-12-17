@@ -805,8 +805,9 @@ export async function updateDBCluster(
  * - An unchanged one the live cluster does not show (a forward update that
  *   failed after its detach) is `drop`: the record loses the key, as the
  *   cluster did.
- * - A `drift --revert` readback never carries the key (a drift-unknown path),
- *   so its ABSENCE there is no change: `keep`, silently.
+ * - A `drift --revert` desired bag lacks the key where drift does not compare
+ *   it (an undeclared membership, go-to-k/cdkd#8448), so its ABSENCE there is
+ *   no change: `keep`, silently.
  */
 export async function planGlobalClusterUpdate(
   this: RDSProvider,

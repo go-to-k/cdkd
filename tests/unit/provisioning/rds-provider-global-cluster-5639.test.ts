@@ -481,8 +481,12 @@ describe('RDSProvider DBCluster GlobalClusterIdentifier (go-to-k/cdkd#5639)', ()
     });
   });
 
-  it('is a drift-unknown path: readCurrentState never reads it back', () => {
-    expect(provider.getDriftUnknownPaths(CLUSTER, { GlobalClusterIdentifier: 'g-1' })).toContain(
+  // go-to-k/cdkd#8448: DescribeDBClusters returns the membership.
+  it('is compared where declared, and not where the template names no membership', () => {
+    expect(provider.getDriftUnknownPaths(CLUSTER, { GlobalClusterIdentifier: 'g-1' })).not.toContain(
+      'GlobalClusterIdentifier'
+    );
+    expect(provider.getDriftUnknownPaths(CLUSTER, { Engine: 'aurora-postgresql' })).toContain(
       'GlobalClusterIdentifier'
     );
   });
