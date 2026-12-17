@@ -52,6 +52,7 @@ import {
 } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
+import { pairRewrittenKeys } from './revert-pair-baseline.js';
 import { buildReadCurrentStateContext } from './compare.js';
 import { notComparedManagedPolicyArns } from './not-compared-policies.js';
 import {
@@ -86,6 +87,12 @@ export interface ApplyRevertUpdateArgs {
   secrets: RecordedSecretValues;
   revertBaseline: Record<string, unknown>;
   newProperties: Record<string, unknown>;
+  /**
+   * go-to-k/cdkd#8533: the drifted keys the provider's `canonicalizeDriftPair`
+   * rewrote in the sent bag ({@link pairRewrittenKeys}), recorded into the
+   * baseline once the revert lands whole.
+   */
+  pairRewritten?: Record<string, unknown>;
   /**
    * go-to-k/cdkd#8427: on an SDK route, the template's write-only values
    * (`resolved`, the record's `properties` as the revert resolved them) to
@@ -256,6 +263,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     for (const token of tokens) unresolvedTokens.add(token);
   };
   let desiredProperties: Record<string, unknown>;
+  let pairRewritten: Record<string, unknown> = {};
   // go-to-k/cdkd#6499: the template side, resolved, which the write-only
   // positions are sent from (`withDeclaredWriteOnlyValues`).
   let resolvedDeclared: Record<string, unknown>;
@@ -537,6 +545,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       siblingContext
     );
     if (provider.canonicalizeDriftPair) {
+      const uncanonicalized = desiredProperties;
       desiredProperties = (
         await provider.canonicalizeDriftPair(
           outcome.resourceType,
@@ -545,6 +554,13 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
           stateResource.properties ?? {}
         )
       ).baseline;
+      // go-to-k/cdkd#8533: what it rewrote, recorded once the revert lands.
+      pairRewritten = pairRewrittenKeys(
+        uncanonicalized,
+        desiredProperties,
+        stateResource.observedProperties,
+        outcome.changes.map((change) => change.path)
+      );
     }
     // go-to-k/cdkd#6497: the baseline's echo of another member leaves the
     // desired bag, as detection compared without it. The previous side keeps
@@ -853,6 +869,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       secrets,
       revertBaseline,
       newProperties,
+      pairRewritten,
       ...(provisionedBy !== 'cc-api' &&
         args.writeOnlyResend.length > 0 && {
           writeOnlyGaps: {

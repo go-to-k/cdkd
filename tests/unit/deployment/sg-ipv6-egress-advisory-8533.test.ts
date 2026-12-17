@@ -163,6 +163,7 @@ describe('a Cloud Control group (go-to-k/cdkd#8533)', () => {
     const text = legacyIpv6EgressWarning('Sg', 'Parent~Child', {
       physicalId: 'sg-0abc',
       provisionedBy: 'cc-api',
+      resourceType: SG,
     });
     expect(text).toContain('aws ec2 revoke-security-group-egress --group-id sg-0abc');
     expect(text).toContain('CidrIpv6=::/0');

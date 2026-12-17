@@ -9,45 +9,31 @@
  * holds the rewritten value once the revert lands, but the stored baseline
  * still holds the old one: drift reads clean through the canonicalizer, while
  * anything reading the stored baseline (the deploy-time advisory) never
- * learns the revert happened. Persisted through the narrowing write in
- * `revert.ts`, which records a key only where the baseline already holds it.
+ * learns the revert happened. Taken from the revert's own canonicalization (no
+ * second call) and persisted through the narrowing write in `revert.ts`, which
+ * redacts it as a narrowing and records a key only where the baseline holds it.
  */
 import { isDeepStrictEqual } from 'node:util';
-import type { ResourceProvider } from '../../../types/resource.js';
-import type { ResourceState } from '../../../types/state.js';
 
 /**
- * Per drifted top-level key the canonicalizer changed (never dropped) on the
- * baseline side, its canonicalized value. Empty when
- * the provider has no pair canonicalizer, the record no observed baseline, or
- * nothing changed. Computed from the STORED baseline, so a value comes from
- * the record itself unless the canonicalizer copies one from the read; the
- * caller redacts it as it redacts a narrowing.
+ * Per drifted top-level key the stored baseline holds, the canonicalized
+ * value where the canonicalizer changed it in the sent bag. A key it dropped
+ * whole is left out: deleting it would read as unset at capture, which nothing
+ * here proved. Empty without a stored observed baseline.
  */
-export async function pairRewrittenBaselineKeys(
-  provider: Pick<ResourceProvider, 'canonicalizeDriftPair'>,
-  resourceType: string,
-  stateResource: Pick<ResourceState, 'observedProperties' | 'properties'>,
-  awsProperties: Record<string, unknown>,
+export function pairRewrittenKeys(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  storedBaseline: Record<string, unknown> | undefined,
   driftedPaths: readonly string[]
-): Promise<Record<string, unknown>> {
-  const baseline = stateResource.observedProperties;
-  if (!provider.canonicalizeDriftPair || baseline === undefined) return {};
-  const pair = await provider.canonicalizeDriftPair(
-    resourceType,
-    baseline,
-    awsProperties,
-    stateResource.properties ?? {}
-  );
+): Record<string, unknown> {
+  if (storedBaseline === undefined) return {};
   const drifted = new Set(driftedPaths.map((path) => path.split(/[.[]/, 1)[0] ?? ''));
   const out: Record<string, unknown> = {};
   for (const key of drifted) {
-    if (!Object.hasOwn(baseline, key)) continue;
-    // A key the canonicalizer dropped whole is left as recorded: deleting it
-    // would read as unset at capture, which nothing here proved.
-    if (!Object.hasOwn(pair.baseline, key) || pair.baseline[key] === undefined) continue;
-    const next = pair.baseline[key];
-    if (!isDeepStrictEqual(baseline[key], next)) out[key] = next;
+    if (!Object.hasOwn(storedBaseline, key)) continue;
+    if (!Object.hasOwn(after, key) || after[key] === undefined) continue;
+    if (!isDeepStrictEqual(before[key], after[key])) out[key] = after[key];
   }
   return out;
 }

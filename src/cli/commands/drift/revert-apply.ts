@@ -49,7 +49,6 @@ import { siblingRecordedSgRuleIds } from '../../../provisioning/sg-sibling-rules
 import { refuseCcGroupRevertChangingRules } from '../../../provisioning/providers/ec2/sg-revert-guard.js';
 import { recordedInstanceImageId } from '../../../provisioning/providers/ec2/instance-volume-identity.js';
 import { keepBaselineAtUncertifiedPaths } from './revert-live-values.js';
-import { pairRewrittenBaselineKeys } from './revert-pair-baseline.js';
 import {
   collectNarrowedTopLevelKeys,
   keepRecordedAttributesOverMask,
@@ -390,28 +389,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     // handler and re-reported as `AWS update failed`, flipping a
     // succeeded revert to exit 2.
     // go-to-k/cdkd#8533: the drifted baseline keys the provider's pair
-    // canonicalizer rewrote, which the revert just sent; only once the revert
-    // landed whole. Redacted and written with a narrowing below. In its own
-    // try: a canonicalizer that reads AWS and throws must not cost the
-    // provider's narrowing.
-    let pairDelta: Record<string, unknown> = {};
-    if (revertPartial === undefined) {
-      try {
-        pairDelta = await pairRewrittenBaselineKeys(
-          provider,
-          outcome.resourceType,
-          stateResource,
-          outcome.awsProperties,
-          outcome.changes.map((change) => change.path)
-        );
-      } catch (pairErr) {
-        logger.warn(
-          safeMsg`  ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): reverted, but ` +
-            `its drift baseline was not updated to what the revert sent — ` +
-            safeMsg`${maskSecretsInText(describeAwsFailure(pairErr).detail, secrets)}`
-        );
-      }
-    }
+    // canonicalizer rewrote in the bag this revert sent (`revert-outcome.ts`);
+    // recorded only once the revert landed whole, redacted and written with a
+    // narrowing below.
+    const pairDelta: Record<string, unknown> =
+      revertPartial === undefined ? (args.pairRewritten ?? {}) : {};
     try {
       if (updateResult?.effectiveProperties || Object.keys(pairDelta).length > 0) {
         // go-to-k/cdkd#8427: a filled write-only member is one the read never
