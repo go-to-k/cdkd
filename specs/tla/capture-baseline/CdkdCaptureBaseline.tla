@@ -14,8 +14,8 @@
                is RESOURCE_NOT_FOUND
      Confirm   read-state.ts:96 a 404 HEAD is confirmed by one GET
                (ConfirmByGet)
-     Miss      observed-capture.ts:205 (not found) and :210 (threw) mark the
-               read missed; observed-capture.ts:278 settleOwnWriteRead stamps
+     Miss      observed-capture.ts:208 (not found) and :213 (threw) mark the
+               read missed; observed-capture.ts:282 settleOwnWriteRead stamps
                the record (MarkMissed); the rollback replay's re-create takes
                the same stamp (replay-observed-refresh.ts:165, :168)
      Report    observed-capture-missed.ts:20 captureMissedOf: drift reports a

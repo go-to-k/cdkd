@@ -58,13 +58,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:480) is drained on the
-              success path (deploy-flow.ts:767, observed-capture.ts:247-303),
+              success path (deploy-flow.ts:767, observed-capture.ts:259-322),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:89, :455).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:397, observed-capture.ts:395) and drained on
+              (deploy-flow.ts:397, observed-capture.ts:399) and drained on
               success only.
        UPDATE  (update-in-place.ts:429) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -225,7 +225,7 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:113-120); P stays
+          when it has one (replay-observed-refresh.ts:114-121); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
           (replay-revert.ts:860, #8464).
@@ -395,7 +395,7 @@ Revert(prev, failedDecl, u, cur) ==
              ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
                   /\ after # prev.obs
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:120: re-read only a record that has a snapshot;
+       \* replay-observed-refresh.ts:121: re-read only a record that has a snapshot;
        \* an undeclared P kept unsettled keeps the restored snapshot's value
        \* (withUnprovenUnsettled, unsettled-convergence.ts, #8464).
        Rec(prev.decl,
