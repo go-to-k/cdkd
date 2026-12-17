@@ -224,11 +224,19 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
 
   // Literal: a row whose rule turns into a list must fail here, not vanish.
   const EVERY_KEY_ROWS = [
+    ['AWS::AmazonMQ::Broker', 'LdapServerMetadata'],
     ['AWS::Backup::BackupVault', 'LockConfiguration'],
     ['AWS::Batch::ComputeEnvironment', 'ComputeResources'],
-    ...['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'S3'].map(
+    ...['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'Redshift', 'S3'].map(
       (engine) => ['AWS::DMS::Endpoint', `${engine}Settings`] as const
     ),
+    ['AWS::Connect::Workspace', 'Media'],
+    ['AWS::DataSync::LocationFSxONTAP', 'Protocol'],
+    ['AWS::MediaLive::Input', 'Destinations'],
+    ['AWS::RedshiftServerless::ExpressConfiguration', 'LoggingConfiguration'],
+    ['AWS::OpenSearchServerless::Index', 'Settings'],
+    ['AWS::SageMaker::InferenceComponent', 'RuntimeConfig'],
+    ['AWS::SageMaker::InferenceComponent', 'Specifications'],
     ['AWS::DynamoDB::GlobalTable', 'GlobalSecondaryIndexes'],
     ['AWS::DynamoDB::GlobalTable', 'Replicas'],
     ['AWS::DynamoDB::GlobalTable', 'WriteProvisionedThroughputSettings'],
@@ -237,6 +245,7 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     ['AWS::Elasticsearch::Domain', 'AdvancedSecurityOptions'],
     ['AWS::OpenSearchService::Domain', 'AdvancedSecurityOptions'],
     ['AWS::S3::Bucket', 'LifecycleConfiguration'],
+    ['AWS::S3::Bucket', 'MetadataConfiguration'],
     ['AWS::S3::Bucket', 'ReplicationConfiguration'],
     ['AWS::SES::EmailIdentity', 'DkimSigningAttributes'],
   ] as const;
@@ -251,12 +260,28 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
   // The siblings each row was MEASURED beside (#8485): widening one needs a
   // measurement, so it fails here first.
   const MEASURED_EXCEPT: Record<string, readonly string[]> = {
+    'AWS::AmazonMQ::Broker LdapServerMetadata': [
+      'Configuration',
+      'EngineVersion',
+      'HostInstanceType',
+      'Logs',
+      'MaintenanceWindowStartTime',
+      'SecurityGroups',
+      'Tags',
+    ],
     'AWS::Backup::BackupVault LockConfiguration': ['BackupVaultTags'],
     'AWS::Batch::ComputeEnvironment ComputeResources': ['State'],
     'AWS::DynamoDB::GlobalTable GlobalSecondaryIndexes': ['Replicas', 'StreamSpecification'],
     'AWS::DynamoDB::GlobalTable Replicas': ['StreamSpecification'],
     'AWS::DynamoDB::GlobalTable WriteProvisionedThroughputSettings': ['Replicas', 'StreamSpecification'],
     'AWS::EC2::SecurityGroup SecurityGroupIngress': ['Tags'],
+    'AWS::Connect::Workspace Media': ['Tags'],
+    'AWS::DataSync::LocationFSxONTAP Protocol': ['Subdirectory', 'Tags'],
+    'AWS::MediaLive::Input Destinations': ['InputSecurityGroups', 'Name', 'Tags'],
+    'AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration': ['ConfigParameters'],
+    'AWS::OpenSearchServerless::Index Settings': ['Mappings'],
+    'AWS::SageMaker::InferenceComponent RuntimeConfig': ['Specifications', 'Tags'],
+    'AWS::SageMaker::InferenceComponent Specifications': ['RuntimeConfig', 'Tags'],
     'AWS::EFS::FileSystem ReplicationConfiguration': [
       'BackupPolicy',
       'BypassPolicyLockoutSafetyCheck',
@@ -269,10 +294,17 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     'AWS::Elasticsearch::Domain AdvancedSecurityOptions': ['Tags'],
     'AWS::OpenSearchService::Domain AdvancedSecurityOptions': ['Tags'],
     'AWS::S3::Bucket LifecycleConfiguration': ['Tags'],
+    'AWS::S3::Bucket MetadataConfiguration': [
+      'BucketEncryption',
+      'LifecycleConfiguration',
+      'PublicAccessBlockConfiguration',
+      'Tags',
+      'VersioningConfiguration',
+    ],
     'AWS::S3::Bucket ReplicationConfiguration': ['Tags'],
     'AWS::SES::EmailIdentity DkimSigningAttributes': ['Tags'],
     ...Object.fromEntries(
-      ['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'S3'].map(
+      ['DocDb', 'GcpMySQL', 'Kafka', 'MicrosoftSqlServer', 'MongoDb', 'Oracle', 'Redis', 'Redshift', 'S3'].map(
         (engine) => [`AWS::DMS::Endpoint ${engine}Settings`, ['Tags']]
       )
     ),
@@ -348,6 +380,144 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
     expect(kept(type, bypass, bypass)).toEqual(['ReplicationConfiguration']);
   });
 
+  it('an OpenSearch Serverless index keeps a RefreshInterval out beside a Mappings change (its re-send is refused)', () => {
+    const type = 'AWS::OpenSearchServerless::Index';
+    const base = {
+      CollectionEndpoint: 'https://c.us-east-1.aoss.amazonaws.com',
+      IndexName: 'i',
+      Settings: { Index: { RefreshInterval: '10s' } },
+      Mappings: { Properties: { f1: { Type: 'text' } } },
+    };
+    const more = { ...base, Mappings: { Properties: { f1: { Type: 'text' }, f2: { Type: 'keyword' } } } };
+    expect(kept(type, more, base)).toEqual(['Settings']);
+    expect(kept(type, { ...base, IndexName: 'j' }, base)).toEqual([]);
+  });
+
+  it('an FSx ONTAP location keeps an SMB Protocol out beside a Subdirectory change (its re-send rewrites the secret)', () => {
+    const type = 'AWS::DataSync::LocationFSxONTAP';
+    const base = {
+      StorageVirtualMachineArn: 'arn:svm',
+      SecurityGroupArns: ['arn:sg'],
+      Protocol: { SMB: { User: 'u', Domain: 'd', Password: 'p', MountOptions: { Version: 'SMB3' } } },
+      Subdirectory: '/vol1',
+      Tags: [{ Key: 't', Value: 'a' }],
+    };
+    expect(kept(type, { ...base, Tags: [{ Key: 't', Value: 'b' }] }, base)).toEqual(['Protocol']);
+    expect(kept(type, { ...base, Subdirectory: '/vol1/x' }, base)).toEqual(['Protocol']);
+    // A changed Protocol goes out whole.
+    const other = { ...base, Protocol: { SMB: { ...base.Protocol.SMB, User: 'v' } } };
+    expect(kept(type, other, base)).toEqual(['Protocol']);
+  });
+
+  it('an on-premises MediaLive input keeps Destinations out beside a Name or security group change (its re-send calls UpdateInput)', () => {
+    const type = 'AWS::MediaLive::Input';
+    const base = {
+      Name: 'n',
+      Type: 'RTP_PUSH',
+      InputNetworkLocation: 'ON_PREMISES',
+      Destinations: [{ Network: 'net', StaticIpAddress: '10.99.0.10', NetworkRoutes: [] }],
+      Tags: { t: 'a' },
+    };
+    expect(kept(type, { ...base, Tags: { t: 'b' } }, base)).toEqual(['Destinations']);
+    expect(kept(type, { ...base, Name: 'm' }, base)).toEqual(['Destinations']);
+    const isg = { ...base, InputSecurityGroups: ['1'] };
+    expect(kept(type, { ...base, InputSecurityGroups: ['1', '2'] }, isg)).toEqual(['Destinations']);
+    // Never measured beside it: a RoleArn change re-adds it.
+    expect(kept(type, { ...base, RoleArn: 'arn:r' }, base)).toEqual([]);
+  });
+
+  it('an express configuration keeps S3-table LoggingConfiguration out beside a ConfigParameters change', () => {
+    const type = 'AWS::RedshiftServerless::ExpressConfiguration';
+    const logging = { LogDestinationType: 's3table', S3TableAction: 'Enable', S3TableNames: ['all'] };
+    const param = (v: string) => [{ ParameterKey: 'max_query_execution_time', ParameterValue: v }];
+    const base = { LoggingConfiguration: logging, ConfigParameters: param('14400') };
+    expect(kept(type, { ...base, ConfigParameters: param('14000') }, base)).toEqual(['LoggingConfiguration']);
+    // A MaxCapacity change was never measured alone: it re-adds the logging.
+    expect(kept(type, { ...base, MaxCapacity: 64 }, base)).toEqual([]);
+  });
+
+  it('an LDAP broker keeps LdapServerMetadata out beside each measured sibling (its re-send reboots the broker)', () => {
+    const type = 'AWS::AmazonMQ::Broker';
+    const base = {
+      BrokerName: 'b',
+      EngineType: 'ACTIVEMQ',
+      EngineVersion: '5.18',
+      HostInstanceType: 'mq.t3.micro',
+      DeploymentMode: 'SINGLE_INSTANCE',
+      AuthenticationStrategy: 'LDAP',
+      LdapServerMetadata: { Hosts: ['10.0.0.1'], ServiceAccountUsername: 'u', ServiceAccountPassword: 'p' },
+      Tags: [{ Key: 't', Value: 'a' }],
+    };
+    expect(kept(type, { ...base, Tags: [{ Key: 't', Value: 'b' }] }, base)).toContain('LdapServerMetadata');
+    expect(kept(type, { ...base, HostInstanceType: 'mq.m5.large' }, base)).toContain('LdapServerMetadata');
+    expect(kept(type, { ...base, EngineVersion: '5.19' }, base)).toContain('LdapServerMetadata');
+    // Never measured beside it: an AutoMinorVersionUpgrade change re-adds it.
+    expect(kept(type, { ...base, AutoMinorVersionUpgrade: false }, base)).not.toContain('LdapServerMetadata');
+  });
+
+  it('a bucket keeps MetadataConfiguration out beside each measured sibling (its re-send is refused)', () => {
+    const type = 'AWS::S3::Bucket';
+    const enc = { SseAlgorithm: 'AES256' };
+    const base = {
+      BucketName: 'b',
+      MetadataConfiguration: { JournalTableConfiguration: { RecordExpiration: { Expiration: 'DISABLED' }, EncryptionConfiguration: enc } },
+      Tags: [{ Key: 't', Value: 'a' }],
+    };
+    for (const [key, value] of [
+      ['Tags', [{ Key: 't', Value: 'b' }]],
+      ['VersioningConfiguration', { Status: 'Enabled' }],
+      ['PublicAccessBlockConfiguration', { BlockPublicAcls: true }],
+      ['BucketEncryption', { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: enc }] }],
+    ] as const) {
+      expect(kept(type, { ...base, [key]: value }, base)).toEqual(['MetadataConfiguration']);
+    }
+    // Measured apart: a lifecycle change goes out, the metadata stays out.
+    const rules = { Rules: [{ Status: 'Enabled', ExpirationInDays: 1 }] };
+    expect(kept(type, { ...base, LifecycleConfiguration: rules }, base)).toContain('MetadataConfiguration');
+    // Never measured beside it: a CorsConfiguration change re-adds it.
+    expect(kept(type, { ...base, CorsConfiguration: { CorsRules: [] } }, base)).toEqual([]);
+  });
+
+  it('a heterogeneous inference component keeps RuntimeConfig and Specifications out beside each other (their re-send redeploys)', () => {
+    const type = 'AWS::SageMaker::InferenceComponent';
+    const spec = (mem: number) => [
+      {
+        InstanceType: 'ml.m5.large',
+        Container: { Image: 'i:v1' },
+        ComputeResourceRequirements: { NumberOfCpuCoresRequired: 0.5, MinMemoryRequiredInMb: mem },
+      },
+    ];
+    const base = {
+      EndpointName: 'e',
+      VariantName: 'v',
+      InferenceComponentName: 'c',
+      Specifications: spec(512),
+      RuntimeConfig: { CopyCount: 1 },
+      Tags: [{ Key: 't', Value: 'a' }],
+    };
+    expect(kept(type, { ...base, Tags: [{ Key: 't', Value: 'b' }] }, base)).toEqual(['RuntimeConfig', 'Specifications']);
+    // The changed key goes out; the other one stays out.
+    expect(kept(type, { ...base, RuntimeConfig: { CopyCount: 2 } }, base)).toEqual(['RuntimeConfig', 'Specifications']);
+    expect(kept(type, { ...base, Specifications: spec(640) }, base)).toEqual(['RuntimeConfig', 'Specifications']);
+    // Never measured: a VariantName change re-adds both.
+    expect(kept(type, { ...base, VariantName: 'w' }, base)).toEqual([]);
+    // A singular Specification, of any shape, omits nothing: the rows were
+    // measured on a heterogeneous component only.
+    const tagB = [{ Key: 't', Value: 'b' }];
+    const singular = { ...base, Specification: spec(512)[0] };
+    expect(kept(type, { ...singular, Tags: tagB }, singular)).toEqual([]);
+    const { Specifications: _unused, ...noPlural } = base;
+    const byModel = {
+      ...noPlural,
+      Specification: { ModelName: 'm', ComputeResourceRequirements: { MinMemoryRequiredInMb: 512 } },
+    };
+    // Without a write-only member it is not re-sent, so the update passes
+    // the keys it does send (as update.ts does): the guard must still hold.
+    const sent = new Set([...writeOnlyOf(type)].filter((k) => k !== 'Specification'));
+    expect([...getWriteOnlyKeysKeptWhenOmitted(type, { ...byModel, Tags: tagB }, byModel, sent)]).toEqual([]);
+    expect([...getWriteOnlyKeysKeptWhenOmittedOnRevert(type, byModel, {}, new Set(['Tags']), sent)]).toEqual([]);
+  });
+
   it('drift --revert: only a drifted sibling re-adds the key', () => {
     const declared = { DkimSigningAttributes: DKIM, Tags: TAGS_A, FeedbackAttributes: { EmailForwardingEnabled: true } };
     const revert = (changed: string[]): string[] =>
@@ -366,6 +536,7 @@ describe('a row key travelling with every key but the measured ones (go-to-k/cdk
  */
 describe('the #8485 rows against the committed schema snapshot', () => {
   const NESTED_MEMBERS: ReadonlyArray<readonly [string, string]> = [
+    ['AWS::AmazonMQ::Broker LdapServerMetadata', 'ServiceAccountPassword'],
     ['AWS::Backup::BackupVault LockConfiguration', 'ChangeableForDays'],
     ['AWS::Batch::ComputeEnvironment ComputeResources', 'UpdateToLatestImageVersion'],
     ['AWS::Cassandra::Keyspace ReplicationSpecification', 'RegionList'],
@@ -405,7 +576,42 @@ describe('the #8485 rows against the committed schema snapshot', () => {
     ],
     ['AWS::Elasticsearch::Domain AdvancedSecurityOptions', 'MasterUserOptions'],
     ['AWS::S3::Bucket ReplicationConfiguration', 'Rules.*.Prefix'],
+    [
+      'AWS::S3::Bucket MetadataConfiguration',
+      'AnnotationTableConfiguration.EncryptionConfiguration,InventoryTableConfiguration.EncryptionConfiguration,JournalTableConfiguration.EncryptionConfiguration',
+    ],
+    ['AWS::DMS::Endpoint RedshiftSettings', 'ServerSideEncryptionKmsKeyId,TruncateColumns'],
+    ['AWS::Connect::Workspace Media', '*.Source'],
+    ['AWS::DataSync::LocationFSxONTAP Protocol', 'SMB.Password'],
+    ['AWS::MediaLive::Input Destinations', '*.StaticIpAddress'],
+    [
+      'AWS::RedshiftServerless::ExpressConfiguration LoggingConfiguration',
+      'LogDestinationType,S3TableAction,S3TableGranularity,S3TableKmsKeyId,S3TableNames',
+    ],
+    ['AWS::OpenSearchServerless::Index Settings', 'Index.KnnAlgoParamEfSearch,Index.RefreshInterval'],
+    ['AWS::SageMaker::InferenceComponent RuntimeConfig', 'CopyCount'],
+    ['AWS::SageMaker::InferenceComponent Specifications', '*.Container.Image,*.DataCacheConfig'],
+    ['AWS::EC2::VPNConnection VpnTunnelOptionsSpecifications', '*.PreSharedKey'],
+    [
+      'AWS::KinesisAnalyticsV2::Application ApplicationConfiguration',
+      'ApplicationCodeConfiguration.CodeContent.ZipFileContent,EnvironmentProperties',
+    ],
+    ['AWS::Lambda::Function Code', 'ImageUri,S3Bucket,S3Key,S3ObjectStorageMode,S3ObjectVersion,SourceKMSKeyArn,ZipFile'],
+    ['AWS::Synthetics::Canary Code', 'S3Bucket,S3Key,S3ObjectVersion,Script'],
+    ['AWS::Synthetics::Canary RunConfig', 'EnvironmentVariables'],
   ];
+
+  it('pins every row or measured-beside key write-only only through a nested member', () => {
+    const nestedOnlyRowKeys = [...writeOnlyKeysKeptWhenOmittedTable()].flatMap(([type, t]) =>
+      [...new Set([...t.row, ...t.measuredBeside])]
+        .filter((key) => {
+          const paths = (WRITE_ONLY_PATHS_SNAPSHOT.get(type) ?? []).filter((p) => p[0] === key);
+          return paths.length > 0 && paths.every((p) => p.length > 1);
+        })
+        .map((key) => `${type} ${key}`)
+    );
+    expect(nestedOnlyRowKeys.sort()).toEqual(NESTED_MEMBERS.map(([pair]) => pair).sort());
+  });
 
   it.each(NESTED_MEMBERS)('%s holds exactly the write-only members %s', (pair, members) => {
     const [type, key] = pair.split(' ') as [string, string];

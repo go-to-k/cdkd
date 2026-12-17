@@ -44,6 +44,7 @@ import {
   NESTED_MEMBER_MEASURED_APART,
   NESTED_MEMBER_MEASURED_BESIDE,
   NESTED_MEMBER_ROWS,
+  rowVoidedByDeclared,
   exceptedSiblings,
   siblingsOf,
   type TravelsWith,
@@ -427,6 +428,21 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
       ['Users', []],
       ['Configuration', []],
       ['EngineVersion', []],
+      // LDAP `ServiceAccountPassword` (#8485): re-send rebooted. Omitted, each of
+      // these changed alone succeeded, LDAP kept: Tags, MaintenanceWindowStartTime,
+      // SecurityGroups, Configuration, Logs.General, EngineVersion, HostInstanceType.
+      [
+        'LdapServerMetadata',
+        everyKeyBut(
+          'Tags',
+          'MaintenanceWindowStartTime',
+          'SecurityGroups',
+          'Configuration',
+          'Logs',
+          'EngineVersion',
+          'HostInstanceType'
+        ),
+      ],
     ]),
   ],
   // Re-send called UpdateAppAuthorization.
@@ -479,6 +495,7 @@ const WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED: ReadonlyMap<
         'MongoDbSettings',
         'OracleSettings',
         'RedisSettings',
+        'RedshiftSettings',
         'S3Settings',
       ].map((key): [string, TravelsWith] => [key, everyKeyBut('Tags')]),
     ]),
@@ -839,6 +856,7 @@ function keptWhenOmitted(
 ): ReadonlySet<string> {
   const row = WRITE_ONLY_KEYS_KEPT_WHEN_OMITTED.get(resourceType);
   if (row === undefined) return new Set();
+  if (rowVoidedByDeclared(resourceType, properties, previousProperties)) return new Set();
   const result = keptByTravelRules(
     resourceType,
     row,
