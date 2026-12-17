@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
@@ -12,5 +13,23 @@ export class DriftS3FreshBucketBaselineStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     new s3.CfnBucket(this, 'Bucket', {}).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+  }
+}
+
+/**
+ * go-to-k/cdkd#8575: a bare bucket, then a queue SQS refuses
+ * (`MessageRetentionPeriod` below its 60-second floor) created after it, so a
+ * `--no-rollback` deploy fails with the bucket created and kept in state.
+ *
+ * covers: AWS::S3::Bucket, AWS::SQS::Queue
+ */
+export class DriftS3NoRollbackBaselineStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    const bucket = new s3.CfnBucket(this, 'Bucket', {});
+    bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const queue = new sqs.CfnQueue(this, 'RefusedQueue', { messageRetentionPeriod: 1 });
+    queue.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    queue.addDependency(bucket);
   }
 }

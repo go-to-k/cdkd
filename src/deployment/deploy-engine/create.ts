@@ -89,6 +89,7 @@ import {
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
 } from './noecho-macs.js';
+import { baselinePendingField } from '../observed-capture-missed.js';
 
 /** The `CREATE` arm of `provisionResourceBody` (`deployment/deploy-engine/provision.ts`, #4200 phase 3a). */
 export async function provisionCreate(
@@ -442,6 +443,7 @@ export async function provisionCreate(
     ...(dependencies && dependencies.length > 0 && { dependencies }),
     ...templateAttrs,
     provisionedBy: createDecision.provisionedBy,
+    ...baselinePendingField(engine.options, createProvider), // #8575: until the drain installs it
     ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
     ...customResourceStackIdField(customResourceStackId),
   };

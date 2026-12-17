@@ -12665,6 +12665,7 @@
         "diff-superseded-old-copy",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
         "drift-verbatim-readback",
@@ -12905,6 +12906,10 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-s3-fresh-bucket-baseline": [
+          "l1",
+          "literal"
         ],
         "drift-sdk-unset-keys": [
           "l1",

@@ -18,3 +18,13 @@ versioning and a static website on the bucket out of band, and requires
 `cdkd drift --json` to report the bucket drifted (exit 1) with both
 `VersioningConfiguration` and `WebsiteConfiguration` among the changed paths.
 It destroys the stack and checks that the bucket and the state are gone.
+
+Then (Refs #8575) it deploys `CdkdDriftS3NoRollbackBaseline` with
+`--no-rollback`: a bare bucket, then an `AWS::SQS::Queue` SQS refuses
+(`MessageRetentionPeriod: 1`, below its 60-second floor) that depends on it.
+The deploy must fail at the queue with the bucket created. The bucket's record
+must hold no `observedProperties` and carry `observedCaptureMissed`, since the
+failed deploy never drained its capture. With versioning enabled out of band,
+`cdkd drift --json` must exit 2 and report the bucket as not compared with
+cause `captureMissed`, not clean. It then destroys that stack and checks that
+the bucket and the state are gone.
