@@ -245,7 +245,9 @@ export interface UpdateContext extends SecretMaskingContext {
    * `LaunchTemplate`, set by `cdkd drift --revert` only. The revert's
    * `DeleteOnTermination` gate projects the read as the drift comparison did,
    * which needs what the template declares, not the baseline standing in for
-   * it (go-to-k/cdkd#8452). Absent on every other caller.
+   * it (go-to-k/cdkd#8452). For an `AWS::Glue::Connection`: its
+   * `ConnectionInput`, whose declared password keys a revert must not go
+   * without (go-to-k/cdkd#8490). Absent on every other caller.
    */
   revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
 
