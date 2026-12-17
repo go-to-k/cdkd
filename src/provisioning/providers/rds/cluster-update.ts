@@ -81,6 +81,7 @@ import {
   GLOBAL_CLUSTER_REVERT_REFUSED,
   refuseUnrestorableRevert,
 } from './cluster-revert-refusals.js';
+import { refuseManagedPasswordOffRevert } from './instance-revert-refusals.js';
 
 export async function updateDBCluster(
   this: RDSProvider,
@@ -248,6 +249,14 @@ export async function updateDBCluster(
     physicalId,
     context
   );
+  // go-to-k/cdkd#8535: as for a DB instance.
+  if (context?.desiredFromAwsReadback === true) {
+    refuseManagedPasswordOffRevert(properties, previousProperties, {
+      resourceType,
+      logicalId,
+      physicalId,
+    });
+  }
   if (
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true &&

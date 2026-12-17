@@ -850,9 +850,10 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
-    aws: Record<string, unknown>
+    aws: Record<string, unknown>,
+    properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
-    return canonicalizeDriftPair.call(this, resourceType, baseline, aws);
+    return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
   canonicalizeUnsettledProperties(
     resourceType: string,

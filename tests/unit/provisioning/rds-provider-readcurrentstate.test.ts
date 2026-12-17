@@ -79,6 +79,8 @@ describe('RDSProvider.readCurrentState', () => {
       DBClusterIdentifier: 'my-cluster',
       DBSubnetGroupName: 'my-sg',
       PubliclyAccessible: false,
+      // go-to-k/cdkd#8535: no managed secret, so no managed password.
+      ManageMasterUserPassword: false,
     });
   });
 
@@ -125,6 +127,7 @@ describe('RDSProvider.readCurrentState', () => {
       Port: 5432,
       StorageEncrypted: true,
       VPCSecurityGroups: ['sg-1', 'sg-2'],
+      ManageMasterUserPassword: false,
     });
     // MasterUserPassword is never in the readback — RDS never returns it.
     expect(result).not.toHaveProperty('MasterUserPassword');
@@ -224,6 +227,7 @@ describe('RDSProvider.readCurrentState', () => {
       // go-to-k/cdkd#2762: an Aurora cluster reporting no StorageType reads as
       // `aurora`, as CloudFormation's read handler reports it.
       StorageType: 'aurora',
+      ManageMasterUserPassword: false,
     });
   });
 
@@ -271,9 +275,10 @@ describe('RDSProvider.readCurrentState', () => {
       // fields cdkd never sets, so they are NOT round-tripped (would be
       // phantom drift on every read).
       MasterUserSecret: { KmsKeyId: 'arn:aws:kms:us-east-1:123:key/secret' },
+      // go-to-k/cdkd#8535: the managed secret's presence, as CloudFormation's
+      // read handler maps it.
+      ManageMasterUserPassword: true,
     });
-    // ManageMasterUserPassword is not a Describe field — never read back.
-    expect(result).not.toHaveProperty('ManageMasterUserPassword');
   });
 
   it('surfaces #609 security DBCluster props (Monitoring / IAM-auth / PubliclyAccessible / MasterUserSecret) in CFn shape', async () => {
@@ -308,8 +313,8 @@ describe('RDSProvider.readCurrentState', () => {
       EnableIAMDatabaseAuthentication: true,
       PubliclyAccessible: false,
       MasterUserSecret: { KmsKeyId: 'arn:aws:kms:us-east-1:123:key/secret' },
+      ManageMasterUserPassword: true,
     });
-    expect(result).not.toHaveProperty('ManageMasterUserPassword');
   });
 
   it('omits #609 security props when AWS does not return them (no phantom drift)', async () => {

@@ -363,7 +363,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
         arm({ replicatingTo: 'us-west-2', encrypted: true });
         const error = await revert().catch((e: unknown) => e);
         expect(String((error as Error).message)).toMatch(
-          /cannot restart the automated backup replication.*AutomaticBackupReplicationKmsKeyId is write-only.*Nothing was stopped or started.*start-db-instance-automated-backups-replication --region us-west-2/
+          /cannot restart the automated backup replication.*holds no AutomaticBackupReplicationKmsKeyId in that region.*Nothing was stopped or started.*start-db-instance-automated-backups-replication --region us-west-2/
         );
         expect(String((error as Error).message)).not.toMatch(/run cdkd deploy to restore/);
         // Terminal: a retry could never have a key to send either.
@@ -951,7 +951,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
       ).toContain('AutomaticBackupReplicationRetentionPeriod');
     });
 
-    it('compares the retention only where declared, and never the write-only KMS key', () => {
+    it('compares the retention and the KMS key only where declared (go-to-k/cdkd#8510)', () => {
       expect(provider.getDriftUnknownPaths(INSTANCE, BASE)).toEqual(
         expect.arrayContaining([
           'AutomaticBackupReplicationKmsKeyId',
@@ -959,7 +959,7 @@ describe('RDS DBInstance automated backup replication (go-to-k/cdkd#5640)', () =
         ])
       );
       const declared = provider.getDriftUnknownPaths(INSTANCE, REPLICATED);
-      expect(declared).toContain('AutomaticBackupReplicationKmsKeyId');
+      expect(declared).not.toContain('AutomaticBackupReplicationKmsKeyId');
       expect(declared).not.toContain('AutomaticBackupReplicationRetentionPeriod');
       expect(declared).not.toContain('AutomaticBackupReplicationRegion');
     });
