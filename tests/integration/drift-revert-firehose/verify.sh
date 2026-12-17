@@ -99,6 +99,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 REVERT_DIR=""
 SF_DIR=""
+KS_DIR=""
 
 # We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -108,6 +109,7 @@ cleanup() {
   set +eu
   rm -f "${DRIFT_LOG:-}"
   rm -rf "${SF_DIR:-/nonexistent}"
+  rm -rf "${KS_DIR:-/nonexistent}"
   rm -f "${REVERT_DIR:-/nonexistent}"/revert-ids-* 2>/dev/null
   rmdir "${REVERT_DIR:-/nonexistent}" 2>/dev/null
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then

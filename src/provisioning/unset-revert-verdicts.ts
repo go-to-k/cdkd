@@ -81,7 +81,7 @@ const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
   ...M_8448,
   verdict: 'irreversible',
   reason:
-    'Firehose refuses a destination-type change between Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless and any other destination type, so the destination the stream was recorded with cannot be put back in place',
+    'Firehose refuses a destination-type change between the Elasticsearch / Amazonopensearchservice / AmazonOpenSearchServerless family and a destination outside it (measured); a switch within the family was not measured and is refused regardless, so the destination the stream was recorded with is not put back in place',
 };
 const FIREHOSE_SOURCE: UnsetRevertVerdict = {
   ...M_8448,

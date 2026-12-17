@@ -272,7 +272,7 @@ afterEach(() => {
 });
 
 const OPENSEARCH_REFUSAL =
-  'between Elasticsearch, Amazonopensearchservice or AmazonOpenSearchServerless and any other destination type';
+  'between the Elasticsearch / Amazonopensearchservice / AmazonOpenSearchServerless family and a destination outside it (measured); a switch within the family was not measured and is refused regardless';
 const SOURCE_REFUSAL = "no call that changes a delivery stream's source";
 
 /**
