@@ -171,7 +171,9 @@ export async function readDeclaredLists(
 }
 
 async function listAll<T>(
-  page: (marker: string | undefined) => Promise<{ items: T[] | undefined; marker: string | undefined }>
+  page: (
+    marker: string | undefined
+  ) => Promise<{ items: T[] | undefined; marker: string | undefined }>
 ): Promise<T[]> {
   const all: T[] = [];
   let marker: string | undefined;
