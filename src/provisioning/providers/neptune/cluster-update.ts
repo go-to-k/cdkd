@@ -15,6 +15,7 @@ import { removedTemplateKeys } from '../../update-removal.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { unrestorableZones, zonesRevertRefusal } from '../docdb/cluster-drift.js';
 import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
@@ -57,6 +58,19 @@ export async function updateDBCluster(
   this.logger.debug(`Updating Neptune DBCluster ${logicalId}: ${physicalId}`);
   // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  // go-to-k/cdkd#8510: drift reports a zone the cluster lost, which no call
+  // restores, so a revert of one is refused before any write.
+  const zones = unrestorableZones(properties, previousProperties, context);
+  if (zones.length > 0) {
+    throw markNonRetryable(
+      new ProvisioningError(
+        safeMsg`Neptune DBCluster ${logicalId}: ${zonesRevertRefusal(zones)}; nothing was changed.`,
+        resourceType,
+        logicalId,
+        physicalId
+      )
+    );
+  }
   const { roles, logTypes, scaling } = this.readClusterBlocks(properties, resourceType, logicalId, {
     creating: false,
     stateBorne: context?.replayingState === true || context?.desiredFromAwsReadback === true,
