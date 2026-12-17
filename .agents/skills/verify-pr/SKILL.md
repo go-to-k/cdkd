@@ -36,7 +36,8 @@ Run each check and report pass/fail:
 
 2. **Tests**
    - `vp test run` — all unit tests pass (preferred over `vp run test`; `/check`
-     step 4 has the rationale). Report the test count.
+     step 4 has the rationale, and what to do when a hook refuses it). Report
+     the test count.
    - Every scope / diff check in this skill uses `origin/main...HEAD`, never
      `main...HEAD` — the `integ-destroy` gate derives its scope from
      `origin/main`, so an unfetched local `main` makes this skill and the
