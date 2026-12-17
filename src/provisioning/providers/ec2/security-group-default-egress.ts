@@ -180,9 +180,3 @@ export async function revokeDefaultEgressFirstDeclared(
   await this.revokeDefaultEgress(groupId, 'ipv4');
   await this.revokeDefaultEgress(groupId, 'ipv6');
 }
-
-/** The {@link EC2Provider} methods this module defines. */
-export const securityGroupDefaultEgressMethods = {
-  revokeDefaultEgress,
-  revokeDefaultEgressFirstDeclared,
-};

@@ -45,7 +45,8 @@ import {
   holdsIpv6DefaultEgress,
   isAllTrafficIpv6EgressRule,
   keepsIpv4DefaultEgress,
-  securityGroupDefaultEgressMethods,
+  revokeDefaultEgress,
+  revokeDefaultEgressFirstDeclared,
 } from './security-group-default-egress.js';
 
 // ─── AWS::EC2::SecurityGroup ──────────────────────────────────────
@@ -968,5 +969,6 @@ export const securityGroupMethods = {
   getSecurityGroupAttribute,
   buildIpPermission,
   applySecurityGroupRuleDiff,
-  ...securityGroupDefaultEgressMethods,
+  revokeDefaultEgress,
+  revokeDefaultEgressFirstDeclared,
 };
