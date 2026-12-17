@@ -1,6 +1,7 @@
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { coerceCfnBoolean } from '../../config-shape.js';
+import { dynamicReferenceTokens } from '../../../deployment/secret-redaction.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { type ReplicaSourceChange, sameReplicaSource } from './read-replica.js';
 
@@ -41,7 +42,10 @@ export function refuseManagedPasswordOffRevert(
     coerceCfnBoolean(properties['ManageMasterUserPassword']) !== false ||
     coerceCfnBoolean(previousProperties['ManageMasterUserPassword']) !== true ||
     // A mask or an unresolved reference is no password RDS would take.
-    (typeof password === 'string' && password !== '' && !/^\*+$|\{\{resolve:/.test(password))
+    (typeof password === 'string' &&
+      password !== '' &&
+      !/^\*+$/.test(password) &&
+      dynamicReferenceTokens(password).length === 0)
   ) {
     return;
   }
