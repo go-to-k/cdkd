@@ -37,7 +37,7 @@ const noSleep = { sleep: () => Promise.resolve() };
 
 describe('CodeBuild fresh-role VPC permission refusal (#8534)', () => {
   it('rides the measured sequence -- assume-role x4, then the EC2 permission, then created', async () => {
-    const sequence = [ASSUME_WORDING, ASSUME_WORDING, ASSUME_WORDING, ASSUME_WORDING, ASSUME_WORDING, VPC_WORDING, VPC_WORDING];
+    const sequence = [ASSUME_WORDING, ASSUME_WORDING, ASSUME_WORDING, ASSUME_WORDING, VPC_WORDING, VPC_WORDING];
     let calls = 0;
     const op = vi.fn().mockImplementation(async () => {
       const message = sequence[calls++];
@@ -45,7 +45,7 @@ describe('CodeBuild fresh-role VPC permission refusal (#8534)', () => {
       return 'created';
     });
     await expect(withRetry(op, 'BatchProjectFB774081', noSleep)).resolves.toBe('created');
-    // Without the anchor this rejects on call 6, the failing run's attempt.
+    // Without the anchor this rejects on call 5, the failing run's attempt.
     expect(op).toHaveBeenCalledTimes(sequence.length + 1);
   });
 
