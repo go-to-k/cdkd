@@ -12,6 +12,12 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // GITHUB secondary source reads `reportBuildStatus` / `insecureSsl: false`.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
+// A secondary source's connection the template reads by a dynamic reference.
+const secretsSend = vi.hoisted(() =>
+  vi.fn(async () => ({
+    SecretString: 'arn:aws:codestar-connections:us-east-1:000000000000:connection/c-1',
+  }))
+);
 vi.mock('../../../src/utils/logger.js', () => {
   const log = (...args: unknown[]) => {
     logged.lines.push(args.map(String).join(' '));
@@ -42,7 +48,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   })),
   setAwsClients: vi.fn(),
   runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
-  getAwsClients: () => ({ clientsForRegion: () => ({}) }),
+  getAwsClients: () => ({
+    clientsForRegion: () => ({ secretsManager: { send: secretsSend } }),
+    secretsManager: { send: secretsSend },
+  }),
 }));
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
@@ -481,6 +490,25 @@ describe("a CodeBuild project's webhook, source auth and registry credential on 
 });
 
 describe('a CodeBuild baseline captured before the read returned them (go-to-k/cdkd#8510)', () => {
+  it("a secondary auth the template names by a dynamic reference is completed from AWS, never as the literal", async () => {
+    // State keeps `{{resolve:...}}` as written; the completion must not compare
+    // or send it (security review of #8523).
+    const reference = '{{resolve:secretsmanager:conn-ref-8510}}';
+    const template = declaringTemplate();
+    ((template['SecondarySources'] as Bag[])[0]!['Auth'] as Bag)['Resource'] = reference;
+    const resource = await legacy(template);
+    mockGetState.mockResolvedValue(stack(resource));
+    const out = await runDrift(['--json']);
+    expect(driftedPaths(out)).toEqual([]);
+    live.project['description'] = 'changed';
+    exitSpy.mockClear();
+    await runDrift(['--revert', '--yes']);
+    const [update] = sent('UpdateProjectCommand');
+    expect(JSON.stringify(update)).not.toContain('{{resolve:');
+    expect(((update?.['secondarySources'] as Bag[])[0]!)['auth']).toEqual({ type: 'CODECONNECTIONS', resource: CONN });
+    expect(exitCode()).toBe(0);
+  });
+
   it('is clean, the AWS-held values unchanged', async () => {
     mockGetState.mockResolvedValue(stack(await legacy(declaringTemplate())));
     expect(driftedPaths(await runDrift(['--json']))).toEqual([]);

@@ -1,4 +1,8 @@
 import { coerceCfnBoolean } from '../../config-shape.js';
+import {
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 
 const TYPE = 'AWS::CodeBuild::Project';
 
@@ -33,7 +37,7 @@ export function canonicalizeDriftPair(
 ): { baseline: Record<string, unknown>; aws: Record<string, unknown> } {
   if (resourceType !== TYPE) return { baseline, aws };
   const triggers = withoutUnmanagedTriggers(
-    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), template),
+    withSecondaryAuthFromTemplate(withoutUnsentBatchReportMode(baseline), template, aws),
     aws
   );
   return canonicalizeS3LogsEncryption(triggers.baseline, triggers.aws);
@@ -46,26 +50,40 @@ export function canonicalizeDriftPair(
  * auth verbatim (measured), so a capture by the current read never lacks one
  * the template declares; and a list element cannot be named by
  * `getDriftLateReadPaths`. The template's value, not the live one, so a
- * change made before this baseline's capture is still reported. Returns the
- * input by identity when nothing applies.
+ * change made before this baseline's capture is still reported; but a
+ * template value holding a `{{resolve:...}}` reference or cdkd's mask is the
+ * unresolved record, never what AWS holds, so that element is completed
+ * from the live one (the late-read policy), never sent or compared as the
+ * literal. Returns the input by identity when nothing applies.
  */
 function withSecondaryAuthFromTemplate(
   bag: Record<string, unknown>,
-  template: Record<string, unknown>
+  template: Record<string, unknown>,
+  aws: Record<string, unknown>
 ): Record<string, unknown> {
   const recorded = bag['SecondarySources'];
   const declared = template['SecondarySources'];
   if (!Array.isArray(recorded) || !Array.isArray(declared)) return bag;
+  const byId = (list: unknown, id: unknown): Record<string, unknown> | undefined =>
+    Array.isArray(list)
+      ? (list.find(
+          (d: unknown) => isPlainObject(d) && id !== undefined && d['SourceIdentifier'] === id
+        ) as Record<string, unknown> | undefined)
+      : undefined;
   let changed = false;
   const completed = recorded.map((element: unknown) => {
     if (!isPlainObject(element) || 'Auth' in element) return element;
     const id = element['SourceIdentifier'];
-    const match = declared.find(
-      (d: unknown) => isPlainObject(d) && id !== undefined && d['SourceIdentifier'] === id
-    ) as Record<string, unknown> | undefined;
-    if (match === undefined || !isPlainObject(match['Auth'])) return element;
+    const declaredAuth = byId(declared, id)?.['Auth'];
+    if (!isPlainObject(declaredAuth)) return element;
+    const text = JSON.stringify(declaredAuth);
+    const auth =
+      mentionsDynamicReference(text) || mentionsMask(declaredAuth)
+        ? byId(aws['SecondarySources'], id)?.['Auth']
+        : declaredAuth;
+    if (!isPlainObject(auth)) return element;
     changed = true;
-    return { ...element, Auth: structuredClone(match['Auth']) };
+    return { ...element, Auth: structuredClone(auth) };
   });
   return changed ? { ...bag, SecondarySources: completed } : bag;
 }
