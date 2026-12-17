@@ -66,28 +66,37 @@ describe('primaryDeploymentOf / deploymentConfigsToCfn', () => {
     expect(primaryDeploymentOf([unreported, primary])).toBeUndefined();
   });
 
-  it('maps to CFn shape, keeps LogConfiguration.Options verbatim, and reads a missing block as cleared', () => {
-    expect(
-      deploymentConfigsToCfn({
-        status: 'PRIMARY',
-        serviceConnectConfiguration: {
-          enabled: true,
-          logConfiguration: { logDriver: 'awslogs', options: { 'awslogs-group': 'g' } },
-        },
-        vpcLatticeConfigurations: [{ roleArn: 'r', targetGroupArn: 't', portName: 'web' }],
-      })
-    ).toEqual({
+  it('maps to CFn shape, keeps LogConfiguration.Options verbatim, and reads a missing declared block as cleared', () => {
+    const primary = {
+      status: 'PRIMARY',
+      serviceConnectConfiguration: {
+        enabled: true,
+        logConfiguration: { logDriver: 'awslogs', options: { 'awslogs-group': 'g' } },
+      },
+      vpcLatticeConfigurations: [{ roleArn: 'r', targetGroupArn: 't', portName: 'web' }],
+    };
+    const mapped = {
       ServiceConnectConfiguration: {
         Enabled: true,
         LogConfiguration: { LogDriver: 'awslogs', Options: { 'awslogs-group': 'g' } },
       },
-      VolumeConfigurations: [],
       VpcLatticeConfigurations: [{ RoleArn: 'r', TargetGroupArn: 't', PortName: 'web' }],
+    };
+    expect(deploymentConfigsToCfn(primary, { VolumeConfigurations: [] })).toEqual({
+      ...mapped,
+      VolumeConfigurations: [],
     });
+    // go-to-k/cdkd#8545: an undeclared member the deployment holds none of is left out.
+    expect(deploymentConfigsToCfn(primary)).toEqual(mapped);
     // Measured: `{enabled: false}` reads absent on the deployment.
-    expect(deploymentConfigsToCfn({ status: 'PRIMARY' })['ServiceConnectConfiguration']).toEqual({
+    const declared = { ServiceConnectConfiguration: { Enabled: true } };
+    expect(deploymentConfigsToCfn({ status: 'PRIMARY' }, declared)['ServiceConnectConfiguration']).toEqual({
       Enabled: false,
     });
+    expect(deploymentConfigsToCfn({ status: 'PRIMARY' })).toEqual({});
+    expect(
+      deploymentConfigsToCfn({ status: 'PRIMARY', serviceConnectConfiguration: { enabled: false } })
+    ).toEqual({});
   });
 });
 

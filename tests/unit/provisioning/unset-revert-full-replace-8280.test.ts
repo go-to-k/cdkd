@@ -75,6 +75,12 @@ const MICROVM_UPDATE: Shape = {
   minimalRead: () => microvmBuildConfigFromVersion(MICROVM_MINIMAL_VERSION, {}),
 };
 
+/** go-to-k/cdkd#8545: `UpdateService` keeps every member the request leaves out. */
+const ECS_UPDATE_SERVICE: Shape = {
+  kind: 'partial',
+  why: 'UpdateService changes only the members it is given',
+};
+
 const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
   'AWS::SQS::Queue.RedriveAllowPolicy': { kind: 'partial', why: 'SetQueueAttributes sets only the attributes given' },
   'AWS::SNS::Subscription.FilterPolicy': { kind: 'partial', why: 'SetSubscriptionAttributes, one attribute per call' },
@@ -163,6 +169,9 @@ const UPDATE_SHAPE: Readonly<Record<string, Shape>> = {
     kind: 'partial',
     why: 'PutVectorBucketLogging writes the logging status alone',
   },
+  'AWS::ECS::Service.ServiceConnectConfiguration': ECS_UPDATE_SERVICE,
+  'AWS::ECS::Service.VolumeConfigurations': ECS_UPDATE_SERVICE,
+  'AWS::ECS::Service.VpcLatticeConfigurations': ECS_UPDATE_SERVICE,
   'AWS::Lambda::MicrovmImage.Description': MICROVM_UPDATE,
   'AWS::Lambda::MicrovmImage.AdditionalOsCapabilities': MICROVM_UPDATE,
   'AWS::Lambda::MicrovmImage.Hooks': MICROVM_UPDATE,

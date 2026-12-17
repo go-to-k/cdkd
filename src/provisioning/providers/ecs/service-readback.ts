@@ -20,6 +20,13 @@
  *   integ). The PRIMARY deployment `ecs-svc/<n>` is revision `.../<n>` among
  *   `currentServiceRevisions`, which lists two during a rollout.
  * - `roleArn` holds the AWSServiceRoleForECS ARN when no role was set.
+ *
+ * go-to-k/cdkd#8545 (us-east-1, 2026-12-17, a Fargate service at
+ * `desiredCount: 0` created with none of the three, in a cluster with a
+ * Service Connect default namespace): the PRIMARY deployment holds none of
+ * them; set out of band each is there as sent (plus the fills above); an
+ * `UpdateService` with `{enabled: false}` / `[]` (a configured-at-launch
+ * volume's with the task definition that has none) leaves it absent again.
  */
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeServiceRevisionsCommand } from '@aws-sdk/client-ecs';
@@ -95,18 +102,56 @@ export function primaryDeploymentOf(
 
 /**
  * The PRIMARY deployment's Service Connect, volume and VPC Lattice
- * configurations in CFn shape. Each reads as cleared when the deployment
- * holds none (a disabled Service Connect reads absent, measured).
+ * configurations in CFn shape. One the deployment holds none of (a disabled
+ * Service Connect reads absent, measured) reads as cleared (`{Enabled: false}`
+ * / `[]`) where `properties` (the template) declares it, and is LEFT OUT
+ * otherwise (go-to-k/cdkd#8545): the provider's read-back keys
+ * ({@link serviceReadbackKeys}) need a key absent while unset, so a capture
+ * lists it and drift compares it once set out of band.
  */
-export function deploymentConfigsToCfn(primary: DeploymentLike): Bag {
-  return {
-    ServiceConnectConfiguration:
-      primary.serviceConnectConfiguration != null
-        ? camelToPascalCaseKeys(primary.serviceConnectConfiguration, SC_PRESERVE_KEYS_CAMEL)
-        : { Enabled: false },
-    VolumeConfigurations: camelToPascalCaseKeys(primary.volumeConfigurations ?? []),
-    VpcLatticeConfigurations: camelToPascalCaseKeys(primary.vpcLatticeConfigurations ?? []),
-  };
+export function deploymentConfigsToCfn(primary: DeploymentLike, properties?: Bag): Bag {
+  const out: Bag = {};
+  const sc = primary.serviceConnectConfiguration;
+  if (isBag(sc) && sc['enabled'] !== false) {
+    out['ServiceConnectConfiguration'] = camelToPascalCaseKeys(sc, SC_PRESERVE_KEYS_CAMEL);
+  } else if (declaresKey(properties, 'ServiceConnectConfiguration')) {
+    out['ServiceConnectConfiguration'] = { Enabled: false };
+  }
+  const lists = [
+    ['VolumeConfigurations', primary.volumeConfigurations],
+    ['VpcLatticeConfigurations', primary.vpcLatticeConfigurations],
+  ] as const;
+  for (const [key, list] of lists) {
+    if ((list?.length ?? 0) > 0 || declaresKey(properties, key)) {
+      out[key] = camelToPascalCaseKeys(list ?? []);
+    }
+  }
+  return out;
+}
+
+/**
+ * go-to-k/cdkd#8545: the `AWS::ECS::Service` read-back keys a capture of
+ * `observed` may list unset: `serviceKeys`, plus {@link SERVICE_DEPLOYMENT_KEYS}
+ * unless `observed` names a controller with no PRIMARY deployment (CODE_DEPLOY
+ * or EXTERNAL run task sets, which the read does not read these from: such a
+ * read could not have seen them). Drift passes no `observed`.
+ */
+export function serviceReadbackKeys(
+  serviceKeys: readonly string[],
+  observed?: Readonly<Bag>
+): readonly string[] {
+  const controller = observed?.['DeploymentController'];
+  const type = isBag(controller) ? controller['Type'] : undefined;
+  if (observed !== undefined && type !== undefined && type !== 'ECS') return serviceKeys;
+  return [...serviceKeys, ...SERVICE_DEPLOYMENT_KEYS];
+}
+
+/** The spellings an undeclared deployment key held in a baseline captured while it was unset. */
+function isClearedSpelling(key: string, value: unknown): boolean {
+  if (key === 'ServiceConnectConfiguration') {
+    return isBag(value) && Object.keys(value).length === 1 && value['Enabled'] === false;
+  }
+  return Array.isArray(value) && value.length === 0;
 }
 
 /** The not-read warnings already printed in this process (one per service and cause). */
@@ -282,17 +327,27 @@ export function withoutServiceConnectFills(value: unknown, declared: unknown): u
  * members ECS fills are dropped where the template omits them, a baseline
  * captured before this read returned them takes the declared value, and a
  * member this read could not answer (no PRIMARY deployment, a failed revision
- * read) is not compared on that read.
+ * read) is not compared on that read. An undeclared deployment member a
+ * baseline captured as cleared (`{Enabled: false}` / `[]`, the read before
+ * go-to-k/cdkd#8545) that the read now leaves out as unset takes that
+ * spelling on the AWS side: both say unset.
  */
 export function canonicalizeServiceDriftPair(
   baseline: Bag,
   aws: Bag,
   properties: Bag | undefined
 ): { baseline: Bag; aws: Bag } {
+  let read = aws;
+  for (const key of SERVICE_DEPLOYMENT_KEYS) {
+    if (declaresKey(properties, key) || Object.hasOwn(read, key)) continue;
+    if (Object.hasOwn(baseline, key) && isClearedSpelling(key, baseline[key])) {
+      read = { ...read, [key]: baseline[key] };
+    }
+  }
   const pair = projectDeclaredDriftPair(
     SERVICE_PROJECTED_KEYS,
     baseline,
-    aws,
+    read,
     properties,
     SERVICE_FILLED_DEFAULTS,
     true

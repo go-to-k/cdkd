@@ -373,7 +373,7 @@ export async function readCurrentStateService(
   // declared; Role only when declared, in its spelling when `roleArn` names
   // the same role. `ForceNewDeployment` is a write-only trigger.
   const primary = primaryDeploymentOf(s.deployments);
-  if (primary !== undefined) Object.assign(result, deploymentConfigsToCfn(primary));
+  if (primary !== undefined) Object.assign(result, deploymentConfigsToCfn(primary, properties));
   Object.assign(
     result,
     await readDeclaredRevisionConfigs.call(

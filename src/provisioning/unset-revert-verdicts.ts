@@ -115,6 +115,12 @@ const MICROVM_REBUILT_WITHOUT: UnsetRevertVerdict = {
   verdict: 'reset-by-operation',
 };
 
+const ECS_SERVICE_CLEARED: UnsetRevertVerdict = {
+  measuredOn: '2026-12-17',
+  evidence: '#8545',
+  verdict: 'reset-by-operation',
+};
+
 /** The measured rows, by route, then type, then top-level key. */
 export const UNSET_REVERT_VERDICTS: Readonly<
   Record<UnsetRevertRoute, ReadonlyMap<string, Readonly<Record<string, UnsetRevertVerdict>>>>
@@ -205,6 +211,18 @@ export const UNSET_REVERT_VERDICTS: Readonly<
           evidence: 'lambda-microvm-image integ Phase 1d (#5825)',
           verdict: 'reset-by-operation',
         },
+      },
+    ],
+    // go-to-k/cdkd#8545, on a throwaway Fargate service created with none of
+    // them: each set out of band was cleared from the PRIMARY deployment by
+    // the update's removal path (`{enabled: false}` / `[]`, a volume's with
+    // the task definition reverted in the same `UpdateService`).
+    [
+      'AWS::ECS::Service',
+      {
+        ServiceConnectConfiguration: ECS_SERVICE_CLEARED,
+        VolumeConfigurations: ECS_SERVICE_CLEARED,
+        VpcLatticeConfigurations: ECS_SERVICE_CLEARED,
       },
     ],
     ['AWS::SQS::Queue', { RedriveAllowPolicy: BY_OPERATION }],

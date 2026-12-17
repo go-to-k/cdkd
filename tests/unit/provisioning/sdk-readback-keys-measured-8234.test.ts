@@ -41,6 +41,10 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::Lambda::MicrovmImage', 'Hooks'],
   ['AWS::Lambda::MicrovmImage', 'EnvironmentVariables'],
   ['AWS::Lambda::MicrovmImage', 'KmsKeyIdentifier'],
+  // go-to-k/cdkd#8545: the PRIMARY deployment of a Fargate service created without each.
+  ['AWS::ECS::Service', 'ServiceConnectConfiguration'],
+  ['AWS::ECS::Service', 'VolumeConfigurations'],
+  ['AWS::ECS::Service', 'VpcLatticeConfigurations'],
 ];
 
 describe('measured omitted-while-unset keys are declared (#8234)', () => {

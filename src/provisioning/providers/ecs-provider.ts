@@ -162,6 +162,7 @@ import {
   readCurrentStateService,
   readCurrentStateTaskDefinition,
 } from './ecs/read-state.js';
+import { serviceReadbackKeys } from './ecs/service-readback.js';
 import {
   generatedCreateName,
   lookupNames,
@@ -199,7 +200,7 @@ const CLUSTER_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/** go-to-k/cdkd#8234: the AWS::ECS::Service keys readCurrentState reports whenever set. */
+/** go-to-k/cdkd#8234: AWS::ECS::Service read-back keys; `serviceReadbackKeys` adds #8545's. */
 const SERVICE_KEYS: readonly string[] = [
   'AvailabilityZoneRebalancing',
   'CapacityProviderStrategy',
@@ -933,13 +934,16 @@ export class ECSProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
-  getDriftReadbackKeys(resourceType: string): readonly string[] {
+  /** go-to-k/cdkd#8234 / #8545: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
+  getDriftReadbackKeys(
+    resourceType: string,
+    observed?: Record<string, unknown>
+  ): readonly string[] {
     switch (resourceType) {
       case 'AWS::ECS::Cluster':
         return CLUSTER_KEYS;
       case 'AWS::ECS::Service':
-        return SERVICE_KEYS;
+        return serviceReadbackKeys(SERVICE_KEYS, observed);
       case 'AWS::ECS::TaskDefinition':
         return TASK_DEFINITION_KEYS;
       default:
