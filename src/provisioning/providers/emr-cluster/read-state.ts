@@ -340,8 +340,9 @@ type PolicyRead = false | 'declared' | 'undeclared';
 /**
  * go-to-k/cdkd#8554: whether this read also reads a policy the template does
  * not declare. Only a read against a recorded drift baseline does
- * (`context.driftBaseline`, which `buildReadCurrentStateContext` sets for
- * `cdkd drift`, its `--revert`, `state refresh-observed` and `import`), never
+ * (`context.driftBaseline`, which `buildReadCurrentStateContext` sets from
+ * the record's own `observedProperties` for `cdkd drift`, its `--revert`,
+ * `state refresh-observed` and `import`), never
  * one right after cdkd's own write (`afterOwnWrite`: the deploy's capture and
  * the rollback replay's refresh) nor any other deploy-time read, which pass
  * no drift baseline. So `deploy` makes no extra call: its capture records no

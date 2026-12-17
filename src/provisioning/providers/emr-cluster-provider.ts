@@ -615,7 +615,14 @@ export class EMRClusterProvider implements ResourceProvider {
     // A removed policy reads as `{}`, and a list the read could not list is
     // left out, so a missing key is an unread one.
     const policies = withUndeclaredPoliciesAsUnset(
-      projectDeclaredDriftPair(EMR_DECLARED_POLICY_KEYS, completed, read, properties, undefined, true),
+      projectDeclaredDriftPair(
+        EMR_DECLARED_POLICY_KEYS,
+        completed,
+        read,
+        properties,
+        undefined,
+        true
+      ),
       properties
     );
     return Promise.resolve(

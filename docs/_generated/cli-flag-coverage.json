@@ -4326,6 +4326,7 @@
     "--logical-resource-id",
     "--long",
     "--lookup-attributes",
+    "--managed-scaling-policy",
     "--manual-creation",
     "--mask-unpositioned",
     "--max-capacity",

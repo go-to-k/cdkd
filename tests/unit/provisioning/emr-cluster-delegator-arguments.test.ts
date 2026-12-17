@@ -97,7 +97,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['readClusterIdentity', 'read-state', 'readClusterIdentity', 1],
   ['import', 'read-state', 'importImpl', 1],
   ['describeClusterOrUndefined', 'read-state', 'describeClusterOrUndefined', 1],
-  ['readCurrentState', 'read-state', 'readCurrentState', 4],
+  ['readCurrentState', 'read-state', 'readCurrentState', 5],
   ['readUnsettled', 'read-state', 'readUnsettled', 5],
   ['listInstanceGroups', 'read-state', 'listInstanceGroups', 1],
   ['listInstanceFleets', 'read-state', 'listInstanceFleets', 1],
@@ -113,6 +113,8 @@ const KEPT_ON_CLASS = new Set([
   'constructor',
   'getMinResourceTimeoutMs',
   'getDriftUnknownPaths',
+  // go-to-k/cdkd#8554: a pure declaration, kept on the class.
+  'getDriftAbsentMeansDefaultKeys',
   'canonicalizeDriftPair',
 ]);
 

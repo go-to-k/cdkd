@@ -66,6 +66,9 @@
 #      drops it while the core group stays at 2. CloudFormation fails this
 #      removal; cdkd sends EMR's default. Assert the ClusterId is unchanged
 #      and the flag reads True (3d asserted False first).
+#   3f. (go-to-k/cdkd#8554) A ManagedScalingPolicy the template never
+#      declares, put out of band on the core-group cluster, is reported by
+#      `cdkd drift`, and `drift --revert` removes it.
 #   4. Destroy + assert the cluster is TERMINATED (an EMR cluster bills per
 #      instance-hour, so a leftover is never acceptable) with no ACTIVE
 #      cluster carrying the fixture tag, and the cdkd state file is removed.
@@ -1663,6 +1666,69 @@ if [ "${P3E_UNR}" != "True" ]; then
 fi
 rm -f "${P3E_LOG}"
 echo "    OK: ${CID_P3E} kept; UnhealthyNodeReplacement reset to True"
+
+# --- Phase 3f: an undeclared ManagedScalingPolicy put out of band (go-to-k/cdkd#8554) ---
+# The template never declares ManagedScalingPolicy. Drift used to skip it
+# whole (no Get call), so one put out of band read clean. Drift now reads it
+# and compares it against unset (the deploy still makes no Get call). Here, on
+# the core-group cluster 3c-3e left: nothing reported after the deploy; a
+# policy put out of band is reported at ManagedScalingPolicy; `drift --revert`
+# removes it (RemoveManagedScalingPolicy); clean again. MIN = MAX = the core
+# group's 2 nodes (the limits count core and task nodes only), so the policy
+# moves no node while it is attached.
+echo "==> Phase 3f: an undeclared ManagedScalingPolicy put out of band is drift, and --revert removes it (#8554)"
+msp_drift_paths() {
+  local out err rc=0
+  err="$(mktemp)"
+  out="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>"${err}")" || rc=$?
+  if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 1 ]; then
+    echo "FAIL [8554]: cdkd drift exited ${rc}" >&2
+    cat "${err}" >&2
+    rm -f "${err}"
+    return 1
+  fi
+  rm -f "${err}"
+  printf '%s' "${out}" | jq -c '[.[].drifted[] | select(.logicalId == "Cluster") | .changes[].path | select(test("^ManagedScalingPolicy"))]'
+}
+live_msp() {
+  aws emr get-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
+    --query 'ManagedScalingPolicy.ComputeLimits.MaximumCapacityUnits' --output text
+}
+MSP_BEFORE="$(msp_drift_paths)" || exit 1
+if [ "${MSP_BEFORE}" != "[]" ]; then
+  echo "FAIL [8554]: ManagedScalingPolicy reported on a cluster whose template never declared it: ${MSP_BEFORE}" >&2
+  exit 1
+fi
+aws emr put-managed-scaling-policy --cluster-id "${CID_P3E}" --region "${REGION}" \
+  --managed-scaling-policy 'ComputeLimits={UnitType=Instances,MinimumCapacityUnits=2,MaximumCapacityUnits=2}' \
+  || { echo "FAIL [8554]: put-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
+MSP_AFTER="$(msp_drift_paths)" || exit 1
+if [ "${MSP_AFTER}" = "[]" ]; then
+  echo "FAIL [8554]: the ManagedScalingPolicy put out of band was not reported (drift read the cluster clean)" >&2
+  exit 1
+fi
+MSP_REVERT_LOG="$(mktemp)"
+MSP_REVERT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert --yes >"${MSP_REVERT_LOG}" 2>&1 || MSP_REVERT_RC=$?
+if [ "${MSP_REVERT_RC}" -ne 0 ]; then
+  echo "FAIL [8554]: drift --revert exited ${MSP_REVERT_RC}" >&2
+  sed 's/\x1b\[[0-9;]*m//g' "${MSP_REVERT_LOG}" >&2
+  rm -f "${MSP_REVERT_LOG}"
+  exit 1
+fi
+rm -f "${MSP_REVERT_LOG}"
+MSP_LIVE="$(live_msp)" || { echo "FAIL [8554]: get-managed-scaling-policy on ${CID_P3E} failed" >&2; exit 1; }
+if [ "${MSP_LIVE}" != "None" ]; then
+  echo "FAIL [8554]: the revert left the ManagedScalingPolicy in place (MaximumCapacityUnits '${MSP_LIVE}')" >&2
+  exit 1
+fi
+MSP_RESTORED="$(msp_drift_paths)" || exit 1
+if [ "${MSP_RESTORED}" != "[]" ]; then
+  echo "FAIL [8554]: ManagedScalingPolicy still reported after the revert: ${MSP_RESTORED}" >&2
+  exit 1
+fi
+echo "    OK: clean after deploy; out-of-band policy reported at ${MSP_AFTER}; --revert removed it; clean again"
 
 # --- Phase 4: destroy ----------------------------------------------------
 # Phase 3c's replacement terminated the cluster Phase 3 re-adopted, through its
