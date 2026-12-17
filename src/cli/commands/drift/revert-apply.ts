@@ -406,9 +406,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         );
       } catch (pairErr) {
         logger.warn(
-          `  ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): reverted, but ` +
+          safeMsg`  ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): reverted, but ` +
             `its drift baseline was not updated to what the revert sent — ` +
-            `${maskSecretsInText(describeAwsFailure(pairErr).detail, secrets)}`
+            safeMsg`${maskSecretsInText(describeAwsFailure(pairErr).detail, secrets)}`
         );
       }
     }
